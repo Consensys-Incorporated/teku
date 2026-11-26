@@ -23,11 +23,13 @@ import static tech.pegasys.teku.statetransition.validation.InternalValidationRes
 import it.unimi.dsi.fastutil.ints.IntList;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.function.IntConsumer;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.collections.LimitedSet;
+import tech.pegasys.teku.infrastructure.ssz.Merkleizable;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszBitlist;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -37,9 +39,13 @@ import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AggregateAndProofPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggregateAndProofPq;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateHeader;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.util.SeenAggregatesCache;
 import tech.pegasys.teku.statetransition.validation.AggregateAttestationValidator.DataHashAndCommitteeIndex;
@@ -54,6 +60,13 @@ import tech.pegasys.teku.statetransition.validation.AggregateAttestationValidato
  * verified indexed attestation and goes through {@link AttestationValidator}'s checks shared with
  * single attestations (epoch, target and finalized ancestry, payload status), which don't verify it
  * again.
+ *
+ * <p>Under fast proof broadcast an aggregate arrives in chunks, and the aggregator signs an {@link
+ * AggregateHeader} that holds the root of the chunks in place of the proof. Validation then comes
+ * in two parts: {@link #validateHeader} when the first chunk brings the header, which is what lets
+ * a node forward chunks before it holds the proof, and {@link #validateCompleted} once every chunk
+ * is in. {@link #validate} remains the whole of it, for an aggregate that arrives in one piece from
+ * this node's validator client.
  */
 public class AggregateAttestationValidatorPq {
 
@@ -68,14 +81,30 @@ public class AggregateAttestationValidatorPq {
   private final Spec spec;
   private final AttestationValidator attestationValidator;
   private final GossipValidationHelper gossipValidationHelper;
+  private final boolean waggleAggregatesEnabled;
 
+  /** What is left to check of the aggregator's signature. */
+  private enum SignatureCheck {
+    /** The signature is over the {@code AggregateAndProof}, as in the PQ fork. */
+    OVER_AGGREGATE_AND_PROOF,
+    /** The signature is over the {@link AggregateHeader}, as under fast proof broadcast. */
+    OVER_HEADER,
+    /** {@link #validateHeader} verified it when the header arrived. */
+    ALREADY_VERIFIED
+  }
+
+  /**
+   * @param waggleAggregatesEnabled fast proof broadcast is on: aggregators sign the header
+   */
   public AggregateAttestationValidatorPq(
       final Spec spec,
       final AttestationValidator attestationValidator,
-      final GossipValidationHelper gossipValidationHelper) {
+      final GossipValidationHelper gossipValidationHelper,
+      final boolean waggleAggregatesEnabled) {
     this.spec = spec;
     this.attestationValidator = attestationValidator;
     this.gossipValidationHelper = gossipValidationHelper;
+    this.waggleAggregatesEnabled = waggleAggregatesEnabled;
   }
 
   /**
@@ -84,6 +113,72 @@ public class AggregateAttestationValidatorPq {
    */
   public SafeFuture<InternalValidationResult> validate(
       final SignedAggregateAndProofPq signedAggregate, final ValidatableAttestation attestation) {
+    return validate(
+        signedAggregate,
+        attestation,
+        waggleAggregatesEnabled
+            ? SignatureCheck.OVER_HEADER
+            : SignatureCheck.OVER_AGGREGATE_AND_PROOF);
+  }
+
+  /**
+   * Fast proof broadcast: validates an aggregate once all its chunks are in. Its header passed
+   * {@link #validateHeader} and the caller checked that the reassembled proof has the header's
+   * {@code proof_chunks_root}, so the signature is not verified again. This is where the proof is
+   * verified, and where the aggregate is marked as seen.
+   *
+   * @param signedAggregate the header's fields and signature, with the reassembled proof
+   */
+  public SafeFuture<InternalValidationResult> validateCompleted(
+      final SignedAggregateAndProofPq signedAggregate, final ValidatableAttestation attestation) {
+    return validate(signedAggregate, attestation, SignatureCheck.ALREADY_VERIFIED);
+  }
+
+  /**
+   * Fast proof broadcast: what can be checked of an aggregate with its header alone, before any of
+   * its proof is trusted: that it is well formed, and signed by one of its committee's aggregators.
+   * Nothing is marked as seen: that waits for {@link #validateCompleted}.
+   */
+  public SafeFuture<InternalValidationResult> validateHeader(
+      final SignedAggregateHeader signedHeader) {
+    final AggregateHeader header = signedHeader.getMessage();
+    final AttestationPq aggregate = header.getAggregate();
+    final AttestationData data = aggregate.getData();
+
+    // [REJECT] Exactly one committee is specified by the committee bits
+    if (aggregate.getCommitteeBitsRequired().getBitCount() != 1) {
+      return completedFuture(reject("Aggregate committee bits must specify exactly one committee"));
+    }
+    // [REJECT] The data index is 0 or 1
+    if (data.getIndex().isGreaterThan(UInt64.ONE)) {
+      return completedFuture(reject("Attestation data index must be 0 or 1"));
+    }
+    return gossipValidationHelper
+        .getStateForAttestationValidation(data)
+        .thenApply(
+            maybeState -> {
+              if (maybeState.isEmpty()) {
+                return ignore("No state to validate the aggregate header against");
+              }
+              final BeaconState state = maybeState.get();
+              final InternalValidationResult result =
+                  validateAggregator(
+                      state, header.getAggregatorIndex(), aggregate, committeeSize -> {});
+              if (!result.isAccept()) {
+                return result;
+              }
+              // [REJECT] The aggregator signature is valid, with the header as the signed message
+              return isAggregatorSignatureValid(
+                      state, header, header.getAggregatorIndex(), data, signedHeader.getSignature())
+                  ? InternalValidationResult.ACCEPT
+                  : reject("Aggregator signature is invalid");
+            });
+  }
+
+  private SafeFuture<InternalValidationResult> validate(
+      final SignedAggregateAndProofPq signedAggregate,
+      final ValidatableAttestation attestation,
+      final SignatureCheck signatureCheck) {
     final AggregateAndProofPq aggregateAndProof = signedAggregate.getMessage();
     final AttestationPq aggregate = aggregateAndProof.getAggregate();
     final AttestationData data = aggregate.getData();
@@ -118,7 +213,8 @@ public class AggregateAttestationValidatorPq {
                 return completedFuture(ignore("No state to validate the aggregate against"));
               }
               final InternalValidationResult pqResult =
-                  validateAgainstState(signedAggregate, attestation, maybeState.get());
+                  validateAgainstState(
+                      signedAggregate, attestation, maybeState.get(), signatureCheck);
               if (!pqResult.isAccept()) {
                 return completedFuture(pqResult);
               }
@@ -147,9 +243,78 @@ public class AggregateAttestationValidatorPq {
   private InternalValidationResult validateAgainstState(
       final SignedAggregateAndProofPq signedAggregate,
       final ValidatableAttestation attestation,
-      final BeaconState state) {
+      final BeaconState state,
+      final SignatureCheck signatureCheck) {
     final AggregateAndProofPq aggregateAndProof = signedAggregate.getMessage();
     final AttestationPq aggregate = aggregateAndProof.getAggregate();
+    final AttestationData data = aggregate.getData();
+    final AttestationUtilPq attestationUtil =
+        (AttestationUtilPq) spec.atSlot(data.getSlot()).getAttestationUtil();
+
+    final InternalValidationResult aggregatorResult =
+        validateAggregator(
+            state,
+            aggregateAndProof.getAggregatorIndex(),
+            aggregate,
+            committeeSize -> PqMeasurement.aggregateCommittee(signedAggregate, committeeSize));
+    if (!aggregatorResult.isAccept()) {
+      return aggregatorResult;
+    }
+    // [REJECT] The aggregator signature is valid
+    final Bytes proof = aggregateAndProof.getProof();
+    final boolean signatureValid =
+        switch (signatureCheck) {
+          case OVER_AGGREGATE_AND_PROOF ->
+              isAggregatorSignatureValid(
+                  state,
+                  aggregateAndProof,
+                  aggregateAndProof.getAggregatorIndex(),
+                  data,
+                  signedAggregate.getSignature());
+          // The header is rebuilt from the proof, so a valid signature also shows that this is
+          // the proof the aggregator committed to
+          case OVER_HEADER ->
+              isAggregatorSignatureValid(
+                  state,
+                  SchemaDefinitionsPq.required(spec.atSlot(data.getSlot()).getSchemaDefinitions())
+                      .getPqAttestationSchemas()
+                      .getProofBroadcastSchemas()
+                      .getAggregateHeaderSchema()
+                      .create(
+                          aggregateAndProof.getAggregatorIndex(),
+                          aggregate,
+                          ProofChunks.computeProofChunksRoot(proof)),
+                  aggregateAndProof.getAggregatorIndex(),
+                  data,
+                  signedAggregate.getSignature());
+          case ALREADY_VERIFIED -> true;
+        };
+    if (!signatureValid) {
+      return reject("Aggregator signature is invalid");
+    }
+    // [REJECT] The aggregate stark is valid
+    if (!PqMeasurement.timeAggregateProofVerification(
+        signedAggregate,
+        () -> attestationUtil.isValidAggregateProof(state, aggregate, proof).isSuccessful())) {
+      return reject("Aggregate proof is invalid");
+    }
+    attestation.setAggregateProof(proof);
+    attestation.setIndexedAttestation(attestationUtil.getIndexedAttestation(state, aggregate));
+    attestation.saveCommitteeShufflingSeedAndCommitteesSize(state);
+    attestation.setValidIndexedAttestation();
+    return InternalValidationResult.ACCEPT;
+  }
+
+  /**
+   * The checks on an aggregate and its aggregator that need neither signature nor proof.
+   *
+   * @param committeeSize told the size of the aggregate's committee once it is read
+   */
+  private InternalValidationResult validateAggregator(
+      final BeaconState state,
+      final UInt64 aggregatorIndex,
+      final AttestationPq aggregate,
+      final IntConsumer committeeSize) {
     final AttestationData data = aggregate.getData();
     final UInt64 committeeIndex = aggregate.getFirstCommitteeIndex();
     final AttestationUtilPq attestationUtil =
@@ -167,7 +332,7 @@ public class AggregateAttestationValidatorPq {
     }
     // [REJECT] The number of aggregation bits matches the committee size
     final IntList committee = spec.getBeaconCommittee(state, data.getSlot(), committeeIndex);
-    PqMeasurement.aggregateCommittee(signedAggregate, committee.size());
+    committeeSize.accept(committee.size());
     if (aggregate.getAggregationBits().size() != committee.size()) {
       return reject(
           "Aggregation bits length %s does not match committee size %s",
@@ -178,38 +343,32 @@ public class AggregateAttestationValidatorPq {
       return reject("Aggregate has no participants");
     }
     // [REJECT] The validator is one of the committee's aggregators
-    if (!attestationUtil.isAggregator(
-        state, data.getSlot(), committeeIndex, aggregateAndProof.getAggregatorIndex())) {
+    if (!attestationUtil.isAggregator(state, data.getSlot(), committeeIndex, aggregatorIndex)) {
       return reject("Validator is not selected as aggregator");
     }
-    // [REJECT] The aggregator signature is valid
+    return InternalValidationResult.ACCEPT;
+  }
+
+  /** Whether the aggregator signed {@code message} at its aggregate leaf of the slot. */
+  private boolean isAggregatorSignatureValid(
+      final BeaconState state,
+      final Merkleizable message,
+      final UInt64 aggregatorIndex,
+      final AttestationData data,
+      final Bytes signature) {
     final Bytes32 domain =
         spec.getDomain(
             Domain.AGGREGATE_AND_PROOF,
             data.getTarget().getEpoch(),
             state.getFork(),
             state.getGenesisValidatorsRoot());
-    if (!gossipValidationHelper.isXmssSignatureValidWithRespectToValidatorIndex(
-        spec.atSlot(data.getSlot()).miscHelpers().computeSigningRoot(aggregateAndProof, domain),
-        aggregateAndProof.getAggregatorIndex(),
+    return gossipValidationHelper.isXmssSignatureValidWithRespectToValidatorIndex(
+        spec.atSlot(data.getSlot()).miscHelpers().computeSigningRoot(message, domain),
+        aggregatorIndex,
         gossipValidationHelper.computeXmssLeafIndex(
             data.getSlot(), LEAF_OFFSET_AGGREGATE_AND_PROOF),
-        signedAggregate.getSignature(),
-        state)) {
-      return reject("Aggregator signature is invalid");
-    }
-    // [REJECT] The aggregate stark is valid
-    final Bytes proof = aggregateAndProof.getProof();
-    if (!PqMeasurement.timeAggregateProofVerification(
-        signedAggregate,
-        () -> attestationUtil.isValidAggregateProof(state, aggregate, proof).isSuccessful())) {
-      return reject("Aggregate proof is invalid");
-    }
-    attestation.setAggregateProof(proof);
-    attestation.setIndexedAttestation(attestationUtil.getIndexedAttestation(state, aggregate));
-    attestation.saveCommitteeShufflingSeedAndCommitteesSize(state);
-    attestation.setValidIndexedAttestation();
-    return InternalValidationResult.ACCEPT;
+        signature,
+        state);
   }
 
   private record AggregatorIndexAndEpoch(UInt64 aggregatorIndex, UInt64 epoch) {}

@@ -2263,7 +2263,10 @@ public class BeaconChainController extends Service implements BeaconChainControl
         spec.isMilestoneSupported(SpecMilestone.PQ)
             ? Optional.of(
                 new AggregateAttestationValidatorPq(
-                    spec, attestationValidator, gossipValidationHelper))
+                    spec,
+                    attestationValidator,
+                    gossipValidationHelper,
+                    beaconConfig.eth2NetworkConfig().isPqWaggleAggregatesEnabled()))
             : Optional.empty();
     attestationManager =
         AttestationManager.create(

@@ -35,6 +35,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestat
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AggregateAndProofPq;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateHeader;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
 import tech.pegasys.teku.spec.signatures.SigningRootUtil;
@@ -106,6 +107,16 @@ public class LocalXmssSigner implements XmssSigner {
         perSlotLeaf(
             aggregateAndProof.getAggregate().getData().getSlot(), LEAF_OFFSET_AGGREGATE_AND_PROOF),
         signingRootUtil.signingRootForSignAggregateAndProofPq(aggregateAndProof, forkInfo));
+  }
+
+  @Override
+  public SafeFuture<XmssSignature> signAggregateHeader(
+      final AggregateHeader aggregateHeader, final ForkInfo forkInfo) {
+    return sign(
+        "aggregate header",
+        perSlotLeaf(
+            aggregateHeader.getAggregate().getData().getSlot(), LEAF_OFFSET_AGGREGATE_AND_PROOF),
+        signingRootUtil.signingRootForSignAggregateHeader(aggregateHeader, forkInfo));
   }
 
   @Override

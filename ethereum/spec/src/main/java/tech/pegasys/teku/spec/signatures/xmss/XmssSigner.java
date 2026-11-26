@@ -23,6 +23,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestat
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AggregateAndProofPq;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateHeader;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 import tech.pegasys.teku.xmss.XmssSignature;
@@ -48,6 +49,13 @@ public interface XmssSigner {
   /** get_aggregate_and_proof_signature: offset {@code LEAF_OFFSET_AGGREGATE_AND_PROOF}. */
   SafeFuture<XmssSignature> signAggregateAndProof(
       AggregateAndProofPq aggregateAndProof, ForkInfo forkInfo);
+
+  /**
+   * get_aggregate_header_signature, of fast proof broadcast: the same leaf as {@link
+   * #signAggregateAndProof}, which it replaces. A validator signs one or the other for a slot,
+   * never both.
+   */
+  SafeFuture<XmssSignature> signAggregateHeader(AggregateHeader aggregateHeader, ForkInfo forkInfo);
 
   /** get_payload_attestation_message_signature: offset {@code LEAF_OFFSET_PTC_ATTESTER}. */
   SafeFuture<XmssSignature> signPayloadAttestationData(

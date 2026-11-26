@@ -521,7 +521,8 @@ public class ValidatorClientService extends Service {
             validatorApiChannel,
             validatorDutyMetrics,
             dvtSelectionsEndpointEnabled,
-            Optional.of(asyncRunner));
+            Optional.of(asyncRunner),
+            config.getValidatorConfig().isPqWaggleAggregatesEnabled());
     final BeaconCommitteeSubscriptions beaconCommitteeSubscriptions =
         new BeaconCommitteeSubscriptions(validatorApiChannel);
     final Function<Bytes32, SlotBasedScheduledDuties<AttestationProductionDuty, AggregationDuty>>

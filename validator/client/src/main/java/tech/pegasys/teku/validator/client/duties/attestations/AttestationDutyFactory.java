@@ -36,6 +36,7 @@ public class AttestationDutyFactory
   private final ValidatorDutyMetrics validatorDutyMetrics;
   private final boolean isDvtEnabled;
   private final Optional<AsyncRunner> asyncRunner;
+  private final boolean pqWaggleAggregatesEnabled;
 
   public AttestationDutyFactory(
       final Spec spec,
@@ -49,11 +50,13 @@ public class AttestationDutyFactory
         validatorApiChannel,
         validatorDutyMetrics,
         isDvtEnabled,
-        Optional.empty());
+        Optional.empty(),
+        false);
   }
 
   /**
    * @param asyncRunner staggers PQ aggregators by their aggregation committee position
+   * @param pqWaggleAggregatesEnabled fast proof broadcast is on: aggregators sign the header
    */
   public AttestationDutyFactory(
       final Spec spec,
@@ -61,13 +64,15 @@ public class AttestationDutyFactory
       final ValidatorApiChannel validatorApiChannel,
       final ValidatorDutyMetrics validatorDutyMetrics,
       final boolean isDvtEnabled,
-      final Optional<AsyncRunner> asyncRunner) {
+      final Optional<AsyncRunner> asyncRunner,
+      final boolean pqWaggleAggregatesEnabled) {
     this.spec = spec;
     this.forkProvider = forkProvider;
     this.validatorApiChannel = validatorApiChannel;
     this.validatorDutyMetrics = validatorDutyMetrics;
     this.isDvtEnabled = isDvtEnabled;
     this.asyncRunner = asyncRunner;
+    this.pqWaggleAggregatesEnabled = pqWaggleAggregatesEnabled;
   }
 
   @Override
@@ -103,7 +108,8 @@ public class AttestationDutyFactory
         VALIDATOR_LOGGER,
         new BatchAttestationSendingStrategy<>(validatorApiChannel::sendAggregateAndProofs),
         validatorDutyMetrics,
-        asyncRunner);
+        asyncRunner,
+        pqWaggleAggregatesEnabled);
   }
 
   @Override

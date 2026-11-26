@@ -220,7 +220,8 @@ public class GossipBeaconAggregateAndProofTestExecutor implements TestExecutor {
         new AggregateAttestationValidator(
             spec, attestationValidator, AsyncBLSSignatureVerifier.wrap(blsVerifier));
     final AggregateAttestationValidatorPq pqAggregateValidator =
-        new AggregateAttestationValidatorPq(spec, attestationValidator, gossipValidationHelper);
+        new AggregateAttestationValidatorPq(
+            spec, attestationValidator, gossipValidationHelper, false);
     final boolean isPq = spec.getGenesisSchemaDefinitions() instanceof SchemaDefinitionsPq;
 
     for (final GossipBeaconAggregateAndProofMetaData.Message message : metaData.getMessages()) {

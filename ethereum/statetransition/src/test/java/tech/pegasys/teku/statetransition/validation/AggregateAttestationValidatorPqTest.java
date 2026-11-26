@@ -31,19 +31,25 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
+import tech.pegasys.teku.infrastructure.ssz.Merkleizable;
 import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvent;
 import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvents;
 import tech.pegasys.teku.infrastructure.telemetry.TimePoint;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.constants.Domain;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.blocks.StateAndBlockSummary;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AggregateAndProofPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.PqAttestationSchemas;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggregateAndProofPq;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofBroadcastSchemas;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
 import tech.pegasys.teku.spec.generator.PqTestKeys;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.logic.versions.pq.crypto.XmssSignatureVerifier;
@@ -61,15 +67,22 @@ class AggregateAttestationValidatorPqTest {
   private static final UInt64 PQ_FORK_EPOCH = UInt64.ONE;
   private static final UInt64 COMMITTEE_INDEX = UInt64.ZERO;
 
-  /** Accepts a stub signature that carries the expected leaf. */
-  private static final XmssSignatureVerifier LEAF_CHECKING_VERIFIER =
-      (publicKey, leafIndex, message, signature) ->
-          XmssSignatureVerifier.getLeafIndex(signature).equals(leafIndex);
+  /** The messages signatures were verified over, in order. */
+  private final List<Bytes32> verifiedMessages = new ArrayList<>();
+
+  /** Accepts a stub signature that carries the expected leaf, and records what it was over. */
+  private final XmssSignatureVerifier leafCheckingVerifier =
+      (publicKey, leafIndex, message, signature) -> {
+        verifiedMessages.add(message);
+        return XmssSignatureVerifier.getLeafIndex(signature).equals(leafIndex);
+      };
 
   private final Spec spec = TestSpecFactory.createMinimalWithPqForkEpoch(PQ_FORK_EPOCH);
   private StorageSystem storageSystem;
   private GossipValidationHelper gossipValidationHelper;
+  private AttestationValidator attestationValidator;
   private AggregateAttestationValidatorPq validator;
+  private AggregateAttestationValidatorPq waggleValidator;
   private StateAndBlockSummary head;
 
   @BeforeEach
@@ -92,15 +105,19 @@ class AggregateAttestationValidatorPqTest {
             spec,
             storageSystem.recentChainData(),
             storageSystem.getMetricsSystem(),
-            LEAF_CHECKING_VERIFIER);
-    final AttestationValidator attestationValidator =
+            leafCheckingVerifier);
+    attestationValidator =
         new AttestationValidator(
             spec,
             AsyncBLSSignatureVerifier.wrap(BLSSignatureVerifier.NOOP),
             gossipValidationHelper,
             Map.of());
     validator =
-        new AggregateAttestationValidatorPq(spec, attestationValidator, gossipValidationHelper);
+        new AggregateAttestationValidatorPq(
+            spec, attestationValidator, gossipValidationHelper, false);
+    waggleValidator =
+        new AggregateAttestationValidatorPq(
+            spec, attestationValidator, gossipValidationHelper, true);
   }
 
   @AfterEach
@@ -252,6 +269,119 @@ class AggregateAttestationValidatorPqTest {
 
   private static PqMeasurement.Vote vote(final SignedAggregateAndProofPq signed) {
     return PqMeasurement.Vote.of(signed.getMessage().getAggregate());
+  }
+
+  @Test
+  void anAggregateSignedInTheForksOwnWayIsVerifiedOverTheAggregateAndProof() {
+    final SignedAggregateAndProofPq signed = signedAggregate(aggregator(), aggregatorLeaf());
+
+    assertThat(safeJoin(validator.validate(signed, validatable(signed))).isAccept()).isTrue();
+
+    assertThat(verifiedMessages).containsExactly(signingRoot(signed.getMessage()));
+  }
+
+  @Test
+  void underFastProofBroadcastAnAggregateIsVerifiedOverItsHeader() {
+    final SignedAggregateAndProofPq signed = signedAggregate(aggregator(), aggregatorLeaf());
+    final ValidatableAttestation attestation = validatable(signed);
+
+    assertThat(safeJoin(waggleValidator.validate(signed, attestation)).isAccept()).isTrue();
+
+    // The header is rebuilt from the proof, so the signature also vouches for the proof
+    assertThat(verifiedMessages).containsExactly(signingRoot(header(signed).getMessage()));
+    assertThat(attestation.isValidIndexedAttestation()).isTrue();
+    assertThat(attestation.getAggregateProof()).contains(signed.getMessage().getProof());
+  }
+
+  @Test
+  void aHeaderFromAnAggregatorIsAcceptedOnItsOwnAndMarksNothingAsSeen() {
+    final SignedAggregateAndProofPq signed = signedAggregate(aggregator(), aggregatorLeaf());
+    final SignedAggregateHeader signedHeader = header(signed);
+
+    assertThat(safeJoin(waggleValidator.validateHeader(signedHeader)).isAccept()).isTrue();
+    assertThat(verifiedMessages).containsExactly(signingRoot(signedHeader.getMessage()));
+
+    // The same header again, as a second peer's first chunk would bring it, is not a duplicate
+    assertThat(safeJoin(waggleValidator.validateHeader(signedHeader)).isAccept()).isTrue();
+  }
+
+  @Test
+  void aHeaderFromOutsideTheAggregationCommitteeIsRejected() {
+    final IntList aggregators = aggregationCommittee();
+    final int outsider =
+        IntStream.range(0, head.getState().getValidators().size())
+            .filter(index -> !aggregators.contains(index))
+            .findFirst()
+            .orElseThrow();
+
+    assertThat(
+            safeJoin(
+                    waggleValidator.validateHeader(
+                        header(signedAggregate(outsider, aggregatorLeaf()))))
+                .isReject())
+        .isTrue();
+    // Rejected before its signature is looked at
+    assertThat(verifiedMessages).isEmpty();
+  }
+
+  @Test
+  void aHeaderSignedAtAnotherLeafIsRejected() {
+    assertThat(
+            safeJoin(
+                    waggleValidator.validateHeader(
+                        header(signedAggregate(aggregator(), aggregatorLeaf().plus(1)))))
+                .isReject())
+        .isTrue();
+  }
+
+  @Test
+  void aCompletedAggregateIsNotVerifiedAgainAndIsThenSeen() {
+    final SignedAggregateAndProofPq signed = signedAggregate(aggregator(), aggregatorLeaf());
+    assertThat(safeJoin(waggleValidator.validateHeader(header(signed))).isAccept()).isTrue();
+    verifiedMessages.clear();
+    final ValidatableAttestation attestation = validatable(signed);
+
+    assertThat(safeJoin(waggleValidator.validateCompleted(signed, attestation)).isAccept())
+        .isTrue();
+
+    assertThat(verifiedMessages).isEmpty();
+    assertThat(attestation.isValidIndexedAttestation()).isTrue();
+    assertThat(attestation.getAggregateProof()).contains(signed.getMessage().getProof());
+    // Now it is seen: the same aggregate, whole or completed again, is ignored
+    assertThat(safeJoin(waggleValidator.validateCompleted(signed, validatable(signed))).isIgnore())
+        .isTrue();
+    assertThat(safeJoin(waggleValidator.validate(signed, validatable(signed))).isIgnore()).isTrue();
+  }
+
+  private SignedAggregateHeader header(final SignedAggregateAndProofPq signed) {
+    final ProofBroadcastSchemas schemas =
+        SchemaDefinitionsPq.required(spec.atSlot(head.getSlot()).getSchemaDefinitions())
+            .getPqAttestationSchemas()
+            .getProofBroadcastSchemas();
+    final AggregateAndProofPq aggregateAndProof = signed.getMessage();
+    return schemas
+        .getSignedAggregateHeaderSchema()
+        .create(
+            schemas
+                .getAggregateHeaderSchema()
+                .create(
+                    aggregateAndProof.getAggregatorIndex(),
+                    aggregateAndProof.getAggregate(),
+                    ProofChunks.computeProofChunksRoot(aggregateAndProof.getProof())),
+            signed.getSignature());
+  }
+
+  private Bytes32 signingRoot(final Merkleizable message) {
+    return Bytes32.wrap(
+        spec.atSlot(head.getSlot())
+            .miscHelpers()
+            .computeSigningRoot(
+                message,
+                spec.getDomain(
+                    Domain.AGGREGATE_AND_PROOF,
+                    spec.computeEpochAtSlot(head.getSlot()),
+                    head.getState().getFork(),
+                    head.getState().getGenesisValidatorsRoot())));
   }
 
   private SignedAggregateAndProofPq signedAggregate(final int aggregator, final UInt64 leaf) {

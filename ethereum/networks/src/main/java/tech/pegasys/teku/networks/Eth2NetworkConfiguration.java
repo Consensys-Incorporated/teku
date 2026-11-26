@@ -170,6 +170,7 @@ public class Eth2NetworkConfiguration {
   private final int pendingPayloadAttestationsMaxQueue;
   private final Optional<LeanVmConfig> leanVm;
   private final Optional<PqTimingConfig> pqTiming;
+  private final boolean pqWaggleAggregatesEnabled;
 
   private Eth2NetworkConfiguration(
       final Spec spec,
@@ -218,7 +219,8 @@ public class Eth2NetworkConfiguration {
       final int dataColumnSidecarExtensionRetentionEpochs,
       final int pendingPayloadAttestationsMaxQueue,
       final Optional<LeanVmConfig> leanVm,
-      final Optional<PqTimingConfig> pqTiming) {
+      final Optional<PqTimingConfig> pqTiming,
+      final boolean pqWaggleAggregatesEnabled) {
     this.spec = spec;
     this.stateBoostrapConfig = stateBoostrapConfig;
     this.startupTargetPeerCount = startupTargetPeerCount;
@@ -272,6 +274,7 @@ public class Eth2NetworkConfiguration {
     this.pendingPayloadAttestationsMaxQueue = pendingPayloadAttestationsMaxQueue;
     this.leanVm = leanVm;
     this.pqTiming = pqTiming;
+    this.pqWaggleAggregatesEnabled = pqWaggleAggregatesEnabled;
 
     LOG.debug("Attestation wait time limit in ratchet: {} ms", attestationWaitLimitMillis);
 
@@ -400,6 +403,15 @@ public class Eth2NetworkConfiguration {
     return pqTiming;
   }
 
+  /**
+   * Fast proof broadcast (a draft): PQ aggregates travel over Waggle in chunks in place of the
+   * beacon_aggregate_and_proof gossip topic, and aggregators sign a header that commits to the
+   * chunks. Every node and validator client of a network must agree on it.
+   */
+  public boolean isPqWaggleAggregatesEnabled() {
+    return pqWaggleAggregatesEnabled;
+  }
+
   public boolean isLightClientServerEnabled() {
     return lightClientServerEnabled;
   }
@@ -494,6 +506,7 @@ public class Eth2NetworkConfiguration {
         && rustKzgEnabled == that.rustKzgEnabled
         && Objects.equals(leanVm, that.leanVm)
         && Objects.equals(pqTiming, that.pqTiming)
+        && pqWaggleAggregatesEnabled == that.pqWaggleAggregatesEnabled
         && Objects.equals(spec, that.spec)
         && Objects.equals(stateBoostrapConfig, that.stateBoostrapConfig)
         && Objects.equals(discoveryBootnodes, that.discoveryBootnodes)
@@ -560,7 +573,8 @@ public class Eth2NetworkConfiguration {
         rustKzgEnabled,
         dataColumnSidecarExtensionRetentionEpochs,
         leanVm,
-        pqTiming);
+        pqTiming,
+        pqWaggleAggregatesEnabled);
   }
 
   public static class Builder {
@@ -624,6 +638,7 @@ public class Eth2NetworkConfiguration {
     private OptionalInt pendingPayloadAttestationsMaxQueue = OptionalInt.empty();
     private Optional<LeanVmConfig> leanVm = Optional.empty();
     private Optional<PqTimingConfig> pqTiming = Optional.empty();
+    private boolean pqWaggleAggregatesEnabled = false;
 
     public void spec(final Spec spec) {
       this.spec = spec;
@@ -738,7 +753,8 @@ public class Eth2NetworkConfiguration {
           dataColumnSidecarExtensionRetentionEpochs,
           pendingPayloadAttestationsMaxQueue.orElse(DEFAULT_MAX_QUEUE_PENDING_PAYLOAD_ATTESTATIONS),
           leanVm,
-          pqTiming);
+          pqTiming,
+          pqWaggleAggregatesEnabled);
     }
 
     private boolean resolvePrepareBlockProductionAbility(
@@ -1436,6 +1452,11 @@ public class Eth2NetworkConfiguration {
 
     public Builder pqTiming(final Optional<PqTimingConfig> pqTiming) {
       this.pqTiming = pqTiming;
+      return this;
+    }
+
+    public Builder pqWaggleAggregatesEnabled(final boolean pqWaggleAggregatesEnabled) {
+      this.pqWaggleAggregatesEnabled = pqWaggleAggregatesEnabled;
       return this;
     }
 

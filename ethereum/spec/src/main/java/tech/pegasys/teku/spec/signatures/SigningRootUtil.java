@@ -31,6 +31,7 @@ import tech.pegasys.teku.spec.datastructures.operations.AggregateAndProof;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.operations.VoluntaryExit;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AggregateAndProofPq;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateHeader;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 
@@ -114,6 +115,22 @@ public class SigningRootUtil {
             forkInfo.getFork(),
             forkInfo.getGenesisValidatorsRoot());
     return spec.atSlot(slot).miscHelpers().computeSigningRoot(aggregateAndProof, domain);
+  }
+
+  /**
+   * What an aggregator signs under fast proof broadcast: the header, under the domain of the {@code
+   * AggregateAndProof} it stands in for.
+   */
+  public Bytes signingRootForSignAggregateHeader(
+      final AggregateHeader aggregateHeader, final ForkInfo forkInfo) {
+    final UInt64 slot = aggregateHeader.getAggregate().getData().getSlot();
+    final Bytes32 domain =
+        spec.getDomain(
+            Domain.AGGREGATE_AND_PROOF,
+            spec.computeEpochAtSlot(slot),
+            forkInfo.getFork(),
+            forkInfo.getGenesisValidatorsRoot());
+    return spec.atSlot(slot).miscHelpers().computeSigningRoot(aggregateHeader, domain);
   }
 
   public Bytes signingRootForSignVoluntaryExit(

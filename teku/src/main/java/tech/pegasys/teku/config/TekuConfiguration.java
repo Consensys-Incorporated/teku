@@ -261,6 +261,9 @@ public class TekuConfiguration {
       // PQ keys find their records in a devnet's XMSS cache by the genesis validators
       validatorConfigBuilder.pqGenesisState(
           eth2NetworkConfiguration.getNetworkBoostrapConfig().getGenesisState());
+      // The validator client signs what the beacon node's network expects of an aggregator
+      validatorConfigBuilder.pqWaggleAggregatesEnabled(
+          eth2NetworkConfiguration.isPqWaggleAggregatesEnabled());
       final ValidatorConfig validatorConfig = validatorConfigBuilder.build();
 
       final P2PConfig p2PConfig = p2pConfigBuilder.build();

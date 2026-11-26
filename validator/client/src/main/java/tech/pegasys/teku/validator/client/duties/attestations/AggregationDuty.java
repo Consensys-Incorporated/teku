@@ -35,6 +35,8 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AggregateAnd
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationAndProofPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.PqAttestationSchemas;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggregateAndProofPq;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateHeader;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks;
 import tech.pegasys.teku.spec.logic.common.util.ForkChoiceUtil;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
@@ -59,6 +61,7 @@ public class AggregationDuty implements Duty {
   private final SendingStrategy<SignedAggregateAndProof> sendingStrategy;
   private final ValidatorDutyMetrics validatorDutyMetrics;
   private final Optional<AsyncRunner> asyncRunner;
+  private final boolean pqWaggleAggregatesEnabled;
 
   public AggregationDuty(
       final Spec spec,
@@ -78,12 +81,14 @@ public class AggregationDuty implements Duty {
         validatorLogger,
         sendingStrategy,
         validatorDutyMetrics,
-        Optional.empty());
+        Optional.empty(),
+        false);
   }
 
   /**
    * @param asyncRunner delays each PQ aggregator by its position in the aggregation committee;
    *     without it, every aggregator aggregates when the duty runs
+   * @param pqWaggleAggregatesEnabled fast proof broadcast is on: aggregators sign the header
    */
   public AggregationDuty(
       final Spec spec,
@@ -94,7 +99,8 @@ public class AggregationDuty implements Duty {
       final ValidatorLogger validatorLogger,
       final SendingStrategy<SignedAggregateAndProof> sendingStrategy,
       final ValidatorDutyMetrics validatorDutyMetrics,
-      final Optional<AsyncRunner> asyncRunner) {
+      final Optional<AsyncRunner> asyncRunner,
+      final boolean pqWaggleAggregatesEnabled) {
     this.spec = spec;
     this.slot = slot;
     this.validatorApiChannel = validatorApiChannel;
@@ -104,6 +110,7 @@ public class AggregationDuty implements Duty {
     this.sendingStrategy = sendingStrategy;
     this.validatorDutyMetrics = validatorDutyMetrics;
     this.asyncRunner = asyncRunner;
+    this.pqWaggleAggregatesEnabled = pqWaggleAggregatesEnabled;
   }
 
   @Override
@@ -245,7 +252,14 @@ public class AggregationDuty implements Duty {
             error -> ProductionResult.failure(aggregator.validator().getPublicKey(), error));
   }
 
-  /** get_aggregate_and_proof and its XMSS signature at the aggregate leaf. */
+  /**
+   * get_aggregate_and_proof and its XMSS signature at the aggregate leaf.
+   *
+   * <p>Under fast proof broadcast the signature is the one of get_aggregate_header_signature: over
+   * the {@link AggregateHeader}, which holds the root of the chunked proof in place of the proof.
+   * The aggregate is still handed to the beacon node as a {@link SignedAggregateAndProofPq}, which
+   * carries the proof the node needs to cut into chunks; only what its signature covers differs.
+   */
   private SafeFuture<ProductionResult<SignedAggregateAndProofPq>> signPqAggregate(
       final CommitteeAggregator aggregator,
       final XmssSigner xmssSigner,
@@ -262,7 +276,19 @@ public class AggregationDuty implements Duty {
                 aggregateWithProof.getProof());
     return forkProvider
         .getForkInfo(slot)
-        .thenCompose(forkInfo -> xmssSigner.signAggregateAndProof(aggregateAndProof, forkInfo))
+        .thenCompose(
+            forkInfo ->
+                pqWaggleAggregatesEnabled
+                    ? xmssSigner.signAggregateHeader(
+                        schemas
+                            .getProofBroadcastSchemas()
+                            .getAggregateHeaderSchema()
+                            .create(
+                                aggregateAndProof.getAggregatorIndex(),
+                                aggregateAndProof.getAggregate(),
+                                ProofChunks.computeProofChunksRoot(aggregateAndProof.getProof())),
+                        forkInfo)
+                    : xmssSigner.signAggregateAndProof(aggregateAndProof, forkInfo))
         .thenApply(
             signature ->
                 ProductionResult.success(

@@ -13,15 +13,21 @@
 
 package tech.pegasys.teku.spec.signatures;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSPublicKey;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateHeader;
+import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.xmss.XmssSignature;
 
 class SlashingProtectedXmssSignerTest {
   private final DataStructureUtil dataStructureUtil =
@@ -33,6 +39,18 @@ class SlashingProtectedXmssSignerTest {
 
   private final SlashingProtectedXmssSigner signer =
       new SlashingProtectedXmssSigner(publicKey, slashingProtector, delegate);
+
+  @Test
+  void signAggregateHeader_shouldDelegateWithoutSlashingProtection() {
+    // As signAggregateAndProof, which it replaces: an aggregate is not slashable
+    final AggregateHeader aggregateHeader = mock(AggregateHeader.class);
+    final ForkInfo forkInfo = dataStructureUtil.randomForkInfo();
+    final SafeFuture<XmssSignature> signing = new SafeFuture<>();
+    when(delegate.signAggregateHeader(aggregateHeader, forkInfo)).thenReturn(signing);
+
+    assertThat(signer.signAggregateHeader(aggregateHeader, forkInfo)).isSameAs(signing);
+    verifyNoInteractions(slashingProtector);
+  }
 
   @Test
   void delete_shouldDeleteDelegateAndLeaveEvictionToBlsSigner() {

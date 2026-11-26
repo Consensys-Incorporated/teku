@@ -41,6 +41,8 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AggregateAnd
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.PqAttestationSchemas;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggregateAndProofPq;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateHeader;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.logic.common.util.ForkChoiceUtil;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
@@ -126,6 +128,56 @@ class AggregationDutyPqTest {
   }
 
   @Test
+  void shouldSignTheHeaderUnderFastProofBroadcastAndPublishTheAggregateWithItsProof() {
+    final AggregationDuty waggleDuty =
+        new AggregationDuty(
+            spec,
+            SLOT,
+            validatorApiChannel,
+            new AggregatorsGroupedByCommittee(),
+            forkProvider,
+            validatorLogger,
+            new BatchAttestationSendingStrategy<>(validatorApiChannel::sendAggregateAndProofs),
+            ValidatorDutyMetrics.create(new StubMetricsSystem()),
+            Optional.empty(),
+            true);
+    final AttestationPq aggregate = (AttestationPq) dataStructureUtil.randomAttestation();
+    final AttestationData attestationData = aggregate.getData();
+    final Bytes proof = dataStructureUtil.randomBytes(1_000);
+    final XmssSignature signature =
+        XmssSignature.fromBytes(dataStructureUtil.randomXmssSignature().getBytes());
+    when(validatorApiChannel.createPqAggregate(
+            SLOT, attestationData.hashTreeRoot(), UInt64.valueOf(2)))
+        .thenReturn(
+            completedFuture(
+                Optional.of(schemas.getAttestationAndProofSchema().create(aggregate, proof))));
+    // The header commits to the proof through the root of its chunks
+    final AggregateHeader header =
+        schemas
+            .getProofBroadcastSchemas()
+            .getAggregateHeaderSchema()
+            .create(UInt64.valueOf(7), aggregate, ProofChunks.computeProofChunksRoot(proof));
+    when(xmssSigner.signAggregateHeader(header, fork)).thenReturn(completedFuture(signature));
+
+    waggleDuty.addValidator(
+        validator, 7, BLSSignature.empty(), 2, completedFuture(Optional.of(attestationData)));
+    assertThat(waggleDuty.performDuty()).isCompleted();
+
+    // The beacon node still gets the proof, which it cuts into chunks, with the header's signature
+    verify(validatorApiChannel)
+        .sendPqAggregateAndProofs(
+            List.of(
+                schemas
+                    .getSignedAggregateAndProofSchema()
+                    .create(
+                        schemas
+                            .getAggregateAndProofSchema()
+                            .create(UInt64.valueOf(7), aggregate, proof),
+                        signature.toBytes())));
+    verify(xmssSigner, never()).signAggregateAndProof(any(), any());
+  }
+
+  @Test
   void shouldPublishEachAggregateOnceSigned() {
     final XmssSigner otherSigner = mock(XmssSigner.class);
     final Validator otherValidator =
@@ -195,7 +247,8 @@ class AggregationDutyPqTest {
             validatorLogger,
             new BatchAttestationSendingStrategy<>(validatorApiChannel::sendAggregateAndProofs),
             ValidatorDutyMetrics.create(new StubMetricsSystem()),
-            Optional.of(asyncRunner));
+            Optional.of(asyncRunner),
+            false);
     final SignedAggregateAndProofPq signed = prepareAggregate(xmssSigner, 7, 2, new SafeFuture<>());
     final AttestationData data = signed.getMessage().getAggregate().getData();
     duty.addValidator(validator, 7, BLSSignature.empty(), 2, 3, completedFuture(Optional.of(data)));
@@ -230,7 +283,8 @@ class AggregationDutyPqTest {
             validatorLogger,
             new BatchAttestationSendingStrategy<>(validatorApiChannel::sendAggregateAndProofs),
             ValidatorDutyMetrics.create(new StubMetricsSystem()),
-            Optional.of(asyncRunner));
+            Optional.of(asyncRunner),
+            false);
     final SignedAggregateAndProofPq signed = prepareAggregate(xmssSigner, 7, 2, new SafeFuture<>());
     final AttestationData data = signed.getMessage().getAggregate().getData();
     duty.addValidator(validator, 7, BLSSignature.empty(), 2, 0, completedFuture(Optional.of(data)));

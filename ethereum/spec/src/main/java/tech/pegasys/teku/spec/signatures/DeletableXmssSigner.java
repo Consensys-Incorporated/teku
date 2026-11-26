@@ -27,6 +27,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestat
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AggregateAndProofPq;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateHeader;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
 import tech.pegasys.teku.xmss.XmssPublicKey;
@@ -78,6 +79,12 @@ public class DeletableXmssSigner implements XmssSigner {
   public SafeFuture<XmssSignature> signAggregateAndProof(
       final AggregateAndProofPq aggregateAndProof, final ForkInfo forkInfo) {
     return whileActive(() -> delegate.signAggregateAndProof(aggregateAndProof, forkInfo));
+  }
+
+  @Override
+  public SafeFuture<XmssSignature> signAggregateHeader(
+      final AggregateHeader aggregateHeader, final ForkInfo forkInfo) {
+    return whileActive(() -> delegate.signAggregateHeader(aggregateHeader, forkInfo));
   }
 
   @Override
