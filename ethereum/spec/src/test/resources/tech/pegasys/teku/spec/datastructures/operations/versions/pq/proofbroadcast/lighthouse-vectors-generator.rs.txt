@@ -1,0 +1,122 @@
+// How lighthouse-vectors.txt was made. Not compiled by Teku: it is a Rust program for a Lighthouse checkout.
+//
+// 1. Check out https://github.com/kamilsa/lighthouse at 88690e9320 (branch leanvm-proof-broadcast).
+// 2. Save this file as vecgen/src/main.rs, and beside it vecgen/Cargo.toml:
+//
+//      [package]
+//      name = "vecgen"
+//      version = "0.0.0"
+//      edition = "2024"
+//      publish = false
+//
+//      [dependencies]
+//      ethereum_ssz = { workspace = true }
+//      snap = { workspace = true }
+//      ssz_types = { workspace = true }
+//      tree_hash = { workspace = true }
+//      types = { workspace = true }
+//
+// 3. Add "vecgen" to the workspace members in the root Cargo.toml.
+// 4. cargo run -q -p vecgen > lighthouse-vectors.txt, and keep the two comment lines at its top.
+//
+// networking/eth2's lighthouse-piece-vectors.txt is the piece_* lines of the first block.
+
+//! Prints fast-proof-broadcast vectors from Lighthouse's own types, for another client to reproduce.
+use ssz::{Decode, Encode, ProgressiveBitList};
+use ssz_types::VariableList;
+use tree_hash::TreeHash;
+use types::{
+    AggregateHeader, AggregateId, AggregatePiece, AttestationData, AttestationPq,
+    AttestationProof, Checkpoint, CommitteeBitsPq, Epoch, Hash256, MainnetEthSpec, ProofChunk,
+    ProofChunkBitmap, ProofChunkMetadata, SignedAggregateHeader, SigningData, Slot, XmssSignature,
+    compute_proof_chunks_root,
+};
+
+type E = MainnetEthSpec;
+
+fn hex(bytes: &[u8]) -> String {
+    format!("0x{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+fn main() {
+    for len in [1_000usize, 200_000] {
+        let proof =
+            AttestationProof::<E>::new((0..len).map(|i| (i % 251) as u8).collect()).unwrap();
+        let root = compute_proof_chunks_root::<E>(&proof).unwrap();
+        println!("proof_len={len}");
+        println!("proof_chunks_root={}", hex(root.as_slice()));
+
+        let mut aggregation_bits = ProgressiveBitList::with_capacity(300);
+        for bit in [0usize, 3, 257, 299] {
+            aggregation_bits.set(bit, true).unwrap();
+        }
+        let mut committee_bits = CommitteeBitsPq::<E>::default();
+        committee_bits.set(1, true).unwrap();
+        let header: AggregateHeader<E> = AggregateHeader {
+            aggregator_index: 7,
+            aggregate: AttestationPq {
+                aggregation_bits,
+                data: AttestationData {
+                    slot: Slot::new(5),
+                    index: 1,
+                    beacon_block_root: Hash256::repeat_byte(0x11),
+                    source: Checkpoint { epoch: Epoch::new(0), root: Hash256::repeat_byte(0x22) },
+                    target: Checkpoint { epoch: Epoch::new(0), root: Hash256::repeat_byte(0x33) },
+                },
+                committee_bits,
+            },
+            proof_chunks_root: root,
+        };
+        let signature_bytes: Vec<u8> = (0..2404usize).map(|i| (i % 253) as u8).collect();
+        let signed_header: SignedAggregateHeader<E> = SignedAggregateHeader {
+            message: header.clone(),
+            signature: XmssSignature::from_ssz_bytes(&signature_bytes).unwrap(),
+        };
+        println!("header_ssz={}", hex(&header.as_ssz_bytes()));
+        println!("header_root={}", hex(header.tree_hash_root().as_slice()));
+        let signing_root = SigningData {
+            object_root: header.tree_hash_root(),
+            domain: Hash256::repeat_byte(0x09),
+        }
+        .tree_hash_root();
+        println!("signing_root={}", hex(signing_root.as_slice()));
+        println!("signed_header_ssz={}", hex(&signed_header.as_ssz_bytes()));
+
+        let id = AggregateId {
+            slot: Slot::new(5),
+            aggregator_index: 7,
+            header_root: header.tree_hash_root(),
+        };
+        println!("aggregate_id={}", hex(&id.as_ssz_bytes()));
+
+        let mut have = ProofChunkBitmap::new();
+        for bit in [0usize, 9, 63] {
+            have.set(bit, true).unwrap();
+        }
+        let mut request = ProofChunkBitmap::new();
+        request.set(8, true).unwrap();
+        println!("metadata={}", hex(&ProofChunkMetadata { have, request }.as_ssz_bytes()));
+
+        let (chunks, built_root) = ProofChunk::build_proof_chunks::<E>(&proof).unwrap();
+        assert_eq!(built_root, root);
+        for index in [0usize, 5, 62, 63] {
+            println!("chunk_{index}={}", hex(&chunks[index].as_ssz_bytes()));
+        }
+        let with_header = AggregatePiece::<E> {
+            signed_header: VariableList::new(vec![signed_header.clone()]).unwrap(),
+            chunk: chunks[5].clone(),
+        };
+        let without_header = AggregatePiece::<E> {
+            signed_header: VariableList::new(vec![]).unwrap(),
+            chunk: chunks[63].clone(),
+        };
+        for (name, piece) in [("with_header", with_header), ("without_header", without_header)] {
+            let ssz = piece.as_ssz_bytes();
+            println!("piece_{name}_ssz={}", hex(&ssz));
+            println!(
+                "piece_{name}_snappy={}",
+                hex(&snap::raw::Encoder::new().compress_vec(&ssz).unwrap())
+            );
+        }
+    }
+}

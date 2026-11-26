@@ -21,6 +21,7 @@ import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashingSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AggregateAndProofPq.AggregateAndProofPqSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationAndProofPq.AttestationAndProofPqSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggregateAndProofPq.SignedAggregateAndProofPqSchema;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofBroadcastSchemas;
 import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
 
 /**
@@ -37,6 +38,7 @@ public class PqAttestationSchemas {
   private final SignedAggregateAndProofPqSchema signedAggregateAndProofSchema;
   private final AttestationAndProofPqSchema attestationAndProofSchema;
   private final PayloadAttestationMessagePqSchema payloadAttestationMessageSchema;
+  private final ProofBroadcastSchemas proofBroadcastSchemas;
 
   public PqAttestationSchemas(final SchemaRegistry schemaRegistry) {
     final SpecConfigPq specConfig = SpecConfigPq.required(schemaRegistry.getSpecConfig());
@@ -56,6 +58,7 @@ public class PqAttestationSchemas {
     this.attestationAndProofSchema =
         new AttestationAndProofPqSchema(attestationSchema, attestationProofSchema);
     this.payloadAttestationMessageSchema = new PayloadAttestationMessagePqSchema(schemaRegistry);
+    this.proofBroadcastSchemas = new ProofBroadcastSchemas(attestationSchema, specConfig);
   }
 
   /** {@code AttestationProof}: the STARK proof of attesters' XMSS signatures. */
@@ -90,5 +93,10 @@ public class PqAttestationSchemas {
 
   public PayloadAttestationMessagePqSchema getPayloadAttestationMessageSchema() {
     return payloadAttestationMessageSchema;
+  }
+
+  /** The schemas of fast proof broadcast, used when aggregates travel over Waggle. */
+  public ProofBroadcastSchemas getProofBroadcastSchemas() {
+    return proofBroadcastSchemas;
   }
 }
