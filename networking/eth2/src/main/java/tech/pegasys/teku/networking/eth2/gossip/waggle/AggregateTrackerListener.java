@@ -1,0 +1,42 @@
+/*
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+
+package tech.pegasys.teku.networking.eth2.gossip.waggle;
+
+import tech.pegasys.teku.networking.p2p.peer.NodeId;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateId;
+
+/**
+ * What an {@link AggregateTracker} reports for metrics and logs. The aggregate events are the ones
+ * Lighthouse logs as {@code PQ aggregate event}, so that a devnet run can compare the two. Called
+ * on the tracker's event thread: must not block.
+ */
+public interface AggregateTrackerListener {
+  AggregateTrackerListener NOOP = new AggregateTrackerListener() {};
+
+  /** An aggregate of a local aggregator started to be disseminated. */
+  default void onPublished(final AggregateId id) {}
+
+  /** A peer sent the first chunk of an aggregate, with its header, which is now checked. */
+  default void onFirstPiece(final AggregateId id, final NodeId peer) {}
+
+  /** Every chunk of an aggregate is in; {@code peer} sent the last one. */
+  default void onReceived(final AggregateId id, final NodeId peer) {}
+
+  /** The complete aggregate was checked: {@code valid}, {@code invalid} or {@code ignored}. */
+  default void onVerified(final AggregateId id, final String outcome) {}
+
+  default void onChunkSent() {}
+
+  default void onChunkReceived() {}
+}

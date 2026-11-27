@@ -1,0 +1,846 @@
+/*
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+
+package tech.pegasys.teku.networking.eth2.gossip.waggle;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.allChunks;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.bits;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.AGGREGATOR;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.SLOT;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.SLOT_MILLIS;
+import static tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks.TOTAL_PROOF_CHUNKS;
+
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.Optional;
+import java.util.Queue;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.IntStream;
+import org.apache.tuweni.bytes.Bytes;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.bytes.Bytes4;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTrackerChain.AggregatorEligibility;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.Decoded;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.TestAggregate;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.Event;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.Node;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.Penalty;
+import tech.pegasys.teku.networking.p2p.peer.NodeId;
+import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
+
+/** One tracker, and puppets that send it what each test needs and record what they get. */
+class AggregateTrackerTest {
+  // 100 bytes per chunk
+  private static final int PROOF_SIZE = 6_400;
+
+  private TrackerTestNetwork network = new TrackerTestNetwork();
+  private Node node;
+  private NodeId us;
+  private TestAggregate aggregate;
+  private NodeId peer1;
+  private NodeId peer2;
+  private NodeId peer3;
+
+  @BeforeEach
+  void setUp() {
+    setUp(1);
+  }
+
+  private void setUp(final long seed) {
+    network = new TrackerTestNetwork();
+    node = network.addNode(0, seed);
+    us = node.id;
+    aggregate = network.util.aggregate(SLOT, AGGREGATOR, PROOF_SIZE, 1);
+    peer1 = addPeer(1);
+    peer2 = addPeer(2);
+    peer3 = addPeer(3);
+  }
+
+  private NodeId addPeer(final int id) {
+    final NodeId peer = network.addPuppet(id);
+    network.connect(us, peer);
+    return peer;
+  }
+
+  // ---- Message checks ---------------------------------------------------------------------------
+
+  @Test
+  void aMalformedObjectIdIsPenalised() {
+    network.sendRaw(
+        peer1,
+        us,
+        Bytes.of(1, 2, 3),
+        Optional.of(network.util.metadata(bits(0), 0)),
+        Optional.empty());
+
+    assertThat(node.penalties).containsExactly(penalty(peer1, AggregatePenalty.MALFORMED_MESSAGE));
+  }
+
+  @Test
+  void piecesThatDoNotDecodeArePenalised() {
+    send(peer1, Optional.empty(), Optional.of(Bytes.fromHexString("0xffffffffffffffff")));
+
+    assertThat(node.penalties).containsExactly(penalty(peer1, AggregatePenalty.MALFORMED_MESSAGE));
+    assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
+  }
+
+  @Test
+  void metadataThatDoesNotDecodeIsPenalised() {
+    send(peer1, Optional.of(Bytes.of(1, 2, 3)), Optional.empty());
+
+    assertThat(node.penalties).containsExactly(penalty(peer1, AggregatePenalty.MALFORMED_MESSAGE));
+  }
+
+  @Test
+  void theAggregateOfAnIneligibleAggregatorIsPenalisedAndNotTracked() {
+    node.chain.setEligibility(AGGREGATOR, AggregatorEligibility.INELIGIBLE);
+
+    announce(peer1, bits(0), 0);
+
+    assertThat(node.penalties)
+        .containsExactly(penalty(peer1, AggregatePenalty.INELIGIBLE_AGGREGATOR));
+    assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
+  }
+
+  @Test
+  void anAggregatorWhoseEligibilityCannotBeToldIsIgnored() {
+    node.chain.setEligibility(AGGREGATOR, AggregatorEligibility.UNKNOWN);
+
+    announce(peer1, bits(0), 0);
+
+    assertThat(node.penalties).isEmpty();
+    assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
+  }
+
+  @ParameterizedTest
+  @CsvSource({"-3, false", "-2, true", "0, true", "1, false"})
+  void onlyAggregatesInTheirTrackingWindowAreTracked(final int slotOffset, final boolean tracked) {
+    final TestAggregate other =
+        network.util.aggregate(
+            UInt64.valueOf(SLOT.longValue() + slotOffset), AGGREGATOR, PROOF_SIZE, 2);
+
+    network.send(
+        peer1, us, other.id(), Optional.of(network.util.metadata(bits(0), 0)), Optional.empty());
+
+    assertThat(node.tracker.isTracking(other.id())).isEqualTo(tracked);
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void aggregatesOfAnotherForkAreIgnored() {
+    node.chain.setForkDigest(Bytes4.fromHexString("0xaabbccdd"));
+
+    announce(peer1, bits(0), 0);
+
+    assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void oneHeaderIsHeldPerSlotAndAggregator() {
+    final TestAggregate equivocation = network.util.aggregate(SLOT, AGGREGATOR, PROOF_SIZE, 2);
+    sendPiece(peer1, aggregate, 0, true);
+
+    network.send(
+        peer2,
+        us,
+        equivocation.id(),
+        Optional.empty(),
+        Optional.of(network.util.piece(equivocation, 0, true)));
+
+    assertThat(node.tracker.holdsHeader(aggregate.id())).isTrue();
+    assertThat(node.tracker.isTracking(equivocation.id())).isFalse();
+    assertThat(node.chain.getHeadersChecked()).containsExactly(aggregate.signedHeader());
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void aPeerOnlyCountsForTheLastHeaderlessAggregateOfASlotAndAggregatorItAnnounced() {
+    final TestAggregate other = network.util.aggregate(SLOT, AGGREGATOR, PROOF_SIZE, 2);
+    announce(peer1, bits(0), 0);
+
+    network.send(
+        peer1, us, other.id(), Optional.of(network.util.metadata(bits(0), 0)), Optional.empty());
+
+    assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
+    assertThat(node.tracker.isTracking(other.id())).isTrue();
+  }
+
+  // ---- Header -----------------------------------------------------------------------------------
+
+  @Test
+  void aChunkWithoutAHeaderIsDroppedWithoutPenaltyWhileNoneIsHeld() {
+    sendPiece(peer1, aggregate, 0, false);
+
+    assertThat(node.penalties).isEmpty();
+    assertThat(node.chain.getHeadersChecked()).isEmpty();
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isZero();
+
+    // The chunk was not noted as received, so it may come again, with the header
+    sendPiece(peer1, aggregate, 0, true);
+
+    assertThat(node.penalties).isEmpty();
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0));
+  }
+
+  @Test
+  void chunksAreOnlyKeptOnceTheHeaderTheyCameWithPassed() {
+    final SafeFuture<InternalValidationResult> check = new SafeFuture<>();
+    node.chain.setHeaderCheck(__ -> check);
+    sendPiece(peer1, aggregate, 0, true);
+    sendPiece(peer2, aggregate, 1, false);
+
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isZero();
+
+    check.complete(InternalValidationResult.ACCEPT);
+    network.pump();
+
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0, 1));
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void nothingIsRequestedWhileTheHeaderIsChecked() {
+    final SafeFuture<InternalValidationResult> check = new SafeFuture<>();
+    node.chain.setHeaderCheck(__ -> check);
+    sendPiece(peer1, aggregate, 0, true);
+    announce(peer2, allChunks(), 0);
+
+    network.advance(300);
+
+    assertThat(requestsTo(peer2)).isEmpty();
+
+    check.complete(InternalValidationResult.ACCEPT);
+    network.pump();
+
+    assertThat(requestsTo(peer2)).hasSize(1);
+  }
+
+  @Test
+  void thePiecesThatWaitForAHeaderAreBounded() {
+    final SafeFuture<InternalValidationResult> check = new SafeFuture<>();
+    node.chain.setHeaderCheck(__ -> check);
+    for (int i = 0; i < TOTAL_PROOF_CHUNKS; i++) {
+      sendPiece(peer1, aggregate, i, i == 0);
+    }
+    // One more than the bound: dropped, as a chunk with no header to check it against is
+    sendPiece(peer2, aggregate, 5, true);
+
+    check.complete(InternalValidationResult.reject("Invalid signature"));
+    network.pump();
+
+    assertThat(node.penalties).containsExactly(penalty(peer1, AggregatePenalty.INVALID_HEADER));
+    assertThat(node.chain.getHeadersChecked()).hasSize(1);
+
+    // Not noted as received, so it may come again
+    node.chain.setHeaderCheck(__ -> SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
+    sendPiece(peer2, aggregate, 5, true);
+
+    assertThat(node.penalties).hasSize(1);
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(5));
+  }
+
+  @Test
+  void aHeaderThatDoesNotMatchItsIdIsPenalised() {
+    final TestAggregate other = network.util.aggregate(SLOT, AGGREGATOR, PROOF_SIZE, 2);
+
+    send(peer1, Optional.empty(), Optional.of(network.util.piece(other, 0, true)));
+
+    assertThat(node.penalties).containsExactly(penalty(peer1, AggregatePenalty.HEADER_MISMATCH));
+    assertThat(node.chain.getHeadersChecked()).isEmpty();
+  }
+
+  @Test
+  void anInvalidHeaderIsPenalisedAndTheNextOneChecked() {
+    final Queue<SafeFuture<InternalValidationResult>> checks = new ArrayDeque<>();
+    final SafeFuture<InternalValidationResult> first = new SafeFuture<>();
+    checks.add(first);
+    checks.add(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
+    node.chain.setHeaderCheck(__ -> checks.remove());
+    sendPiece(peer1, aggregate, 0, true);
+    sendPiece(peer2, aggregate, 1, true);
+
+    first.complete(InternalValidationResult.reject("Invalid signature"));
+    network.pump();
+
+    assertThat(node.penalties).containsExactly(penalty(peer1, AggregatePenalty.INVALID_HEADER));
+    assertThat(node.chain.getHeadersChecked()).hasSize(2);
+    // The chunk of the peer whose header failed went with it
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(1));
+  }
+
+  @Test
+  void aHeaderNotCheckedInTimeIsGivenUpOnWithoutPenalty() {
+    final Queue<SafeFuture<InternalValidationResult>> checks = new ArrayDeque<>();
+    checks.add(new SafeFuture<>());
+    checks.add(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
+    node.chain.setHeaderCheck(__ -> checks.remove());
+    sendPiece(peer1, aggregate, 0, true);
+    sendPiece(peer2, aggregate, 1, true);
+
+    network.advance(1_995);
+
+    assertThat(node.chain.getHeadersChecked()).hasSize(1);
+
+    network.advance(10);
+
+    assertThat(node.chain.getHeadersChecked()).hasSize(2);
+    assertThat(node.penalties).isEmpty();
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(1));
+  }
+
+  @Test
+  void aHeaderIsNotCheckedIfItsChunkIsInvalid() {
+    send(
+        peer1,
+        Optional.empty(),
+        Optional.of(
+            network.util.piece(
+                network.util.corrupted(aggregate.chunk(0)),
+                Optional.of(aggregate.signedHeader()))));
+
+    assertThat(node.penalties).containsExactly(penalty(peer1, AggregatePenalty.INVALID_CHUNK));
+    assertThat(node.chain.getHeadersChecked()).isEmpty();
+  }
+
+  // ---- Chunks -----------------------------------------------------------------------------------
+
+  @Test
+  void aChunkIndexOutOfBoundsIsPenalised() {
+    send(
+        peer1,
+        Optional.empty(),
+        Optional.of(
+            network.util.piece(
+                network.util.withIndex(aggregate.chunk(0), TOTAL_PROOF_CHUNKS),
+                Optional.of(aggregate.signedHeader()))));
+
+    assertThat(node.penalties)
+        .containsExactly(penalty(peer1, AggregatePenalty.CHUNK_INDEX_OUT_OF_BOUNDS));
+  }
+
+  @Test
+  void aChunkThePeerSentBeforeIsPenalised() {
+    sendPiece(peer1, aggregate, 0, true);
+    sendPiece(peer1, aggregate, 1, false);
+
+    sendPiece(peer1, aggregate, 1, false);
+
+    assertThat(node.penalties).containsExactly(penalty(peer1, AggregatePenalty.DUPLICATE_CHUNK));
+  }
+
+  @Test
+  void aChunkWithAnInvalidInclusionProofIsPenalisedAndNotKept() {
+    sendPiece(peer1, aggregate, 0, true);
+
+    send(
+        peer2,
+        Optional.empty(),
+        Optional.of(
+            network.util.piece(network.util.corrupted(aggregate.chunk(2)), Optional.empty())));
+
+    assertThat(node.penalties).containsExactly(penalty(peer2, AggregatePenalty.INVALID_CHUNK));
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0));
+  }
+
+  @Test
+  void aPenalisedPeerIsIgnoredForTheRestOfTheAggregate() {
+    sendPiece(peer1, aggregate, 0, true);
+    send(
+        peer2,
+        Optional.empty(),
+        Optional.of(
+            network.util.piece(network.util.corrupted(aggregate.chunk(2)), Optional.empty())));
+
+    sendPiece(peer2, aggregate, 3, false);
+
+    assertThat(node.penalties).hasSize(1);
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0));
+  }
+
+  @Test
+  void aValidChunkIsKeptEvenIfTheMetadataItCameWithIsRejected() {
+    sendPiece(peer1, aggregate, 0, true);
+
+    send(
+        peer2,
+        Optional.of(network.util.metadata(0, bits(1))),
+        Optional.of(network.util.piece(aggregate, 1, false)));
+
+    assertThat(node.penalties)
+        .containsExactly(penalty(peer2, AggregatePenalty.REQUEST_FOR_HELD_CHUNK));
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0, 1));
+  }
+
+  // ---- Metadata ---------------------------------------------------------------------------------
+
+  @Test
+  void aHaveThatShrinksIsPenalised() {
+    announce(peer1, bits(0, 1), 0);
+
+    announce(peer1, bits(0), 0);
+
+    assertThat(node.penalties).containsExactly(penalty(peer1, AggregatePenalty.LOST_CHUNK));
+  }
+
+  @Test
+  void aRequestForAChunkThePeerAnnouncedIsPenalised() {
+    announce(peer1, bits(0), bits(0));
+
+    assertThat(node.penalties)
+        .containsExactly(penalty(peer1, AggregatePenalty.REQUEST_FOR_HELD_CHUNK));
+  }
+
+  // ---- Pushing ----------------------------------------------------------------------------------
+
+  @Test
+  void aValidChunkIsPushedToPushPeersPeersNotKnownToHoldIt() {
+    final NodeId peer4 = addPeer(4);
+    announce(peer2, bits(0), 0);
+
+    sendPiece(peer1, aggregate, 0, true);
+
+    assertThat(chunksTo(peer1)).isEmpty();
+    assertThat(chunksTo(peer2)).isEmpty();
+    assertThat(chunksTo(peer3)).containsExactly(chunk(0, true));
+    assertThat(chunksTo(peer4)).containsExactly(chunk(0, true));
+  }
+
+  @Test
+  void theHeaderGoesWithAChunkOnlyToPeersNotKnownToHoldIt() {
+    announce(peer2, bits(5), 0);
+
+    sendPiece(peer1, aggregate, 0, true);
+    sendPiece(peer1, aggregate, 1, false);
+
+    assertThat(chunksTo(peer2)).containsExactly(chunk(0, false), chunk(1, false));
+    assertThat(chunksTo(peer3)).containsExactly(chunk(0, true), chunk(1, false));
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
+  void pushesPreferThePeersWithTheFewestFramesInFlight(final long seed) {
+    setUp(seed);
+    final NodeId peer4 = addPeer(4);
+    // Frames to peers 3 and 4 stay in flight
+    network.hub.stall(peer3);
+    network.hub.stall(peer4);
+    final TestAggregate other = network.util.aggregate(SLOT, AGGREGATOR.plus(1), PROOF_SIZE, 2);
+    network.send(
+        peer1, us, other.id(), Optional.empty(), Optional.of(network.util.piece(other, 0, true)));
+
+    sendPiece(peer1, aggregate, 0, true);
+
+    assertThat(chunksTo(peer2)).contains(chunk(0, true));
+  }
+
+  @Test
+  void chunksAreNotPushedAfterThePushPhase() {
+    sendPiece(peer1, aggregate, 0, true);
+
+    network.advance(250);
+    sendPiece(peer1, aggregate, 1, false);
+
+    assertThat(chunksTo(peer2)).containsExactly(chunk(0, true));
+    assertThat(chunksTo(peer3)).containsExactly(chunk(0, true));
+  }
+
+  @Test
+  void thePushPhaseDoesNotApplyToTheAggregator() {
+    network.disconnect(us, peer2);
+    network.disconnect(us, peer3);
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+    assertThat(chunksTo(peer1)).hasSize(TOTAL_PROOF_CHUNKS);
+
+    network.advance(1_000);
+    network.connect(us, peer2);
+
+    final List<SentChunk> pushed = chunksTo(peer2);
+    assertThat(pushed).hasSize(TOTAL_PROOF_CHUNKS);
+    // Pushed in one go, before any frame with the header was written: each carries it
+    assertThat(pushed).allMatch(SentChunk::withHeader);
+  }
+
+  // ---- Announcing -------------------------------------------------------------------------------
+
+  @Test
+  void chunksThatBecomeValidTogetherAreAnnouncedTogether() {
+    sendPiece(peer1, aggregate, 0, true);
+    network.advance(10);
+    sendPiece(peer1, aggregate, 1, false);
+    network.advance(10);
+    sendPiece(peer1, aggregate, 2, false);
+
+    assertThat(announcementsTo(peer1)).containsExactly(bits(0));
+
+    network.advance(30);
+
+    assertThat(announcementsTo(peer1)).containsExactly(bits(0), bits(0, 1, 2));
+  }
+
+  @Test
+  void aNewPeerIsToldWhatWeHold() {
+    sendPiece(peer1, aggregate, 0, true);
+
+    final NodeId peer4 = addPeer(4);
+
+    assertThat(announcementsTo(peer4)).containsExactly(bits(0));
+  }
+
+  // ---- Requesting -------------------------------------------------------------------------------
+
+  @Test
+  void aSingleChunkIsRequestedOnceTheRequestDelayPassedWhileNoHeaderIsHeld() {
+    announce(peer1, allChunks(), 0);
+
+    network.advance(95);
+
+    assertThat(requestsTo(peer1)).isEmpty();
+
+    network.advance(10);
+
+    assertThat(requestsTo(peer1)).hasSize(1);
+    assertThat(Long.bitCount(requestsTo(peer1).getFirst())).isEqualTo(1);
+    assertThat(framesTo(peer1).getLast().have()).contains(0L);
+  }
+
+  @Test
+  void theRarestChunksAreRequestedFirstAndOneAtATimeFromEachPeer() {
+    sendPiece(peer1, aggregate, 0, true);
+    announce(peer2, bits(1, 2), 0);
+    announce(peer3, bits(2), 0);
+
+    network.advance(100);
+
+    assertThat(requestsTo(peer2)).containsExactly(bits(1));
+    assertThat(requestsTo(peer3)).containsExactly(bits(2));
+  }
+
+  @Test
+  void aRequestThatTimesOutIsMadeOfAnotherPeer() {
+    sendPiece(peer1, aggregate, 0, true);
+    announce(peer2, bits(1), 0);
+    announce(peer3, bits(1), 0);
+    network.advance(100);
+    final NodeId first = requestsTo(peer2).isEmpty() ? peer3 : peer2;
+    final NodeId second = first.equals(peer2) ? peer3 : peer2;
+    assertThat(requestsTo(first)).containsExactly(bits(1));
+
+    // REQUEST_TIMEOUT, and 16 microseconds for each of the 100 bytes of a chunk
+    network.advance(495);
+
+    assertThat(requestsTo(second)).isEmpty();
+
+    network.advance(10);
+
+    assertThat(requestsTo(second)).containsExactly(bits(1));
+    assertThat(requestsTo(first)).hasSize(1);
+  }
+
+  @Test
+  void theRequestsMadeOfAPeerThatLeftAreMadeElsewhere() {
+    sendPiece(peer1, aggregate, 0, true);
+    announce(peer2, bits(1), 0);
+    announce(peer3, bits(1), 0);
+    network.advance(100);
+    final NodeId first = requestsTo(peer2).isEmpty() ? peer3 : peer2;
+    final NodeId second = first.equals(peer2) ? peer3 : peer2;
+
+    network.disconnect(us, first);
+
+    assertThat(requestsTo(second)).containsExactly(bits(1));
+  }
+
+  @Test
+  void requestsAreServedRightAwayOnceAndWithTheHeader() {
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+    final NodeId peer4 = addPeer(4);
+    assertThat(chunksTo(peer4)).isEmpty();
+
+    announce(peer4, 0, bits(3));
+    announce(peer4, 0, bits(3));
+
+    assertThat(chunksTo(peer4)).containsExactly(chunk(3, true));
+    assertThat(node.penalties).isEmpty();
+  }
+
+  // ---- Completion -------------------------------------------------------------------------------
+
+  @Test
+  void aCompleteAggregateIsHandedOverWithItsProof() {
+    sendAllPieces(peer1, aggregate);
+
+    assertThat(node.chain.getImported())
+        .containsExactly(
+            new FakeAggregateTrackerChain.Imported(aggregate.signedHeader(), aggregate.proof()));
+  }
+
+  @Test
+  void anInvalidAggregateIsNoLongerDisseminatedAndNobodyIsPenalised() {
+    node.chain.setImportResult(InternalValidationResult.reject("Invalid proof"));
+    sendAllPieces(peer1, aggregate);
+    final NodeId peer4 = addPeer(4);
+
+    announce(peer4, 0, bits(5));
+
+    assertThat(network.framesTo(peer4)).isEmpty();
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void anAggregateWhoseChunksAreNotACanonicalSplitIsInvalidAndNobodyIsPenalised() {
+    final TestAggregate nonCanonical = network.util.nonCanonicalAggregate(SLOT, AGGREGATOR);
+
+    sendAllPieces(peer1, nonCanonical);
+    final NodeId peer4 = addPeer(4);
+
+    assertThat(node.tracker.getHeldChunks(nonCanonical.id())).isEqualTo(allChunks());
+    assertThat(node.chain.getImported()).isEmpty();
+    assertThat(network.framesTo(peer4)).isEmpty();
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void anIgnoredAggregateIsStillServed() {
+    node.chain.setImportResult(InternalValidationResult.IGNORE);
+    sendAllPieces(peer1, aggregate);
+    final NodeId peer4 = addPeer(4);
+
+    announce(peer4, 0, bits(5));
+
+    assertThat(chunksTo(peer4)).containsExactly(chunk(5, true));
+  }
+
+  // ---- Lifecycle --------------------------------------------------------------------------------
+
+  @Test
+  void anAggregateIsDroppedOnceItsTrackingWindowIsOver() {
+    announce(peer1, bits(0), 0);
+    // MAXIMUM_GOSSIP_CLOCK_DISPARITY after the end of slot SLOT + MIN_ATTESTATION_INCLUSION_DELAY
+    final long windowEnd = (SLOT.longValue() + 3) * SLOT_MILLIS + 500;
+
+    network.advanceTo(windowEnd - 1);
+
+    assertThat(node.tracker.isTracking(aggregate.id())).isTrue();
+
+    network.advanceTo(windowEnd);
+
+    assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
+  }
+
+  @Test
+  void anAggregateOutsideItsTrackingWindowIsNotPublished() {
+    final TestAggregate old = network.util.aggregate(SLOT.minus(3), AGGREGATOR, PROOF_SIZE, 2);
+
+    node.tracker.publish(old.signedHeader(), old.proof());
+    network.pump();
+
+    assertThat(node.tracker.isTracking(old.id())).isFalse();
+    assertThat(network.framesTo(peer1)).isEmpty();
+  }
+
+  @Test
+  void nothingIsHandledOnceStopped() {
+    node.tracker.stop().finishStackTrace();
+    network.pump();
+
+    announce(peer1, bits(0), 0);
+
+    assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
+  }
+
+  // ---- Frames that fail or are lost ------------------------------------------------------------
+
+  @Test
+  void chunksCarryTheHeaderUntilAFrameWithItWasWritten() {
+    network.disconnect(us, peer2);
+    network.disconnect(us, peer3);
+    // The first frame with the header is refused; the frames queued after it are not
+    final AtomicBoolean refusedOne = new AtomicBoolean();
+    network.hub.refuseFrames(
+        frame ->
+            frame.to().equals(peer1)
+                && network.util.decode(frame).withHeader()
+                && refusedOne.compareAndSet(false, true));
+
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+
+    assertThat(refusedOne).isTrue();
+    assertThat(chunksTo(peer1)).hasSize(TOTAL_PROOF_CHUNKS - 1);
+    assertThat(chunksTo(peer1)).first().isEqualTo(chunk(chunksTo(peer1).getFirst().index(), true));
+  }
+
+  @Test
+  void aPeerThatAnnouncesAnEmptyHaveIsSentTheHeaderAgain() {
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+    final NodeId peer4 = addPeer(4);
+    announce(peer4, 0, bits(3));
+    assertThat(chunksTo(peer4)).containsExactly(chunk(3, true));
+
+    // It holds no chunk, so it dropped what we sent: it holds no header either
+    announce(peer4, 0, bits(4));
+
+    assertThat(chunksTo(peer4)).containsExactly(chunk(3, true), chunk(4, true));
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void aRefusedAnnouncementIsMadeAgain() {
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+    final NodeId peer4 = network.addPuppet(4);
+    final AtomicBoolean refusedOne = new AtomicBoolean();
+    network.hub.refuseFrames(
+        frame ->
+            frame.to().equals(peer4)
+                && frame.pieces().isEmpty()
+                && refusedOne.compareAndSet(false, true));
+
+    network.connect(us, peer4);
+    network.advance(200);
+
+    assertThat(refusedOne).isTrue();
+    assertThat(announcementsTo(peer4)).containsExactly(allChunks());
+  }
+
+  @Test
+  void aStoppedTrackerNoLongerListensForPeers() {
+    assertThat(network.hub.endpoint(us).getListenerCount()).isEqualTo(1);
+
+    node.tracker.stop().finishStackTrace();
+    network.pump();
+
+    assertThat(network.hub.endpoint(us).getListenerCount()).isZero();
+  }
+
+  @Test
+  void aHeaderCheckThatEndsAfterTheTrackerStoppedIsIgnored() {
+    final SafeFuture<InternalValidationResult> check = new SafeFuture<>();
+    node.chain.setHeaderCheck(__ -> check);
+    sendPiece(peer1, aggregate, 0, true);
+
+    node.tracker.stop().finishStackTrace();
+    check.complete(InternalValidationResult.ACCEPT);
+    network.pump();
+
+    assertThat(node.tracker.holdsHeader(aggregate.id())).isFalse();
+  }
+
+  // ---- Reporting --------------------------------------------------------------------------------
+
+  @Test
+  void aReceivedAggregateIsReportedAsLighthouseLogsIt() {
+    sendAllPieces(peer1, aggregate);
+
+    assertThat(node.listener.events)
+        .containsExactly(
+            new Event("first_piece", aggregate.id(), peer1.toString()),
+            new Event("received", aggregate.id(), peer1.toString()),
+            new Event("verified", aggregate.id(), "valid"));
+    assertThat(node.listener.chunksReceived).isEqualTo(TOTAL_PROOF_CHUNKS);
+  }
+
+  @Test
+  void anInvalidAggregateIsReportedAsSuch() {
+    node.chain.setImportResult(InternalValidationResult.reject("Invalid proof"));
+
+    sendAllPieces(peer1, aggregate);
+
+    assertThat(node.listener.events)
+        .last()
+        .isEqualTo(new Event("verified", aggregate.id(), "invalid"));
+  }
+
+  @Test
+  void aPublishedAggregateIsReportedAndItsChunksCounted() {
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+
+    assertThat(node.listener.events).containsExactly(new Event("published", aggregate.id(), ""));
+    // Each chunk to the PUSH_PEERS of our three peers
+    assertThat(node.listener.chunksSent).isEqualTo(2 * TOTAL_PROOF_CHUNKS);
+  }
+
+  // ---- Helpers ----------------------------------------------------------------------------------
+
+  private static Penalty penalty(final NodeId peer, final AggregatePenalty penalty) {
+    return new Penalty(peer, penalty);
+  }
+
+  private record SentChunk(int index, boolean withHeader) {}
+
+  private static SentChunk chunk(final int index, final boolean withHeader) {
+    return new SentChunk(index, withHeader);
+  }
+
+  private void send(
+      final NodeId from, final Optional<Bytes> metadata, final Optional<Bytes> pieces) {
+    network.send(from, us, aggregate.id(), metadata, pieces);
+  }
+
+  private void sendPiece(
+      final NodeId from, final TestAggregate target, final int index, final boolean withHeader) {
+    network.send(
+        from,
+        us,
+        target.id(),
+        Optional.empty(),
+        Optional.of(network.util.piece(target, index, withHeader)));
+  }
+
+  private void sendAllPieces(final NodeId from, final TestAggregate target) {
+    IntStream.range(0, TOTAL_PROOF_CHUNKS).forEach(i -> sendPiece(from, target, i, i == 0));
+  }
+
+  private void announce(final NodeId from, final long have, final long request) {
+    send(from, Optional.of(network.util.metadata(have, request)), Optional.empty());
+  }
+
+  private List<Decoded> framesTo(final NodeId peer) {
+    return network.framesTo(peer).stream()
+        .filter(decoded -> decoded.id().equals(aggregate.id()))
+        .toList();
+  }
+
+  private List<Decoded> chunksFramesTo(final NodeId peer) {
+    return framesTo(peer).stream().filter(decoded -> decoded.chunkIndex().isPresent()).toList();
+  }
+
+  private List<SentChunk> chunksTo(final NodeId peer) {
+    return chunksFramesTo(peer).stream()
+        .map(decoded -> chunk(decoded.chunkIndex().getAsInt(), decoded.withHeader()))
+        .toList();
+  }
+
+  private List<Long> requestsTo(final NodeId peer) {
+    return framesTo(peer).stream().flatMap(decoded -> decoded.request().stream()).toList();
+  }
+
+  private List<Long> announcementsTo(final NodeId peer) {
+    return framesTo(peer).stream()
+        .filter(decoded -> decoded.request().isEmpty())
+        .flatMap(decoded -> decoded.have().stream())
+        .toList();
+  }
+}

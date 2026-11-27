@@ -1,0 +1,932 @@
+/*
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+
+package tech.pegasys.teku.networking.eth2.gossip.waggle;
+
+import static com.google.common.base.Preconditions.checkArgument;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackedAggregate.NEVER;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackedAggregate.fromSsz;
+import static tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks.TOTAL_PROOF_CHUNKS;
+
+import com.google.common.annotations.VisibleForTesting;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Random;
+import java.util.Set;
+import java.util.stream.IntStream;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.async.eventthread.EventThread;
+import tech.pegasys.teku.infrastructure.bytes.Bytes4;
+import tech.pegasys.teku.infrastructure.time.TimeProvider;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.networking.eth2.gossip.encoding.DecodingException;
+import tech.pegasys.teku.networking.eth2.gossip.encoding.GossipEncoding;
+import tech.pegasys.teku.networking.eth2.gossip.topics.GossipTopicName;
+import tech.pegasys.teku.networking.eth2.gossip.topics.GossipTopics;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackedAggregate.Context;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackedAggregate.Held;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackedAggregate.PendingPiece;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackedAggregate.Unknown;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackedAggregate.Verifying;
+import tech.pegasys.teku.networking.p2p.peer.NodeId;
+import tech.pegasys.teku.networking.p2p.waggle.WaggleNetwork;
+import tech.pegasys.teku.networking.p2p.waggle.WaggleSubscriptionListener;
+import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.SpecVersion;
+import tech.pegasys.teku.spec.config.SpecConfigPq;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateId;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregatePiece;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofBroadcastSchemas;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunk;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunkMetadata;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
+import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
+
+/**
+ * Tracks the aggregates of one Waggle {@code beacon_aggregate_and_proof} topic, that is of one fork
+ * digest, and exchanges their proof chunks with peers as "Fast leanVM Proof Broadcast" specifies:
+ * the Aggregate state, Validation, Header and Dissemination sections of the note. Where the note
+ * leaves room, it does what Lighthouse's {@code aggregate.rs} does, the other implementation and
+ * the peer this one has to get along with.
+ *
+ * <p>Thread model: all state is confined to {@code eventThread}, which the tracker starts and
+ * stops. Waggle callbacks and timers hand over to it at once; the futures of the network and of the
+ * chain hand over with {@link EventThread#executeLater}, so that a future that is already complete
+ * never runs its continuation in the middle of the code that started it. After every event the
+ * tracker requests what became requestable, announces what is due, and sets one timer for the next
+ * thing that is due if nothing happens meanwhile.
+ */
+public class AggregateTracker {
+  private static final Logger LOG = LogManager.getLogger();
+
+  /** Peers each valid chunk is pushed to, if as many are not known to have it. */
+  static final int PUSH_PEERS = 2;
+
+  /** How long after the first chunk of an aggregate became valid its chunks are pushed. */
+  static final long PUSH_PHASE_MILLIS = 250;
+
+  /**
+   * Lighthouse's limit on what one peer gets of our pushes of an aggregate, in multiples of an even
+   * share. Without it, the {@code PUSH_PEERS} least busy peers would get every chunk of an
+   * aggregate we publish, and the others none.
+   */
+  static final int MAX_PUSH_SHARE = 2;
+
+  /** How long after we start tracking an aggregate we wait before requesting its chunks. */
+  static final long REQUEST_DELAY_MILLIS = 100;
+
+  static final long REQUEST_TIMEOUT_MILLIS = 500;
+  static final long REQUEST_TIMEOUT_MICROS_PER_BYTE = 16;
+
+  /**
+   * The longest we hold back the news of a valid chunk, so that one announcement covers several.
+   */
+  static final long ANNOUNCE_INTERVAL_MILLIS = 50;
+
+  /** Lighthouse's wait before requesting again, when a request could not be queued. */
+  static final long REQUEST_RETRY_DELAY_MILLIS = 100;
+
+  static final int MAX_REQUESTS_PER_PEER = 1;
+
+  /**
+   * Lighthouse's bound on the pieces of an aggregate kept while its header is being checked; later
+   * ones are dropped like chunks that arrive with no header to check them against.
+   */
+  static final int MAX_PENDING_PIECES = TOTAL_PROOF_CHUNKS;
+
+  /**
+   * Lighthouse's limit on a header check: the check may be dropped and never answered, and the
+   * aggregate would then wait for it for ever. It is taken as an ignore.
+   */
+  static final long HEADER_VERIFICATION_TIMEOUT_MILLIS = 2_000;
+
+  private static final int AGGREGATE_ID_LENGTH = 48;
+
+  @FunctionalInterface
+  public interface PeerPenalizer {
+    void penalize(NodeId peer, AggregatePenalty penalty);
+  }
+
+  /** A peer subscribed to the topic with us: one we can send to. */
+  static final class TopicPeer {
+    private int inFlight;
+
+    int getInFlight() {
+      return inFlight;
+    }
+  }
+
+  private enum IdCheck {
+    TRACK,
+    IGNORE,
+    REJECT
+  }
+
+  private record SlotAndAggregator(UInt64 slot, UInt64 aggregatorIndex) {
+    static SlotAndAggregator of(final AggregateId id) {
+      return new SlotAndAggregator(id.getSlot(), id.getAggregatorIndex());
+    }
+  }
+
+  private record Message(
+      AggregateId id, Optional<ProofChunkMetadata> metadata, Optional<AggregatePiece> piece) {}
+
+  private final Spec spec;
+  private final UInt64 genesisTimeMillis;
+  private final Bytes4 forkDigest;
+  private final String topic;
+  private final WaggleNetwork network;
+  private final AggregateTrackerChain chain;
+  private final PeerPenalizer penalizer;
+  private final AggregateTrackerListener listener;
+  private final TimeProvider timeProvider;
+  private final AsyncRunner asyncRunner;
+  private final EventThread eventThread;
+  private final ProofBroadcastSchemas schemas;
+  private final AggregatePieceCodec codec;
+  private final Context context;
+  private final int minAttestationInclusionDelay;
+  private final long maximumGossipClockDisparityMillis;
+
+  private volatile boolean stopped;
+  private final SubscriptionListener subscriptionListener = new SubscriptionListener();
+
+  // Confined to the event thread
+  private final Map<NodeId, TopicPeer> peers = new HashMap<>();
+  private final Map<AggregateId, TrackedAggregate> aggregates = new HashMap<>();
+
+  /** The header root of the aggregate whose header we hold, per slot and aggregator. */
+  private final Map<SlotAndAggregator, Bytes32> held = new HashMap<>();
+
+  /** The aggregates a peer may have made chunks requestable of since we last requested any. */
+  private final Set<AggregateId> requestsPending = new LinkedHashSet<>();
+
+  private long nextCleanUp = NEVER;
+  private long scheduledWake = NEVER;
+
+  public AggregateTracker(
+      final Spec spec,
+      final UInt64 genesisTime,
+      final Bytes4 forkDigest,
+      final WaggleNetwork network,
+      final AggregateTrackerChain chain,
+      final PeerPenalizer penalizer,
+      final TimeProvider timeProvider,
+      final AsyncRunner asyncRunner,
+      final EventThread eventThread,
+      final Random random,
+      final AggregateTrackerListener listener) {
+    this.spec = spec;
+    this.genesisTimeMillis = genesisTime.times(1000);
+    this.forkDigest = forkDigest;
+    this.topic =
+        GossipTopics.getTopic(
+            forkDigest, GossipTopicName.BEACON_AGGREGATE_AND_PROOF, GossipEncoding.SSZ_SNAPPY);
+    this.network = network;
+    this.chain = chain;
+    this.penalizer = penalizer;
+    this.listener = listener;
+    this.timeProvider = timeProvider;
+    this.asyncRunner = asyncRunner;
+    this.eventThread = eventThread;
+    final SpecVersion pq = spec.forMilestone(SpecMilestone.PQ);
+    this.schemas =
+        SchemaDefinitionsPq.required(pq.getSchemaDefinitions())
+            .getPqAttestationSchemas()
+            .getProofBroadcastSchemas();
+    this.codec = new AggregatePieceCodec(schemas);
+    this.context = new Context(this::sendFrame, codec, schemas, random, this::now, listener);
+    this.minAttestationInclusionDelay =
+        SpecConfigPq.required(pq.getConfig()).getMinAttestationInclusionDelayPq();
+    this.maximumGossipClockDisparityMillis =
+        spec.getNetworkingConfig().getMaximumGossipClockDisparity();
+  }
+
+  public String getTopic() {
+    return topic;
+  }
+
+  /** Starts the event thread and subscribes to the topic. */
+  public SafeFuture<Void> start() {
+    eventThread.start();
+    network.addSubscriptionListener(subscriptionListener);
+    return network
+        .subscribe(topic, this::onFrame)
+        // Peers that subscribed before we did
+        .thenCompose(__ -> network.getSubscribers(topic))
+        .thenAccept(subscribers -> runEvent(() -> subscribers.forEach(this::onPeerSubscribed)));
+  }
+
+  /**
+   * Unsubscribes from the topic and stops the event thread; the tracker cannot start again. An
+   * event already on its way when it stops is dropped.
+   */
+  public SafeFuture<Void> stop() {
+    stopped = true;
+    network.removeSubscriptionListener(subscriptionListener);
+    return network.unsubscribe(topic).alwaysRun(eventThread::stop);
+  }
+
+  /**
+   * Starts disseminating an aggregate of a local aggregator, which was checked in full: {@code
+   * proof} is its serialized proof, which {@code signedHeader} commits to.
+   */
+  public void publish(final SignedAggregateHeader signedHeader, final Bytes proof) {
+    checkArgument(
+        ProofChunks.computeProofChunksRoot(proof)
+            .equals(signedHeader.getMessage().getProofChunksRoot()),
+        "The header does not commit to the proof");
+    runEvent(() -> onPublish(signedHeader, proof));
+  }
+
+  @VisibleForTesting
+  boolean isTracking(final AggregateId id) {
+    return aggregates.containsKey(id);
+  }
+
+  @VisibleForTesting
+  long getHeldChunks(final AggregateId id) {
+    final TrackedAggregate aggregate = aggregates.get(id);
+    return aggregate == null ? 0 : aggregate.have();
+  }
+
+  @VisibleForTesting
+  boolean holdsHeader(final AggregateId id) {
+    final TrackedAggregate aggregate = aggregates.get(id);
+    return aggregate != null && aggregate.heldHeader().isPresent();
+  }
+
+  // ---- Event thread -----------------------------------------------------------------------------
+
+  private long now() {
+    return timeProvider.getTimeInMillis().longValue();
+  }
+
+  private void runEvent(final Runnable event) {
+    eventThread.execute(() -> handleEvent(event));
+  }
+
+  private void runLater(final Runnable event) {
+    if (!stopped) {
+      eventThread.executeLater(() -> handleEvent(event));
+    }
+  }
+
+  private void handleEvent(final Runnable event) {
+    if (stopped) {
+      return;
+    }
+    event.run();
+    afterEvent();
+  }
+
+  private void afterEvent() {
+    final long now = now();
+    final List<AggregateId> pending = new ArrayList<>(requestsPending);
+    requestsPending.clear();
+    for (final AggregateId id : pending) {
+      final TrackedAggregate aggregate = aggregates.get(id);
+      if (aggregate != null) {
+        aggregate.requestMissingChunks(peers, now);
+      }
+    }
+    for (final TrackedAggregate aggregate : aggregates.values()) {
+      if (aggregate.isAnnouncementPendingAndDue(now)) {
+        aggregate.flushAnnouncement(peers, now);
+      }
+    }
+    scheduleWake(now);
+  }
+
+  private void scheduleWake(final long now) {
+    if (nextCleanUp == NEVER) {
+      nextCleanUp = nextCleanUpAfter(now);
+    }
+    long wake = nextCleanUp;
+    for (final TrackedAggregate aggregate : aggregates.values()) {
+      final long aggregateWake = aggregate.nextWake(now, HEADER_VERIFICATION_TIMEOUT_MILLIS);
+      if (aggregateWake != NEVER) {
+        wake = Math.min(wake, aggregateWake);
+      }
+    }
+    if (scheduledWake != NEVER && scheduledWake <= wake) {
+      return;
+    }
+    scheduledWake = wake;
+    final long wakeAt = wake;
+    asyncRunner
+        .runAfterDelay(
+            () ->
+                runEvent(
+                    () -> {
+                      if (scheduledWake == wakeAt) {
+                        scheduledWake = NEVER;
+                      }
+                      onWake();
+                    }),
+            Duration.ofMillis(Math.max(0, wake - now)))
+        .finishStackTrace();
+  }
+
+  private void onWake() {
+    final long now = now();
+    if (now >= nextCleanUp) {
+      cleanUp(now);
+      nextCleanUp = nextCleanUpAfter(now);
+    }
+    giveUpOnUncheckedHeaders(now);
+    requestsPending.addAll(aggregates.keySet());
+  }
+
+  private SafeFuture<Void> sendFrame(
+      final NodeId peer,
+      final Bytes objectId,
+      final Optional<Bytes> metadata,
+      final Optional<Bytes> pieces) {
+    final TopicPeer topicPeer = peers.get(peer);
+    if (topicPeer != null) {
+      topicPeer.inFlight++;
+    }
+    final SafeFuture<Void> result = new SafeFuture<>();
+    network
+        .send(topic, peer, objectId, metadata, pieces)
+        .finish(
+            () -> runLater(() -> onFrameDone(topicPeer, result, Optional.empty())),
+            error -> runLater(() -> onFrameDone(topicPeer, result, Optional.of(error))));
+    return result;
+  }
+
+  private void onFrameDone(
+      final TopicPeer topicPeer, final SafeFuture<Void> result, final Optional<Throwable> error) {
+    if (topicPeer != null) {
+      topicPeer.inFlight--;
+    }
+    error.ifPresentOrElse(result::completeExceptionally, () -> result.complete(null));
+  }
+
+  // ---- Peers ------------------------------------------------------------------------------------
+
+  private class SubscriptionListener implements WaggleSubscriptionListener {
+    @Override
+    public void onPeerSubscribed(final NodeId peer, final String peerTopic) {
+      if (topic.equals(peerTopic)) {
+        runEvent(() -> AggregateTracker.this.onPeerSubscribed(peer));
+      }
+    }
+
+    @Override
+    public void onPeerUnsubscribed(final NodeId peer, final String peerTopic) {
+      if (topic.equals(peerTopic)) {
+        runEvent(() -> AggregateTracker.this.onPeerUnsubscribed(peer));
+      }
+    }
+  }
+
+  /** Tells a new peer what we hold, and pushes it the chunks not pushed to enough peers yet. */
+  private void onPeerSubscribed(final NodeId peer) {
+    if (peers.containsKey(peer)) {
+      return;
+    }
+    peers.put(peer, new TopicPeer());
+    final long now = now();
+    final List<Integer> allChunks = IntStream.range(0, TOTAL_PROOF_CHUNKS).boxed().toList();
+    for (final TrackedAggregate aggregate : aggregates.values()) {
+      aggregate.onPeerResubscribed(peer);
+      aggregate.announceTo(peer);
+      aggregate.pushChunks(allChunks, peers, now);
+    }
+    // It may have chunks we lack, as it told us before
+    requestsPending.addAll(aggregates.keySet());
+  }
+
+  /**
+   * The chunks requested from the peer are requested elsewhere. What we know about the peer is kept
+   * until the next clean up, as Lighthouse does: if it comes back before then, it still counts what
+   * it got from us, and a chunk sent again would be penalised.
+   */
+  private void onPeerUnsubscribed(final NodeId peer) {
+    if (peers.remove(peer) == null) {
+      return;
+    }
+    for (final TrackedAggregate aggregate : aggregates.values()) {
+      aggregate.forgetRequestsTo(peer);
+    }
+    requestsPending.addAll(aggregates.keySet());
+  }
+
+  private void penalize(
+      final NodeId peer,
+      final Optional<TrackedAggregate> aggregate,
+      final AggregatePenalty penalty) {
+    LOG.debug(
+        "Penalising {} for {} about aggregate {}",
+        peer,
+        penalty,
+        aggregate.map(TrackedAggregate::getId));
+    // The peer is ignored for the rest of the aggregate, as Lighthouse does
+    aggregate.ifPresent(tracked -> tracked.banPeer(peer));
+    penalizer.penalize(peer, penalty);
+  }
+
+  // ---- Messages ---------------------------------------------------------------------------------
+
+  private void onFrame(
+      final NodeId peer,
+      final Bytes objectId,
+      final Optional<Bytes> metadata,
+      final Optional<Bytes> pieces) {
+    runEvent(() -> onMessage(peer, objectId, metadata, pieces));
+  }
+
+  private void onMessage(
+      final NodeId peer,
+      final Bytes objectId,
+      final Optional<Bytes> encodedMetadata,
+      final Optional<Bytes> encodedPieces) {
+    final long now = now();
+    final Message message;
+    try {
+      message = decode(objectId, encodedMetadata, encodedPieces);
+    } catch (final DecodingException e) {
+      LOG.debug("Malformed message from {}: {}", peer, e.getMessage());
+      penalize(peer, Optional.empty(), AggregatePenalty.MALFORMED_MESSAGE);
+      return;
+    }
+    final AggregateId id = message.id();
+    if (!aggregates.containsKey(id)) {
+      switch (checkAggregateId(id, now)) {
+        case IGNORE -> {
+          return;
+        }
+        case REJECT -> {
+          penalize(peer, Optional.empty(), AggregatePenalty.INELIGIBLE_AGGREGATOR);
+          return;
+        }
+        case TRACK -> aggregates.put(id, new TrackedAggregate(id, now, context));
+      }
+    }
+    boundHeaderlessAggregates(peer, id);
+    final TrackedAggregate aggregate = aggregates.get(id);
+    if (aggregate == null || aggregate.peer(peer).isBanned()) {
+      return;
+    }
+    // Whatever the peer tells us may make chunks requestable
+    requestsPending.add(id);
+
+    if (message.piece().isPresent()) {
+      listener.onChunkReceived();
+    }
+    if (message.piece().isPresent() && !handlePiece(peer, aggregate, message.piece().get(), now)) {
+      // The message is dropped, and nothing from it is used
+      return;
+    }
+    // A valid chunk is used even if the metadata now gets the message dropped: the inclusion
+    // proof makes the chunk valid whoever sent it
+    message
+        .metadata()
+        .ifPresent(
+            metadata -> {
+              if (!aggregate.peer(peer).isBanned()) {
+                aggregate
+                    .onMetadata(
+                        peer,
+                        fromSsz(metadata.getHave()),
+                        fromSsz(metadata.getRequest()),
+                        message.piece().isPresent(),
+                        peers)
+                    .ifPresent(penalty -> penalize(peer, Optional.of(aggregate), penalty));
+              }
+            });
+  }
+
+  private Message decode(
+      final Bytes objectId, final Optional<Bytes> metadata, final Optional<Bytes> pieces)
+      throws DecodingException {
+    if (objectId.size() != AGGREGATE_ID_LENGTH) {
+      throw new DecodingException("Object id of " + objectId.size() + " bytes");
+    }
+    final AggregateId id;
+    final Optional<ProofChunkMetadata> decodedMetadata;
+    try {
+      id = schemas.getAggregateIdSchema().sszDeserialize(objectId);
+      decodedMetadata = metadata.map(schemas.getProofChunkMetadataSchema()::sszDeserialize);
+    } catch (final RuntimeException e) {
+      throw new DecodingException("Malformed object id or metadata", e);
+    }
+    final Optional<AggregatePiece> piece =
+        pieces.isPresent() ? Optional.of(codec.decode(pieces.get())) : Optional.empty();
+    return new Message(id, decodedMetadata, piece);
+  }
+
+  /**
+   * Whether to start tracking an aggregate a peer sent a message about. Its slot and aggregator let
+   * us drop messages about aggregates no eligible aggregator can have signed, before we hold a
+   * header; the header root cannot be checked yet.
+   */
+  private IdCheck checkAggregateId(final AggregateId id, final long now) {
+    if (!isTrackedSlot(id.getSlot(), now)) {
+      return IdCheck.IGNORE;
+    }
+    if (!chain.getForkDigest(spec.computeEpochAtSlot(id.getSlot())).equals(forkDigest)) {
+      return IdCheck.IGNORE;
+    }
+    switch (chain.checkAggregator(id.getSlot(), id.getAggregatorIndex())) {
+      case INELIGIBLE -> {
+        return IdCheck.REJECT;
+      }
+      case UNKNOWN -> {
+        return IdCheck.IGNORE;
+      }
+      case ELIGIBLE -> {}
+    }
+    if (held.containsKey(SlotAndAggregator.of(id))) {
+      return IdCheck.IGNORE;
+    }
+    return IdCheck.TRACK;
+  }
+
+  /**
+   * Until we hold a header, peers can announce several aggregates of a slot and aggregator, of
+   * which an honest aggregator signed at most one. As Lighthouse does, a peer only counts for the
+   * last of them it sent a message about, and one no peer is left of is dropped unless its header
+   * is being checked.
+   */
+  private void boundHeaderlessAggregates(final NodeId peer, final AggregateId id) {
+    final SlotAndAggregator key = SlotAndAggregator.of(id);
+    if (held.containsKey(key)) {
+      return;
+    }
+    aggregates
+        .values()
+        .removeIf(
+            other -> {
+              if (other.getId().equals(id)
+                  || !SlotAndAggregator.of(other.getId()).equals(key)
+                  || !other.removePeer(peer)) {
+                return false;
+              }
+              other.forgetRequestsTo(peer);
+              return !other.hasPeers() && other.getHeader() instanceof Unknown;
+            });
+  }
+
+  /**
+   * Handles a piece of a tracked aggregate. Returns whether the rest of the message is to be used.
+   */
+  private boolean handlePiece(
+      final NodeId peer,
+      final TrackedAggregate aggregate,
+      final AggregatePiece piece,
+      final long now) {
+    final ProofChunk chunk = piece.getChunk();
+    final int index = chunk.getIndex();
+    // Load-bearing: the inclusion proof only covers the low bits of the index
+    if (index >= TOTAL_PROOF_CHUNKS) {
+      penalize(peer, Optional.of(aggregate), AggregatePenalty.CHUNK_INDEX_OUT_OF_BOUNDS);
+      return false;
+    }
+    if (aggregate.getHeader() instanceof Held) {
+      return handleChunk(peer, aggregate, chunk, false, now);
+    }
+    if (aggregate.getHeader() instanceof Verifying verifying) {
+      if (aggregate.peer(peer).sentUs(index)) {
+        penalize(peer, Optional.of(aggregate), AggregatePenalty.DUPLICATE_CHUNK);
+        return false;
+      }
+      if (piece.getSignedHeader().isPresent()
+          && !headerMatchesId(piece.getSignedHeader().get(), aggregate.getId())) {
+        penalize(peer, Optional.of(aggregate), AggregatePenalty.HEADER_MISMATCH);
+        return false;
+      }
+      if (verifying.pending().size() >= MAX_PENDING_PIECES) {
+        return false;
+      }
+      aggregate.setReceivedFrom(peer, index, true);
+      verifying.pending().add(new PendingPiece(peer, piece.getSignedHeader(), chunk));
+      return true;
+    }
+    if (piece.getSignedHeader().isEmpty()) {
+      // The peer is not at fault: it had reason to believe we hold the header. We get it with the
+      // first chunk of another peer
+      return false;
+    }
+    if (aggregate.peer(peer).sentUs(index)) {
+      penalize(peer, Optional.of(aggregate), AggregatePenalty.DUPLICATE_CHUNK);
+      return false;
+    }
+    final SignedAggregateHeader signedHeader = piece.getSignedHeader().get();
+    if (!headerMatchesId(signedHeader, aggregate.getId())) {
+      penalize(peer, Optional.of(aggregate), AggregatePenalty.HEADER_MISMATCH);
+      return false;
+    }
+    // A header is only kept with a valid chunk; the chunk is cheap to check, unlike the header's
+    // signature
+    if (!ProofChunks.verifyProofChunkInclusionProof(
+        chunk, signedHeader.getMessage().getProofChunksRoot())) {
+      penalize(peer, Optional.of(aggregate), AggregatePenalty.INVALID_CHUNK);
+      return false;
+    }
+    aggregate.setReceivedFrom(peer, index, true);
+    final List<PendingPiece> pending = new ArrayList<>();
+    pending.add(new PendingPiece(peer, Optional.of(signedHeader), chunk));
+    listener.onFirstPiece(aggregate.getId(), peer);
+    verifyHeader(aggregate, new Verifying(peer, now, signedHeader, pending));
+    return true;
+  }
+
+  private static boolean headerMatchesId(
+      final SignedAggregateHeader signedHeader, final AggregateId id) {
+    return signedHeader.getMessage().getAggregate().getData().getSlot().equals(id.getSlot())
+        && signedHeader.getMessage().getAggregatorIndex().equals(id.getAggregatorIndex())
+        && signedHeader.getMessage().hashTreeRoot().equals(id.getHeaderRoot());
+  }
+
+  /**
+   * Handles a chunk of an aggregate whose header we hold. Returns whether it is valid. {@code
+   * noted} is whether it was noted as received from the peer already, as it waited for the header.
+   */
+  private boolean handleChunk(
+      final NodeId peer,
+      final TrackedAggregate aggregate,
+      final ProofChunk chunk,
+      final boolean noted,
+      final long now) {
+    final Optional<SignedAggregateHeader> signedHeader = aggregate.heldHeader();
+    if (signedHeader.isEmpty() || aggregate.peer(peer).isBanned()) {
+      return false;
+    }
+    final int index = chunk.getIndex();
+    if (!noted) {
+      if (aggregate.peer(peer).sentUs(index)) {
+        penalize(peer, Optional.of(aggregate), AggregatePenalty.DUPLICATE_CHUNK);
+        return false;
+      }
+      aggregate.setReceivedFrom(peer, index, true);
+    }
+    final TrackedAggregate.ChunkState local = aggregate.chunk(index);
+    final boolean valid =
+        local.isValid()
+            ? local.getChunk().equals(chunk)
+            : ProofChunks.verifyProofChunkInclusionProof(
+                chunk, signedHeader.get().getMessage().getProofChunksRoot());
+    if (!valid) {
+      penalize(peer, Optional.of(aggregate), AggregatePenalty.INVALID_CHUNK);
+      return false;
+    }
+    // A peer that holds a chunk verified it against the header
+    aggregate.setKnowsHeader(peer);
+    if (!local.isValid() && aggregate.onChunkValid(index, chunk, peers, now)) {
+      handOver(aggregate, signedHeader.get(), peer);
+    }
+    return true;
+  }
+
+  // ---- Headers ----------------------------------------------------------------------------------
+
+  private void verifyHeader(final TrackedAggregate aggregate, final Verifying verifying) {
+    aggregate.setHeader(verifying);
+    final AggregateId id = aggregate.getId();
+    chain
+        .validateHeader(verifying.signedHeader())
+        .exceptionally(
+            error -> {
+              LOG.debug("Unable to check the header of aggregate {}", id, error);
+              return InternalValidationResult.IGNORE;
+            })
+        .thenAccept(result -> runLater(() -> onHeaderVerified(id, verifying, result)))
+        .finishStackTrace();
+  }
+
+  private void onHeaderVerified(
+      final AggregateId id, final Verifying verifying, final InternalValidationResult result) {
+    final TrackedAggregate aggregate = aggregates.get(id);
+    // Given up on, or the aggregate was published or dropped meanwhile
+    if (aggregate == null || !verifying.equals(aggregate.getHeader())) {
+      return;
+    }
+    aggregate.setHeader(new Unknown());
+    requestsPending.add(id);
+    if (result.isAccept()) {
+      final Bytes32 heldRoot = held.get(SlotAndAggregator.of(id));
+      if (heldRoot != null && !heldRoot.equals(id.getHeaderRoot())) {
+        // We hold the header of another aggregate of this slot and aggregator by now
+        aggregates.remove(id);
+        return;
+      }
+      aggregate.setHeader(new Held(verifying.signedHeader()));
+      // The peers whose chunks waited hold the header: they sent it, or sent a chunk without it
+      // as they took us to hold it, so the chunks pushed on below do not bring it to them again
+      verifying.pending().forEach(piece -> aggregate.setKnowsHeader(piece.peer()));
+      onHeaderHeld(id);
+      final long now = now();
+      for (final PendingPiece piece : verifying.pending()) {
+        handleChunk(piece.peer(), aggregate, piece.chunk(), true, now);
+      }
+      return;
+    }
+    // The pieces of the peer go with its header: it did not send us chunks we could use
+    final List<PendingPiece> pending = new ArrayList<>(verifying.pending());
+    pending.removeIf(piece -> piece.peer().equals(verifying.from()));
+    aggregate.clearReceivedFrom(verifying.from());
+    if (result.isReject()) {
+      penalize(verifying.from(), Optional.of(aggregate), AggregatePenalty.INVALID_HEADER);
+    }
+    verifyNextPendingHeader(aggregate, pending);
+  }
+
+  /**
+   * Has the next header among the pieces that waited checked. If none of them carries one, they are
+   * dropped like chunks that arrive with no header while we hold none.
+   */
+  private void verifyNextPendingHeader(
+      final TrackedAggregate aggregate, final List<PendingPiece> pending) {
+    while (true) {
+      final Optional<PendingPiece> next =
+          pending.stream()
+              .filter(
+                  piece ->
+                      piece.signedHeader().isPresent() && !aggregate.peer(piece.peer()).isBanned())
+              .findFirst();
+      if (next.isEmpty()) {
+        pending.forEach(
+            piece -> aggregate.setReceivedFrom(piece.peer(), piece.chunk().getIndex(), false));
+        return;
+      }
+      final NodeId from = next.get().peer();
+      final SignedAggregateHeader signedHeader = next.get().signedHeader().orElseThrow();
+      // As for the first header: it is only checked if the chunk it arrived with is valid
+      if (!ProofChunks.verifyProofChunkInclusionProof(
+          next.get().chunk(), signedHeader.getMessage().getProofChunksRoot())) {
+        pending.removeIf(piece -> piece.peer().equals(from));
+        penalize(from, Optional.of(aggregate), AggregatePenalty.INVALID_CHUNK);
+        continue;
+      }
+      verifyHeader(aggregate, new Verifying(from, now(), signedHeader, pending));
+      return;
+    }
+  }
+
+  /**
+   * We hold the header of the aggregate from now on, and track no other of its slot and aggregator.
+   */
+  private void onHeaderHeld(final AggregateId id) {
+    final SlotAndAggregator key = SlotAndAggregator.of(id);
+    held.put(key, id.getHeaderRoot());
+    aggregates
+        .values()
+        .removeIf(
+            other -> !other.getId().equals(id) && SlotAndAggregator.of(other.getId()).equals(key));
+  }
+
+  private void giveUpOnUncheckedHeaders(final long now) {
+    final List<TrackedAggregate> unchecked =
+        aggregates.values().stream()
+            .filter(
+                aggregate ->
+                    aggregate.getHeader() instanceof Verifying verifying
+                        && now - verifying.since() >= HEADER_VERIFICATION_TIMEOUT_MILLIS)
+            .toList();
+    for (final TrackedAggregate aggregate : unchecked) {
+      if (aggregate.getHeader() instanceof Verifying verifying) {
+        LOG.debug("The header of aggregate {} was not checked in time", aggregate.getId());
+        onHeaderVerified(aggregate.getId(), verifying, InternalValidationResult.IGNORE);
+      }
+    }
+  }
+
+  // ---- Completion -------------------------------------------------------------------------------
+
+  /**
+   * Reassembles the proof of an aggregate whose every chunk is valid, and hands it over. The
+   * canonical length of each chunk is checked in place of recomputing the root, which the note
+   * allows: chunks that verify against the root and have those lengths are the proof's chunks.
+   */
+  private void handOver(
+      final TrackedAggregate aggregate,
+      final SignedAggregateHeader signedHeader,
+      final NodeId lastSender) {
+    final AggregateId id = aggregate.getId();
+    listener.onReceived(id, lastSender);
+    final Optional<Bytes> proof =
+        ProofChunks.reassembleProof(
+            aggregate.validChunks().orElseThrow().stream().map(ProofChunk::getChunk).toList());
+    if (proof.isEmpty()) {
+      LOG.debug("The chunks of aggregate {} are not a canonical split of a proof", id);
+      onAggregateInvalid(aggregate);
+      return;
+    }
+    chain
+        .importAggregate(signedHeader, proof.get())
+        .exceptionally(
+            error -> {
+              LOG.debug("Unable to import aggregate {}", id, error);
+              return InternalValidationResult.IGNORE;
+            })
+        .thenAccept(result -> runLater(() -> onAggregateChecked(id, result)))
+        .finishStackTrace();
+  }
+
+  /** Only a reject makes an aggregate invalid: an ignore says nothing about its proof. */
+  private void onAggregateChecked(final AggregateId id, final InternalValidationResult result) {
+    final TrackedAggregate aggregate = aggregates.get(id);
+    if (aggregate != null && result.isReject()) {
+      onAggregateInvalid(aggregate);
+      return;
+    }
+    listener.onVerified(id, result.isAccept() ? "valid" : "ignored");
+  }
+
+  /** Nobody is penalised: the aggregator committed to every chunk. */
+  private void onAggregateInvalid(final TrackedAggregate aggregate) {
+    LOG.debug("Aggregate {} is invalid, its chunks are no longer disseminated", aggregate.getId());
+    aggregate.markInvalid();
+    listener.onVerified(aggregate.getId(), "invalid");
+  }
+
+  // ---- Publishing -------------------------------------------------------------------------------
+
+  private void onPublish(final SignedAggregateHeader signedHeader, final Bytes proof) {
+    final long now = now();
+    final AggregateId id = schemas.getAggregateIdSchema().of(signedHeader.getMessage());
+    if (!isTrackedSlot(id.getSlot(), now)) {
+      LOG.debug("Not publishing aggregate {}, as its tracking window is over", id);
+      return;
+    }
+    final Bytes32 heldRoot = held.get(SlotAndAggregator.of(id));
+    if (heldRoot != null && !heldRoot.equals(id.getHeaderRoot())) {
+      LOG.warn(
+          "Not publishing the aggregate of validator {} at slot {}, as we hold another one of it",
+          id.getAggregatorIndex(),
+          id.getSlot());
+      return;
+    }
+    final TrackedAggregate aggregate =
+        aggregates.computeIfAbsent(id, __ -> new TrackedAggregate(id, now, context));
+    // Pieces that wait for a header check are dropped: we have every chunk
+    aggregate.setHeader(new Held(signedHeader));
+    final List<Integer> added =
+        aggregate.holdAll(ProofChunks.createProofChunks(schemas.getProofChunkSchema(), proof));
+    aggregate.pushChunks(added, peers, now);
+    // Right away, so that peers request what we do not push to them
+    aggregate.announceToAll(peers);
+    onHeaderHeld(id);
+    listener.onPublished(id);
+  }
+
+  // ---- Tracking window --------------------------------------------------------------------------
+
+  private UInt64 slotAtMillis(final long millis) {
+    return spec.getCurrentSlotFromTimeMillis(
+        UInt64.valueOf(Math.max(0, millis)), genesisTimeMillis);
+  }
+
+  /**
+   * The aggregates of a slot are tracked until {@code MAXIMUM_GOSSIP_CLOCK_DISPARITY} after the end
+   * of slot {@code slot + MIN_ATTESTATION_INCLUSION_DELAY_PQ}, and not before the slot started,
+   * with the same allowance.
+   */
+  private boolean isTrackedSlot(final UInt64 slot, final long now) {
+    final UInt64 earliestCurrentSlot = slotAtMillis(now - maximumGossipClockDisparityMillis);
+    final UInt64 latestCurrentSlot = slotAtMillis(now + maximumGossipClockDisparityMillis);
+    return slot.isGreaterThanOrEqualTo(
+            earliestCurrentSlot.minusMinZero(minAttestationInclusionDelay))
+        && slot.isLessThanOrEqualTo(latestCurrentSlot);
+  }
+
+  /** When the tracking window next moves on: once the earliest current slot is over. */
+  private long nextCleanUpAfter(final long now) {
+    final UInt64 earliestCurrentSlot = slotAtMillis(now - maximumGossipClockDisparityMillis);
+    return spec.computeTimeMillisAtSlot(earliestCurrentSlot.plus(1), genesisTimeMillis).longValue()
+        + maximumGossipClockDisparityMillis;
+  }
+
+  private void cleanUp(final long now) {
+    aggregates.values().removeIf(aggregate -> !isTrackedSlot(aggregate.getId().getSlot(), now));
+    held.keySet().removeIf(key -> !isTrackedSlot(key.slot(), now));
+    // Peers that left are forgotten along with the window, as Lighthouse does
+    aggregates.values().forEach(aggregate -> aggregate.retainPeers(peers));
+  }
+}

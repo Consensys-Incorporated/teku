@@ -1,0 +1,90 @@
+/*
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+
+package tech.pegasys.teku.networking.eth2.gossip.waggle;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import org.apache.tuweni.bytes.Bytes;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.bytes.Bytes4;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
+import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
+
+/** Every aggregator is eligible and every header and aggregate valid, unless a test says not. */
+class FakeAggregateTrackerChain implements AggregateTrackerChain {
+  static final Bytes4 FORK_DIGEST = Bytes4.fromHexString("0x01020304");
+
+  record Imported(SignedAggregateHeader signedHeader, Bytes proof) {}
+
+  private final Map<UInt64, AggregatorEligibility> eligibility = new HashMap<>();
+  private final List<SignedAggregateHeader> headersChecked = new ArrayList<>();
+  private final List<Imported> imported = new ArrayList<>();
+  private Function<SignedAggregateHeader, SafeFuture<InternalValidationResult>> headerCheck =
+      __ -> SafeFuture.completedFuture(InternalValidationResult.ACCEPT);
+  private InternalValidationResult importResult = InternalValidationResult.ACCEPT;
+  private Bytes4 forkDigest = FORK_DIGEST;
+
+  void setEligibility(final UInt64 aggregatorIndex, final AggregatorEligibility value) {
+    eligibility.put(aggregatorIndex, value);
+  }
+
+  void setHeaderCheck(
+      final Function<SignedAggregateHeader, SafeFuture<InternalValidationResult>> headerCheck) {
+    this.headerCheck = headerCheck;
+  }
+
+  void setImportResult(final InternalValidationResult importResult) {
+    this.importResult = importResult;
+  }
+
+  void setForkDigest(final Bytes4 forkDigest) {
+    this.forkDigest = forkDigest;
+  }
+
+  List<SignedAggregateHeader> getHeadersChecked() {
+    return headersChecked;
+  }
+
+  List<Imported> getImported() {
+    return imported;
+  }
+
+  @Override
+  public AggregatorEligibility checkAggregator(final UInt64 slot, final UInt64 aggregatorIndex) {
+    return eligibility.getOrDefault(aggregatorIndex, AggregatorEligibility.ELIGIBLE);
+  }
+
+  @Override
+  public Bytes4 getForkDigest(final UInt64 epoch) {
+    return forkDigest;
+  }
+
+  @Override
+  public SafeFuture<InternalValidationResult> validateHeader(
+      final SignedAggregateHeader signedHeader) {
+    headersChecked.add(signedHeader);
+    return headerCheck.apply(signedHeader);
+  }
+
+  @Override
+  public SafeFuture<InternalValidationResult> importAggregate(
+      final SignedAggregateHeader signedHeader, final Bytes proof) {
+    imported.add(new Imported(signedHeader, proof));
+    return SafeFuture.completedFuture(importResult);
+  }
+}

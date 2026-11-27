@@ -1,0 +1,962 @@
+/*
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+
+package tech.pegasys.teku.networking.eth2.gossip.waggle;
+
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.ANNOUNCE_INTERVAL_MILLIS;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.MAX_PUSH_SHARE;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.MAX_REQUESTS_PER_PEER;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.PUSH_PEERS;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.PUSH_PHASE_MILLIS;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.REQUEST_DELAY_MILLIS;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.REQUEST_RETRY_DELAY_MILLIS;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.REQUEST_TIMEOUT_MICROS_PER_BYTE;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.REQUEST_TIMEOUT_MILLIS;
+import static tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks.TOTAL_PROOF_CHUNKS;
+
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Random;
+import java.util.function.LongSupplier;
+import java.util.stream.IntStream;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.ssz.collections.SszBitvector;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.TopicPeer;
+import tech.pegasys.teku.networking.p2p.peer.NodeId;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateId;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofBroadcastSchemas;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunk;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
+
+/**
+ * An aggregate the {@link AggregateTracker} tracks, and its dissemination: pushing, announcing,
+ * requesting and serving its chunks. Modelled on {@code Aggregate} of Lighthouse's {@code
+ * aggregate.rs}, so that the two can be compared method by method.
+ *
+ * <p>Confined to the tracker's event thread, like everything the tracker holds. Chunk sets are
+ * {@code long} bitmaps, bit {@code i} for chunk {@code i}, as a proof has exactly 64 chunks.
+ */
+final class TrackedAggregate {
+  private static final Logger LOG = LogManager.getLogger();
+
+  static final long NEVER = -1;
+
+  static {
+    if (TOTAL_PROOF_CHUNKS != Long.SIZE) {
+      throw new IllegalStateException("Chunk bitmaps assume 64 chunks per proof");
+    }
+  }
+
+  /** Sends a frame about an aggregate; the returned future completes on the event thread. */
+  @FunctionalInterface
+  interface Sender {
+    SafeFuture<Void> send(
+        NodeId peer, Bytes objectId, Optional<Bytes> metadata, Optional<Bytes> pieces);
+  }
+
+  record Context(
+      Sender sender,
+      AggregatePieceCodec codec,
+      ProofBroadcastSchemas schemas,
+      Random random,
+      LongSupplier clock,
+      AggregateTrackerListener listener) {}
+
+  /** What we have of the header of the aggregate. */
+  sealed interface HeaderState permits Unknown, Verifying, Held {}
+
+  /** None. Chunks that arrive without one are dropped, as they cannot be verified. */
+  record Unknown() implements HeaderState {}
+
+  /**
+   * A header that arrived with a valid chunk is being checked. The pieces that wait for it are in
+   * the order they arrived, the first one being the piece the header came with.
+   *
+   * <p>Not a record: a check's result applies only to the very instance it was started for, as the
+   * header may have been given up on and another one taken up meanwhile.
+   */
+  static final class Verifying implements HeaderState {
+    private final NodeId from;
+    private final long since;
+    private final SignedAggregateHeader signedHeader;
+    private final List<PendingPiece> pending;
+
+    Verifying(
+        final NodeId from,
+        final long since,
+        final SignedAggregateHeader signedHeader,
+        final List<PendingPiece> pending) {
+      this.from = from;
+      this.since = since;
+      this.signedHeader = signedHeader;
+      this.pending = pending;
+    }
+
+    NodeId from() {
+      return from;
+    }
+
+    long since() {
+      return since;
+    }
+
+    SignedAggregateHeader signedHeader() {
+      return signedHeader;
+    }
+
+    List<PendingPiece> pending() {
+      return pending;
+    }
+  }
+
+  /** A header that passed the checks; the chunks we hold were verified against it. */
+  record Held(SignedAggregateHeader signedHeader) implements HeaderState {}
+
+  /** The header is checked instead of the one being checked, if that one fails. */
+  record PendingPiece(
+      NodeId peer, Optional<SignedAggregateHeader> signedHeader, ProofChunk chunk) {}
+
+  static final class ChunkState {
+    /** Set once valid: we only keep chunks verified against the header we hold. */
+    private ProofChunk chunk;
+
+    /** The peer we last requested the chunk from, while we do not have it. */
+    private NodeId requestedFrom;
+
+    private long requestedAt = NEVER;
+
+    /**
+     * Our own encodings, also of chunks we received: forwarding a peer's bytes would pass on a
+     * compression made bad on purpose.
+     */
+    private Bytes encoded;
+
+    private Bytes encodedWithHeader;
+
+    /** The number of peers we pushed the chunk to, see {@code PUSH_PEERS}. */
+    private int pushes;
+
+    boolean isValid() {
+      return chunk != null;
+    }
+
+    ProofChunk getChunk() {
+      return chunk;
+    }
+  }
+
+  /** What we know about one peer regarding this aggregate. */
+  static final class AggregatePeer {
+    private boolean toldUsHave;
+
+    /** The chunks the peer last told us it has, once it told us anything. */
+    private long has;
+
+    private long sentTo;
+    private long receivedFrom;
+
+    private boolean announcedTo;
+
+    /** The chunks we last told the peer we have, once we told it anything. */
+    private long announced;
+
+    /** Chunks pushed to the peer, i.e. sent without it requesting them. */
+    private int pushes;
+
+    private boolean banned;
+
+    /**
+     * It announced a non-empty {@code have}, sent us a valid chunk, or a frame of ours with the
+     * header was written to it. Not when such a frame is only handed to the network: our sends
+     * complete later, and a frame with the header can be refused while the smaller ones after it go
+     * through. A chunk we send it carries the header unless this is set; an extra header costs
+     * bytes, while a missing one gets the chunk dropped.
+     */
+    private boolean knowsHeader;
+
+    boolean knows(final int index) {
+      return isSet(knownChunks(), index);
+    }
+
+    long knownChunks() {
+      return sentTo | receivedFrom | (toldUsHave ? has : 0);
+    }
+
+    boolean sentUs(final int index) {
+      return isSet(receivedFrom, index);
+    }
+
+    boolean isBanned() {
+      return banned;
+    }
+  }
+
+  private final AggregateId id;
+  private final Bytes objectId;
+  private final Context context;
+  private final long trackedSince;
+  private final ChunkState[] chunks = new ChunkState[TOTAL_PROOF_CHUNKS];
+  private final Map<NodeId, AggregatePeer> peers = new HashMap<>();
+
+  private HeaderState header = new Unknown();
+
+  /** The application has the complete aggregate: it gave it to us, or we handed it over. */
+  private boolean complete;
+
+  /**
+   * Found invalid once complete: its chunks are no longer pushed, announced, requested or served.
+   */
+  private boolean invalid;
+
+  private boolean announcementPending;
+  private long lastAnnounced = NEVER;
+
+  /** Not before then, after an announcement could not be sent. */
+  private long announcementRetryAt = NEVER;
+
+  /** When the first chunk a peer sent us became valid, see {@code PUSH_PHASE}. */
+  private long firstChunkAt = NEVER;
+
+  /** When to request again, after a request could not be queued for its peer. */
+  private long requestRetryAt = NEVER;
+
+  TrackedAggregate(final AggregateId id, final long now, final Context context) {
+    this.id = id;
+    this.objectId = id.sszSerialize();
+    this.context = context;
+    this.trackedSince = now;
+    for (int i = 0; i < TOTAL_PROOF_CHUNKS; i++) {
+      chunks[i] = new ChunkState();
+    }
+  }
+
+  static long bit(final int index) {
+    return 1L << index;
+  }
+
+  static boolean isSet(final long bits, final int index) {
+    return (bits & bit(index)) != 0;
+  }
+
+  static long fromSsz(final SszBitvector bits) {
+    final long[] words = bits.getAsBitSet().toLongArray();
+    return words.length == 0 ? 0 : words[0];
+  }
+
+  AggregateId getId() {
+    return id;
+  }
+
+  HeaderState getHeader() {
+    return header;
+  }
+
+  void setHeader(final HeaderState header) {
+    this.header = header;
+  }
+
+  Optional<SignedAggregateHeader> heldHeader() {
+    return header instanceof Held(final SignedAggregateHeader signedHeader)
+        ? Optional.of(signedHeader)
+        : Optional.empty();
+  }
+
+  ChunkState chunk(final int index) {
+    return chunks[index];
+  }
+
+  boolean isComplete() {
+    return complete;
+  }
+
+  void markComplete() {
+    complete = true;
+  }
+
+  boolean isInvalid() {
+    return invalid;
+  }
+
+  void markInvalid() {
+    invalid = true;
+    announcementPending = false;
+  }
+
+  void markAnnouncementPending() {
+    announcementPending = !invalid;
+  }
+
+  AggregatePeer peer(final NodeId peerId) {
+    return peers.computeIfAbsent(peerId, __ -> new AggregatePeer());
+  }
+
+  Optional<AggregatePeer> existingPeer(final NodeId peerId) {
+    return Optional.ofNullable(peers.get(peerId));
+  }
+
+  boolean hasPeers() {
+    return !peers.isEmpty();
+  }
+
+  /** Forgets the peer, returning whether we knew anything about it. */
+  boolean removePeer(final NodeId peerId) {
+    return peers.remove(peerId) != null;
+  }
+
+  void retainPeers(final Map<NodeId, TopicPeer> topicPeers) {
+    peers.keySet().retainAll(topicPeers.keySet());
+  }
+
+  void banPeer(final NodeId peerId) {
+    peer(peerId).banned = true;
+    forgetRequestsTo(peerId);
+  }
+
+  /** Marks that the peer sent us the chunk at {@code index}, or forgets it if it was of no use. */
+  void setReceivedFrom(final NodeId peerId, final int index, final boolean received) {
+    final AggregatePeer aggregatePeer = peer(peerId);
+    aggregatePeer.receivedFrom =
+        received
+            ? aggregatePeer.receivedFrom | bit(index)
+            : aggregatePeer.receivedFrom & ~bit(index);
+  }
+
+  void clearReceivedFrom(final NodeId peerId) {
+    existingPeer(peerId).ifPresent(aggregatePeer -> aggregatePeer.receivedFrom = 0);
+  }
+
+  void setKnowsHeader(final NodeId peerId) {
+    peer(peerId).knowsHeader = true;
+  }
+
+  /**
+   * The peer may have reconnected, and what we queued for it before may not have reached it: what
+   * we announced, and the header.
+   */
+  void onPeerResubscribed(final NodeId peerId) {
+    existingPeer(peerId)
+        .ifPresent(
+            aggregatePeer -> {
+              aggregatePeer.announcedTo = false;
+              aggregatePeer.knowsHeader =
+                  (aggregatePeer.toldUsHave && aggregatePeer.has != 0)
+                      || aggregatePeer.receivedFrom != 0;
+            });
+  }
+
+  long have() {
+    long have = 0;
+    for (int i = 0; i < TOTAL_PROOF_CHUNKS; i++) {
+      if (chunks[i].isValid()) {
+        have |= bit(i);
+      }
+    }
+    return have;
+  }
+
+  /** Every chunk, if each of them is valid. */
+  Optional<List<ProofChunk>> validChunks() {
+    final List<ProofChunk> valid = new ArrayList<>(TOTAL_PROOF_CHUNKS);
+    for (final ChunkState chunk : chunks) {
+      if (!chunk.isValid()) {
+        return Optional.empty();
+      }
+      valid.add(chunk.chunk);
+    }
+    return Optional.of(valid);
+  }
+
+  void forgetRequestsTo(final NodeId peerId) {
+    for (final ChunkState chunk : chunks) {
+      if (!chunk.isValid() && peerId.equals(chunk.requestedFrom)) {
+        chunk.requestedFrom = null;
+        chunk.requestedAt = NEVER;
+      }
+    }
+  }
+
+  /**
+   * What we have may be announced to every peer: {@code ANNOUNCE_INTERVAL} after the last time, or
+   * right away once we have every chunk, so that peers stop sending us any.
+   */
+  boolean isAnnouncementDue(final long now) {
+    return now >= announcementDueAt();
+  }
+
+  private long announcementDueAt() {
+    final long due =
+        complete || lastAnnounced == NEVER ? 0 : lastAnnounced + ANNOUNCE_INTERVAL_MILLIS;
+    return Math.max(due, announcementRetryAt);
+  }
+
+  boolean isAnnouncementPendingAndDue(final long now) {
+    return announcementPending && isAnnouncementDue(now);
+  }
+
+  /**
+   * When the tracker is to wake up for this aggregate after {@code now} if nothing else happens,
+   * {@link #NEVER} if it need not: to announce news that is held back, to give up on a header that
+   * is not checked in time, or to request chunks.
+   */
+  long nextWake(final long now, final long headerVerificationTimeout) {
+    long wake = NEVER;
+    if (announcementPending && !isAnnouncementDue(now)) {
+      wake = announcementDueAt();
+    }
+    if (header instanceof Verifying verifying) {
+      wake = earliest(wake, verifying.since() + headerVerificationTimeout);
+    }
+    return earliest(wake, nextRequestAt(now));
+  }
+
+  private static long earliest(final long a, final long b) {
+    if (a == NEVER) {
+      return b;
+    }
+    return b == NEVER ? a : Math.min(a, b);
+  }
+
+  /** Not once we have every chunk, nor if it is invalid, nor while its header is being checked. */
+  boolean requestsChunks() {
+    return !complete && !invalid && !(header instanceof Verifying);
+  }
+
+  /**
+   * Once {@code REQUEST_DELAY} passed, and from then on whenever a request times out or is to be
+   * tried again. A chunk whose request timed out and that no peer can be asked for is requested
+   * once a peer tells us more, so there is nothing to wake up for.
+   */
+  private long nextRequestAt(final long now) {
+    if (!requestsChunks()) {
+      return NEVER;
+    }
+    final long requestAt = trackedSince + REQUEST_DELAY_MILLIS;
+    if (now < requestAt) {
+      return requestAt;
+    }
+    final long timeout = requestTimeout();
+    long next = NEVER;
+    for (final ChunkState chunk : chunks) {
+      if (!chunk.isValid() && chunk.requestedAt != NEVER && chunk.requestedAt + timeout > now) {
+        next = earliest(next, chunk.requestedAt + timeout);
+      }
+    }
+    if (requestRetryAt > now) {
+      next = earliest(next, requestRetryAt);
+    }
+    return next;
+  }
+
+  /**
+   * {@code REQUEST_TIMEOUT} plus {@code REQUEST_TIMEOUT_PER_BYTE} for every byte of a chunk. The
+   * chunks of a proof are equally long but for the last ones, so, as Lighthouse does, the longest
+   * chunk we have stands for all; until we have one, chunks count as empty.
+   */
+  long requestTimeout() {
+    int chunkLength = 0;
+    for (final ChunkState chunk : chunks) {
+      if (chunk.isValid()) {
+        chunkLength = Math.max(chunkLength, chunk.chunk.getChunk().size());
+      }
+    }
+    return REQUEST_TIMEOUT_MILLIS + (REQUEST_TIMEOUT_MICROS_PER_BYTE * chunkLength) / 1000;
+  }
+
+  /**
+   * Keeps the chunk at {@code index}, which just became valid, and pushes it on. Returns whether
+   * that made the aggregate complete, for the caller to hand it over.
+   */
+  boolean onChunkValid(
+      final int index,
+      final ProofChunk chunk,
+      final Map<NodeId, TopicPeer> topicPeers,
+      final long now) {
+    chunks[index].chunk = chunk;
+    chunks[index].requestedFrom = null;
+    chunks[index].requestedAt = NEVER;
+    if (firstChunkAt == NEVER) {
+      firstChunkAt = now;
+    }
+    pushChunks(List.of(index), topicPeers, now);
+    markAnnouncementPending();
+    if (!complete && validChunks().isPresent()) {
+      complete = true;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Holds every chunk of an aggregate a local aggregator published. Returns the indices that are
+   * new to us.
+   */
+  List<Integer> holdAll(final List<ProofChunk> proofChunks) {
+    final List<Integer> added = new ArrayList<>();
+    for (int i = 0; i < TOTAL_PROOF_CHUNKS; i++) {
+      if (!chunks[i].isValid()) {
+        chunks[i].chunk = proofChunks.get(i);
+        chunks[i].requestedFrom = null;
+        chunks[i].requestedAt = NEVER;
+        added.add(i);
+      }
+    }
+    complete = true;
+    return added;
+  }
+
+  // ---- Sending ----------------------------------------------------------------------------------
+
+  private Bytes encodedChunk(final int index, final boolean withHeader) {
+    final SignedAggregateHeader signedHeader = heldHeader().orElseThrow();
+    final ChunkState chunk = chunks[index];
+    if (withHeader) {
+      if (chunk.encodedWithHeader == null) {
+        chunk.encodedWithHeader =
+            context
+                .codec()
+                .encode(
+                    context
+                        .schemas()
+                        .getAggregatePieceSchema()
+                        .create(Optional.of(signedHeader), chunk.chunk));
+      }
+      return chunk.encodedWithHeader;
+    }
+    if (chunk.encoded == null) {
+      chunk.encoded =
+          context
+              .codec()
+              .encode(
+                  context
+                      .schemas()
+                      .getAggregatePieceSchema()
+                      .create(Optional.empty(), chunk.chunk));
+    }
+    return chunk.encoded;
+  }
+
+  private Bytes encodedMetadata(final long have, final long request) {
+    final var schema = context.schemas().getProofChunkMetadataSchema();
+    final var bits = schema.getBitsSchema();
+    return schema
+        .create(
+            bits.wrapBitSet(TOTAL_PROOF_CHUNKS, BitSet.valueOf(new long[] {have})),
+            bits.wrapBitSet(TOTAL_PROOF_CHUNKS, BitSet.valueOf(new long[] {request})))
+        .sszSerialize();
+  }
+
+  /**
+   * Sends {@code peerId} a message about the aggregate: the valid chunk at {@code chunkIndex} if
+   * not negative, and our metadata, that we have {@code have} and request {@code request}. Returns
+   * whether there was anything to send.
+   *
+   * <p>The chunk carries the header unless the peer is known to hold it. The metadata is left out
+   * if it is no news to the peer: it knows that we have {@code have}, and we request nothing. A
+   * holder of no chunk has nothing to announce, and only sends metadata to request.
+   */
+  private boolean send(
+      final NodeId peerId, final long have, final long request, final int chunkIndex) {
+    final AggregatePeer aggregatePeer = peer(peerId);
+    final boolean withChunk = chunkIndex >= 0;
+    final boolean withHeader = withChunk && !aggregatePeer.knowsHeader;
+    final boolean announce =
+        request != 0
+            || (have != 0 && !(aggregatePeer.announcedTo && aggregatePeer.announced == have));
+    if (!announce && !withChunk) {
+      return false;
+    }
+    final Optional<Bytes> pieces =
+        withChunk ? Optional.of(encodedChunk(chunkIndex, withHeader)) : Optional.empty();
+    final Optional<Bytes> metadata =
+        announce ? Optional.of(encodedMetadata(have, request)) : Optional.empty();
+
+    if (withChunk) {
+      aggregatePeer.sentTo |= bit(chunkIndex);
+      context.listener().onChunkSent();
+    }
+    if (announce) {
+      aggregatePeer.announcedTo = true;
+      aggregatePeer.announced = have;
+    }
+    context
+        .sender()
+        .send(peerId, objectId, metadata, pieces)
+        .finish(
+            () -> onSendWritten(peerId, withHeader),
+            error -> onSendFailed(peerId, chunkIndex, request, announce, error));
+    return true;
+  }
+
+  /** The stream delivers in order, so the peer has the header before anything we write next. */
+  private void onSendWritten(final NodeId peerId, final boolean withHeader) {
+    if (withHeader) {
+      existingPeer(peerId).ifPresent(aggregatePeer -> aggregatePeer.knowsHeader = true);
+    }
+  }
+
+  /**
+   * A frame that failed was never queued, so the peer did not get it: what we noted as sent is
+   * undone. Requests are tried again after {@code REQUEST_RETRY_DELAY}, as Lighthouse does when a
+   * peer's queue is full, and so are announcements: Lighthouse leaves those to its next news, but a
+   * complete aggregate has none, and the note wants every peer told whenever our {@code have}
+   * changed since we last told it.
+   */
+  private void onSendFailed(
+      final NodeId peerId,
+      final int chunkIndex,
+      final long request,
+      final boolean announce,
+      final Throwable error) {
+    LOG.debug(
+        "Unable to send a message about aggregate {} to {}: {}", id, peerId, error.getMessage());
+    final AggregatePeer aggregatePeer = peers.get(peerId);
+    if (aggregatePeer == null) {
+      return;
+    }
+    final long now = context.clock().getAsLong();
+    if (chunkIndex >= 0) {
+      aggregatePeer.sentTo &= ~bit(chunkIndex);
+    }
+    if (announce) {
+      aggregatePeer.announcedTo = false;
+      markAnnouncementPending();
+      announcementRetryAt = now + REQUEST_RETRY_DELAY_MILLIS;
+    }
+    if (request != 0) {
+      for (int i = 0; i < TOTAL_PROOF_CHUNKS; i++) {
+        if (isSet(request, i) && peerId.equals(chunks[i].requestedFrom)) {
+          chunks[i].requestedFrom = null;
+          chunks[i].requestedAt = NEVER;
+        }
+      }
+      requestRetryAt = now + REQUEST_RETRY_DELAY_MILLIS;
+    }
+  }
+
+  // ---- Serving ----------------------------------------------------------------------------------
+
+  /**
+   * Handles the metadata of {@code peerId}, which is not banned. Returns the penalty it earns, if
+   * any; nothing of a penalised message is used.
+   */
+  Optional<AggregatePenalty> onMetadata(
+      final NodeId peerId,
+      final long have,
+      final long request,
+      final boolean carriedChunk,
+      final Map<NodeId, TopicPeer> topicPeers) {
+    final AggregatePeer aggregatePeer = peer(peerId);
+    if (aggregatePeer.toldUsHave && (aggregatePeer.has & ~have) != 0) {
+      return Optional.of(AggregatePenalty.LOST_CHUNK);
+    }
+    aggregatePeer.toldUsHave = true;
+    aggregatePeer.has = have;
+    // A node holds the header exactly when it holds a chunk. A peer can drop a piece of ours
+    // without noting it, as when its check of our header was ignored, and then asks for its first
+    // chunk again with an empty have. Chunks we sent it are still not sent again: a request can
+    // cross a chunk of ours in flight, and that would be a duplicate
+    aggregatePeer.knowsHeader = have != 0;
+    if ((request & (have | aggregatePeer.receivedFrom)) != 0) {
+      return Optional.of(AggregatePenalty.REQUEST_FOR_HELD_CHUNK);
+    }
+    if (invalid) {
+      return Optional.empty();
+    }
+    final boolean canSend = topicPeers.containsKey(peerId);
+    if (canSend) {
+      final long ours = have();
+      // Served right away, and never twice
+      for (int i = 0; i < TOTAL_PROOF_CHUNKS; i++) {
+        if (isSet(request, i) && chunks[i].isValid() && !isSet(aggregatePeer.sentTo, i)) {
+          send(peerId, ours, 0, i);
+        }
+      }
+    }
+    if (carriedChunk) {
+      // The peer is pushing chunks, each with its new metadata: answering each of them would
+      // defeat coalescing our announcements, so leave it to the next one
+      markAnnouncementPending();
+    } else if (canSend) {
+      announceTo(peerId);
+    }
+    return Optional.empty();
+  }
+
+  // ---- Pushing ----------------------------------------------------------------------------------
+
+  /**
+   * {@code MAX_PUSH_SHARE} times what each peer would get if our pushes, {@code PUSH_PEERS} per
+   * chunk, were spread evenly over them. With few peers this is more than a proof has chunks, and
+   * so no limit.
+   */
+  private static int maxPushesPerPeer(final int peerCount) {
+    final int total = TOTAL_PROOF_CHUNKS * PUSH_PEERS * MAX_PUSH_SHARE;
+    final int peers = Math.max(1, peerCount);
+    return (total + peers - 1) / peers;
+  }
+
+  private static final class PushCandidate {
+    private final NodeId peerId;
+    private int queued;
+    private int remainingPushes;
+
+    /** The chunks the peer is known to have, and the ones we tried to push to it since. */
+    private long skip;
+
+    private PushCandidate(
+        final NodeId peerId, final int queued, final int remainingPushes, final long skip) {
+      this.peerId = peerId;
+      this.queued = queued;
+      this.remainingPushes = remainingPushes;
+      this.skip = skip;
+    }
+  }
+
+  /**
+   * Pushes the valid chunks at {@code indices} to peers not known to have them, until each went to
+   * {@code PUSH_PEERS} peers, preferring the peers with the fewest frames in flight. Every chunk is
+   * pushed to a first peer before any goes to a second, and the chunks pushed the least go first,
+   * in random order among them, as Lighthouse does: a send queue is sent in order, and a proof is
+   * of use only once every chunk arrived, so pushing one chunk everywhere before the next would
+   * have the last chunk leave last for every peer.
+   */
+  void pushChunks(
+      final List<Integer> indexList, final Map<NodeId, TopicPeer> topicPeers, final long now) {
+    if (invalid) {
+      return;
+    }
+    // PUSH_PHASE does not apply to the aggregator, which never had a chunk become valid
+    if (firstChunkAt != NEVER && now - firstChunkAt >= PUSH_PHASE_MILLIS) {
+      return;
+    }
+    final List<Integer> indices = new ArrayList<>();
+    for (final int index : indexList) {
+      if (chunks[index].isValid() && chunks[index].pushes < PUSH_PEERS) {
+        indices.add(index);
+      }
+    }
+    if (indices.isEmpty()) {
+      return;
+    }
+    final int maxPushes = maxPushesPerPeer(topicPeers.size());
+    final List<PushCandidate> candidates = new ArrayList<>();
+    topicPeers.forEach(
+        (peerId, topicPeer) -> {
+          final AggregatePeer aggregatePeer = peers.get(peerId);
+          final int pushed = aggregatePeer == null ? 0 : aggregatePeer.pushes;
+          if ((aggregatePeer != null && aggregatePeer.banned) || pushed >= maxPushes) {
+            return;
+          }
+          candidates.add(
+              new PushCandidate(
+                  peerId,
+                  topicPeer.getInFlight(),
+                  maxPushes - pushed,
+                  aggregatePeer == null ? 0 : aggregatePeer.knownChunks()));
+        });
+    if (candidates.isEmpty()) {
+      return;
+    }
+    // Ties between equally busy peers are broken randomly
+    Collections.shuffle(candidates, context.random());
+
+    final long have = have();
+    for (int round = 0; round < PUSH_PEERS && !indices.isEmpty(); round++) {
+      Collections.shuffle(indices, context.random());
+      indices.sort(Comparator.comparingInt(index -> chunks[index].pushes));
+      // A chunk that cannot be pushed to another peer now cannot be later in this call
+      indices.removeIf(index -> !pushChunkToOne(index, candidates, have));
+    }
+  }
+
+  private boolean pushChunkToOne(
+      final int index, final List<PushCandidate> candidates, final long have) {
+    if (chunks[index].pushes >= PUSH_PEERS) {
+      return false;
+    }
+    PushCandidate chosen = null;
+    for (final PushCandidate candidate : candidates) {
+      if (candidate.remainingPushes > 0
+          && !isSet(candidate.skip, index)
+          && (chosen == null || candidate.queued < chosen.queued)) {
+        chosen = candidate;
+      }
+    }
+    if (chosen == null) {
+      return false;
+    }
+    chosen.skip |= bit(index);
+    send(chosen.peerId, have, 0, index);
+    chosen.queued++;
+    chosen.remainingPushes--;
+    peer(chosen.peerId).pushes++;
+    chunks[index].pushes++;
+    return true;
+  }
+
+  // ---- Announcing -------------------------------------------------------------------------------
+
+  /** Announces the news that is pending, see {@link #isAnnouncementPendingAndDue}. */
+  void flushAnnouncement(final Map<NodeId, TopicPeer> topicPeers, final long now) {
+    announcementPending = false;
+    lastAnnounced = now;
+    announceToAll(topicPeers);
+  }
+
+  /** Announces what we have to every peer that does not know yet. */
+  void announceToAll(final Map<NodeId, TopicPeer> topicPeers) {
+    topicPeers.keySet().forEach(this::announceTo);
+  }
+
+  void announceTo(final NodeId peerId) {
+    final long have = have();
+    if (invalid || have == 0) {
+      return;
+    }
+    final AggregatePeer aggregatePeer = peers.get(peerId);
+    if (aggregatePeer != null
+        && (aggregatePeer.banned
+            || (aggregatePeer.announcedTo && aggregatePeer.announced == have))) {
+      return;
+    }
+    send(peerId, have, 0, -1);
+  }
+
+  // ---- Requesting -------------------------------------------------------------------------------
+
+  private static final class RequestCandidate {
+    private final NodeId peerId;
+    private final long has;
+    private int outstanding;
+    private long request;
+
+    private RequestCandidate(final NodeId peerId, final long has, final int outstanding) {
+      this.peerId = peerId;
+      this.has = has;
+      this.outstanding = outstanding;
+    }
+  }
+
+  /**
+   * Requests the chunks we lack from the peers that announced them, once {@code REQUEST_DELAY}
+   * passed since we started to track the aggregate. A chunk is requested from one peer, and again
+   * once that times out, from another peer if one announced it. No peer gets more than {@code
+   * MAX_REQUESTS_PER_PEER} outstanding requests; the chunks the fewest peers have go first.
+   *
+   * <p>As Lighthouse does, a single chunk is requested while we hold no header: it brings the
+   * header, and every further one would bring it again.
+   */
+  void requestMissingChunks(final Map<NodeId, TopicPeer> topicPeers, final long now) {
+    if (!requestsChunks() || now - trackedSince < REQUEST_DELAY_MILLIS) {
+      return;
+    }
+    requestRetryAt = NEVER;
+    final boolean holdsHeader = header instanceof Held;
+    final long timeout = requestTimeout();
+    final List<Integer> missing = new ArrayList<>();
+    long missingBits = 0;
+    final Map<NodeId, Integer> outstanding = new HashMap<>();
+    for (int i = 0; i < TOTAL_PROOF_CHUNKS; i++) {
+      final ChunkState chunk = chunks[i];
+      if (chunk.isValid()) {
+        continue;
+      }
+      if (chunk.requestedFrom != null && now - chunk.requestedAt < timeout) {
+        outstanding.merge(chunk.requestedFrom, 1, Integer::sum);
+      } else {
+        missing.add(i);
+        missingBits |= bit(i);
+      }
+    }
+    if (missing.isEmpty() || (!holdsHeader && !outstanding.isEmpty())) {
+      return;
+    }
+
+    final List<RequestCandidate> candidates = new ArrayList<>();
+    for (final NodeId peerId : topicPeers.keySet()) {
+      final AggregatePeer aggregatePeer = peers.get(peerId);
+      // A peer that told us nothing yet has no chunk to ask for
+      if (aggregatePeer == null
+          || aggregatePeer.banned
+          || !aggregatePeer.toldUsHave
+          || (aggregatePeer.has & missingBits) == 0) {
+        continue;
+      }
+      candidates.add(
+          new RequestCandidate(peerId, aggregatePeer.has, outstanding.getOrDefault(peerId, 0)));
+    }
+    if (candidates.stream().allMatch(c -> c.outstanding >= MAX_REQUESTS_PER_PEER)) {
+      return;
+    }
+    // Ties between peers and between chunks are broken randomly
+    Collections.shuffle(candidates, context.random());
+    Collections.shuffle(missing, context.random());
+    // Otherwise a peer that has a rare chunk could be asked for a common one, and have no
+    // requests left
+    missing.sort(
+        Comparator.comparingLong(
+            index -> candidates.stream().filter(c -> isSet(c.has, index)).count()));
+
+    int requests = 0;
+    for (final int index : missing) {
+      if (!holdsHeader && requests >= 1) {
+        break;
+      }
+      final NodeId timedOut = chunks[index].requestedFrom;
+      RequestCandidate chosen = null;
+      for (final RequestCandidate candidate : candidates) {
+        if (candidate.outstanding >= MAX_REQUESTS_PER_PEER || !isSet(candidate.has, index)) {
+          continue;
+        }
+        if (chosen == null || requestRank(candidate, timedOut) < requestRank(chosen, timedOut)) {
+          chosen = candidate;
+        }
+      }
+      if (chosen == null) {
+        continue;
+      }
+      chosen.outstanding++;
+      chosen.request |= bit(index);
+      requests++;
+    }
+
+    final long have = have();
+    for (final RequestCandidate candidate : candidates) {
+      if (candidate.request == 0) {
+        continue;
+      }
+      send(candidate.peerId, have, candidate.request, -1);
+      IntStream.range(0, TOTAL_PROOF_CHUNKS)
+          .filter(i -> isSet(candidate.request, i))
+          .forEach(
+              i -> {
+                chunks[i].requestedFrom = candidate.peerId;
+                chunks[i].requestedAt = now;
+              });
+    }
+  }
+
+  /** The peer that let a request time out comes last, then the least busy. */
+  private static long requestRank(final RequestCandidate candidate, final NodeId timedOut) {
+    return (candidate.peerId.equals(timedOut) ? 1L << 32 : 0) + candidate.outstanding;
+  }
+}
