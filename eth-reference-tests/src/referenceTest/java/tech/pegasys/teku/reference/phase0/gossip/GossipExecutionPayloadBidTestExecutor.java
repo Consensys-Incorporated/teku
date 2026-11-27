@@ -293,17 +293,7 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
             spec,
             gossipValidationHelper,
             proposerPreferencesManager,
-            new ValidatorIsConnectedProvider() {
-              @Override
-              public boolean isValidatorConnected(final int validatorId, final UInt64 slot) {
-                return false;
-              }
-
-              @Override
-              public SafeFuture<Boolean> isBlockProposerConnected(final UInt64 slot) {
-                return SafeFuture.completedFuture(false);
-              }
-            },
+            ValidatorIsConnectedProvider.NEVER,
             MIN_BID_INCREMENT_PERCENTAGE);
 
     for (final GossipExecutionPayloadBidMetaData.Message message : metaData.getMessages()) {
