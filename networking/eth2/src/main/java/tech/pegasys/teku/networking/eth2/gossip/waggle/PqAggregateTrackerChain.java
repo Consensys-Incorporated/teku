@@ -57,10 +57,10 @@ public class PqAggregateTrackerChain implements AggregateTrackerChain {
   /**
    * Read from the head state when it is in memory: this runs on the tracker's thread for every
    * aggregate it does not track yet, so it never waits for a state. A state too far from the slot
-   * to tell its aggregators, as when syncing, answers UNKNOWN.
+   * to tell its aggregators, as when syncing, answers false.
    */
   @Override
-  public AggregatorEligibility checkAggregator(final UInt64 slot, final UInt64 aggregatorIndex) {
+  public boolean isEligibleAggregator(final UInt64 slot, final UInt64 aggregatorIndex) {
     final Optional<BeaconState> maybeState =
         recentChainData
             .getBestState()
@@ -68,7 +68,7 @@ public class PqAggregateTrackerChain implements AggregateTrackerChain {
             .map(SafeFuture::getImmediately);
     final AttestationUtil attestationUtil = spec.atSlot(slot).getAttestationUtil();
     if (maybeState.isEmpty() || !(attestationUtil instanceof AttestationUtilPq attestationUtilPq)) {
-      return AggregatorEligibility.UNKNOWN;
+      return false;
     }
     final BeaconState state = maybeState.get();
     try {
@@ -78,13 +78,13 @@ public class PqAggregateTrackerChain implements AggregateTrackerChain {
           committeeIndex.isLessThan(committeeCount);
           committeeIndex = committeeIndex.increment()) {
         if (attestationUtilPq.isAggregator(state, slot, committeeIndex, aggregatorIndex)) {
-          return AggregatorEligibility.ELIGIBLE;
+          return true;
         }
       }
-      return AggregatorEligibility.INELIGIBLE;
+      return false;
     } catch (final IllegalArgumentException e) {
       // The slot is outside the window of aggregation committees the state holds
-      return AggregatorEligibility.UNKNOWN;
+      return false;
     }
   }
 

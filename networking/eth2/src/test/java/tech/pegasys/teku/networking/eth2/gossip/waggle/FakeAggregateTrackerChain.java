@@ -31,7 +31,7 @@ class FakeAggregateTrackerChain implements AggregateTrackerChain {
 
   record Imported(SignedAggregateHeader signedHeader, Bytes proof) {}
 
-  private final Map<UInt64, AggregatorEligibility> eligibility = new HashMap<>();
+  private final Map<UInt64, Boolean> eligibility = new HashMap<>();
   private final List<SignedAggregateHeader> headersChecked = new ArrayList<>();
   private final List<Imported> imported = new ArrayList<>();
   private Function<SignedAggregateHeader, SafeFuture<InternalValidationResult>> headerCheck =
@@ -39,7 +39,7 @@ class FakeAggregateTrackerChain implements AggregateTrackerChain {
   private InternalValidationResult importResult = InternalValidationResult.ACCEPT;
   private Bytes4 forkDigest = FORK_DIGEST;
 
-  void setEligibility(final UInt64 aggregatorIndex, final AggregatorEligibility value) {
+  void setEligible(final UInt64 aggregatorIndex, final boolean value) {
     eligibility.put(aggregatorIndex, value);
   }
 
@@ -65,8 +65,8 @@ class FakeAggregateTrackerChain implements AggregateTrackerChain {
   }
 
   @Override
-  public AggregatorEligibility checkAggregator(final UInt64 slot, final UInt64 aggregatorIndex) {
-    return eligibility.getOrDefault(aggregatorIndex, AggregatorEligibility.ELIGIBLE);
+  public boolean isEligibleAggregator(final UInt64 slot, final UInt64 aggregatorIndex) {
+    return eligibility.getOrDefault(aggregatorIndex, true);
   }
 
   @Override

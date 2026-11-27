@@ -26,16 +26,11 @@ import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
  */
 public interface AggregateTrackerChain {
 
-  enum AggregatorEligibility {
-    /** In the aggregation committee of one of the committees of the slot. */
-    ELIGIBLE,
-    /** In none of them: the sender of a message about its aggregate is penalised. */
-    INELIGIBLE,
-    /** Cannot be told, as when the head state does not cover the slot: the message is dropped. */
-    UNKNOWN
-  }
-
-  AggregatorEligibility checkAggregator(UInt64 slot, UInt64 aggregatorIndex);
+  /**
+   * Whether the validator is in the aggregation committee of one of the committees of the slot.
+   * False also when that cannot be told, as when the head state does not cover the slot.
+   */
+  boolean isEligibleAggregator(UInt64 slot, UInt64 aggregatorIndex);
 
   /** The fork digest of the epoch, to tell whether an aggregate belongs on the tracker's topic. */
   Bytes4 getForkDigest(UInt64 epoch);

@@ -26,7 +26,6 @@ import tech.pegasys.teku.networking.p2p.reputation.ReputationAdjustment;
  */
 public enum AggregatePenalty {
   MALFORMED_MESSAGE("waggle_malformed_message", ReputationAdjustment.LARGE_PENALTY),
-  INELIGIBLE_AGGREGATOR("waggle_ineligible_aggregator", ReputationAdjustment.LARGE_PENALTY),
   CHUNK_INDEX_OUT_OF_BOUNDS("waggle_chunk_index_out_of_bounds", ReputationAdjustment.LARGE_PENALTY),
   DUPLICATE_CHUNK("waggle_duplicate_chunk", ReputationAdjustment.SMALL_PENALTY),
   HEADER_MISMATCH("waggle_header_mismatch", ReputationAdjustment.LARGE_PENALTY),

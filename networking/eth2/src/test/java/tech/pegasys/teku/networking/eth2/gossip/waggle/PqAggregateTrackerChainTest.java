@@ -22,7 +22,6 @@ import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
-import tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTrackerChain.AggregatorEligibility;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
@@ -65,8 +64,7 @@ class PqAggregateTrackerChainTest {
   void anAggregatorOfACommitteeOfTheSlotIsEligible() {
     initializeGenesis();
 
-    assertThat(chain.checkAggregator(slot, aggregators().getFirst()))
-        .isEqualTo(AggregatorEligibility.ELIGIBLE);
+    assertThat(chain.isEligibleAggregator(slot, aggregators().getFirst())).isTrue();
   }
 
   @Test
@@ -78,13 +76,12 @@ class PqAggregateTrackerChainTest {
       notAnAggregator = notAnAggregator.increment();
     }
 
-    assertThat(chain.checkAggregator(slot, notAnAggregator))
-        .isEqualTo(AggregatorEligibility.INELIGIBLE);
+    assertThat(chain.isEligibleAggregator(slot, notAnAggregator)).isFalse();
   }
 
   @Test
   void eligibilityCannotBeToldWithoutAHeadState() {
-    assertThat(chain.checkAggregator(slot, UInt64.ZERO)).isEqualTo(AggregatorEligibility.UNKNOWN);
+    assertThat(chain.isEligibleAggregator(slot, UInt64.ZERO)).isFalse();
   }
 
   @Test
@@ -92,8 +89,7 @@ class PqAggregateTrackerChainTest {
     initializeGenesis();
     final UInt64 farSlot = spec.computeStartSlotAtEpoch(UInt64.valueOf(10));
 
-    assertThat(chain.checkAggregator(farSlot, aggregators().getFirst()))
-        .isEqualTo(AggregatorEligibility.UNKNOWN);
+    assertThat(chain.isEligibleAggregator(farSlot, aggregators().getFirst())).isFalse();
   }
 
   @Test

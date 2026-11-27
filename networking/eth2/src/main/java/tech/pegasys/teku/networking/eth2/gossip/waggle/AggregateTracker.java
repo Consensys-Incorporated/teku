@@ -139,12 +139,6 @@ public class AggregateTracker {
     }
   }
 
-  private enum IdCheck {
-    TRACK,
-    IGNORE,
-    REJECT
-  }
-
   private record SlotAndAggregator(UInt64 slot, UInt64 aggregatorIndex) {
     static SlotAndAggregator of(final AggregateId id) {
       return new SlotAndAggregator(id.getSlot(), id.getAggregatorIndex());
@@ -477,16 +471,10 @@ public class AggregateTracker {
     }
     final AggregateId id = message.id();
     if (!aggregates.containsKey(id)) {
-      switch (checkAggregateId(id, now)) {
-        case IGNORE -> {
-          return;
-        }
-        case REJECT -> {
-          penalize(peer, Optional.empty(), AggregatePenalty.INELIGIBLE_AGGREGATOR);
-          return;
-        }
-        case TRACK -> aggregates.put(id, new TrackedAggregate(id, now, context));
+      if (!shouldTrack(id, now)) {
+        return;
       }
+      aggregates.put(id, new TrackedAggregate(id, now, context));
     }
     boundHeaderlessAggregates(peer, id);
     final TrackedAggregate aggregate = aggregates.get(id);
@@ -545,27 +533,25 @@ public class AggregateTracker {
    * Whether to start tracking an aggregate a peer sent a message about. Its slot and aggregator let
    * us drop messages about aggregates no eligible aggregator can have signed, before we hold a
    * header; the header root cannot be checked yet.
+   *
+   * <p>An aggregator not eligible to us is ignored, where the note rejects it. We follow Lighthouse
+   * (9ab5e2e7f2): aggregation committees depend on a RANDAO mix two epochs back, so a peer on
+   * another fork can honestly announce aggregators we do not see, and penalising it isolated nodes.
    */
-  private IdCheck checkAggregateId(final AggregateId id, final long now) {
-    if (!isTrackedSlot(id.getSlot(), now)) {
-      return IdCheck.IGNORE;
+  private boolean shouldTrack(final AggregateId id, final long now) {
+    if (!isTrackedSlot(id.getSlot(), now)
+        || !chain.getForkDigest(spec.computeEpochAtSlot(id.getSlot())).equals(forkDigest)) {
+      return false;
     }
-    if (!chain.getForkDigest(spec.computeEpochAtSlot(id.getSlot())).equals(forkDigest)) {
-      return IdCheck.IGNORE;
+    if (!chain.isEligibleAggregator(id.getSlot(), id.getAggregatorIndex())) {
+      LOG.debug(
+          "Ignoring aggregate {}: validator {} is not known to us as an aggregator of slot {}",
+          id,
+          id.getAggregatorIndex(),
+          id.getSlot());
+      return false;
     }
-    switch (chain.checkAggregator(id.getSlot(), id.getAggregatorIndex())) {
-      case INELIGIBLE -> {
-        return IdCheck.REJECT;
-      }
-      case UNKNOWN -> {
-        return IdCheck.IGNORE;
-      }
-      case ELIGIBLE -> {}
-    }
-    if (held.containsKey(SlotAndAggregator.of(id))) {
-      return IdCheck.IGNORE;
-    }
-    return IdCheck.TRACK;
+    return !held.containsKey(SlotAndAggregator.of(id));
   }
 
   /**

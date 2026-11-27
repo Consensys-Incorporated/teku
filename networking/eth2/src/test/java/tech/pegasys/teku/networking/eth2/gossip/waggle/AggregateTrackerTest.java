@@ -36,7 +36,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
-import tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTrackerChain.AggregatorEligibility;
 import tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.Decoded;
 import tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.TestAggregate;
 import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.Event;
@@ -109,19 +108,8 @@ class AggregateTrackerTest {
   }
 
   @Test
-  void theAggregateOfAnIneligibleAggregatorIsPenalisedAndNotTracked() {
-    node.chain.setEligibility(AGGREGATOR, AggregatorEligibility.INELIGIBLE);
-
-    announce(peer1, bits(0), 0);
-
-    assertThat(node.penalties)
-        .containsExactly(penalty(peer1, AggregatePenalty.INELIGIBLE_AGGREGATOR));
-    assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
-  }
-
-  @Test
-  void anAggregatorWhoseEligibilityCannotBeToldIsIgnored() {
-    node.chain.setEligibility(AGGREGATOR, AggregatorEligibility.UNKNOWN);
+  void theAggregateOfAnAggregatorIneligibleToUsIsIgnoredWithoutPenalty() {
+    node.chain.setEligible(AGGREGATOR, false);
 
     announce(peer1, bits(0), 0);
 
