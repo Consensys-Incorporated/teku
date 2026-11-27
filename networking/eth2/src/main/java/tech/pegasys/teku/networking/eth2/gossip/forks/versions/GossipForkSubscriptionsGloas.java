@@ -22,11 +22,17 @@ import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.networking.eth2.gossip.ExecutionPayloadBidGossipManager;
 import tech.pegasys.teku.networking.eth2.gossip.ExecutionPayloadGossipManager;
 import tech.pegasys.teku.networking.eth2.gossip.PayloadAttestationMessageGossipManager;
+import tech.pegasys.teku.networking.eth2.gossip.PqAggregateWaggleManager;
 import tech.pegasys.teku.networking.eth2.gossip.PqPayloadAttestationMessageGossipManager;
 import tech.pegasys.teku.networking.eth2.gossip.ProposerPreferencesGossipManager;
 import tech.pegasys.teku.networking.eth2.gossip.encoding.GossipEncoding;
 import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.PqAggregateTrackerChain;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.PqAggregateWaggleMetrics;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.ReputationAggregatePenalizer;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.WaggleAggregateDependencies;
 import tech.pegasys.teku.networking.p2p.discovery.DiscoveryNetwork;
+import tech.pegasys.teku.networking.p2p.waggle.WaggleNetwork;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
@@ -61,12 +67,15 @@ public class GossipForkSubscriptionsGloas extends GossipForkSubscriptionsFulu {
       payloadAttestationMessagePqProcessor;
   private final OperationProcessor<SignedExecutionPayloadBid> executionPayloadBidProcessor;
   private final OperationProcessor<SignedProposerPreferences> proposerPreferencesProcessor;
+  private final OperationProcessor<ValidatableAttestation> waggleAggregateProcessor;
+  private final Optional<WaggleAggregateDependencies> waggleAggregateDependencies;
 
   private ExecutionPayloadGossipManager executionPayloadGossipManager;
   private PayloadAttestationMessageGossipManager payloadAttestationMessageGossipManager;
   private PqPayloadAttestationMessageGossipManager pqPayloadAttestationMessageGossipManager;
   private ExecutionPayloadBidGossipManager executionPayloadBidGossipManager;
   private ProposerPreferencesGossipManager proposerPreferencesGossipManager;
+  private PqAggregateWaggleManager pqAggregateWaggleManager;
 
   public GossipForkSubscriptionsGloas(
       final Fork fork,
@@ -101,6 +110,7 @@ public class GossipForkSubscriptionsGloas extends GossipForkSubscriptionsFulu {
           payloadAttestationMessagePqOperationProcessor,
       final OperationProcessor<SignedExecutionPayloadBid> executionPayloadBidOperationProcessor,
       final OperationProcessor<SignedProposerPreferences> proposerPreferencesOperationProcessor,
+      final Optional<WaggleAggregateDependencies> waggleAggregateDependencies,
       final DebugDataDumper debugDataDumper,
       final DasGossipLogger dasGossipLogger,
       final OperationProcessor<ExecutionProof> executionProcessorOperationProcessor,
@@ -137,6 +147,8 @@ public class GossipForkSubscriptionsGloas extends GossipForkSubscriptionsFulu {
     this.payloadAttestationMessagePqProcessor = payloadAttestationMessagePqOperationProcessor;
     this.executionPayloadBidProcessor = executionPayloadBidOperationProcessor;
     this.proposerPreferencesProcessor = proposerPreferencesOperationProcessor;
+    this.waggleAggregateProcessor = aggregateProcessor;
+    this.waggleAggregateDependencies = waggleAggregateDependencies;
   }
 
   @Override
@@ -163,7 +175,13 @@ public class GossipForkSubscriptionsGloas extends GossipForkSubscriptionsFulu {
   private void addPqGossipManagers(final ForkInfo forkInfo, final Bytes4 forkDigest) {
     addAttestationGossipManager(forkInfo, forkDigest);
     addBlockGossipManager(forkInfo, forkDigest);
-    addPqAggregateGossipManager(forkInfo, forkDigest);
+    // With fast proof broadcast, aggregates travel over Waggle, and their gossip topic is not
+    // subscribed to: Lighthouse treats it as an error under a PQ fork digest
+    discoveryNetwork
+        .getWaggleNetwork()
+        .ifPresentOrElse(
+            waggleNetwork -> addPqAggregateWaggleManager(forkDigest, waggleNetwork),
+            () -> addPqAggregateGossipManager(forkInfo, forkDigest));
     addPqPayloadAttestationMessageGossipManager(forkInfo, forkDigest);
     addProposerSlashingGossipManager(forkInfo, forkDigest);
     addAttesterSlashingGossipManager(forkInfo, forkDigest);
@@ -171,6 +189,35 @@ public class GossipForkSubscriptionsGloas extends GossipForkSubscriptionsFulu {
     addExecutionPayloadGossipManager(forkInfo, forkDigest);
     addExecutionPayloadBidGossipManager(forkInfo, forkDigest);
     addProposerPreferencesGossipManager(forkInfo, forkDigest);
+  }
+
+  void addPqAggregateWaggleManager(final Bytes4 forkDigest, final WaggleNetwork waggleNetwork) {
+    final WaggleAggregateDependencies dependencies =
+        waggleAggregateDependencies.orElseThrow(
+            () ->
+                new IllegalStateException(
+                    "Waggle is enabled but the aggregate topic's dependencies are missing"));
+    pqAggregateWaggleManager =
+        new PqAggregateWaggleManager(
+            spec,
+            recentChainData,
+            forkDigest,
+            waggleNetwork,
+            new PqAggregateTrackerChain(
+                spec, recentChainData, dependencies.headerProcessor(), waggleAggregateProcessor),
+            new ReputationAggregatePenalizer(discoveryNetwork, metricsSystem),
+            new PqAggregateWaggleMetrics(metricsSystem),
+            asyncRunner,
+            dependencies);
+    addGossipManager(pqAggregateWaggleManager);
+  }
+
+  @Override
+  public void publishAttestation(final ValidatableAttestation attestation) {
+    super.publishAttestation(attestation);
+    if (pqAggregateWaggleManager != null) {
+      pqAggregateWaggleManager.onNewAggregate(attestation);
+    }
   }
 
   private boolean isPq() {

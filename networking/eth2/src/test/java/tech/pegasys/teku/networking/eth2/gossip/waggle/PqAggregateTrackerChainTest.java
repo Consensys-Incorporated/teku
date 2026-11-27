@@ -1,0 +1,164 @@
+/*
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+
+package tech.pegasys.teku.networking.eth2.gossip.waggle;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import it.unimi.dsi.fastutil.ints.IntList;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTrackerChain.AggregatorEligibility;
+import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggregateAndProofPq;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq;
+import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
+import tech.pegasys.teku.storage.client.MemoryOnlyRecentChainData;
+import tech.pegasys.teku.storage.client.RecentChainData;
+import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
+import tech.pegasys.teku.storage.storageSystem.StorageSystem;
+
+class PqAggregateTrackerChainTest {
+  private static final UInt64 PQ_FORK_EPOCH = UInt64.ONE;
+
+  // A chain starts before PQ, whose genesis the test chain builder cannot make
+  private final Spec spec = TestSpecFactory.createMinimalWithPqForkEpoch(PQ_FORK_EPOCH);
+  private final UInt64 slot = spec.computeStartSlotAtEpoch(PQ_FORK_EPOCH).plus(1);
+  private RecentChainData recentChainData = MemoryOnlyRecentChainData.create(spec);
+  private final List<SignedAggregateHeader> headersChecked = new ArrayList<>();
+  private final List<ValidatableAttestation> aggregatesProcessed = new ArrayList<>();
+  private final OperationProcessor<SignedAggregateHeader> headerProcessor =
+      (signedHeader, __) -> {
+        headersChecked.add(signedHeader);
+        return SafeFuture.completedFuture(InternalValidationResult.ACCEPT);
+      };
+  private final OperationProcessor<ValidatableAttestation> aggregateProcessor =
+      (attestation, __) -> {
+        aggregatesProcessed.add(attestation);
+        return SafeFuture.completedFuture(InternalValidationResult.IGNORE);
+      };
+  private PqAggregateTrackerChain chain = createChain();
+
+  private PqAggregateTrackerChain createChain() {
+    return new PqAggregateTrackerChain(spec, recentChainData, headerProcessor, aggregateProcessor);
+  }
+
+  @Test
+  void anAggregatorOfACommitteeOfTheSlotIsEligible() {
+    initializeGenesis();
+
+    assertThat(chain.checkAggregator(slot, aggregators().getFirst()))
+        .isEqualTo(AggregatorEligibility.ELIGIBLE);
+  }
+
+  @Test
+  void aValidatorThatAggregatesForNoCommitteeOfTheSlotIsIneligible() {
+    initializeGenesis();
+    final List<UInt64> aggregators = aggregators();
+    UInt64 notAnAggregator = UInt64.ZERO;
+    while (aggregators.contains(notAnAggregator)) {
+      notAnAggregator = notAnAggregator.increment();
+    }
+
+    assertThat(chain.checkAggregator(slot, notAnAggregator))
+        .isEqualTo(AggregatorEligibility.INELIGIBLE);
+  }
+
+  @Test
+  void eligibilityCannotBeToldWithoutAHeadState() {
+    assertThat(chain.checkAggregator(slot, UInt64.ZERO)).isEqualTo(AggregatorEligibility.UNKNOWN);
+  }
+
+  @Test
+  void eligibilityCannotBeToldForASlotBeyondTheHeadStatesLookahead() {
+    initializeGenesis();
+    final UInt64 farSlot = spec.computeStartSlotAtEpoch(UInt64.valueOf(10));
+
+    assertThat(chain.checkAggregator(farSlot, aggregators().getFirst()))
+        .isEqualTo(AggregatorEligibility.UNKNOWN);
+  }
+
+  @Test
+  void theForkDigestIsTheChainsForTheEpoch() {
+    initializeGenesis();
+
+    assertThat(chain.getForkDigest(UInt64.ZERO))
+        .isEqualTo(recentChainData.getForkDigest(UInt64.ZERO));
+  }
+
+  @Test
+  void aHeaderIsCheckedByTheHeaderProcessor() {
+    final ProofBroadcastTestUtil util = new ProofBroadcastTestUtil(spec);
+    final SignedAggregateHeader signedHeader =
+        util.aggregate(slot, UInt64.valueOf(3), 640, 1).signedHeader();
+
+    assertThat(chain.validateHeader(signedHeader))
+        .isCompletedWithValue(InternalValidationResult.ACCEPT);
+    assertThat(headersChecked).containsExactly(signedHeader);
+  }
+
+  @Test
+  void aCompleteAggregateGoesToTheAggregateProcessorWithItsHeaderChecked() {
+    final ProofBroadcastTestUtil.TestAggregate aggregate =
+        new ProofBroadcastTestUtil(spec).aggregate(slot, UInt64.valueOf(3), 640, 1);
+    final SignedAggregateHeader signedHeader = aggregate.signedHeader();
+
+    assertThat(chain.importAggregate(signedHeader, aggregate.proof()))
+        .isCompletedWithValue(InternalValidationResult.IGNORE);
+
+    assertThat(aggregatesProcessed).hasSize(1);
+    final ValidatableAttestation processed = aggregatesProcessed.getFirst();
+    assertThat(processed.isPqAggregateHeaderVerified()).isTrue();
+    final SignedAggregateAndProofPq signedAggregate = processed.getPqAggregate().orElseThrow();
+    assertThat(signedAggregate.getMessage().getAggregatorIndex())
+        .isEqualTo(signedHeader.getMessage().getAggregatorIndex());
+    assertThat(signedAggregate.getMessage().getAggregate())
+        .isEqualTo(signedHeader.getMessage().getAggregate());
+    assertThat(signedAggregate.getMessage().getProof()).isEqualTo(aggregate.proof());
+    assertThat(signedAggregate.getSignature()).isEqualTo(signedHeader.getSignature());
+  }
+
+  /** A head in the PQ fork, at the slot the aggregates are of. */
+  private void initializeGenesis() {
+    final StorageSystem storageSystem = InMemoryStorageSystemBuilder.buildDefault(spec);
+    storageSystem.chainUpdater().initializeGenesis();
+    storageSystem.chainUpdater().updateBestBlock(storageSystem.chainUpdater().advanceChain(slot));
+    recentChainData = storageSystem.recentChainData();
+    chain = createChain();
+  }
+
+  /** The aggregators of every committee of the slot, read straight from the state. */
+  private List<UInt64> aggregators() {
+    final BeaconState state = recentChainData.getBestState().orElseThrow().getImmediately();
+    final BeaconStateAccessorsPq accessors =
+        (BeaconStateAccessorsPq) spec.atSlot(slot).beaconStateAccessors();
+    final List<UInt64> aggregators = new ArrayList<>();
+    final UInt64 committeeCount =
+        spec.getCommitteeCountPerSlot(state, spec.computeEpochAtSlot(slot));
+    for (int committee = 0; committee < committeeCount.intValue(); committee++) {
+      final IntList committeeAggregators =
+          accessors.getAggregationCommittee(state, slot, UInt64.valueOf(committee));
+      committeeAggregators.forEach(index -> aggregators.add(UInt64.valueOf(index)));
+    }
+    assertThat(aggregators).isNotEmpty();
+    return aggregators;
+  }
+}

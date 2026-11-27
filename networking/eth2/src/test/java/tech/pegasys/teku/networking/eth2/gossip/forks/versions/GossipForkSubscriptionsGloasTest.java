@@ -28,8 +28,10 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
+import tech.pegasys.teku.infrastructure.async.StubAsyncRunnerFactory;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.AggregateGossipManager;
 import tech.pegasys.teku.networking.eth2.gossip.AttestationGossipManager;
@@ -41,6 +43,7 @@ import tech.pegasys.teku.networking.eth2.gossip.ExecutionPayloadGossipManager;
 import tech.pegasys.teku.networking.eth2.gossip.GossipManager;
 import tech.pegasys.teku.networking.eth2.gossip.PayloadAttestationMessageGossipManager;
 import tech.pegasys.teku.networking.eth2.gossip.PqAggregateGossipManager;
+import tech.pegasys.teku.networking.eth2.gossip.PqAggregateWaggleManager;
 import tech.pegasys.teku.networking.eth2.gossip.PqPayloadAttestationMessageGossipManager;
 import tech.pegasys.teku.networking.eth2.gossip.ProposerPreferencesGossipManager;
 import tech.pegasys.teku.networking.eth2.gossip.ProposerSlashingGossipManager;
@@ -50,8 +53,10 @@ import tech.pegasys.teku.networking.eth2.gossip.SyncCommitteeMessageGossipManage
 import tech.pegasys.teku.networking.eth2.gossip.VoluntaryExitGossipManager;
 import tech.pegasys.teku.networking.eth2.gossip.encoding.GossipEncoding;
 import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.WaggleAggregateDependencies;
 import tech.pegasys.teku.networking.p2p.discovery.DiscoveryNetwork;
 import tech.pegasys.teku.networking.p2p.gossip.TopicChannel;
+import tech.pegasys.teku.networking.p2p.waggle.WaggleNetwork;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
@@ -127,6 +132,41 @@ public class GossipForkSubscriptionsGloasTest {
   }
 
   @Test
+  public void shouldCarryPqAggregatesOverWaggleWhenItIsOn() {
+    final Spec pqSpec = TestSpecFactory.createMinimalPq();
+    final Fork pqFork = pqSpec.getForkSchedule().getFork(UInt64.ZERO);
+    final WaggleNetwork waggleNetwork = mock(WaggleNetwork.class);
+    when(discoveryNetwork.getWaggleNetwork()).thenReturn(Optional.of(waggleNetwork));
+    when(discoveryNetwork.subscribe(any(), any())).thenReturn(mock(TopicChannel.class));
+    final GossipForkSubscriptionsGloas gossipForkSubscriptions =
+        spy(
+            createGossipForkSubscriptionGloas(
+                pqSpec,
+                pqFork,
+                Optional.of(
+                    new WaggleAggregateDependencies(
+                        OperationProcessor.noop(),
+                        new StubAsyncRunnerFactory(),
+                        StubTimeProvider.withTimeInSeconds(0)))));
+
+    gossipForkSubscriptions.addGossipManagers(
+        new ForkInfo(pqFork, dataStructureUtil.randomBytes32()), forkDigest());
+    final ArgumentCaptor<GossipManager> managers = ArgumentCaptor.forClass(GossipManager.class);
+    verify(gossipForkSubscriptions, atLeastOnce()).addGossipManager(managers.capture());
+    // The Waggle manager's own subscription is covered by PqAggregateWaggleManagerTest
+    managers.getAllValues().stream()
+        .filter(manager -> !(manager instanceof PqAggregateWaggleManager))
+        .forEach(GossipManager::subscribe);
+
+    verify(gossipForkSubscriptions).addGossipManager(any(PqAggregateWaggleManager.class));
+    verify(gossipForkSubscriptions, never()).addGossipManager(any(PqAggregateGossipManager.class));
+    verify(gossipForkSubscriptions, times(10)).addGossipManager(any());
+    // Lighthouse treats the aggregate gossip topic as an error under a PQ fork digest
+    verify(discoveryNetwork, never()).subscribe(contains("beacon_aggregate_and_proof"), any());
+    verify(discoveryNetwork).subscribe(contains("beacon_block"), any());
+  }
+
+  @Test
   public void shouldIgnoreTopicsThePqForkRemoved() {
     final Spec pqSpec = TestSpecFactory.createMinimalPq();
     final Fork pqFork = pqSpec.getForkSchedule().getFork(UInt64.ZERO);
@@ -188,9 +228,16 @@ public class GossipForkSubscriptionsGloasTest {
     return createGossipForkSubscriptionGloas(spec, fork);
   }
 
-  @SuppressWarnings({"unchecked", "rawtypes"})
   private GossipForkSubscriptionsGloas createGossipForkSubscriptionGloas(
       final Spec spec, final Fork fork) {
+    return createGossipForkSubscriptionGloas(spec, fork, Optional.empty());
+  }
+
+  @SuppressWarnings({"unchecked", "rawtypes"})
+  private GossipForkSubscriptionsGloas createGossipForkSubscriptionGloas(
+      final Spec spec,
+      final Fork fork,
+      final Optional<WaggleAggregateDependencies> waggleAggregateDependencies) {
     final RecentChainData recentChainData = MemoryOnlyRecentChainData.create(spec);
     final GossipEncoding gossipEncoding = mock(GossipEncoding.class);
     final OperationProcessor noopOperationProcessor = OperationProcessor.NOOP;
@@ -221,6 +268,7 @@ public class GossipForkSubscriptionsGloasTest {
         noopOperationProcessor,
         noopOperationProcessor,
         noopOperationProcessor,
+        waggleAggregateDependencies,
         DebugDataDumper.NOOP,
         DasGossipLogger.NOOP,
         noopOperationProcessor,

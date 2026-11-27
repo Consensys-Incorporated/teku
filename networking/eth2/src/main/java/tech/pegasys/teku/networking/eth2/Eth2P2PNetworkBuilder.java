@@ -28,6 +28,7 @@ import org.apache.tuweni.bytes.Bytes;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.ethereum.events.SlotEventsChannel;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
+import tech.pegasys.teku.infrastructure.async.AsyncRunnerFactory;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
 import tech.pegasys.teku.infrastructure.metrics.SettableLabelledGauge;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
@@ -55,6 +56,7 @@ import tech.pegasys.teku.networking.eth2.gossip.subnets.SyncCommitteeSubnetTopic
 import tech.pegasys.teku.networking.eth2.gossip.topics.Eth2GossipTopicFilter;
 import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
 import tech.pegasys.teku.networking.eth2.gossip.topics.ProcessedAttestationSubscriptionProvider;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.WaggleAggregateDependencies;
 import tech.pegasys.teku.networking.eth2.peers.DiscoveryNodeIdExtractor;
 import tech.pegasys.teku.networking.eth2.peers.Eth2PeerManager;
 import tech.pegasys.teku.networking.eth2.peers.Eth2PeerSelectionStrategy;
@@ -100,6 +102,7 @@ import tech.pegasys.teku.spec.datastructures.operations.SignedBlsToExecutionChan
 import tech.pegasys.teku.spec.datastructures.operations.SignedVoluntaryExit;
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.SignedContributionAndProof;
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.ValidatableSyncCommitteeMessage;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.util.ForkAndSpecMilestone;
@@ -146,6 +149,8 @@ public class Eth2P2PNetworkBuilder {
   protected OperationProcessor<PayloadAttestationMessagePq> payloadAttestationMessagePqProcessor;
   protected OperationProcessor<SignedExecutionPayloadBid> executionPayloadBidProcessor;
   protected OperationProcessor<SignedProposerPreferences> proposerPreferencesProcessor;
+  protected OperationProcessor<SignedAggregateHeader> pqAggregateHeaderProcessor;
+  protected AsyncRunnerFactory asyncRunnerFactory;
   protected Optional<OperationProcessor<LightClientFinalityUpdate>>
       lightClientFinalityUpdateProcessor = Optional.empty();
   protected Optional<OperationProcessor<LightClientOptimisticUpdate>>
@@ -470,6 +475,7 @@ public class Eth2P2PNetworkBuilder {
               payloadAttestationMessagePqProcessor,
               executionPayloadBidProcessor,
               proposerPreferencesProcessor,
+              waggleAggregateDependencies(),
               debugDataDumper,
               dasGossipLogger,
               executionProofOperationProcessor,
@@ -539,6 +545,7 @@ public class Eth2P2PNetworkBuilder {
               payloadAttestationMessagePqProcessor,
               executionPayloadBidProcessor,
               proposerPreferencesProcessor,
+              waggleAggregateDependencies(),
               executionProofOperationProcessor,
               debugDataDumper,
               dasGossipLogger,
@@ -692,6 +699,20 @@ public class Eth2P2PNetworkBuilder {
     assertNotNull("gossipedExecutionProofOperationProcessor", executionProofOperationProcessor);
     assertNotNull("gossipedExecutionPayloadBidProcessor", executionPayloadBidProcessor);
     assertNotNull("gossipedProposerPreferencesProcessor", proposerPreferencesProcessor);
+    if (config.getNetworkConfig().isWaggleEnabled()) {
+      assertNotNull("gossipedPqAggregateHeaderProcessor", pqAggregateHeaderProcessor);
+      assertNotNull("asyncRunnerFactory", asyncRunnerFactory);
+    }
+  }
+
+  /** Present when Waggle is enabled, which {@link #validate} makes sure they can be. */
+  private Optional<WaggleAggregateDependencies> waggleAggregateDependencies() {
+    if (!config.getNetworkConfig().isWaggleEnabled()) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        new WaggleAggregateDependencies(
+            pqAggregateHeaderProcessor, asyncRunnerFactory, timeProvider));
   }
 
   private void assertNotNull(final String fieldName, final Object fieldValue) {
@@ -858,6 +879,21 @@ public class Eth2P2PNetworkBuilder {
           gossipedPayloadAttestationMessagePqProcessor) {
     checkNotNull(gossipedPayloadAttestationMessagePqProcessor);
     this.payloadAttestationMessagePqProcessor = gossipedPayloadAttestationMessagePqProcessor;
+    return this;
+  }
+
+  /** Fast proof broadcast: the check of an aggregate's header that arrives over Waggle. */
+  public Eth2P2PNetworkBuilder gossipedPqAggregateHeaderProcessor(
+      final OperationProcessor<SignedAggregateHeader> pqAggregateHeaderProcessor) {
+    checkNotNull(pqAggregateHeaderProcessor);
+    this.pqAggregateHeaderProcessor = pqAggregateHeaderProcessor;
+    return this;
+  }
+
+  /** Fast proof broadcast: each Waggle aggregate tracker runs on an event thread of its own. */
+  public Eth2P2PNetworkBuilder asyncRunnerFactory(final AsyncRunnerFactory asyncRunnerFactory) {
+    checkNotNull(asyncRunnerFactory);
+    this.asyncRunnerFactory = asyncRunnerFactory;
     return this;
   }
 

@@ -57,6 +57,7 @@ public class ValidatableAttestation {
   private volatile Optional<IndexedAttestationLight> indexedAttestation = Optional.empty();
   private volatile Optional<Bytes> aggregateProof = Optional.empty();
   private volatile Optional<SignedAggregateAndProofPq> pqAggregate = Optional.empty();
+  private volatile boolean pqAggregateHeaderVerified = false;
   private volatile Optional<Bytes32> committeeShufflingSeed = Optional.empty();
   private volatile Optional<Int2IntMap> committeesSize = Optional.empty();
 
@@ -83,6 +84,22 @@ public class ValidatableAttestation {
             false);
     attestation.pqAggregate = Optional.of(signedAggregate);
     return attestation;
+  }
+
+  /**
+   * PQ under fast proof broadcast: an aggregate reassembled from chunks that arrived over Waggle.
+   * Its header, and so the aggregator's signature, was validated when the first chunk brought it,
+   * and the proof matches the header's {@code proof_chunks_root}.
+   */
+  public static ValidatableAttestation pqAggregateFromWaggle(
+      final Spec spec, final SignedAggregateAndProofPq signedAggregate) {
+    final ValidatableAttestation attestation = pqAggregateFromNetwork(spec, signedAggregate);
+    attestation.pqAggregateHeaderVerified = true;
+    return attestation;
+  }
+
+  public boolean isPqAggregateHeaderVerified() {
+    return pqAggregateHeaderVerified;
   }
 
   /** PQ: an aggregate from this node's validator client, which is gossiped once valid. */

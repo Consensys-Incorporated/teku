@@ -62,6 +62,7 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationP
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.PqAttestationSchemas;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggregateAndProofPq;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.util.AttestationProcessingResult;
 import tech.pegasys.teku.spec.generator.PqTestKeys;
@@ -539,6 +540,61 @@ class AttestationManagerTest {
     verify(pqAggregateValidator).validate(signedAggregate, aggregate);
     verifyNoInteractions(aggregateValidator);
     verify(forkChoice, never()).onAttestation(any());
+  }
+
+  @Test
+  public void shouldNotVerifyTheSignatureOfAWaggleAggregateASecondTime() {
+    final AggregateAttestationValidatorPq pqAggregateValidator =
+        mock(AggregateAttestationValidatorPq.class);
+    final AttestationManager pqAttestationManager = pqAttestationManager(pqAggregateValidator);
+    final SignedAggregateAndProofPq signedAggregate = pqSignedAggregate();
+    final ValidatableAttestation aggregate =
+        ValidatableAttestation.pqAggregateFromWaggle(pqSpec, signedAggregate);
+    final InternalValidationResult rejected = InternalValidationResult.reject("No thanks");
+    when(pqAggregateValidator.validateCompleted(signedAggregate, aggregate))
+        .thenReturn(completedFuture(rejected));
+
+    assertThat(pqAttestationManager.addAggregate(aggregate, Optional.empty()))
+        .isCompletedWithValue(rejected);
+
+    verify(pqAggregateValidator).validateCompleted(signedAggregate, aggregate);
+    verify(pqAggregateValidator, never()).validate(any(), any());
+  }
+
+  @Test
+  public void shouldCheckPqAggregateHeadersWithThePqAggregateValidator() {
+    final AggregateAttestationValidatorPq pqAggregateValidator =
+        mock(AggregateAttestationValidatorPq.class);
+    final AttestationManager pqAttestationManager = pqAttestationManager(pqAggregateValidator);
+    final SignedAggregateHeader signedHeader = mock(SignedAggregateHeader.class);
+    when(pqAggregateValidator.validateHeader(signedHeader))
+        .thenReturn(completedFuture(InternalValidationResult.ACCEPT));
+
+    assertThat(pqAttestationManager.validatePqAggregateHeader(signedHeader))
+        .isCompletedWithValue(InternalValidationResult.ACCEPT);
+  }
+
+  @Test
+  public void shouldRejectPqAggregateHeadersWhenThereIsNoPqAggregateValidator() {
+    final SafeFuture<InternalValidationResult> result =
+        attestationManager.validatePqAggregateHeader(mock(SignedAggregateHeader.class));
+
+    assertThat(result).isCompleted();
+    assertThat(result.getImmediately().isReject()).isTrue();
+  }
+
+  private AttestationManager pqAttestationManager(
+      final AggregateAttestationValidatorPq pqAggregateValidator) {
+    return new AttestationManager(
+        forkChoice,
+        pendingAttestationPool,
+        futureAttestations,
+        attestationPool,
+        attestationValidator,
+        aggregateValidator,
+        Optional.of(pqAggregateValidator),
+        signatureVerificationService,
+        activeValidatorCache);
   }
 
   @Test

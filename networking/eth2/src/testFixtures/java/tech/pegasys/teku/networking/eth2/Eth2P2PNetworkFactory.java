@@ -41,7 +41,9 @@ import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.units.bigints.UInt256;
 import org.hyperledger.besu.metrics.noop.NoOpMetricsSystem;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
+import tech.pegasys.teku.infrastructure.async.AsyncRunnerFactory;
 import tech.pegasys.teku.infrastructure.async.DelayedExecutorAsyncRunner;
+import tech.pegasys.teku.infrastructure.async.MetricTrackingExecutorFactory;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.Waiter;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
@@ -74,6 +76,8 @@ import tech.pegasys.teku.networking.eth2.gossip.topics.Eth2GossipTopicFilter;
 import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
 import tech.pegasys.teku.networking.eth2.gossip.topics.ProcessedAttestationSubscriptionProvider;
 import tech.pegasys.teku.networking.eth2.gossip.topics.VerifiedBlockAttestationsSubscriptionProvider;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.AggregatePieceCodec;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.WaggleAggregateDependencies;
 import tech.pegasys.teku.networking.eth2.peers.Eth2PeerManager;
 import tech.pegasys.teku.networking.eth2.peers.Eth2PeerSelectionStrategy;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.MetadataMessagesFactory;
@@ -118,9 +122,11 @@ import tech.pegasys.teku.spec.datastructures.operations.SignedBlsToExecutionChan
 import tech.pegasys.teku.spec.datastructures.operations.SignedVoluntaryExit;
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.SignedContributionAndProof;
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.ValidatableSyncCommitteeMessage;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.util.ForkAndSpecMilestone;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsSupplier;
 import tech.pegasys.teku.statetransition.CustodyGroupCountChannel;
 import tech.pegasys.teku.statetransition.block.VerifiedBlockOperationsListener;
@@ -190,6 +196,8 @@ public class Eth2P2PNetworkFactory {
     protected OperationProcessor<SignedExecutionPayloadBid> executionPayloadBidProcessor;
     protected OperationProcessor<SignedProposerPreferences> proposerPreferencesProcessor;
     protected ProcessedAttestationSubscriptionProvider processedAttestationSubscriptionProvider;
+    protected Optional<OperationProcessor<SignedAggregateHeader>> pqAggregateHeaderProcessor =
+        Optional.empty();
     protected VerifiedBlockAttestationsSubscriptionProvider
         verifiedBlockAttestationsSubscriptionProvider;
     protected Function<RpcMethod<?, ?, ?>, Stream<RpcMethod<?, ?, ?>>> rpcMethodsModifier =
@@ -668,6 +676,13 @@ public class Eth2P2PNetworkFactory {
                 payloadAttestationMessagePqProcessor,
                 executionPayloadBidProcessor,
                 proposerPreferencesProcessor,
+                pqAggregateHeaderProcessor.map(
+                    headerProcessor ->
+                        new WaggleAggregateDependencies(
+                            headerProcessor,
+                            AsyncRunnerFactory.createDefault(
+                                new MetricTrackingExecutorFactory(metricsSystem)),
+                            timeProvider)),
                 debugDataDumper,
                 DasGossipLogger.NOOP,
                 executionProofOperationProcessor,
@@ -688,11 +703,23 @@ public class Eth2P2PNetworkFactory {
           .specProvider(spec)
           .targetSubnetSubscriberCount(P2PConfig.DEFAULT_P2P_TARGET_SUBNET_SUBSCRIBER_COUNT)
           .network(
-              b ->
-                  b.listenPort(tcpPort)
-                      .listenQuicPort(quicPort)
-                      .networkInterface("127.0.0.1")
-                      .wireLogs(w -> w.logWireMuxFrames(true)))
+              b -> {
+                b.listenPort(tcpPort)
+                    .listenQuicPort(quicPort)
+                    .networkInterface("127.0.0.1")
+                    .wireLogs(w -> w.logWireMuxFrames(true));
+                if (pqAggregateHeaderProcessor.isPresent()) {
+                  b.waggleEnabled(true)
+                      .maxWaggleMessageSize(
+                          new AggregatePieceCodec(
+                                  SchemaDefinitionsPq.required(
+                                          spec.forMilestone(SpecMilestone.PQ)
+                                              .getSchemaDefinitions())
+                                      .getPqAttestationSchemas()
+                                      .getProofBroadcastSchemas())
+                              .getMaxWaggleMessageSize());
+                }
+              })
           .discovery(
               d ->
                   d.isDiscoveryEnabled(false)
@@ -986,6 +1013,14 @@ public class Eth2P2PNetworkFactory {
         final ProcessedAttestationSubscriptionProvider processedAttestationSubscriptionProvider) {
       checkNotNull(processedAttestationSubscriptionProvider);
       this.processedAttestationSubscriptionProvider = processedAttestationSubscriptionProvider;
+      return this;
+    }
+
+    /** Fast proof broadcast: aggregates travel over Waggle, their headers checked by this. */
+    public Eth2P2PNetworkBuilder waggleAggregates(
+        final OperationProcessor<SignedAggregateHeader> pqAggregateHeaderProcessor) {
+      checkNotNull(pqAggregateHeaderProcessor);
+      this.pqAggregateHeaderProcessor = Optional.of(pqAggregateHeaderProcessor);
       return this;
     }
 

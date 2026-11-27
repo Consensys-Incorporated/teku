@@ -1,0 +1,203 @@
+/*
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+
+package tech.pegasys.teku.networking.eth2.gossip;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.util.Random;
+import java.util.Set;
+import org.apache.tuweni.bytes.Bytes;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
+import tech.pegasys.teku.infrastructure.async.StubAsyncRunnerFactory;
+import tech.pegasys.teku.infrastructure.bytes.Bytes4;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.networking.eth2.gossip.encoding.GossipEncoding;
+import tech.pegasys.teku.networking.eth2.gossip.topics.GossipTopicName;
+import tech.pegasys.teku.networking.eth2.gossip.topics.GossipTopics;
+import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTrackerChain;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTrackerListener;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.WaggleAggregateDependencies;
+import tech.pegasys.teku.networking.p2p.waggle.WaggleNetwork;
+import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.PqAttestationSchemas;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggregateAndProofPq;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateHeader;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateId;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
+import tech.pegasys.teku.spec.datastructures.type.SszXmssSignatureSchema;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
+import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.storage.client.RecentChainData;
+
+class PqAggregateWaggleManagerTest {
+  private static final UInt64 SLOT = UInt64.valueOf(3);
+
+  private final Spec spec = TestSpecFactory.createMinimalPq();
+  private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
+  private final Bytes4 forkDigest = Bytes4.fromHexString("0x01020304");
+  private final String topic =
+      GossipTopics.getTopic(
+          forkDigest, GossipTopicName.BEACON_AGGREGATE_AND_PROOF, GossipEncoding.SSZ_SNAPPY);
+  private final RecentChainData recentChainData = mock(RecentChainData.class);
+  private final WaggleNetwork waggleNetwork = mock(WaggleNetwork.class);
+  private final AggregateTrackerListener listener = mock(AggregateTrackerListener.class);
+  private final StubTimeProvider timeProvider =
+      StubTimeProvider.withTimeInMillis(
+          spec.computeTimeMillisAtSlot(SLOT, UInt64.ZERO).plus(1_000));
+  private final StubAsyncRunner asyncRunner = new StubAsyncRunner(timeProvider);
+  private final StubAsyncRunnerFactory asyncRunnerFactory = new StubAsyncRunnerFactory();
+
+  private final PqAggregateWaggleManager manager =
+      new PqAggregateWaggleManager(
+          spec,
+          recentChainData,
+          forkDigest,
+          waggleNetwork,
+          mock(AggregateTrackerChain.class),
+          mock(AggregateTracker.PeerPenalizer.class),
+          listener,
+          asyncRunner,
+          new WaggleAggregateDependencies(
+              OperationProcessor.noop(), asyncRunnerFactory, timeProvider));
+
+  @BeforeEach
+  void setUp() {
+    when(recentChainData.getGenesisTime()).thenReturn(UInt64.ZERO);
+    when(waggleNetwork.subscribe(any(), any())).thenReturn(SafeFuture.COMPLETE);
+    when(waggleNetwork.unsubscribe(any())).thenReturn(SafeFuture.COMPLETE);
+    when(waggleNetwork.getSubscribers(any())).thenReturn(SafeFuture.completedFuture(Set.of()));
+  }
+
+  @Test
+  void subscribingStartsATrackerOnTheWaggleTopic() {
+    manager.subscribe();
+    runEventThreads();
+
+    verify(waggleNetwork).subscribe(eq(topic), any());
+    verify(waggleNetwork).addSubscriptionListener(any());
+  }
+
+  @Test
+  void unsubscribingStopsTheTracker() {
+    manager.subscribe();
+    runEventThreads();
+
+    manager.unsubscribe();
+
+    verify(waggleNetwork).unsubscribe(topic);
+    verify(waggleNetwork).removeSubscriptionListener(any());
+  }
+
+  @Test
+  void eachSubscriptionGetsANewTrackerOnAThreadOfItsOwn() {
+    manager.subscribe();
+    manager.subscribe();
+    manager.unsubscribe();
+    manager.subscribe();
+    runEventThreads();
+
+    verify(waggleNetwork, times(2)).subscribe(eq(topic), any());
+    assertThat(asyncRunnerFactory.getStubAsyncRunners()).hasSize(2);
+  }
+
+  @Test
+  void aLocalAggregateIsPublishedOnceWithTheHeaderItsAggregatorSigned() {
+    final SignedAggregateAndProofPq signedAggregate = signedAggregate();
+    final ValidatableAttestation attestation =
+        ValidatableAttestation.pqAggregateFromValidator(spec, signedAggregate);
+    manager.subscribe();
+    runEventThreads();
+
+    manager.onNewAggregate(attestation);
+    manager.onNewAggregate(attestation);
+    runEventThreads();
+
+    final AggregateId id =
+        AggregateId.AggregateIdSchema.INSTANCE.of(
+            PqAggregateWaggleManager.toSignedHeader(spec, signedAggregate).getMessage());
+    verify(listener, times(1)).onPublished(id);
+  }
+
+  @Test
+  void anAggregateIsNotPublishedWhileUnsubscribed() {
+    manager.onNewAggregate(
+        ValidatableAttestation.pqAggregateFromValidator(spec, signedAggregate()));
+    runEventThreads();
+
+    verify(listener, never()).onPublished(any());
+    verify(waggleNetwork, never()).send(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void theHeaderCommitsToTheProofWithTheAggregatesSignature() {
+    final SignedAggregateAndProofPq signedAggregate = signedAggregate();
+
+    final SignedAggregateHeader signedHeader =
+        PqAggregateWaggleManager.toSignedHeader(spec, signedAggregate);
+
+    final AggregateHeader header = signedHeader.getMessage();
+    assertThat(header.getAggregatorIndex())
+        .isEqualTo(signedAggregate.getMessage().getAggregatorIndex());
+    assertThat(header.getAggregate()).isEqualTo(signedAggregate.getMessage().getAggregate());
+    assertThat(header.getProofChunksRoot())
+        .isEqualTo(ProofChunks.computeProofChunksRoot(signedAggregate.getMessage().getProof()));
+    assertThat(signedHeader.getSignature()).isEqualTo(signedAggregate.getSignature());
+  }
+
+  private void runEventThreads() {
+    for (int i = 0; i < 10; i++) {
+      asyncRunnerFactory.getStubAsyncRunners().forEach(StubAsyncRunner::executeQueuedActions);
+      asyncRunner.executeDueActions();
+    }
+  }
+
+  private SignedAggregateAndProofPq signedAggregate() {
+    final PqAttestationSchemas schemas =
+        SchemaDefinitionsPq.required(spec.atSlot(SLOT).getSchemaDefinitions())
+            .getPqAttestationSchemas();
+    final AttestationPqSchema attestationSchema = schemas.getAttestationSchema();
+    final AttestationPq aggregate =
+        attestationSchema.create(
+            attestationSchema.getAggregationBitsSchema().ofBits(4, 0, 2),
+            dataStructureUtil.randomAttestationData(SLOT),
+            attestationSchema.getCommitteeBitsSchema().orElseThrow().ofBits(0));
+    final byte[] proof = new byte[1_000];
+    new Random(1).nextBytes(proof);
+    return schemas
+        .getSignedAggregateAndProofSchema()
+        .create(
+            schemas
+                .getAggregateAndProofSchema()
+                .create(UInt64.valueOf(7), aggregate, Bytes.wrap(proof)),
+            Bytes.wrap(new byte[SszXmssSignatureSchema.XMSS_SIGNATURE_SIZE]));
+  }
+}

@@ -2389,6 +2389,10 @@ public class BeaconChainController extends Service implements BeaconChainControl
                 executionProofManager::onReceivedExecutionProofGossip)
             .gossipedAttestationProcessor(attestationManager::addAttestation)
             .gossipedAggregateProcessor(attestationManager::addAggregate)
+            .gossipedPqAggregateHeaderProcessor(
+                (signedHeader, arrivalTimestamp) ->
+                    attestationManager.validatePqAggregateHeader(signedHeader))
+            .asyncRunnerFactory(asyncRunnerFactory)
             .gossipedAttesterSlashingProcessor(attesterSlashingPool::addRemote)
             .gossipedProposerSlashingProcessor(proposerSlashingPool::addRemote)
             .gossipedVoluntaryExitProcessor(voluntaryExitPool::addRemote)
