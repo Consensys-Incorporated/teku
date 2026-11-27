@@ -20,6 +20,8 @@ import io.libp2p.core.PeerId;
 import io.libp2p.core.crypto.KeyKt;
 import io.libp2p.core.crypto.KeyType;
 import io.libp2p.core.multiformats.Multiaddr;
+import io.libp2p.core.multistream.ProtocolBinding;
+import io.libp2p.protocol.Identify;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -256,6 +258,39 @@ class LibP2PNetworkBuilderTest {
             "/ip4/127.0.0.1/tcp/9000/p2p/16Uiu2HAmR4wQRGWgCNy5uzx7HfuV59Q6X1MVzBRmvreuHgEQcCnF");
   }
 
+  // ---- waggle ----
+
+  @Test
+  void waggle_disabledByDefault_isAbsentAndNotAnnounced() {
+    final LibP2PNetworkBuilder builder = createBuilder(singleStackConfig().build());
+    final P2PNetwork<Peer> network = builder.build();
+
+    assertThat(network.getWaggleNetwork()).isEmpty();
+    assertThat(announcedProtocols(builder)).isNotEmpty().doesNotContain("/waggle/1.0");
+  }
+
+  @Test
+  void waggle_enabled_isPresentAndAnnounced() {
+    final LibP2PNetworkBuilder builder =
+        createBuilder(singleStackConfig().waggleEnabled(true).maxWaggleMessageSize(1024).build());
+    final P2PNetwork<Peer> network = builder.build();
+
+    assertThat(network.getWaggleNetwork()).isPresent();
+    assertThat(announcedProtocols(builder)).contains("/waggle/1.0");
+  }
+
+  private static List<String> announcedProtocols(final LibP2PNetworkBuilder builder) {
+    final List<ProtocolBinding<?>> protocols =
+        builder.getDefaultProtocols(
+            KeyKt.generateKeyPair(KeyType.SECP256K1).component2(),
+            new Multiaddr("/ip4/127.0.0.1/tcp/9000"));
+    return protocols.stream()
+        .filter(Identify.class::isInstance)
+        .map(Identify.class::cast)
+        .flatMap(identify -> identify.getProtocol().getIdMessage().getProtocolsList().stream())
+        .toList();
+  }
+
   private static DiscoveryPeer tcpOnlyDiscoveryPeer() throws Exception {
     final SchemaDefinitions schemaDefinitions =
         TestSpecFactory.createMinimalPhase0().getGenesisSchemaDefinitions();
@@ -277,6 +312,10 @@ class LibP2PNetworkBuilderTest {
   }
 
   private static P2PNetwork<Peer> createNetwork(final NetworkConfig config) {
+    return createBuilder(config).build();
+  }
+
+  private static LibP2PNetworkBuilder createBuilder(final NetworkConfig config) {
     final StubTimeProvider timeProvider = StubTimeProvider.withTimeInSeconds(0);
     final NoOpMetricsSystem metricsSystem = new NoOpMetricsSystem();
     final PeerPools peerPools = new PeerPools();
@@ -296,8 +335,7 @@ class LibP2PNetworkBuilderTest {
               throw new UnsupportedOperationException();
             })
         .gossipTopicFilter(topic -> true)
-        .timeProvider(timeProvider)
-        .build();
+        .timeProvider(timeProvider);
   }
 
   private static int findAvailablePort() throws IOException {

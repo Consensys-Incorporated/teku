@@ -117,6 +117,32 @@ class Eth2NetworkOptionsTest extends AbstractBeaconNodeCommandTest {
   }
 
   @Test
+  void shouldNotEnableWaggleByDefault() {
+    final TekuConfiguration config = getTekuConfigurationFromArguments();
+    assertThat(config.eth2NetworkConfiguration().isPqWaggleAggregatesEnabled()).isFalse();
+    assertThat(config.p2p().getNetworkConfig().isWaggleEnabled()).isFalse();
+  }
+
+  @Test
+  void shouldEnableWaggleWithTheAggregateTopicsMessageLimit() {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments(
+            "--Xpq-waggle-aggregates-enabled", "--Xnetwork-pq-fork-epoch", "0");
+    assertThat(config.eth2NetworkConfiguration().isPqWaggleAggregatesEnabled()).isTrue();
+    assertThat(config.p2p().getNetworkConfig().isWaggleEnabled()).isTrue();
+    // Lighthouse's limit on mainnet
+    assertThat(config.p2p().getNetworkConfig().getMaxWaggleMessageSize()).isEqualTo(28_211);
+  }
+
+  @Test
+  void shouldRejectWaggleOnANetworkWithoutThePqFork() {
+    assertThatThrownBy(() -> getTekuConfigurationFromArguments("--Xpq-waggle-aggregates-enabled"))
+        .isInstanceOf(AssertionError.class)
+        .hasMessageContaining(
+            "--Xpq-waggle-aggregates-enabled requires a network with the PQ fork");
+  }
+
+  @Test
   void shouldDisableDataColumnSidecarExtensionArchivingByDefault() {
     final TekuConfiguration config = getTekuConfigurationFromArguments();
     // Integer.MAX_VALUE means all extension columns are retained, so supernode archiving is off

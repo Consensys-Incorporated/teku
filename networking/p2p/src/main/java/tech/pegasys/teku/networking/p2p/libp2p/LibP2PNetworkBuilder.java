@@ -34,6 +34,8 @@ import io.libp2p.etc.types.ByteArrayExtKt;
 import io.libp2p.protocol.Identify;
 import io.libp2p.protocol.Ping;
 import io.libp2p.pubsub.gossip.GossipRouterEventListener;
+import io.libp2p.pubsub.waggle.Waggle;
+import io.libp2p.pubsub.waggle.WaggleConfig;
 import io.libp2p.security.noise.NoiseXXSecureChannel;
 import io.libp2p.transport.quic.QuicTransport;
 import io.libp2p.transport.tcp.TcpTransport;
@@ -42,6 +44,7 @@ import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.io.IPVersionResolver;
@@ -54,6 +57,7 @@ import tech.pegasys.teku.networking.p2p.libp2p.gossip.LibP2PGossipNetwork;
 import tech.pegasys.teku.networking.p2p.libp2p.gossip.LibP2PGossipNetworkBuilder;
 import tech.pegasys.teku.networking.p2p.libp2p.rpc.InboundRpcStreamLimiter;
 import tech.pegasys.teku.networking.p2p.libp2p.rpc.RpcHandler;
+import tech.pegasys.teku.networking.p2p.libp2p.waggle.LibP2PWaggleNetwork;
 import tech.pegasys.teku.networking.p2p.network.P2PNetwork;
 import tech.pegasys.teku.networking.p2p.network.PeerHandler;
 import tech.pegasys.teku.networking.p2p.network.config.DualStackPortBindings;
@@ -62,6 +66,7 @@ import tech.pegasys.teku.networking.p2p.peer.NodeId;
 import tech.pegasys.teku.networking.p2p.peer.Peer;
 import tech.pegasys.teku.networking.p2p.reputation.ReputationManager;
 import tech.pegasys.teku.networking.p2p.rpc.RpcMethod;
+import tech.pegasys.teku.networking.p2p.waggle.WaggleNetwork;
 import tech.pegasys.teku.spec.config.NetworkingSpecConfig;
 
 /**
@@ -92,6 +97,7 @@ public class LibP2PNetworkBuilder {
       new MuxFirewall(REMOTE_OPEN_STREAMS_RATE_LIMIT, REMOTE_PARALLEL_OPEN_STREAMS_COUNT_LIMIT);
 
   protected LibP2PGossipNetwork gossipNetwork;
+  protected Optional<LibP2PWaggleNetwork> waggleNetwork = Optional.empty();
 
   protected Defaults hostBuilderDefaults = Defaults.None;
   protected Host host;
@@ -106,6 +112,9 @@ public class LibP2PNetworkBuilder {
   public P2PNetwork<Peer> build() {
 
     gossipNetwork = createGossipNetwork();
+    if (config.isWaggleEnabled()) {
+      waggleNetwork = Optional.of(createWaggleNetwork());
+    }
     // Setup rpc methods
     rpcHandlers = createRpcHandlers();
     // Setup peers
@@ -131,6 +140,7 @@ public class LibP2PNetworkBuilder {
         peerManager,
         advertisedAddresses,
         gossipNetwork,
+        waggleNetwork.map(WaggleNetwork.class::cast),
         listenPorts,
         config.isTcpEnabled(),
         config.isQuicEnabled());
@@ -319,6 +329,23 @@ public class LibP2PNetworkBuilder {
         .build();
   }
 
+  protected LibP2PWaggleNetwork createWaggleNetwork() {
+    final WaggleConfig defaults = new WaggleConfig();
+    final WaggleConfig waggleConfig =
+        new WaggleConfig(
+            config.getMaxWaggleMessageSize(),
+            defaults.getMaxQueuedMessagesPerConnection(),
+            defaults.getMaxQueuedBytesPerConnection(),
+            defaults.getMaxInboundStreamsPerConnection(),
+            defaults.getMaxTopicIdSize(),
+            defaults.getHandshakeTimeout(),
+            defaults.getReopenInitialBackoff(),
+            defaults.getReopenMaxBackoff(),
+            defaults.getMaxReopenAttempts(),
+            defaults.getTopicFilter());
+    return new LibP2PWaggleNetwork(new Waggle(waggleConfig));
+  }
+
   protected PeerManager createPeerManager() {
     return new PeerManager(
         metricsSystem,
@@ -357,6 +384,8 @@ public class LibP2PNetworkBuilder {
                   b.getProtocols()
                       .addAll(getDefaultProtocols(privKey.publicKey(), advertisedAddr)));
           b.getProtocols().add(gossipNetwork.getGossip());
+          // Waggle is also a ConnectionHandler, which the host picks up from the protocol list
+          waggleNetwork.ifPresent(waggle -> b.getProtocols().add(waggle.getWaggle()));
           b.getProtocols().addAll(rpcHandlers);
 
           if (config.getWireLogsConfig().isLogWireCipher()) {
@@ -380,7 +409,7 @@ public class LibP2PNetworkBuilder {
   protected List<ProtocolBinding<?>> getDefaultProtocols(
       final PubKey nodePubKey, final Multiaddr advertisedAddr) {
     final Ping ping = new Ping();
-    final IdentifyOuterClass.Identify identifyMsg =
+    final IdentifyOuterClass.Identify.Builder identifyMsg =
         IdentifyOuterClass.Identify.newBuilder()
             .setProtocolVersion("ipfs/0.1.0")
             .setAgentVersion(VersionProvider.CLIENT_IDENTITY + "/" + VersionProvider.VERSION)
@@ -389,9 +418,13 @@ public class LibP2PNetworkBuilder {
             .setObservedAddr(ByteArrayExtKt.toProtobuf(advertisedAddr.serialize()))
             .addAllProtocols(ping.getProtocolDescriptor().getAnnounceProtocols())
             .addAllProtocols(
-                gossipNetwork.getGossip().getProtocolDescriptor().getAnnounceProtocols())
-            .build();
-    return List.of(ping, new Identify(identifyMsg));
+                gossipNetwork.getGossip().getProtocolDescriptor().getAnnounceProtocols());
+    // For peers that check identify before opening a Waggle stream
+    waggleNetwork.ifPresent(
+        waggle ->
+            identifyMsg.addAllProtocols(
+                waggle.getWaggle().getProtocolDescriptor().getAnnounceProtocols()));
+    return List.of(ping, new Identify(identifyMsg.build()));
   }
 
   protected LibP2PGossipNetworkBuilder createLibP2PGossipNetworkBuilder() {

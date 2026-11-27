@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Random;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -73,6 +74,7 @@ public class DiscoveryNetworkFactory {
     private final Spec spec = TestSpecFactory.createMinimalPhase0();
 
     private TimeProvider timeProvider = StubTimeProvider.withTimeInSeconds(0);
+    private OptionalInt maxWaggleMessageSize = OptionalInt.empty();
 
     private DiscoveryTestNetworkBuilder() {}
 
@@ -88,6 +90,11 @@ public class DiscoveryNetworkFactory {
 
     public DiscoveryTestNetworkBuilder timeProvider(final TimeProvider timeProvider) {
       this.timeProvider = timeProvider;
+      return this;
+    }
+
+    public DiscoveryTestNetworkBuilder waggleEnabled(final int maxWaggleMessageSize) {
+      this.maxWaggleMessageSize = OptionalInt.of(maxWaggleMessageSize);
       return this;
     }
 
@@ -109,6 +116,8 @@ public class DiscoveryNetworkFactory {
                 .listenQuicPort(quicPort)
                 .advertisedIp(Optional.of("127.0.0.1"))
                 .networkInterface("127.0.0.1")
+                .waggleEnabled(maxWaggleMessageSize.isPresent())
+                .maxWaggleMessageSize(maxWaggleMessageSize.orElse(0))
                 .build();
         final NoOpMetricsSystem metricsSystem = new NoOpMetricsSystem();
         final PeerPools peerPools = new PeerPools();

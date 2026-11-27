@@ -42,6 +42,7 @@ import tech.pegasys.teku.networking.p2p.network.PeerAddress;
 import tech.pegasys.teku.networking.p2p.peer.NodeId;
 import tech.pegasys.teku.networking.p2p.peer.Peer;
 import tech.pegasys.teku.networking.p2p.peer.PeerConnectedSubscriber;
+import tech.pegasys.teku.networking.p2p.waggle.WaggleNetwork;
 
 public class LibP2PNetwork implements P2PNetwork<Peer> {
 
@@ -57,6 +58,7 @@ public class LibP2PNetwork implements P2PNetwork<Peer> {
   private final PeerManager peerManager;
   private final List<Multiaddr> advertisedAddresses;
   private final GossipNetwork gossipNetwork;
+  private final Optional<WaggleNetwork> waggleNetwork;
   private final List<Integer> listenPorts;
   private final boolean tcpEnabled;
   private final boolean quicEnabled;
@@ -70,6 +72,7 @@ public class LibP2PNetwork implements P2PNetwork<Peer> {
       final PeerManager peerManager,
       final List<Multiaddr> advertisedAddresses,
       final GossipNetwork gossipNetwork,
+      final Optional<WaggleNetwork> waggleNetwork,
       final List<Integer> listenPorts,
       final boolean tcpEnabled,
       final boolean quicEnabled) {
@@ -79,6 +82,7 @@ public class LibP2PNetwork implements P2PNetwork<Peer> {
     this.peerManager = peerManager;
     this.advertisedAddresses = advertisedAddresses;
     this.gossipNetwork = gossipNetwork;
+    this.waggleNetwork = waggleNetwork;
     this.listenPorts = listenPorts;
     this.tcpEnabled = tcpEnabled;
     this.quicEnabled = quicEnabled;
@@ -227,5 +231,10 @@ public class LibP2PNetwork implements P2PNetwork<Peer> {
   @Override
   public Optional<DiscoveryNetwork<?>> getDiscoveryNetwork() {
     return Optional.empty();
+  }
+
+  @Override
+  public Optional<WaggleNetwork> getWaggleNetwork() {
+    return waggleNetwork;
   }
 }

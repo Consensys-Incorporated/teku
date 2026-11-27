@@ -46,7 +46,8 @@ dependencyManagement {
 			entry 'javalin-rendering-thymeleaf'
 		}
 
-		dependency 'io.libp2p:jvm-libp2p:1.4.0-RELEASE'
+		// A local build of jvm-libp2p's Waggle branch, resolved from the local Maven repository
+		dependency 'io.libp2p:jvm-libp2p:1.4.0-waggle-local'
 		dependency 'tech.pegasys:jblst:0.3.18'
 		dependency 'io.consensys.protocols:jc-kzg-4844:2.1.8'
 		dependency 'io.github.crate-crypto:java-eth-kzg:0.10.0'

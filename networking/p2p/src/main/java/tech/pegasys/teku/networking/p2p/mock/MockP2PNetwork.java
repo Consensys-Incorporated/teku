@@ -33,6 +33,7 @@ import tech.pegasys.teku.networking.p2p.network.PeerAddress;
 import tech.pegasys.teku.networking.p2p.peer.NodeId;
 import tech.pegasys.teku.networking.p2p.peer.Peer;
 import tech.pegasys.teku.networking.p2p.peer.PeerConnectedSubscriber;
+import tech.pegasys.teku.networking.p2p.waggle.WaggleNetwork;
 
 public class MockP2PNetwork<P extends Peer> implements P2PNetwork<P> {
   private final int port = 6000;
@@ -156,6 +157,11 @@ public class MockP2PNetwork<P extends Peer> implements P2PNetwork<P> {
 
   @Override
   public Optional<DiscoveryNetwork<?>> getDiscoveryNetwork() {
+    return Optional.empty();
+  }
+
+  @Override
+  public Optional<WaggleNetwork> getWaggleNetwork() {
     return Optional.empty();
   }
 }

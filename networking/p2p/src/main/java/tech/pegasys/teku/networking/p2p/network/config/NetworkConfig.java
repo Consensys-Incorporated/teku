@@ -53,6 +53,7 @@ public class NetworkConfig {
   public static final boolean DEFAULT_STRICT_CONFIG_LOADING_ENABLED = false;
   public static final boolean DEFAULT_QUIC_ENABLED = true;
   public static final boolean DEFAULT_TCP_ENABLED = true;
+  public static final boolean DEFAULT_WAGGLE_ENABLED = false;
 
   private final GossipConfig gossipConfig;
   private final WireLogsConfig wireLogsConfig;
@@ -72,6 +73,8 @@ public class NetworkConfig {
   private final boolean yamuxEnabled;
   private final boolean quicEnabled;
   private final boolean tcpEnabled;
+  private final boolean waggleEnabled;
+  private final int maxWaggleMessageSize;
 
   private NetworkConfig(
       final boolean isEnabled,
@@ -90,7 +93,9 @@ public class NetworkConfig {
       final OptionalInt advertisedQuicPortIpv6,
       final boolean yamuxEnabled,
       final boolean quicEnabled,
-      final boolean tcpEnabled) {
+      final boolean tcpEnabled,
+      final boolean waggleEnabled,
+      final int maxWaggleMessageSize) {
     this.privateKeySource = privateKeySource;
     this.networkInterfaces = networkInterfaces;
     this.advertisedIps = advertisedIps;
@@ -108,6 +113,8 @@ public class NetworkConfig {
     this.wireLogsConfig = wireLogsConfig;
     this.quicEnabled = quicEnabled;
     this.tcpEnabled = tcpEnabled;
+    this.waggleEnabled = waggleEnabled;
+    this.maxWaggleMessageSize = maxWaggleMessageSize;
   }
 
   public static Builder builder() {
@@ -186,6 +193,16 @@ public class NetworkConfig {
 
   public boolean isTcpEnabled() {
     return tcpEnabled;
+  }
+
+  /** Whether the Waggle pubsub protocol (libp2p/specs#732, a draft) runs beside gossipsub. */
+  public boolean isWaggleEnabled() {
+    return waggleEnabled;
+  }
+
+  /** The largest Waggle message we send or accept. Only meaningful when Waggle is enabled. */
+  public int getMaxWaggleMessageSize() {
+    return maxWaggleMessageSize;
   }
 
   public GossipConfig getGossipConfig() {
@@ -279,6 +296,8 @@ public class NetworkConfig {
     private boolean yamuxEnabled = DEFAULT_YAMUX_ENABLED;
     private boolean quicEnabled = DEFAULT_QUIC_ENABLED;
     private boolean tcpEnabled = DEFAULT_TCP_ENABLED;
+    private boolean waggleEnabled = DEFAULT_WAGGLE_ENABLED;
+    private int maxWaggleMessageSize = 0;
 
     private Builder() {}
 
@@ -290,6 +309,9 @@ public class NetworkConfig {
         throw new InvalidConfigurationException(
             "Only a single private key option should be specified.");
       }
+      checkState(
+          !waggleEnabled || maxWaggleMessageSize > 0,
+          "A maximum Waggle message size is required when Waggle is enabled");
 
       return new NetworkConfig(
           isEnabled,
@@ -310,7 +332,9 @@ public class NetworkConfig {
           advertisedQuicPortIpv6,
           yamuxEnabled,
           quicEnabled,
-          tcpEnabled);
+          tcpEnabled,
+          waggleEnabled,
+          maxWaggleMessageSize);
     }
 
     private Optional<PrivateKeySource> createFileKeySource() {
@@ -461,6 +485,16 @@ public class NetworkConfig {
 
     public Builder tcpEnabled(final boolean tcpEnabled) {
       this.tcpEnabled = tcpEnabled;
+      return this;
+    }
+
+    public Builder waggleEnabled(final boolean waggleEnabled) {
+      this.waggleEnabled = waggleEnabled;
+      return this;
+    }
+
+    public Builder maxWaggleMessageSize(final int maxWaggleMessageSize) {
+      this.maxWaggleMessageSize = maxWaggleMessageSize;
       return this;
     }
 

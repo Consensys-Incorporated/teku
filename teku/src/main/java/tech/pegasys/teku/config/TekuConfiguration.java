@@ -23,6 +23,7 @@ import tech.pegasys.teku.infrastructure.metrics.MetricsConfig;
 import tech.pegasys.teku.infrastructure.metrics.MetricsConfig.MetricsConfigBuilder;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.P2PConfig;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.AggregatePieceCodec;
 import tech.pegasys.teku.networking.nat.NatConfiguration;
 import tech.pegasys.teku.networking.p2p.discovery.DiscoveryConfig;
 import tech.pegasys.teku.networking.p2p.network.config.NetworkConfig;
@@ -35,7 +36,10 @@ import tech.pegasys.teku.services.executionlayer.ExecutionLayerConfiguration;
 import tech.pegasys.teku.services.powchain.PowchainConfiguration;
 import tech.pegasys.teku.services.zkchain.ZkChainConfiguration;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.config.NetworkingSpecConfigDeneb;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidCircuitBreakerFactory;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
 import tech.pegasys.teku.storage.store.StoreConfig;
@@ -266,6 +270,12 @@ public class TekuConfiguration {
           eth2NetworkConfiguration.isPqWaggleAggregatesEnabled());
       final ValidatorConfig validatorConfig = validatorConfigBuilder.build();
 
+      // Aggregates travel over Waggle, whose largest message is the aggregate topic's
+      if (eth2NetworkConfiguration.isPqWaggleAggregatesEnabled()) {
+        final int maxWaggleMessageSize = getMaxPqAggregateWaggleMessageSize(spec);
+        p2pConfigBuilder.network(
+            b -> b.waggleEnabled(true).maxWaggleMessageSize(maxWaggleMessageSize));
+      }
       final P2PConfig p2PConfig = p2pConfigBuilder.build();
       syncConfigBuilder.isSyncEnabledDefault(p2PConfig.getNetworkConfig().isEnabled());
 
@@ -357,6 +367,19 @@ public class TekuConfiguration {
           beaconChainControllerFactory,
           zkChainConfiguration,
           beaconNodeConfigBuilder.build());
+    }
+
+    private static int getMaxPqAggregateWaggleMessageSize(final Spec spec) {
+      final SpecVersion pq = spec.forMilestone(SpecMilestone.PQ);
+      if (pq == null) {
+        throw new InvalidConfigurationException(
+            "--Xpq-waggle-aggregates-enabled requires a network with the PQ fork");
+      }
+      return new AggregatePieceCodec(
+              SchemaDefinitionsPq.required(pq.getSchemaDefinitions())
+                  .getPqAttestationSchemas()
+                  .getProofBroadcastSchemas())
+          .getMaxWaggleMessageSize();
     }
 
     public Builder eth2NetworkConfig(final Consumer<Eth2NetworkConfiguration.Builder> consumer) {

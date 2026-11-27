@@ -88,6 +88,37 @@ class NetworkConfigTest {
     assertThat(source).contains(expected);
   }
 
+  @Test
+  void waggle_disabledByDefault() {
+    assertThat(createConfig().isWaggleEnabled()).isFalse();
+  }
+
+  @Test
+  void waggle_enabledWithMaxMessageSize() {
+    final NetworkConfig config =
+        NetworkConfig.builder()
+            .advertisedIp(advertisedIp)
+            .networkInterface(listenIp)
+            .waggleEnabled(true)
+            .maxWaggleMessageSize(28_211)
+            .build();
+    assertThat(config.isWaggleEnabled()).isTrue();
+    assertThat(config.getMaxWaggleMessageSize()).isEqualTo(28_211);
+  }
+
+  @Test
+  void waggle_enabledWithoutMaxMessageSizeFails() {
+    assertThatThrownBy(
+            () ->
+                NetworkConfig.builder()
+                    .advertisedIp(advertisedIp)
+                    .networkInterface(listenIp)
+                    .waggleEnabled(true)
+                    .build())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("maximum Waggle message size");
+  }
+
   private NetworkConfig createConfig() {
     return NetworkConfig.builder().advertisedIp(advertisedIp).networkInterface(listenIp).build();
   }
