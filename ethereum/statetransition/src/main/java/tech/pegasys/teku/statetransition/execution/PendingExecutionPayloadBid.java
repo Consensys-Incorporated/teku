@@ -18,4 +18,9 @@ import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 
 public record PendingExecutionPayloadBid(
-    SignedExecutionPayloadBid signedBid, Optional<Bytes32> dependentRoot) {}
+    SignedExecutionPayloadBid signedBid, Optional<Bytes32> dependentRoot, boolean localOnly) {
+  public PendingExecutionPayloadBid(
+      final SignedExecutionPayloadBid signedBid, final Optional<Bytes32> dependentRoot) {
+    this(signedBid, dependentRoot, false);
+  }
+}
