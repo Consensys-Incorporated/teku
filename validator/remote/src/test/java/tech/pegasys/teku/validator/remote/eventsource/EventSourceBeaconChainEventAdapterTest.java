@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -177,7 +177,12 @@ public class EventSourceBeaconChainEventAdapterTest {
       final boolean gloasScheduled,
       final boolean shutdownWhenValidatorSlashedEnabled) {
     List<EventType> eventTypeList = new ArrayList<>();
-    eventTypeList.add(gloasScheduled ? EventType.head_v2 : EventType.head);
+    if (gloasScheduled) {
+      eventTypeList.add(EventType.head_v2);
+      eventTypeList.add(EventType.execution_payload_available);
+    } else {
+      eventTypeList.add(EventType.head);
+    }
     if (shutdownWhenValidatorSlashedEnabled) {
       eventTypeList.add(EventType.attester_slashing);
       eventTypeList.add(EventType.proposer_slashing);

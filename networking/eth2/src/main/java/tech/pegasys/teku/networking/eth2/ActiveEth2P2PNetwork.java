@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -440,12 +440,18 @@ public class ActiveEth2P2PNetwork extends DelegatingP2PNetwork<Eth2Peer> impleme
 
   @Override
   public void publishLightClientFinalityUpdate(final LightClientFinalityUpdate finalityUpdate) {
+    if (!gossipStarted.get()) {
+      return;
+    }
     gossipForkManager.publishLightClientFinalityUpdate(finalityUpdate);
   }
 
   @Override
   public void publishLightClientOptimisticUpdate(
       final LightClientOptimisticUpdate optimisticUpdate) {
+    if (!gossipStarted.get()) {
+      return;
+    }
     gossipForkManager.publishLightClientOptimisticUpdate(optimisticUpdate);
   }
 

@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -25,6 +25,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Objects;
 import org.apache.tuweni.bytes.Bytes;
+import tech.pegasys.teku.infrastructure.io.SecretFiles;
 
 public class GeneratingFilePrivateKeySource implements PrivateKeySource {
   private final String fileName;
@@ -42,7 +43,7 @@ public class GeneratingFilePrivateKeySource implements PrivateKeySource {
       }
       final PrivKey privKey = KeyKt.generateKeyPair(KeyType.SECP256K1).component1();
       final Bytes privateKeyBytes = Bytes.wrap(KeyKt.marshalPrivateKey(privKey));
-      Files.writeString(file.toPath(), privateKeyBytes.toHexString());
+      SecretFiles.writeStringOwnerOnly(file.toPath(), privateKeyBytes.toHexString());
       STATUS_LOG.usingGeneratedP2pPrivateKey(fileName, true);
       return privateKeyBytes;
 

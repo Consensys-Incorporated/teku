@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -74,7 +74,9 @@ class SpecVoluntaryExitDispatchTest {
     // about EIP-7251 pending withdrawals and would wrongly report this exit as valid.
     assertThat(spec.validateVoluntaryExit(state, exit))
         .contains(ExitInvalidReason.pendingWithdrawalsInQueue());
-    assertThat(spec.validateVoluntaryExitForGossip(state, exit))
+    // On gossip, pending withdrawals lead to IGNORE so they are checked separately
+    assertThat(spec.validateVoluntaryExitForGossip(state, exit)).isEmpty();
+    assertThat(spec.validateVoluntaryExitIgnoreConditionsForGossip(state, exit))
         .contains(ExitInvalidReason.pendingWithdrawalsInQueue());
   }
 

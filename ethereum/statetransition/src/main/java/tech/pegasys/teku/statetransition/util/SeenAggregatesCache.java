@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -46,6 +46,9 @@ public class SeenAggregatesCache<KeyT> {
 
   private boolean isAlreadySeen(
       final Set<SszBitSet> seenAggregates, final SszBitSet aggregationBits) {
-    return seenAggregates.stream().anyMatch(seen -> seen.isSuperSetOf(aggregationBits));
+    // A bitset of a different length cannot be a superset
+    return seenAggregates.stream()
+        .anyMatch(
+            seen -> seen.size() == aggregationBits.size() && seen.isSuperSetOf(aggregationBits));
   }
 }

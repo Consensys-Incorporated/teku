@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -63,6 +63,23 @@ class SeenAggregatesCacheTest {
 
     // But this aggregate isn't a subset of either previously seen value
     assertThat(cache.isAlreadySeen(root, bitlist(true, true, false, false))).isFalse();
+  }
+
+  @Test
+  void isAlreadySeen_shouldBeFalseWhenSeenValueHasDifferentLength() {
+    final Bytes32 root = dataStructureUtil.randomBytes32();
+    assertThat(cache.add(root, bitlist(true, true, true, true, true))).isTrue();
+
+    // All set bits are covered, but a bitlist of a different length cannot be a superset
+    assertThat(cache.isAlreadySeen(root, bitlist(true, false, true, false))).isFalse();
+  }
+
+  @Test
+  void add_shouldBeTrueWhenSeenValueHasDifferentLength() {
+    final Bytes32 root = dataStructureUtil.randomBytes32();
+    assertThat(cache.add(root, bitlist(true, true, true, true, true))).isTrue();
+
+    assertThat(cache.add(root, bitlist(true, false, true, false))).isTrue();
   }
 
   @Test

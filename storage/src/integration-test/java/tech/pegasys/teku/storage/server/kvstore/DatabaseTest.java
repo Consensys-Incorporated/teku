@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -18,7 +18,9 @@ import static java.util.stream.Collectors.toMap;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ONE;
@@ -34,6 +36,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -50,6 +53,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.metrics.noop.NoOpMetricsSystem;
 import org.junit.jupiter.api.AfterEach;
@@ -64,7 +68,11 @@ import tech.pegasys.teku.dataproviders.lookup.StateAndBlockSummaryProvider;
 import tech.pegasys.teku.ethereum.pow.api.DepositTreeSnapshot;
 import tech.pegasys.teku.ethereum.pow.api.MinGenesisTimeBlockEvent;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
+import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
+import tech.pegasys.teku.infrastructure.metrics.SettableLabelledGauge;
+import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.kzg.KZGProof;
 import tech.pegasys.teku.spec.Spec;
@@ -83,6 +91,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.SlotAndExecutionPayloadSummary;
 import tech.pegasys.teku.spec.datastructures.forkchoice.VoteTracker;
+import tech.pegasys.teku.spec.datastructures.lightclient.LightClientBootstrap;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientUpdate;
 import tech.pegasys.teku.spec.datastructures.state.AnchorPoint;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
@@ -103,8 +112,11 @@ import tech.pegasys.teku.storage.api.StorageUpdate;
 import tech.pegasys.teku.storage.api.StoredBlockMetadata;
 import tech.pegasys.teku.storage.api.StoredLightClientUpdate;
 import tech.pegasys.teku.storage.api.WeakSubjectivityUpdate;
+import tech.pegasys.teku.storage.archive.BlobSidecarsArchiver;
 import tech.pegasys.teku.storage.archive.filesystem.FileSystemBlobSidecarsArchiver;
+import tech.pegasys.teku.storage.client.ChainUpdater;
 import tech.pegasys.teku.storage.client.RecentChainData;
+import tech.pegasys.teku.storage.server.ChainStorage;
 import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.DatabaseContext;
 import tech.pegasys.teku.storage.server.ShuttingDownException;
@@ -112,6 +124,7 @@ import tech.pegasys.teku.storage.server.StateStorageMode;
 import tech.pegasys.teku.storage.server.TestDatabaseContext;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.FinalizedUpdater;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.HotUpdater;
+import tech.pegasys.teku.storage.server.pruner.DataColumnSidecarPruner;
 import tech.pegasys.teku.storage.storageSystem.StorageSystem;
 import tech.pegasys.teku.storage.store.StoreAssertions;
 import tech.pegasys.teku.storage.store.StoreBuilder;
@@ -228,6 +241,47 @@ public class DatabaseTest {
   }
 
   @TestTemplate
+  public void pruneOldestBlobSidecars_compactsPrunedSlotsAndKeepsLiveSidecars(
+      final DatabaseContext context) throws IOException {
+    initialize(context);
+
+    // Enough pruned slots for the first compaction, which starts at slot 0
+    final long lastPrunedSlot = KvStoreDatabase.MIN_PRUNED_SLOTS_PER_COMPACTION;
+    final BlobSidecar prunedSidecar =
+        dataStructureUtil.randomBlobSidecarForBlock(
+            dataStructureUtil.randomSignedBeaconBlock(1), 0);
+    final BlobSidecar lastPrunedSidecar =
+        dataStructureUtil.randomBlobSidecarForBlock(
+            dataStructureUtil.randomSignedBeaconBlock(lastPrunedSlot), 0);
+    final BlobSidecar liveSidecar =
+        dataStructureUtil.randomBlobSidecarForBlock(
+            dataStructureUtil.randomSignedBeaconBlock(lastPrunedSlot + 1), 0);
+
+    database.storeBlobSidecar(prunedSidecar);
+    database.storeBlobSidecar(lastPrunedSidecar);
+    database.storeBlobSidecar(liveSidecar);
+    database.storeNonCanonicalBlobSidecar(prunedSidecar);
+    database.storeNonCanonicalBlobSidecar(lastPrunedSidecar);
+    database.storeNonCanonicalBlobSidecar(liveSidecar);
+
+    // Same order as BlobSidecarPruner
+    assertThat(
+            database.pruneOldestBlobSidecars(
+                UInt64.valueOf(lastPrunedSlot), 10, blobSidecarsArchiver))
+        .isFalse();
+    assertThat(
+            database.pruneOldestNonCanonicalBlobSidecars(
+                UInt64.valueOf(lastPrunedSlot), 10, blobSidecarsArchiver))
+        .isFalse();
+
+    assertBlobSidecarKeys(ZERO, UInt64.MAX_VALUE, blobSidecarToKey(liveSidecar));
+    assertThat(database.getBlobSidecar(blobSidecarToKey(liveSidecar))).contains(liveSidecar);
+    assertThat(database.getNonCanonicalBlobSidecar(blobSidecarToKey(liveSidecar)))
+        .contains(liveSidecar);
+    assertThat(database.getNonCanonicalBlobSidecar(blobSidecarToKey(lastPrunedSidecar))).isEmpty();
+  }
+
+  @TestTemplate
   public void verifyBlobsLifecycle(final DatabaseContext context) throws IOException {
     initialize(context);
 
@@ -273,6 +327,7 @@ public class DatabaseTest {
             Optional.empty(),
             Optional.empty(),
             Optional.empty(),
+            Optional.empty(),
             true,
             false,
             false));
@@ -290,6 +345,7 @@ public class DatabaseTest {
             Map.of(),
             Map.of(),
             false,
+            Optional.empty(),
             Optional.empty(),
             Optional.empty(),
             Optional.empty(),
@@ -443,6 +499,7 @@ public class DatabaseTest {
             Optional.empty(),
             Optional.empty(),
             Optional.empty(),
+            Optional.empty(),
             true,
             false,
             false));
@@ -460,6 +517,7 @@ public class DatabaseTest {
             Map.of(block3Sidecar0.getBlockRoot(), block3Sidecar0.getSlot()),
             Map.of(),
             false,
+            Optional.empty(),
             Optional.empty(),
             Optional.empty(),
             Optional.empty(),
@@ -570,6 +628,62 @@ public class DatabaseTest {
   }
 
   @TestTemplate
+  public void pruneNonCanonicalBlobs_afterCanonicalPruneAdvancesEarliestSlot(
+      final DatabaseContext context) throws IOException {
+    initialize(context);
+
+    final BlobSidecar canonical1 =
+        dataStructureUtil.randomBlobSidecarForBlock(
+            dataStructureUtil.randomSignedBeaconBlock(1), 0);
+    final BlobSidecar canonical2 =
+        dataStructureUtil.randomBlobSidecarForBlock(
+            dataStructureUtil.randomSignedBeaconBlock(2), 0);
+    final BlobSidecar canonical3 =
+        dataStructureUtil.randomBlobSidecarForBlock(
+            dataStructureUtil.randomSignedBeaconBlock(3), 0);
+    final BlobSidecar nonCanonical2 =
+        dataStructureUtil.randomBlobSidecarForBlock(
+            dataStructureUtil.randomSignedBeaconBlock(2), 0);
+    final BlobSidecar nonCanonical3 =
+        dataStructureUtil.randomBlobSidecarForBlock(
+            dataStructureUtil.randomSignedBeaconBlock(3), 0);
+    final BlobSidecar nonCanonical5 =
+        dataStructureUtil.randomBlobSidecarForBlock(
+            dataStructureUtil.randomSignedBeaconBlock(5), 0);
+
+    database.storeBlobSidecar(canonical1);
+    database.storeBlobSidecar(canonical2);
+    database.storeBlobSidecar(canonical3);
+    database.storeNonCanonicalBlobSidecar(nonCanonical2);
+    database.storeNonCanonicalBlobSidecar(nonCanonical3);
+    database.storeNonCanonicalBlobSidecar(nonCanonical5);
+
+    // First pruning run, in the same order as BlobSidecarPruner: canonical then non-canonical.
+    // The canonical prune moves the earliest blob sidecar slot past the last pruned slot.
+    assertThat(database.pruneOldestBlobSidecars(UInt64.valueOf(2), 10, blobSidecarsArchiver))
+        .isFalse();
+    assertThat(database.getEarliestBlobSidecarSlot()).contains(UInt64.valueOf(3));
+    assertThat(
+            database.pruneOldestNonCanonicalBlobSidecars(
+                UInt64.valueOf(2), 10, blobSidecarsArchiver))
+        .isFalse();
+    assertNonCanonicalBlobSidecarKeys(
+        ZERO, UInt64.valueOf(10), blobSidecarToKey(nonCanonical3), blobSidecarToKey(nonCanonical5));
+
+    // Second run: the non-canonical blob at slot 3 sits below the new earliest slot (4)
+    assertThat(database.pruneOldestBlobSidecars(UInt64.valueOf(4), 10, blobSidecarsArchiver))
+        .isFalse();
+    assertThat(database.getEarliestBlobSidecarSlot()).contains(UInt64.valueOf(4));
+    assertThat(
+            database.pruneOldestNonCanonicalBlobSidecars(
+                UInt64.valueOf(4), 10, blobSidecarsArchiver))
+        .isFalse();
+    assertNonCanonicalBlobSidecarKeys(ZERO, UInt64.valueOf(10), blobSidecarToKey(nonCanonical5));
+    assertThat(database.getNonCanonicalBlobSidecarColumnCount()).isEqualTo(1L);
+    assertThat(database.getBlobSidecarColumnCount()).isZero();
+  }
+
+  @TestTemplate
   public void canGetAndUpdateCustodyGroupCount(final DatabaseContext context) throws IOException {
     initialize(context);
     assertThat(recentChainData.getCustodyGroupCount()).isEmpty();
@@ -578,6 +692,29 @@ public class DatabaseTest {
     assertThat(transaction.commit()).isCompleted();
     assertThat(recentChainData.getCustodyGroupCount()).contains(UInt64.ONE);
     assertThat(database.getCustodyGroupCount()).contains(UInt64.ONE);
+  }
+
+  @TestTemplate
+  public void canPersistAndRestoreFastConfirmedRoot(final DatabaseContext context)
+      throws IOException {
+    initialize(context);
+    assertThat(recentChainData.getStore().getFastConfirmedRootBeforeRestart()).isEmpty();
+
+    final Bytes32 fastConfirmedRoot = dataStructureUtil.randomBytes32();
+    final StoreTransaction transaction = recentChainData.startStoreTransaction();
+    transaction.setFastConfirmedRoot(fastConfirmedRoot);
+    assertThat(transaction.commit()).isCompleted();
+    // Only persisted: the in-memory store keeps the value loaded at startup
+    assertThat(recentChainData.getStore().getFastConfirmedRootBeforeRestart()).isEmpty();
+
+    // A transaction that does not set it leaves the persisted value untouched
+    final StoreTransaction unrelatedTransaction = recentChainData.startStoreTransaction();
+    unrelatedTransaction.setCustodyGroupCount(UInt64.ONE);
+    assertThat(unrelatedTransaction.commit()).isCompleted();
+
+    restartStorage();
+    assertThat(recentChainData.getStore().getFastConfirmedRootBeforeRestart())
+        .contains(fastConfirmedRoot);
   }
 
   @TestTemplate
@@ -638,6 +775,7 @@ public class DatabaseTest {
             Map.of(),
             Map.of(),
             false,
+            Optional.empty(),
             Optional.empty(),
             Optional.empty(),
             Optional.empty(),
@@ -748,6 +886,7 @@ public class DatabaseTest {
             Optional.empty(),
             Optional.empty(),
             Optional.empty(),
+            Optional.empty(),
             true,
             false,
             true));
@@ -770,6 +909,7 @@ public class DatabaseTest {
             Optional.empty(),
             Optional.empty(),
             Optional.empty(),
+            Optional.empty(),
             true,
             false,
             true));
@@ -777,6 +917,225 @@ public class DatabaseTest {
     // Envelope should still be present — canonical finalized blocks are not pruned
     assertThat(database.getBlindedExecutionPayloadEnvelope(blockAndState.getRoot()))
         .contains(signedBlindedExecutionPayloadEnvelope);
+  }
+
+  @TestTemplate
+  public void shouldDeleteBlindedExecutionPayloadEnvelopeOfFinalizedBlockWhosePayloadWasNotBuiltOn(
+      final DatabaseContext context) throws IOException {
+    assertBlindedExecutionPayloadEnvelopeOfFinalizedBlockWhosePayloadWasNotBuiltOnIsDeleted(
+        context, StateStorageMode.PRUNE);
+  }
+
+  @TestTemplate
+  public void
+      shouldDeleteBlindedExecutionPayloadEnvelopeOfFinalizedBlockWhosePayloadWasNotBuiltOnInArchiveMode(
+          final DatabaseContext context) throws IOException {
+    assertBlindedExecutionPayloadEnvelopeOfFinalizedBlockWhosePayloadWasNotBuiltOnIsDeleted(
+        context, StateStorageMode.ARCHIVE);
+  }
+
+  private void
+      assertBlindedExecutionPayloadEnvelopeOfFinalizedBlockWhosePayloadWasNotBuiltOnIsDeleted(
+          final DatabaseContext context, final StateStorageMode storageMode) throws IOException {
+    setupWithSpec(TestSpecFactory.createMinimalGloas(), BLSKeyGenerator.generateKeyPairs(8));
+    // A block cache of a single block makes finalized block bodies come from the database, as on a
+    // live network where finalization lags block import by far more than the cache size
+    createStorageSystem(
+        context, storageMode, StoreConfig.builder().blockCacheSize(1).build(), false);
+    // Use the storage system's own chain builder, whose keys match the mock-start validators
+    final ChainBuilder gloasChainBuilder = storageSystem.chainBuilder();
+    recentChainData.initializeFromGenesis(gloasChainBuilder.generateGenesis().getState(), ZERO);
+    final ChainUpdater chainUpdater = storageSystem.chainUpdater();
+
+    // The block at slot 4 builds on the EMPTY variant of the block at slot 3, so the payload of
+    // slot 3 is not part of the chain even though its envelope was stored
+    final UInt64 emptyPayloadSlot = UInt64.valueOf(3);
+    final UInt64 epoch1Slot = spec.computeStartSlotAtEpoch(ONE);
+    advanceGloasChain(chainUpdater, ONE, epoch1Slot, emptyPayloadSlot.increment());
+    final Bytes32 emptyPayloadBlockRoot =
+        gloasChainBuilder.getBlockAtSlot(emptyPayloadSlot).getRoot();
+    assertThat(database.getBlindedExecutionPayloadEnvelope(emptyPayloadBlockRoot)).isPresent();
+
+    chainUpdater.finalizeEpoch(ONE);
+
+    assertThat(database.getBlindedExecutionPayloadEnvelope(emptyPayloadBlockRoot)).isEmpty();
+    // The block itself is retained, as are the envelopes of payloads the chain built on
+    assertThat(database.getSignedBlock(emptyPayloadBlockRoot)).isPresent();
+    gloasChainBuilder
+        .streamBlocksAndStates(1, epoch1Slot.longValue())
+        .filter(blockAndState -> !blockAndState.getSlot().equals(emptyPayloadSlot))
+        .forEach(
+            blockAndState ->
+                assertThat(database.getBlindedExecutionPayloadEnvelope(blockAndState.getRoot()))
+                    .describedAs("Envelope for slot %s", blockAndState.getSlot())
+                    .isPresent());
+  }
+
+  @TestTemplate
+  public void
+      shouldDeleteBlindedExecutionPayloadEnvelopeOfPreviouslyFinalizedBlockWhenItsChildIsFinalized(
+          final DatabaseContext context) throws IOException {
+    setupWithSpec(TestSpecFactory.createMinimalGloas(), BLSKeyGenerator.generateKeyPairs(8));
+    createStorageSystem(
+        context, StateStorageMode.PRUNE, StoreConfig.builder().blockCacheSize(1).build(), false);
+    // Use the storage system's own chain builder, whose keys match the mock-start validators
+    final ChainBuilder gloasChainBuilder = storageSystem.chainBuilder();
+    recentChainData.initializeFromGenesis(gloasChainBuilder.generateGenesis().getState(), ZERO);
+    final ChainUpdater chainUpdater = storageSystem.chainUpdater();
+
+    // The block finalized first is at the start of epoch 1 and its child builds on its EMPTY
+    // variant
+    final UInt64 epoch1Slot = spec.computeStartSlotAtEpoch(ONE);
+    final UInt64 epoch2Slot = spec.computeStartSlotAtEpoch(UInt64.valueOf(2));
+    advanceGloasChain(chainUpdater, ONE, epoch2Slot, epoch1Slot.increment());
+    final Bytes32 firstFinalizedBlockRoot = gloasChainBuilder.getBlockAtSlot(epoch1Slot).getRoot();
+
+    // The finalized block has no finalized child yet, so its payload status is not resolved
+    chainUpdater.finalizeEpoch(ONE);
+    assertThat(database.getBlindedExecutionPayloadEnvelope(firstFinalizedBlockRoot)).isPresent();
+
+    // Finalizing its child resolves it, with the block already in the finalized database
+    chainUpdater.finalizeEpoch(UInt64.valueOf(2));
+    assertThat(database.getBlindedExecutionPayloadEnvelope(firstFinalizedBlockRoot)).isEmpty();
+    assertThat(database.getSignedBlock(firstFinalizedBlockRoot)).isPresent();
+    assertThat(
+            database.getBlindedExecutionPayloadEnvelope(
+                gloasChainBuilder.getBlockAtSlot(epoch1Slot.increment()).getRoot()))
+        .isPresent();
+  }
+
+  @TestTemplate
+  public void shouldDeleteBlindedExecutionPayloadEnvelopeOfParentOnlyPresentInFinalizedStorage(
+      final DatabaseContext context) throws IOException {
+    setupWithSpec(TestSpecFactory.createMinimalGloas(), BLSKeyGenerator.generateKeyPairs(8));
+    // Prune mode finalizes exactly the supplied roots, so the parent block is not part of the
+    // second update
+    initialize(context, StateStorageMode.PRUNE);
+    // The block at slot 1 is finalized together with its envelope, without ever being a hot block,
+    // so it can only be read from finalized storage
+    final SignedBlockAndState parent = chainBuilder.generateNextBlock();
+    final SignedBlindedExecutionPayloadEnvelope parentEnvelope =
+        getSignedBlindedExecutionPayloadEnvelope(parent);
+    database.update(
+        storageUpdateWithBlindedExecutionPayloads(
+            Optional.of(
+                FinalizedChainData.builder()
+                    .latestFinalized(AnchorPoint.fromInitialBlockAndState(spec, parent))
+                    .build()),
+            Map.of(parent.getRoot(), parentEnvelope)));
+    assertThat(database.getHotBlock(parent.getRoot())).isEmpty();
+    assertThat(database.getBlindedExecutionPayloadEnvelope(parent.getRoot()))
+        .contains(parentEnvelope);
+
+    // The block at slot 2 builds on the EMPTY variant of its parent and is finalized next
+    final SignedBlockAndState child =
+        chainBuilder.generateBlockAtSlot(
+            2, chainBuilder.createBlockOptionsBuildingOnEmptyParent(UInt64.valueOf(2)));
+    database.update(
+        storageUpdateWithBlindedExecutionPayloads(
+            Optional.of(
+                FinalizedChainData.builder()
+                    .latestFinalized(AnchorPoint.fromInitialBlockAndState(spec, child))
+                    .build()),
+            Map.of()));
+
+    assertThat(database.getBlindedExecutionPayloadEnvelope(parent.getRoot())).isEmpty();
+    assertThat(database.getSignedBlock(parent.getRoot())).contains(parent.getBlock());
+  }
+
+  @TestTemplate
+  public void
+      shouldNotStoreBlindedExecutionPayloadEnvelopeArrivingWithTheFinalizationOfItsOrphanedBlock(
+          final DatabaseContext context) throws IOException {
+    assertEnvelopeArrivingWithFinalizationIsStoredOnlyIfChainBuiltOnIt(
+        context, StateStorageMode.PRUNE);
+  }
+
+  @TestTemplate
+  public void
+      shouldNotStoreBlindedExecutionPayloadEnvelopeArrivingWithTheFinalizationOfItsOrphanedBlockInArchiveMode(
+          final DatabaseContext context) throws IOException {
+    assertEnvelopeArrivingWithFinalizationIsStoredOnlyIfChainBuiltOnIt(
+        context, StateStorageMode.ARCHIVE);
+  }
+
+  private void assertEnvelopeArrivingWithFinalizationIsStoredOnlyIfChainBuiltOnIt(
+      final DatabaseContext context, final StateStorageMode storageMode) throws IOException {
+    setupWithSpec(TestSpecFactory.createMinimalGloas(), BLSKeyGenerator.generateKeyPairs(8));
+    initialize(context, storageMode);
+    final SignedBlockAndState parent = chainBuilder.generateNextBlock();
+    final SignedBlockAndState child =
+        chainBuilder.generateBlockAtSlot(
+            2, chainBuilder.createBlockOptionsBuildingOnEmptyParent(UInt64.valueOf(2)));
+    final SignedBlindedExecutionPayloadEnvelope childEnvelope =
+        getSignedBlindedExecutionPayloadEnvelope(child);
+
+    // Both envelopes arrive with the finalization of their blocks. The child built on the EMPTY
+    // variant of the parent, so the parent's envelope must not survive; the child's is retained.
+    database.update(
+        storageUpdateWithBlindedExecutionPayloads(
+            Optional.of(
+                FinalizedChainData.builder()
+                    .latestFinalized(AnchorPoint.fromInitialBlockAndState(spec, child))
+                    .finalizedChildAndParent(parent.getRoot(), parent.getParentRoot())
+                    .finalizedChildAndParent(
+                        genesisBlockAndState.getRoot(), genesisBlockAndState.getParentRoot())
+                    .finalizedBlock(parent.getBlock())
+                    .build()),
+            Map.of(
+                parent.getRoot(),
+                getSignedBlindedExecutionPayloadEnvelope(parent),
+                child.getRoot(),
+                childEnvelope)));
+
+    assertThat(database.getBlindedExecutionPayloadEnvelope(parent.getRoot())).isEmpty();
+    assertThat(database.getSignedBlock(parent.getRoot())).contains(parent.getBlock());
+    assertThat(database.getBlindedExecutionPayloadEnvelope(child.getRoot()))
+        .contains(childEnvelope);
+  }
+
+  private StorageUpdate storageUpdateWithBlindedExecutionPayloads(
+      final Optional<FinalizedChainData> finalizedChainData,
+      final Map<Bytes32, SignedBlindedExecutionPayloadEnvelope> blindedExecutionPayloads) {
+    return new StorageUpdate(
+        Optional.empty(),
+        finalizedChainData,
+        Optional.empty(),
+        Optional.empty(),
+        Map.of(),
+        Map.of(),
+        blindedExecutionPayloads,
+        Map.of(),
+        Optional.empty(),
+        Map.of(),
+        Map.of(),
+        false,
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        true,
+        false,
+        true);
+  }
+
+  /**
+   * Imports one block and its execution payload envelope per transaction up to {@code toSlot}. The
+   * block at {@code slotBuildingOnEmptyParent} builds on the EMPTY variant of its parent.
+   */
+  private void advanceGloasChain(
+      final ChainUpdater chainUpdater,
+      final UInt64 fromSlot,
+      final UInt64 toSlot,
+      final UInt64 slotBuildingOnEmptyParent) {
+    for (UInt64 slot = fromSlot; slot.isLessThanOrEqualTo(toSlot); slot = slot.increment()) {
+      if (slot.equals(slotBuildingOnEmptyParent)) {
+        chainUpdater.advanceChain(
+            slot, storageSystem.chainBuilder().createBlockOptionsBuildingOnEmptyParent(slot));
+      } else {
+        chainUpdater.advanceChain(slot);
+      }
+    }
   }
 
   @TestTemplate
@@ -806,6 +1165,7 @@ public class DatabaseTest {
             Map.of(),
             Map.of(),
             false,
+            Optional.empty(),
             Optional.empty(),
             Optional.empty(),
             Optional.empty(),
@@ -843,6 +1203,7 @@ public class DatabaseTest {
             Optional.empty(),
             Optional.empty(),
             Optional.empty(),
+            Optional.empty(),
             true,
             false,
             true));
@@ -866,6 +1227,7 @@ public class DatabaseTest {
             Map.of(blockAndState.getRoot(), blockAndState.getSlot()),
             Map.of(),
             false,
+            Optional.empty(),
             Optional.empty(),
             Optional.empty(),
             Optional.empty(),
@@ -911,6 +1273,7 @@ public class DatabaseTest {
             Map.of(),
             Map.of(),
             false,
+            Optional.empty(),
             Optional.empty(),
             Optional.empty(),
             Optional.empty(),
@@ -1344,6 +1707,60 @@ public class DatabaseTest {
     assertBlocksFinalized(expectedFinalizedBlocks);
     assertBlocksAvailable(expectedFinalizedBlocks);
     assertFinalizedStatesAvailable(expectedFinalizedStates);
+  }
+
+  @TestTemplate
+  public void shouldIndexAllFinalizedStateRootsWhenFinalizationSpansMultipleTransactions(
+      final DatabaseContext context) throws IOException {
+    initialize(context);
+
+    // Finalize more blocks than fit in one database transaction. The tip is far enough past the
+    // transaction boundary that the states around the boundary are no longer in the state cache,
+    // so only the periodically persisted hot states are available there.
+    final UInt64 tipSlot = UInt64.valueOf(KvStoreDatabase.TX_BATCH_SIZE + 66);
+    final UInt64 finalizedEpoch = spec.computeEpochAtSlot(tipSlot);
+    final UInt64 finalizedSlot = spec.computeStartSlotAtEpoch(finalizedEpoch);
+
+    chainBuilder.generateBlocksUpToSlot(tipSlot);
+    final Checkpoint finalizedCheckpoint =
+        chainBuilder.getCurrentCheckpointForEpoch(finalizedEpoch);
+
+    add(chainBuilder.streamBlocksAndStates(GENESIS_SLOT.plus(1)).toList());
+    final StoreTransaction tx = recentChainData.startStoreTransaction();
+    tx.setFinalizedCheckpoint(finalizedCheckpoint, false);
+    assertThat(tx.commit()).isCompleted();
+
+    final List<SignedBlockAndState> finalizedBlocks =
+        chainBuilder.streamBlocksAndStates(GENESIS_SLOT, finalizedSlot).toList();
+    assertThat(finalizedBlocks).hasSizeGreaterThan(KvStoreDatabase.TX_BATCH_SIZE);
+
+    final UInt64 slotsPerHistoricalRoot =
+        UInt64.valueOf(spec.getSlotsPerHistoricalRoot(GENESIS_SLOT));
+    final Map<UInt64, Bytes32> expectedStateRoots = new TreeMap<>();
+    for (int i = 1; i < finalizedBlocks.size(); i++) {
+      final SignedBlockAndState previous = finalizedBlocks.get(i - 1);
+      final BeaconState currentState = finalizedBlocks.get(i).getState();
+      for (UInt64 slot = previous.getSlot();
+          slot.isLessThan(currentState.getSlot());
+          slot = slot.increment()) {
+        expectedStateRoots.put(
+            slot,
+            currentState.getStateRoots().getElement(slot.mod(slotsPerHistoricalRoot).intValue()));
+      }
+      expectedStateRoots.put(currentState.getSlot(), currentState.hashTreeRoot());
+    }
+    assertThat(expectedStateRoots).hasSize(finalizedSlot.intValue() + 1);
+
+    final List<UInt64> slotsMissingFromIndex =
+        expectedStateRoots.entrySet().stream()
+            .filter(
+                entry ->
+                    !database
+                        .getSlotForFinalizedStateRoot(entry.getValue())
+                        .equals(Optional.of(entry.getKey())))
+            .map(Map.Entry::getKey)
+            .toList();
+    assertThat(slotsMissingFromIndex).isEmpty();
   }
 
   @TestTemplate
@@ -2578,6 +2995,28 @@ public class DatabaseTest {
   }
 
   @TestTemplate
+  public void pruneFinalizedBlocks_compactsPrunedSlotsAndKeepsLiveBlocks(
+      final DatabaseContext context) throws Exception {
+    initialize(context, StateStorageMode.ARCHIVE);
+    // Skipped slots take the pruned range to the first compaction, which starts at slot 0
+    final UInt64 lastPrunedSlot = UInt64.valueOf(KvStoreDatabase.MIN_PRUNED_SLOTS_PER_COMPACTION);
+    addBlocks(chainBuilder.generateBlocksUpToSlot(2));
+    addBlocks(chainBuilder.generateBlockAtSlot(lastPrunedSlot));
+    final SignedBlockAndState liveBlock = chainBuilder.generateBlockAtSlot(lastPrunedSlot.plus(10));
+    addBlocks(liveBlock);
+    justifyAndFinalizeEpoch(spec.computeEpochAtSlot(liveBlock.getSlot()).plus(1), liveBlock);
+
+    assertThat(database.pruneFinalizedBlocks(lastPrunedSlot, 100, liveBlock.getSlot()))
+        .isEqualTo(lastPrunedSlot);
+
+    assertThat(database.getFinalizedBlockAtSlot(ONE)).isEmpty();
+    assertThat(database.getFinalizedBlockAtSlot(lastPrunedSlot)).isEmpty();
+    assertThat(database.getFinalizedBlockAtSlot(liveBlock.getSlot()))
+        .contains(liveBlock.getBlock());
+    assertThat(database.getEarliestAvailableBlockSlot()).contains(liveBlock.getSlot());
+  }
+
+  @TestTemplate
   public void pruneFinalizedBlocks_UpdatesEarliestAvailableBlockSlot(final DatabaseContext context)
       throws Exception {
     initialize(context, StateStorageMode.ARCHIVE);
@@ -2937,6 +3376,55 @@ public class DatabaseTest {
   }
 
   @TestTemplate
+  public void pruneAllSidecars_compactsPrunedSlotsAndKeepsLiveSidecars(
+      final DatabaseContext context) throws IOException {
+    setupWithSpec(TestSpecFactory.createMinimalFulu());
+    initialize(context);
+
+    // Enough pruned slots for the first compaction, which starts at slot 0
+    final UInt64 lastPrunedSlot = UInt64.valueOf(KvStoreDatabase.MIN_PRUNED_SLOTS_PER_COMPACTION);
+    final DataColumnSidecar prunedSidecar =
+        dataStructureUtil.randomDataColumnSidecar(
+            dataStructureUtil.randomSignedBeaconBlockHeader(ONE), ZERO);
+    final DataColumnSidecar lastPrunedSidecar =
+        dataStructureUtil.randomDataColumnSidecar(
+            dataStructureUtil.randomSignedBeaconBlockHeader(lastPrunedSlot), ZERO);
+    final DataColumnSidecar liveSidecar =
+        dataStructureUtil.randomDataColumnSidecar(
+            dataStructureUtil.randomSignedBeaconBlockHeader(lastPrunedSlot.plus(1)), ZERO);
+    final DataColumnSidecar prunedNonCanonicalSidecar =
+        dataStructureUtil.randomDataColumnSidecar(
+            dataStructureUtil.randomSignedBeaconBlockHeader(lastPrunedSlot), ONE);
+    final DataColumnSidecar liveNonCanonicalSidecar =
+        dataStructureUtil.randomDataColumnSidecar(
+            dataStructureUtil.randomSignedBeaconBlockHeader(lastPrunedSlot.plus(100)), ONE);
+
+    database.addSidecar(prunedSidecar);
+    database.addSidecar(lastPrunedSidecar);
+    database.addSidecar(liveSidecar);
+    database.addNonCanonicalSidecar(prunedNonCanonicalSidecar);
+    database.addNonCanonicalSidecar(liveNonCanonicalSidecar);
+
+    database.pruneAllSidecars(lastPrunedSlot, 10);
+
+    final DataColumnSlotAndIdentifier liveColumn =
+        DataColumnSlotAndIdentifier.fromDataColumn(liveSidecar);
+    final DataColumnSlotAndIdentifier liveNonCanonicalColumn =
+        DataColumnSlotAndIdentifier.fromDataColumn(liveNonCanonicalSidecar);
+    try (final Stream<DataColumnSlotAndIdentifier> dataColumnIdentifiersStream =
+        database.streamDataColumnIdentifiers(ZERO, UInt64.MAX_VALUE)) {
+      assertThat(dataColumnIdentifiersStream.toList()).containsExactly(liveColumn);
+    }
+    try (final Stream<DataColumnSlotAndIdentifier> dataColumnIdentifiersStream =
+        database.streamNonCanonicalDataColumnIdentifiers(ZERO, UInt64.MAX_VALUE)) {
+      assertThat(dataColumnIdentifiersStream.toList()).containsExactly(liveNonCanonicalColumn);
+    }
+    assertThat(database.getSidecar(liveColumn)).contains(liveSidecar);
+    assertThat(database.getNonCanonicalSidecar(liveNonCanonicalColumn))
+        .contains(liveNonCanonicalSidecar);
+  }
+
+  @TestTemplate
   public void pruneAllSidecars_pruneNonCanonical(final DatabaseContext context) throws IOException {
     setupWithSpec(TestSpecFactory.createMinimalFulu());
     initialize(context);
@@ -3053,8 +3541,6 @@ public class DatabaseTest {
       updater.commit();
     }
 
-    assertThat(database.getLastDataColumnSidecarsProofsSlot())
-        .contains(header.getMessage().getSlot());
     assertThat(database.getDataColumnSidecarsProofs(header.getMessage().getSlot()))
         .contains(expectedProofs);
 
@@ -3064,7 +3550,6 @@ public class DatabaseTest {
       updater.commit();
     }
 
-    assertThat(database.getLastDataColumnSidecarsProofsSlot()).isEmpty();
     assertThat(database.getDataColumnSidecarsProofs(header.getMessage().getSlot())).isEmpty();
   }
 
@@ -3088,7 +3573,7 @@ public class DatabaseTest {
             Stream.iterate(ZERO, UInt64::increment).limit(halfColumns).toList());
     // the proofs of the dropped extension columns are archived for reconstruction
     assertThat(database.getDataColumnSidecarsProofs(slot)).contains(expectedExtensionProofs);
-    assertThat(database.getLastDataColumnSidecarsProofsSlot()).contains(slot);
+    assertThat(database.getLastDataColumnSidecarArchivedSlot()).contains(slot);
   }
 
   @TestTemplate
@@ -3101,13 +3586,13 @@ public class DatabaseTest {
     final UInt64 slot = UInt64.valueOf(3);
 
     // store every column except the last extension one, so the extension half is incomplete
-    storeColumns(dataStructureUtil.randomSignedBeaconBlockHeader(slot), 0, numberOfColumns - 1);
+    storeColumns(storeFinalizedBlockForArchive(slot), 0, numberOfColumns - 1);
 
     database.archiveSidecarsProofs(ZERO, slot);
 
     // nothing archived and no column dropped: reconstruction from a partial half is impossible
     assertThat(database.getDataColumnSidecarsProofs(slot)).isEmpty();
-    assertThat(database.getLastDataColumnSidecarsProofsSlot()).isEmpty();
+    assertThat(database.getLastDataColumnSidecarArchivedSlot()).isEmpty();
     assertThat(getStoredColumnIndices(slot)).hasSize(numberOfColumns - 1);
   }
 
@@ -3121,13 +3606,13 @@ public class DatabaseTest {
     final UInt64 slot = UInt64.valueOf(3);
 
     // store all columns except index 0 (one first-half gap) — a single gap must prevent archiving
-    storeColumns(dataStructureUtil.randomSignedBeaconBlockHeader(slot), 1, numberOfColumns);
+    storeColumns(storeFinalizedBlockForArchive(slot), 1, numberOfColumns);
 
     database.archiveSidecarsProofs(ZERO, slot);
 
     // archiving must be skipped: a missing first-half column makes extension data irrecoverable
     assertThat(database.getDataColumnSidecarsProofs(slot)).isEmpty();
-    assertThat(database.getLastDataColumnSidecarsProofsSlot()).isEmpty();
+    assertThat(database.getLastDataColumnSidecarArchivedSlot()).isEmpty();
     assertThat(getStoredColumnIndices(slot)).hasSize(numberOfColumns - 1);
   }
 
@@ -3141,8 +3626,7 @@ public class DatabaseTest {
     final int halfColumns = numberOfColumns / 2;
     final UInt64 slot = UInt64.valueOf(3);
 
-    final SignedBeaconBlockHeader completeHeader =
-        dataStructureUtil.randomSignedBeaconBlockHeader(slot);
+    final SignedBeaconBlockHeader completeHeader = storeFinalizedBlockForArchive(slot);
     final List<List<KZGProof>> expectedExtensionProofs =
         storeFullColumnSet(completeHeader, numberOfColumns);
     // leftover extension columns of a never-imported block at the same slot
@@ -3175,14 +3659,14 @@ public class DatabaseTest {
 
     // one block has the first half and part of the extension half, another block the remaining
     // extension columns: together they would look like a complete slot
-    storeColumns(dataStructureUtil.randomSignedBeaconBlockHeader(slot), 0, splitIndex);
+    storeColumns(storeFinalizedBlockForArchive(slot), 0, splitIndex);
     storeColumns(
         dataStructureUtil.randomSignedBeaconBlockHeader(slot), splitIndex, numberOfColumns);
 
     database.archiveSidecarsProofs(ZERO, slot);
 
     assertThat(database.getDataColumnSidecarsProofs(slot)).isEmpty();
-    assertThat(database.getLastDataColumnSidecarsProofsSlot()).isEmpty();
+    assertThat(database.getLastDataColumnSidecarArchivedSlot()).isEmpty();
     assertThat(getStoredColumnIndices(slot)).hasSize(numberOfColumns);
   }
 
@@ -3196,13 +3680,13 @@ public class DatabaseTest {
     final UInt64 slot = UInt64.valueOf(3);
 
     // proofs are stored per slot, so only one block's proofs could be retained
-    storeFullColumnSet(dataStructureUtil.randomSignedBeaconBlockHeader(slot), numberOfColumns);
+    storeFullColumnSet(storeFinalizedBlockForArchive(slot), numberOfColumns);
     storeFullColumnSet(dataStructureUtil.randomSignedBeaconBlockHeader(slot), numberOfColumns);
 
     database.archiveSidecarsProofs(ZERO, slot);
 
     assertThat(database.getDataColumnSidecarsProofs(slot)).isEmpty();
-    assertThat(database.getLastDataColumnSidecarsProofsSlot()).isEmpty();
+    assertThat(database.getLastDataColumnSidecarArchivedSlot()).isEmpty();
     assertThat(getStoredColumnIndices(slot)).hasSize(2 * numberOfColumns);
   }
 
@@ -3214,7 +3698,86 @@ public class DatabaseTest {
 
     assertThatCode(() -> database.archiveSidecarsProofs(ZERO, UInt64.valueOf(3)))
         .doesNotThrowAnyException();
-    assertThat(database.getLastDataColumnSidecarsProofsSlot()).isEmpty();
+    assertThat(database.getLastDataColumnSidecarArchivedSlot()).isEmpty();
+  }
+
+  @TestTemplate
+  public void archiveSidecarsProofs_leavesMalformedSidecarUntouched(final DatabaseContext context)
+      throws IOException {
+    setupWithSpec(TestSpecFactory.createMinimalFulu());
+    initialize(context);
+    final int columns = spec.getNumberOfDataColumns().orElseThrow();
+    storeColumnsWithMalformedSidecar(ONE, columns);
+
+    database.archiveSidecarsProofs(ONE, ONE);
+
+    assertThat(database.getDataColumnSidecarsProofs(ONE)).isEmpty();
+    assertThat(getStoredColumnIndices(ONE)).hasSize(columns);
+  }
+
+  @TestTemplate
+  public void archiveSidecarsProofs_archivesHealthySlotDespiteMalformedSidecar(
+      final DatabaseContext context) throws IOException {
+    setupWithSpec(TestSpecFactory.createMinimalFulu());
+    initialize(context);
+    final int columns = spec.getNumberOfDataColumns().orElseThrow();
+    final UInt64 healthySlot = UInt64.valueOf(2);
+    storeColumnsWithMalformedSidecar(ONE, columns);
+    final List<DataColumnSidecar> healthySidecars =
+        storeColumns(storeFinalizedBlockForArchive(healthySlot), 0, columns);
+
+    database.archiveSidecarsProofs(ONE, healthySlot);
+
+    assertArchivedColumns(healthySlot, healthySidecars);
+  }
+
+  @TestTemplate
+  public void archiveSidecarsProofs_retriesBackfillWhileSkippingMalformedSidecar(
+      final DatabaseContext context) throws IOException {
+    setupWithSpec(TestSpecFactory.createMinimalFulu());
+    initialize(context);
+
+    final int columns = spec.getNumberOfDataColumns().orElseThrow();
+    final UInt64 incompleteSlot = UInt64.valueOf(2);
+    storeColumnsWithMalformedSidecar(ONE, columns);
+    final List<DataColumnSidecar> sidecars =
+        storeColumns(storeFinalizedBlockForArchive(incompleteSlot), 0, columns);
+    final DataColumnSidecar missing = sidecars.getLast();
+    try (final FinalizedUpdater updater = finalizedUpdater()) {
+      updater.removeSidecar(DataColumnSlotAndIdentifier.fromDataColumn(missing));
+      updater.commit();
+    }
+
+    try (final SidecarArchiveTestContext archive = startSidecarArchiver(incompleteSlot)) {
+      archive.runner().executeDueActions();
+      assertThat(database.getDataColumnSidecarsProofs(incompleteSlot)).isEmpty();
+
+      assertThat(archive.storage().onNewSidecar(missing)).isCompleted();
+      archive.runner().executeQueuedActions();
+
+      assertArchivedColumns(incompleteSlot, sidecars);
+    }
+  }
+
+  @TestTemplate
+  public void archiveSidecarsProofs_retriesRepairedSidecar(final DatabaseContext context)
+      throws IOException {
+    setupWithSpec(TestSpecFactory.createMinimalFulu());
+    initialize(context);
+
+    final int columns = spec.getNumberOfDataColumns().orElseThrow();
+    final UInt64 slot = UInt64.valueOf(2);
+    final List<DataColumnSidecar> sidecars = storeColumnsWithMalformedSidecar(slot, columns);
+
+    try (final SidecarArchiveTestContext archive = startSidecarArchiver(slot)) {
+      archive.runner().executeDueActions();
+      assertThat(database.getDataColumnSidecarsProofs(slot)).isEmpty();
+
+      assertThat(archive.storage().onNewSidecar(sidecars.getLast())).isCompleted();
+      archive.runner().executeQueuedActions();
+
+      assertArchivedColumns(slot, sidecars);
+    }
   }
 
   @TestTemplate
@@ -3230,8 +3793,7 @@ public class DatabaseTest {
     final UInt64 lastSlot = UInt64.valueOf(3);
 
     final List<List<KZGProof>> firstProofs = storeFullColumnSet(firstSlot, numberOfColumns);
-    storeColumns(
-        dataStructureUtil.randomSignedBeaconBlockHeader(incompleteSlot), 0, numberOfColumns - 1);
+    storeColumns(storeFinalizedBlockForArchive(incompleteSlot), 0, numberOfColumns - 1);
     final List<List<KZGProof>> lastProofs = storeFullColumnSet(lastSlot, numberOfColumns);
 
     database.archiveSidecarsProofs(ZERO, lastSlot);
@@ -3243,7 +3805,27 @@ public class DatabaseTest {
     assertThat(getStoredColumnIndices(incompleteSlot)).hasSize(numberOfColumns - 1);
     assertThat(database.getDataColumnSidecarsProofs(lastSlot)).contains(lastProofs);
     assertThat(getStoredColumnIndices(lastSlot)).hasSize(halfColumns);
-    assertThat(database.getLastDataColumnSidecarsProofsSlot()).contains(lastSlot);
+    assertThat(database.getLastDataColumnSidecarArchivedSlot()).contains(lastSlot);
+  }
+
+  @TestTemplate
+  public void archiveSidecarsProofs_olderRangeKeepsLastArchivedSlot(final DatabaseContext context)
+      throws IOException {
+    setupWithSpec(TestSpecFactory.createMinimalFulu());
+    initialize(context);
+
+    final int numberOfColumns = spec.getNumberOfDataColumns().orElseThrow();
+    final UInt64 olderSlot = UInt64.valueOf(2);
+    final UInt64 newerSlot = UInt64.valueOf(5);
+    storeFullColumnSet(olderSlot, numberOfColumns);
+    storeFullColumnSet(newerSlot, numberOfColumns);
+
+    // the archiver takes the highest range first; older history (e.g. backfill) comes later
+    database.archiveSidecarsProofs(UInt64.valueOf(3), newerSlot);
+    database.archiveSidecarsProofs(ZERO, olderSlot);
+
+    assertThat(database.getDataColumnSidecarsProofs(olderSlot)).isPresent();
+    assertThat(database.getLastDataColumnSidecarArchivedSlot()).contains(newerSlot);
   }
 
   @TestTemplate
@@ -3312,19 +3894,110 @@ public class DatabaseTest {
     storeFullColumnSet(slot, numberOfColumns);
     database.archiveSidecarsProofs(ZERO, slot);
     assertThat(database.getDataColumnSidecarsProofs(slot)).isPresent();
-    assertThat(database.getLastDataColumnSidecarsProofsSlot()).contains(slot);
 
     // pruning the slot must drop the retained proofs alongside the sidecars
     database.pruneAllSidecars(slot, 10);
 
     assertThat(getStoredColumnIndices(slot)).isEmpty();
     assertThat(database.getDataColumnSidecarsProofs(slot)).isEmpty();
-    assertThat(database.getLastDataColumnSidecarsProofsSlot()).isEmpty();
+    // never lowered: readers exclude slots pruned with the DA window themselves
+    assertThat(database.getLastDataColumnSidecarArchivedSlot()).contains(slot);
   }
 
   private List<List<KZGProof>> storeFullColumnSet(final UInt64 slot, final int numberOfColumns) {
-    return storeFullColumnSet(
-        dataStructureUtil.randomSignedBeaconBlockHeader(slot), numberOfColumns);
+    return storeFullColumnSet(storeFinalizedBlockForArchive(slot), numberOfColumns);
+  }
+
+  @TestTemplate
+  public void archiveSidecarsProofs_removesLateBackfillWrites(final DatabaseContext context)
+      throws IOException {
+    setupWithSpec(TestSpecFactory.createMinimalFulu());
+    initialize(context);
+    final UInt64 slot = UInt64.valueOf(3);
+    final int columns = spec.getNumberOfDataColumns().orElseThrow();
+    final SignedBeaconBlockHeader header = storeFinalizedBlockForArchive(slot);
+    final List<DataColumnSidecar> sidecars = storeColumns(header, 0, columns);
+    database.archiveSidecarsProofs(slot, slot);
+    final Optional<List<List<KZGProof>>> proofs = database.getDataColumnSidecarsProofs(slot);
+
+    database.addSidecar(sidecars.getLast());
+    assertThat(getStoredColumnIndices(slot)).hasSize(columns / 2 + 1);
+    database.archiveSidecarsProofs(slot, slot);
+
+    assertThat(getStoredColumnIndices(slot)).hasSize(columns / 2);
+    assertThat(database.getDataColumnSidecarsProofs(slot)).isEqualTo(proofs);
+  }
+
+  private SignedBeaconBlockHeader storeFinalizedBlockForArchive(final UInt64 slot) {
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(slot);
+    try (final FinalizedUpdater updater = finalizedUpdater()) {
+      updater.addFinalizedBlock(block);
+      updater.commit();
+    }
+    try (final HotUpdater updater = hotUpdater()) {
+      updater.setFinalizedCheckpoint(
+          new Checkpoint(spec.computeEpochAtSlot(slot).increment(), block.getRoot()));
+      updater.commit();
+    }
+    return block.asHeader();
+  }
+
+  @TestTemplate
+  public void archiveSidecarsProofs_retriesBackfillAndPreservesCustody(
+      final DatabaseContext context) throws IOException {
+    setupWithSpec(TestSpecFactory.createMinimalFulu());
+    initialize(context);
+    final Checkpoint originalCheckpoint = database.getFinalizedCheckpoint().orElseThrow();
+    final UInt64 slot = UInt64.valueOf(3);
+    final int columns = spec.getNumberOfDataColumns().orElseThrow();
+    final SignedBeaconBlockHeader header = storeFinalizedBlockForArchive(slot);
+    final List<DataColumnSidecar> sidecars = storeColumns(header, 0, columns);
+    final DataColumnSidecar missing = sidecars.getLast();
+    try (final FinalizedUpdater updater = finalizedUpdater()) {
+      updater.removeSidecar(DataColumnSlotAndIdentifier.fromDataColumn(missing));
+      updater.commit();
+    }
+    final StubTimeProvider time = StubTimeProvider.withTimeInSeconds(0);
+    final StubAsyncRunner runner = new StubAsyncRunner(time);
+    final DataColumnSidecarPruner pruner = createArchivePruner(runner, time);
+    final ChainStorage storage =
+        ChainStorage.create(
+            database,
+            spec,
+            StateStorageMode.PRUNE,
+            10,
+            BlobSidecarsArchiver.NOOP,
+            pruner::onSidecarStored);
+    assertThat(pruner.start()).isCompleted();
+    pruner.onSidecarArchivePrunableSlot(slot);
+    runner.executeDueActions();
+    assertThat(database.getDataColumnSidecarsProofs(slot)).isEmpty();
+
+    assertThat(storage.onNewSidecar(missing)).isCompleted();
+    runner.executeQueuedActions();
+
+    assertThat(getStoredColumnIndices(slot)).hasSize(columns / 2);
+    assertThat(storage.getCustodyDataColumnIdentifiers(slot))
+        .isCompletedWithValueMatching(ids -> ids.size() == columns);
+    final List<DataColumnSlotAndIdentifier> expectedCustody =
+        sidecars.stream().map(DataColumnSlotAndIdentifier::fromDataColumn).sorted().toList();
+    assertThat(storage.getCustodyDataColumnIdentifiers(UInt64.ZERO, slot.plus(100)))
+        .isCompletedWithValue(expectedCustody);
+    assertThat(pruner.stop()).isCompleted();
+    // The archive fixture inserts finalized blocks directly, without their corresponding states.
+    // Restore the state-backed checkpoint before restarting the full storage system.
+    try (final HotUpdater updater = hotUpdater()) {
+      updater.setFinalizedCheckpoint(originalCheckpoint);
+      updater.commit();
+    }
+    restartStorage();
+    final ChainStorage restarted =
+        ChainStorage.create(
+            database, spec, StateStorageMode.PRUNE, 10, BlobSidecarsArchiver.NOOP, __ -> {});
+    assertThat(restarted.getCustodyDataColumnIdentifiers(slot))
+        .isCompletedWithValueMatching(ids -> ids.size() == columns);
+    assertThat(restarted.getCustodyDataColumnIdentifiers(UInt64.ZERO, slot.plus(100)))
+        .isCompletedWithValue(expectedCustody);
   }
 
   private List<List<KZGProof>> storeFullColumnSet(
@@ -3333,6 +4006,75 @@ public class DatabaseTest {
         .skip(numberOfColumns / 2)
         .map(sidecar -> sidecar.getKzgProofs().stream().map(SszKZGProof::getKZGProof).toList())
         .toList();
+  }
+
+  private DataColumnSidecarPruner createArchivePruner(
+      final StubAsyncRunner runner, final StubTimeProvider time) {
+    return new DataColumnSidecarPruner(
+        spec,
+        database,
+        new StubMetricsSystem(),
+        runner,
+        runner,
+        time,
+        Duration.ofSeconds(1),
+        10,
+        false,
+        "test",
+        mock(SettableLabelledGauge.class),
+        mock(SettableLabelledGauge.class),
+        Duration.ofMinutes(1));
+  }
+
+  private List<DataColumnSidecar> storeColumnsWithMalformedSidecar(
+      final UInt64 slot, final int columns) {
+    final List<DataColumnSidecar> sidecars =
+        storeColumns(storeFinalizedBlockForArchive(slot), 0, columns);
+    final DataColumnSidecar malformed = spy(sidecars.getLast());
+    doReturn(Bytes.of(0)).when(malformed).sszSerialize();
+    database.addSidecar(malformed);
+    return sidecars;
+  }
+
+  private void assertArchivedColumns(final UInt64 slot, final List<DataColumnSidecar> sidecars) {
+    final int halfColumns = sidecars.size() / 2;
+    assertThat(getStoredColumnIndices(slot))
+        .containsExactlyElementsOf(
+            sidecars.stream().limit(halfColumns).map(DataColumnSidecar::getIndex).toList());
+    assertThat(database.getDataColumnSidecarsProofs(slot))
+        .contains(
+            sidecars.stream()
+                .skip(halfColumns)
+                .map(
+                    sidecar ->
+                        sidecar.getKzgProofs().stream().map(SszKZGProof::getKZGProof).toList())
+                .toList());
+  }
+
+  private SidecarArchiveTestContext startSidecarArchiver(final UInt64 tillSlot) {
+    final StubTimeProvider time = StubTimeProvider.withTimeInSeconds(0);
+    final StubAsyncRunner runner = new StubAsyncRunner(time);
+    final DataColumnSidecarPruner pruner = createArchivePruner(runner, time);
+    final ChainStorage storage =
+        ChainStorage.create(
+            database,
+            spec,
+            StateStorageMode.PRUNE,
+            10,
+            BlobSidecarsArchiver.NOOP,
+            pruner::onSidecarStored);
+    assertThat(pruner.start()).isCompleted();
+    pruner.onSidecarArchivePrunableSlot(tillSlot);
+    return new SidecarArchiveTestContext(runner, storage, pruner);
+  }
+
+  private record SidecarArchiveTestContext(
+      StubAsyncRunner runner, ChainStorage storage, DataColumnSidecarPruner pruner)
+      implements AutoCloseable {
+    @Override
+    public void close() {
+      assertThat(pruner.stop()).isCompleted();
+    }
   }
 
   private List<DataColumnSidecar> storeColumns(
@@ -3871,6 +4613,44 @@ public class DatabaseTest {
 
     assertThat(getBestLightClientUpdates()).containsOnlyKeys(ZERO, UInt64.valueOf(2));
     assertThat(database.getBestLightClientUpdateSignatureBlockRoot(ONE)).isEmpty();
+  }
+
+  @TestTemplate
+  public void lightClientBootstraps_shouldSurviveRestart(final DatabaseContext context)
+      throws IOException {
+    initialize(context);
+    final LightClientBootstrap periodZero =
+        dataStructureUtil.randomLightClientBoostrapWithHeaderSlot(UInt64.valueOf(8));
+    final LightClientBootstrap periodOne =
+        dataStructureUtil.randomLightClientBoostrapWithHeaderSlot(UInt64.valueOf(70));
+    database.storeLightClientBootstrap(periodZero);
+    database.storeLightClientBootstrap(periodOne);
+
+    restartStorage();
+
+    assertThat(database.getLightClientBootstrap(UInt64.valueOf(8))).contains(periodZero);
+    assertThat(database.getLightClientBootstrap(UInt64.valueOf(70))).contains(periodOne);
+    assertThat(database.getLightClientBootstrap(UInt64.valueOf(9))).isEmpty();
+  }
+
+  @TestTemplate
+  public void pruneBestLightClientUpdatesBefore_shouldDeleteBootstrapsBelowGivenPeriod(
+      final DatabaseContext context) throws IOException {
+    initialize(context);
+    final LightClientBootstrap periodTwo =
+        dataStructureUtil.randomLightClientBoostrapWithHeaderSlot(UInt64.valueOf(140));
+    database.storeLightClientBootstrap(
+        dataStructureUtil.randomLightClientBoostrapWithHeaderSlot(UInt64.valueOf(8)));
+    database.storeLightClientBootstrap(
+        dataStructureUtil.randomLightClientBoostrapWithHeaderSlot(UInt64.valueOf(70)));
+    database.storeLightClientBootstrap(periodTwo);
+
+    database.pruneBestLightClientUpdatesBefore(UInt64.valueOf(2));
+    restartStorage();
+
+    assertThat(database.getLightClientBootstrap(UInt64.valueOf(8))).isEmpty();
+    assertThat(database.getLightClientBootstrap(UInt64.valueOf(70))).isEmpty();
+    assertThat(database.getLightClientBootstrap(UInt64.valueOf(140))).contains(periodTwo);
   }
 
   private void storeBestLightClientUpdates(final long... periods) {

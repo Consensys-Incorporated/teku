@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -31,6 +31,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.altair.SyncAggregate;
+import tech.pegasys.teku.spec.datastructures.lightclient.LightClientBootstrap;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientFinalityUpdate;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientOptimisticUpdate;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientUpdate;
@@ -187,16 +188,11 @@ public class LightClientUpdateStore {
   public List<LightClientUpdate> getBestUpdatesInRange(final UInt64 startPeriod, final int count) {
     final ConcurrentNavigableMap<UInt64, StoredUpdate<LightClientUpdate>> updatesInRange =
         bestUpdatesByPeriod.subMap(startPeriod, true, startPeriod.plus(count), false);
-    if (updatesInRange.isEmpty()) {
-      return List.of();
-    }
-
-    final UInt64 earliestPeriod = updatesInRange.firstKey();
     final List<LightClientUpdate> consecutiveUpdates = new ArrayList<>();
 
     for (final Map.Entry<UInt64, StoredUpdate<LightClientUpdate>> entry :
         updatesInRange.entrySet()) {
-      if (!entry.getKey().equals(earliestPeriod.plus(consecutiveUpdates.size()))) {
+      if (!entry.getKey().equals(startPeriod.plus(consecutiveUpdates.size()))) {
         break;
       }
       consecutiveUpdates.add(entry.getValue().update());
@@ -208,6 +204,10 @@ public class LightClientUpdateStore {
   public synchronized void pruneUpdatesBefore(final UInt64 period) {
     bestUpdatesByPeriod.headMap(period).clear();
     channel.onPruneBestLightClientUpdatesBefore(period).finishError(LOG);
+  }
+
+  public void addBootstrap(final LightClientBootstrap bootstrap) {
+    channel.onNewLightClientBootstrap(bootstrap).finishError(LOG);
   }
 
   public Optional<LightClientFinalityUpdate> getLatestFinalityUpdate() {

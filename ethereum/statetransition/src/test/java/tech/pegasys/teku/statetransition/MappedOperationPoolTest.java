@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -105,11 +105,47 @@ public class MappedOperationPoolTest {
   }
 
   @Test
-  void shouldRejectDuplicateEntryFromPool() throws ExecutionException, InterruptedException {
+  void shouldIgnoreDuplicateEntryAlreadyInPool() {
     final SignedBlsToExecutionChange item = initPoolWithSingleItem();
 
     final SafeFuture<InternalValidationResult> future = pool.addLocal(item);
-    assertThat(future.get().code()).isEqualTo(InternalValidationResult.IGNORE.code());
+    assertThat(future).isCompletedWithValueMatching(InternalValidationResult::isIgnoreAlreadySeen);
+  }
+
+  @Test
+  void shouldNotMarkDifferentOperationForSameValidatorAsAlreadySeen() {
+    final SignedBlsToExecutionChange item = initPoolWithSingleItem();
+    final SignedBlsToExecutionChange different =
+        item.getSchema().create(item.getMessage(), dataStructureUtil.randomSignature());
+    assertThat(different).isNotEqualTo(item);
+
+    assertThat(pool.addLocal(different))
+        .isCompletedWithValueMatching(
+            result ->
+                result.isIgnore()
+                    && !result.isIgnoreAlreadySeen()
+                    && result
+                        .getDescription()
+                        .orElseThrow()
+                        .equals(
+                            "Another operation for validator "
+                                + item.getValidatorId()
+                                + " is already in the pool. This submission was not added."));
+    assertThat(pool.getAll()).containsExactly(item);
+  }
+
+  @Test
+  void shouldDistinguishRemoteDuplicateFromDifferentOperationForSameValidator() {
+    final SignedBlsToExecutionChange item = initPoolWithSingleItem();
+    final SignedBlsToExecutionChange different =
+        item.getSchema().create(item.getMessage(), dataStructureUtil.randomSignature());
+    assertThat(different).isNotEqualTo(item);
+
+    assertThat(pool.addRemote(item, Optional.empty()))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnoreAlreadySeen);
+    assertThat(pool.addRemote(different, Optional.empty()))
+        .isCompletedWithValueMatching(result -> result.isIgnore() && !result.isIgnoreAlreadySeen());
+    assertThat(pool.getAll()).containsExactly(item);
   }
 
   @Test

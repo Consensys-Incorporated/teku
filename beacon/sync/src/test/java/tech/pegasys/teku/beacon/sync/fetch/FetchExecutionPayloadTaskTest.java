@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -45,6 +45,27 @@ public class FetchExecutionPayloadTaskTest extends AbstractFetchTaskTest {
     assertThat(fetchResult.getPeer()).hasValue(peer);
     assertThat(fetchResult.isSuccessful()).isTrue();
     assertThat(fetchResult.getResult()).hasValue(executionPayload);
+  }
+
+  @Test
+  public void run_failsWhenPeerReturnsExecutionPayloadForAnotherBeaconBlockRoot() {
+    final Bytes32 requestedBeaconBlockRoot = dataStructureUtil.randomBytes32();
+    final SignedExecutionPayloadEnvelope otherExecutionPayload =
+        dataStructureUtil.randomSignedExecutionPayloadEnvelope(10);
+    final FetchExecutionPayloadTask task =
+        new FetchExecutionPayloadTask(eth2P2PNetwork, requestedBeaconBlockRoot);
+
+    final Eth2Peer peer = registerNewPeer(1);
+    when(peer.requestExecutionPayloadEnvelopeByRoot(requestedBeaconBlockRoot))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(otherExecutionPayload)));
+
+    final SafeFuture<FetchResult<SignedExecutionPayloadEnvelope>> result = task.run();
+    assertThat(result).isDone();
+    final FetchResult<SignedExecutionPayloadEnvelope> fetchResult = result.getNow(null);
+    assertThat(fetchResult.getPeer()).hasValue(peer);
+    assertThat(fetchResult.isSuccessful()).isFalse();
+    // FETCH_FAILED makes the fetch service retry the task with another peer
+    assertThat(fetchResult.getStatus()).isEqualTo(Status.FETCH_FAILED);
   }
 
   @Test

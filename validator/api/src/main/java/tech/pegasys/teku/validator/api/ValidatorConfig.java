@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -72,9 +72,13 @@ public class ValidatorConfig {
   public static final UInt64 DEFAULT_BUILDER_REGISTRATION_GAS_LIMIT = UInt64.valueOf(60_000_000);
   public static final boolean DEFAULT_OBOL_DVT_SELECTIONS_ENDPOINT_ENABLED = false;
   public static final boolean DEFAULT_ATTESTATIONS_V2_APIS_ENABLED = false;
+  public static final int DEFAULT_EVENT_STREAM_MAX_EVENT_SIZE_MEGABYTES = 8;
+  public static final int DEFAULT_BEACON_API_MAX_RESPONSE_SIZE_MB = 64;
   // Builder default options
   public static final UInt64 DEFAULT_BUILDER_MIN_BID = UInt64.ZERO;
-  public static final UInt64 DEFAULT_BUILDER_BOOST_FACTOR = UInt64.valueOf(90);
+  public static final UInt64 DEFAULT_P2P_BUILDER_MIN_BID = UInt64.ZERO;
+  public static final UInt64 DEFAULT_BUILDER_BOOST_FACTOR = UInt64.valueOf(100);
+  public static final UInt64 DEFAULT_P2P_BUILDER_BOOST_FACTOR = UInt64.valueOf(100);
   // leave the bid valued at its trustless value alone
   public static final UInt64 DEFAULT_BUILDER_MAX_EXECUTION_PAYMENT = UInt64.ZERO;
 
@@ -117,14 +121,18 @@ public class ValidatorConfig {
 
   private final OptionalInt beaconApiExecutorThreads;
   private final OptionalInt beaconApiReadinessExecutorThreads;
+  private final int beaconApiMaxResponseSizeMegabytes;
 
   private final boolean isLocalSlashingProtectionSynchronizedModeEnabled;
   private final boolean dvtSelectionsEndpointEnabled;
   private final boolean attestationsV2ApisEnabled;
+  private final int eventStreamMaxEventSizeMegabytes;
 
   // Builder options
   private final UInt64 builderMinBid;
   private final UInt64 builderBoostFactor;
+  private final UInt64 p2pBuilderMinBid;
+  private final UInt64 p2pBuilderBoostFactor;
   private final UInt64 builderMaxExecutionPayment;
   private final List<URL> builderUrls;
 
@@ -165,12 +173,16 @@ public class ValidatorConfig {
       final int executorThreads,
       final OptionalInt beaconApiExecutorThreads,
       final OptionalInt beaconApiReadinessExecutorThreads,
+      final int beaconApiMaxResponseSizeMegabytes,
       final Optional<String> sentryNodeConfigurationFile,
       final boolean isLocalSlashingProtectionSynchronizedModeEnabled,
       final boolean dvtSelectionsEndpointEnabled,
       final boolean attestationsV2ApisEnabled,
+      final int eventStreamMaxEventSizeMegabytes,
       final UInt64 builderMinBid,
       final UInt64 builderBoostFactor,
+      final UInt64 p2pBuilderMinBid,
+      final UInt64 p2pBuilderBoostFactor,
       final UInt64 builderMaxExecutionPayment,
       final List<URL> builderUrls) {
     this.validatorKeys = validatorKeys;
@@ -213,13 +225,17 @@ public class ValidatorConfig {
     this.executorThreads = executorThreads;
     this.beaconApiExecutorThreads = beaconApiExecutorThreads;
     this.beaconApiReadinessExecutorThreads = beaconApiReadinessExecutorThreads;
+    this.beaconApiMaxResponseSizeMegabytes = beaconApiMaxResponseSizeMegabytes;
     this.sentryNodeConfigurationFile = sentryNodeConfigurationFile;
     this.isLocalSlashingProtectionSynchronizedModeEnabled =
         isLocalSlashingProtectionSynchronizedModeEnabled;
     this.dvtSelectionsEndpointEnabled = dvtSelectionsEndpointEnabled;
     this.attestationsV2ApisEnabled = attestationsV2ApisEnabled;
+    this.eventStreamMaxEventSizeMegabytes = eventStreamMaxEventSizeMegabytes;
     this.builderMinBid = builderMinBid;
     this.builderBoostFactor = builderBoostFactor;
+    this.p2pBuilderMinBid = p2pBuilderMinBid;
+    this.p2pBuilderBoostFactor = p2pBuilderBoostFactor;
     this.builderMaxExecutionPayment = builderMaxExecutionPayment;
     this.builderUrls = builderUrls;
 
@@ -379,6 +395,10 @@ public class ValidatorConfig {
     return beaconApiReadinessExecutorThreads;
   }
 
+  public int getBeaconApiMaxResponseSizeMegabytes() {
+    return beaconApiMaxResponseSizeMegabytes;
+  }
+
   public Optional<String> getSentryNodeConfigurationFile() {
     return sentryNodeConfigurationFile;
   }
@@ -404,12 +424,24 @@ public class ValidatorConfig {
     return attestationsV2ApisEnabled;
   }
 
+  public int getEventStreamMaxEventSizeMegabytes() {
+    return eventStreamMaxEventSizeMegabytes;
+  }
+
   public UInt64 getBuilderMinBid() {
     return builderMinBid;
   }
 
   public UInt64 getBuilderBoostFactor() {
     return builderBoostFactor;
+  }
+
+  public UInt64 getP2pBuilderMinBid() {
+    return p2pBuilderMinBid;
+  }
+
+  public UInt64 getP2pBuilderBoostFactor() {
+    return p2pBuilderBoostFactor;
   }
 
   public UInt64 getBuilderMaxExecutionPayment() {
@@ -468,14 +500,18 @@ public class ValidatorConfig {
     private OptionalInt executorMaxQueueSize = OptionalInt.empty();
     private OptionalInt beaconApiExecutorThreads = OptionalInt.empty();
     private OptionalInt beaconApiReadinessExecutorThreads = OptionalInt.empty();
+    private int beaconApiMaxResponseSizeMegabytes = DEFAULT_BEACON_API_MAX_RESPONSE_SIZE_MB;
     private Optional<String> sentryNodeConfigurationFile = Optional.empty();
     private int executorThreads = DEFAULT_VALIDATOR_EXECUTOR_THREADS;
     private boolean isLocalSlashingProtectionSynchronizedModeEnabled =
         DEFAULT_VALIDATOR_IS_LOCAL_SLASHING_PROTECTION_SYNCHRONIZED_ENABLED;
     private boolean dvtSelectionsEndpointEnabled = DEFAULT_OBOL_DVT_SELECTIONS_ENDPOINT_ENABLED;
     private boolean attestationsV2ApisEnabled = DEFAULT_ATTESTATIONS_V2_APIS_ENABLED;
+    private int eventStreamMaxEventSizeMegabytes = DEFAULT_EVENT_STREAM_MAX_EVENT_SIZE_MEGABYTES;
     private UInt64 builderMinBid = DEFAULT_BUILDER_MIN_BID;
     private UInt64 builderBoostFactor = DEFAULT_BUILDER_BOOST_FACTOR;
+    private UInt64 p2pBuilderMinBid = DEFAULT_P2P_BUILDER_MIN_BID;
+    private UInt64 p2pBuilderBoostFactor = DEFAULT_P2P_BUILDER_BOOST_FACTOR;
     private UInt64 builderMaxExecutionPayment = DEFAULT_BUILDER_MAX_EXECUTION_PAYMENT;
     private List<URL> builderUrls = new ArrayList<>();
 
@@ -722,6 +758,15 @@ public class ValidatorConfig {
       return this;
     }
 
+    public Builder beaconApiMaxResponseSizeMegabytes(final int beaconApiMaxResponseSizeMegabytes) {
+      if (beaconApiMaxResponseSizeMegabytes < 0) {
+        throw new InvalidConfigurationException(
+            "--Xvalidator-client-beacon-api-max-response-size must be non-negative");
+      }
+      this.beaconApiMaxResponseSizeMegabytes = beaconApiMaxResponseSizeMegabytes;
+      return this;
+    }
+
     public Builder executorMaxQueueSizeIfDefault(final int executorMaxQueueSize) {
       if (this.executorMaxQueueSize.isEmpty()) {
         this.executorMaxQueueSize = OptionalInt.of(executorMaxQueueSize);
@@ -751,6 +796,15 @@ public class ValidatorConfig {
       return this;
     }
 
+    public Builder eventStreamMaxEventSizeMegabytes(final int eventStreamMaxEventSizeMegabytes) {
+      if (eventStreamMaxEventSizeMegabytes < 0) {
+        throw new InvalidConfigurationException(
+            "--Xvalidator-client-event-stream-max-event-size must be non-negative");
+      }
+      this.eventStreamMaxEventSizeMegabytes = eventStreamMaxEventSizeMegabytes;
+      return this;
+    }
+
     public Builder builderMinBid(final UInt64 builderMinBid) {
       this.builderMinBid = builderMinBid;
       return this;
@@ -758,6 +812,16 @@ public class ValidatorConfig {
 
     public Builder builderBoostFactor(final UInt64 builderBoostFactor) {
       this.builderBoostFactor = builderBoostFactor;
+      return this;
+    }
+
+    public Builder p2pBuilderMinBid(final UInt64 p2pBuilderMinBid) {
+      this.p2pBuilderMinBid = p2pBuilderMinBid;
+      return this;
+    }
+
+    public Builder p2pBuilderBoostFactor(final UInt64 p2pBuilderBoostFactor) {
+      this.p2pBuilderBoostFactor = p2pBuilderBoostFactor;
       return this;
     }
 
@@ -813,12 +877,16 @@ public class ValidatorConfig {
           executorThreads,
           beaconApiExecutorThreads,
           beaconApiReadinessExecutorThreads,
+          beaconApiMaxResponseSizeMegabytes,
           sentryNodeConfigurationFile,
           isLocalSlashingProtectionSynchronizedModeEnabled,
           dvtSelectionsEndpointEnabled,
           attestationsV2ApisEnabled,
+          eventStreamMaxEventSizeMegabytes,
           builderMinBid,
           builderBoostFactor,
+          p2pBuilderMinBid,
+          p2pBuilderBoostFactor,
           builderMaxExecutionPayment,
           builderUrls);
     }

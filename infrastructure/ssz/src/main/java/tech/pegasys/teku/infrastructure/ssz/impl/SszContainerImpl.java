@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.infrastructure.ssz.impl;
 
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import tech.pegasys.teku.infrastructure.ssz.SszContainer;
@@ -68,8 +69,9 @@ public class SszContainerImpl extends AbstractSszComposite<SszData> implements S
   }
 
   @Override
-  protected IntCache<SszData> createCache() {
-    return new ArrayIntCache<>(size());
+  protected Supplier<IntCache<SszData>> createCacheFactory() {
+    final int fieldCount = size();
+    return () -> new ArrayIntCache<>(fieldCount);
   }
 
   @Override

@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -101,6 +101,7 @@ public class SpecConfigGloasTest {
         dataStructureUtil.randomPositiveInt(16384),
         dataStructureUtil.randomPositiveInt(128),
         dataStructureUtil.randomPositiveInt(512),
+        dataStructureUtil.randomUInt64(),
         dataStructureUtil.randomPositiveInt(4096),
         dataStructureUtil.randomPositiveInt(12000),
         dataStructureUtil.randomPositiveInt(512),

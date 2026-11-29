@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -672,6 +672,31 @@ public class TekuNodeConfigBuilder {
   public TekuNodeConfigBuilder withCheckpointSyncUrl(final String checkpointSyncUrl) {
     LOG.debug("checkpoint-sync-url: {}", checkpointSyncUrl);
     configMap.put("checkpoint-sync-url", checkpointSyncUrl);
+    return this;
+  }
+
+  public TekuNodeConfigBuilder withDataColumnSidecarExtensionRetentionEpochs(final int epochs) {
+    configMap.put("Xdata-column-sidecar-extension-retention-epochs", epochs);
+    return this;
+  }
+
+  public TekuNodeConfigBuilder withDataColumnSidecarRecoveryMaxDelayMillis(final long millis) {
+    configMap.put("Xdata-column-sidecar-recovery-max-delay", millis);
+    return this;
+  }
+
+  public TekuNodeConfigBuilder withDataColumnPruningIntervalSeconds(final int seconds) {
+    configMap.put("Xdata-storage-data-column-pruning-interval", seconds);
+    return this;
+  }
+
+  public TekuNodeConfigBuilder withCustodySyncBatchSize(final int slots) {
+    configMap.put("Xp2p-sidecar-custody-sync-batch-size", slots);
+    return this;
+  }
+
+  public TekuNodeConfigBuilder withCustodySyncPollPeriodSeconds(final int seconds) {
+    configMap.put("Xp2p-sidecar-custody-sync-poll-period-seconds", seconds);
     return this;
   }
 

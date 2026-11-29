@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -265,6 +265,25 @@ public class AttestationProductionDuty implements Duty {
     checkArgument(
         !attestationData.getTarget().getEpoch().equals(UInt64.MAX_VALUE),
         "Unsigned attestation target epoch must not be UInt64.MAX_VALUE");
+
+    // The slot is our own duty slot, so this bounds the target to the epoch we are attesting in.
+    // Without it a beacon node could get a far-future target signed and persisted as the
+    // slashing-protection floor, leaving the validator unable to attest until that epoch.
+    final UInt64 expectedTargetEpoch = spec.computeEpochAtSlot(slot);
+    checkArgument(
+        attestationData.getTarget().getEpoch().equals(expectedTargetEpoch),
+        "Unsigned attestation target epoch (%s) does not match epoch %s of slot %s",
+        attestationData.getTarget().getEpoch(),
+        expectedTargetEpoch,
+        slot);
+    checkArgument(
+        attestationData
+            .getSource()
+            .getEpoch()
+            .isLessThanOrEqualTo(attestationData.getTarget().getEpoch()),
+        "Unsigned attestation source epoch (%s) is after target epoch (%s)",
+        attestationData.getSource().getEpoch(),
+        attestationData.getTarget().getEpoch());
 
     spec.atSlot(slot)
         .getAttestationUtil()

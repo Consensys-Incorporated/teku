@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -16,14 +16,21 @@ package tech.pegasys.teku.spec.logic.versions.gloas.helpers;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import it.unimi.dsi.fastutil.ints.IntList;
 import java.util.List;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import tech.pegasys.teku.infrastructure.ssz.SszMutableList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.GasLimitScheduleEntry;
+import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
+import tech.pegasys.teku.spec.datastructures.state.Validator;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
@@ -130,7 +137,37 @@ public class MiscHelpersGloasTest {
   }
 
   @Test
-  public void isBidBuildingOnFullParent_shouldBeTrueWhenBidReferencesLatestCommittedBid() {
+  public void computeBalanceWeightedSelection_shouldSampleCandidatesByEffectiveBalance() {
+    final int[] balancesInEth = {2048, 32, 1024, 256, 64, 1536, 512, 128};
+    final UInt64 increment = spec.getGenesisSpecConfig().getEffectiveBalanceIncrement();
+    final BeaconState state =
+        data.randomBeaconState(balancesInEth.length)
+            .updated(
+                mutableState -> {
+                  final SszMutableList<Validator> validators = mutableState.getValidators();
+                  for (int i = 0; i < validators.size(); i++) {
+                    final UInt64 effectiveBalance = increment.times(balancesInEth[i]);
+                    validators.set(i, validators.get(i).withEffectiveBalance(effectiveBalance));
+                  }
+                });
+    // A subset, so that the position of a candidate differs from its validator index
+    final IntList indices = IntList.of(0, 2, 3, 5, 7);
+    final Bytes32 seed = Bytes32.repeat((byte) 0x42);
+
+    final IntList inOrder =
+        miscHelpers.computeBalanceWeightedSelection(state, indices, seed, 4, false);
+    final IntList shuffled =
+        miscHelpers.computeBalanceWeightedSelection(state, indices, seed, 4, true);
+
+    // Expected values come from the consensus spec's compute_balance_weighted_selection
+    assertThat(inOrder.toIntArray()).containsExactly(0, 2, 5, 0);
+    assertThat(shuffled.toIntArray()).containsExactly(2, 0, 5, 2);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void isBidBuildingOnFullParent_shouldCompareAgainstLatestCommittedBid(
+      final boolean matches) {
     final Bytes32 fullParentBlockHash = data.randomBytes32();
     final ExecutionPayloadBid latestExecutionPayloadBid =
         data.randomExecutionPayloadBid(
@@ -150,12 +187,51 @@ public class MiscHelpersGloasTest {
                     }));
     final ExecutionPayloadBid childBid =
         data.randomExecutionPayloadBid(
-            fullParentBlockHash,
+            matches ? fullParentBlockHash : data.randomBytes32(),
             data.randomSlot(),
             data.randomBuilderIndex(),
             UInt64.ZERO,
             UInt64.ZERO);
 
-    assertThat(miscHelpers.isBidBuildingOnFullParent(state, childBid)).isTrue();
+    assertThat(miscHelpers.isBidBuildingOnFullParent(state, childBid)).isEqualTo(matches);
+  }
+
+  @Test
+  public void isParentBlockFull_shouldCompareLatestBidBlockHashWithLatestBlockHash() {
+    final BeaconStateGloas state = BeaconStateGloas.required(data.randomBeaconState());
+    final Bytes32 bidBlockHash = state.getLatestExecutionPayloadBid().getBlockHash();
+    final BeaconStateGloas fullState =
+        BeaconStateGloas.required(
+            state.updated(
+                mutable ->
+                    MutableBeaconStateGloas.required(mutable).setLatestBlockHash(bidBlockHash)));
+    final BeaconStateGloas emptyState =
+        BeaconStateGloas.required(
+            state.updated(
+                mutable ->
+                    MutableBeaconStateGloas.required(mutable)
+                        .setLatestBlockHash(data.randomBytes32())));
+
+    assertThat(MiscHelpersGloas.isParentBlockFull(fullState)).isTrue();
+    assertThat(MiscHelpersGloas.isParentBlockFull(emptyState)).isFalse();
+  }
+
+  @Test
+  void verifyDataColumnSidecar_shouldAcceptGloasSidecar() {
+    final DataColumnSidecar sidecar =
+        data.randomDataColumnSidecar(
+            data.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 3), UInt64.ZERO);
+
+    assertThat(miscHelpers.verifyDataColumnSidecar(sidecar)).isTrue();
+  }
+
+  @Test
+  void verifyDataColumnSidecar_shouldRejectSidecarOfAnotherFork() {
+    final DataStructureUtil fuluData = new DataStructureUtil(TestSpecFactory.createMinimalFulu());
+    final DataColumnSidecar fuluSidecar =
+        fuluData.randomDataColumnSidecar(
+            fuluData.randomSignedBeaconBlockHeader(UInt64.ONE), UInt64.ZERO);
+
+    assertThat(miscHelpers.verifyDataColumnSidecar(fuluSidecar)).isFalse();
   }
 }

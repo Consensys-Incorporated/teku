@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -126,12 +126,18 @@ class FastConfirmationStateLoaderTest {
   }
 
   @Test
-  void shouldReturnEmptyWhenPreviousBalanceSourceUnavailableAtEpochStart() {
+  void shouldLoadWithoutPreviousBalanceSourceWhenUnavailableAtEpochStart() {
+    // The previous observed justified checkpoint state has been pruned. Only reconfirmation reads
+    // it, so the other sources still load and the calculator decides whether it needed it.
     stubCheckpointState(previousObserved, Optional.empty());
     stubCheckpointState(currentObserved, Optional.of(currentState));
     stubHeadState(Optional.of(headState));
 
-    assertThat(load(true).join()).isEmpty();
+    final FastConfirmationStates states = load(true).join().orElseThrow();
+
+    assertThat(states.previousBalanceSource()).isEmpty();
+    assertThat(states.currentBalanceSource()).isSameAs(currentState);
+    assertThat(states.pulledUpHeadState()).isSameAs(headState);
   }
 
   private SafeFuture<Optional<FastConfirmationStates>> load(

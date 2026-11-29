@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -73,7 +73,8 @@ public class SentryBeaconNodeApi implements BeaconNodeApi {
     final BeaconNodesSentryConfig beaconNodesSentryConfig =
         sentryNodesConfig.getBeaconNodesSentryConfig();
     final OkHttpClient sentryNodesHttpClient =
-        beaconNodesSentryConfig.createOkHttpClientForSentryNodes();
+        beaconNodesSentryConfig.createOkHttpClientForSentryNodes(
+            validatorConfig.getBeaconApiMaxResponseSizeMegabytes());
 
     final BeaconNodeRoleConfig dutiesProviderNodeConfig =
         beaconNodesSentryConfig.getDutiesProviderNodeConfig();
@@ -181,7 +182,8 @@ public class SentryBeaconNodeApi implements BeaconNodeApi {
             beaconNodeReadinessManager,
             dutiesProviderPrimaryValidatorApiChannel,
             dutiesProviderFailoverValidatorApiChannel,
-            createOkHttpClientForStreamFromClient(sentryNodesHttpClient),
+            createOkHttpClientForStreamFromClient(
+                sentryNodesHttpClient, validatorConfig.getEventStreamMaxEventSizeMegabytes()),
             ValidatorLogger.VALIDATOR_LOGGER,
             new ForkAwareTimeBasedEventAdapter(
                 new GenesisDataProvider(asyncRunner, dutiesProviderValidatorApi),

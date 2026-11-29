@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -49,6 +49,7 @@ public class LibP2PNetwork implements P2PNetwork<Peer> {
   static final int REMOTE_OPEN_STREAMS_RATE_LIMIT = 256;
   static final int REMOTE_PARALLEL_OPEN_STREAMS_COUNT_LIMIT = 256;
   static final int MAXIMUM_ACTIVE_INBOUND_RPC_STREAMS = 128;
+  static final int MAXIMUM_ACTIVE_INBOUND_RPC_STREAMS_PER_PEER = 16;
 
   private final PrivKey privKey;
   private final NodeId nodeId;

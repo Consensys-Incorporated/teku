@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -344,6 +344,21 @@ public abstract class RecentChainData
             head ->
                 spec.getAncestors(
                     store.getForkChoiceStrategy(), head.getRoot(), startSlot, step, count))
+        .orElseGet(TreeMap::new);
+  }
+
+  /**
+   * The payload-status-aware counterpart of {@link #getAncestorRootsOnHeadChain(UInt64, UInt64,
+   * UInt64)}: walks the chain of fork choice nodes leading to the head, so each entry carries the
+   * payload status the block has on the head chain.
+   */
+  public NavigableMap<UInt64, ForkChoiceNode> getAncestorNodesOnHeadChain(
+      final UInt64 startSlot, final UInt64 count) {
+    return chainHead
+        .map(
+            head ->
+                spec.getAncestorNodes(
+                    store.getForkChoiceStrategy(), head.getForkChoiceNode(), startSlot, count))
         .orElseGet(TreeMap::new);
   }
 
@@ -718,9 +733,13 @@ public abstract class RecentChainData
   }
 
   public boolean containsExecutionPayload(final Bytes32 blockRoot) {
-    return Optional.ofNullable(store)
-        .map(s -> s.getExecutionPayloadIfAvailable(blockRoot).isPresent())
-        .orElse(false);
+    return getExecutionPayloadIfAvailable(blockRoot).isPresent();
+  }
+
+  /** Hot store only, no fallback. */
+  public Optional<SignedExecutionPayloadEnvelope> getExecutionPayloadIfAvailable(
+      final Bytes32 blockRoot) {
+    return Optional.ofNullable(store).flatMap(s -> s.getExecutionPayloadIfAvailable(blockRoot));
   }
 
   public Optional<UInt64> getSlotForBlockRoot(final Bytes32 root) {
@@ -839,12 +858,38 @@ public abstract class RecentChainData
         .flatMap(strategy -> spec.getAncestor(strategy, headBlockRoot, slot));
   }
 
+  /**
+   * Returns the fork choice node on the head chain that is in effect at {@code slot}: the head if
+   * it is at or before {@code slot}, otherwise the head chain's ancestor at that slot. Like {@link
+   * #getBlockRootInEffectBySlot(UInt64)} this only considers fork choice; it does not consult
+   * finalized storage.
+   *
+   * <p>From Gloas the node carries the payload variant (FULL or EMPTY) that the head chain builds
+   * on, which a block root alone cannot express. The node data, including its optimistic status, is
+   * captured from a single fork choice snapshot.
+   *
+   * @return the node in effect at {@code slot}, or empty if there is no chain head yet, {@code
+   *     slot} is before the fork choice anchor, or the head node is no longer tracked by fork
+   *     choice (e.g. its payload was just found INVALID and the head has not been re-selected yet)
+   */
+  public Optional<ProtoNodeData> getForkChoiceNodeInEffectBySlot(final UInt64 slot) {
+    return chainHead.flatMap(
+        head ->
+            getForkChoiceStrategy()
+                // Resolves to the head node itself when the head is at or before the slot
+                .flatMap(strategy -> strategy.getAncestorNodeData(head.getForkChoiceNode(), slot)));
+  }
+
   public UInt64 getFinalizedEpoch() {
     return getFinalizedCheckpoint().map(Checkpoint::getEpoch).orElse(UInt64.ZERO);
   }
 
   public Optional<Checkpoint> getFinalizedCheckpoint() {
     return store == null ? Optional.empty() : Optional.of(store.getFinalizedCheckpoint());
+  }
+
+  public Optional<AnchorPoint> getLatestFinalized() {
+    return store == null ? Optional.empty() : Optional.of(store.getLatestFinalized());
   }
 
   public Optional<Checkpoint> getJustifiedCheckpoint() {
@@ -914,13 +959,9 @@ public abstract class RecentChainData
     return validatorIsConnectedProvider.isBlockProposerConnected(slot);
   }
 
-  public void setBlockTimelinessFromArrivalTime(
-      final SignedBeaconBlock block, final UInt64 arrivalTime) {
-    blockTimelinessTracker.setBlockTimelinessFromArrivalTime(block, arrivalTime);
-  }
-
-  public void setBlockTimelinessIfEmpty(final SignedBeaconBlock block) {
-    blockTimelinessTracker.setBlockTimelinessFromArrivalTime(block, store.getTimeInMillis());
+  public void setBlockTimelinessAtImport(
+      final SignedBeaconBlock block, final UInt64 importTimeMillis) {
+    blockTimelinessTracker.setBlockTimelinessAtImport(block, importTimeMillis);
   }
 
   public void setBlockTimelinessAfterDataAvailability(

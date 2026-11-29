@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -15,7 +15,10 @@ package tech.pegasys.teku.statetransition.execution;
 
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes32;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 
 public record PendingExecutionPayloadBid(
-    SignedExecutionPayloadBid signedBid, Optional<Bytes32> dependentRoot) {}
+    SignedExecutionPayloadBid signedBid,
+    Optional<Bytes32> dependentRoot,
+    UInt64 receivedAtMillis) {}

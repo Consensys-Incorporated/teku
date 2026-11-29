@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -164,6 +164,16 @@ public class Eth2NetworkOptions {
       hidden = true)
   private boolean fastConfirmationEnabled =
       Eth2NetworkConfiguration.DEFAULT_FAST_CONFIRMATION_ENABLED;
+
+  @Option(
+      names = {"--Xfast-confirmation-byzantine-threshold"},
+      paramLabel = "<INTEGER>",
+      description =
+          "Override the assumed maximum percentage of Byzantine validators used by the experimental fast confirmation rule (CONFIRMATION_BYZANTINE_THRESHOLD). Must be between 0 and 100. Defaults to the spec value.",
+      arity = "1",
+      converter = OptionalIntConverter.class,
+      hidden = true)
+  private OptionalInt fastConfirmationByzantineThreshold = OptionalInt.empty();
 
   @Option(
       names = {"--Xprepare-block-production-enabled"},
@@ -597,6 +607,7 @@ public class Eth2NetworkOptions {
         .rustKzgEnabled(rustKzgEnabled)
         .dataColumnSidecarExtensionRetentionEpochs(dataColumnSidecarExtensionRetentionEpochs);
     kzgPrecompute.ifPresent(builder::kzgPrecompute);
+    fastConfirmationByzantineThreshold.ifPresent(builder::fastConfirmationByzantineThreshold);
     dataColumnSidecarRecoveryMaxDelayMillis.ifPresent(
         builder::dataColumnSidecarRecoveryMaxDelayMillis);
     asyncP2pMaxQueue.ifPresent(builder::asyncP2pMaxQueue);

@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -41,7 +41,6 @@ public class RestApiConstants {
   public static final String TOPICS = "topics";
   public static final String START_PERIOD = "start_period";
   public static final String COUNT = "count";
-  public static final String BUILDER_INDEX = "builder_index";
 
   public static final String BLOCK_ROOT = "block_root";
   public static final String PARENT_ROOT = "parent_root";

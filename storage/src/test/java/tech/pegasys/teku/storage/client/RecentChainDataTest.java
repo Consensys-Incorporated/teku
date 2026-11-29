@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -14,6 +14,7 @@
 package tech.pegasys.teku.storage.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 import static tech.pegasys.teku.infrastructure.time.TimeUtilities.secondsToMillis;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ONE;
@@ -105,6 +106,21 @@ class RecentChainDataTest {
     genesis = chainBuilder.generateGenesis();
     genesisState = genesis.getState();
     genesisBlock = genesis.getBlock().getMessage();
+  }
+
+  @Test
+  public void getLatestFinalized_beforeStoreInitialization() {
+    initPreGenesis();
+
+    assertThat(recentChainData.getLatestFinalized()).isEmpty();
+  }
+
+  @Test
+  public void getLatestFinalized_afterStoreInitialization() {
+    initPostGenesis();
+
+    assertThat(recentChainData.getLatestFinalized())
+        .contains(recentChainData.getStore().getLatestFinalized());
   }
 
   @Test
@@ -607,6 +623,36 @@ class RecentChainDataTest {
   }
 
   @Test
+  public void getAncestorNodesOnHeadChain_shouldResolvePayloadStatusOfBlocksOnTheHeadChain() {
+    final GloasChain chain = setUpGloasChainWithBlockAndPayload();
+    final RecentChainData gloasRecentChainData = chain.storageSystem().recentChainData();
+    final Bytes32 parentRoot = chain.block().getRoot();
+
+    // Child block built on the EMPTY variant of its parent, so the parent payload is not part of
+    // the chain even though its envelope has been imported
+    final SignedBlockAndState child =
+        chain
+            .chainBuilder()
+            .generateBlockAtSlot(
+                2, chain.chainBuilder().createBlockOptionsBuildingOnEmptyParent(UInt64.valueOf(2)));
+    final StoreTransaction tx = gloasRecentChainData.startStoreTransaction();
+    tx.putBlockAndState(child, chain.spec().calculateBlockCheckpoints(child.getState()));
+    tx.commit().join();
+    gloasRecentChainData.updateHead(ForkChoiceNode.createBase(child.getRoot()), child.getSlot());
+
+    assertThat(gloasRecentChainData.getAncestorNodesOnHeadChain(UInt64.ONE, UInt64.valueOf(2)))
+        .containsExactly(
+            entry(UInt64.ONE, ForkChoiceNode.createEmpty(parentRoot)),
+            entry(UInt64.valueOf(2), ForkChoiceNode.createBase(child.getRoot())));
+
+    // Switching the head to the FULL variant of the parent makes its payload part of the chain
+    gloasRecentChainData.updateHead(ForkChoiceNode.createFull(parentRoot), child.getSlot());
+
+    assertThat(gloasRecentChainData.getAncestorNodesOnHeadChain(UInt64.ONE, UInt64.valueOf(2)))
+        .containsExactly(entry(UInt64.ONE, ForkChoiceNode.createFull(parentRoot)));
+  }
+
+  @Test
   public void updateHead_blockReorgContextCarriesCommonAncestorPayloadStatusesInGloas() {
     final GloasChain chain = setUpGloasChainWithBlockAndPayload();
     final RecentChainData gloasRecentChainData = chain.storageSystem().recentChainData();
@@ -721,6 +767,50 @@ class RecentChainDataTest {
     transaction.commit().join();
 
     assertThat(gloasRecentChainData.containsExecutionPayload(block.getRoot())).isTrue();
+  }
+
+  @Test
+  public void getExecutionPayloadIfAvailable_shouldReturnEmptyWhenStoreUnavailable() {
+    initPreGenesis();
+
+    assertThat(recentChainData.getExecutionPayloadIfAvailable(Bytes32.ZERO)).isEmpty();
+  }
+
+  @Test
+  public void getExecutionPayloadIfAvailable_shouldReturnEmptyWhenPayloadUnavailable() {
+    initPostGenesis();
+
+    assertThat(recentChainData.getExecutionPayloadIfAvailable(dataStructureUtil.randomBytes32()))
+        .isEmpty();
+  }
+
+  @Test
+  public void getExecutionPayloadIfAvailable_shouldReturnPayloadWhenAvailable() {
+    final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
+    final StorageSystem gloasStorage =
+        InMemoryStorageSystemBuilder.create()
+            .specProvider(gloasSpec)
+            .storageMode(StateStorageMode.PRUNE)
+            .storeConfig(StoreConfig.builder().build())
+            .build();
+    final ChainBuilder gloasChainBuilder = gloasStorage.chainBuilder();
+    final RecentChainData gloasRecentChainData = gloasStorage.recentChainData();
+    final SignedBlockAndState gloasGenesis = gloasChainBuilder.generateGenesis();
+    gloasRecentChainData.initializeFromGenesis(gloasGenesis.getState(), UInt64.ZERO);
+
+    final SignedBlockAndState block = gloasChainBuilder.generateBlockAtSlot(1);
+    final SignedExecutionPayloadEnvelope executionPayload =
+        gloasChainBuilder.getExecutionPayloadAtSlot(block.getSlot()).orElseThrow();
+
+    assertThat(gloasRecentChainData.getExecutionPayloadIfAvailable(block.getRoot())).isEmpty();
+
+    final StoreTransaction transaction = gloasRecentChainData.startStoreTransaction();
+    transaction.putBlockAndState(block, gloasSpec.calculateBlockCheckpoints(block.getState()));
+    transaction.putExecutionPayload(executionPayload, false);
+    transaction.commit().join();
+
+    assertThat(gloasRecentChainData.getExecutionPayloadIfAvailable(block.getRoot()))
+        .contains(executionPayload);
   }
 
   @Test

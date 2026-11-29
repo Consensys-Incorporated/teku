@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -453,6 +453,14 @@ public class RestApiRequestTest {
   private CapturedAsyncResponse respondAsync(final SafeFuture<AsyncApiResponse> endpointResponse) {
     when(context.req()).thenReturn(servletRequest);
     when(servletRequest.getAsyncContext()).thenReturn(asyncContext);
+    // The response is written on a server thread, here the calling one
+    doAnswer(
+            invocation -> {
+              invocation.<Runnable>getArgument(0).run();
+              return null;
+            })
+        .when(asyncContext)
+        .start(any());
     final AtomicReference<CompletableFuture<?>> requestResponse = new AtomicReference<>();
     doAnswer(
             invocation -> {

@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -245,6 +245,26 @@ public class BeaconNodeDataOptionsTest extends AbstractBeaconNodeCommandTest {
     final TekuConfiguration tekuConfig =
         getTekuConfigurationFromArguments("--Xdata-storage-rocksdb-blob-db-enabled");
     assertThat(tekuConfig.storageConfiguration().isRocksdbBlobDbEnabled()).isEqualTo(true);
+  }
+
+  @Test
+  void prunedSlotCompactionEnabled_shouldDefaultToFalse() {
+    final TekuConfiguration tekuConfig = getTekuConfigurationFromArguments();
+    assertThat(tekuConfig.storageConfiguration().isPrunedSlotCompactionEnabled()).isFalse();
+  }
+
+  @Test
+  void prunedSlotCompactionEnabled_shouldAcceptTrue() {
+    final TekuConfiguration tekuConfig =
+        getTekuConfigurationFromArguments("--Xdata-storage-pruned-slot-compaction-enabled=true");
+    assertThat(tekuConfig.storageConfiguration().isPrunedSlotCompactionEnabled()).isTrue();
+  }
+
+  @Test
+  void prunedSlotCompactionEnabled_shouldUseFallbackValue() {
+    final TekuConfiguration tekuConfig =
+        getTekuConfigurationFromArguments("--Xdata-storage-pruned-slot-compaction-enabled");
+    assertThat(tekuConfig.storageConfiguration().isPrunedSlotCompactionEnabled()).isTrue();
   }
 
   @Test

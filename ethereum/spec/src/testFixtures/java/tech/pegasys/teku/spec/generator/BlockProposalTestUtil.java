@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -46,7 +46,6 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.altair.SyncAggregate;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.capella.BeaconBlockBodySchemaCapella;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
-import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestation;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
@@ -54,8 +53,6 @@ import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadBlockHash
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadHeader;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadSchema;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
-import tech.pegasys.teku.spec.datastructures.execution.Transaction;
-import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionPayloadGloas;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.Deposit;
@@ -112,6 +109,7 @@ public class BlockProposalTestUtil {
       final Optional<SszList<SszKZGCommitment>> kzgCommitments,
       final Optional<SszList<PayloadAttestation>> payloadAttestations,
       final Optional<ExecutionRequests> parentExecutionRequests,
+      final boolean buildOnEmptyParent,
       final boolean skipStateTransition)
       throws EpochProcessingException, SlotProcessingException {
     final UInt64 newEpoch = spec.computeEpochAtSlot(newSlot);
@@ -134,7 +132,8 @@ public class BlockProposalTestUtil {
           blsToExecutionChanges,
           kzgCommitments,
           payloadAttestations,
-          parentExecutionRequests);
+          parentExecutionRequests,
+          buildOnEmptyParent);
     }
     return createNewBlock(
         signer,
@@ -154,7 +153,8 @@ public class BlockProposalTestUtil {
         blsToExecutionChanges,
         kzgCommitments,
         payloadAttestations,
-        parentExecutionRequests);
+        parentExecutionRequests,
+        buildOnEmptyParent);
   }
 
   public SafeFuture<SignedBlockAndState> createBlockWithBlobs(
@@ -177,6 +177,7 @@ public class BlockProposalTestUtil {
       final List<Blob> blobs,
       final Optional<SszList<PayloadAttestation>> payloadAttestations,
       final Optional<ExecutionRequests> parentExecutionRequests,
+      final boolean buildOnEmptyParent,
       final boolean skipStateTransition)
       throws EpochProcessingException, SlotProcessingException {
     final UInt64 newEpoch = spec.computeEpochAtSlot(newSlot);
@@ -210,7 +211,8 @@ public class BlockProposalTestUtil {
           blsToExecutionChanges,
           Optional.of(kzgCommitments),
           payloadAttestations,
-          parentExecutionRequests);
+          parentExecutionRequests,
+          buildOnEmptyParent);
     } else {
       return createNewBlock(
           signer,
@@ -230,7 +232,8 @@ public class BlockProposalTestUtil {
           blsToExecutionChanges,
           Optional.of(kzgCommitments),
           payloadAttestations,
-          parentExecutionRequests);
+          parentExecutionRequests,
+          buildOnEmptyParent);
     }
   }
 
@@ -273,7 +276,8 @@ public class BlockProposalTestUtil {
       final Optional<SszList<SignedBlsToExecutionChange>> blsToExecutionChanges,
       final Optional<SszList<SszKZGCommitment>> kzgCommitments,
       final Optional<SszList<PayloadAttestation>> payloadAttestations,
-      final Optional<ExecutionRequests> parentExecutionRequests)
+      final Optional<ExecutionRequests> parentExecutionRequests,
+      final boolean buildOnEmptyParent)
       throws EpochProcessingException, SlotProcessingException {
     final UInt64 parentSlot = state.getSlot();
     final UInt64 newEpoch = spec.computeEpochAtSlot(newSlot);
@@ -332,7 +336,8 @@ public class BlockProposalTestUtil {
                                 transactions,
                                 terminalBlock,
                                 Optional.of(executionRequests),
-                                parentBlockSigningRoot));
+                                parentBlockSigningRoot,
+                                buildOnEmptyParent));
                 final ExecutionPayloadProposalData executionPayloadProposalData =
                     new ExecutionPayloadProposalData(
                         payload,
@@ -350,7 +355,10 @@ public class BlockProposalTestUtil {
               if (builder.supportsParentExecutionRequests()) {
                 builder.parentExecutionRequests(
                     parentExecutionRequests.orElseGet(
-                        () -> getParentExecutionRequests(newSlot, parentSlot)));
+                        () ->
+                            buildOnEmptyParent
+                                ? dataStructureUtil.emptyExecutionRequests(newSlot)
+                                : getParentExecutionRequests(newSlot, parentSlot)));
               }
               return SafeFuture.COMPLETE;
             },
@@ -385,7 +393,8 @@ public class BlockProposalTestUtil {
       final Optional<SszList<SignedBlsToExecutionChange>> blsToExecutionChanges,
       final Optional<SszList<SszKZGCommitment>> kzgCommitments,
       final Optional<SszList<PayloadAttestation>> payloadAttestations,
-      final Optional<ExecutionRequests> parentExecutionRequests)
+      final Optional<ExecutionRequests> parentExecutionRequests,
+      final boolean buildOnEmptyParent)
       throws EpochProcessingException, SlotProcessingException {
     final UInt64 parentSlot = state.getSlot();
     final UInt64 newEpoch = spec.computeEpochAtSlot(newSlot);
@@ -443,7 +452,8 @@ public class BlockProposalTestUtil {
                                 transactions,
                                 terminalBlock,
                                 Optional.of(executionRequests),
-                                parentBlockSigningRoot));
+                                parentBlockSigningRoot,
+                                buildOnEmptyParent));
                 final ExecutionPayloadProposalData executionPayloadProposalData =
                     new ExecutionPayloadProposalData(
                         payload,
@@ -461,7 +471,10 @@ public class BlockProposalTestUtil {
               if (builder.supportsParentExecutionRequests()) {
                 builder.parentExecutionRequests(
                     parentExecutionRequests.orElseGet(
-                        () -> getParentExecutionRequests(newSlot, parentSlot)));
+                        () ->
+                            buildOnEmptyParent
+                                ? dataStructureUtil.emptyExecutionRequests(newSlot)
+                                : getParentExecutionRequests(newSlot, parentSlot)));
               }
               return SafeFuture.COMPLETE;
             })
@@ -513,6 +526,28 @@ public class BlockProposalTestUtil {
       final Optional<Bytes32> terminalBlock,
       final Optional<ExecutionRequests> maybeExecutionRequests,
       final Bytes32 parentBeaconBlockRoot) {
+    return createExecutionPayload(
+        newSlot,
+        state,
+        transactions,
+        terminalBlock,
+        maybeExecutionRequests,
+        parentBeaconBlockRoot,
+        false);
+  }
+
+  /**
+   * @param buildOnEmptyParent Gloas only: build on the parent's EMPTY variant, i.e. on the state's
+   *     execution head, instead of on the parent's bid
+   */
+  private ExecutionPayload createExecutionPayload(
+      final UInt64 newSlot,
+      final BeaconState state,
+      final Optional<List<Bytes>> transactions,
+      final Optional<Bytes32> terminalBlock,
+      final Optional<ExecutionRequests> maybeExecutionRequests,
+      final Bytes32 parentBeaconBlockRoot,
+      final boolean buildOnEmptyParent) {
     final SpecVersion specVersion = spec.atSlot(newSlot);
     final ExecutionPayloadSchema<?> schema =
         SchemaDefinitionsBellatrix.required(specVersion.getSchemaDefinitions())
@@ -526,8 +561,16 @@ public class BlockProposalTestUtil {
             .getLatestExecutionPayloadHeader()
             .map(ExecutionPayloadHeader::getBlockHash)
             .orElseGet(
-                () ->
-                    BeaconStateGloas.required(state).getLatestExecutionPayloadBid().getBlockHash());
+                () -> {
+                  final BeaconStateGloas stateGloas = BeaconStateGloas.required(state);
+                  final Bytes32 parentBidBlockHash =
+                      stateGloas.getLatestExecutionPayloadBid().getBlockHash();
+                  // A zero bid block hash commits to no payload (the Gloas genesis bid), so the
+                  // parent can only be built on as EMPTY
+                  return buildOnEmptyParent || parentBidBlockHash.isZero()
+                      ? stateGloas.getLatestBlockHash()
+                      : parentBidBlockHash;
+                });
 
     if (!currentExecutionPayloadBlockHash.isZero() && terminalBlock.isPresent()) {
       throw new IllegalArgumentException("Merge already happened, cannot set terminal block hash");
@@ -577,46 +620,14 @@ public class BlockProposalTestUtil {
       final ExecutionPayload payload,
       final ExecutionRequests executionRequests,
       final Bytes32 parentBeaconBlockRoot) {
-    final SchemaDefinitionsGloas schemaDefinitions =
-        SchemaDefinitionsGloas.required(spec.atSlot(slot).getSchemaDefinitions());
-    final ExecutionPayloadEnvelope envelope =
-        schemaDefinitions
-            .getExecutionPayloadEnvelopeSchema()
-            .create(
-                payload,
-                executionRequests,
-                BUILDER_INDEX_SELF_BUILD,
-                Bytes32.ZERO,
-                parentBeaconBlockRoot);
     final Bytes32 blockHash =
         ExecutionPayloadBlockHashCalculator.computeGloasBlockHash(
-            envelope, spec.getExecutionRequestsDataCodec(slot));
-    final ExecutionPayloadGloas payloadGloas = ExecutionPayloadGloas.required(payload);
-    return schemaDefinitions
-        .getExecutionPayloadSchema()
-        .createExecutionPayload(
-            builder ->
-                builder
-                    .parentHash(payloadGloas.getParentHash())
-                    .feeRecipient(payloadGloas.getFeeRecipient())
-                    .stateRoot(payloadGloas.getStateRoot())
-                    .receiptsRoot(payloadGloas.getReceiptsRoot())
-                    .logsBloom(payloadGloas.getLogsBloom())
-                    .prevRandao(payloadGloas.getPrevRandao())
-                    .blockNumber(payloadGloas.getBlockNumber())
-                    .gasLimit(payloadGloas.getGasLimit())
-                    .gasUsed(payloadGloas.getGasUsed())
-                    .timestamp(payloadGloas.getTimestamp())
-                    .extraData(payloadGloas.getExtraData())
-                    .baseFeePerGas(payloadGloas.getBaseFeePerGas())
-                    .blockHash(blockHash)
-                    .transactions(
-                        payloadGloas.getTransactions().stream().map(Transaction::getBytes).toList())
-                    .withdrawals(payloadGloas.getWithdrawals()::asList)
-                    .blobGasUsed(payloadGloas::getBlobGasUsed)
-                    .excessBlobGas(payloadGloas::getExcessBlobGas)
-                    .blockAccessList(() -> payloadGloas.getBlockAccessList().getBytes())
-                    .slotNumber(payloadGloas::getSlotNumber));
+            payload,
+            executionRequests,
+            parentBeaconBlockRoot,
+            spec.getExecutionRequestsDataCodec(slot));
+    return dataStructureUtil.executionPayloadWithModifications(
+        slot, payload, builder -> builder.blockHash(blockHash));
   }
 
   private Bytes createEmptyBlockAccessList() {

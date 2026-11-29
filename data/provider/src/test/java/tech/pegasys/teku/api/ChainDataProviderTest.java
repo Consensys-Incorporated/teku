@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -93,16 +93,13 @@ import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.altair.BeaconStateAltair;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.electra.BeaconStateElectra;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.fulu.BeaconStateFulu;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateSchemaGloas;
-import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingConsolidation;
-import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
-import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingPartialWithdrawal;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.generator.AttestationGenerator;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.EpochProcessor;
+import tech.pegasys.teku.spec.schemas.api.StatePtcData;
 import tech.pegasys.teku.spec.util.BeaconStateBuilderCapella;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.lightclient.LightClientUpdateStore;
@@ -804,9 +801,17 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
             candidate.getSignature());
     final BeaconBlockHeader expectedBlockHeader = BeaconBlockHeader.fromState(internalState);
 
-    when(mockCombinedChainDataClient.getStateByBlockRoot(eq(block.getRoot())))
-        .thenReturn(completedFuture(Optional.of(internalState)));
+    when(mockCombinedChainDataClient.getLightClientBootstrap(eq(block.getRoot())))
+        .thenReturn(
+            completedFuture(
+                Optional.of(
+                    spec.getLightClientUtilRequired(block.getSlot())
+                        .createLightClientBootstrap(internalState, block))));
     when(mockCombinedChainDataClient.getBlockByBlockRoot(eq(block.getRoot())))
+        .thenReturn(completedFuture(Optional.of(block)));
+    when(mockCombinedChainDataClient.getRecentChainData()).thenReturn(recentChainData);
+    when(mockCombinedChainDataClient.isFinalizedEpoch(ONE)).thenReturn(true);
+    when(mockCombinedChainDataClient.getBlockInEffectAtSlot(spec.computeStartSlotAtEpoch(ONE)))
         .thenReturn(completedFuture(Optional.of(block)));
 
     final SafeFuture<Optional<ObjectAndMetaData<LightClientBootstrap>>> future =
@@ -1062,6 +1067,115 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
         .hasMessageContaining("prior to GLOAS");
   }
 
+  @Test
+  public void getStatePtc_shouldDefaultToStateSlotAndKeepCommitteeOrder() {
+    final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
+    final BeaconState state =
+        new DataStructureUtil(gloasSpec).randomBeaconState(UInt64.valueOf(19));
+    final ChainDataProvider provider = createProvider(gloasSpec);
+
+    final StatePtcData ptc =
+        provider
+            .getStatePtc(Optional.of(gloasStateAndMetaData(state)), Optional.empty())
+            .orElseThrow()
+            .getData();
+
+    assertThat(ptc.getSlot()).isEqualTo(UInt64.valueOf(19));
+    assertThat(ptc.getValidators().asListUnboxed())
+        .isEqualTo(BeaconStateGloas.required(state).getPtcWindow().get(11).asListUnboxed());
+  }
+
+  @ParameterizedTest
+  @MethodSource("getStatePtcWindowArgs")
+  public void getStatePtc_shouldEnforcePtcWindow(
+      final long stateSlot, final long requestedSlot, final boolean inWindow) {
+    final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
+    final BeaconState state =
+        new DataStructureUtil(gloasSpec).randomBeaconState(UInt64.valueOf(stateSlot));
+    final ChainDataProvider provider = createProvider(gloasSpec);
+    final Optional<StateAndMetaData> stateAndMetaData = Optional.of(gloasStateAndMetaData(state));
+    final Optional<UInt64> slot = Optional.of(UInt64.valueOf(requestedSlot));
+
+    if (inWindow) {
+      assertThat(
+              provider
+                  .getStatePtc(stateAndMetaData, slot)
+                  .orElseThrow()
+                  .getData()
+                  .getValidators()
+                  .asListUnboxed())
+          .isEqualTo(
+              gloasSpec
+                  .getPtc(state, UInt64.valueOf(requestedSlot))
+                  .intStream()
+                  .mapToObj(UInt64::valueOf)
+                  .toList());
+    } else {
+      assertThatThrownBy(() -> provider.getStatePtc(stateAndMetaData, slot))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("is not queryable");
+    }
+  }
+
+  static Stream<Arguments> getStatePtcWindowArgs() {
+    return Stream.of(
+        Arguments.of(16, 7, false),
+        Arguments.of(16, 8, true),
+        Arguments.of(16, 31, true),
+        Arguments.of(16, 32, false),
+        Arguments.of(0, 0, true),
+        Arguments.of(0, 15, true),
+        Arguments.of(0, 16, false));
+  }
+
+  @Test
+  public void getStatePtc_shouldRejectPreGloasSlot() {
+    final Spec gloasSpec = TestSpecFactory.createMinimalWithGloasForkEpoch(ONE);
+    final BeaconState state = new DataStructureUtil(gloasSpec).randomBeaconState(UInt64.valueOf(8));
+    final ChainDataProvider provider = createProvider(gloasSpec);
+
+    assertThatThrownBy(
+            () ->
+                provider.getStatePtc(
+                    Optional.of(gloasStateAndMetaData(state)), Optional.of(UInt64.valueOf(7))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("before the Gloas fork epoch");
+  }
+
+  @Test
+  public void getStatePtc_shouldRejectPreGloasState() {
+    final StateAndMetaData stateAndMetaData =
+        new StateAndMetaData(
+            data.randomBeaconState(), spec.getGenesisSpec().getMilestone(), false, true, false);
+    final ChainDataProvider provider = createProvider(spec);
+
+    assertThatThrownBy(() -> provider.getStatePtc(Optional.of(stateAndMetaData), Optional.empty()))
+        .isInstanceOf(BadRequestException.class)
+        .hasMessageContaining("prior to GLOAS");
+  }
+
+  @Test
+  public void getStatePtc_shouldReturnEmptyWhenStateNotFound() {
+    final ChainDataProvider provider = createProvider(spec);
+
+    assertThat(provider.getStatePtc(Optional.empty(), Optional.empty())).isEmpty();
+  }
+
+  private ChainDataProvider createProvider(final Spec providerSpec) {
+    return new ChainDataProvider(
+        providerSpec,
+        recentChainData,
+        combinedChainDataClient,
+        rewardCalculatorMock,
+        mockBlobSidecarReconstructionProvider,
+        mockBlobReconstructionProvider,
+        new LightClientUpdateStore(providerSpec));
+  }
+
+  private StateAndMetaData gloasStateAndMetaData(final BeaconState state) {
+    return new StateAndMetaData(state, SpecMilestone.GLOAS, false, true, false);
+  }
+
   private BeaconStateGloas createGloasStateWithBuilders(
       final DataStructureUtil gloasData, final UInt64 finalizedEpoch, final Builder... builders) {
     return gloasData
@@ -1291,178 +1405,6 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
   }
 
   @Test
-  void getPendingConsolidations_shouldReturnStatePendingConsolidations() {
-    final Spec electra = TestSpecFactory.createMinimalElectra();
-    final DataStructureUtil dataStructureUtil = new DataStructureUtil(electra);
-    final ChainDataProvider chainDataProvider = setupBySpec(electra, dataStructureUtil, 16);
-
-    final StateAndMetaData stateAndMetaData =
-        getTestDataWithPartialConsolidations(dataStructureUtil, 1);
-
-    final Optional<ObjectAndMetaData<SszList<PendingConsolidation>>> data =
-        chainDataProvider.getPendingConsolidations(Optional.of(stateAndMetaData));
-
-    assertThat(data).isPresent();
-    assertThat(data.get().getData())
-        .isEqualTo(
-            stateAndMetaData.getData().toVersionElectra().orElseThrow().getPendingConsolidations());
-  }
-
-  @Test
-  void getPendingPartialConsolidations_canBeEmpty() {
-    final Spec electra = TestSpecFactory.createMinimalElectra();
-    final DataStructureUtil dataStructureUtil = new DataStructureUtil(electra);
-    final ChainDataProvider chainDataProvider = setupBySpec(electra, dataStructureUtil, 16);
-
-    final StateAndMetaData stateAndMetaData = getTestDataWithDeposits(dataStructureUtil, 0);
-
-    final Optional<ObjectAndMetaData<SszList<PendingConsolidation>>> data =
-        chainDataProvider.getPendingConsolidations(Optional.of(stateAndMetaData));
-
-    assertThat(data).isPresent();
-    assertThat(data.get().getData())
-        .isEqualTo(
-            stateAndMetaData.getData().toVersionElectra().orElseThrow().getPendingConsolidations());
-  }
-
-  @Test
-  void getStatePendingPartialWithdrawals_shouldReturnPartialWithdrawals() {
-    final Spec electra = TestSpecFactory.createMinimalElectra();
-    final DataStructureUtil dataStructureUtil = new DataStructureUtil(electra);
-    final ChainDataProvider chainDataProvider = setupBySpec(electra, dataStructureUtil, 16);
-
-    final StateAndMetaData stateAndMetaData =
-        getTestDataWithPartialWithdrawals(dataStructureUtil, 1);
-
-    final Optional<ObjectAndMetaData<SszList<PendingPartialWithdrawal>>> data =
-        chainDataProvider.getPendingPartialWithdrawals(Optional.of(stateAndMetaData));
-
-    assertThat(data).isPresent();
-    assertThat(data.get().getData())
-        .isEqualTo(
-            stateAndMetaData
-                .getData()
-                .toVersionElectra()
-                .orElseThrow()
-                .getPendingPartialWithdrawals());
-  }
-
-  @Test
-  void getStatePendingPartialWithdrawals_canBeEmpty() {
-    final Spec electra = TestSpecFactory.createMinimalElectra();
-    final DataStructureUtil dataStructureUtil = new DataStructureUtil(electra);
-    final ChainDataProvider chainDataProvider = setupBySpec(electra, dataStructureUtil, 16);
-
-    final StateAndMetaData stateAndMetaData =
-        getTestDataWithPartialWithdrawals(dataStructureUtil, 0);
-
-    final Optional<ObjectAndMetaData<SszList<PendingPartialWithdrawal>>> data =
-        chainDataProvider.getPendingPartialWithdrawals(Optional.of(stateAndMetaData));
-
-    assertThat(data).isPresent();
-    assertThat(data.get().getData())
-        .isEqualTo(
-            stateAndMetaData
-                .getData()
-                .toVersionElectra()
-                .orElseThrow()
-                .getPendingPartialWithdrawals());
-  }
-
-  @Test
-  void getPendingDeposits_shouldReturnPendingDeposits() {
-    final Spec electra = TestSpecFactory.createMinimalElectra();
-    final DataStructureUtil dataStructureUtil = new DataStructureUtil(electra);
-    final ChainDataProvider chainDataProvider = setupBySpec(electra, dataStructureUtil, 16);
-
-    final StateAndMetaData stateAndMetaData = getTestDataWithDeposits(dataStructureUtil, 1);
-
-    final Optional<ObjectAndMetaData<SszList<PendingDeposit>>> data =
-        chainDataProvider.getPendingDeposits(Optional.of(stateAndMetaData));
-
-    assertThat(data).isPresent();
-    assertThat(data.get().getData())
-        .isEqualTo(
-            stateAndMetaData.getData().toVersionElectra().orElseThrow().getPendingDeposits());
-  }
-
-  @Test
-  void getPendingPartialDeposits_canBeEmpty() {
-    final Spec electra = TestSpecFactory.createMinimalElectra();
-    final DataStructureUtil dataStructureUtil = new DataStructureUtil(electra);
-    final ChainDataProvider chainDataProvider = setupBySpec(electra, dataStructureUtil, 16);
-
-    final StateAndMetaData stateAndMetaData = getTestDataWithDeposits(dataStructureUtil, 0);
-
-    final Optional<ObjectAndMetaData<SszList<PendingDeposit>>> data =
-        chainDataProvider.getPendingDeposits(Optional.of(stateAndMetaData));
-
-    assertThat(data).isPresent();
-    assertThat(data.get().getData())
-        .isEqualTo(
-            stateAndMetaData.getData().toVersionElectra().orElseThrow().getPendingDeposits());
-  }
-
-  private StateAndMetaData getTestDataWithDeposits(
-      final DataStructureUtil dataStructureUtil, final int depositsCount) {
-    final BeaconStateElectra state =
-        dataStructureUtil.randomBeaconState().toVersionElectra().orElseThrow();
-    final SszList<PendingDeposit> pendingDeposits =
-        switch (depositsCount) {
-          case 1 ->
-              state.getPendingDeposits().getSchema().of(dataStructureUtil.randomPendingDeposit());
-          case 0 -> state.getPendingDeposits().getSchema().of();
-          default -> throw new IllegalArgumentException("Not implemented");
-        };
-    final BeaconStateElectra electraState =
-        state.updatedElectra(data -> data.setPendingDeposits(pendingDeposits));
-
-    return new StateAndMetaData(electraState, SpecMilestone.ELECTRA, false, true, true);
-  }
-
-  private StateAndMetaData getTestDataWithPartialWithdrawals(
-      final DataStructureUtil dataStructureUtil, final int withdrawalCount) {
-    final BeaconStateElectra state =
-        dataStructureUtil.randomBeaconState().toVersionElectra().orElseThrow();
-    final SszList<PendingPartialWithdrawal> withdrawalSszList =
-        switch (withdrawalCount) {
-          case 1 ->
-              state
-                  .getPendingPartialWithdrawals()
-                  .getSchema()
-                  .of(dataStructureUtil.randomPendingPartialWithdrawal());
-          case 0 -> state.getPendingPartialWithdrawals().getSchema().of();
-          default -> throw new IllegalArgumentException("Not implemented");
-        };
-
-    final BeaconStateElectra electraState =
-        state.updatedElectra(data -> data.setPendingPartialWithdrawals(withdrawalSszList));
-
-    return new StateAndMetaData(electraState, SpecMilestone.ELECTRA, false, true, true);
-  }
-
-  private StateAndMetaData getTestDataWithPartialConsolidations(
-      final DataStructureUtil dataStructureUtil, final int consolidationCount) {
-    final BeaconStateElectra state =
-        dataStructureUtil.randomBeaconState().toVersionElectra().orElseThrow();
-    final SszList<PendingConsolidation> pendingConsolidations =
-        switch (consolidationCount) {
-          case 1 ->
-              state
-                  .getPendingConsolidations()
-                  .getSchema()
-                  .of(dataStructureUtil.randomPendingConsolidation());
-          case 0 -> state.getPendingConsolidations().getSchema().of();
-          default -> throw new IllegalArgumentException("Not implemented");
-        };
-
-    final BeaconStateElectra electraState =
-        state.updatedElectra(data -> data.setPendingConsolidations(pendingConsolidations));
-
-    return new StateAndMetaData(electraState, SpecMilestone.ELECTRA, false, true, true);
-  }
-
-  @Test
   void getExpectedWithdrawalsFailsTooFarInFutureRequest() {
     final Spec capella = TestSpecFactory.createMinimalCapella();
     final DataStructureUtil dataStructureUtil = new DataStructureUtil(capella);
@@ -1477,40 +1419,75 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
   }
 
   @Test
-  void getProposerLookahead_withEmptyInput() {
-    final Spec capella = TestSpecFactory.createMinimalCapella();
-    final DataStructureUtil dataStructureUtil = new DataStructureUtil(capella);
-    final ChainDataProvider chainDataProvider = setupBySpec(capella, dataStructureUtil, 16);
-    assertThat(chainDataProvider.getProposerLookahead(Optional.empty())).isEmpty();
+  void getStateField_shouldBeEmptyWhenStateIsNotFound() {
+    final Spec gloas = TestSpecFactory.createMinimalGloas();
+    final ChainDataProvider chainDataProvider =
+        setupBySpec(gloas, new DataStructureUtil(gloas), 16);
+    assertThat(
+            chainDataProvider.getStateField(
+                Optional.empty(), SpecMilestone.GLOAS, "slot", BeaconState::getSlot))
+        .isEmpty();
   }
 
   @Test
-  void getProposerLookahead_respondsSuccessfully() {
-    final Spec capella = TestSpecFactory.createMinimalFulu();
-    final DataStructureUtil dataStructureUtil = new DataStructureUtil(capella);
-    final BeaconStateFulu fuluState =
-        BeaconStateFulu.required(dataStructureUtil.randomBeaconState());
-    final ChainDataProvider chainDataProvider = setupBySpec(capella, dataStructureUtil, 16);
+  void getStateField_shouldExtractFieldAndKeepMetadata() {
+    final Spec gloas = TestSpecFactory.createMinimalGloas();
+    final DataStructureUtil dataStructureUtil = new DataStructureUtil(gloas);
+    final ChainDataProvider chainDataProvider = setupBySpec(gloas, dataStructureUtil, 16);
+    final BeaconStateGloas state = BeaconStateGloas.required(dataStructureUtil.randomBeaconState());
     final StateAndMetaData stateAndMetaData =
-        new StateAndMetaData(fuluState, SpecMilestone.FULU, true, true, true);
-    final var expectedResult =
-        new ObjectAndMetaData<>(
-            fuluState.getProposerLookahead(), SpecMilestone.FULU, true, true, true);
-    assertThat(chainDataProvider.getProposerLookahead(Optional.of(stateAndMetaData)))
-        .isEqualTo(Optional.of(expectedResult));
+        new StateAndMetaData(state, SpecMilestone.GLOAS, true, false, true);
+
+    assertThat(
+            chainDataProvider.getStateField(
+                Optional.of(stateAndMetaData),
+                SpecMilestone.GLOAS,
+                "builder pending payments",
+                s -> BeaconStateGloas.required(s).getBuilderPendingPayments()))
+        .contains(
+            new ObjectAndMetaData<>(
+                state.getBuilderPendingPayments(), SpecMilestone.GLOAS, true, false, true));
   }
 
   @Test
-  void getProposerLookahead_failsBeforeFulu() {
-    final Spec capella = TestSpecFactory.createMinimalCapella();
-    final DataStructureUtil dataStructureUtil = new DataStructureUtil(capella);
-    final ChainDataProvider chainDataProvider = setupBySpec(capella, dataStructureUtil, 16);
+  void getStateField_shouldAcceptStateAfterMinimumMilestone() {
+    final Spec gloas = TestSpecFactory.createMinimalGloas();
+    final DataStructureUtil dataStructureUtil = new DataStructureUtil(gloas);
+    final ChainDataProvider chainDataProvider = setupBySpec(gloas, dataStructureUtil, 16);
+    final BeaconStateGloas state = BeaconStateGloas.required(dataStructureUtil.randomBeaconState());
+    final StateAndMetaData stateAndMetaData =
+        new StateAndMetaData(state, SpecMilestone.GLOAS, false, true, false);
+
+    assertThat(
+            chainDataProvider.getStateField(
+                Optional.of(stateAndMetaData),
+                SpecMilestone.ELECTRA,
+                "pending deposits",
+                s -> BeaconStateElectra.required(s).getPendingDeposits()))
+        .contains(
+            new ObjectAndMetaData<>(
+                state.getPendingDeposits(), SpecMilestone.GLOAS, false, true, false));
+  }
+
+  @Test
+  void getStateField_shouldRejectStateBeforeMinimumMilestone() {
+    final Spec fulu = TestSpecFactory.createMinimalFulu();
+    final DataStructureUtil dataStructureUtil = new DataStructureUtil(fulu);
+    final ChainDataProvider chainDataProvider = setupBySpec(fulu, dataStructureUtil, 16);
     final StateAndMetaData stateAndMetaData =
         new StateAndMetaData(
-            dataStructureUtil.randomBeaconState(), SpecMilestone.CAPELLA, true, true, true);
-    assertThatThrownBy(() -> chainDataProvider.getProposerLookahead(Optional.of(stateAndMetaData)))
+            dataStructureUtil.randomBeaconState(), SpecMilestone.FULU, false, true, false);
+
+    assertThatThrownBy(
+            () ->
+                chainDataProvider.getStateField(
+                    Optional.of(stateAndMetaData),
+                    SpecMilestone.GLOAS,
+                    "builder pending payments",
+                    s -> BeaconStateGloas.required(s).getBuilderPendingPayments()))
         .isInstanceOf(BadRequestException.class)
-        .hasMessageContaining("does not contain proposer lookahead");
+        .hasMessage(
+            "The state was successfully retrieved, but was prior to GLOAS and does not contain builder pending payments.");
   }
 
   @Test

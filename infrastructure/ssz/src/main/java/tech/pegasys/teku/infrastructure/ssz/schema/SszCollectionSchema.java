@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -16,6 +16,7 @@ package tech.pegasys.teku.infrastructure.ssz.schema;
 import static com.google.common.base.Preconditions.checkArgument;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collector;
 import java.util.stream.Collectors;
 import tech.pegasys.teku.infrastructure.ssz.SszCollection;
@@ -29,6 +30,14 @@ public interface SszCollectionSchema<
     extends SszCompositeSchema<SszCollectionT> {
 
   SszSchema<SszElementT> getElementSchema();
+
+  /**
+   * How the trees built by this schema hold their elements in supernodes, or empty when they never
+   * do.
+   */
+  default Optional<SszSuperNodeLayout> getSuperNodeLayout() {
+    return Optional.empty();
+  }
 
   @Override
   default void storeChildNode(

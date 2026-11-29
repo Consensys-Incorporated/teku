@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -103,6 +103,15 @@ public class VoluntaryExitValidator
               beaconStateAccessors.getCurrentEpoch(state).isGreaterThanOrEqualTo(exitEpoch),
               ExitInvalidReason.validatorTooYoung(exitEpoch));
         });
+  }
+
+  /**
+   * Conditions which make a gossiped exit IGNORE rather than REJECT. They are checked after the
+   * conditions in {@link #validateForGossip} and before the signature.
+   */
+  public Optional<OperationInvalidReason> validateIgnoreConditionsForGossip(
+      final BeaconState state, final SignedVoluntaryExit signedExit) {
+    return Optional.empty();
   }
 
   private Validator getValidator(final BeaconState state, final VoluntaryExit exit) {

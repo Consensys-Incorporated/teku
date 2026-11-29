@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -50,13 +50,11 @@ public class VoluntaryExitValidatorElectra extends VoluntaryExitValidator {
         () -> validateElectraConditions(stateElectra, signedExit));
   }
 
+  // [IGNORE] The validator has no pending partial withdrawals
   @Override
-  public Optional<OperationInvalidReason> validateForGossip(
-      final Fork fork, final BeaconState state, final SignedVoluntaryExit signedExit) {
-    final BeaconStateElectra stateElectra = BeaconStateElectra.required(state);
-    return firstOf(
-        () -> super.validateForGossip(fork, state, signedExit),
-        () -> validateElectraConditions(stateElectra, signedExit));
+  public Optional<OperationInvalidReason> validateIgnoreConditionsForGossip(
+      final BeaconState state, final SignedVoluntaryExit signedExit) {
+    return validateElectraConditions(BeaconStateElectra.required(state), signedExit);
   }
 
   @VisibleForTesting

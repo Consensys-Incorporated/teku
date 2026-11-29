@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -264,5 +264,28 @@ public class ValidatorOptionsTest extends AbstractBeaconNodeCommandTest {
                 .getValidatorConfig()
                 .getBeaconApiReadinessExecutorThreads())
         .hasValue(4);
+  }
+
+  @Test
+  void beaconApiMaxResponseSizeDefaultsTo64Megabytes() {
+    final ValidatorConfig config =
+        getTekuConfigurationFromArguments().validatorClient().getValidatorConfig();
+    assertThat(config.getBeaconApiMaxResponseSizeMegabytes()).isEqualTo(64);
+  }
+
+  @Test
+  void beaconApiMaxResponseSizeCanBeSet() {
+    final ValidatorConfig config =
+        getTekuConfigurationFromArguments("--Xvalidator-client-beacon-api-max-response-size=128")
+            .validatorClient()
+            .getValidatorConfig();
+    assertThat(config.getBeaconApiMaxResponseSizeMegabytes()).isEqualTo(128);
+  }
+
+  @Test
+  void beaconApiMaxResponseSizeIsHiddenFromHelp() {
+    beaconNodeCommand.parse(new String[] {"--help"});
+    assertThat(getCommandLineOutput())
+        .doesNotContain("--Xvalidator-client-beacon-api-max-response-size");
   }
 }

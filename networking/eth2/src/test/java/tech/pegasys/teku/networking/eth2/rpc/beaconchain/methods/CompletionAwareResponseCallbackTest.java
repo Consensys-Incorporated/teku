@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -38,6 +38,23 @@ public class CompletionAwareResponseCallbackTest {
   @BeforeEach
   void setUp() {
     when(delegate.respond(any())).thenReturn(SafeFuture.COMPLETE);
+  }
+
+  @Test
+  void getStreamClosedFutureDelegates() {
+    final SafeFuture<Void> streamClosed = new SafeFuture<>();
+    when(delegate.getStreamClosedFuture()).thenReturn(streamClosed);
+
+    assertThat(callback.getStreamClosedFuture()).isSameAs(streamClosed);
+  }
+
+  @Test
+  void isClosedDelegates() {
+    assertThat(callback.isClosed()).isFalse();
+
+    when(delegate.isClosed()).thenReturn(true);
+
+    assertThat(callback.isClosed()).isTrue();
   }
 
   @Test

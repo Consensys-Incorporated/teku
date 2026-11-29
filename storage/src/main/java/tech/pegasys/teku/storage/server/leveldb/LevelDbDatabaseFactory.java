@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -69,7 +69,8 @@ public class LevelDbDatabaseFactory {
         stateStorageMode,
         stateStorageFrequency,
         storeNonCanonicalBlocks,
-        spec);
+        spec,
+        hotConfiguration.prunedSlotCompactionEnabled());
   }
 
   public static Database createLevelDbV2(
@@ -97,7 +98,8 @@ public class LevelDbDatabaseFactory {
         stateStorageFrequency,
         storeNonCanonicalBlocks,
         spec,
-        metricsSystem);
+        metricsSystem,
+        hotConfiguration.prunedSlotCompactionEnabled());
   }
 
   public static Database createLevelDbTree(
@@ -125,6 +127,7 @@ public class LevelDbDatabaseFactory {
         stateStorageMode,
         storeNonCanonicalBlocks,
         maxKnownNodeCacheSize,
-        spec);
+        spec,
+        hotConfiguration.prunedSlotCompactionEnabled());
   }
 }

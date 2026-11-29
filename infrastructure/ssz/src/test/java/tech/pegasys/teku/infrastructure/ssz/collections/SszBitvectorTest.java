@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -96,6 +96,16 @@ public class SszBitvectorTest implements SszPrimitiveCollectionTestBase, SszVect
       Assertions.assertThat(bitvector2.get(i)).isEqualTo(bitvector1.get(i));
     }
     SszDataAssert.assertThatSszData(bitvector2).isEqualByAllMeansTo(bitvector1);
+  }
+
+  @ParameterizedTest
+  @MethodSource("bitvectorArgs")
+  void size_shouldBeSchemaLength(final SszBitvector bitvector) {
+    final int length = bitvector.getSchema().getLength();
+    assertThat(bitvector.size()).isEqualTo(length);
+    // Also through the SszBitSet interface, which declares size() separately
+    final SszBitSet bitSet = bitvector;
+    assertThat(bitSet.size()).isEqualTo(length);
   }
 
   @ParameterizedTest

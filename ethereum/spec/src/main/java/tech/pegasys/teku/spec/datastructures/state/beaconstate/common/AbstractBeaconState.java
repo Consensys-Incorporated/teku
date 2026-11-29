@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -92,7 +92,7 @@ public abstract class AbstractBeaconState<TMutable extends MutableBeaconState>
 
   @Override
   protected IntCache<SszData> createCache() {
-    return new SoftRefIntCache<>(super::createCache);
+    return new SoftRefIntCache<>(super.createCacheFactory());
   }
 
   @Override

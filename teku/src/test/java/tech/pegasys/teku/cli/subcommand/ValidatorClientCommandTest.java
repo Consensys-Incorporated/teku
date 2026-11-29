@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -37,6 +37,30 @@ public class ValidatorClientCommandTest extends AbstractBeaconNodeCommandTest {
   @BeforeEach
   void setUp() {
     expectedNodeMode = NodeMode.VC_ONLY;
+  }
+
+  @Test
+  void canSetBeaconApiMaxResponseSizeOnVcCommand() {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments(
+            "vc",
+            "--network=minimal",
+            "--validator-keys=keys:pass",
+            "--Xvalidator-client-beacon-api-max-response-size=128");
+    assertThat(config.validatorClient().getValidatorConfig().getBeaconApiMaxResponseSizeMegabytes())
+        .isEqualTo(128);
+  }
+
+  @Test
+  void canDisableBeaconApiMaxResponseSizeOnVcCommand() {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments(
+            "vc",
+            "--network=minimal",
+            "--validator-keys=keys:pass",
+            "--Xvalidator-client-beacon-api-max-response-size=0");
+    assertThat(config.validatorClient().getValidatorConfig().getBeaconApiMaxResponseSizeMegabytes())
+        .isZero();
   }
 
   @Test
@@ -201,6 +225,77 @@ public class ValidatorClientCommandTest extends AbstractBeaconNodeCommandTest {
     assertThat(tekuConfig.validatorClient().getValidatorConfig().getExecutorThreads())
         .isEqualTo(DEFAULT_VALIDATOR_EXECUTOR_THREADS);
     assertThat(DEFAULT_VALIDATOR_EXECUTOR_THREADS).isGreaterThanOrEqualTo(5);
+  }
+
+  @Test
+  void eventStreamLimitDefaultsToEightMegabytes() {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments(
+            "vc", "--network", "minimal", "--validator-keys=keys:pass");
+
+    assertThat(config.validatorClient().getValidatorConfig().getEventStreamMaxEventSizeMegabytes())
+        .isEqualTo(8);
+  }
+
+  @Test
+  void eventStreamLimitCanBeSetAlongsideSentryConfig() {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments(
+            "vc",
+            "--network",
+            "minimal",
+            "--validator-keys=keys:pass",
+            "--sentry-config-file",
+            pathFor("sentry_node_config.json"),
+            "--Xvalidator-client-event-stream-max-event-size=16");
+
+    assertThat(config.validatorClient().getValidatorConfig().getEventStreamMaxEventSizeMegabytes())
+        .isEqualTo(16);
+  }
+
+  @Test
+  void eventStreamLimitCanBeDisabled() {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments(
+            "vc",
+            "--network",
+            "minimal",
+            "--validator-keys=keys:pass",
+            "--Xvalidator-client-event-stream-max-event-size=0");
+
+    assertThat(config.validatorClient().getValidatorConfig().getEventStreamMaxEventSizeMegabytes())
+        .isZero();
+  }
+
+  @Test
+  void eventStreamLimitRejectsNegativeValues() {
+    final int parseResult =
+        beaconNodeCommand.parse(
+            new String[] {
+              "vc",
+              "--network",
+              "minimal",
+              "--validator-keys=keys:pass",
+              "--Xvalidator-client-event-stream-max-event-size=-1"
+            });
+
+    assertThat(parseResult).isEqualTo(2);
+    assertThat(getCommandLineOutput())
+        .contains("--Xvalidator-client-event-stream-max-event-size must be non-negative");
+  }
+
+  @Test
+  void eventStreamLimitAcceptsOverridesAboveThePreviousCeiling() {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments(
+            "vc",
+            "--network",
+            "minimal",
+            "--validator-keys=keys:pass",
+            "--Xvalidator-client-event-stream-max-event-size=257");
+
+    assertThat(config.validatorClient().getValidatorConfig().getEventStreamMaxEventSizeMegabytes())
+        .isEqualTo(257);
   }
 
   @Test

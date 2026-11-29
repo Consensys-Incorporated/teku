@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -87,10 +87,17 @@ public class AttestationUtilGloas extends AttestationUtilElectra {
     if (indices.isEmpty() || !Comparators.isInOrder(indices, UInt64::compareTo)) {
       return false;
     }
-    // Verify aggregate signature
+    // Verify aggregate signature, taking the public keys from the pubkey cache, which keeps them
+    // decoded between calls
     final List<BLSPublicKey> pubKeys =
         indices.stream()
-            .map(index -> state.getValidators().get(index.intValue()).getPublicKey())
+            .map(
+                index ->
+                    beaconStateAccessors
+                        .getValidatorPubKey(state, index)
+                        .orElseThrow(
+                            () ->
+                                new IndexOutOfBoundsException("Invalid validator index " + index)))
             .toList();
     final Bytes32 domain =
         beaconStateAccessors.getDomain(

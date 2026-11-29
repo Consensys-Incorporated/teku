@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -115,7 +115,10 @@ public class ValidatorClientCommand implements Callable<Integer> {
 
   private void configureWithSpecFromBeaconNode(final Eth2NetworkConfiguration.Builder builder) {
     try {
-      var spec = getSpecWithRetry(validatorClientOptions.getBeaconNodeApiEndpoints());
+      var spec =
+          getSpecWithRetry(
+              validatorClientOptions.getBeaconNodeApiEndpoints(),
+              validatorOptions.getBeaconApiMaxResponseSizeMegabytes());
       builder.spec(spec);
     } catch (Throwable e) {
       throw new InvalidConfigurationException(e);

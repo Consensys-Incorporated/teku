@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -21,8 +21,8 @@ import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 
 record Step(
     boolean shouldSucceed,
-    // we don't fail importing when the interchange contains slashable data, so can safely
-    // ignore this field in the tests
+    // an implementation may reject an interchange containing slashable data, in which case the
+    // step's checks and all later steps are ignored
     boolean containsSlashableData,
     SlashingProtectionInterchangeFormat interchange,
     List<Block> blocks,

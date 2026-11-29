@@ -1,5 +1,5 @@
 /*
- * Copyright Consensys Software Inc., 2026
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -60,7 +60,7 @@ public abstract class PeerRequiredLocalMessageHandler<I, O> implements LocalMess
     }
 
     if (rootCause instanceof QueueIsFullException) {
-      LOG.trace("Storage queue full while processing {} request", type, error);
+      LOG.trace("Task queue full while processing {} request", type, error);
       callback.completeWithUnexpectedError(error);
       return;
     }
