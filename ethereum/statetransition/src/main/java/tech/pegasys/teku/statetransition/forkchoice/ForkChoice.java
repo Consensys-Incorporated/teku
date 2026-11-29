@@ -316,7 +316,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
       final ValidatableAttestation attestation) {
     return toProcessingResult(
         validateAttestation(attestation)
-            .thenPeek(validated -> applyOnForkChoiceThread(List.of(validated))));
+            .thenPeek(validated -> applyOnForkChoiceThread(List.of(validated), false)));
   }
 
   /**
@@ -349,7 +349,8 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
                               validations.stream()
                                   .filter(validation -> !validation.isCompletedExceptionally())
                                   .map(SafeFuture::getImmediately)
-                                  .toList()));
+                                  .toList(),
+                              true));
               return validations.stream().map(this::toProcessingResult);
             })
         .toList();
@@ -398,8 +399,13 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
    * Applies the validated attestations that still need the fork choice thread in a single task,
    * which completes their results. If the task fails, for example because the fork choice queue is
    * full, so do they.
+   *
+   * @param isBatch whether the attestations are a batch from {@link #onAttestations(List)}. A
+   *     failed batch is logged once, so that dropping up to {@link
+   *     #MAX_ATTESTATIONS_PER_FORK_CHOICE_TASK} votes is visible without logging each of them.
    */
-  private void applyOnForkChoiceThread(final List<ValidatedAttestation> validatedAttestations) {
+  private void applyOnForkChoiceThread(
+      final List<ValidatedAttestation> validatedAttestations, final boolean isBatch) {
     final List<ValidatedAttestation> toApply =
         validatedAttestations.stream().filter(validated -> !validated.result().isDone()).toList();
     if (toApply.isEmpty()) {
@@ -407,7 +413,15 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     }
     onForkChoiceThread(() -> applyValidatedAttestations(toApply))
         .finish(
-            error -> toApply.forEach(validated -> validated.result().completeExceptionally(error)));
+            error -> {
+              if (isBatch) {
+                LOG.debug(
+                    "Failed to apply a batch of {} attestations to fork choice: {}",
+                    toApply.size(),
+                    error.getMessage());
+              }
+              toApply.forEach(validated -> validated.result().completeExceptionally(error));
+            });
   }
 
   private void applyValidatedAttestations(final List<ValidatedAttestation> validatedAttestations) {

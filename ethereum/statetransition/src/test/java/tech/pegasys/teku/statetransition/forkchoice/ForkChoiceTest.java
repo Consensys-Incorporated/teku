@@ -1958,12 +1958,23 @@ class ForkChoiceTest {
     final ForkChoice batchForkChoice = createForkChoice(recentChainData, forkChoiceThread);
     doCallRealMethod()
         .doReturn(SafeFuture.failedFuture(new RejectedExecutionException("Queue is full")))
+        .doReturn(SafeFuture.failedFuture(new RejectedExecutionException("Queue is full")))
         .doCallRealMethod()
         .when(forkChoiceThread)
         .execute(any(ExceptionThrowingSupplier.class));
 
-    final List<SafeFuture<AttestationProcessingResult>> results =
-        batchForkChoice.onAttestations(attestations);
+    final List<SafeFuture<AttestationProcessingResult>> results;
+    try (LogCaptor logCaptor = LogCaptor.forClass(ForkChoice.class)) {
+      results = batchForkChoice.onAttestations(attestations);
+      // A single attestation rejected outside a batch fails without being logged here
+      assertThatSafeFuture(
+              batchForkChoice.onAttestation(validAttestationForBlock(targetBlocks.getLast())))
+          .isCompletedExceptionallyWith(RejectedExecutionException.class);
+      // The rejected batch is logged once, rather than once per attestation
+      assertThat(logCaptor.getDebugLogs())
+          .containsExactly(
+              "Failed to apply a batch of 1 attestations to fork choice: Queue is full");
+    }
 
     assertThat(results.subList(0, ForkChoice.MAX_ATTESTATIONS_PER_FORK_CHOICE_TASK))
         .allSatisfy(
@@ -2066,25 +2077,6 @@ class ForkChoiceTest {
             result ->
                 assertThat(result).isCompletedWithValue(AttestationProcessingResult.SUCCESSFUL));
     verify(forkChoiceThread, times(1)).execute(any(ExceptionThrowingSupplier.class));
-  }
-
-  @Test
-  @SuppressWarnings("unchecked")
-  void onAttestations_shouldScheduleNewTaskAfterRejectedOne() {
-    final List<SignedBlockAndState> targetBlocks = importChainOfBlocks(2);
-    storageSystem.chainUpdater().advanceCurrentSlotToAtLeast(UInt64.valueOf(5));
-    final InlineEventThread forkChoiceThread = spy(new InlineEventThread());
-    final ForkChoice batchForkChoice = createForkChoice(recentChainData, forkChoiceThread);
-    doReturn(SafeFuture.failedFuture(new RejectedExecutionException("Queue is full")))
-        .doCallRealMethod()
-        .when(forkChoiceThread)
-        .execute(any(ExceptionThrowingSupplier.class));
-
-    assertThatSafeFuture(
-            batchForkChoice.onAttestation(validAttestationForBlock(targetBlocks.getFirst())))
-        .isCompletedExceptionallyWith(RejectedExecutionException.class);
-    assertThat(batchForkChoice.onAttestation(validAttestationForBlock(targetBlocks.getLast())))
-        .isCompletedWithValue(AttestationProcessingResult.SUCCESSFUL);
   }
 
   @Test
