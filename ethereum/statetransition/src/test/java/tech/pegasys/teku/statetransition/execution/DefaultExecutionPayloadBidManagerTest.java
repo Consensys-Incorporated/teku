@@ -34,6 +34,7 @@ import static tech.pegasys.teku.statetransition.validation.InternalValidationRes
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.IGNORE;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.SAVE_FOR_FUTURE;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -1050,6 +1051,8 @@ public class DefaultExecutionPayloadBidManagerTest {
                 dataStructureUtil.randomEth1Address(),
                 gasLimit);
 
+    private Optional<BeaconState> parentState;
+
     @BeforeEach
     void setupValidator() {
       final BeaconStateGloas state =
@@ -1082,8 +1085,9 @@ public class DefaultExecutionPayloadBidManagerTest {
       when(helper.getGasLimitForExecutionPayload(parentRoot, parentHash))
           .thenReturn(Optional.of(gasLimit));
       when(helper.isBidCompatibleWithHead(any())).thenReturn(true);
+      parentState = Optional.of(state);
       when(helper.getParentStateInBlockEpoch(slot.decrement(), parentRoot, slot))
-          .thenReturn(SafeFuture.completedFuture(Optional.of(state)));
+          .thenReturn(SafeFuture.completedFuture(parentState));
       when(helper.getRandaoMixForCurrentEpoch(state, slot)).thenReturn(randao);
       when(helper.isActiveBuilder(any(), eq(state), eq(slot))).thenReturn(true);
       when(helper.getBuilderBidLimit(any(), eq(state), eq(slot))).thenReturn(UInt64.ONE);
@@ -1542,6 +1546,62 @@ public class DefaultExecutionPayloadBidManagerTest {
       assertThat(manager.validateAndAddBid(localOnly, RemoteBidOrigin.P2P))
           .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
       assertThat(manager.getP2PBidsForSlot(slot)).containsExactly(toRemoteBid(localOnly));
+    }
+
+    @Test
+    void localOnlyBidLimitCoversBidsStillBeingValidated() {
+      assertThat(manager.validateAndAddBid(validBid(10_000, 0), RemoteBidOrigin.P2P))
+          .isCompletedWithValue(ACCEPT);
+      final SafeFuture<Optional<BeaconState>> stateFuture = pendingParentState();
+      clearInvocations(helper);
+
+      // below the minimum increment, so each bid goes straight to local validation
+      final List<SafeFuture<InternalValidationResult>> results = new ArrayList<>();
+      for (int i = 1; i <= MAX_LOCAL_ONLY_BIDS_PER_BUILDER_AND_PARENT + 5; i++) {
+        results.add(manager.validateAndAddBid(validBid(10_000 + i, 0), RemoteBidOrigin.P2P));
+      }
+      stateFuture.complete(parentState);
+
+      assertThat(results)
+          .allSatisfy(
+              result ->
+                  assertThat(result)
+                      .isCompletedWithValueMatching(InternalValidationResult::isIgnore));
+      verify(helper, times(MAX_LOCAL_ONLY_BIDS_PER_BUILDER_AND_PARENT))
+          .isSignatureValidWithRespectToBuilderIndex(any(), any(), any(), any());
+    }
+
+    @Test
+    void bidsFailingLocalValidationReleaseTheirLocalOnlyBidAllowance() {
+      assertThat(manager.validateAndAddBid(validBid(10_000, 0), RemoteBidOrigin.P2P))
+          .isCompletedWithValue(ACCEPT);
+      final SafeFuture<Optional<BeaconState>> stateFuture = pendingParentState();
+      when(helper.isSignatureValidWithRespectToBuilderIndex(any(), any(), any(), any()))
+          .thenReturn(false);
+      final List<SafeFuture<InternalValidationResult>> results = new ArrayList<>();
+      for (int i = 1; i <= MAX_LOCAL_ONLY_BIDS_PER_BUILDER_AND_PARENT; i++) {
+        results.add(manager.validateAndAddBid(validBid(10_000 + i, 0), RemoteBidOrigin.P2P));
+      }
+      stateFuture.complete(parentState);
+      assertThat(results)
+          .allSatisfy(
+              result ->
+                  assertThat(result)
+                      .isCompletedWithValueMatching(InternalValidationResult::isReject));
+      when(helper.isSignatureValidWithRespectToBuilderIndex(any(), any(), any(), any()))
+          .thenReturn(true);
+      final SignedExecutionPayloadBid localOnly = validBid(10_050, 0);
+
+      assertThat(manager.validateAndAddBid(localOnly, RemoteBidOrigin.P2P))
+          .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+      assertThat(manager.getP2PBidsForSlot(slot)).containsExactly(toRemoteBid(localOnly));
+    }
+
+    private SafeFuture<Optional<BeaconState>> pendingParentState() {
+      final SafeFuture<Optional<BeaconState>> stateFuture = new SafeFuture<>();
+      when(helper.getParentStateInBlockEpoch(slot.decrement(), parentRoot, slot))
+          .thenReturn(stateFuture);
+      return stateFuture;
     }
 
     private SignedExecutionPayloadBid validBid(final long value, final long builderIndex) {

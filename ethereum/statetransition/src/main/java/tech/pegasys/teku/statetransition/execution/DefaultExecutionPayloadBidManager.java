@@ -24,6 +24,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentNavigableMap;
 import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
@@ -94,7 +95,8 @@ public class DefaultExecutionPayloadBidManager
   private final ConcurrentNavigableMap<UInt64, Map<BuilderAndParent, SignedExecutionPayloadBid>>
       bidsBySlot = new ConcurrentSkipListMap<>();
 
-  // Counts the bids which passed local-only validation, i.e. carried a valid builder signature
+  // Counts the bids which passed local-only validation, i.e. carried a valid builder signature,
+  // together with the ones still being validated
   private final ConcurrentNavigableMap<UInt64, Map<BuilderAndParent, Integer>>
       localOnlyBidCountsBySlot = new ConcurrentSkipListMap<>();
 
@@ -183,7 +185,9 @@ public class DefaultExecutionPayloadBidManager
               if (!isProposerConnected(bid)) {
                 return SafeFuture.completedFuture(Optional.<InternalValidationResult>empty());
               }
-              if (hasReachedLocalOnlyBidLimit(bid)) {
+              // The allowance is taken before validating, so bids arriving while earlier ones are
+              // still being validated can't exceed the limit
+              if (!tryReserveLocalOnlyBid(bid)) {
                 LOG.debug(
                     "Bid for slot {} from builder {} not considered for local block production: local-only bid limit of {} reached",
                     bid.getSlot(),
@@ -191,12 +195,15 @@ public class DefaultExecutionPayloadBidManager
                     MAX_LOCAL_ONLY_BIDS_PER_BUILDER_AND_PARENT);
                 return SafeFuture.completedFuture(Optional.<InternalValidationResult>empty());
               }
-              return executionPayloadBidValidator
-                  .validate(signedBid, receivedAtMillis)
+              return SafeFuture.of(
+                      () -> executionPayloadBidValidator.validate(signedBid, receivedAtMillis))
+                  .whenException(__ -> releaseLocalOnlyBid(bid))
                   .thenApply(
                       result -> {
+                        if (!result.isAccept()) {
+                          releaseLocalOnlyBid(bid);
+                        }
                         if (result.isAccept()) {
-                          incrementLocalOnlyBidCount(bid);
                           if (executionPayloadBidGossipValidator.isHigherThanHighestBid(bid)) {
                             addBid(signedBid);
                           }
@@ -223,17 +230,28 @@ public class DefaultExecutionPayloadBidManager
             });
   }
 
-  private boolean hasReachedLocalOnlyBidLimit(final ExecutionPayloadBid bid) {
-    return localOnlyBidCountsBySlot
-            .getOrDefault(bid.getSlot(), Collections.emptyMap())
-            .getOrDefault(builderAndParent(bid), 0)
-        >= MAX_LOCAL_ONLY_BIDS_PER_BUILDER_AND_PARENT;
-  }
-
-  private void incrementLocalOnlyBidCount(final ExecutionPayloadBid bid) {
+  private boolean tryReserveLocalOnlyBid(final ExecutionPayloadBid bid) {
+    final AtomicBoolean reserved = new AtomicBoolean(false);
     localOnlyBidCountsBySlot
         .computeIfAbsent(bid.getSlot(), __ -> new ConcurrentHashMap<>())
-        .merge(builderAndParent(bid), 1, Integer::sum);
+        .compute(
+            builderAndParent(bid),
+            (__, count) -> {
+              final int current = count == null ? 0 : count;
+              if (current >= MAX_LOCAL_ONLY_BIDS_PER_BUILDER_AND_PARENT) {
+                return count;
+              }
+              reserved.set(true);
+              return current + 1;
+            });
+    return reserved.get();
+  }
+
+  private void releaseLocalOnlyBid(final ExecutionPayloadBid bid) {
+    final Map<BuilderAndParent, Integer> counts = localOnlyBidCountsBySlot.get(bid.getSlot());
+    if (counts != null) {
+      counts.computeIfPresent(builderAndParent(bid), (__, count) -> count > 1 ? count - 1 : null);
+    }
   }
 
   private static BuilderAndParent builderAndParent(final ExecutionPayloadBid bid) {
