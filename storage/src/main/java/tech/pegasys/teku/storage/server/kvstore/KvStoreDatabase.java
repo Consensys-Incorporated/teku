@@ -27,6 +27,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -51,6 +52,8 @@ import tech.pegasys.teku.ethereum.pow.api.DepositTreeSnapshot;
 import tech.pegasys.teku.ethereum.pow.api.DepositsFromBlockEvent;
 import tech.pegasys.teku.ethereum.pow.api.MinGenesisTimeBlockEvent;
 import tech.pegasys.teku.infrastructure.ssz.sos.SszDeserializeException;
+import tech.pegasys.teku.infrastructure.time.SystemTimeProvider;
+import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.kzg.KZGProof;
 import tech.pegasys.teku.spec.Spec;
@@ -96,6 +99,7 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.CombinedUpdater;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.FinalizedUpdater;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.HotUpdater;
+import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.SlotKeyedColumn;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDaoAdapter;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.V4FinalizedKvStoreDao;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.V4FinalizedStateSnapshotStorageLogic;
@@ -114,11 +118,17 @@ public class KvStoreDatabase implements Database {
 
   protected static final int TX_BATCH_SIZE = 500;
   protected static final int BLOBS_TX_BATCH_SIZE = 100;
+  // Compacting a pruned range rewrites the files at its edges, so it waits for this many pruned
+  // slots: about 51 minutes on mainnet, or 32768 data column sidecar tombstones
+  static final int MIN_PRUNED_SLOTS_PER_COMPACTION = 256;
+  // Bounds how long one compaction runs, and so how long it holds up the pruner
+  static final long MAX_BYTES_PER_COMPACTION = 256L * 1024 * 1024;
   private static final Logger LOG = LogManager.getLogger();
   protected final Spec spec;
   protected final boolean storeNonCanonicalBlocks;
   @VisibleForTesting final KvStoreCombinedDao dao;
   private final StateStorageMode stateStorageMode;
+  private final Map<SlotKeyedColumn, PrunedSlotRangeCompactor> prunedSlotRangeCompactors;
 
   enum DataColumnSidecarType {
     CANONICAL("canonical"),
@@ -139,12 +149,33 @@ public class KvStoreDatabase implements Database {
       final KvStoreCombinedDao dao,
       final StateStorageMode stateStorageMode,
       final boolean storeNonCanonicalBlocks,
-      final Spec spec) {
+      final Spec spec,
+      final MetricsSystem metricsSystem,
+      final boolean prunedSlotCompactionEnabled) {
     this.dao = dao;
     checkNotNull(spec);
     this.stateStorageMode = stateStorageMode;
     this.storeNonCanonicalBlocks = storeNonCanonicalBlocks;
     this.spec = spec;
+    this.prunedSlotRangeCompactors = new EnumMap<>(SlotKeyedColumn.class);
+    if (!prunedSlotCompactionEnabled) {
+      // Pruning then leaves its tombstones to background compaction
+      return;
+    }
+    final PrunedSlotRangeCompactor.Gauges compactorGauges =
+        PrunedSlotRangeCompactor.Gauges.create(metricsSystem);
+    final TimeProvider timeProvider = new SystemTimeProvider();
+    for (final SlotKeyedColumn column : SlotKeyedColumn.values()) {
+      prunedSlotRangeCompactors.put(
+          column,
+          new PrunedSlotRangeCompactor(
+              dao,
+              column,
+              MIN_PRUNED_SLOTS_PER_COMPACTION,
+              MAX_BYTES_PER_COMPACTION,
+              timeProvider,
+              compactorGauges));
+    }
   }
 
   public static Database createV4(
@@ -156,7 +187,8 @@ public class KvStoreDatabase implements Database {
       final StateStorageMode stateStorageMode,
       final long stateStorageFrequency,
       final boolean storeNonCanonicalBlocks,
-      final Spec spec) {
+      final Spec spec,
+      final boolean prunedSlotCompactionEnabled) {
     final V4FinalizedStateSnapshotStorageLogic<SchemaFinalizedSnapshotStateAdapter>
         finalizedStateStorageLogic =
             new V4FinalizedStateSnapshotStorageLogic<>(stateStorageFrequency);
@@ -166,7 +198,13 @@ public class KvStoreDatabase implements Database {
             hotDao,
             new V4FinalizedKvStoreDao(
                 metricsSystem, finalizedDb, schemaFinalized, finalizedStateStorageLogic));
-    return new KvStoreDatabase(dao, stateStorageMode, storeNonCanonicalBlocks, spec);
+    return new KvStoreDatabase(
+        dao,
+        stateStorageMode,
+        storeNonCanonicalBlocks,
+        spec,
+        metricsSystem,
+        prunedSlotCompactionEnabled);
   }
 
   public static Database createWithStateSnapshots(
@@ -176,7 +214,8 @@ public class KvStoreDatabase implements Database {
       final long stateStorageFrequency,
       final boolean storeNonCanonicalBlocks,
       final Spec spec,
-      final MetricsSystem metricsSystem) {
+      final MetricsSystem metricsSystem,
+      final boolean prunedSlotCompactionEnabled) {
     final V4FinalizedStateSnapshotStorageLogic<SchemaCombinedSnapshotState>
         finalizedStateStorageLogic =
             new V4FinalizedStateSnapshotStorageLogic<>(stateStorageFrequency);
@@ -187,7 +226,8 @@ public class KvStoreDatabase implements Database {
         storeNonCanonicalBlocks,
         spec,
         finalizedStateStorageLogic,
-        metricsSystem);
+        metricsSystem,
+        prunedSlotCompactionEnabled);
   }
 
   public static Database createWithStateTree(
@@ -197,7 +237,8 @@ public class KvStoreDatabase implements Database {
       final StateStorageMode stateStorageMode,
       final boolean storeNonCanonicalBlocks,
       final int maxKnownNodeCacheSize,
-      final Spec spec) {
+      final Spec spec,
+      final boolean prunedSlotCompactionEnabled) {
     final V4FinalizedStateTreeStorageLogic finalizedStateStorageLogic =
         new V4FinalizedStateTreeStorageLogic(metricsSystem, spec, maxKnownNodeCacheSize);
     return create(
@@ -207,7 +248,8 @@ public class KvStoreDatabase implements Database {
         storeNonCanonicalBlocks,
         spec,
         finalizedStateStorageLogic,
-        metricsSystem);
+        metricsSystem,
+        prunedSlotCompactionEnabled);
   }
 
   private static <S extends SchemaCombined> KvStoreDatabase create(
@@ -217,10 +259,17 @@ public class KvStoreDatabase implements Database {
       final boolean storeNonCanonicalBlocks,
       final Spec spec,
       final V4FinalizedStateStorageLogic<S> finalizedStateStorageLogic,
-      final MetricsSystem metricsSystem) {
+      final MetricsSystem metricsSystem,
+      final boolean prunedSlotCompactionEnabled) {
     final CombinedKvStoreDao<S> dao =
         new CombinedKvStoreDao<>(db, schema, finalizedStateStorageLogic, metricsSystem);
-    return new KvStoreDatabase(dao, stateStorageMode, storeNonCanonicalBlocks, spec);
+    return new KvStoreDatabase(
+        dao,
+        stateStorageMode,
+        storeNonCanonicalBlocks,
+        spec,
+        metricsSystem,
+        prunedSlotCompactionEnabled);
   }
 
   @MustBeClosed
@@ -531,6 +580,7 @@ public class KvStoreDatabase implements Database {
           "Last slot to prune {} was lower than the earliest finalized block slot in the database {}",
           lastSlotToPrune,
           earliestFinalizedBlockSlot);
+      continuePrunedSlotCompaction(SlotKeyedColumn.FINALIZED_BLOCKS);
       return lastSlotToPrune;
     }
     try (final Stream<SignedBeaconBlock> stream =
@@ -543,6 +593,7 @@ public class KvStoreDatabase implements Database {
 
     if (blocksToPrune.isEmpty()) {
       LOG.debug("No finalized blocks to prune up to {} slot", lastSlotToPrune);
+      continuePrunedSlotCompaction(SlotKeyedColumn.FINALIZED_BLOCKS);
       return lastSlotToPrune;
     }
 
@@ -562,6 +613,7 @@ public class KvStoreDatabase implements Database {
         blocksToPrune.size(),
         lastPrunedBlockSlot);
     deleteFinalizedBlocks(blocksToPrune, earliestSlotAvailableAfterPrune);
+    compactPrunedSlots(SlotKeyedColumn.FINALIZED_BLOCKS, lastPrunedBlockSlot);
 
     return blocksToPrune.size() < pruneLimit ? lastSlotToPrune : lastPrunedBlockSlot;
   }
@@ -1131,6 +1183,7 @@ public class KvStoreDatabase implements Database {
     final Optional<UInt64> earliestBlobSidecarSlot = getEarliestBlobSidecarSlot();
     if (earliestBlobSidecarSlot.isPresent()
         && earliestBlobSidecarSlot.get().isGreaterThan(lastSlotToPrune)) {
+      continuePrunedSlotCompaction(SlotKeyedColumn.BLOB_SIDECARS);
       return false;
     }
     try (final Stream<SlotAndBlockRootAndBlobIndex> prunableBlobKeys =
@@ -1213,6 +1266,15 @@ public class KvStoreDatabase implements Database {
         earliestBlobSidecarSlot.ifPresent(updater::setEarliestBlobSidecarSlot);
       }
       updater.commit();
+    }
+    final SlotKeyedColumn blobColumn =
+        nonCanonicalBlobSidecars
+            ? SlotKeyedColumn.NON_CANONICAL_BLOB_SIDECARS
+            : SlotKeyedColumn.BLOB_SIDECARS;
+    if (slots.isEmpty()) {
+      continuePrunedSlotCompaction(blobColumn);
+    } else {
+      compactPrunedSlots(blobColumn, slots.getLast());
     }
     LOG.debug("Pruned {} BlobSidecars", pruned);
     // `pruned` will be greater when we reach pruneLimit not on the latest BlobSidecar in a slot
@@ -1716,6 +1778,14 @@ public class KvStoreDatabase implements Database {
 
     if (toPrune.keys().isEmpty()) {
       LOG.debug("No {} data column sidecars to prune", sidecarType.displayName());
+      switch (sidecarType) {
+        case CANONICAL -> {
+          continuePrunedSlotCompaction(SlotKeyedColumn.DATA_COLUMN_SIDECARS);
+          continuePrunedSlotCompaction(SlotKeyedColumn.DATA_COLUMN_SIDECARS_PROOFS);
+        }
+        case NON_CANONICAL ->
+            continuePrunedSlotCompaction(SlotKeyedColumn.NON_CANONICAL_DATA_COLUMN_SIDECARS);
+      }
       return;
     }
 
@@ -1739,6 +1809,16 @@ public class KvStoreDatabase implements Database {
         prunedSlots.forEach(updater::removeDataColumnSidecarsProofs);
       }
       updater.commit();
+    }
+
+    final UInt64 lastPrunedSlot = toPrune.keys().getLast().slot();
+    switch (sidecarType) {
+      case CANONICAL -> {
+        compactPrunedSlots(SlotKeyedColumn.DATA_COLUMN_SIDECARS, lastPrunedSlot);
+        compactPrunedSlots(SlotKeyedColumn.DATA_COLUMN_SIDECARS_PROOFS, lastPrunedSlot);
+      }
+      case NON_CANONICAL ->
+          compactPrunedSlots(SlotKeyedColumn.NON_CANONICAL_DATA_COLUMN_SIDECARS, lastPrunedSlot);
     }
 
     if (toPrune.distinctSlots() >= pruneSlotLimit) {
@@ -1796,6 +1876,20 @@ public class KvStoreDatabase implements Database {
       return streamDataColumnIdentifiers(fromSlot, toSlot);
     }
     return streamNonCanonicalDataColumnIdentifiers(fromSlot, toSlot);
+  }
+
+  private void compactPrunedSlots(final SlotKeyedColumn column, final UInt64 lastPrunedSlot) {
+    final PrunedSlotRangeCompactor compactor = prunedSlotRangeCompactors.get(column);
+    if (compactor != null) {
+      compactor.onPruned(lastPrunedSlot);
+    }
+  }
+
+  private void continuePrunedSlotCompaction(final SlotKeyedColumn column) {
+    final PrunedSlotRangeCompactor compactor = prunedSlotRangeCompactors.get(column);
+    if (compactor != null) {
+      compactor.onNothingPruned();
+    }
   }
 
   private record DataColumnSidecarsToPrune(
@@ -2131,8 +2225,7 @@ public class KvStoreDatabase implements Database {
       final Map<Bytes32, SignedBlindedExecutionPayloadEnvelope> blindedExecutionPayloads,
       final Set<Bytes32> orphanedExecutionPayloadRoots) {
 
-    final Optional<Checkpoint> initialCheckpoint = dao.getAnchor();
-    final Optional<Bytes32> initialBlockRoot = initialCheckpoint.map(Checkpoint::getRoot);
+    final Optional<Bytes32> initialBlockRoot = dao.getAnchor().map(Checkpoint::getRoot);
     // Get previously finalized block to build on top of
     final BeaconBlockSummary baseBlock = getLatestFinalizedBlockOrSummary();
 
@@ -2145,18 +2238,19 @@ public class KvStoreDatabase implements Database {
             .toList();
 
     int i = 0;
-    UInt64 lastSlot = baseBlock.getSlot();
+    // Carried across transactions: a recorder only writes state roots when it accepts a state, so
+    // the next transaction has to resume from the last recorded slot, not from the last block.
+    UInt64 recordedSlot = baseBlock.getSlot();
     while (i < finalizedRoots.size()) {
       final int start = i;
       try (final FinalizedUpdater updater = finalizedUpdater()) {
         final StateRootRecorder recorder =
-            new StateRootRecorder(lastSlot, updater::addFinalizedStateRoot, spec);
+            new StateRootRecorder(recordedSlot, updater::addFinalizedStateRoot, spec);
 
         while (i < finalizedRoots.size() && (i - start) < TX_BATCH_SIZE) {
           final Bytes32 blockRoot = finalizedRoots.get(i);
 
-          final Optional<UInt64> maybeBlockSlot =
-              addFinalizedBlock(blockRoot, finalizedBlocks, updater, initialBlockRoot);
+          addFinalizedBlock(blockRoot, finalizedBlocks, updater, initialBlockRoot);
           updateExecutionPayloadEnvelopeOfFinalizedBlock(
               blockRoot, blindedExecutionPayloads, orphanedExecutionPayloadRoots, updater);
 
@@ -2168,12 +2262,10 @@ public class KvStoreDatabase implements Database {
                     recorder.acceptNextState(state);
                   });
 
-          lastSlot =
-              maybeBlockSlot.orElseGet(
-                  () -> initialCheckpoint.orElseThrow().getEpochStartSlot(spec));
           i++;
         }
         updater.commit();
+        recordedSlot = recorder.getSlot();
         if (i >= TX_BATCH_SIZE) {
           STATUS_LOG.recordedFinalizedBlocks(i, finalizedRoots.size());
         }
@@ -2210,7 +2302,7 @@ public class KvStoreDatabase implements Database {
     }
   }
 
-  private Optional<UInt64> addFinalizedBlock(
+  private void addFinalizedBlock(
       final Bytes32 blockRoot,
       final Map<Bytes32, SignedBeaconBlock> finalizedBlocks,
       final FinalizedUpdater updater,
@@ -2218,22 +2310,20 @@ public class KvStoreDatabase implements Database {
     final SignedBeaconBlock block = finalizedBlocks.get(blockRoot);
     if (block != null) {
       addFinalizedBlock(block, updater);
-      return Optional.of(block.getSlot());
+      return;
     }
 
     final Optional<Bytes> rawBlock = dao.getHotBlockAsSsz(blockRoot);
     if (rawBlock.isPresent()) {
       final UInt64 slot = BeaconBlockInvariants.extractSignedBlockContainerSlot(rawBlock.get());
       updater.addFinalizedBlockRaw(slot, blockRoot, rawBlock.get());
-      return Optional.of(slot);
+      return;
     }
 
     // If block is missing and doesn't match the initial anchor, throw
     if (initialBlockRoot.filter(r -> r.equals(blockRoot)).isEmpty()) {
       throw new IllegalStateException("Missing finalized block");
     }
-
-    return Optional.empty();
   }
 
   /**
