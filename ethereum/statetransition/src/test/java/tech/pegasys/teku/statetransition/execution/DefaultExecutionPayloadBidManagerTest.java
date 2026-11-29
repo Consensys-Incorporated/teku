@@ -22,6 +22,7 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -49,6 +50,7 @@ import tech.pegasys.teku.ethereum.performance.trackers.BlockProductionPerformanc
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.SafeFutureAssert;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -81,6 +83,8 @@ import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.storage.client.ValidatorIsConnectedProvider;
 
 public class DefaultExecutionPayloadBidManagerTest {
+  private static final UInt64 CURRENT_TIME = UInt64.valueOf(10_000);
+
   @SuppressWarnings("unchecked")
   private final Supplier<Optional<ReadOnlyForkChoiceStrategy>> forkChoiceStrategySupplier =
       mock(Supplier.class);
@@ -110,6 +114,8 @@ public class DefaultExecutionPayloadBidManagerTest {
   private final OperationAddedSubscriber<SignedExecutionPayloadBid> operationAddedSubscriber =
       mock(OperationAddedSubscriber.class);
 
+  private final StubTimeProvider timeProvider = StubTimeProvider.withTimeInMillis(CURRENT_TIME);
+
   private final DefaultExecutionPayloadBidManager executionPayloadBidManager =
       new DefaultExecutionPayloadBidManager(
           spec,
@@ -122,7 +128,8 @@ public class DefaultExecutionPayloadBidManagerTest {
           builderBidFetcher,
           bidSelector,
           forkChoiceStrategySupplier,
-          true);
+          true,
+          timeProvider);
 
   @BeforeEach
   public void setup() {
@@ -139,7 +146,8 @@ public class DefaultExecutionPayloadBidManagerTest {
         createBid(UInt64.valueOf(10), dataStructureUtil.randomBytes32(), UInt64.ONE);
     executionPayloadBidManager.onSlot(signedExecutionPayloadBid.getMessage().getSlot());
     final SafeFuture<ValidationResult> validation = new SafeFuture<>();
-    when(executionPayloadBidGossipValidator.validateForGossip(signedExecutionPayloadBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(
+            signedExecutionPayloadBid, CURRENT_TIME))
         .thenReturn(validation);
     final ReadOnlyForkChoiceStrategy forkChoiceStrategy = mock(ReadOnlyForkChoiceStrategy.class);
     final Bytes32 root = dataStructureUtil.randomBytes32();
@@ -157,7 +165,9 @@ public class DefaultExecutionPayloadBidManagerTest {
 
     assertThat(result).isCompletedWithValue(SAVE_FOR_FUTURE);
     assertThat(pendingExecutionPayloadBids.get(signedExecutionPayloadBid.hashTreeRoot()))
-        .contains(new PendingExecutionPayloadBid(signedExecutionPayloadBid, Optional.of(root)));
+        .contains(
+            new PendingExecutionPayloadBid(
+                signedExecutionPayloadBid, Optional.of(root), CURRENT_TIME));
     verify(forkChoiceStrategy)
         .getAncestor(signedExecutionPayloadBid.getMessage().getParentBlockRoot(), UInt64.ZERO);
   }
@@ -169,7 +179,7 @@ public class DefaultExecutionPayloadBidManagerTest {
             ACCEPT, InternalValidationResult.IGNORE, InternalValidationResult.reject("invalid"))) {
       final SignedExecutionPayloadBid signedBid =
           createBid(UInt64.valueOf(10), dataStructureUtil.randomBytes32(), UInt64.ONE);
-      when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+      when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
           .thenReturn(SafeFuture.completedFuture(bidValidationResult(result)));
       assertThat(executionPayloadBidManager.validateAndAddBid(signedBid, RemoteBidOrigin.P2P))
           .isCompletedWithValue(result);
@@ -332,7 +342,8 @@ public class DefaultExecutionPayloadBidManagerTest {
             builderBidFetcher,
             bidSelector,
             forkChoiceStrategySupplier,
-            false);
+            false,
+            timeProvider);
     executionPayloadBidManager.subscribeOperationAdded(operationAddedSubscriber);
 
     final UInt64 slot = UInt64.valueOf(10);
@@ -342,7 +353,7 @@ public class DefaultExecutionPayloadBidManagerTest {
 
     final SignedExecutionPayloadBid p2pBid =
         createBid(slot, parentRoot, parentBlockHash, UInt64.valueOf(300));
-    when(executionPayloadBidGossipValidator.validateForGossip(p2pBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(p2pBid, CURRENT_TIME))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(ACCEPT)));
     SafeFutureAssert.safeJoin(
         executionPayloadBidManager.validateAndAddBid(p2pBid, RemoteBidOrigin.P2P));
@@ -355,7 +366,7 @@ public class DefaultExecutionPayloadBidManagerTest {
 
     final SignedExecutionPayloadBid localCandidate =
         createBid(slot, parentRoot, parentBlockHash, UInt64.valueOf(400));
-    when(executionPayloadBidGossipValidator.validateForGossip(localCandidate))
+    when(executionPayloadBidGossipValidator.validateForGossip(localCandidate, CURRENT_TIME))
         .thenReturn(SafeFuture.completedFuture(new ValidationResult(IGNORE, true)));
     assertThat(executionPayloadBidManager.validateAndAddBid(localCandidate, RemoteBidOrigin.P2P))
         .isCompletedWithValue(IGNORE);
@@ -473,7 +484,7 @@ public class DefaultExecutionPayloadBidManagerTest {
         List.of(ACCEPT, IGNORE, InternalValidationResult.reject("invalid"), SAVE_FOR_FUTURE)) {
       final SignedExecutionPayloadBid signedBid =
           createBid(UInt64.valueOf(10), dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
-      when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+      when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
           .thenReturn(SafeFuture.completedFuture(bidValidationResult(result)));
       assertThat(executionPayloadBidManager.validateAndAddBid(signedBid, RemoteBidOrigin.P2P))
           .isCompletedWithValue(result);
@@ -482,11 +493,64 @@ public class DefaultExecutionPayloadBidManagerTest {
   }
 
   @Test
+  public void validatesGossipBidAtItsArrivalTimestamp() {
+    final SignedExecutionPayloadBid signedBid =
+        createBid(UInt64.valueOf(10), dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
+    final UInt64 receivedAtMillis = UInt64.valueOf(1_234);
+
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, receivedAtMillis))
+        .thenReturn(
+            SafeFuture.completedFuture(bidValidationResult(InternalValidationResult.IGNORE)));
+
+    assertThat(
+            executionPayloadBidManager.validateAndAddBid(
+                signedBid, RemoteBidOrigin.P2P, Optional.of(receivedAtMillis)))
+        .isCompletedWithValue(InternalValidationResult.IGNORE);
+    verify(executionPayloadBidGossipValidator).validateForGossip(signedBid, receivedAtMillis);
+  }
+
+  @Test
+  public void validatesBidWithoutArrivalTimestampAtTheCurrentTime() {
+    final SignedExecutionPayloadBid signedBid =
+        createBid(UInt64.valueOf(10), dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
+
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
+        .thenReturn(SafeFuture.completedFuture(bidValidationResult(ACCEPT)));
+
+    assertThat(executionPayloadBidManager.validateAndAddBid(signedBid, RemoteBidOrigin.BUILDER))
+        .isCompletedWithValue(ACCEPT);
+    verify(executionPayloadBidGossipValidator).validateForGossip(signedBid, CURRENT_TIME);
+  }
+
+  @Test
+  public void retriesBidSavedForFutureWithItsOriginalReceiptTime() {
+    final UInt64 slot = UInt64.valueOf(10);
+    final SignedExecutionPayloadBid signedBid =
+        createBid(slot, dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
+    executionPayloadBidManager.onSlot(slot);
+    final UInt64 receivedAtMillis = UInt64.valueOf(1_234);
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, receivedAtMillis))
+        .thenReturn(SafeFuture.completedFuture(bidValidationResult(SAVE_FOR_FUTURE)))
+        .thenReturn(SafeFuture.completedFuture(bidValidationResult(ACCEPT)));
+    SafeFutureAssert.safeJoin(
+        executionPayloadBidManager.validateAndAddBid(
+            signedBid, RemoteBidOrigin.P2P, Optional.of(receivedAtMillis)));
+
+    timeProvider.advanceTimeByMillis(50);
+    executionPayloadBidManager.onSlot(slot);
+
+    verify(executionPayloadBidGossipValidator, times(2))
+        .validateForGossip(signedBid, receivedAtMillis);
+    verify(receivedExecutionPayloadBidEventsChannelPublisher)
+        .onExecutionPayloadBidValidated(signedBid);
+  }
+
+  @Test
   public void doesNotStoreBidWhenValidationDoesNotAccept() {
     final SignedExecutionPayloadBid signedBid =
         createBid(UInt64.valueOf(10), dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
 
-    when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
         .thenReturn(
             SafeFuture.completedFuture(
                 bidValidationResult(InternalValidationResult.reject("nope"))));
@@ -503,7 +567,7 @@ public class DefaultExecutionPayloadBidManagerTest {
   public void acceptedBuilderBidNotifiesSubscriberAsLocal() {
     final SignedExecutionPayloadBid signedBid =
         createBid(UInt64.valueOf(10), dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
-    when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(ACCEPT)));
 
     SafeFutureAssert.safeJoin(
@@ -516,7 +580,7 @@ public class DefaultExecutionPayloadBidManagerTest {
   public void acceptedP2pBidNotifiesSubscriberAsFromNetwork() {
     final SignedExecutionPayloadBid signedBid =
         createBid(UInt64.valueOf(10), dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
-    when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(ACCEPT)));
 
     SafeFutureAssert.safeJoin(
@@ -542,7 +606,7 @@ public class DefaultExecutionPayloadBidManagerTest {
             throw new RuntimeException(e);
           }
         });
-    when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
         .thenReturn(validationFuture);
 
     final SafeFuture<InternalValidationResult> result =
@@ -567,7 +631,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     final SignedExecutionPayloadBid signedBid =
         createBid(slot, dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
     executionPayloadBidManager.onSlot(slot);
-    when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(SAVE_FOR_FUTURE)))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(ACCEPT)));
 
@@ -584,7 +648,7 @@ public class DefaultExecutionPayloadBidManagerTest {
 
     executionPayloadBidManager.onSlot(slot);
 
-    verify(executionPayloadBidGossipValidator, times(2)).validateForGossip(signedBid);
+    verify(executionPayloadBidGossipValidator, times(2)).validateForGossip(signedBid, CURRENT_TIME);
     verify(receivedExecutionPayloadBidEventsChannelPublisher)
         .onExecutionPayloadBidValidated(signedBid);
     verify(operationAddedSubscriber).onOperationAdded(signedBid, ACCEPT, false);
@@ -596,7 +660,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     final SignedExecutionPayloadBid signedBid =
         createBid(slot, dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
     executionPayloadBidManager.onSlot(slot);
-    when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(SAVE_FOR_FUTURE)))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(SAVE_FOR_FUTURE)))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(ACCEPT)));
@@ -606,7 +670,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     executionPayloadBidManager.onSlot(slot);
     executionPayloadBidManager.onSlot(slot);
 
-    verify(executionPayloadBidGossipValidator, times(3)).validateForGossip(signedBid);
+    verify(executionPayloadBidGossipValidator, times(3)).validateForGossip(signedBid, CURRENT_TIME);
     verify(receivedExecutionPayloadBidEventsChannelPublisher)
         .onExecutionPayloadBidValidated(signedBid);
     verify(operationAddedSubscriber).onOperationAdded(signedBid, ACCEPT, false);
@@ -629,7 +693,7 @@ public class DefaultExecutionPayloadBidManagerTest {
 
     // Queue the bids in an order that is neither the expected retry order nor its reverse
     for (final SignedExecutionPayloadBid signedBid : List.of(midBid, lowBid, highBid)) {
-      when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+      when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
           .thenReturn(SafeFuture.completedFuture(bidValidationResult(SAVE_FOR_FUTURE)))
           .thenReturn(SafeFuture.completedFuture(bidValidationResult(ACCEPT)));
       SafeFutureAssert.safeJoin(
@@ -641,9 +705,9 @@ public class DefaultExecutionPayloadBidManagerTest {
     executionPayloadBidManager.onSlot(slot);
 
     final InOrder inOrder = inOrder(executionPayloadBidGossipValidator);
-    inOrder.verify(executionPayloadBidGossipValidator).validateForGossip(highBid);
-    inOrder.verify(executionPayloadBidGossipValidator).validateForGossip(midBid);
-    inOrder.verify(executionPayloadBidGossipValidator).validateForGossip(lowBid);
+    inOrder.verify(executionPayloadBidGossipValidator).validateForGossip(highBid, CURRENT_TIME);
+    inOrder.verify(executionPayloadBidGossipValidator).validateForGossip(midBid, CURRENT_TIME);
+    inOrder.verify(executionPayloadBidGossipValidator).validateForGossip(lowBid, CURRENT_TIME);
     inOrder.verifyNoMoreInteractions();
   }
 
@@ -653,7 +717,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     final SignedExecutionPayloadBid signedBid =
         createBid(slot, dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
     executionPayloadBidManager.onSlot(slot);
-    when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(SAVE_FOR_FUTURE)))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(SAVE_FOR_FUTURE)))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(ACCEPT)));
@@ -674,14 +738,14 @@ public class DefaultExecutionPayloadBidManagerTest {
     final SignedExecutionPayloadBid signedBid =
         createBid(slot, dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
     executionPayloadBidManager.onSlot(slot);
-    when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(SAVE_FOR_FUTURE)));
 
     SafeFutureAssert.safeJoin(
         executionPayloadBidManager.validateAndAddBid(signedBid, RemoteBidOrigin.P2P));
     executionPayloadBidManager.onSlot(slot.plus(1));
 
-    verify(executionPayloadBidGossipValidator).validateForGossip(signedBid);
+    verify(executionPayloadBidGossipValidator).validateForGossip(signedBid, CURRENT_TIME);
     verify(receivedExecutionPayloadBidEventsChannelPublisher, never())
         .onExecutionPayloadBidValidated(signedBid);
   }
@@ -692,7 +756,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     final SignedExecutionPayloadBid signedBid =
         createBid(slot, dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
     executionPayloadBidManager.onSlot(slot);
-    when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(SAVE_FOR_FUTURE)))
         .thenReturn(
             SafeFuture.completedFuture(bidValidationResult(InternalValidationResult.IGNORE)));
@@ -702,7 +766,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     executionPayloadBidManager.onSlot(slot);
     executionPayloadBidManager.onSlot(slot);
 
-    verify(executionPayloadBidGossipValidator, times(2)).validateForGossip(signedBid);
+    verify(executionPayloadBidGossipValidator, times(2)).validateForGossip(signedBid, CURRENT_TIME);
     assertThat(executionPayloadBidManager.getP2PBidsForSlot(slot)).isEmpty();
     verifyNoInteractions(
         operationAddedSubscriber, receivedExecutionPayloadBidEventsChannelPublisher);
@@ -714,7 +778,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     final SignedExecutionPayloadBid signedBid =
         createBid(slot, dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
     executionPayloadBidManager.onSlot(slot);
-    when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(SAVE_FOR_FUTURE)))
         .thenReturn(
             SafeFuture.completedFuture(
@@ -725,7 +789,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     executionPayloadBidManager.onSlot(slot);
     executionPayloadBidManager.onSlot(slot);
 
-    verify(executionPayloadBidGossipValidator, times(2)).validateForGossip(signedBid);
+    verify(executionPayloadBidGossipValidator, times(2)).validateForGossip(signedBid, CURRENT_TIME);
   }
 
   @Test
@@ -736,7 +800,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     final SignedExecutionPayloadBid signedBid =
         createBid(slot, dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
     executionPayloadBidManager.onSlot(slot);
-    when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(SAVE_FOR_FUTURE)))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(ACCEPT)));
 
@@ -744,7 +808,7 @@ public class DefaultExecutionPayloadBidManagerTest {
         executionPayloadBidManager.validateAndAddBid(signedBid, RemoteBidOrigin.BUILDER));
     executionPayloadBidManager.onOperationAdded(preferences, ACCEPT, true);
 
-    verify(executionPayloadBidGossipValidator, times(2)).validateForGossip(signedBid);
+    verify(executionPayloadBidGossipValidator, times(2)).validateForGossip(signedBid, CURRENT_TIME);
     verify(receivedExecutionPayloadBidEventsChannelPublisher)
         .onExecutionPayloadBidValidated(signedBid);
   }
@@ -755,7 +819,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     final SignedExecutionPayloadBid signedBid =
         createBid(UInt64.valueOf(10), parentBlock.getRoot(), UInt64.valueOf(100));
     executionPayloadBidManager.onSlot(signedBid.getMessage().getSlot());
-    when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(SAVE_FOR_FUTURE)))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(ACCEPT)));
 
@@ -763,7 +827,7 @@ public class DefaultExecutionPayloadBidManagerTest {
         executionPayloadBidManager.validateAndAddBid(signedBid, RemoteBidOrigin.P2P));
     executionPayloadBidManager.onBlockImported(parentBlock, false);
 
-    verify(executionPayloadBidGossipValidator, times(2)).validateForGossip(signedBid);
+    verify(executionPayloadBidGossipValidator, times(2)).validateForGossip(signedBid, CURRENT_TIME);
     verify(executionPayloadBidCircuitBreaker).observeImportedBlock(parentBlock);
     verify(receivedExecutionPayloadBidEventsChannelPublisher)
         .onExecutionPayloadBidValidated(signedBid);
@@ -777,7 +841,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     final SignedExecutionPayloadBid signedBid =
         createBid(UInt64.valueOf(10), parentBlock.getRoot(), UInt64.valueOf(100));
     executionPayloadBidManager.onSlot(signedBid.getMessage().getSlot());
-    when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(SAVE_FOR_FUTURE)))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(ACCEPT)));
 
@@ -785,7 +849,7 @@ public class DefaultExecutionPayloadBidManagerTest {
         executionPayloadBidManager.validateAndAddBid(signedBid, RemoteBidOrigin.P2P));
     executionPayloadBidManager.onExecutionPayloadImported(executionPayload, false);
 
-    verify(executionPayloadBidGossipValidator, times(2)).validateForGossip(signedBid);
+    verify(executionPayloadBidGossipValidator, times(2)).validateForGossip(signedBid, CURRENT_TIME);
     verify(receivedExecutionPayloadBidEventsChannelPublisher)
         .onExecutionPayloadBidValidated(signedBid);
   }
@@ -799,7 +863,7 @@ public class DefaultExecutionPayloadBidManagerTest {
         createBid(UInt64.valueOf(10), parentBlock.getRoot(), UInt64.valueOf(100));
     executionPayloadBidManager.onSlot(signedBid.getMessage().getSlot());
     final SafeFuture<ValidationResult> retryResult = new SafeFuture<>();
-    when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(SAVE_FOR_FUTURE)))
         .thenReturn(retryResult);
 
@@ -808,7 +872,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     executionPayloadBidManager.onBlockImported(parentBlock, false);
     executionPayloadBidManager.onExecutionPayloadImported(executionPayload, false);
 
-    verify(executionPayloadBidGossipValidator, times(2)).validateForGossip(signedBid);
+    verify(executionPayloadBidGossipValidator, times(2)).validateForGossip(signedBid, CURRENT_TIME);
     retryResult.complete(bidValidationResult(ACCEPT));
     verify(receivedExecutionPayloadBidEventsChannelPublisher)
         .onExecutionPayloadBidValidated(signedBid);
@@ -883,8 +947,10 @@ public class DefaultExecutionPayloadBidManagerTest {
         createBid(slot, parentRoot, parentHash, UInt64.valueOf(200), UInt64.ONE);
     final SafeFuture<ValidationResult> lowerValidation = new SafeFuture<>();
     final SafeFuture<ValidationResult> higherValidation = new SafeFuture<>();
-    when(executionPayloadBidGossipValidator.validateForGossip(lower)).thenReturn(lowerValidation);
-    when(executionPayloadBidGossipValidator.validateForGossip(higher)).thenReturn(higherValidation);
+    when(executionPayloadBidGossipValidator.validateForGossip(lower, CURRENT_TIME))
+        .thenReturn(lowerValidation);
+    when(executionPayloadBidGossipValidator.validateForGossip(higher, CURRENT_TIME))
+        .thenReturn(higherValidation);
     final SafeFuture<InternalValidationResult> lowerResult =
         executionPayloadBidManager.validateAndAddBid(lower, RemoteBidOrigin.P2P);
     final SafeFuture<InternalValidationResult> higherResult =
@@ -946,7 +1012,8 @@ public class DefaultExecutionPayloadBidManagerTest {
   class ConnectedProposer {
     private final UInt64 slot = UInt64.valueOf(10);
     private final UInt64 gasLimit = UInt64.valueOf(60_000_000);
-    private final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
+    private final SignedBeaconBlock parentBlock = dataStructureUtil.randomSignedBeaconBlock(9);
+    private final Bytes32 parentRoot = parentBlock.getRoot();
     private final Bytes32 parentHash = dataStructureUtil.randomBytes32();
     private final Bytes32 randao = dataStructureUtil.randomBytes32();
     private final GossipValidationHelper helper = mock(GossipValidationHelper.class);
@@ -955,11 +1022,13 @@ public class DefaultExecutionPayloadBidManagerTest {
     private final ValidatorIsConnectedProvider connectedProvider =
         mock(ValidatorIsConnectedProvider.class);
     private final ExecutionPayloadBidValidator localValidator =
-        new ExecutionPayloadBidValidator(spec, helper, preferencesManager);
+        spy(new ExecutionPayloadBidValidator(spec, helper, preferencesManager));
+    private final ExecutionPayloadBidGossipValidator gossipValidator =
+        spy(new ExecutionPayloadBidGossipValidator(helper, preferencesManager, localValidator, 1));
     private final DefaultExecutionPayloadBidManager manager =
         new DefaultExecutionPayloadBidManager(
             spec,
-            new ExecutionPayloadBidGossipValidator(helper, preferencesManager, localValidator, 1),
+            gossipValidator,
             localValidator,
             connectedProvider,
             executionPayloadBidCircuitBreaker,
@@ -968,7 +1037,8 @@ public class DefaultExecutionPayloadBidManagerTest {
             builderBidFetcher,
             bidSelector,
             forkChoiceStrategySupplier,
-            true);
+            true,
+            timeProvider);
     private final ProposerPreferences preferences =
         SchemaDefinitionsGloas.required(spec.atSlot(slot).getSchemaDefinitions())
             .getProposerPreferencesSchema()
@@ -1000,6 +1070,7 @@ public class DefaultExecutionPayloadBidManagerTest {
                         }
                       }));
       when(helper.isSlotCurrentOrNext(slot)).thenReturn(true);
+      when(helper.isPreviousSlotPayloadAttestationDeadlineReached(any(), any())).thenReturn(true);
       when(helper.getSlotForBlockRoot(parentRoot)).thenReturn(Optional.of(slot.decrement()));
       when(helper.isWithinParentProposerLookahead(slot, slot.decrement())).thenReturn(true);
       when(helper.getShufflingDependentRoot(parentRoot, slot))
@@ -1103,17 +1174,104 @@ public class DefaultExecutionPayloadBidManagerTest {
     }
 
     @Test
+    void localDeferralsPreserveReceiptTimeAndIsolationAcrossRetryEvents() {
+      when(helper.getBuilderBidLimit(any(), any(), any())).thenReturn(UInt64.valueOf(2));
+      final SignedExecutionPayloadBid first = validBid(1000, 0);
+      assertThat(manager.validateAndAddBid(first, RemoteBidOrigin.P2P))
+          .isCompletedWithValue(ACCEPT);
+      clearInvocations(operationAddedSubscriber, receivedExecutionPayloadBidEventsChannelPublisher);
+      final SignedExecutionPayloadBid candidate = validBid(1001, 0);
+      final UInt64 receivedAtMillis = UInt64.valueOf(1_234);
+      final ReadOnlyForkChoiceStrategy forkChoiceStrategy = mock(ReadOnlyForkChoiceStrategy.class);
+      when(forkChoiceStrategySupplier.get()).thenReturn(Optional.of(forkChoiceStrategy));
+      when(forkChoiceStrategy.getAncestor(parentRoot, UInt64.ZERO))
+          .thenReturn(Optional.of(preferences.getDependentRoot()));
+      when(helper.getGasLimitForExecutionPayload(parentRoot, parentHash))
+          .thenReturn(Optional.empty());
+      final PendingExecutionPayloadBid expectedPending =
+          new PendingExecutionPayloadBid(
+              candidate, Optional.of(preferences.getDependentRoot()), receivedAtMillis, true);
+
+      assertThat(
+              manager.validateAndAddBid(
+                  candidate, RemoteBidOrigin.P2P, Optional.of(receivedAtMillis)))
+          .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+      assertThat(pendingExecutionPayloadBids.get(candidate.hashTreeRoot()))
+          .contains(expectedPending);
+      verifyNoInteractions(
+          operationAddedSubscriber, receivedExecutionPayloadBidEventsChannelPublisher);
+
+      final SchemaDefinitionsGloas schemas =
+          SchemaDefinitionsGloas.required(spec.atSlot(slot).getSchemaDefinitions());
+      final SignedProposerPreferences signedPreferences =
+          schemas
+              .getSignedProposerPreferencesSchema()
+              .create(preferences, dataStructureUtil.randomSignature());
+      final SignedExecutionPayloadEnvelope parentPayload =
+          dataStructureUtil.randomSignedExecutionPayloadEnvelopeForBlock(parentBlock);
+      final List<Runnable> retryEvents =
+          List.of(
+              () -> manager.onSlot(slot),
+              () -> manager.onOperationAdded(signedPreferences, ACCEPT, true),
+              () -> manager.onBlockImported(parentBlock, false),
+              () -> manager.onExecutionPayloadImported(parentPayload, false));
+
+      for (final Runnable retry : retryEvents) {
+        clearInvocations(gossipValidator, localValidator);
+        timeProvider.advanceTimeByMillis(50);
+        retry.run();
+
+        assertThat(pendingExecutionPayloadBids.size()).isEqualTo(1);
+        assertThat(pendingExecutionPayloadBids.get(candidate.hashTreeRoot()))
+            .contains(expectedPending);
+        assertThat(manager.getP2PBidsForSlot(slot)).containsExactly(toRemoteBid(first));
+        verify(localValidator).validate(candidate, receivedAtMillis);
+        verify(gossipValidator, never()).validateForGossip(any(), any());
+        verify(gossipValidator, never()).validate(any(), any());
+        verifyNoInteractions(
+            operationAddedSubscriber, receivedExecutionPayloadBidEventsChannelPublisher);
+      }
+
+      clearInvocations(gossipValidator, localValidator);
+      when(helper.getGasLimitForExecutionPayload(parentRoot, parentHash))
+          .thenReturn(Optional.of(gasLimit));
+      timeProvider.advanceTimeByMillis(50);
+      manager.onExecutionPayloadImported(parentPayload, false);
+
+      assertThat(pendingExecutionPayloadBids.size()).isZero();
+      assertThat(manager.getP2PBidsForSlot(slot)).containsExactly(toRemoteBid(candidate));
+      verify(localValidator).validate(candidate, receivedAtMillis);
+      verify(gossipValidator, never()).validateForGossip(any(), any());
+      verify(gossipValidator, never()).validate(any(), any());
+      verifyNoInteractions(
+          operationAddedSubscriber, receivedExecutionPayloadBidEventsChannelPublisher);
+      assertThat(manager.validateAndAddBid(validBid(1010, 0), RemoteBidOrigin.P2P))
+          .isCompletedWithValue(ACCEPT);
+    }
+
+    @Test
     void localDeferralDoesNotReenterGossipAfterHighestBidEviction() {
       when(helper.getBuilderBidLimit(any(), any(), any())).thenReturn(UInt64.valueOf(2));
       final SignedExecutionPayloadBid first = validBid(1000, 0);
       assertThat(manager.validateAndAddBid(first, RemoteBidOrigin.P2P))
           .isCompletedWithValue(ACCEPT);
       final SignedExecutionPayloadBid candidate = validBid(1001, 0);
+      final UInt64 receivedAtMillis = UInt64.valueOf(1_234);
       when(helper.getGasLimitForExecutionPayload(parentRoot, parentHash))
           .thenReturn(Optional.empty());
-      assertThat(manager.validateAndAddBid(candidate, RemoteBidOrigin.P2P))
+      assertThat(
+              manager.validateAndAddBid(
+                  candidate, RemoteBidOrigin.P2P, Optional.of(receivedAtMillis)))
           .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
       assertThat(pendingExecutionPayloadBids.size()).isEqualTo(1);
+      assertThat(pendingExecutionPayloadBids.get(candidate.hashTreeRoot()))
+          .hasValueSatisfying(
+              pending -> {
+                assertThat(pending.receivedAtMillis()).isEqualTo(receivedAtMillis);
+                assertThat(pending.localOnly()).isTrue();
+              });
+      verify(gossipValidator).validateForGossip(candidate, receivedAtMillis);
+      verify(localValidator).validate(candidate, receivedAtMillis);
 
       final SafeFuture<Optional<BeaconState>> parentState =
           helper.getParentStateInBlockEpoch(slot.decrement(), parentRoot, slot);
@@ -1132,14 +1290,22 @@ public class DefaultExecutionPayloadBidManagerTest {
                     validBid(2000, 0, otherHash, otherRoot), RemoteBidOrigin.P2P))
             .isCompletedWithValue(ACCEPT);
       }
-      clearInvocations(operationAddedSubscriber, receivedExecutionPayloadBidEventsChannelPublisher);
+      clearInvocations(
+          gossipValidator,
+          localValidator,
+          operationAddedSubscriber,
+          receivedExecutionPayloadBidEventsChannelPublisher);
       when(helper.getGasLimitForExecutionPayload(parentRoot, parentHash))
           .thenReturn(Optional.of(gasLimit));
 
+      timeProvider.advanceTimeByMillis(50);
       manager.onSlot(slot);
 
       assertThat(pendingExecutionPayloadBids.size()).isZero();
       assertThat(manager.getP2PBidsForSlot(slot)).contains(toRemoteBid(candidate));
+      verify(localValidator).validate(candidate, receivedAtMillis);
+      verify(gossipValidator, never()).validateForGossip(any(), any());
+      verify(gossipValidator, never()).validate(any(), any());
       verifyNoInteractions(
           operationAddedSubscriber, receivedExecutionPayloadBidEventsChannelPublisher);
       assertThat(manager.validateAndAddBid(validBid(1010, 0), RemoteBidOrigin.P2P))
@@ -1432,7 +1598,7 @@ public class DefaultExecutionPayloadBidManagerTest {
 
   private void addAcceptedBid(
       final DefaultExecutionPayloadBidManager manager, final SignedExecutionPayloadBid signedBid) {
-    when(executionPayloadBidGossipValidator.validateForGossip(signedBid))
+    when(executionPayloadBidGossipValidator.validateForGossip(signedBid, CURRENT_TIME))
         .thenReturn(SafeFuture.completedFuture(bidValidationResult(ACCEPT)));
     SafeFutureAssert.safeJoin(manager.validateAndAddBid(signedBid, RemoteBidOrigin.P2P));
   }

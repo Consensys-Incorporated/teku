@@ -61,11 +61,18 @@ public class ExecutionPayloadBidGossipValidator {
     this.minBidIncrementPercentage = minBidIncrementPercentage;
   }
 
-  public SafeFuture<InternalValidationResult> validate(final SignedExecutionPayloadBid signedBid) {
-    return validateForGossip(signedBid).thenApply(ValidationResult::gossipValidationResult);
+  /**
+   * @param receivedAtMillis the time the bid was received. It decides whether the bid was received
+   *     too early, so a bid is not judged by the time validation happens to run.
+   */
+  public SafeFuture<InternalValidationResult> validate(
+      final SignedExecutionPayloadBid signedBid, final UInt64 receivedAtMillis) {
+    return validateForGossip(signedBid, receivedAtMillis)
+        .thenApply(ValidationResult::gossipValidationResult);
   }
 
-  public SafeFuture<ValidationResult> validateForGossip(final SignedExecutionPayloadBid signedBid) {
+  public SafeFuture<ValidationResult> validateForGossip(
+      final SignedExecutionPayloadBid signedBid, final UInt64 receivedAtMillis) {
     final ExecutionPayloadBid bid = signedBid.getMessage();
     final BidParent bidParent =
         new BidParent(bid.getSlot(), bid.getParentBlockHash(), bid.getParentBlockRoot());
@@ -76,7 +83,8 @@ public class ExecutionPayloadBidGossipValidator {
       return completedFuture(notHigherBid(bid, existingBidValue));
     }
 
-    final InternalValidationResult fieldsResult = bidValidator.validateBidFields(bid);
+    final InternalValidationResult fieldsResult =
+        bidValidator.validateBidFields(bid, receivedAtMillis);
     if (!fieldsResult.isAccept()) {
       return completedFuture(result(bid, fieldsResult));
     }

@@ -47,6 +47,7 @@ import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.ssz.SszMutableList;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -85,6 +86,7 @@ import tech.pegasys.teku.storage.client.ValidatorIsConnectedProvider;
 @TestSpecContext(milestone = {SpecMilestone.GLOAS})
 public class ExecutionPayloadBidGossipValidatorTest {
   private static final int MIN_BID_INCREMENT_PERCENTAGE = 1;
+  private static final UInt64 RECEIVED_AT = UInt64.valueOf(1_500);
   private static final UInt64 DEFAULT_GAS_LIMIT = UInt64.valueOf(60_000_000);
   private static final UInt64 PROPOSER_INDEX = UInt64.valueOf(5);
 
@@ -94,6 +96,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
   private final GossipValidationHelper gossipValidationHelper = mock(GossipValidationHelper.class);
   private final ProposerPreferencesManager proposerPreferencesManager =
       mock(ProposerPreferencesManager.class);
+  private final StubTimeProvider timeProvider = StubTimeProvider.withTimeInMillis(0);
   private ExecutionPayloadBidGossipValidator bidValidator;
   private ExecutionPayloadBidValidator localBidValidator;
   private DataStructureUtil dataStructureUtil;
@@ -174,6 +177,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
         .thenReturn(Optional.of(proposerPreferences));
 
     when(gossipValidationHelper.isSlotCurrentOrNext(slot)).thenReturn(true);
+    when(gossipValidationHelper.isPreviousSlotPayloadAttestationDeadlineReached(any(), any()))
+        .thenReturn(true);
     when(gossipValidationHelper.isWithinParentProposerLookahead(any(), any())).thenReturn(true);
     when(gossipValidationHelper.getShufflingDependentRoot(parentBlockRoot, slot))
         .thenReturn(Optional.of(dependentRoot));
@@ -223,7 +228,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
             null,
             null,
             () -> Optional.of(forkChoiceStrategy),
-            true);
+            true,
+            timeProvider);
     manager.onSlot(slot);
     when(proposerPreferencesManager.getProposerPreferences(slot, dependentRoot))
         .thenReturn(Optional.empty());
@@ -292,7 +298,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
             null,
             null,
             () -> Optional.of(forkChoiceStrategy),
-            true);
+            true,
+            timeProvider);
     manager.onSlot(slot);
     when(gossipValidationHelper.getSlotForBlockRoot(parentBlockRoot)).thenReturn(Optional.empty());
     when(forkChoiceStrategy.getAncestor(eq(parentBlockRoot), any())).thenReturn(Optional.empty());
@@ -337,7 +344,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.getParentStateInBlockEpoch(slot.decrement(), parentBlockRoot, slot))
         .thenReturn(stateFuture);
 
-    final SafeFuture<InternalValidationResult> result = bidValidator.validate(signedBid);
+    final SafeFuture<InternalValidationResult> result =
+        bidValidator.validate(signedBid, RECEIVED_AT);
 
     assertThat(result).isNotDone();
     verify(gossipValidationHelper).getShufflingDependentRoot(parentBlockRoot, slot);
@@ -371,7 +379,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
             null,
             null,
             () -> Optional.of(forkChoiceStrategy),
-            true);
+            true,
+            timeProvider);
     manager.onSlot(slot);
     when(gossipValidationHelper.getParentStateInBlockEpoch(slot.decrement(), parentBlockRoot, slot))
         .thenReturn(SafeFuture.completedFuture(Optional.empty()));
@@ -423,7 +432,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
             null,
             null,
             () -> Optional.of(forkChoiceStrategy),
-            true);
+            true,
+            timeProvider);
     manager.onSlot(slot);
     when(proposerPreferencesManager.getProposerPreferences(slot, dependentRoot))
         .thenReturn(Optional.empty());
@@ -470,7 +480,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
             null,
             null,
             () -> Optional.of(forkChoiceStrategy),
-            true);
+            true,
+            timeProvider);
     manager.onSlot(slot);
     when(gossipValidationHelper.getGasLimitForExecutionPayload(parentBlockRoot, parentBlockHash))
         .thenReturn(Optional.empty());
@@ -497,7 +508,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
   void shouldAccept() {
     try (final LogCaptor logCaptor =
         LogCaptor.forClass(ExecutionPayloadBidGossipValidator.class, Level.TRACE)) {
-      assertThatSafeFuture(bidValidator.validate(signedBid)).isCompletedWithValue(ACCEPT);
+      assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
+          .isCompletedWithValue(ACCEPT);
       assertThat(logCaptor.getTraceLogs().getFirst())
           .isEqualTo(
               "ExecutionPayloadBid Gossip Validation Result: ACCEPT, context: "
@@ -511,7 +523,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
         dataStructureUtil.randomSignedExecutionPayloadBid(UInt64.ONE);
     when(gossipValidationHelper.isSlotCurrentOrNext(bidWithPayment.getMessage().getSlot()))
         .thenReturn(true);
-    assertThatSafeFuture(bidValidator.validate(bidWithPayment))
+    assertThatSafeFuture(bidValidator.validate(bidWithPayment, RECEIVED_AT))
         .isCompletedWithValue(
             rejectBid(
                 bidWithPayment,
@@ -526,7 +538,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final UInt64 bidSlot = bidWithPayment.getMessage().getSlot();
     when(gossipValidationHelper.isSlotCurrentOrNext(bidSlot)).thenReturn(false);
 
-    assertThatSafeFuture(bidValidator.validate(bidWithPayment))
+    assertThatSafeFuture(bidValidator.validate(bidWithPayment, RECEIVED_AT))
         .isCompletedWithValue(
             ignoreBid(
                 bidWithPayment, "must be for current or next slot but was for slot %s", bidSlot));
@@ -536,9 +548,54 @@ public class ExecutionPayloadBidGossipValidatorTest {
   @TestTemplate
   void shouldIgnore_whenSlotIsNotCurrentOrNext() {
     when(gossipValidationHelper.isSlotCurrentOrNext(slot)).thenReturn(false);
-    assertThatSafeFuture(bidValidator.validate(signedBid))
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
         .isCompletedWithValue(
             ignoreBid(signedBid, "must be for current or next slot but was for slot %s", slot));
+  }
+
+  @TestTemplate
+  void shouldIgnore_whenReceivedBeforePreviousSlotPayloadAttestationDeadline() {
+    when(gossipValidationHelper.isPreviousSlotPayloadAttestationDeadlineReached(slot, RECEIVED_AT))
+        .thenReturn(false);
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
+        .isCompletedWithValue(
+            ignoreBid(
+                signedBid,
+                "received before the payload attestation deadline of the previous slot"));
+    verify(gossipValidationHelper, never()).getParentStateInBlockEpoch(any(), any(), any());
+  }
+
+  @TestTemplate
+  void shouldJudgeBidTimingByArrivalTimestamp() {
+    final UInt64 earlyArrival = UInt64.valueOf(1_000);
+    final UInt64 onTimeArrival = UInt64.valueOf(2_000);
+    when(gossipValidationHelper.isPreviousSlotPayloadAttestationDeadlineReached(slot, earlyArrival))
+        .thenReturn(false);
+
+    assertThatSafeFuture(bidValidator.validate(signedBid, earlyArrival))
+        .isCompletedWithValue(
+            ignoreBid(
+                signedBid,
+                "received before the payload attestation deadline of the previous slot"));
+    assertThatSafeFuture(bidValidator.validate(signedBid, onTimeArrival))
+        .isCompletedWithValue(ACCEPT);
+  }
+
+  @TestTemplate
+  void shouldIgnoreEarlyBidBeforeRejectingExecutionPayment() {
+    final SignedExecutionPayloadBid bidWithPayment =
+        dataStructureUtil.randomSignedExecutionPayloadBid(UInt64.ONE);
+    final UInt64 bidSlot = bidWithPayment.getMessage().getSlot();
+    when(gossipValidationHelper.isSlotCurrentOrNext(bidSlot)).thenReturn(true);
+    when(gossipValidationHelper.isPreviousSlotPayloadAttestationDeadlineReached(
+            bidSlot, RECEIVED_AT))
+        .thenReturn(false);
+
+    assertThatSafeFuture(bidValidator.validate(bidWithPayment, RECEIVED_AT))
+        .isCompletedWithValue(
+            ignoreBid(
+                bidWithPayment,
+                "received before the payload attestation deadline of the previous slot"));
   }
 
   @TestTemplate
@@ -547,7 +604,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.isWithinParentProposerLookahead(slot, parentBlockSlot))
         .thenReturn(false);
 
-    assertThatSafeFuture(bidValidator.validate(signedBid))
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
         .isCompletedWithValue(
             ignoreBid(signedBid, "bid's slot is past the parent's proposer lookahead"));
   }
@@ -559,7 +616,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SignedExecutionPayloadBid bidWithTooManyBlobCommitments =
         signedBidWithBlobKzgCommitments(maxBlobsPerBlock + 1);
 
-    assertThatSafeFuture(bidValidator.validate(bidWithTooManyBlobCommitments))
+    assertThatSafeFuture(bidValidator.validate(bidWithTooManyBlobCommitments, RECEIVED_AT))
         .isCompletedWithValue(
             rejectBid(
                 bidWithTooManyBlobCommitments,
@@ -574,7 +631,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SignedExecutionPayloadBid bidWithInvalidBuilderIndex =
         signedBidForParent(parentBlockHash, parentBlockRoot, invalidBuilderIndex, bid.getValue());
 
-    assertThatSafeFuture(bidValidator.validate(bidWithInvalidBuilderIndex))
+    assertThatSafeFuture(bidValidator.validate(bidWithInvalidBuilderIndex, RECEIVED_AT))
         .isCompletedWithValue(
             rejectBid(
                 bidWithInvalidBuilderIndex,
@@ -594,7 +651,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.getRandaoMixForCurrentEpoch(stateWithNonPayloadBuilder, slot))
         .thenReturn(bid.getPrevRandao());
 
-    assertThatSafeFuture(bidValidator.validate(signedBid))
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
         .isCompletedWithValue(
             rejectBid(
                 signedBid,
@@ -608,7 +665,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
   void shouldSaveForFuture_whenProposerPreferencesNotSeen() {
     when(proposerPreferencesManager.getProposerPreferences(slot, dependentRoot))
         .thenReturn(Optional.empty());
-    assertThatSafeFuture(bidValidator.validate(signedBid))
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
         .isCompletedWithValue(
             saveBidForFuture(
                 signedBid, "no proposer preferences available; saving for future processing"));
@@ -620,7 +677,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.getShufflingDependentRoot(parentBlockRoot, slot))
         .thenReturn(Optional.empty());
 
-    assertThatSafeFuture(bidValidator.validate(signedBid))
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
         .isCompletedWithValue(
             saveBidForFuture(
                 signedBid,
@@ -633,7 +690,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(proposerPreferencesManager.getProposerPreferences(slot, dependentRoot))
         .thenReturn(Optional.empty());
 
-    assertThatSafeFuture(bidValidator.validate(signedBid))
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
         .isCompletedWithValue(
             saveBidForFuture(
                 signedBid, "no proposer preferences available; saving for future processing"));
@@ -648,7 +705,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(proposerPreferencesManager.getProposerPreferences(slot, dependentRoot))
         .thenReturn(Optional.of(mismatchedPreferences));
 
-    assertThatSafeFuture(bidValidator.validate(signedBid))
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
         .isCompletedWithValue(
             ignoreBid(
                 signedBid,
@@ -668,7 +725,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.getGasLimitForExecutionPayload(parentBlockRoot, parentBlockHash))
         .thenReturn(Optional.of(parentGasLimit));
 
-    assertThatSafeFuture(bidValidator.validate(bidWithGasLimit))
+    assertThatSafeFuture(bidValidator.validate(bidWithGasLimit, RECEIVED_AT))
         .isCompletedWithValue(
             ignoreBid(
                 bidWithGasLimit,
@@ -689,7 +746,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.getGasLimitForExecutionPayload(parentBlockRoot, parentBlockHash))
         .thenReturn(Optional.of(parentGasLimit));
 
-    assertThatSafeFuture(bidValidator.validate(bidWithGasLimit)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(bidWithGasLimit, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
   }
 
   @TestTemplate
@@ -702,7 +760,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.getGasLimitForExecutionPayload(parentBlockRoot, parentBlockHash))
         .thenReturn(Optional.of(parentGasLimit));
 
-    assertThatSafeFuture(bidValidator.validate(bidWithGasLimit))
+    assertThatSafeFuture(bidValidator.validate(bidWithGasLimit, RECEIVED_AT))
         .isCompletedWithValue(
             ignoreBid(
                 bidWithGasLimit,
@@ -722,7 +780,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.getGasLimitForExecutionPayload(parentBlockRoot, parentBlockHash))
         .thenReturn(Optional.of(parentGasLimit));
 
-    assertThatSafeFuture(bidValidator.validate(bidWithGasLimit)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(bidWithGasLimit, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
   }
 
   @TestTemplate
@@ -737,7 +796,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
             parentBlockHash);
     try (final LogCaptor logCaptor =
         LogCaptor.forClass(ExecutionPayloadBidGossipValidator.class, Level.TRACE)) {
-      assertThatSafeFuture(bidValidator.validate(signedBid)).isCompletedWithValue(expectedResult);
+      assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
+          .isCompletedWithValue(expectedResult);
       assertThat(logCaptor.getTraceLogs().getFirst())
           .isEqualTo(formatBidValidationLog(expectedResult));
     }
@@ -746,13 +806,14 @@ public class ExecutionPayloadBidGossipValidatorTest {
 
   @TestTemplate
   void shouldIgnore_whenBuilderBidLimitReached() {
-    assertThatSafeFuture(bidValidator.validate(signedBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
     // A higher bid from the same builder for the same slot and parent, so only the bid limit check
     // can trigger
     final SignedExecutionPayloadBid higherBid =
         bidFromBuilder(builderIndex, bid.getValue().times(2));
     mockBidValidation(higherBid);
-    assertThatSafeFuture(bidValidator.validate(higherBid))
+    assertThatSafeFuture(bidValidator.validate(higherBid, RECEIVED_AT))
         .isCompletedWithValue(
             ignoreBid(
                 higherBid,
@@ -765,13 +826,14 @@ public class ExecutionPayloadBidGossipValidatorTest {
 
   @TestTemplate
   void shouldStopGossipValidationAtBidLimit() {
-    assertThatSafeFuture(bidValidator.validate(signedBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
     final SignedExecutionPayloadBid higherBid =
         bidFromBuilder(builderIndex, bid.getValue().times(2));
     mockBidValidation(higherBid);
     clearInvocations(gossipValidationHelper);
 
-    assertThatSafeFuture(bidValidator.validate(higherBid))
+    assertThatSafeFuture(bidValidator.validate(higherBid, RECEIVED_AT))
         .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
     verify(gossipValidationHelper, never())
         .isSignatureValidWithRespectToBuilderIndex(any(), any(), any(), any());
@@ -781,13 +843,13 @@ public class ExecutionPayloadBidGossipValidatorTest {
   void shouldStopGossipValidationAtMinimumIncrement() {
     final SignedExecutionPayloadBid first = bidFromBuilder(builderIndex, UInt64.valueOf(10_000));
     mockBidValidation(first);
-    assertThatSafeFuture(bidValidator.validate(first)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(first, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
     final SignedExecutionPayloadBid higherBid =
         bidFromBuilder(builderIndex, UInt64.valueOf(10_001));
     mockBidValidation(higherBid);
     clearInvocations(gossipValidationHelper);
 
-    assertThatSafeFuture(bidValidator.validate(higherBid))
+    assertThatSafeFuture(bidValidator.validate(higherBid, RECEIVED_AT))
         .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
     verify(gossipValidationHelper, never()).getParentStateInBlockEpoch(any(), any(), any());
   }
@@ -797,7 +859,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
 
     final SignedExecutionPayloadBid firstBid = bidFromBuilder(builderIndex, UInt64.valueOf(10_000));
     mockBidValidation(firstBid);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
 
     for (final long value : new long[] {20_000, 30_000}) {
       final SignedExecutionPayloadBid improvingBid =
@@ -814,7 +876,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
 
     final SignedExecutionPayloadBid firstBid = bidFromBuilder(builderIndex, UInt64.valueOf(10_000));
     mockBidValidation(firstBid);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
 
     for (final long value : new long[] {10_001, 10_002}) {
       final SignedExecutionPayloadBid improvingBid =
@@ -828,13 +890,13 @@ public class ExecutionPayloadBidGossipValidatorTest {
   void shouldIgnoreEqualOrLowerBidsWithoutLocalValidation() {
     final SignedExecutionPayloadBid firstBid = bidFromBuilder(builderIndex, UInt64.valueOf(10_000));
     mockBidValidation(firstBid);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
 
     for (final long value : new long[] {10_000, 9_999}) {
       final SignedExecutionPayloadBid nonImprovingBid =
           bidFromBuilder(builderIndex, UInt64.valueOf(value));
       mockBidValidation(nonImprovingBid);
-      assertThatSafeFuture(bidValidator.validateForGossip(nonImprovingBid))
+      assertThatSafeFuture(bidValidator.validateForGossip(nonImprovingBid, RECEIVED_AT))
           .isCompletedWithValueMatching(
               result ->
                   result.gossipValidationResult().isIgnore() && !result.requiresLocalValidation());
@@ -850,7 +912,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
   void shouldIgnoreInvalidSignatureBeyondBidLimitAndFailLocalValidation() {
     final SignedExecutionPayloadBid firstBid = bidFromBuilder(builderIndex, UInt64.valueOf(10_000));
     mockBidValidation(firstBid);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
 
     final SignedExecutionPayloadBid higherBid =
         bidFromBuilder(builderIndex, UInt64.valueOf(20_000));
@@ -858,11 +920,11 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.isSignatureValidWithRespectToBuilderIndex(
             any(), any(), any(), any()))
         .thenReturn(false);
-    assertThatSafeFuture(bidValidator.validateForGossip(higherBid))
+    assertThatSafeFuture(bidValidator.validateForGossip(higherBid, RECEIVED_AT))
         .isCompletedWithValueMatching(
             result ->
                 result.gossipValidationResult().isIgnore() && result.requiresLocalValidation());
-    assertThatSafeFuture(localBidValidator.validate(higherBid))
+    assertThatSafeFuture(localBidValidator.validate(higherBid, RECEIVED_AT))
         .isCompletedWithValueMatching(InternalValidationResult::isReject);
 
     when(gossipValidationHelper.isSignatureValidWithRespectToBuilderIndex(
@@ -877,18 +939,18 @@ public class ExecutionPayloadBidGossipValidatorTest {
         .thenReturn(UInt64.valueOf(2));
     final SignedExecutionPayloadBid firstBid = bidFromBuilder(builderIndex, UInt64.valueOf(10_000));
     mockBidValidation(firstBid);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
 
     final SignedExecutionPayloadBid higherBid =
         bidFromBuilder(builderIndex, UInt64.valueOf(10_001));
     mockBidValidation(higherBid);
     when(gossipValidationHelper.getRandaoMixForCurrentEpoch(postState, slot))
         .thenReturn(dataStructureUtil.randomBytes32());
-    assertThatSafeFuture(bidValidator.validateForGossip(higherBid))
+    assertThatSafeFuture(bidValidator.validateForGossip(higherBid, RECEIVED_AT))
         .isCompletedWithValueMatching(
             result ->
                 result.gossipValidationResult().isIgnore() && result.requiresLocalValidation());
-    assertThatSafeFuture(localBidValidator.validate(higherBid))
+    assertThatSafeFuture(localBidValidator.validate(higherBid, RECEIVED_AT))
         .isCompletedWithValueMatching(InternalValidationResult::isReject);
 
     mockBidValidation(higherBid);
@@ -896,7 +958,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SignedExecutionPayloadBid gossipEligible =
         bidFromBuilder(builderIndex, UInt64.valueOf(10_100));
     mockBidValidation(gossipEligible);
-    assertThatSafeFuture(bidValidator.validate(gossipEligible)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(gossipEligible, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
   }
 
   @TestTemplate
@@ -905,17 +968,17 @@ public class ExecutionPayloadBidGossipValidatorTest {
         .thenReturn(UInt64.valueOf(2));
     final SignedExecutionPayloadBid firstBid = bidFromBuilder(builderIndex, UInt64.valueOf(10_000));
     mockBidValidation(firstBid);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
 
     final SignedExecutionPayloadBid higherBid =
         bidFromBuilder(builderIndex, UInt64.valueOf(10_001));
     mockBidValidation(higherBid);
     when(gossipValidationHelper.isActiveBuilder(builderIndex, postState, slot)).thenReturn(false);
-    assertThatSafeFuture(bidValidator.validateForGossip(higherBid))
+    assertThatSafeFuture(bidValidator.validateForGossip(higherBid, RECEIVED_AT))
         .isCompletedWithValueMatching(
             result ->
                 result.gossipValidationResult().isIgnore() && result.requiresLocalValidation());
-    assertThatSafeFuture(localBidValidator.validate(higherBid))
+    assertThatSafeFuture(localBidValidator.validate(higherBid, RECEIVED_AT))
         .isCompletedWithValueMatching(InternalValidationResult::isReject);
   }
 
@@ -925,7 +988,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
         .thenReturn(UInt64.valueOf(2));
     final SignedExecutionPayloadBid firstBid = bidFromBuilder(builderIndex, UInt64.valueOf(10_000));
     mockBidValidation(firstBid);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
 
     final SignedExecutionPayloadBid higherBid =
         bidFromBuilder(builderIndex, UInt64.valueOf(10_001));
@@ -933,11 +996,11 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.isSignatureValidWithRespectToBuilderIndex(
             any(), any(), any(), any()))
         .thenReturn(false);
-    assertThatSafeFuture(bidValidator.validateForGossip(higherBid))
+    assertThatSafeFuture(bidValidator.validateForGossip(higherBid, RECEIVED_AT))
         .isCompletedWithValueMatching(
             result ->
                 result.gossipValidationResult().isIgnore() && result.requiresLocalValidation());
-    assertThatSafeFuture(localBidValidator.validate(higherBid))
+    assertThatSafeFuture(localBidValidator.validate(higherBid, RECEIVED_AT))
         .isCompletedWithValueMatching(InternalValidationResult::isReject);
   }
 
@@ -945,7 +1008,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
   void shouldIgnoreUnaffordableLocalCandidate() {
     final SignedExecutionPayloadBid firstBid = bidFromBuilder(builderIndex, UInt64.valueOf(10_000));
     mockBidValidation(firstBid);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
 
     final SignedExecutionPayloadBid higherBid =
         bidFromBuilder(builderIndex, UInt64.valueOf(10_001));
@@ -953,11 +1016,11 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.builderHasEnoughBalanceForBid(
             UInt64.valueOf(10_001), builderIndex, postState, slot))
         .thenReturn(false);
-    assertThatSafeFuture(bidValidator.validateForGossip(higherBid))
+    assertThatSafeFuture(bidValidator.validateForGossip(higherBid, RECEIVED_AT))
         .isCompletedWithValueMatching(
             result ->
                 result.gossipValidationResult().isIgnore() && result.requiresLocalValidation());
-    assertThatSafeFuture(localBidValidator.validate(higherBid))
+    assertThatSafeFuture(localBidValidator.validate(higherBid, RECEIVED_AT))
         .isCompletedWithValue(ignoreBid(higherBid, "value exceeds the builder's excess balance"));
 
     when(gossipValidationHelper.builderHasEnoughBalanceForBid(
@@ -977,13 +1040,14 @@ public class ExecutionPayloadBidGossipValidatorTest {
       final SignedExecutionPayloadBid bidWithinLimit =
           bidFromBuilder(builderIndex, UInt64.valueOf(10_000L * i));
       mockBidValidation(bidWithinLimit);
-      assertThatSafeFuture(bidValidator.validate(bidWithinLimit)).isCompletedWithValue(ACCEPT);
+      assertThatSafeFuture(bidValidator.validate(bidWithinLimit, RECEIVED_AT))
+          .isCompletedWithValue(ACCEPT);
     }
 
     // A higher bid past the limit is ignored, so only the bid limit check can trigger
     final SignedExecutionPayloadBid extraBid = bidFromBuilder(builderIndex, UInt64.valueOf(50_000));
     mockBidValidation(extraBid);
-    assertThatSafeFuture(bidValidator.validate(extraBid))
+    assertThatSafeFuture(bidValidator.validate(extraBid, RECEIVED_AT))
         .isCompletedWithValue(
             ignoreBid(
                 extraBid,
@@ -999,7 +1063,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.getBuilderBidLimit(builderIndex, postState, slot))
         .thenReturn(UInt64.ZERO);
 
-    assertThatSafeFuture(bidValidator.validate(signedBid))
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
         .isCompletedWithValue(
             ignoreBid(
                 signedBid,
@@ -1012,26 +1076,30 @@ public class ExecutionPayloadBidGossipValidatorTest {
 
   @TestTemplate
   void shouldAcceptBidsFromSameBuilderForDifferentParentBlockRoots() {
-    assertThatSafeFuture(bidValidator.validate(signedBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
 
     final SignedExecutionPayloadBid bidForDifferentParent =
         signedBidForParent(
             parentBlockHash, dataStructureUtil.randomBytes32(), builderIndex, bid.getValue());
     mockBidValidation(bidForDifferentParent);
 
-    assertThatSafeFuture(bidValidator.validate(bidForDifferentParent)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(bidForDifferentParent, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
   }
 
   @TestTemplate
   void shouldAcceptBidsFromSameBuilderForDifferentParentBlockHashes() {
-    assertThatSafeFuture(bidValidator.validate(signedBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
 
     final SignedExecutionPayloadBid bidForDifferentParent =
         signedBidForParent(
             dataStructureUtil.randomBytes32(), parentBlockRoot, builderIndex, bid.getValue());
     mockBidValidation(bidForDifferentParent);
 
-    assertThatSafeFuture(bidValidator.validate(bidForDifferentParent)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(bidForDifferentParent, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
   }
 
   @TestTemplate
@@ -1045,8 +1113,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
     mockBidValidation(firstBid);
     mockBidValidation(bidForDifferentParentRoot);
 
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
-    assertThatSafeFuture(bidValidator.validate(bidForDifferentParentRoot))
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(bidForDifferentParentRoot, RECEIVED_AT))
         .isCompletedWithValue(ACCEPT);
   }
 
@@ -1056,7 +1124,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SignedExecutionPayloadBid lowerValueBid = bidFromBuilder(builderIndex, lowerValue);
 
     mockBidValidation(lowerValueBid);
-    assertThatSafeFuture(bidValidator.validate(lowerValueBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(lowerValueBid, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
 
     final UInt64 differentBuilderIndex = builderIndex.plus(1);
     final UInt64 higherValue =
@@ -1069,7 +1138,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
             any(), eq(higherValueInvalidBid.getMessage().getBuilderIndex()), any(), any()))
         .thenReturn(false);
 
-    assertThatSafeFuture(bidValidator.validate(higherValueInvalidBid))
+    assertThatSafeFuture(bidValidator.validate(higherValueInvalidBid, RECEIVED_AT))
         .isCompletedWithValue(
             rejectBid(higherValueInvalidBid, "invalid execution payload bid signature"));
 
@@ -1080,7 +1149,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
         bidFromBuilder(intermediateBidBuilderIndex, intermediateValue);
 
     mockBidValidation(intermediateValueValidBid);
-    assertThatSafeFuture(bidValidator.validate(intermediateValueValidBid))
+    assertThatSafeFuture(bidValidator.validate(intermediateValueValidBid, RECEIVED_AT))
         .isCompletedWithValue(ACCEPT);
   }
 
@@ -1088,7 +1157,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
   void shouldSaveForFuture_whenParentExecutionContextIsUnknown() {
     when(gossipValidationHelper.getGasLimitForExecutionPayload(parentBlockRoot, parentBlockHash))
         .thenReturn(Optional.empty());
-    assertThatSafeFuture(bidValidator.validate(signedBid))
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
         .isCompletedWithValue(
             saveBidForFuture(
                 signedBid,
@@ -1108,7 +1177,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
             parentBlockRoot);
     try (final LogCaptor logCaptor =
         LogCaptor.forClass(ExecutionPayloadBidGossipValidator.class, Level.TRACE)) {
-      assertThatSafeFuture(bidValidator.validate(signedBid))
+      assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
           .isCompletedWithValue(ignore(expectedMessage));
       assertThat(logCaptor.getTraceLogs().getFirst())
           .isEqualTo(formatBidValidationLog(ignore(expectedMessage)));
@@ -1136,7 +1205,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
       when(gossipValidationHelper.getSlotForBlockRoot(previousEpochRoot))
           .thenReturn(Optional.of(previousEpochStartSlot.plus(rootIndex % slotsPerEpoch)));
 
-      assertThatSafeFuture(bidValidator.validate(offHeadBid))
+      assertThatSafeFuture(bidValidator.validate(offHeadBid, RECEIVED_AT))
           .isCompletedWithValue(
               ignoreBid(
                   offHeadBid,
@@ -1156,7 +1225,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.getParentStateInBlockEpoch(slot.decrement(), parentBlockRoot, slot))
         .thenReturn(stateFuture);
 
-    final SafeFuture<InternalValidationResult> result = bidValidator.validate(signedBid);
+    final SafeFuture<InternalValidationResult> result =
+        bidValidator.validate(signedBid, RECEIVED_AT);
 
     assertThat(result).isNotDone();
     when(gossipValidationHelper.isBidCompatibleWithHead(bid)).thenReturn(false);
@@ -1174,7 +1244,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
   @TestTemplate
   void shouldSaveForFuture_whenParentBlockIsNotAvailable() {
     when(gossipValidationHelper.getSlotForBlockRoot(parentBlockRoot)).thenReturn(Optional.empty());
-    assertThatSafeFuture(bidValidator.validate(signedBid))
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
         .isCompletedWithValue(
             saveBidForFuture(
                 signedBid,
@@ -1187,7 +1257,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
   void shouldReject_whenBidSlotIsNotGreaterThanParentBlockSlot() {
     when(gossipValidationHelper.getSlotForBlockRoot(parentBlockRoot)).thenReturn(Optional.of(slot));
 
-    assertThatSafeFuture(bidValidator.validate(signedBid))
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
         .isCompletedWithValue(
             rejectBid(signedBid, "slot %s is not greater than parent block slot %s", slot, slot));
   }
@@ -1197,7 +1267,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SignedExecutionPayloadBid bidWithMatchingBlockHashes =
         signedBidWithBlockHash(parentBlockHash);
 
-    assertThatSafeFuture(bidValidator.validate(bidWithMatchingBlockHashes))
+    assertThatSafeFuture(bidValidator.validate(bidWithMatchingBlockHashes, RECEIVED_AT))
         .isCompletedWithValue(
             rejectBid(bidWithMatchingBlockHashes, "block hash and parent block hash are the same"));
   }
@@ -1206,7 +1276,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
   void shouldSaveForFuture_whenStateIsUnavailable() {
     when(gossipValidationHelper.getParentStateInBlockEpoch(slot.decrement(), parentBlockRoot, slot))
         .thenReturn(SafeFuture.completedFuture(Optional.empty()));
-    assertThatSafeFuture(bidValidator.validate(signedBid))
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
         .isCompletedWithValue(
             saveBidForFuture(
                 signedBid,
@@ -1220,7 +1290,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final Bytes32 incorrectRandaoMix = dataStructureUtil.randomBytes32();
     when(gossipValidationHelper.getRandaoMixForCurrentEpoch(postState, slot))
         .thenReturn(incorrectRandaoMix);
-    assertThatSafeFuture(bidValidator.validate(signedBid))
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
         .isCompletedWithValue(
             rejectBid(
                 signedBid,
@@ -1232,7 +1302,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
   @TestTemplate
   void shouldReject_whenBuilderIndexIsInvalid() {
     when(gossipValidationHelper.isActiveBuilder(builderIndex, postState, slot)).thenReturn(false);
-    assertThatSafeFuture(bidValidator.validate(signedBid))
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
         .isCompletedWithValue(
             rejectBid(
                 signedBid, "builder index %s is not valid, active, and non-slashed", builderIndex));
@@ -1246,7 +1316,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.builderHasEnoughBalanceForBid(
             bidValue, builderIndex, postState, slot))
         .thenReturn(false);
-    assertThatSafeFuture(bidValidator.validate(insufficientBalanceBid))
+    assertThatSafeFuture(bidValidator.validate(insufficientBalanceBid, RECEIVED_AT))
         .isCompletedWithValue(
             ignoreBid(insufficientBalanceBid, "value exceeds the builder's excess balance"));
   }
@@ -1263,10 +1333,49 @@ public class ExecutionPayloadBidGossipValidatorTest {
         .thenReturn(Optional.of(parentEnvelopeWithExits(matchingExit)));
     mockBidValidation(bidBuildingOnLatestPayload);
 
-    assertThatSafeFuture(bidValidator.validate(bidBuildingOnLatestPayload))
+    assertThatSafeFuture(bidValidator.validate(bidBuildingOnLatestPayload, RECEIVED_AT))
         .isCompletedWithValue(
             ignoreBid(
                 bidBuildingOnLatestPayload, "parent payload may exit builder %s", builderIndex));
+  }
+
+  @TestTemplate
+  void shouldIgnoreLocalCandidates_whenParentPayloadMayExitBuilder() {
+    final SignedExecutionPayloadBid first =
+        signedBidForParent(
+            getLatestPayloadBlockHash(), parentBlockRoot, builderIndex, UInt64.valueOf(10_000));
+    when(gossipValidationHelper.getRecentlyImportedExecutionPayload(parentBlockRoot))
+        .thenReturn(Optional.of(parentEnvelopeWithExits()));
+    mockBidValidation(first);
+    assertThatSafeFuture(bidValidator.validate(first, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
+    final Builder builder = getBuilder(builderIndex);
+    final BuilderExitRequest matchingExit =
+        schemaDefinitions
+            .getBuilderExitRequestSchema()
+            .create(builder.getExecutionAddress(), builder.getPublicKey());
+    when(gossipValidationHelper.getRecentlyImportedExecutionPayload(parentBlockRoot))
+        .thenReturn(Optional.of(parentEnvelopeWithExits(matchingExit)));
+
+    // The first candidate misses the minimum increment; the second exceeds the builder's quota.
+    for (final long value : new long[] {10_001, 20_000}) {
+      when(gossipValidationHelper.getBuilderBidLimit(any(), any(), any()))
+          .thenReturn(UInt64.valueOf(value == 10_001 ? 2 : 1));
+      final SignedExecutionPayloadBid candidate =
+          signedBidForParent(
+              getLatestPayloadBlockHash(), parentBlockRoot, builderIndex, UInt64.valueOf(value));
+      mockBidValidation(candidate);
+      clearInvocations(gossipValidationHelper);
+
+      assertThatSafeFuture(bidValidator.validateForGossip(candidate, RECEIVED_AT))
+          .isCompletedWithValueMatching(
+              result ->
+                  result.gossipValidationResult().isIgnore() && result.requiresLocalValidation());
+      verify(gossipValidationHelper, never()).getRecentlyImportedExecutionPayload(any());
+
+      assertThatSafeFuture(localBidValidator.validate(candidate, RECEIVED_AT))
+          .isCompletedWithValue(
+              ignoreBid(candidate, "parent payload may exit builder %s", builderIndex));
+    }
   }
 
   @TestTemplate
@@ -1289,7 +1398,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
             Optional.of(parentEnvelopeWithExits(matchingAddressOnly, matchingPublicKeyOnly)));
     mockBidValidation(bidBuildingOnLatestPayload);
 
-    assertThatSafeFuture(bidValidator.validate(bidBuildingOnLatestPayload))
+    assertThatSafeFuture(bidValidator.validate(bidBuildingOnLatestPayload, RECEIVED_AT))
         .isCompletedWithValue(ACCEPT);
   }
 
@@ -1309,7 +1418,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
         .thenReturn(Optional.of(parentEnvelopeWithExits(matchingExit)));
     mockBidValidation(bidBuildingOnDifferentPayload);
 
-    assertThatSafeFuture(bidValidator.validate(bidBuildingOnDifferentPayload))
+    assertThatSafeFuture(bidValidator.validate(bidBuildingOnDifferentPayload, RECEIVED_AT))
         .isCompletedWithValue(ACCEPT);
   }
 
@@ -1320,7 +1429,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
         .thenReturn(Optional.empty());
     mockBidValidation(bidBuildingOnLatestPayload);
 
-    assertThatSafeFuture(bidValidator.validate(bidBuildingOnLatestPayload))
+    assertThatSafeFuture(bidValidator.validate(bidBuildingOnLatestPayload, RECEIVED_AT))
         .isCompletedWithValue(
             saveBidForFuture(
                 bidBuildingOnLatestPayload,
@@ -1335,7 +1444,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
         .thenReturn(Optional.empty());
     mockBidValidation(bidBuildingOnLatestPayload);
 
-    assertThatSafeFuture(bidValidator.validate(bidBuildingOnLatestPayload))
+    assertThatSafeFuture(bidValidator.validate(bidBuildingOnLatestPayload, RECEIVED_AT))
         .isCompletedWithValue(ACCEPT);
   }
 
@@ -1348,7 +1457,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
         rejectBid(signedBid, "invalid execution payload bid signature");
     try (final LogCaptor logCaptor =
         LogCaptor.forClass(ExecutionPayloadBidGossipValidator.class, Level.TRACE)) {
-      assertThatSafeFuture(bidValidator.validateForGossip(signedBid))
+      assertThatSafeFuture(bidValidator.validateForGossip(signedBid, RECEIVED_AT))
           .isCompletedWithValue(new ValidationResult(expectedResult, false));
       assertThat(logCaptor.getTraceLogs().getFirst())
           .isEqualTo(formatBidValidationLog(expectedResult));
@@ -1357,7 +1466,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
 
   @TestTemplate
   void shouldIgnoreSeenBid() {
-    assertThatSafeFuture(bidValidator.validate(signedBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
     verify(gossipValidationHelper).getGasLimitForExecutionPayload(parentBlockRoot, parentBlockHash);
     verify(gossipValidationHelper).getParentStateInBlockEpoch(any(), any(), any());
     verify(gossipValidationHelper)
@@ -1367,7 +1477,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SignedExecutionPayloadBid higherBid =
         bidFromBuilder(builderIndex, bid.getValue().times(2));
     mockBidValidation(higherBid);
-    assertThatSafeFuture(bidValidator.validate(higherBid))
+    assertThatSafeFuture(bidValidator.validate(higherBid, RECEIVED_AT))
         .isCompletedWithValue(
             ignoreBid(
                 higherBid,
@@ -1387,7 +1497,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.isSignatureValidWithRespectToBuilderIndex(
             any(), any(), any(), any()))
         .thenReturn(false);
-    assertThatSafeFuture(bidValidator.validate(signedBid))
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
         .isCompletedWithValue(rejectBid(signedBid, "invalid execution payload bid signature"));
 
     // Fix the signature mock and try again
@@ -1396,7 +1506,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
         .thenReturn(true);
 
     // It should be accepted now, not ignored
-    assertThatSafeFuture(bidValidator.validate(signedBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(signedBid, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
   }
 
   @TestTemplate
@@ -1409,7 +1520,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
         .thenReturn(slowStateFuture);
 
     // Start validating the first bid (it will wait on slowStateFuture)
-    final SafeFuture<InternalValidationResult> firstBidResult = bidValidator.validate(signedBid);
+    final SafeFuture<InternalValidationResult> firstBidResult =
+        bidValidator.validate(signedBid, RECEIVED_AT);
 
     // Reset the mock to return completed future for subsequent calls
     when(gossipValidationHelper.getParentStateInBlockEpoch(slot.decrement(), parentBlockRoot, slot))
@@ -1420,7 +1532,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SignedExecutionPayloadBid secondBid =
         bidFromBuilder(builderIndex, bid.getValue().dividedBy(2));
     mockBidValidation(secondBid);
-    final SafeFuture<InternalValidationResult> secondBidResult = bidValidator.validate(secondBid);
+    final SafeFuture<InternalValidationResult> secondBidResult =
+        bidValidator.validate(secondBid, RECEIVED_AT);
 
     // Wait for second bid to fully complete and use up the builder's bid limit
     assertThatSafeFuture(secondBidResult).isCompletedWithValue(ACCEPT);
@@ -1449,13 +1562,15 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.getParentStateInBlockEpoch(slot.decrement(), parentBlockRoot, slot))
         .thenReturn(stateFuture);
 
-    final SafeFuture<InternalValidationResult> lowerBidResult = bidValidator.validate(lowerBid);
+    final SafeFuture<InternalValidationResult> lowerBidResult =
+        bidValidator.validate(lowerBid, RECEIVED_AT);
     assertThat(lowerBidResult).isNotDone();
 
     final SignedExecutionPayloadBid higherBid =
         bidFromBuilder(builderIndex.plus(1), UInt64.valueOf(11_000));
     mockBidValidation(higherBid);
-    assertThatSafeFuture(bidValidator.validate(higherBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(higherBid, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
 
     stateFuture.complete(Optional.of(postState));
     assertThatSafeFuture(lowerBidResult)
@@ -1469,7 +1584,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
         bidFromBuilder(builderIndex.plus(2), UInt64.valueOf(11_050));
     mockBidValidation(intermediateBid);
     clearInvocations(gossipValidationHelper);
-    assertThatSafeFuture(bidValidator.validate(intermediateBid))
+    assertThatSafeFuture(bidValidator.validate(intermediateBid, RECEIVED_AT))
         .isCompletedWithValue(
             ignoreBid(
                 intermediateBid,
@@ -1482,7 +1597,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SignedExecutionPayloadBid winningFollowUp =
         bidFromBuilder(builderIndex, UInt64.valueOf(12_000));
     mockBidValidation(winningFollowUp);
-    assertThatSafeFuture(bidValidator.validate(winningFollowUp)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(winningFollowUp, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
   }
 
   @TestTemplate
@@ -1492,7 +1608,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SafeFuture<Optional<BeaconState>> firstStateFuture = new SafeFuture<>();
     when(gossipValidationHelper.getParentStateInBlockEpoch(slot.decrement(), parentBlockRoot, slot))
         .thenReturn(firstStateFuture);
-    final SafeFuture<InternalValidationResult> firstBidResult = bidValidator.validate(firstBid);
+    final SafeFuture<InternalValidationResult> firstBidResult =
+        bidValidator.validate(firstBid, RECEIVED_AT);
     assertThat(firstBidResult).isNotDone();
 
     final SignedExecutionPayloadBid duplicateBid =
@@ -1502,7 +1619,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     when(gossipValidationHelper.getParentStateInBlockEpoch(slot.decrement(), parentBlockRoot, slot))
         .thenReturn(duplicateStateFuture);
     final SafeFuture<InternalValidationResult> duplicateBidResult =
-        bidValidator.validate(duplicateBid);
+        bidValidator.validate(duplicateBid, RECEIVED_AT);
     assertThat(duplicateBidResult).isNotDone();
 
     firstStateFuture.complete(Optional.of(postState));
@@ -1521,7 +1638,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SignedExecutionPayloadBid qualifyingBid =
         bidFromBuilder(builderIndex.plus(1), UInt64.valueOf(10_100));
     mockBidValidation(qualifyingBid);
-    assertThatSafeFuture(bidValidator.validate(qualifyingBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(qualifyingBid, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
   }
 
   @TestTemplate
@@ -1542,12 +1660,13 @@ public class ExecutionPayloadBidGossipValidatorTest {
         .thenAnswer(
             __ -> {
               if (secondBidStarted.compareAndSet(false, true)) {
-                secondBidResult.set(bidValidator.validate(secondBid));
+                secondBidResult.set(bidValidator.validate(secondBid, RECEIVED_AT));
               }
               return true;
             });
 
-    final SafeFuture<InternalValidationResult> firstBidResult = bidValidator.validate(firstBid);
+    final SafeFuture<InternalValidationResult> firstBidResult =
+        bidValidator.validate(firstBid, RECEIVED_AT);
 
     assertThatSafeFuture(secondBidResult.get()).isCompletedWithValue(ACCEPT);
     assertThatSafeFuture(firstBidResult)
@@ -1569,12 +1688,13 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SafeFuture<Optional<BeaconState>> stateFuture = new SafeFuture<>();
     when(gossipValidationHelper.getParentStateInBlockEpoch(slot.decrement(), parentBlockRoot, slot))
         .thenReturn(stateFuture);
-    final SafeFuture<ValidationResult> higherBidResult = bidValidator.validateForGossip(higherBid);
+    final SafeFuture<ValidationResult> higherBidResult =
+        bidValidator.validateForGossip(higherBid, RECEIVED_AT);
     assertThat(higherBidResult).isNotDone();
 
     final SignedExecutionPayloadBid lowerBid = bidFromBuilder(builderIndex, UInt64.valueOf(10_000));
     mockBidValidation(lowerBid);
-    assertThatSafeFuture(bidValidator.validate(lowerBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(lowerBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
 
     stateFuture.complete(Optional.of(postState));
     assertThatSafeFuture(higherBidResult)
@@ -1593,13 +1713,15 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SafeFuture<Optional<BeaconState>> stateFuture = new SafeFuture<>();
     when(gossipValidationHelper.getParentStateInBlockEpoch(slot.decrement(), parentBlockRoot, slot))
         .thenReturn(stateFuture);
-    final SafeFuture<ValidationResult> inFlightResult = bidValidator.validateForGossip(inFlightBid);
+    final SafeFuture<ValidationResult> inFlightResult =
+        bidValidator.validateForGossip(inFlightBid, RECEIVED_AT);
     assertThat(inFlightResult).isNotDone();
 
     final SignedExecutionPayloadBid concurrentBid =
         bidFromBuilder(builderIndex, UInt64.valueOf(10_200));
     mockBidValidation(concurrentBid);
-    assertThatSafeFuture(bidValidator.validate(concurrentBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(concurrentBid, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
 
     stateFuture.complete(Optional.of(postState));
     assertThatSafeFuture(inFlightResult)
@@ -1610,7 +1732,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SignedExecutionPayloadBid thresholdBid =
         bidFromBuilder(builderIndex, UInt64.valueOf(10_302));
     mockBidValidation(thresholdBid);
-    assertThatSafeFuture(bidValidator.validate(thresholdBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(thresholdBid, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
   }
 
   @TestTemplate
@@ -1619,33 +1742,36 @@ public class ExecutionPayloadBidGossipValidatorTest {
         .thenReturn(UInt64.valueOf(3));
     final SignedExecutionPayloadBid firstBid = bidFromBuilder(builderIndex, UInt64.valueOf(10_000));
     mockBidValidation(firstBid);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
 
     final SignedExecutionPayloadBid lowerBid = bidFromBuilder(builderIndex, UInt64.valueOf(10_150));
     mockBidValidation(lowerBid);
     final SafeFuture<Optional<BeaconState>> stateFuture = new SafeFuture<>();
     when(gossipValidationHelper.getParentStateInBlockEpoch(slot.decrement(), parentBlockRoot, slot))
         .thenReturn(stateFuture);
-    final SafeFuture<ValidationResult> lowerBidResult = bidValidator.validateForGossip(lowerBid);
+    final SafeFuture<ValidationResult> lowerBidResult =
+        bidValidator.validateForGossip(lowerBid, RECEIVED_AT);
     assertThat(lowerBidResult).isNotDone();
 
     final SignedExecutionPayloadBid higherBid =
         bidFromBuilder(builderIndex, UInt64.valueOf(10_200));
     mockBidValidation(higherBid);
-    assertThatSafeFuture(bidValidator.validate(higherBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(higherBid, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
 
     stateFuture.complete(Optional.of(postState));
     assertThatSafeFuture(lowerBidResult)
         .isCompletedWithValueMatching(
             result ->
                 result.gossipValidationResult().isIgnore() && !result.requiresLocalValidation());
-    assertThatSafeFuture(bidValidator.validate(higherBid))
+    assertThatSafeFuture(bidValidator.validate(higherBid, RECEIVED_AT))
         .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
 
     final SignedExecutionPayloadBid followUpBid =
         bidFromBuilder(builderIndex, UInt64.valueOf(10_400));
     mockBidValidation(followUpBid);
-    assertThatSafeFuture(bidValidator.validate(followUpBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(followUpBid, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
   }
 
   @TestTemplate
@@ -1654,7 +1780,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
         .thenReturn(UInt64.valueOf(2));
     final SignedExecutionPayloadBid firstBid = bidFromBuilder(builderIndex, UInt64.valueOf(10_000));
     mockBidValidation(firstBid);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
 
     final SignedExecutionPayloadBid localOnly =
         bidFromBuilder(builderIndex, UInt64.valueOf(10_001));
@@ -1662,11 +1788,12 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SafeFuture<Optional<BeaconState>> stateFuture = new SafeFuture<>();
     when(gossipValidationHelper.getParentStateInBlockEpoch(slot.decrement(), parentBlockRoot, slot))
         .thenReturn(stateFuture);
-    assertThatSafeFuture(bidValidator.validateForGossip(localOnly))
+    assertThatSafeFuture(bidValidator.validateForGossip(localOnly, RECEIVED_AT))
         .isCompletedWithValueMatching(
             result ->
                 result.gossipValidationResult().isIgnore() && result.requiresLocalValidation());
-    final SafeFuture<InternalValidationResult> localResult = localBidValidator.validate(localOnly);
+    final SafeFuture<InternalValidationResult> localResult =
+        localBidValidator.validate(localOnly, RECEIVED_AT);
     assertThat(localResult).isNotDone();
 
     for (int i = 0; i < HIGHEST_BID_SET_SIZE; i++) {
@@ -1677,20 +1804,21 @@ public class ExecutionPayloadBidGossipValidatorTest {
               builderIndex,
               UInt64.valueOf(20_000));
       mockBidValidation(otherParentBid);
-      assertThatSafeFuture(bidValidator.validate(otherParentBid)).isCompletedWithValue(ACCEPT);
+      assertThatSafeFuture(bidValidator.validate(otherParentBid, RECEIVED_AT))
+          .isCompletedWithValue(ACCEPT);
     }
 
     stateFuture.complete(Optional.of(postState));
     assertThatSafeFuture(localResult).isCompletedWithValue(ACCEPT);
     mockBidValidation(firstBid);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
   }
 
   @TestTemplate
   void shouldKeepOverLimitBidLocalOnlyWhenCountIsEvictedDuringValidation() {
     final SignedExecutionPayloadBid firstBid = bidFromBuilder(builderIndex, UInt64.valueOf(10_000));
     mockBidValidation(firstBid);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
 
     final SpecVersion specVersion = mock(SpecVersion.class);
     final MiscHelpers miscHelpers = mock(MiscHelpers.class);
@@ -1716,7 +1844,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
                           builderIndex,
                           UInt64.valueOf(30_000));
                   mockBidValidation(otherSlotBid);
-                  assertThatSafeFuture(bidValidator.validate(otherSlotBid))
+                  assertThatSafeFuture(bidValidator.validate(otherSlotBid, RECEIVED_AT))
                       .isCompletedWithValue(ACCEPT);
                 }
               }
@@ -1726,7 +1854,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     assertLocalCandidateIsValid(localOnly);
     assertThat(evicted).isTrue();
     mockBidValidation(firstBid);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
   }
 
   @TestTemplate
@@ -1748,7 +1876,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
           signedBidForParent(
               parentBlockHash, parentBlockRoot, startSlot.plus(i), sameBuilder, bidValue);
       mockBidValidation(bid, sameBuilder, bidValue);
-      assertThatSafeFuture(bidValidator.validate(bid)).isCompletedWithValue(ACCEPT);
+      assertThatSafeFuture(bidValidator.validate(bid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
     }
 
     // Submit another bid for slot 100 which has been evicted and should be accepted
@@ -1756,7 +1884,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
         signedBidForParent(
             parentBlockHash, parentBlockRoot, startSlot, sameBuilder, UInt64.valueOf(2000));
     mockBidValidation(bidForEvictedSlot, sameBuilder, UInt64.valueOf(2000));
-    assertThatSafeFuture(bidValidator.validate(bidForEvictedSlot)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(bidForEvictedSlot, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
 
     // Submit another bid for most recent slot which is still in cache and should be ignored
     final UInt64 cachedSlot = startSlot.plus(MAX_SLOTS_TO_TRACK_BUILDERS_BIDS);
@@ -1764,7 +1893,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
         signedBidForParent(
             parentBlockHash, parentBlockRoot, cachedSlot, sameBuilder, UInt64.valueOf(3000));
     mockBidValidation(bidForCachedSlot, sameBuilder, UInt64.valueOf(3000));
-    assertThatSafeFuture(bidValidator.validate(bidForCachedSlot))
+    assertThatSafeFuture(bidValidator.validate(bidForCachedSlot, RECEIVED_AT))
         .isCompletedWithValue(
             ignoreBid(
                 bidForCachedSlot,
@@ -1782,7 +1911,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SignedExecutionPayloadBid firstBid =
         signedBidForParent(parentBlockHash, parentBlockRoot, builderIndex, firstBidValue);
     mockBidValidation(firstBid, builderIndex, firstBidValue);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
 
     // Second bid at exactly MIN_BID_INCREMENT_PERCENTAGE higher
     final UInt64 secondBidValue =
@@ -1792,7 +1921,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
         signedBidForParent(parentBlockHash, parentBlockRoot, differentBuilderIndex, secondBidValue);
 
     mockBidValidation(secondBid, differentBuilderIndex, secondBidValue);
-    assertThatSafeFuture(bidValidator.validate(secondBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(secondBid, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
   }
 
   @TestTemplate
@@ -1802,7 +1932,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SignedExecutionPayloadBid firstBid =
         signedBidForParent(parentBlockHash, parentBlockRoot, builderIndex, firstBidValue);
     mockBidValidation(firstBid, builderIndex, firstBidValue);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
 
     // Second bid at half the threshold percentage (below MIN_BID_INCREMENT_PERCENTAGE threshold)
     final UInt64 secondBidValue =
@@ -1816,7 +1946,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
 
     mockBidValidation(secondBid, differentBuilderIndex, secondBidValue);
     clearInvocations(gossipValidationHelper);
-    assertThatSafeFuture(bidValidator.validate(secondBid))
+    assertThatSafeFuture(bidValidator.validate(secondBid, RECEIVED_AT))
         .isCompletedWithValue(
             ignoreBid(
                 secondBid,
@@ -1834,12 +1964,12 @@ public class ExecutionPayloadBidGossipValidatorTest {
         .thenReturn(UInt64.valueOf(2));
     final SignedExecutionPayloadBid firstBid = bidFromBuilder(builderIndex, UInt64.ZERO);
     mockBidValidation(firstBid);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
 
     // The percentage increment of a 0 highest bid is 0, but a bid must still be strictly higher
     final SignedExecutionPayloadBid equalBid = bidFromBuilder(builderIndex, UInt64.ZERO);
     mockBidValidation(equalBid);
-    assertThatSafeFuture(bidValidator.validate(equalBid))
+    assertThatSafeFuture(bidValidator.validate(equalBid, RECEIVED_AT))
         .isCompletedWithValue(
             ignoreBid(
                 equalBid,
@@ -1848,7 +1978,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
 
     final SignedExecutionPayloadBid higherBid = bidFromBuilder(builderIndex, UInt64.ONE);
     mockBidValidation(higherBid);
-    assertThatSafeFuture(bidValidator.validate(higherBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(higherBid, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
   }
 
   @TestTemplate
@@ -1858,7 +1989,7 @@ public class ExecutionPayloadBidGossipValidatorTest {
     final SignedExecutionPayloadBid firstBid =
         signedBidForParent(parentBlockHash, parentBlockRoot, builderIndex, firstBidValue);
     mockBidValidation(firstBid, builderIndex, firstBidValue);
-    assertThatSafeFuture(bidValidator.validate(firstBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(firstBid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
 
     // Second bid at 5x the threshold percentage (well above MIN_BID_INCREMENT_PERCENTAGE threshold)
     final UInt64 secondBidValue =
@@ -1868,7 +1999,8 @@ public class ExecutionPayloadBidGossipValidatorTest {
         signedBidForParent(parentBlockHash, parentBlockRoot, differentBuilderIndex, secondBidValue);
 
     mockBidValidation(secondBid, differentBuilderIndex, secondBidValue);
-    assertThatSafeFuture(bidValidator.validate(secondBid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(bidValidator.validate(secondBid, RECEIVED_AT))
+        .isCompletedWithValue(ACCEPT);
   }
 
   private void mockBidValidation(
@@ -1953,11 +2085,11 @@ public class ExecutionPayloadBidGossipValidatorTest {
   }
 
   private void assertLocalCandidateIsValid(final SignedExecutionPayloadBid bid) {
-    assertThatSafeFuture(bidValidator.validateForGossip(bid))
+    assertThatSafeFuture(bidValidator.validateForGossip(bid, RECEIVED_AT))
         .isCompletedWithValueMatching(
             result ->
                 result.gossipValidationResult().isIgnore() && result.requiresLocalValidation());
-    assertThatSafeFuture(localBidValidator.validate(bid)).isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(localBidValidator.validate(bid, RECEIVED_AT)).isCompletedWithValue(ACCEPT);
   }
 
   private SignedExecutionPayloadBid bidFromBuilder(

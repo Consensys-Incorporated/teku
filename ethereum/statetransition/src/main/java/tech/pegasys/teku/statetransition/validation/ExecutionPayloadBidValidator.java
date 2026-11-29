@@ -65,9 +65,10 @@ public class ExecutionPayloadBidValidator {
                 proposerPreferencesManager.getProposerPreferences(bid.getSlot(), dependentRoot));
   }
 
-  public SafeFuture<InternalValidationResult> validate(final SignedExecutionPayloadBid signedBid) {
+  public SafeFuture<InternalValidationResult> validate(
+      final SignedExecutionPayloadBid signedBid, final UInt64 receivedAtMillis) {
     final ExecutionPayloadBid bid = signedBid.getMessage();
-    final InternalValidationResult fieldsResult = validateBidFields(bid);
+    final InternalValidationResult fieldsResult = validateBidFields(bid, receivedAtMillis);
     if (!fieldsResult.isAccept()) {
       return completedFuture(fieldsResult);
     }
@@ -133,9 +134,15 @@ public class ExecutionPayloadBidValidator {
             });
   }
 
-  InternalValidationResult validateBidFields(final ExecutionPayloadBid bid) {
+  InternalValidationResult validateBidFields(
+      final ExecutionPayloadBid bid, final UInt64 receivedAtMillis) {
     if (!gossipValidationHelper.isSlotCurrentOrNext(bid.getSlot())) {
       return ignoreBid(bid, "must be for current or next slot but was for slot %s", bid.getSlot());
+    }
+    if (!gossipValidationHelper.isPreviousSlotPayloadAttestationDeadlineReached(
+        bid.getSlot(), receivedAtMillis)) {
+      return ignoreBid(
+          bid, "received before the payload attestation deadline of the previous slot");
     }
     if (!bid.getExecutionPayment().isZero()) {
       return rejectBid(bid, "execution payment should be 0 but was %s", bid.getExecutionPayment());
