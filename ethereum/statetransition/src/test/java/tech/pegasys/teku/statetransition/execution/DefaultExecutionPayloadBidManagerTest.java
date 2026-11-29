@@ -29,6 +29,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.spec.config.Constants.HIGHEST_BID_SET_SIZE;
 import static tech.pegasys.teku.spec.config.SpecConfigGloas.PAYLOAD_BUILDER_VERSION;
+import static tech.pegasys.teku.statetransition.execution.DefaultExecutionPayloadBidManager.MAX_LOCAL_ONLY_BIDS_PER_BUILDER_AND_PARENT;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ACCEPT;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.IGNORE;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.SAVE_FOR_FUTURE;
@@ -1451,7 +1452,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     }
 
     @Test
-    void invalidOverLimitBidIsNotStored() {
+    void invalidOverLimitBidIsRejectedAndNotStored() {
       final SignedExecutionPayloadBid first = validBid(100, 0);
       assertThat(manager.validateAndAddBid(first, RemoteBidOrigin.P2P))
           .isCompletedWithValue(ACCEPT);
@@ -1461,14 +1462,14 @@ public class DefaultExecutionPayloadBidManagerTest {
       final SignedExecutionPayloadBid invalid = validBid(200, 0);
 
       assertThat(manager.validateAndAddBid(invalid, RemoteBidOrigin.P2P))
-          .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+          .isCompletedWithValueMatching(InternalValidationResult::isReject);
       assertThat(manager.getP2PBidsForSlot(slot)).containsExactly(toRemoteBid(first));
       verifyNoInteractions(
           operationAddedSubscriber, receivedExecutionPayloadBidEventsChannelPublisher);
     }
 
     @Test
-    void invalidSubIncrementBidIsNotStored() {
+    void invalidSubIncrementBidIsRejectedAndNotStored() {
       when(helper.getBuilderBidLimit(any(), any(), any())).thenReturn(UInt64.valueOf(2));
       final SignedExecutionPayloadBid first = validBid(1000, 0);
       assertThat(manager.validateAndAddBid(first, RemoteBidOrigin.P2P))
@@ -1479,10 +1480,68 @@ public class DefaultExecutionPayloadBidManagerTest {
       final SignedExecutionPayloadBid invalid = validBid(1001, 0);
 
       assertThat(manager.validateAndAddBid(invalid, RemoteBidOrigin.P2P))
-          .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+          .isCompletedWithValueMatching(InternalValidationResult::isReject);
       assertThat(manager.getP2PBidsForSlot(slot)).containsExactly(toRemoteBid(first));
       verifyNoInteractions(
           operationAddedSubscriber, receivedExecutionPayloadBidEventsChannelPublisher);
+    }
+
+    @Test
+    void locallyIgnoredBidKeepsGossipIgnore() {
+      assertThat(manager.validateAndAddBid(validBid(100, 0), RemoteBidOrigin.P2P))
+          .isCompletedWithValue(ACCEPT);
+      when(helper.builderHasEnoughBalanceForBid(any(), any(), any(), any())).thenReturn(false);
+
+      assertThat(manager.validateAndAddBid(validBid(200, 0), RemoteBidOrigin.P2P))
+          .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+    }
+
+    @Test
+    void stopsLocalValidationOnceLocalOnlyBidLimitIsReached() {
+      assertThat(manager.validateAndAddBid(validBid(100, 0), RemoteBidOrigin.P2P))
+          .isCompletedWithValue(ACCEPT);
+      SignedExecutionPayloadBid lastRetained = null;
+      for (int i = 1; i <= MAX_LOCAL_ONLY_BIDS_PER_BUILDER_AND_PARENT; i++) {
+        lastRetained = validBid(200 + i, 0);
+        assertThat(manager.validateAndAddBid(lastRetained, RemoteBidOrigin.P2P))
+            .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+      }
+      assertThat(manager.getP2PBidsForSlot(slot)).containsExactly(toRemoteBid(lastRetained));
+      clearInvocations(helper);
+
+      assertThat(manager.validateAndAddBid(validBid(1000, 0), RemoteBidOrigin.P2P))
+          .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+      assertThat(manager.getP2PBidsForSlot(slot)).containsExactly(toRemoteBid(lastRetained));
+      verify(helper, never()).isSignatureValidWithRespectToBuilderIndex(any(), any(), any(), any());
+
+      // the limit is per builder and parent
+      final SignedExecutionPayloadBid otherBuilder = validBid(150, 1);
+      assertThat(manager.validateAndAddBid(otherBuilder, RemoteBidOrigin.P2P))
+          .isCompletedWithValue(ACCEPT);
+      final SignedExecutionPayloadBid otherBuilderLocalOnly = validBid(2000, 1);
+      assertThat(manager.validateAndAddBid(otherBuilderLocalOnly, RemoteBidOrigin.P2P))
+          .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+      assertThat(manager.getP2PBidsForSlot(slot))
+          .containsExactlyInAnyOrder(toRemoteBid(lastRetained), toRemoteBid(otherBuilderLocalOnly));
+    }
+
+    @Test
+    void rejectedBidsDoNotConsumeLocalOnlyBidLimit() {
+      assertThat(manager.validateAndAddBid(validBid(100, 0), RemoteBidOrigin.P2P))
+          .isCompletedWithValue(ACCEPT);
+      when(helper.isSignatureValidWithRespectToBuilderIndex(any(), any(), any(), any()))
+          .thenReturn(false);
+      for (int i = 1; i <= MAX_LOCAL_ONLY_BIDS_PER_BUILDER_AND_PARENT; i++) {
+        assertThat(manager.validateAndAddBid(validBid(200 + i, 0), RemoteBidOrigin.P2P))
+            .isCompletedWithValueMatching(InternalValidationResult::isReject);
+      }
+      when(helper.isSignatureValidWithRespectToBuilderIndex(any(), any(), any(), any()))
+          .thenReturn(true);
+      final SignedExecutionPayloadBid localOnly = validBid(1000, 0);
+
+      assertThat(manager.validateAndAddBid(localOnly, RemoteBidOrigin.P2P))
+          .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+      assertThat(manager.getP2PBidsForSlot(slot)).containsExactly(toRemoteBid(localOnly));
     }
 
     private SignedExecutionPayloadBid validBid(final long value, final long builderIndex) {
