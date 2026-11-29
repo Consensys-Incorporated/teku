@@ -171,10 +171,6 @@ gradle.startParameter.taskNames = expandedTaskList.flatten() as Iterable<String>
 
 def userHome = System.getProperty("user.home")
 
-def cloudsmithUser = project.hasProperty('cloudsmithUser') ? project.property('cloudsmithUser') : System.getenv('CLOUDSMITH_USER')
-def cloudsmithKey = project.hasProperty('cloudsmithApiKey') ? project.property('cloudsmithApiKey') : System.getenv('CLOUDSMITH_API_KEY')
-
-
 var baseInfrastructureProjects = [
 	':infrastructure:bytes',
 	':infrastructure:collections',
@@ -339,10 +335,6 @@ allprojects {
 		}
 		mavenCentral()
 		maven { url = "https://jitpack.io" }
-		maven {
-			url = "https://artifacts.consensys.net/public/maven/maven/"
-			content { includeGroupByRegex('tech\\.pegasys($|\\..*)')}
-		}
 		maven {
 			url = "https://dl.cloudsmith.io/public/libp2p/jvm-libp2p/maven/"
 			content { includeGroupByRegex('io\\.libp2p($|\\..*)') }
@@ -1246,14 +1238,6 @@ subprojects {
 		publishing {
 			repositories {
 				maven {
-					name = "cloudsmith"
-					url = "https://api-g.cloudsmith.io/maven/consensys/teku/"
-					credentials {
-						username = cloudsmithUser
-						password = cloudsmithKey
-					}
-				}
-				maven {
 					name = "staging"
 					url = rootProject.layout.buildDirectory.dir("staging-deploy")
 				}
@@ -1682,14 +1666,4 @@ tasks.register('buildPrintVersion') {
 def getCheckedOutGitCommitHash() {
 	def takeFromHash = 8
 	isGitCheckout ? gitCommitHash().take(takeFromHash) : 'UNKNOWN'
-}
-
-tasks.register('cloudsmithUpload') {
-	dependsOn([distTar, distZip])
-	doLast {
-		system.executor.exec {
-			executable project.file("scripts/cloudsmith-upload.sh")
-			args rootProject.version, distTar.archiveFile.get(), distZip.archiveFile.get()
-		}
-	}
 }
