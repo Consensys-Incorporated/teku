@@ -286,14 +286,18 @@ public class EndpointMetadata {
   private String selectContentType(
       final OpenApiResponse openApiResponse, final Optional<String> acceptHeader) {
     final List<String> supportedTypes = openApiResponse.getSupportedContentTypes();
-    final String selectedType =
-        ContentTypes.getResponseContentType(supportedTypes, acceptHeader)
-            .orElse(defaultResponseContentType);
-    checkState(
-        supportedTypes.contains(selectedType),
-        "Response content type %s was selected but is not supported.",
-        selectedType);
-    return selectedType;
+    // Type matching the Accept header
+    return ContentTypes.getResponseContentType(supportedTypes, acceptHeader)
+        // Endpoint default, if this response supports it
+        .or(() -> Optional.of(defaultResponseContentType).filter(supportedTypes::contains))
+        // First type of this response (JSON for errors)
+        .or(() -> supportedTypes.stream().findFirst())
+        .orElseThrow(
+            () ->
+                new IllegalStateException(
+                    "Response has no content type, default type "
+                        + defaultResponseContentType
+                        + " cannot be selected."));
   }
 
   @SuppressWarnings("unchecked")

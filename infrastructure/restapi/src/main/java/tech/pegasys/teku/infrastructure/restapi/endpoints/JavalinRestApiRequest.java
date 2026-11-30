@@ -18,7 +18,6 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_INTERNAL_SERVER_ERROR;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.HEADER_ACCEPT;
-import static tech.pegasys.teku.infrastructure.json.types.CoreTypes.HTTP_ERROR_RESPONSE_TYPE;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import io.javalin.http.Context;
@@ -44,12 +43,9 @@ import org.apache.logging.log4j.Logger;
 import org.eclipse.jetty.ee10.servlet.ServletContextRequest;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.http.HttpErrorResponse;
-import tech.pegasys.teku.infrastructure.json.JsonUtil;
 
 public class JavalinRestApiRequest implements RestApiRequest {
   private static final Logger LOG = LogManager.getLogger();
-  private static final HttpErrorResponse TIMEOUT_ERROR =
-      new HttpErrorResponse(SC_INTERNAL_SERVER_ERROR, "Request timeout");
   private final Context context;
   private final EndpointMetadata metadata;
   private final Map<String, String> pathParamMap;
@@ -141,7 +137,7 @@ public class JavalinRestApiRequest implements RestApiRequest {
   private void writeAsyncResponse(final Optional<AsyncApiResponse> maybeResponse) {
     try {
       if (maybeResponse.isEmpty()) {
-        respondWithTimeout();
+        respondError(SC_INTERNAL_SERVER_ERROR, "Request timeout");
       } else {
         respondWithOptionalBody(
             maybeResponse.get().getResponseCode(), maybeResponse.get().getResponseBody());
@@ -163,16 +159,6 @@ public class JavalinRestApiRequest implements RestApiRequest {
   public void respondError(final int statusCode, final String message)
       throws JsonProcessingException {
     respond(statusCode, new HttpErrorResponse(statusCode, message));
-  }
-
-  /**
-   * The timeout error is written as JSON without going through the endpoint's response types:
-   * content negotiation falls back to the endpoint's default type, which its error responses may
-   * not support.
-   */
-  private void respondWithTimeout() throws JsonProcessingException {
-    context.status(SC_INTERNAL_SERVER_ERROR);
-    context.json(JsonUtil.serialize(TIMEOUT_ERROR, HTTP_ERROR_RESPONSE_TYPE));
   }
 
   private void respondWithOptionalBody(final int statusCode, final Optional<Object> response)
