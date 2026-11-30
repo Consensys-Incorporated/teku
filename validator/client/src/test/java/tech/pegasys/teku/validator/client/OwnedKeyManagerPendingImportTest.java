@@ -15,7 +15,9 @@ package tech.pegasys.teku.validator.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -173,14 +175,62 @@ class OwnedKeyManagerPendingImportTest {
   }
 
   @Test
-  void shouldAllowImportAgainAfterPendingImportDeleted() {
+  void shouldWaitForNewDetectionWhenKeyImportedAgainAfterPendingImportDeleted() {
+    final SafeFuture<Map<UInt64, BLSPublicKey>> secondDetection = new SafeFuture<>();
+    when(doppelgangerDetector.performDoppelgangerDetection(any()))
+        .thenReturn(detection)
+        .thenReturn(secondDetection);
+    importKeystore();
+    keyManager.deleteValidators(List.of(publicKey), slashingProtectionPath);
+    assertThat(importKeystore().getImportStatus()).isEqualTo(ImportStatus.IMPORTED);
+
+    // the detection for the deleted import must not activate the new import early
+    detection.complete(Map.of());
+    assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isFalse();
+    assertThat(keystoreFile).doesNotExist();
+
+    secondDetection.complete(Map.of());
+    assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isTrue();
+  }
+
+  @Test
+  void shouldIgnoreDoppelgangerFromDetectionOfDeletedImportWhenKeyImportedAgain() {
+    final SafeFuture<Map<UInt64, BLSPublicKey>> secondDetection = new SafeFuture<>();
+    when(doppelgangerDetector.performDoppelgangerDetection(any()))
+        .thenReturn(detection)
+        .thenReturn(secondDetection);
+    importKeystore();
+    keyManager.deleteValidators(List.of(publicKey), slashingProtectionPath);
+    importKeystore();
+
+    detection.complete(Map.of(UInt64.ONE, publicKey));
+    verify(doppelgangerDetectionAction, never()).perform(anyList());
+    assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isFalse();
+
+    secondDetection.complete(Map.of());
+    assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isTrue();
+  }
+
+  @Test
+  void shouldNotPerformDoppelgangerActionForDeletedPendingKey() {
     importKeystore();
     keyManager.deleteValidators(List.of(publicKey), slashingProtectionPath);
 
-    assertThat(importKeystore().getImportStatus()).isEqualTo(ImportStatus.IMPORTED);
-    detection.complete(Map.of());
+    detection.complete(Map.of(UInt64.ONE, publicKey));
 
-    assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isTrue();
+    verify(doppelgangerDetectionAction, never()).perform(anyList());
+    assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isFalse();
+  }
+
+  @Test
+  void shouldPerformDoppelgangerActionAndNotActivatePendingDoppelganger() {
+    importKeystore();
+
+    detection.complete(Map.of(UInt64.ONE, publicKey));
+
+    verify(doppelgangerDetectionAction).perform(List.of(publicKey));
+    assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isFalse();
+    assertThat(keystoreFile).doesNotExist();
   }
 
   private PostKeyResult importKeystore() {
