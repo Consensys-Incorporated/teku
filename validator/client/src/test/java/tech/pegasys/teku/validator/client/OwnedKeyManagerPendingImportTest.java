@@ -14,6 +14,7 @@
 package tech.pegasys.teku.validator.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
@@ -231,6 +232,36 @@ class OwnedKeyManagerPendingImportTest {
     verify(doppelgangerDetectionAction).perform(List.of(publicKey));
     assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isFalse();
     assertThat(keystoreFile).doesNotExist();
+  }
+
+  @Test
+  void shouldNotLeaveKeyPendingWhenLaterKeystoreInRequestCannotBeParsed() {
+    assertThatThrownBy(
+            () ->
+                keyManager.importValidators(
+                    List.of(keystoreJson, "not a keystore"),
+                    List.of(PASSWORD, PASSWORD),
+                    Optional.empty(),
+                    Optional.of(doppelgangerDetector),
+                    doppelgangerDetectionAction))
+        .isInstanceOf(RuntimeException.class);
+    verify(doppelgangerDetector, never()).performDoppelgangerDetection(any());
+
+    assertThat(importKeystore().getImportStatus()).isEqualTo(ImportStatus.IMPORTED);
+    detection.complete(Map.of());
+    assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isTrue();
+  }
+
+  @Test
+  void shouldNotLeaveKeyPendingWhenDoppelgangerDetectionCannotBeStarted() {
+    when(doppelgangerDetector.performDoppelgangerDetection(any()))
+        .thenThrow(new IllegalStateException("oops"))
+        .thenReturn(detection);
+    assertThatThrownBy(this::importKeystore).isInstanceOf(IllegalStateException.class);
+
+    assertThat(importKeystore().getImportStatus()).isEqualTo(ImportStatus.IMPORTED);
+    detection.complete(Map.of());
+    assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isTrue();
   }
 
   private PostKeyResult importKeystore() {

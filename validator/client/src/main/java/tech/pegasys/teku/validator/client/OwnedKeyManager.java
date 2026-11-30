@@ -259,28 +259,34 @@ public class OwnedKeyManager implements KeyManager {
     boolean reloadRequired;
 
     if (maybeDoppelgangerDetector.isPresent()) {
-      reloadRequired =
-          importValidators(
-              keystores,
-              passwords,
-              slashingProtectionImporter,
-              importResults,
-              importRequest,
-              false);
-      if (reloadRequired) {
-        maybeDoppelgangerDetector
-            .get()
-            .performDoppelgangerDetection(filterImportedPubKeys(importResults))
-            .thenAccept(
-                doppelgangers ->
-                    handleValidatorsDoppelgangers(
-                        doppelgangerDetectionAction, importResults, importRequest, doppelgangers))
-            .exceptionally(
-                throwable -> {
-                  handleFailedLocalDoppelgangerCheck(importResults, importRequest, throwable);
-                  return null;
-                })
-            .finishError(LOG);
+      try {
+        reloadRequired =
+            importValidators(
+                keystores,
+                passwords,
+                slashingProtectionImporter,
+                importResults,
+                importRequest,
+                false);
+        if (reloadRequired) {
+          maybeDoppelgangerDetector
+              .get()
+              .performDoppelgangerDetection(filterImportedPubKeys(importResults))
+              .thenAccept(
+                  doppelgangers ->
+                      handleValidatorsDoppelgangers(
+                          doppelgangerDetectionAction, importResults, importRequest, doppelgangers))
+              .exceptionally(
+                  throwable -> {
+                    handleFailedLocalDoppelgangerCheck(importResults, importRequest, throwable);
+                    return null;
+                  })
+              .finishError(LOG);
+        }
+      } catch (final RuntimeException e) {
+        // the request failed before detection was started, so nothing will activate these keys
+        cancelPendingImports(pendingLocalImports, importRequest);
+        throw e;
       }
     } else {
       reloadRequired =
@@ -427,6 +433,11 @@ public class OwnedKeyManager implements KeyManager {
         .toList();
   }
 
+  private void cancelPendingImports(
+      final Map<BLSPublicKey, Object> pendingImports, final Object importRequest) {
+    pendingImports.values().removeIf(importRequest::equals);
+  }
+
   private boolean isPendingImport(final BLSPublicKey publicKey) {
     return pendingLocalImports.containsKey(publicKey)
         || pendingExternalImports.containsKey(publicKey);
@@ -513,19 +524,25 @@ public class OwnedKeyManager implements KeyManager {
         }
       }
       if (reloadRequired) {
-        maybeDoppelgangerDetector
-            .get()
-            .performDoppelgangerDetection(filterExternallyImportedPubKeys(importResults))
-            .thenAccept(
-                doppelgangers ->
-                    handleExternalValidatorDoppelgangers(
-                        doppelgangerDetectionAction, importResults, importRequest, doppelgangers))
-            .exceptionally(
-                throwable -> {
-                  handleFailedExternalDoppelgangerCheck(importResults, importRequest, throwable);
-                  return null;
-                })
-            .finishStackTrace();
+        try {
+          maybeDoppelgangerDetector
+              .get()
+              .performDoppelgangerDetection(filterExternallyImportedPubKeys(importResults))
+              .thenAccept(
+                  doppelgangers ->
+                      handleExternalValidatorDoppelgangers(
+                          doppelgangerDetectionAction, importResults, importRequest, doppelgangers))
+              .exceptionally(
+                  throwable -> {
+                    handleFailedExternalDoppelgangerCheck(importResults, importRequest, throwable);
+                    return null;
+                  })
+              .finishStackTrace();
+        } catch (final RuntimeException e) {
+          // detection was not started, so nothing will activate these keys
+          cancelPendingImports(pendingExternalImports, importRequest);
+          throw e;
+        }
       }
     } else {
       for (ExternalValidator externalValidator : validators) {
