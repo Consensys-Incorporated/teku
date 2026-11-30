@@ -42,8 +42,15 @@ public class SignedExecutionPayloadEnvelopeContentsSchema
 
   public SignedExecutionPayloadEnvelopeContentsSchema(
       final SpecConfigFulu specConfig, final SchemaRegistry schemaRegistry) {
+    this("SignedExecutionPayloadEnvelopeContents", specConfig, schemaRegistry);
+  }
+
+  public SignedExecutionPayloadEnvelopeContentsSchema(
+      final String schemaName,
+      final SpecConfigFulu specConfig,
+      final SchemaRegistry schemaRegistry) {
     super(
-        "SignedExecutionPayloadEnvelopeContents",
+        schemaName,
         namedSchema(
             "signed_execution_payload_envelope",
             schemaRegistry.get(SIGNED_EXECUTION_PAYLOAD_ENVELOPE_SCHEMA)),

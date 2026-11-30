@@ -300,7 +300,8 @@
             "0xcfdc1742cf05a262f63eed727f20645e78b3144e0f4b1931b92ba23bb0a1d8f6aaf42af60e5a0bfb8bf89b1010520dfc"
           ],
           "execution_requests_root": "0xe2fd11426e5181a7eb81549e52a9782b7fb613e0c51342ebe7ace5038b029081",
-          "inclusion_list_bits": "0x0000"
+          "inclusion_list_bits": "0x0000",
+          "omission_claims_root": "0xdba9671bac9513c9482f1416a53aabd2c6ce90d5a5f865ce5a55c775325c9136"
         },
         "signature": "0xb33229dc7bb509bee6290ece9d436db0477fc49ec3cc26e1e298eb72d62d0b4d28e72b271c0c3a9b9f86c44c883086680dc51747dd535a7b0b693302eadd8bf44f802fac281dc91025509a5c6df8bbe7455a3f30d32b2cc27c2322c7f00212d0"
       },

@@ -14,6 +14,7 @@
 package tech.pegasys.teku.reference;
 
 import com.google.common.collect.ImmutableMap;
+import java.util.Set;
 import org.junit.jupiter.api.Assertions;
 import tech.pegasys.teku.ethtests.TestFork;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
@@ -38,6 +39,36 @@ import tech.pegasys.teku.reference.phase0.ssz_generic.SszGenericTests;
 import tech.pegasys.teku.reference.phase0.ssz_static.SszTestExecutor;
 
 public abstract class Eth2ReferenceTestCase {
+
+  // TODO: Re-enable when a consensus-specs release includes the currently draft
+  // https://github.com/ethereum/consensus-specs/pull/5772.
+  // The v1.7.0-beta.5 Heze vectors lack omission_claims_root in bids and omission_claims in
+  // envelopes. These stateful suites embed the changed bid in BeaconState; gossip tests also
+  // deserialize that state. Stateless networking helpers and other SSZ types remain enabled.
+  private static final Set<String> DISABLED_HEZE_SUITE_PREFIXES =
+      Set.of(
+          "epoch_processing/",
+          "fast_confirmation/",
+          "finality/",
+          "fork/",
+          "fork_choice/",
+          "networking/gossip_",
+          "operations/",
+          "random/",
+          "rewards/",
+          "sanity/",
+          "transition/");
+
+  private static final Set<String> DISABLED_HEZE_SSZ_TYPES =
+      Set.of(
+          "ssz_static/BeaconBlock",
+          "ssz_static/BeaconBlockBody",
+          "ssz_static/BeaconState",
+          "ssz_static/ExecutionPayloadBid",
+          "ssz_static/ExecutionPayloadEnvelope",
+          "ssz_static/SignedBeaconBlock",
+          "ssz_static/SignedExecutionPayloadBid",
+          "ssz_static/SignedExecutionPayloadEnvelope");
 
   private static final ImmutableMap<String, TestExecutor> COMMON_TEST_TYPES =
       ImmutableMap.<String, TestExecutor>builder()
@@ -125,6 +156,13 @@ public abstract class Eth2ReferenceTestCase {
   }
 
   private TestExecutor getExecutorFor(final TestDefinition testDefinition) {
+    if (TestFork.HEZE.equals(testDefinition.getFork())
+        && (DISABLED_HEZE_SSZ_TYPES.contains(testDefinition.getTestType())
+            || DISABLED_HEZE_SUITE_PREFIXES.stream()
+                .anyMatch(testDefinition.getTestType()::startsWith))) {
+      return TestExecutor.IGNORE_TESTS;
+    }
+
     // Look for fork-specific tests first
     TestExecutor testExecutor =
         switch (testDefinition.getFork()) {
