@@ -73,31 +73,60 @@ public class BlobKzgCommitmentsProvider
                     block.getRoot(), new BlobKzgCommitmentsEntry(block.getSlot(), commitments)));
   }
 
+  /**
+   * Returns the commitments the sidecar must be verified against.
+   *
+   * <p>When the sidecar does not carry its own commitments, they come from the block with root
+   * {@code beacon_block_root}, and only if that block's slot equals the sidecar's slot. Such
+   * sidecars have no signed block header binding {@code slot} to {@code beacon_block_root}, so a
+   * mismatch means the sidecar does not belong to the block (gossip rule: the sidecar's slot
+   * matches the slot of the block with root {@code beacon_block_root}).
+   */
   public SafeFuture<Optional<SszList<SszKZGCommitment>>> getBlobKzgCommitments(
       final DataColumnSidecar dataColumnSidecar) {
     return spec.getDataColumnSidecarUtil(dataColumnSidecar.getSlot())
         .getMaybeKzgCommitments(dataColumnSidecar)
         .map(commitments -> SafeFuture.completedFuture(Optional.of(commitments)))
-        .orElseGet(() -> getBlobKzgCommitments(dataColumnSidecar.getBeaconBlockRoot()));
+        .orElseGet(
+            () ->
+                getBlobKzgCommitmentsEntry(dataColumnSidecar.getBeaconBlockRoot())
+                    .thenApply(
+                        maybeEntry ->
+                            maybeEntry
+                                .filter(entry -> entry.slot().equals(dataColumnSidecar.getSlot()))
+                                .map(BlobKzgCommitmentsEntry::commitments)));
   }
 
   @VisibleForTesting
   public SafeFuture<Optional<SszList<SszKZGCommitment>>> getBlobKzgCommitments(
       final Bytes32 blockRoot) {
+    return getBlobKzgCommitmentsEntry(blockRoot)
+        .thenApply(maybeEntry -> maybeEntry.map(BlobKzgCommitmentsEntry::commitments));
+  }
+
+  private SafeFuture<Optional<BlobKzgCommitmentsEntry>> getBlobKzgCommitmentsEntry(
+      final Bytes32 blockRoot) {
     final BlobKzgCommitmentsEntry cachedEntry = commitmentsByRoot.get(blockRoot);
     if (cachedEntry != null) {
-      return SafeFuture.completedFuture(Optional.of(cachedEntry.commitments()));
+      return SafeFuture.completedFuture(Optional.of(cachedEntry));
     }
 
-    final Optional<SszList<SszKZGCommitment>> anchorCommitments =
+    final Optional<BlobKzgCommitmentsEntry> anchorEntry =
         combinedChainDataClient
             .getLatestFinalized()
             .filter(anchor -> anchor.getRoot().equals(blockRoot))
-            .flatMap(anchor -> anchor.getState().toVersionGloas())
-            .map(BeaconStateGloas::getLatestExecutionPayloadBid)
-            .map(bid -> bid.getBlobKzgCommitments());
-    if (anchorCommitments.isPresent()) {
-      return SafeFuture.completedFuture(anchorCommitments);
+            .flatMap(
+                anchor ->
+                    anchor
+                        .getState()
+                        .toVersionGloas()
+                        .map(BeaconStateGloas::getLatestExecutionPayloadBid)
+                        .map(
+                            bid ->
+                                new BlobKzgCommitmentsEntry(
+                                    anchor.getBlockSlot(), bid.getBlobKzgCommitments())));
+    if (anchorEntry.isPresent()) {
+      return SafeFuture.completedFuture(anchorEntry);
     }
 
     return combinedChainDataClient
@@ -106,7 +135,14 @@ public class BlobKzgCommitmentsProvider
             maybeBlock -> {
               maybeBlock.ifPresent(this::onNewBlock);
               return maybeBlock.flatMap(
-                  block -> block.getMessage().getBody().getOptionalBlobKzgCommitments());
+                  block ->
+                      block
+                          .getMessage()
+                          .getBody()
+                          .getOptionalBlobKzgCommitments()
+                          .map(
+                              commitments ->
+                                  new BlobKzgCommitmentsEntry(block.getSlot(), commitments)));
             });
   }
 

@@ -154,6 +154,67 @@ class BlobKzgCommitmentsProviderTest {
   }
 
   @Test
+  void returnsCachedBlockCommitmentsOnlyForSidecarAtBlockSlot() {
+    final SignedBeaconBlock block =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 2);
+    final SszList<SszKZGCommitment> commitments =
+        block.getMessage().getBody().getOptionalBlobKzgCommitments().orElseThrow();
+    final DataColumnSidecar sidecar = dataStructureUtil.randomDataColumnSidecar(block, UInt64.ZERO);
+    final DataColumnSidecar sidecarWithRewrittenSlot =
+        copyWithSlotAndRoot(sidecar, block.getSlot().increment(), block.getRoot());
+    provider.onNewBlock(block);
+
+    assertThatSafeFuture(provider.getBlobKzgCommitments(sidecar))
+        .isCompletedWithOptionalContaining(commitments);
+    assertThatSafeFuture(provider.getBlobKzgCommitments(sidecarWithRewrittenSlot))
+        .isCompletedWithEmptyOptional();
+    verify(combinedChainDataClient, never()).getBlockByBlockRoot(block.getRoot());
+  }
+
+  @Test
+  void returnsStoredBlockCommitmentsOnlyForSidecarAtBlockSlot() {
+    final SignedBeaconBlock block =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 2);
+    final SszList<SszKZGCommitment> commitments =
+        block.getMessage().getBody().getOptionalBlobKzgCommitments().orElseThrow();
+    final DataColumnSidecar sidecar = dataStructureUtil.randomDataColumnSidecar(block, UInt64.ZERO);
+    final DataColumnSidecar sidecarWithRewrittenSlot =
+        copyWithSlotAndRoot(sidecar, block.getSlot().increment(), block.getRoot());
+    when(combinedChainDataClient.getBlockByBlockRoot(block.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(block)));
+
+    assertThatSafeFuture(provider.getBlobKzgCommitments(sidecarWithRewrittenSlot))
+        .isCompletedWithEmptyOptional();
+    assertThatSafeFuture(provider.getBlobKzgCommitments(sidecar))
+        .isCompletedWithOptionalContaining(commitments);
+    verify(combinedChainDataClient, times(1)).getBlockByBlockRoot(block.getRoot());
+  }
+
+  @Test
+  void returnsStateOnlyCheckpointCommitmentsOnlyForSidecarAtAnchorBlockSlot() {
+    final UInt64 anchorBlockSlot = UInt64.valueOf(8);
+    final BeaconStateGloas state =
+        BeaconStateGloas.required(dataStructureUtil.randomBeaconState(anchorBlockSlot));
+    final Bytes32 anchorRoot = dataStructureUtil.randomBytes32();
+    final AnchorPoint anchor = mock(AnchorPoint.class);
+    when(anchor.getRoot()).thenReturn(anchorRoot);
+    when(anchor.getBlockSlot()).thenReturn(anchorBlockSlot);
+    when(anchor.getState()).thenReturn(state);
+    when(combinedChainDataClient.getLatestFinalized()).thenReturn(Optional.of(anchor));
+    final DataColumnSidecar sidecar =
+        copyWithSlotAndRoot(
+            dataStructureUtil.randomDataColumnSidecar(), anchorBlockSlot, anchorRoot);
+    final DataColumnSidecar sidecarWithRewrittenSlot =
+        copyWithSlotAndRoot(sidecar, anchorBlockSlot.increment(), anchorRoot);
+
+    assertThatSafeFuture(provider.getBlobKzgCommitments(sidecar))
+        .isCompletedWithOptionalContaining(
+            state.getLatestExecutionPayloadBid().getBlobKzgCommitments());
+    assertThatSafeFuture(provider.getBlobKzgCommitments(sidecarWithRewrittenSlot))
+        .isCompletedWithEmptyOptional();
+  }
+
+  @Test
   void ignoresBlocksWhoseBodyHasNoBlobCommitmentsField() {
     final Spec phase0Spec = TestSpecFactory.createMinimalPhase0();
     final SignedBeaconBlock blockWithoutBlobCommitments =
@@ -249,6 +310,20 @@ class BlobKzgCommitmentsProviderTest {
     assertThat(provider.getBlobKzgCommitments(second.getRoot()).join()).isPresent();
     assertThat(provider.getBlobKzgCommitments(third.getRoot()).join()).isPresent();
     verify(combinedChainDataClient).getBlockByBlockRoot(first.getRoot());
+  }
+
+  private static DataColumnSidecar copyWithSlotAndRoot(
+      final DataColumnSidecar sidecar, final UInt64 slot, final Bytes32 beaconBlockRoot) {
+    return sidecar
+        .getSchema()
+        .create(
+            builder ->
+                builder
+                    .index(sidecar.getIndex())
+                    .column(sidecar.getColumn())
+                    .kzgProofs(sidecar.getKzgProofs())
+                    .slot(slot)
+                    .beaconBlockRoot(beaconBlockRoot));
   }
 
   private SignedBeaconBlock createBlockWithParentRoot(

@@ -15,6 +15,7 @@ package tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -36,6 +37,8 @@ import tech.pegasys.teku.spec.datastructures.type.SszKZGCommitment;
 import tech.pegasys.teku.spec.datastructures.util.DataColumnIdentifier;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.statetransition.datacolumns.BlobKzgCommitmentsProvider;
+import tech.pegasys.teku.storage.client.CombinedChainDataClient;
 
 @SuppressWarnings("JavaCase")
 public class DataColumnSidecarsByRootValidatorGloasTest
@@ -105,6 +108,59 @@ public class DataColumnSidecarsByRootValidatorGloasTest
                 .DATA_COLUMN_SIDECAR_KZG_VERIFICATION_FAILED
                 .describe())
         .hasMessageContaining("DataColumnSidecar's KZG proofs do not match the bid's KZG proofs");
+  }
+
+  @Test
+  void dataColumnSidecarWithRewrittenSlotFailsKzgVerification() {
+    final SignedBeaconBlock block1 =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(currentForkFirstSlot, 3);
+    final BlobKzgCommitmentsProvider realBlobKzgCommitmentsProvider =
+        new BlobKzgCommitmentsProvider(spec, mock(CombinedChainDataClient.class), 8);
+    realBlobKzgCommitmentsProvider.onNewBlock(block1);
+    final DataColumnSidecar dataColumnSidecar1_0 =
+        dataStructureUtil.randomDataColumnSidecar(block1, UInt64.ZERO);
+    final DataColumnSidecar dataColumnSidecar1_0_rewrittenSlot =
+        dataColumnSidecar1_0
+            .getSchema()
+            .create(
+                builder ->
+                    builder
+                        .index(dataColumnSidecar1_0.getIndex())
+                        .column(dataColumnSidecar1_0.getColumn())
+                        .kzgProofs(dataColumnSidecar1_0.getKzgProofs())
+                        .slot(dataColumnSidecar1_0.getSlot().increment())
+                        .beaconBlockRoot(dataColumnSidecar1_0.getBeaconBlockRoot()));
+    final List<DataColumnIdentifier> sidecarIdentifiers =
+        List.of(DataColumnIdentifier.createFromSidecar(dataColumnSidecar1_0));
+
+    final DataColumnSidecarsByRootValidator validatorForOriginal =
+        new DataColumnSidecarsByRootValidator(
+            peer,
+            spec,
+            metricsSystem,
+            timeProvider,
+            dataColumnSidecarSignatureValidator,
+            sidecarIdentifiers,
+            realBlobKzgCommitmentsProvider);
+    assertThatSafeFuture(validatorForOriginal.validate(dataColumnSidecar1_0))
+        .isCompletedWithValue(null);
+
+    validator =
+        new DataColumnSidecarsByRootValidator(
+            peer,
+            spec,
+            metricsSystem,
+            timeProvider,
+            dataColumnSidecarSignatureValidator,
+            sidecarIdentifiers,
+            realBlobKzgCommitmentsProvider);
+    assertThatSafeFuture(validator.validate(dataColumnSidecar1_0_rewrittenSlot))
+        .isCompletedExceptionallyWith(DataColumnSidecarsResponseInvalidResponseException.class)
+        .hasMessageContaining(
+            DataColumnSidecarsResponseInvalidResponseException.InvalidResponseType
+                .DATA_COLUMN_SIDECAR_KZG_VERIFICATION_FAILED
+                .describe())
+        .hasMessageContaining("does not correspond to a known block");
   }
 
   @Test
