@@ -21,6 +21,7 @@ import static tech.pegasys.teku.reference.TestDataUtils.loadSsz;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
+import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
@@ -35,6 +36,7 @@ import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannelStub;
 import tech.pegasys.teku.spec.executionlayer.PayloadStatus;
+import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoice;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoiceStateProvider;
@@ -43,6 +45,7 @@ import tech.pegasys.teku.statetransition.forkchoice.NoopForkChoiceNotifier;
 import tech.pegasys.teku.statetransition.forkchoice.TickProcessor;
 import tech.pegasys.teku.statetransition.forkchoice.fastconfirmation.FastConfirmationTracker;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
+import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.statetransition.validation.ValidationResultCode;
 import tech.pegasys.teku.storage.api.LateBlockReorgPreparationHandler;
@@ -108,6 +111,25 @@ final class GossipTestContext {
     final ExecutionLayerChannelStub executionLayer = new ExecutionLayerChannelStub(spec, false);
     return new GossipTestContext(
         spec, anchorPoint, recentChainData, forkChoice, executionLayer, metricsSystem);
+  }
+
+  /** Imports every block other than the anchor through fork choice, in order. */
+  void importBlocks(final List<SignedBeaconBlock> blocks) {
+    for (final SignedBeaconBlock block : blocks) {
+      if (block.getRoot().equals(anchorPoint.getRoot())) {
+        continue;
+      }
+      forkChoice.onTick(
+          spec.computeTimeMillisAtSlot(block.getSlot(), recentChainData.getGenesisTimeMillis()),
+          Optional.empty());
+      final BlockImportResult importResult =
+          safeJoin(
+              forkChoice.onBlock(
+                  block, Optional.empty(), BlockBroadcastValidator.NOOP, executionLayer));
+      assertThat(importResult.isSuccessful())
+          .describedAs("Expected setup block %s to import successfully", block.getRoot())
+          .isTrue();
+    }
   }
 
   static List<SignedBeaconBlock> loadBlocks(

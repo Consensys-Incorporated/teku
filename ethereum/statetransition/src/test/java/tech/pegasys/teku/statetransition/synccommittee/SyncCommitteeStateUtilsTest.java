@@ -150,6 +150,49 @@ class SyncCommitteeStateUtilsTest {
     verify(recentChainData, never()).retrieveBlockState(any(SlotAndBlockRoot.class));
   }
 
+  @Test
+  void shouldUseChainHeadStateForLastSlotOfPeriodWhenInMinimumRequiredEpochOfNextPeriod() {
+    // The committee for the last slot of a period is the one of the following period
+    final UInt64 slot =
+        spec.computeStartSlotAtEpoch(UInt64.valueOf(EPOCHS_PER_SYNC_COMMITTEE_PERIOD * 3L))
+            .minus(1);
+    final UInt64 stateSlot =
+        spec.computeStartSlotAtEpoch(UInt64.valueOf(EPOCHS_PER_SYNC_COMMITTEE_PERIOD * 2L));
+    assertRetrievedStateIsSuitable(slot, stateWithBlockAtSlot(stateSlot));
+  }
+
+  @Test
+  void shouldReturnEmptyForLastSlotOfPeriodWhenChainHeadIsTooOldForNextPeriodCommittee() {
+    // The committee for the last slot of period 2 is the one of period 3, so a state from
+    // period 1 is too old even though it would be usable for the committee of period 2
+    final UInt64 slot =
+        spec.computeStartSlotAtEpoch(UInt64.valueOf(EPOCHS_PER_SYNC_COMMITTEE_PERIOD * 3L))
+            .minus(1);
+    final UInt64 headSlot =
+        spec.computeStartSlotAtEpoch(UInt64.valueOf(EPOCHS_PER_SYNC_COMMITTEE_PERIOD));
+    when(recentChainData.getChainHead())
+        .thenReturn(
+            Optional.of(
+                ChainHead.create(StateAndBlockSummary.create(stateWithBlockAtSlot(headSlot)))));
+
+    assertThatSafeFuture(stateUtils.getStateForSyncCommittee(slot)).isCompletedWithEmptyOptional();
+    verify(recentChainData, never()).retrieveBlockState(any(SlotAndBlockRoot.class));
+  }
+
+  private BeaconStateAltair stateWithBlockAtSlot(final UInt64 slot) {
+    return dataStructureUtil
+        .stateBuilderAltair()
+        .slot(slot)
+        .latestBlockHeader(
+            new BeaconBlockHeader(
+                slot,
+                dataStructureUtil.randomUInt64(),
+                dataStructureUtil.randomBytes32(),
+                Bytes32.ZERO,
+                dataStructureUtil.randomBytes32()))
+        .build();
+  }
+
   private void assertRetrievedStateIsSuitable(final UInt64 slot, final BeaconState state) {
     final ChainHead chainHead = ChainHead.create(StateAndBlockSummary.create(state));
     when(recentChainData.getChainHead()).thenReturn(Optional.of(chainHead));
