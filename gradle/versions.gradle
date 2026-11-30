@@ -144,6 +144,11 @@ dependencyManagement {
 			entry 'besu-evm'
 			entry 'besu-plugin-api'
 		}
+		// Only pulled in by Besu, whose released BOM still manages a vulnerable version
+		// (CVE-2026-108106, CVE-2026-93451, GHSA-6gp7-6wmv-gxqw, GHSA-c73m-r934-8qvg).
+		// Remove this pin when updating to a Besu release that includes
+		// https://github.com/hyperledger/besu/pull/12083.
+		dependency 'org.xerial.snappy:snappy-java:1.1.10.12'
 
 		dependencySet(group: 'org.testcontainers', version: '1.21.4') {
 			entry "testcontainers"
