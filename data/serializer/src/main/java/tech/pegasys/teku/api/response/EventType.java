@@ -43,7 +43,8 @@ public enum EventType {
   execution_payload_bid,
   payload_attestation_message,
   proposer_preferences,
-  fast_confirmation;
+  fast_confirmation,
+  inclusion_list;
 
   private static final Set<String> TOPIC_NAMES =
       Arrays.stream(values()).map(EventType::name).collect(Collectors.toUnmodifiableSet());

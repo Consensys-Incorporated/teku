@@ -88,6 +88,14 @@ public class ForkChoiceUpdateData {
     return new ForkChoiceUpdateData(forkChoiceState, Optional.empty(), terminalBlockHash);
   }
 
+  public ForkChoiceUpdateData withForkChoiceStateRetainingPayloadAttributes(
+      final ForkChoiceState forkChoiceState) {
+    if (this.forkChoiceState.equals(forkChoiceState)) {
+      return this;
+    }
+    return new ForkChoiceUpdateData(forkChoiceState, payloadBuildingAttributes, terminalBlockHash);
+  }
+
   /**
    * Same fork choice state and payload attributes, with a new execution payload context future and
    * the resend guard cleared, so {@link #send} issues a fresh forkChoiceUpdated.

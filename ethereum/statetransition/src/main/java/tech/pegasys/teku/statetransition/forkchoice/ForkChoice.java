@@ -49,6 +49,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.cache.CapturingIndexedAttestationCache;
 import tech.pegasys.teku.spec.cache.IndexedAttestationCache;
+import tech.pegasys.teku.spec.config.SpecConfigHeze;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
@@ -57,11 +58,15 @@ import tech.pegasys.teku.spec.datastructures.blocks.StateAndBlockSummary;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestation;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationMessage;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionList;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.SignedInclusionList;
 import tech.pegasys.teku.spec.datastructures.forkchoice.FastConfirmationStore;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoiceNode;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus;
+import tech.pegasys.teku.spec.datastructures.forkchoice.InclusionListStore;
 import tech.pegasys.teku.spec.datastructures.forkchoice.InvalidCheckpointException;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ProtoNodeData;
+import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyStore;
 import tech.pegasys.teku.spec.datastructures.forkchoice.SlotAndForkChoiceNode;
 import tech.pegasys.teku.spec.datastructures.forkchoice.VoteTracker;
@@ -85,6 +90,7 @@ import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.StateTrans
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult.FailureReason;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayloadImportResult;
+import tech.pegasys.teku.spec.logic.common.statetransition.results.InclusionListImportResult;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.logic.common.util.ForkChoiceUtil;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
@@ -120,6 +126,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
   private final ForkChoiceNotifier forkChoiceNotifier;
   private final MergeTransitionBlockValidator transitionBlockValidator;
   private final AttestationStateSelector attestationStateSelector;
+  private final InclusionListStore inclusionListStore;
   private final DeferredAttestations deferredAttestations = new DeferredAttestations();
 
   private final Subscribers<OptimisticHeadSubscriber> optimisticSyncSubscribers =
@@ -142,6 +149,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
       final Spec spec,
       final EventThread forkChoiceExecutor,
       final RecentChainData recentChainData,
+      final InclusionListStore inclusionListStore,
       final ForkChoiceNotifier forkChoiceNotifier,
       final ForkChoiceStateProvider forkChoiceStateProvider,
       final TickProcessor tickProcessor,
@@ -156,6 +164,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     this.forkChoiceExecutor = forkChoiceExecutor;
     this.forkChoiceStateProvider = forkChoiceStateProvider;
     this.recentChainData = recentChainData;
+    this.inclusionListStore = inclusionListStore;
     this.forkChoiceNotifier = forkChoiceNotifier;
     this.transitionBlockValidator = transitionBlockValidator;
     this.attestationStateSelector =
@@ -185,6 +194,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
       final Spec spec,
       final EventThread forkChoiceExecutor,
       final RecentChainData recentChainData,
+      final InclusionListStore inclusionListStore,
       final ForkChoiceNotifier forkChoiceNotifier,
       final MergeTransitionBlockValidator transitionBlockValidator,
       final MetricsSystem metricsSystem) {
@@ -192,6 +202,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
         spec,
         forkChoiceExecutor,
         recentChainData,
+        inclusionListStore,
         forkChoiceNotifier,
         new ForkChoiceStateProvider(forkChoiceExecutor, recentChainData),
         new TickProcessor(spec, recentChainData),
@@ -271,6 +282,19 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
       final Optional<ReceivedExecutionPayloadEventsChannel>
           receivedExecutionPayloadEventsChannelPublisher) {
     final Bytes32 blockRoot = signedEnvelope.getBeaconBlockRoot();
+    final Optional<ProtoNodeData> knownPayload =
+        recentChainData
+            .getForkChoiceStrategy()
+            .flatMap(
+                strategy ->
+                    strategy.getBlockData(blockRoot, ForkChoicePayloadStatus.PAYLOAD_STATUS_FULL))
+            .filter(node -> spec.isInclusionListAvailableAtSlot(node.getSlot()));
+    if (knownPayload.isPresent()) {
+      return SafeFuture.completedFuture(
+          knownPayload.get().isOptimistic()
+              ? ExecutionPayloadImportResult.optimisticallySuccessful(signedEnvelope)
+              : ExecutionPayloadImportResult.successful(signedEnvelope));
+    }
     final Optional<AnchorPoint> stateOnlyAnchor =
         recentChainData
             .getLatestFinalized()
@@ -387,6 +411,68 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
           transaction.commit();
           return attestationsWaitingForFullPayload;
         });
+  }
+
+  public SafeFuture<InclusionListImportResult> onInclusionList(
+      final SignedInclusionList signedInclusionList) {
+    final InclusionList inclusionList = signedInclusionList.getMessage();
+    final UInt64 inclusionListSlot = inclusionList.getSlot();
+    final UpdatableStore store = recentChainData.getStore();
+    final SpecConfigHeze specConfigHeze =
+        SpecConfigHeze.required(spec.atSlot(inclusionListSlot).getConfig());
+    final UInt64 currentSlot = spec.getCurrentSlot(store);
+
+    // The slot must be within the retention window
+    if (inclusionListSlot.isGreaterThan(currentSlot)
+        || inclusionListSlot
+            .plus(specConfigHeze.getMinSlotsForInclusionListsRequests())
+            .isLessThan(currentSlot)) {
+      return SafeFuture.completedFuture(
+          InclusionListImportResult.failedSlotOutsideRetentionWindow());
+    }
+
+    final long transactionsSize =
+        inclusionList.getTransactions().stream()
+            .mapToLong(transaction -> transaction.getBytes().size())
+            .sum();
+    if (transactionsSize == 0) {
+      return SafeFuture.completedFuture(InclusionListImportResult.failedNoTransactions());
+    }
+    if (transactionsSize > specConfigHeze.getMaxTransactionsBytesPerInclusionList()) {
+      return SafeFuture.completedFuture(
+          InclusionListImportResult.failedTransactionsSizeExceedsLimit());
+    }
+
+    if (inclusionList.getTransactions().stream()
+        .anyMatch(transaction -> transaction.getBytes().isEmpty())) {
+      return SafeFuture.completedFuture(InclusionListImportResult.failedEmptyTransaction());
+    }
+
+    final int slotDurationMillis =
+        spec.atSlot(inclusionListSlot).getConfig().getSlotDurationMillis();
+    final UInt64 timeIntoSlotMillis =
+        store.getTimeInMillis().minusMinZero(store.getGenesisTimeMillis()).mod(slotDurationMillis);
+
+    final boolean timely =
+        isInclusionListTimely(spec, currentSlot, signedInclusionList, timeIntoSlotMillis);
+    inclusionListStore.prune(
+        currentSlot.minusMinZero(
+            UInt64.valueOf(specConfigHeze.getMinSlotsForInclusionListsRequests()).increment()));
+    inclusionListStore.processInclusionList(signedInclusionList, timely);
+    return SafeFuture.completedFuture(InclusionListImportResult.success(signedInclusionList));
+  }
+
+  private boolean isInclusionListTimely(
+      final Spec spec,
+      final UInt64 currentSlot,
+      final SignedInclusionList signedInclusionList,
+      final UInt64 timeIntoSlotMillis) {
+    final UInt64 inclusionListSlot = signedInclusionList.getMessage().getSlot();
+    final int inclusionListDueMillis =
+        spec.getInclusionListDueMillis(inclusionListSlot).orElseThrow();
+    // The inclusion list deadline is an exclusive upper bound
+    return currentSlot.equals(inclusionListSlot)
+        && timeIntoSlotMillis.isLessThan(inclusionListDueMillis);
   }
 
   public void onAttesterSlashing(
@@ -609,7 +695,12 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
         forkChoiceUtil.createAvailabilityCheckerOnBlock(block);
 
     availabilityChecker.initiateDataAvailabilityCheck();
-
+    final Optional<List<InclusionList>> inclusionLists =
+        forkChoiceUtil.getInclusionListsForPayloadValidation(
+            inclusionListStore,
+            () ->
+                ShufflingDependentRootUtil.getInclusionListKey(
+                    spec, blockSlotState.get(), block.getSlot()));
     final BeaconState postState;
     try {
       postState =
@@ -618,7 +709,8 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
                   block,
                   blockSlotState.get(),
                   indexedAttestationCache,
-                  Optional.of(payloadExecutor));
+                  Optional.of(payloadExecutor),
+                  inclusionLists);
     } catch (final StateTransitionException e) {
       final BlockImportResult result = BlockImportResult.failedStateTransition(e);
       reportInvalidBlock(block, result);
@@ -686,8 +778,14 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
 
     final AvailabilityChecker<?> availabilityChecker =
         forkChoiceUtil.createAvailabilityCheckerOnExecutionPayloadEnvelope(state, signedEnvelope);
+    final Optional<List<InclusionList>> inclusionLists =
+        forkChoiceUtil.getInclusionListsForPayloadValidation(
+            inclusionListStore,
+            () ->
+                ShufflingDependentRootUtil.getInclusionListKey(
+                    spec, state, signedEnvelope.getSlot()));
     final ForkChoicePayloadExecutorGloas payloadExecutor =
-        ForkChoicePayloadExecutorGloas.create(signedEnvelope, executionLayer);
+        createPayloadExecutor(signedEnvelope, executionLayer, inclusionLists);
 
     // Verify the execution payload envelope. Use the spec-configured verifier (SIMPLE in
     // production) rather than hardcoding it, so reference tests with bls_setting: 2 can disable
@@ -738,6 +836,16 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
                 importExecutionPayload(
                     signedEnvelope, forkChoiceUtil, payloadResult, dataAndValidationResult),
             forkChoiceExecutor);
+  }
+
+  private ForkChoicePayloadExecutorGloas createPayloadExecutor(
+      final SignedExecutionPayloadEnvelope signedEnvelope,
+      final ExecutionLayerChannel executionLayer,
+      final Optional<List<InclusionList>> inclusionLists) {
+    return inclusionLists
+        .<ForkChoicePayloadExecutorGloas>map(
+            lists -> ForkChoicePayloadExecutorHeze.create(signedEnvelope, executionLayer, lists))
+        .orElseGet(() -> ForkChoicePayloadExecutorGloas.create(signedEnvelope, executionLayer));
   }
 
   private BlockImportResult importBlockAndState(
@@ -914,6 +1022,8 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     }
 
     final StoreTransaction transaction = recentChainData.startStoreTransaction();
+    recordPayloadInclusionListSatisfaction(
+        transaction, signedEnvelope.getBeaconBlockRoot(), payloadStatus);
 
     final ExecutionPayloadImportResult result;
     if (payloadStatus.hasValidStatus()) {
@@ -1058,57 +1168,152 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
       transitionValidatedStatus =
           SafeFuture.completedFuture(new PayloadValidationResult(payloadResult));
     }
-    transitionValidatedStatus.finishAsync(
-        result -> {
-          final PayloadStatus resultStatus = result.getStatus();
-          final Optional<Bytes32> maybeInvalidTransitionBlockRoot =
-              result.getInvalidTransitionBlockRoot();
-          final Bytes32 invalidBlockRoot = maybeInvalidTransitionBlockRoot.orElse(node.blockRoot());
+    // Store writes must happen on the fork choice thread. A failure to record IL satisfaction is
+    // logged separately so it can't stop the payload result being applied.
+    transitionValidatedStatus
+        .thenCompose(
+            result ->
+                forkChoiceExecutor
+                    .executeFuture(
+                        () -> recordPayloadInclusionListSatisfaction(node, payloadResult, result))
+                    .handleException(
+                        error ->
+                            LOG.error(
+                                "Failed to record inclusion list satisfaction for node {}",
+                                node,
+                                error))
+                    .thenApply(__ -> result))
+        .finishAsync(
+            result -> {
+              final PayloadStatus resultStatus = result.getStatus();
+              final Optional<Bytes32> maybeInvalidTransitionBlockRoot =
+                  result.getInvalidTransitionBlockRoot();
+              final Bytes32 invalidBlockRoot =
+                  maybeInvalidTransitionBlockRoot.orElse(node.blockRoot());
 
-          if (resultStatus.hasValidStatus()) {
-            // A valid forkchoiceUpdated response validates the exact node sent to the EL. In
-            // Gloas, EMPTY and FULL nodes can share a block root, so keep node identity instead of
-            // collapsing to block root.
-            getForkChoiceStrategy()
-                .onForkChoiceUpdatedResult(
-                    new SlotAndForkChoiceNode(forkChoiceState.headBlockSlot(), node),
-                    resultStatus,
-                    false);
-          } else {
-            // invalidTransitionBlockRoot is only populated when merge-transition validation found a
-            // specific Bellatrix transition block to invalidate. Otherwise the EL verdict applies
-            // to the exact fork-choice node we sent in forkchoiceUpdated.
-            maybeInvalidTransitionBlockRoot.ifPresentOrElse(
-                invalidTransitionBlockRoot ->
-                    getForkChoiceStrategy()
-                        .onExecutionPayloadResult(invalidTransitionBlockRoot, resultStatus, true),
-                () ->
-                    getForkChoiceStrategy()
-                        .onForkChoiceUpdatedResult(
-                            new SlotAndForkChoiceNode(forkChoiceState.headBlockSlot(), node),
-                            resultStatus,
-                            true));
-          }
+              if (resultStatus.hasValidStatus()) {
+                // A valid forkchoiceUpdated response validates the exact node sent to the EL. In
+                // Gloas, EMPTY and FULL nodes can share a block root, so keep node identity instead
+                // of
+                // collapsing to block root.
+                getForkChoiceStrategy()
+                    .onForkChoiceUpdatedResult(
+                        new SlotAndForkChoiceNode(forkChoiceState.headBlockSlot(), node),
+                        resultStatus,
+                        false);
+              } else {
+                // invalidTransitionBlockRoot is only populated when merge-transition validation
+                // found a
+                // specific Bellatrix transition block to invalidate. Otherwise the EL verdict
+                // applies
+                // to the exact fork-choice node we sent in forkchoiceUpdated.
+                maybeInvalidTransitionBlockRoot.ifPresentOrElse(
+                    invalidTransitionBlockRoot ->
+                        getForkChoiceStrategy()
+                            .onExecutionPayloadResult(
+                                invalidTransitionBlockRoot, resultStatus, true),
+                    () ->
+                        getForkChoiceStrategy()
+                            .onForkChoiceUpdatedResult(
+                                new SlotAndForkChoiceNode(forkChoiceState.headBlockSlot(), node),
+                                resultStatus,
+                                true));
+              }
 
-          if (resultStatus.hasInvalidStatus()) {
-            LOG.warn("Will run fork choice because head block {} was invalid", invalidBlockRoot);
-            processHead().finish(error -> LOG.error("Fork choice updating head failed", error));
-          }
-        },
-        error -> {
-          // Pass FatalServiceFailureException up to the uncaught exception handler.
-          // This will cause Teku to exit because the error is unrecoverable.
-          // We specifically do this here because a FatalServiceFailureException will be thrown if
-          // a justified or finalized block is found to be invalid.
-          if (ExceptionUtil.hasCause(error, FatalServiceFailureException.class)) {
-            Thread.currentThread()
-                .getUncaughtExceptionHandler()
-                .uncaughtException(Thread.currentThread(), error);
-          } else {
-            LOG.error("Failed to apply payload result for node {}", node, error);
-          }
-        },
-        forkChoiceExecutor);
+              if (resultStatus.hasInvalidStatus()) {
+                LOG.warn(
+                    "Will run fork choice because head block {} was invalid", invalidBlockRoot);
+                processHead().finish(error -> LOG.error("Fork choice updating head failed", error));
+              }
+            },
+            error -> {
+              // Pass FatalServiceFailureException up to the uncaught exception handler.
+              // This will cause Teku to exit because the error is unrecoverable.
+              // We specifically do this here because a FatalServiceFailureException will be thrown
+              // if
+              // a justified or finalized block is found to be invalid.
+              if (ExceptionUtil.hasCause(error, FatalServiceFailureException.class)) {
+                Thread.currentThread()
+                    .getUncaughtExceptionHandler()
+                    .uncaughtException(Thread.currentThread(), error);
+              } else {
+                LOG.error("Failed to apply payload result for node {}", node, error);
+              }
+            },
+            forkChoiceExecutor);
+  }
+
+  /**
+   * Records inclusion list satisfaction from a forkchoiceUpdated response. Per the Heze optimistic
+   * sync spec this only applies to the block whose payload transitions from NOT_VALIDATED to VALID.
+   * The response is about the execution head, which is the head's own payload for a FULL head, but
+   * the nearest FULL ancestor's payload for an EMPTY head. A payload that was already VALID had its
+   * satisfaction recorded when it was imported, which must not change. Must be called on the fork
+   * choice thread.
+   */
+  private SafeFuture<Void> recordPayloadInclusionListSatisfaction(
+      final ForkChoiceNode headNode,
+      final PayloadStatus payloadStatus,
+      final PayloadValidationResult validationResult) {
+    if (!validationResult.getStatus().hasValidStatus()
+        || !isPayloadInclusionListUnsatisfied(payloadStatus)) {
+      return SafeFuture.COMPLETE;
+    }
+    final Optional<ForkChoiceNode> maybeOptimisticPayloadNode =
+        findExecutionHeadFullNode(headNode).filter(this::isOptimistic);
+    if (maybeOptimisticPayloadNode.isEmpty()) {
+      return SafeFuture.COMPLETE;
+    }
+
+    forkChoiceExecutor.checkOnEventThread();
+    final StoreTransaction transaction = recentChainData.startStoreTransaction();
+    recordPayloadInclusionListSatisfaction(
+        transaction, maybeOptimisticPayloadNode.get().blockRoot(), payloadStatus);
+    return transaction.commit();
+  }
+
+  /**
+   * Finds the FULL node whose payload is the execution head of {@code headNode}. EMPTY nodes don't
+   * have a payload of their own, so walk up through them to the nearest FULL ancestor. Safe to call
+   * off the fork choice thread, as the read-only strategy takes its own lock.
+   */
+  private Optional<ForkChoiceNode> findExecutionHeadFullNode(final ForkChoiceNode headNode) {
+    final Optional<ReadOnlyForkChoiceStrategy> maybeForkChoiceStrategy =
+        recentChainData.getForkChoiceStrategy();
+    if (maybeForkChoiceStrategy.isEmpty()) {
+      return Optional.empty();
+    }
+    final ReadOnlyForkChoiceStrategy forkChoiceStrategy = maybeForkChoiceStrategy.get();
+    Optional<ForkChoiceNode> maybeNode = Optional.of(headNode);
+    while (maybeNode.isPresent()
+        && maybeNode.get().payloadStatus() == ForkChoicePayloadStatus.PAYLOAD_STATUS_EMPTY) {
+      maybeNode = forkChoiceStrategy.getParentBeaconBlockNode(maybeNode.get());
+    }
+    return maybeNode.filter(
+        node -> node.payloadStatus() == ForkChoicePayloadStatus.PAYLOAD_STATUS_FULL);
+  }
+
+  private boolean isOptimistic(final ForkChoiceNode node) {
+    return recentChainData
+        .getForkChoiceStrategy()
+        .flatMap(forkChoiceStrategy -> forkChoiceStrategy.getNodeData(node))
+        .map(ProtoNodeData::isOptimistic)
+        .orElse(false);
+  }
+
+  private void recordPayloadInclusionListSatisfaction(
+      final StoreTransaction transaction,
+      final Bytes32 blockRoot,
+      final PayloadStatus payloadStatus) {
+    // The store represents the spec's satisfaction map as a set containing only unsatisfied roots.
+    if (isPayloadInclusionListUnsatisfied(payloadStatus)) {
+      transaction.putUnsatisfiedInclusionListBlock(blockRoot);
+    }
+  }
+
+  private boolean isPayloadInclusionListUnsatisfied(final PayloadStatus payloadStatus) {
+    return payloadStatus.hasValidStatus()
+        && payloadStatus.getInclusionListSatisfied().filter(satisfied -> !satisfied).isPresent();
   }
 
   private void updateForkChoiceForImportedBlock(

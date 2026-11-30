@@ -28,10 +28,12 @@ public class HezeBuilder extends BaseForkBuilder
 
   private Integer inclusionListDueBps;
   private Integer maxRequestInclusionList;
+  private Integer minSlotsForInclusionListsRequests;
   private Integer maxTransactionsBytesPerInclusionList;
 
   // heze preset
   private Integer inclusionListCommitteeSize;
+  private Integer maxSignedInclusionListSize;
 
   HezeBuilder() {}
 
@@ -43,7 +45,9 @@ public class HezeBuilder extends BaseForkBuilder
             specConfigAndParent.specConfig(),
             inclusionListDueBps,
             maxRequestInclusionList,
+            minSlotsForInclusionListsRequests,
             maxTransactionsBytesPerInclusionList,
+            maxSignedInclusionListSize,
             inclusionListCommitteeSize),
         specConfigAndParent);
   }
@@ -60,6 +64,13 @@ public class HezeBuilder extends BaseForkBuilder
     return this;
   }
 
+  public HezeBuilder minSlotsForInclusionListsRequests(
+      final Integer minSlotsForInclusionListsRequests) {
+    checkNotNull(minSlotsForInclusionListsRequests);
+    this.minSlotsForInclusionListsRequests = minSlotsForInclusionListsRequests;
+    return this;
+  }
+
   public HezeBuilder maxTransactionsBytesPerInclusionList(
       final Integer maxTransactionsBytesPerInclusionList) {
     checkNotNull(maxTransactionsBytesPerInclusionList);
@@ -70,6 +81,12 @@ public class HezeBuilder extends BaseForkBuilder
   public HezeBuilder inclusionListCommitteeSize(final Integer inclusionListCommitteeSize) {
     checkNotNull(inclusionListCommitteeSize);
     this.inclusionListCommitteeSize = inclusionListCommitteeSize;
+    return this;
+  }
+
+  public HezeBuilder maxSignedInclusionListSize(final Integer maxSignedInclusionListSize) {
+    checkNotNull(maxSignedInclusionListSize);
+    this.maxSignedInclusionListSize = maxSignedInclusionListSize;
     return this;
   }
 
@@ -84,11 +101,15 @@ public class HezeBuilder extends BaseForkBuilder
     final Map<String, Object> constants = new HashMap<>();
     constants.put("inclusionListDueBps", inclusionListDueBps);
     constants.put("maxRequestInclusionList", maxRequestInclusionList);
+    constants.put("minSlotsForInclusionListsRequests", minSlotsForInclusionListsRequests);
     constants.put("maxTransactionsBytesPerInclusionList", maxTransactionsBytesPerInclusionList);
     constants.put("inclusionListCommitteeSize", inclusionListCommitteeSize);
+    constants.put("maxSignedInclusionListSize", maxSignedInclusionListSize);
     return constants;
   }
 
   @Override
-  public void addOverridableItemsToRawConfig(final BiConsumer<String, Object> rawConfig) {}
+  public void addOverridableItemsToRawConfig(final BiConsumer<String, Object> rawConfig) {
+    rawConfig.accept("MAX_SIGNED_INCLUSION_LIST_SIZE", maxSignedInclusionListSize);
+  }
 }

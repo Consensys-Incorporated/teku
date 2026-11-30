@@ -56,6 +56,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloa
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationData;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionList;
 import tech.pegasys.teku.spec.datastructures.operations.AggregateAndProof;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.operations.VoluntaryExit;
@@ -348,6 +349,16 @@ public class ExternalSigner implements Signer {
             SignType.BUILDER_REQUEST_AUTH.getName(),
             new VersionedWrapper<>(milestone, builderRequestAuth)),
         slashableGenericMessage("builder request auth"));
+  }
+
+  @Override
+  public SafeFuture<BLSSignature> signInclusionList(
+      final InclusionList inclusionList, final ForkInfo forkInfo) {
+    return sign(
+        signingRootUtil.signingRootForSignInclusionList(inclusionList, forkInfo),
+        SignType.INCLUSION_LIST,
+        Map.of(SignType.INCLUSION_LIST.getName(), inclusionList, FORK_INFO, forkInfo),
+        slashableGenericMessage("inclusion list"));
   }
 
   @Override

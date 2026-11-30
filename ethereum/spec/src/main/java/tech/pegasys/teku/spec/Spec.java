@@ -86,6 +86,7 @@ import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadHeader;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsDataCodec;
 import tech.pegasys.teku.spec.datastructures.execution.versions.capella.Withdrawal;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionList;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoiceNode;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus;
 import tech.pegasys.teku.spec.datastructures.forkchoice.MutableStore;
@@ -771,6 +772,10 @@ public class Spec {
     return atSlot(slot).getForkChoiceUtil().getPayloadDueMillis();
   }
 
+  public Optional<Integer> getInclusionListDueMillis(final UInt64 slot) {
+    return atSlot(slot).getForkChoiceUtil().getInclusionListDueMillis();
+  }
+
   public Bytes32 getBlockRoot(final BeaconState state, final UInt64 epoch) {
     return atState(state).beaconStateAccessors().getBlockRoot(state, epoch);
   }
@@ -1158,7 +1163,8 @@ public class Spec {
       final BeaconState preState,
       final SignedBeaconBlock block,
       final BLSSignatureVerifier signatureVerifier,
-      final Optional<OptimisticExecutionPayloadExecutor> payloadExecutor)
+      final Optional<OptimisticExecutionPayloadExecutor> payloadExecutor,
+      final Optional<List<InclusionList>> inclusionLists)
       throws StateTransitionException {
     try {
       final BeaconState blockSlotState = stateTransition.processSlots(preState, block.getSlot());
@@ -1168,7 +1174,8 @@ public class Spec {
               blockSlotState,
               IndexedAttestationCache.NOOP,
               signatureVerifier,
-              payloadExecutor);
+              payloadExecutor,
+              inclusionLists);
     } catch (SlotProcessingException | EpochProcessingException e) {
       throw new StateTransitionException(e);
     }
@@ -1184,6 +1191,7 @@ public class Spec {
               block.getMessage(),
               IndexedAttestationCache.NOOP,
               BLSSignatureVerifier.NOOP,
+              Optional.empty(),
               Optional.empty());
     } catch (SlotProcessingException | EpochProcessingException | BlockProcessingException e) {
       throw new StateTransitionException(e);
@@ -1311,6 +1319,13 @@ public class Spec {
     return atState(state).getValidatorsUtil().getValidatorIndex(state, publicKey);
   }
 
+  public Bytes32 getInclusionListDependentRoot(
+      final BeaconState state, final UInt64 inclusionListSlot) {
+    return computeEpochAtSlot(inclusionListSlot).isGreaterThan(getCurrentEpoch(state))
+        ? getCurrentDutyDependentRoot(state)
+        : getPreviousDutyDependentRoot(state);
+  }
+
   public Optional<CommitteeAssignment> getCommitteeAssignment(
       final BeaconState state, final UInt64 epoch, final int validatorIndex) {
     return atEpoch(epoch).getValidatorsUtil().getCommitteeAssignment(state, epoch, validatorIndex);
@@ -1347,6 +1362,14 @@ public class Spec {
 
   public Optional<Integer> getBuilderIndex(final BeaconState state, final BLSPublicKey publicKey) {
     return atState(state).beaconStateAccessors().getBuilderIndex(state, publicKey);
+  }
+
+  public Int2ObjectMap<UInt64> getValidatorIndexInclusionListAssignmentSlotMap(
+      final BeaconState state, final UInt64 epoch) {
+    return atEpoch(epoch)
+        .getInclusionListUtil()
+        .orElseThrow()
+        .getValidatorIndexToSlotAssignmentMap(state, epoch);
   }
 
   // Attestation helpers
@@ -1533,6 +1556,10 @@ public class Spec {
         .toVersionGloas()
         .map(MiscHelpersGloas::isPayloadAttestationAvailable)
         .orElse(false);
+  }
+
+  public boolean isInclusionListAvailableAtSlot(final UInt64 slot) {
+    return atSlot(slot).miscHelpers().isInclusionListAvailable();
   }
 
   // Electra Utils

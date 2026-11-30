@@ -35,6 +35,9 @@ public interface ForkChoiceNotifier {
   SafeFuture<Optional<ExecutionPayloadContext>> getPayloadId(
       ForkChoiceNode parentBeaconBlock, UInt64 blockSlot);
 
+  SafeFuture<Optional<ExecutionPayloadContext>> preparePayloadAttributes(
+      ForkChoiceNode parentBeaconBlock, UInt64 blockSlot);
+
   void onTerminalBlockReached(Bytes32 executionBlockHash);
 
   void subscribeToForkChoiceUpdatedResult(ForkChoiceUpdatedResultSubscriber subscriber);

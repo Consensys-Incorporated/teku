@@ -58,6 +58,7 @@ import tech.pegasys.teku.ethereum.json.types.beacon.StateValidatorData;
 import tech.pegasys.teku.ethereum.json.types.node.PeerCount;
 import tech.pegasys.teku.ethereum.json.types.validator.AttesterDuties;
 import tech.pegasys.teku.ethereum.json.types.validator.BeaconCommitteeSelectionProof;
+import tech.pegasys.teku.ethereum.json.types.validator.InclusionListDuties;
 import tech.pegasys.teku.ethereum.json.types.validator.PayloadTimelinessCommitteeDuties;
 import tech.pegasys.teku.ethereum.json.types.validator.ProposerDuties;
 import tech.pegasys.teku.ethereum.json.types.validator.ProposerDuty;
@@ -94,6 +95,9 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelopeContents;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
+import tech.pegasys.teku.spec.datastructures.execution.Transaction;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionList;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.SignedInclusionList;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoiceNode;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ProtoNodeData;
 import tech.pegasys.teku.spec.datastructures.genesis.GenesisData;
@@ -135,9 +139,11 @@ import tech.pegasys.teku.validator.api.SendSignedBlockResult;
 import tech.pegasys.teku.validator.api.SubmitDataError;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.coordinator.duties.AttesterDutiesGenerator;
+import tech.pegasys.teku.validator.coordinator.duties.InclusionListDutiesGenerator;
 import tech.pegasys.teku.validator.coordinator.performance.PerformanceTracker;
 import tech.pegasys.teku.validator.coordinator.publisher.BlockPublisher;
 import tech.pegasys.teku.validator.coordinator.publisher.ExecutionPayloadPublisher;
+import tech.pegasys.teku.validator.coordinator.publisher.SignedInclusionListPublisher;
 
 public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChannel {
 
@@ -184,9 +190,12 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
   private final ExecutionPayloadBidManager executionPayloadBidManager;
   private final ProposerPreferencesManager proposerPreferencesManager;
   private final ExecutionProofManager executionProofManager;
+  private final SignedInclusionListPublisher signedInclusionListPublisher;
   private final StakedBuilderClientProvider stakedBuilderClientProvider;
 
   private final AttesterDutiesGenerator attesterDutiesGenerator;
+  private final InclusionListDutiesGenerator inclusionListDutiesGenerator;
+  private final InclusionListFactory inclusionListFactory;
 
   public ValidatorApiHandler(
       final ChainDataProvider chainDataProvider,
@@ -218,6 +227,8 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
       final ExecutionPayloadBidManager executionPayloadBidManager,
       final ProposerPreferencesManager proposerPreferencesManager,
       final ExecutionProofManager executionProofManager,
+      final SignedInclusionListPublisher signedInclusionListPublisher,
+      final InclusionListFactory inclusionListFactory,
       final StakedBuilderClientProvider stakedBuilderClientProvider) {
     this.blockProductionAndPublishingPerformanceFactory =
         blockProductionAndPublishingPerformanceFactory;
@@ -248,8 +259,11 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
     this.executionPayloadBidManager = executionPayloadBidManager;
     this.proposerPreferencesManager = proposerPreferencesManager;
     this.executionProofManager = executionProofManager;
+    this.signedInclusionListPublisher = signedInclusionListPublisher;
+    this.inclusionListFactory = inclusionListFactory;
     this.stakedBuilderClientProvider = stakedBuilderClientProvider;
     this.attesterDutiesGenerator = new AttesterDutiesGenerator(spec);
+    this.inclusionListDutiesGenerator = new InclusionListDutiesGenerator(spec);
   }
 
   @Override
@@ -443,6 +457,53 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
         });
     return new PayloadTimelinessCommitteeDuties(
         combinedChainDataClient.isChainHeadOptimistic(), dependentRoot, duties);
+  }
+
+  @Override
+  public SafeFuture<Optional<InclusionListDuties>> getInclusionListDuties(
+      final UInt64 epoch, final IntCollection validatorIndices) {
+    if (!spec.atEpoch(epoch).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.HEZE)) {
+      return SafeFuture.failedFuture(
+          new IllegalArgumentException(
+              "Cannot request inclusion list duties for epochs prior to Heze fork."));
+    }
+    if (isSyncActive()) {
+      return NodeSyncingException.failedFuture();
+    }
+
+    final UInt64 currentEpoch = combinedChainDataClient.getCurrentEpoch();
+    if (epoch.isGreaterThan(currentEpoch.plus(1 + DUTY_EPOCH_TOLERANCE))) {
+      return SafeFuture.failedFuture(
+          new IllegalArgumentException(
+              String.format(
+                  "Inclusion List duties were requested %s epochs ahead, only up to 1 epoch ahead is supported.",
+                  epoch.minus(currentEpoch).toString())));
+    }
+
+    final UInt64 slot = spec.getEarliestQueryableSlotForBeaconCommitteeInTargetEpoch(epoch);
+
+    return combinedChainDataClient
+        .getStateAtSlotExact(slot)
+        .thenApply(
+            maybeState ->
+                maybeState.map(
+                    state ->
+                        inclusionListDutiesGenerator.getInclusionListDutiesFromIndicesAndState(
+                            state,
+                            epoch,
+                            validatorIndices,
+                            combinedChainDataClient.isChainHeadOptimistic())));
+  }
+
+  @Override
+  public SafeFuture<Optional<InclusionList>> createInclusionList(
+      final UInt64 slot, final UInt64 validatorIndex) {
+    return inclusionListFactory.createInclusionList(slot, validatorIndex);
+  }
+
+  @Override
+  public SafeFuture<Optional<List<Transaction>>> getInclusionList(final UInt64 slot) {
+    return inclusionListFactory.getInclusionList(slot);
   }
 
   @Override
@@ -1053,6 +1114,27 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
         .exceptionally(
             err ->
                 Optional.of(new SubmitDataError(UInt64.valueOf(index), getRootCauseMessage(err))));
+  }
+
+  @Override
+  public SafeFuture<List<SubmitDataError>> sendSignedInclusionLists(
+      final List<SignedInclusionList> signedInclusionLists) {
+    return SafeFuture.collectAll(signedInclusionLists.stream().map(this::processInclusionList))
+        .thenApply(this::convertInternalValidationResults);
+  }
+
+  private SafeFuture<InternalValidationResult> processInclusionList(
+      final SignedInclusionList signedInclusionList) {
+    return signedInclusionListPublisher
+        .sendInclusionList(signedInclusionList)
+        .thenPeek(
+            result -> {
+              if (result.isReject()) {
+                VALIDATOR_LOGGER.producedInvalidInclusionList(
+                    signedInclusionList.getMessage().getSlot(),
+                    result.getDescription().orElse("Unknown reason"));
+              }
+            });
   }
 
   @Override

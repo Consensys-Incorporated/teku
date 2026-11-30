@@ -129,13 +129,20 @@ public class TransitionTestExecutor implements TestExecutor {
       if (!expectValid && i == metadata.blocksCount - 1) {
         final BeaconState finalPreState = result;
         assertThatThrownBy(
-                () -> spec.processBlock(finalPreState, block, signatureVerifier, Optional.empty()))
+                () ->
+                    spec.processBlock(
+                        finalPreState,
+                        block,
+                        signatureVerifier,
+                        Optional.empty(),
+                        Optional.empty()))
             .isInstanceOf(StateTransitionException.class);
         return;
       }
 
       try {
-        result = spec.processBlock(result, block, signatureVerifier, Optional.empty());
+        result =
+            spec.processBlock(result, block, signatureVerifier, Optional.empty(), Optional.empty());
       } catch (final StateTransitionException e) {
         Assertions.fail(
             "Failed to process block " + i + " at slot " + block.getSlot() + ": " + e.getMessage(),

@@ -47,6 +47,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.junit.jupiter.api.BeforeEach;
@@ -80,22 +81,30 @@ import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.config.SpecConfigGloas;
+import tech.pegasys.teku.spec.config.SpecConfigHeze;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.blocks.MinimalBeaconBlockSummary;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
+import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodyGloas;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodySchemaGloas;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestation;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationData;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
+import tech.pegasys.teku.spec.datastructures.execution.NewPayloadRequest;
 import tech.pegasys.teku.spec.datastructures.execution.PowBlock;
+import tech.pegasys.teku.spec.datastructures.execution.Transaction;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionList;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.SignedInclusionList;
 import tech.pegasys.teku.spec.datastructures.forkchoice.FastConfirmationStore;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoiceNode;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus;
+import tech.pegasys.teku.spec.datastructures.forkchoice.InclusionListStore;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ProtoNodeData;
+import tech.pegasys.teku.spec.datastructures.forkchoice.ProtoNodeValidationStatus;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
 import tech.pegasys.teku.spec.datastructures.forkchoice.SlotAndForkChoiceNode;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
@@ -122,9 +131,11 @@ import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.StateTrans
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult.FailureReason;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayloadImportResult;
+import tech.pegasys.teku.spec.logic.common.statetransition.results.InclusionListImportResult;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.logic.common.util.ForkChoiceUtil.BlockTimeliness;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.datacolumns.DataAvailabilitySampler;
 import tech.pegasys.teku.statetransition.execution.ReceivedExecutionPayloadEventsChannel;
@@ -173,6 +184,8 @@ class ForkChoiceTest {
   private final MergeTransitionBlockValidator transitionBlockValidator =
       mock(MergeTransitionBlockValidator.class);
   private final DebugDataDumper debugDataDumper = mock(DebugDataDumper.class);
+  private final InclusionListStore inclusionListStore =
+      new InclusionListStore(StoreConfig.DEFAULT_INCLUSION_LIST_CACHE_SIZE);
 
   private final InlineEventThread eventThread = new InlineEventThread();
 
@@ -221,6 +234,7 @@ class ForkChoiceTest {
             spec,
             eventThread,
             recentChainData,
+            inclusionListStore,
             forkChoiceNotifier,
             new ForkChoiceStateProvider(eventThread, recentChainData),
             new TickProcessor(spec, recentChainData),
@@ -491,7 +505,7 @@ class ForkChoiceTest {
     final BlockProcessor blockProcessor = mock(BlockProcessor.class);
     when(spec.getBlockProcessor(blockAndState.getSlot())).thenReturn(blockProcessor);
     final Exception blockException = new StateTransitionException("error!");
-    when(blockProcessor.processAndValidateBlock(any(), any(), any(), any()))
+    when(blockProcessor.processAndValidateBlock(any(), any(), any(), any(), any()))
         .thenThrow(blockException);
 
     importBlockAndAssertFailure(blockAndState, FailureReason.FAILED_STATE_TRANSITION);
@@ -604,6 +618,7 @@ class ForkChoiceTest {
             spec,
             eventThread,
             recentChainData,
+            inclusionListStore,
             forkChoiceNotifier,
             new ForkChoiceStateProvider(eventThread, recentChainData),
             new TickProcessor(spec, recentChainData),
@@ -1369,6 +1384,7 @@ class ForkChoiceTest {
             spec,
             eventThread,
             recentChainData,
+            inclusionListStore,
             forkChoiceNotifier,
             new ForkChoiceStateProvider(eventThread, recentChainData),
             new TickProcessor(spec, recentChainData),
@@ -1414,6 +1430,7 @@ class ForkChoiceTest {
             spec,
             eventThread,
             recentChainData,
+            inclusionListStore,
             forkChoiceNotifier,
             new ForkChoiceStateProvider(eventThread, recentChainData),
             new TickProcessor(spec, recentChainData),
@@ -2437,6 +2454,628 @@ class ForkChoiceTest {
         .isEqualTo(ZERO);
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void onExecutionPayloadEnvelope_shouldNotReprocessKnownHezePayload(final boolean optimistic) {
+    setupWithSpec(
+        TestSpecFactory.createMinimalHeze(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+    final SignedBlockAndState targetBlock = chainBuilder.generateBlockAtSlot(ONE);
+    importBlock(targetBlock);
+    executionLayer = spy(executionLayer);
+    if (optimistic) {
+      importPayloadOptimistically(targetBlock);
+    } else {
+      executionLayer.setPayloadStatus(
+          PayloadStatus.valid(Optional.empty(), Optional.empty(), Optional.of(false)));
+      importPayload(targetBlock);
+    }
+    final boolean originalSatisfaction =
+        recentChainData.getStore().satisfiesInclusionList(targetBlock.getRoot());
+    executionLayer.setPayloadStatus(
+        PayloadStatus.valid(
+            Optional.empty(), Optional.empty(), Optional.of(!originalSatisfaction)));
+    final SignedExecutionPayloadEnvelope payload =
+        chainBuilder.getExecutionPayloadAtSlot(targetBlock.getSlot()).orElseThrow();
+    final ReceivedExecutionPayloadEventsChannel publisher =
+        mock(ReceivedExecutionPayloadEventsChannel.class);
+
+    assertThat(
+            forkChoice.onExecutionPayloadEnvelope(payload, executionLayer, Optional.of(publisher)))
+        .isCompletedWithValueMatching(
+            result -> result.isSuccessful() && result.isImportedOptimistically() == optimistic);
+
+    verify(executionLayer).engineNewPayload(any(), any());
+    verifyNoInteractions(publisher);
+    assertThat(recentChainData.getStore().satisfiesInclusionList(targetBlock.getRoot()))
+        .isEqualTo(originalSatisfaction);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void onExecutionPayloadEnvelope_shouldNotExtendUnsatisfiedInclusionListPayload(
+      final boolean timelyPtcVotes) {
+    setupWithSpec(
+        TestSpecFactory.createMinimalHeze(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+
+    final SignedBlockAndState targetBlock = chainBuilder.generateBlockAtSlot(ONE);
+    importBlock(targetBlock);
+    executionLayer.setPayloadStatus(
+        PayloadStatus.valid(Optional.empty(), Optional.empty(), Optional.of(false)));
+
+    importPayload(targetBlock);
+
+    assertThat(recentChainData.getStore().satisfiesInclusionList(targetBlock.getRoot())).isFalse();
+    if (timelyPtcVotes) {
+      recentChainData
+          .getStore()
+          .getForkChoiceStrategy()
+          .onPayloadTimelinessCommitteeVote(
+              targetBlock.getRoot(),
+              ptcPositions(spec.getPtc(targetBlock.getState(), targetBlock.getSlot()).size()),
+              true,
+              true);
+    }
+    final UInt64 nextSlot = targetBlock.getSlot().increment();
+    storageSystem.chainUpdater().advanceCurrentSlotToAtLeast(nextSlot);
+    processHead(nextSlot);
+
+    assertThat(recentChainData.getChainHead().orElseThrow().getForkChoiceNode())
+        .isEqualTo(ForkChoiceNode.createEmpty(targetBlock.getRoot()));
+    assertThat(
+            recentChainData
+                .getStore()
+                .getForkChoiceStrategy()
+                .shouldExtendPayload(
+                    recentChainData.getStore(),
+                    new SlotAndBlockRoot(targetBlock.getSlot(), targetBlock.getRoot())))
+        .isFalse();
+    assertThat(
+            safeJoin(
+                    forkChoice.prepareForBlockProduction(nextSlot, BlockProductionPerformance.NOOP))
+                .getForkChoiceNode())
+        .isEqualTo(ForkChoiceNode.createEmpty(targetBlock.getRoot()));
+    assertThat(
+            recentChainData
+                .getStore()
+                .getForkChoiceStrategy()
+                .getBlockData(targetBlock.getRoot(), ForkChoicePayloadStatus.PAYLOAD_STATUS_FULL)
+                .orElseThrow()
+                .getValidationStatus())
+        .isEqualTo(ProtoNodeValidationStatus.VALID);
+
+    // IL satisfaction only affects extension from the immediately preceding slot.
+    final UInt64 laterSlot = nextSlot.increment();
+    storageSystem.chainUpdater().advanceCurrentSlotToAtLeast(laterSlot);
+    processHead(laterSlot);
+    assertThat(recentChainData.getChainHead().orElseThrow().getForkChoiceNode())
+        .isEqualTo(ForkChoiceNode.createFull(targetBlock.getRoot()));
+  }
+
+  @Test
+  void onExecutionPayloadEnvelope_shouldOnlyUseTimelyInclusionListsForBlockDependentRoot() {
+    setupWithSpec(
+        TestSpecFactory.createMinimalHeze(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+
+    final SignedBlockAndState targetBlock = chainBuilder.generateBlockAtSlot(ONE);
+    importBlock(targetBlock);
+
+    // Inclusion lists for the previous slot: the block's shuffling dependent root for epoch 0 is
+    // the genesis block
+    final UInt64 inclusionListSlot = ZERO;
+    final Bytes32 dependentRoot = chainBuilder.getBlockAtSlot(ZERO).getRoot();
+    final Transaction expectedTransaction = inclusionListTransaction(Bytes.of(1));
+    final Transaction otherRootTransaction = inclusionListTransaction(Bytes.of(2));
+    final Transaction untimelyTransaction = inclusionListTransaction(Bytes.of(3));
+    inclusionListStore.processInclusionList(
+        signedInclusionList(inclusionListSlot, ZERO, dependentRoot, expectedTransaction), true);
+    inclusionListStore.processInclusionList(
+        signedInclusionList(
+            inclusionListSlot, ONE, dataStructureUtil.randomBytes32(), otherRootTransaction),
+        true);
+    inclusionListStore.processInclusionList(
+        signedInclusionList(
+            inclusionListSlot, UInt64.valueOf(2), dependentRoot, untimelyTransaction),
+        false);
+
+    executionLayer = spy(executionLayer);
+    importPayload(targetBlock);
+
+    final ArgumentCaptor<NewPayloadRequest> newPayloadRequest =
+        ArgumentCaptor.forClass(NewPayloadRequest.class);
+    verify(executionLayer).engineNewPayload(newPayloadRequest.capture(), any());
+    assertThat(newPayloadRequest.getValue().getInclusionList())
+        .hasValue(List.of(expectedTransaction));
+  }
+
+  private SchemaDefinitionsHeze hezeSchemaDefinitions() {
+    return SchemaDefinitionsHeze.required(
+        spec.forMilestone(SpecMilestone.HEZE).getSchemaDefinitions());
+  }
+
+  private Transaction inclusionListTransaction(final Bytes transactionBytes) {
+    return hezeSchemaDefinitions()
+        .getExecutionPayloadSchema()
+        .getTransactionSchema()
+        .fromBytes(transactionBytes);
+  }
+
+  private SignedInclusionList signedInclusionList(
+      final UInt64 slot,
+      final UInt64 validatorIndex,
+      final Bytes32 dependentRoot,
+      final Transaction transaction) {
+    final SchemaDefinitionsHeze schemaDefinitions = hezeSchemaDefinitions();
+    return schemaDefinitions
+        .getSignedInclusionListSchema()
+        .create(
+            schemaDefinitions
+                .getInclusionListSchema()
+                .create(slot, validatorIndex, dependentRoot, List.of(transaction)),
+            dataStructureUtil.randomSignature());
+  }
+
+  @Test
+  void onForkChoiceUpdatedResult_shouldRecordDelayedUnsatisfiedInclusionListResult() {
+    setupWithSpec(
+        TestSpecFactory.createMinimalHeze(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+
+    final SignedBlockAndState targetBlock = chainBuilder.generateBlockAtSlot(ONE);
+    importBlock(targetBlock);
+    // The payload stays optimistic until the forkchoiceUpdated response below validates it
+    setForkChoiceNotifierForkChoiceUpdatedResult(PayloadStatus.SYNCING);
+    executionLayer.setPayloadStatus(PayloadStatus.ACCEPTED);
+    importPayload(targetBlock);
+
+    final UInt64 nextSlot = targetBlock.getSlot().increment();
+    storageSystem.chainUpdater().advanceCurrentSlotToAtLeast(nextSlot);
+    processHead(nextSlot);
+
+    final ForkChoiceNode fullNode = ForkChoiceNode.createFull(targetBlock.getRoot());
+    final PayloadStatus validButUnsatisfied =
+        PayloadStatus.valid(Optional.empty(), Optional.empty(), Optional.of(false));
+    forkChoice.onForkChoiceUpdatedResult(
+        new ForkChoiceUpdatedResultNotification(
+            new ForkChoiceState(
+                fullNode,
+                targetBlock.getSlot(),
+                UInt64.ZERO,
+                Bytes32.ZERO,
+                Bytes32.ZERO,
+                Bytes32.ZERO,
+                false),
+            Optional.empty(),
+            false,
+            SafeFuture.completedFuture(
+                new ForkChoiceUpdatedResult(validButUnsatisfied, Optional.empty()))));
+
+    assertThat(recentChainData.getStore().satisfiesInclusionList(targetBlock.getRoot())).isFalse();
+    processHead(nextSlot);
+    assertThat(recentChainData.getChainHead().orElseThrow().getForkChoiceNode())
+        .isEqualTo(ForkChoiceNode.createEmpty(targetBlock.getRoot()));
+  }
+
+  @Test
+  void onForkChoiceUpdatedResult_shouldNotChangeSatisfactionOfAlreadyValidPayload() {
+    setupWithSpec(
+        TestSpecFactory.createMinimalHeze(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+
+    final SignedBlockAndState targetBlock = chainBuilder.generateBlockAtSlot(ONE);
+    importBlock(targetBlock);
+    // The payload is validated, and satisfies the inclusion lists, when it's imported
+    executionLayer.setPayloadStatus(
+        PayloadStatus.valid(Optional.empty(), Optional.empty(), Optional.of(true)));
+    importPayload(targetBlock);
+    assertThat(recentChainData.getStore().satisfiesInclusionList(targetBlock.getRoot())).isTrue();
+
+    notifyForkChoiceUpdatedResult(
+        ForkChoiceNode.createFull(targetBlock.getRoot()),
+        targetBlock.getSlot(),
+        PayloadStatus.valid(Optional.empty(), Optional.empty(), Optional.of(false)));
+
+    assertThat(recentChainData.getStore().satisfiesInclusionList(targetBlock.getRoot())).isTrue();
+  }
+
+  @Test
+  void onForkChoiceUpdatedResult_shouldRecordSatisfactionOfEmptyNodesParentPayload() {
+    setupWithSpec(
+        TestSpecFactory.createMinimalHeze(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+    // Payloads stay optimistic until the forkchoiceUpdated response below validates them
+    setForkChoiceNotifierForkChoiceUpdatedResult(PayloadStatus.SYNCING);
+    executionLayer.setPayloadStatus(PayloadStatus.ACCEPTED);
+
+    final SignedBlockAndState parentBlock = chainBuilder.generateBlockAtSlot(ONE);
+    importBlock(parentBlock);
+    importPayload(parentBlock);
+    final SignedBlockAndState targetBlock = chainBuilder.generateBlockAtSlot(UInt64.valueOf(2));
+    importBlock(targetBlock);
+    final ForkChoiceNode emptyNode = ForkChoiceNode.createEmpty(targetBlock.getRoot());
+    final ForkChoiceNode parentFullNode = ForkChoiceNode.createFull(parentBlock.getRoot());
+    assertThat(
+            recentChainData.getStore().getForkChoiceStrategy().getParentBeaconBlockNode(emptyNode))
+        .contains(parentFullNode);
+    assertThat(
+            recentChainData
+                .getStore()
+                .getForkChoiceStrategy()
+                .getNodeData(parentFullNode)
+                .orElseThrow()
+                .isOptimistic())
+        .isTrue();
+
+    // An EMPTY node's execution head is its parent's payload, so the response is the parent
+    // payload's transition to VALID and says nothing about this block
+    notifyForkChoiceUpdatedResult(
+        emptyNode,
+        targetBlock.getSlot(),
+        PayloadStatus.valid(Optional.empty(), Optional.empty(), Optional.of(false)));
+
+    assertThat(
+            recentChainData
+                .getStore()
+                .getForkChoiceStrategy()
+                .getNodeData(parentFullNode)
+                .orElseThrow()
+                .isOptimistic())
+        .isFalse();
+    assertThat(recentChainData.getStore().satisfiesInclusionList(parentBlock.getRoot())).isFalse();
+    assertThat(recentChainData.getStore().satisfiesInclusionList(targetBlock.getRoot())).isTrue();
+  }
+
+  @Test
+  void onForkChoiceUpdatedResult_shouldNotChangeSatisfactionOfEmptyNodesValidParentPayload() {
+    setupWithSpec(
+        TestSpecFactory.createMinimalHeze(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+
+    final SignedBlockAndState parentBlock = chainBuilder.generateBlockAtSlot(ONE);
+    importBlock(parentBlock);
+    // The parent payload is validated, and satisfies the inclusion lists, when it's imported
+    executionLayer.setPayloadStatus(
+        PayloadStatus.valid(Optional.empty(), Optional.empty(), Optional.of(true)));
+    importPayload(parentBlock);
+    final SignedBlockAndState targetBlock = chainBuilder.generateBlockAtSlot(UInt64.valueOf(2));
+    importBlock(targetBlock);
+
+    notifyForkChoiceUpdatedResult(
+        ForkChoiceNode.createEmpty(targetBlock.getRoot()),
+        targetBlock.getSlot(),
+        PayloadStatus.valid(Optional.empty(), Optional.empty(), Optional.of(false)));
+
+    assertThat(recentChainData.getStore().satisfiesInclusionList(parentBlock.getRoot())).isTrue();
+    assertThat(recentChainData.getStore().satisfiesInclusionList(targetBlock.getRoot())).isTrue();
+  }
+
+  @Test
+  void onForkChoiceUpdatedResult_shouldRecordInclusionListSatisfactionOnForkChoiceThread() {
+    final SignedBlockAndState targetBlock = setupHezeWithOptimisticPayloadAtSlotOne();
+    final RecentChainData recentChainDataSpy = spy(recentChainData);
+    doAnswer(
+            invocation -> {
+              eventThread.checkOnEventThread();
+              return invocation.callRealMethod();
+            })
+        .when(recentChainDataSpy)
+        .startStoreTransaction();
+    recentChainData = recentChainDataSpy;
+    recreateForkChoice(LateBlockReorgPreparationHandler.NOOP);
+
+    final ForkChoiceNode fullNode = ForkChoiceNode.createFull(targetBlock.getRoot());
+    // Completed from the test thread, as the EL response would be, rather than the fork choice
+    // thread
+    final SafeFuture<ForkChoiceUpdatedResult> forkChoiceUpdatedResult = new SafeFuture<>();
+    forkChoice.onForkChoiceUpdatedResult(
+        new ForkChoiceUpdatedResultNotification(
+            new ForkChoiceState(
+                fullNode,
+                targetBlock.getSlot(),
+                UInt64.ZERO,
+                Bytes32.ZERO,
+                Bytes32.ZERO,
+                Bytes32.ZERO,
+                false),
+            Optional.empty(),
+            false,
+            forkChoiceUpdatedResult));
+    forkChoiceUpdatedResult.complete(
+        new ForkChoiceUpdatedResult(
+            PayloadStatus.valid(Optional.empty(), Optional.empty(), Optional.of(false)),
+            Optional.empty()));
+
+    verify(recentChainDataSpy).startStoreTransaction();
+    assertThat(recentChainData.getStore().satisfiesInclusionList(targetBlock.getRoot())).isFalse();
+    assertThat(isOptimistic(fullNode)).isFalse();
+  }
+
+  @Test
+  void onForkChoiceUpdatedResult_shouldApplyPayloadResultWhenRecordingSatisfactionFails() {
+    final SignedBlockAndState targetBlock = setupHezeWithOptimisticPayloadAtSlotOne();
+    final StoreTransaction failingTransaction = mock(StoreTransaction.class);
+    when(failingTransaction.commit())
+        .thenReturn(SafeFuture.failedFuture(new IllegalStateException("commit failed")));
+    final RecentChainData recentChainDataSpy = spy(recentChainData);
+    doReturn(failingTransaction).when(recentChainDataSpy).startStoreTransaction();
+    recentChainData = recentChainDataSpy;
+    recreateForkChoice(LateBlockReorgPreparationHandler.NOOP);
+
+    final ForkChoiceNode fullNode = ForkChoiceNode.createFull(targetBlock.getRoot());
+    assertThat(isOptimistic(fullNode)).isTrue();
+    notifyForkChoiceUpdatedResult(
+        fullNode,
+        targetBlock.getSlot(),
+        PayloadStatus.valid(Optional.empty(), Optional.empty(), Optional.of(false)));
+
+    verify(failingTransaction).putUnsatisfiedInclusionListBlock(targetBlock.getRoot());
+    // The forkchoiceUpdated result is still applied
+    assertThat(isOptimistic(fullNode)).isFalse();
+  }
+
+  /** Imports a Heze block at slot 1 whose payload stays optimistic. */
+  private SignedBlockAndState setupHezeWithOptimisticPayloadAtSlotOne() {
+    setupWithSpec(
+        TestSpecFactory.createMinimalHeze(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+
+    final SignedBlockAndState targetBlock = chainBuilder.generateBlockAtSlot(ONE);
+    importBlock(targetBlock);
+    setForkChoiceNotifierForkChoiceUpdatedResult(PayloadStatus.SYNCING);
+    executionLayer.setPayloadStatus(PayloadStatus.ACCEPTED);
+    importPayload(targetBlock);
+    assertThat(isOptimistic(ForkChoiceNode.createFull(targetBlock.getRoot()))).isTrue();
+    return targetBlock;
+  }
+
+  private boolean isOptimistic(final ForkChoiceNode node) {
+    return recentChainData
+        .getStore()
+        .getForkChoiceStrategy()
+        .getNodeData(node)
+        .orElseThrow()
+        .isOptimistic();
+  }
+
+  private void notifyForkChoiceUpdatedResult(
+      final ForkChoiceNode headNode, final UInt64 headSlot, final PayloadStatus payloadStatus) {
+    forkChoice.onForkChoiceUpdatedResult(
+        new ForkChoiceUpdatedResultNotification(
+            new ForkChoiceState(
+                headNode, headSlot, UInt64.ZERO, Bytes32.ZERO, Bytes32.ZERO, Bytes32.ZERO, false),
+            Optional.empty(),
+            false,
+            SafeFuture.completedFuture(
+                new ForkChoiceUpdatedResult(payloadStatus, Optional.empty()))));
+  }
+
+  @Test
+  void onInclusionList_shouldRejectListContainingEmptyTransaction() {
+    setupWithSpec(TestSpecFactory.createMinimalHeze());
+    final SchemaDefinitionsHeze schemaDefinitions =
+        SchemaDefinitionsHeze.required(spec.getGenesisSchemaDefinitions());
+    final Transaction emptyTransaction =
+        schemaDefinitions.getExecutionPayloadSchema().getTransactionSchema().fromBytes(Bytes.EMPTY);
+    final InclusionList inclusionList =
+        schemaDefinitions
+            .getInclusionListSchema()
+            .create(
+                ZERO,
+                ZERO,
+                dataStructureUtil.randomBytes32(),
+                List.of(inclusionListTransaction(Bytes.of(1)), emptyTransaction));
+    final SignedInclusionList signedInclusionList =
+        schemaDefinitions
+            .getSignedInclusionListSchema()
+            .create(inclusionList, dataStructureUtil.randomSignature());
+
+    final InclusionListImportResult result =
+        safeJoin(forkChoice.onInclusionList(signedInclusionList));
+
+    assertThat(result.isSuccessful()).isFalse();
+    assertThat(result.getFailureReason())
+        .contains(InclusionListImportResult.FailureReason.EMPTY_TRANSACTION);
+    assertThat(
+            inclusionListStore.getInclusionLists(
+                new SlotAndBlockRoot(ZERO, inclusionList.getDependentRoot())))
+        .isEmpty();
+  }
+
+  @Test
+  void onInclusionList_shouldRejectListWithNoTransactions() {
+    setupWithSpec(TestSpecFactory.createMinimalHeze());
+    final SignedInclusionList signedInclusionList =
+        signedInclusionList(ZERO, dataStructureUtil.randomBytes32(), List.of());
+
+    final InclusionListImportResult result =
+        safeJoin(forkChoice.onInclusionList(signedInclusionList));
+
+    assertThat(result.getFailureReason())
+        .contains(InclusionListImportResult.FailureReason.NO_TRANSACTIONS);
+    assertNotStored(signedInclusionList);
+  }
+
+  @Test
+  void onInclusionList_shouldRejectListForFutureSlot() {
+    setupWithSpec(TestSpecFactory.createMinimalHeze());
+    final SignedInclusionList signedInclusionList =
+        signedInclusionList(
+            ONE, dataStructureUtil.randomBytes32(), List.of(inclusionListTransaction(Bytes.of(1))));
+
+    final InclusionListImportResult result =
+        safeJoin(forkChoice.onInclusionList(signedInclusionList));
+
+    assertThat(result.getFailureReason())
+        .contains(InclusionListImportResult.FailureReason.SLOT_OUTSIDE_RETENTION_WINDOW);
+    assertNotStored(signedInclusionList);
+  }
+
+  @Test
+  void onInclusionList_shouldOnlyStoreListsWithinRetentionWindow() {
+    setupWithSpec(TestSpecFactory.createMinimalHeze());
+    final int minSlotsForInclusionListsRequests =
+        SpecConfigHeze.required(spec.getGenesisSpecConfig()).getMinSlotsForInclusionListsRequests();
+    final UInt64 currentSlot = UInt64.valueOf(minSlotsForInclusionListsRequests + 1);
+    storageSystem.chainUpdater().setCurrentSlot(currentSlot);
+    final SignedInclusionList oldestRetained =
+        signedInclusionList(
+            currentSlot.minus(minSlotsForInclusionListsRequests),
+            dataStructureUtil.randomBytes32(),
+            List.of(inclusionListTransaction(Bytes.of(1))));
+    final SignedInclusionList tooOld =
+        signedInclusionList(
+            currentSlot.minus(minSlotsForInclusionListsRequests + 1),
+            dataStructureUtil.randomBytes32(),
+            List.of(inclusionListTransaction(Bytes.of(2))));
+
+    assertThat(safeJoin(forkChoice.onInclusionList(oldestRetained)).isSuccessful()).isTrue();
+    assertThat(safeJoin(forkChoice.onInclusionList(tooOld)).getFailureReason())
+        .contains(InclusionListImportResult.FailureReason.SLOT_OUTSIDE_RETENTION_WINDOW);
+    assertNotStored(tooOld);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 3})
+  void onInclusionList_shouldRetainPayloadInputsOneSlotPastRequestWindow(final int requestWindow) {
+    setupWithSpec(
+        TestSpecFactory.createMinimalHeze(
+            builder ->
+                builder
+                    .blsSignatureVerifier(BLSSignatureVerifier.NOOP)
+                    .hezeBuilder(heze -> heze.minSlotsForInclusionListsRequests(requestWindow))));
+    final UInt64 inclusionListSlot = UInt64.valueOf(10);
+    final Transaction transaction = inclusionListTransaction(Bytes.of(1));
+    // Cache pressure from different branches must not discard the inputs of a delayed payload.
+    for (int i = 0; i <= StoreConfig.DEFAULT_INCLUSION_LIST_CACHE_SIZE; i++) {
+      inclusionListStore.processInclusionList(
+          signedInclusionList(inclusionListSlot, ZERO, Bytes32.leftPad(Bytes.of(i)), transaction),
+          true);
+    }
+    final SlotAndBlockRoot oldestKey = new SlotAndBlockRoot(inclusionListSlot, Bytes32.ZERO);
+    final Bytes32 dependentRoot = chainBuilder.getBlockAtSlot(ZERO).getRoot();
+    final UInt64 lastRetainedSlot = inclusionListSlot.plus(requestWindow).increment();
+    storageSystem.chainUpdater().advanceCurrentSlotToAtLeast(lastRetainedSlot);
+
+    assertThat(
+            safeJoin(
+                    forkChoice.onInclusionList(
+                        signedInclusionList(lastRetainedSlot, ZERO, dependentRoot, transaction)))
+                .isSuccessful())
+        .isTrue();
+    assertThat(inclusionListStore.getInclusionLists(oldestKey)).isPresent();
+
+    storageSystem.chainUpdater().advanceCurrentSlotToAtLeast(lastRetainedSlot.increment());
+    assertThat(
+            safeJoin(
+                    forkChoice.onInclusionList(
+                        signedInclusionList(
+                            lastRetainedSlot.increment(), ZERO, dependentRoot, transaction)))
+                .isSuccessful())
+        .isTrue();
+    assertThat(inclusionListStore.getInclusionLists(oldestKey)).isEmpty();
+  }
+
+  @Test
+  void onInclusionList_shouldEnforceTimelinessAfterHezeFork() {
+    setupWithSpec(TestSpecFactory.createMinimalWithHezeForkEpoch(ONE));
+    final UInt64 inclusionListSlot = UInt64.valueOf(9);
+    final int inclusionListDueMillis =
+        spec.getInclusionListDueMillis(inclusionListSlot).orElseThrow();
+    final UInt64 slotStartMillis =
+        spec.computeTimeMillisAtSlot(
+            inclusionListSlot, recentChainData.getStore().getGenesisTimeMillis());
+    assertThat(slotStartMillis.minus(recentChainData.getStore().getGenesisTimeMillis()))
+        .isEqualTo(UInt64.valueOf(54_000));
+
+    final SignedInclusionList timely =
+        signedInclusionList(
+            inclusionListSlot,
+            dataStructureUtil.randomBytes32(),
+            List.of(inclusionListTransaction(Bytes.of(1))));
+    storageSystem.chainUpdater().setTimeMillis(slotStartMillis.plus(inclusionListDueMillis - 1));
+    assertThat(safeJoin(forkChoice.onInclusionList(timely)).isSuccessful()).isTrue();
+
+    final SignedInclusionList late =
+        signedInclusionList(
+            inclusionListSlot,
+            dataStructureUtil.randomBytes32(),
+            List.of(inclusionListTransaction(Bytes.of(2))));
+    storageSystem.chainUpdater().setTimeMillis(slotStartMillis.plus(inclusionListDueMillis));
+    assertThat(safeJoin(forkChoice.onInclusionList(late)).isSuccessful()).isTrue();
+
+    assertThat(
+            inclusionListStore.getTimelyInclusionLists(
+                new SlotAndBlockRoot(inclusionListSlot, timely.getMessage().getDependentRoot())))
+        .containsExactly(timely.getMessage());
+    assertThat(
+            inclusionListStore.getTimelyInclusionLists(
+                new SlotAndBlockRoot(inclusionListSlot, late.getMessage().getDependentRoot())))
+        .isEmpty();
+    assertThat(
+            inclusionListStore.getInclusionLists(
+                new SlotAndBlockRoot(inclusionListSlot, late.getMessage().getDependentRoot())))
+        .isPresent();
+  }
+
+  private SignedInclusionList signedInclusionList(
+      final UInt64 slot, final Bytes32 dependentRoot, final List<Transaction> transactions) {
+    final SchemaDefinitionsHeze schemaDefinitions = hezeSchemaDefinitions();
+    return schemaDefinitions
+        .getSignedInclusionListSchema()
+        .create(
+            schemaDefinitions
+                .getInclusionListSchema()
+                .create(slot, ZERO, dependentRoot, transactions),
+            dataStructureUtil.randomSignature());
+  }
+
+  private void assertNotStored(final SignedInclusionList signedInclusionList) {
+    final InclusionList inclusionList = signedInclusionList.getMessage();
+    assertThat(
+            inclusionListStore.getInclusionLists(
+                new SlotAndBlockRoot(inclusionList.getSlot(), inclusionList.getDependentRoot())))
+        .isEmpty();
+  }
+
+  @Test
+  void onInclusionList_shouldRejectListExceedingTransactionSizeLimit() {
+    setupWithSpec(TestSpecFactory.createMinimalHeze());
+    final SchemaDefinitionsHeze schemaDefinitions =
+        SchemaDefinitionsHeze.required(spec.getGenesisSchemaDefinitions());
+    final int maxTransactionsSize =
+        spec.atSlot(ZERO)
+            .getConfig()
+            .toVersionHeze()
+            .orElseThrow()
+            .getMaxTransactionsBytesPerInclusionList();
+    final Transaction oversizedTransaction =
+        schemaDefinitions
+            .getExecutionPayloadSchema()
+            .getTransactionSchema()
+            .fromBytes(dataStructureUtil.randomBytes(maxTransactionsSize + 1));
+    final InclusionList inclusionList =
+        schemaDefinitions
+            .getInclusionListSchema()
+            .create(ZERO, ZERO, dataStructureUtil.randomBytes32(), List.of(oversizedTransaction));
+    final SignedInclusionList signedInclusionList =
+        schemaDefinitions
+            .getSignedInclusionListSchema()
+            .create(inclusionList, dataStructureUtil.randomSignature());
+
+    final InclusionListImportResult result =
+        safeJoin(forkChoice.onInclusionList(signedInclusionList));
+
+    assertThat(result.isSuccessful()).isFalse();
+    assertThat(result.getFailureReason())
+        .contains(InclusionListImportResult.FailureReason.TRANSACTIONS_SIZE_EXCEEDS_LIMIT);
+    assertThat(
+            inclusionListStore.getInclusionLists(
+                new SlotAndBlockRoot(ZERO, inclusionList.getDependentRoot())))
+        .isEmpty();
+  }
+
   @Test
   void applyIndexedAttestations_gloasFullVoteShouldNotApplyWhenExecutionPayloadMissing() {
     setupWithSpec(
@@ -2632,6 +3271,7 @@ class ForkChoiceTest {
         spec,
         eventThread,
         recentChainData,
+        inclusionListStore,
         forkChoiceNotifier,
         new ForkChoiceStateProvider(eventThread, recentChainData),
         new TickProcessor(spec, recentChainData),
@@ -2846,6 +3486,7 @@ class ForkChoiceTest {
             spec,
             eventThread,
             recentChainData,
+            inclusionListStore,
             forkChoiceNotifier,
             new ForkChoiceStateProvider(eventThread, recentChainData),
             new TickProcessor(spec, recentChainData),

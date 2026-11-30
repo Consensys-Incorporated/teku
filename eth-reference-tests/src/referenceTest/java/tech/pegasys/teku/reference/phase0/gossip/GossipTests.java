@@ -53,6 +53,7 @@ public class GossipTests {
               new GossipPayloadAttestationMessageTestExecutor())
           .put(
               "networking/gossip_proposer_preferences", new GossipProposerPreferencesTestExecutor())
+          .put("networking/gossip_inclusion_list", new GossipInclusionListTestExecutor())
           .put(
               "networking/gossip_execution_payload_envelope",
               new GossipExecutionPayloadEnvelopeTestExecutor())

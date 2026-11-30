@@ -90,8 +90,18 @@ public class BeaconStateSchemaGloas
 
   @VisibleForTesting
   BeaconStateSchemaGloas(final SpecConfig specConfig, final SchemaRegistry schemaRegistry) {
-    super(
-        "BeaconStateGloas", ACTIVE_FIELDS, getUniqueFields(specConfig, schemaRegistry), specConfig);
+    this("BeaconStateGloas", specConfig, schemaRegistry);
+  }
+
+  protected BeaconStateSchemaGloas(
+      final String schemaName, final SpecConfig specConfig, final SchemaRegistry schemaRegistry) {
+    super(schemaName, ACTIVE_FIELDS, getUniqueFields(specConfig, schemaRegistry), specConfig);
+  }
+
+  /** For later milestones that remove fields, leaving gaps in {@code activeFields}. */
+  protected BeaconStateSchemaGloas(
+      final String schemaName, final boolean[] activeFields, final List<SszField> allFields) {
+    super(schemaName, activeFields, allFields);
   }
 
   private static SszField toProgressiveListFieldIfListed(final SszField field) {
@@ -103,7 +113,7 @@ public class BeaconStateSchemaGloas
     return new SszField(field.getIndex(), field.getName(), () -> progressiveSchema);
   }
 
-  private static List<SszField> getUniqueFields(
+  protected static List<SszField> getUniqueFields(
       final SpecConfig specConfig, final SchemaRegistry schemaRegistry) {
     final List<SszField> newFields =
         List.of(
@@ -244,6 +254,11 @@ public class BeaconStateSchemaGloas
   public static BeaconStateSchemaGloas create(
       final SpecConfig specConfig, final SchemaRegistry schemaRegistry) {
     return new BeaconStateSchemaGloas(specConfig, schemaRegistry);
+  }
+
+  public static BeaconStateSchemaGloas create(
+      final SpecConfig specConfig, final String schemaName, final SchemaRegistry schemaRegistry) {
+    return new BeaconStateSchemaGloas(schemaName, specConfig, schemaRegistry);
   }
 
   public static BeaconStateSchemaGloas required(final BeaconStateSchema<?, ?> schema) {

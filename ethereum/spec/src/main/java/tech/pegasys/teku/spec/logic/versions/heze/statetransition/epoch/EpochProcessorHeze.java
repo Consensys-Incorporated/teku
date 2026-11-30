@@ -51,6 +51,9 @@ public class EpochProcessorHeze extends EpochProcessorGloas {
         timeProvider);
   }
 
+  @Override
+  public void processEth1DataReset(final MutableBeaconState state) {}
+
   /**
    * apply_pending_deposit
    *

@@ -20,6 +20,7 @@ import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.SignedInclusionList;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientBootstrap;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientFinalityUpdate;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientOptimisticUpdate;
@@ -150,6 +151,20 @@ public interface ForkDigestPayloadContext<TPayload extends SszData> {
             final SchemaDefinitions schemaDefinitions) {
           return SchemaDefinitionsAltair.required(schemaDefinitions)
               .getLightClientOptimisticUpdateSchema();
+        }
+      };
+
+  ForkDigestPayloadContext<SignedInclusionList> SIGNED_INCLUSION_LIST =
+      new ForkDigestPayloadContext<>() {
+        @Override
+        public UInt64 getSlotFromPayload(final SignedInclusionList responsePayload) {
+          return responsePayload.getMessage().getSlot();
+        }
+
+        @Override
+        public SszSchema<SignedInclusionList> getSchemaFromSchemaDefinitions(
+            final SchemaDefinitions schemaDefinitions) {
+          return schemaDefinitions.toVersionHeze().orElseThrow().getSignedInclusionListSchema();
         }
       };
 

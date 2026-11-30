@@ -26,6 +26,7 @@ import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.interop.GenesisStateBuilder;
 import tech.pegasys.teku.spec.datastructures.operations.DepositData;
 import tech.pegasys.teku.spec.datastructures.state.BeaconStateTestBuilder;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -48,6 +49,25 @@ class EpochProcessorHezeTest {
   @Test
   void shouldUseHezeEpochProcessor() {
     assertThat(epochProcessor).isInstanceOf(EpochProcessorHeze.class);
+  }
+
+  @Test
+  void genesisAndProcessEpoch_shouldNotAccessFieldsRemovedByEip8015() throws Exception {
+    // The last slot of an Eth1 voting period, where Gloas resets eth1_data_votes
+    final UInt64 slotsPerVotingPeriod =
+        UInt64.valueOf(
+            (long) spec.getGenesisSpecConfig().getEpochsPerEth1VotingPeriod()
+                * spec.getSlotsPerEpoch(UInt64.ZERO));
+
+    final BeaconState genesisState =
+        new GenesisStateBuilder().spec(spec).addMockValidators(16).build();
+    final BeaconState preState =
+        genesisState.updated(state -> state.setSlot(slotsPerVotingPeriod.minus(1)));
+
+    final BeaconState postState = epochProcessor.processEpoch(preState);
+
+    assertThat(postState.getValidators()).hasSize(16);
+    assertThat(postState.getSlot()).isEqualTo(preState.getSlot());
   }
 
   @Test

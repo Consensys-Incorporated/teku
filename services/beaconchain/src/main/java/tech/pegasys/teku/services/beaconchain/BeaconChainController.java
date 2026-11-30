@@ -17,6 +17,7 @@ import static tech.pegasys.teku.infrastructure.exceptions.ExitConstants.FATAL_EX
 import static tech.pegasys.teku.infrastructure.logging.EventLogger.EVENT_LOG;
 import static tech.pegasys.teku.infrastructure.logging.StatusLogger.STATUS_LOG;
 import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.BEACON;
+import static tech.pegasys.teku.infrastructure.time.SystemTimeProvider.SYSTEM_TIME_PROVIDER;
 import static tech.pegasys.teku.infrastructure.time.TimeUtilities.millisToSeconds;
 import static tech.pegasys.teku.infrastructure.time.TimeUtilities.secondsToMillis;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ZERO;
@@ -101,6 +102,7 @@ import tech.pegasys.teku.networking.eth2.gossip.BlockGossipChannel;
 import tech.pegasys.teku.networking.eth2.gossip.DataColumnSidecarGossipChannel;
 import tech.pegasys.teku.networking.eth2.gossip.ExecutionPayloadGossipChannel;
 import tech.pegasys.teku.networking.eth2.gossip.ExecutionProofGossipChannel;
+import tech.pegasys.teku.networking.eth2.gossip.SignedInclusionListGossipChannel;
 import tech.pegasys.teku.networking.eth2.gossip.subnets.AllSubnetsSubscriber;
 import tech.pegasys.teku.networking.eth2.gossip.subnets.AllSyncCommitteeSubscriptions;
 import tech.pegasys.teku.networking.eth2.gossip.subnets.AttestationTopicSubscriber;
@@ -133,6 +135,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBodySch
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.capella.BeaconBlockBodySchemaCapella;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationMessage;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadHeader;
+import tech.pegasys.teku.spec.datastructures.forkchoice.InclusionListStore;
 import tech.pegasys.teku.spec.datastructures.interop.GenesisStateBuilder;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.BlobIdentifier;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
@@ -240,6 +243,7 @@ import tech.pegasys.teku.statetransition.forkchoice.TickProcessor;
 import tech.pegasys.teku.statetransition.forkchoice.fastconfirmation.FastConfirmationEventChannel;
 import tech.pegasys.teku.statetransition.forkchoice.fastconfirmation.FastConfirmationTracker;
 import tech.pegasys.teku.statetransition.forkchoice.fastconfirmation.StoredFastConfirmedRootUpdater;
+import tech.pegasys.teku.statetransition.inclusionlist.InclusionListManager;
 import tech.pegasys.teku.statetransition.lightclient.LightClientServerService;
 import tech.pegasys.teku.statetransition.lightclient.LightClientUpdateStore;
 import tech.pegasys.teku.statetransition.payloadattestation.AggregatingPayloadAttestationPool;
@@ -275,6 +279,7 @@ import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.statetransition.validation.ProposerPreferencesGossipValidator;
 import tech.pegasys.teku.statetransition.validation.ProposerSlashingValidator;
 import tech.pegasys.teku.statetransition.validation.SignedBlsToExecutionChangeValidator;
+import tech.pegasys.teku.statetransition.validation.SignedInclusionListValidator;
 import tech.pegasys.teku.statetransition.validation.VoluntaryExitValidator;
 import tech.pegasys.teku.statetransition.validation.lightclient.LightClientFinalityUpdateGossipValidator;
 import tech.pegasys.teku.statetransition.validation.lightclient.LightClientOptimisticUpdateGossipValidator;
@@ -320,6 +325,8 @@ import tech.pegasys.teku.validator.coordinator.ExecutionPayloadFactory;
 import tech.pegasys.teku.validator.coordinator.ExecutionPayloadFactoryGloas;
 import tech.pegasys.teku.validator.coordinator.FutureBlockProductionPreparationTrigger;
 import tech.pegasys.teku.validator.coordinator.GraffitiBuilder;
+import tech.pegasys.teku.validator.coordinator.InclusionListFactory;
+import tech.pegasys.teku.validator.coordinator.InclusionListPayloadAttributesUpdater;
 import tech.pegasys.teku.validator.coordinator.MilestoneBasedBlockFactory;
 import tech.pegasys.teku.validator.coordinator.StoredLatestCanonicalBlockUpdater;
 import tech.pegasys.teku.validator.coordinator.ValidatorApiHandler;
@@ -332,6 +339,7 @@ import tech.pegasys.teku.validator.coordinator.publisher.BlockPublisher;
 import tech.pegasys.teku.validator.coordinator.publisher.ExecutionPayloadPublisher;
 import tech.pegasys.teku.validator.coordinator.publisher.ExecutionPayloadPublisherGloas;
 import tech.pegasys.teku.validator.coordinator.publisher.MilestoneBasedBlockPublisher;
+import tech.pegasys.teku.validator.coordinator.publisher.SignedInclusionListPublisher;
 import tech.pegasys.teku.weaksubjectivity.WeakSubjectivityCalculator;
 import tech.pegasys.teku.weaksubjectivity.WeakSubjectivityValidator;
 
@@ -381,6 +389,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
   protected volatile Eth2P2PNetwork p2pNetwork;
   protected volatile Optional<BeaconRestApi> beaconRestAPI = Optional.empty();
   protected volatile AggregatingAttestationPool aggregatingAttestationPool;
+  protected volatile InclusionListManager inclusionListManager;
+  protected volatile InclusionListStore inclusionListStore;
   protected volatile DepositProvider depositProvider;
   protected volatile SyncService syncService;
   protected volatile AttestationManager attestationManager;
@@ -411,6 +421,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
   protected volatile ActiveValidatorTracker activeValidatorTracker;
   protected volatile AttestationTopicSubscriber attestationTopicSubscriber;
   protected volatile ForkChoiceNotifier forkChoiceNotifier;
+  protected volatile InclusionListPayloadAttributesUpdater inclusionListPayloadAttributesUpdater;
   protected volatile ForkChoiceStateProvider forkChoiceStateProvider;
   protected volatile ExecutionLayerChannel executionLayer;
   protected volatile GossipValidationHelper gossipValidationHelper;
@@ -773,6 +784,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
     initZkChain();
     initForkChoiceStateProvider();
     initProposerPreferencesManager();
+    inclusionListStore =
+        new InclusionListStore(beaconConfig.storeConfig().getInclusionListCacheSize());
     initForkChoiceNotifier();
     initMergeMonitors();
     initSignatureVerificationService();
@@ -782,8 +795,9 @@ public class BeaconChainController extends Service implements BeaconChainControl
     initBlobKzgCommitmentsProvider();
     initLightClientUpdateStore();
     initLightClientServerService();
-
     initAggregatingAttestationPool();
+    initInclusionListManager();
+    initInclusionListPayloadAttributesUpdater();
     initAttesterSlashingPool();
     initProposerSlashingPool();
     initVoluntaryExitPool();
@@ -1032,13 +1046,14 @@ public class BeaconChainController extends Service implements BeaconChainControl
     if (spec.isMilestoneSupported(SpecMilestone.GLOAS)) {
       final ExecutionPayloadBidValidator executionPayloadBidValidator =
           new ExecutionPayloadBidValidator(
-              spec, gossipValidationHelper, proposerPreferencesManager);
+              spec, gossipValidationHelper, proposerPreferencesManager, inclusionListStore);
       final ExecutionPayloadBidGossipValidator executionPayloadBidGossipValidator =
           new ExecutionPayloadBidGossipValidator(
               gossipValidationHelper,
               proposerPreferencesManager,
               executionPayloadBidValidator,
-              beaconConfig.p2pConfig().getMinBidIncrementPercentage());
+              beaconConfig.p2pConfig().getMinBidIncrementPercentage(),
+              inclusionListStore);
       final ReceivedExecutionPayloadBidEventsChannel
           receivedExecutionPayloadBidEventsChannelPublisher =
               eventChannels.getPublisher(ReceivedExecutionPayloadBidEventsChannel.class);
@@ -1067,6 +1082,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
               poolFactory.createPendingPoolForExecutionPayloadBids(spec),
               builderBidFetcher,
               executionPayloadBidSelector,
+              inclusionListStore,
               recentChainData::getForkChoiceStrategy,
               beaconConfig.executionLayerConfig().getConsiderP2PBidsDuringBlockProduction(),
               timeProvider);
@@ -1667,6 +1683,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
             .validatorApiChannel(
                 eventChannels.getPublisher(ValidatorApiChannel.class, beaconAsyncRunner))
             .attestationPool(aggregatingAttestationPool)
+            .inclusionListPool(inclusionListManager)
             .blockBlobSidecarsTrackersPool(blockBlobSidecarsTrackersPool)
             .attestationManager(attestationManager)
             .isLivenessTrackingEnabled(getLivenessTrackingEnabled(beaconConfig))
@@ -1789,6 +1806,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
             spec,
             forkChoiceExecutor,
             recentChainData,
+            inclusionListStore,
             forkChoiceNotifier,
             forkChoiceStateProvider,
             new TickProcessor(spec, recentChainData),
@@ -1962,6 +1980,14 @@ public class BeaconChainController extends Service implements BeaconChainControl
       dataColumnSidecarGossipChannel = DataColumnSidecarGossipChannel.NOOP;
     }
 
+    final SignedInclusionListGossipChannel signedInclusionListGossipChannel;
+    if (spec.isMilestoneSupported(SpecMilestone.HEZE)) {
+      signedInclusionListGossipChannel =
+          eventChannels.getPublisher(SignedInclusionListGossipChannel.class);
+    } else {
+      signedInclusionListGossipChannel = SignedInclusionListGossipChannel.NOOP;
+    }
+
     final Optional<BlockProductionMetrics> blockProductionMetrics =
         beaconConfig.getMetricsConfig().isBlockProductionPerformanceEnabled()
             ? Optional.of(BlockProductionMetrics.create(metricsSystem))
@@ -1996,6 +2022,13 @@ public class BeaconChainController extends Service implements BeaconChainControl
             beaconConfig.p2pConfig().getDasPublishWithholdColumnsEverySlots(),
             beaconConfig.p2pConfig().isGossipBlobsAfterBlockEnabled(),
             stakedBuilderClientProvider);
+
+    final InclusionListFactory inclusionListFactory =
+        new InclusionListFactory(executionLayer, combinedChainDataClient, spec);
+
+    final SignedInclusionListPublisher signedInclusionListPublisher =
+        new SignedInclusionListPublisher(
+            inclusionListManager, signedInclusionListGossipChannel, SYSTEM_TIME_PROVIDER);
 
     final ExecutionPayloadFactory executionPayloadFactory;
     final ExecutionPayloadPublisher executionPayloadPublisher;
@@ -2046,6 +2079,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
             executionPayloadBidManager,
             proposerPreferencesManager,
             executionProofManager,
+            signedInclusionListPublisher,
+            inclusionListFactory,
             stakedBuilderClientProvider);
 
     eventChannels
@@ -2222,6 +2257,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
             .eventChannels(eventChannels)
             .combinedChainDataClient(
                 throttlingCombinedChainDataClient.orElse(combinedChainDataClient))
+            .inclusionListManager(inclusionListManager)
             .blobKzgCommitmentsProvider(blobKzgCommitmentsProvider)
             .custodyGroupCountManagerSupplier(() -> custodyGroupCountManager)
             .gossipedBlockProcessor(blockManager::validateAndImportBlock)
@@ -2251,6 +2287,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
             .gossipDasLogger(dasGossipLogger)
             .dataColumnSidecarArchiveReconstructor(dataColumnSidecarArchiveReconstructor)
             .reqRespDasLogger(dasReqRespLogger)
+            .gossipedInclusionListProcessor(inclusionListManager::addSignedInclusionList)
             .isSuperNodeSupplier(isSuperNodeSupplier)
             .processedAttestationSubscriptionProvider(
                 attestationManager::subscribeToAttestationsToSend)
@@ -2398,6 +2435,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
             forkChoiceTrigger,
             futureBlockProductionPreparationTrigger,
             forkChoiceNotifier,
+            inclusionListPayloadAttributesUpdater,
             p2pNetwork,
             slotEventsChannelPublisher,
             new EpochCachePrimer(spec, recentChainData, beaconAsyncRunner));
@@ -2426,6 +2464,24 @@ public class BeaconChainController extends Service implements BeaconChainControl
     eventChannels.subscribe(SlotEventsChannel.class, aggregatingAttestationPool);
     blockImporter.subscribeToVerifiedBlockAttestations(
         aggregatingAttestationPool::onAttestationsIncludedInBlock);
+  }
+
+  protected void initInclusionListManager() {
+    LOG.debug("BeaconChainController.initInclusionListPool()");
+    final SignedInclusionListValidator signedInclusionListValidator =
+        new SignedInclusionListValidator(
+            spec, recentChainData, gossipValidationHelper, signatureVerificationService);
+    inclusionListManager =
+        new InclusionListManager(
+            signedInclusionListValidator, forkChoice, spec, recentChainData, inclusionListStore);
+    eventChannels.subscribe(SlotEventsChannel.class, inclusionListManager);
+  }
+
+  protected void initInclusionListPayloadAttributesUpdater() {
+    LOG.debug("BeaconChainController.initInclusionListPayloadAttributesUpdater()");
+    inclusionListPayloadAttributesUpdater =
+        new InclusionListPayloadAttributesUpdater(
+            forkChoiceNotifier, proposersDataManager, combinedChainDataClient, spec);
   }
 
   public void initRestAPI() {
@@ -2638,7 +2694,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
             recentChainData,
             getProposerDefaultFeeRecipient(),
             beaconConfig.eth2NetworkConfig().isForkChoiceUpdatedAlwaysSendPayloadAttributes(),
-            proposerPreferencesManager);
+            proposerPreferencesManager,
+            inclusionListStore);
     eventChannels.subscribe(SlotEventsChannel.class, proposersDataManager);
     // the fee recipient is only cached once our own proposer preferences have been accepted
     proposerPreferencesManager.subscribeOperationAdded(

@@ -517,7 +517,7 @@ public class ExecutionPayloadGossipValidatorTest {
       final UInt64 gasLimit,
       final Bytes32 blockHash,
       final Bytes32 executionRequestsRoot) {
-    final ExecutionPayloadBidSchema bidSchema = schemaDefinitions.getExecutionPayloadBidSchema();
+    final ExecutionPayloadBidSchema<?> bidSchema = schemaDefinitions.getExecutionPayloadBidSchema();
     final SignedExecutionPayloadBid bid =
         dataStructureUtil.randomSignedExecutionPayloadBid(
             bidSchema.create(

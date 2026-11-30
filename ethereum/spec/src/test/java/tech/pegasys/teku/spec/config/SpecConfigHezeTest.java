@@ -15,9 +15,14 @@ package tech.pegasys.teku.spec.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 public class SpecConfigHezeTest {
@@ -77,10 +82,40 @@ public class SpecConfigHezeTest {
     assertThat(configA.hashCode()).isNotEqualTo(configB.hashCode());
   }
 
+  @Test
+  public void hezeKeepsBaselineTimingWithExperimentalConfig() {
+    final SpecConfigHeze config =
+        loadHezeConfig("minimal", Map.of("HEZE_FORK_EPOCH", "1", "SLOT_DURATION_MS_HEZE", "5000"));
+    final MiscHelpers miscHelpers = new MiscHelpers(config);
+    final UInt64 slot = UInt64.valueOf(10);
+    final UInt64 timeMillis = slot.times(config.getSlotDurationMillis());
+
+    assertThat(miscHelpers.computeTimeMillisAtSlot(UInt64.ZERO, slot)).isEqualTo(timeMillis);
+    assertThat(miscHelpers.computeSlotAtTimeMillis(UInt64.ZERO, timeMillis)).isEqualTo(slot);
+    assertThat(miscHelpers.computeTimeAtSlot(UInt64.ZERO, slot))
+        .isEqualTo(slot.times(config.getSecondsPerSlot()));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"mainnet", "minimal", "swift", "plataberget"})
+  void defaultInclusionListDeadlineMatchesBeta5(final String network) {
+    assertThat(loadHezeConfig(network, Map.of()).getInclusionListDueBps()).isEqualTo(7500);
+  }
+
+  private SpecConfigHeze loadHezeConfig(
+      final String network, final Map<String, Object> configOverrides) {
+    return SpecConfigLoader.loadConfig(network, __ -> {}, configOverrides)
+        .specConfig()
+        .toVersionHeze()
+        .orElseThrow();
+  }
+
   private SpecConfigHeze createRandomHezeConfig(final SpecConfigGloas gloasConfig, final int seed) {
     final DataStructureUtil dataStructureUtil = new DataStructureUtil(seed, spec);
     return new SpecConfigHezeImpl(
         gloasConfig,
+        dataStructureUtil.randomPositiveInt(),
+        dataStructureUtil.randomPositiveInt(),
         dataStructureUtil.randomPositiveInt(),
         dataStructureUtil.randomPositiveInt(),
         dataStructureUtil.randomPositiveInt(),

@@ -30,6 +30,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import org.apache.tuweni.bytes.Bytes32;
 import org.opentest4j.TestAbortedException;
+import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -46,10 +47,13 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferencesSchema;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.SignedInclusionList;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
+import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.statetransition.OperationAddedSubscriber;
 import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
 import tech.pegasys.teku.statetransition.execution.ProposerPreferencesManager;
@@ -61,6 +65,7 @@ import tech.pegasys.teku.statetransition.validation.ExecutionPayloadGossipValida
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.statetransition.validation.ProposerPreferencesGossipValidator;
+import tech.pegasys.teku.statetransition.validation.SignedInclusionListValidator;
 
 public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
   private final List<String> testsToSkip;
@@ -73,7 +78,8 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
 
   @Override
   public void runTest(final TestDefinition testDefinition) throws Throwable {
-    if (testsToSkip.contains(testDefinition.getTestName())) {
+    if (testsToSkip.contains(testDefinition.getTestName())
+        || testsToSkip.contains(testDefinition.getFork() + "/" + testDefinition.getTestName())) {
       throw new TestAbortedException(
           "Test " + testDefinition.getDisplayName() + " has been ignored");
     }
@@ -299,8 +305,19 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
             gossipValidationHelper,
             proposerPreferencesManager,
             new ExecutionPayloadBidValidator(
-                spec, gossipValidationHelper, proposerPreferencesManager),
-            MIN_BID_INCREMENT_PERCENTAGE);
+                spec, gossipValidationHelper, proposerPreferencesManager, ctx.inclusionListStore),
+            MIN_BID_INCREMENT_PERCENTAGE,
+            ctx.inclusionListStore);
+
+    final SignedInclusionListValidator inclusionListValidator =
+        new SignedInclusionListValidator(
+            spec,
+            ctx.recentChainData,
+            gossipValidationHelper,
+            AsyncBLSSignatureVerifier.wrap(
+                signatureVerificationDisabled
+                    ? BLSSignatureVerifier.NOOP
+                    : BLSSignatureVerifier.SIMPLE));
 
     for (final GossipExecutionPayloadBidMetaData.Message message : metaData.getMessages()) {
       validationTimeMs[0] = UInt64.valueOf(message.getCurrentTimeMs());
@@ -329,6 +346,20 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
           final ExecutionPayload payload = signedEnvelope.getMessage().getPayload();
           seenExecutionPayloadGasLimits.put(payload.getBlockHash(), payload.getGasLimit());
           ctx.applyExecutionPayloadToStore(signedEnvelope);
+        }
+      } else if (messageName.startsWith("inclusion_list_")) {
+        final SignedInclusionList signedInclusionList =
+            loadSsz(
+                testDefinition,
+                messageName + ".ssz_snappy",
+                SchemaDefinitionsHeze.required(schemaDefinitions).getSignedInclusionListSchema()
+                    ::sszDeserialize);
+        result = safeJoin(inclusionListValidator.validate(signedInclusionList));
+        // These bid fixtures explicitly seed process_inclusion_list(..., timely=True),
+        // independently
+        // of the gossip receipt time. Reproduce that setup rather than recomputing timeliness.
+        if (result.isAccept()) {
+          ctx.inclusionListStore.processInclusionList(signedInclusionList, true);
         }
       } else if (messageName.startsWith("execution_payload_bid_")) {
         final SignedExecutionPayloadBid signedBid =

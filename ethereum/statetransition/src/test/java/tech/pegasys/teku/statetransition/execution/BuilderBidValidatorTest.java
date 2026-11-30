@@ -624,7 +624,8 @@ public class BuilderBidValidatorTest {
       final int blobKzgCommitmentCount) {
     final SchemaDefinitionsGloas schemaDefinitions =
         SchemaDefinitionsGloas.required(spec.atSlot(slot).getSchemaDefinitions());
-    final ExecutionPayloadBidSchema schema = schemaDefinitions.getExecutionPayloadBidSchema();
+    final ExecutionPayloadBidSchema<? extends ExecutionPayloadBid> schema =
+        schemaDefinitions.getExecutionPayloadBidSchema();
     final ExecutionPayloadBid bid =
         schema.create(
             parentBlockHash,

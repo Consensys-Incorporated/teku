@@ -18,6 +18,7 @@ import com.google.common.base.Preconditions;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -35,19 +36,23 @@ import tech.pegasys.teku.ethereum.events.SlotEventsChannel;
 import tech.pegasys.teku.ethereum.performance.trackers.BlockProductionPerformance;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
+import tech.pegasys.teku.infrastructure.ssz.collections.SszBitvector;
 import tech.pegasys.teku.infrastructure.subscribers.Subscribers;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
+import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfig;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.heze.ExecutionPayloadBidSchemaHeze;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.GetPayloadResponse;
+import tech.pegasys.teku.spec.datastructures.forkchoice.InclusionListStore;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.type.SszKZGCommitment;
@@ -84,6 +89,7 @@ public class DefaultExecutionPayloadBidManager
   private final PendingPool<PendingExecutionPayloadBid> pendingExecutionPayloadBids;
   private final BuilderBidFetcher builderBidFetcher;
   private final ExecutionPayloadBidSelector bidSelector;
+  private final InclusionListStore inclusionListStore;
   private final Supplier<Optional<ReadOnlyForkChoiceStrategy>> forkChoiceStrategySupplier;
   private final boolean considerP2PBidsDuringBlockProduction;
   private final TimeProvider timeProvider;
@@ -91,8 +97,8 @@ public class DefaultExecutionPayloadBidManager
   private final Subscribers<OperationAddedSubscriber<SignedExecutionPayloadBid>> subscribers =
       Subscribers.create(true);
 
-  // Bids are indexed by slot for pruning. Only the highest bid per builder and parent is retained
-  private final ConcurrentNavigableMap<UInt64, Map<BuilderAndParent, SignedExecutionPayloadBid>>
+  // Keep the highest bid for each coverage pattern: newly received ILs can disqualify a revision.
+  private final ConcurrentNavigableMap<UInt64, Map<BidCacheKey, SignedExecutionPayloadBid>>
       bidsBySlot = new ConcurrentSkipListMap<>();
 
   // Counts the bids which passed local-only validation, i.e. carried a valid builder signature,
@@ -111,6 +117,7 @@ public class DefaultExecutionPayloadBidManager
       final PendingPool<PendingExecutionPayloadBid> pendingExecutionPayloadBids,
       final BuilderBidFetcher builderBidFetcher,
       final ExecutionPayloadBidSelector bidSelector,
+      final InclusionListStore inclusionListStore,
       final Supplier<Optional<ReadOnlyForkChoiceStrategy>> forkChoiceStrategySupplier,
       final boolean considerP2PBidsDuringBlockProduction,
       final TimeProvider timeProvider) {
@@ -124,6 +131,7 @@ public class DefaultExecutionPayloadBidManager
     this.pendingExecutionPayloadBids = pendingExecutionPayloadBids;
     this.builderBidFetcher = builderBidFetcher;
     this.bidSelector = bidSelector;
+    this.inclusionListStore = inclusionListStore;
     this.forkChoiceStrategySupplier = forkChoiceStrategySupplier;
     this.considerP2PBidsDuringBlockProduction = considerP2PBidsDuringBlockProduction;
     this.timeProvider = timeProvider;
@@ -317,7 +325,7 @@ public class DefaultExecutionPayloadBidManager
     bidsBySlot
         .computeIfAbsent(bid.getSlot(), __ -> new ConcurrentHashMap<>())
         .merge(
-            builderAndParent(bid),
+            new BidCacheKey(builderAndParent(bid), bid.getOptionalInclusionListBits()),
             signedBid,
             (existing, incoming) ->
                 incoming.getMessage().getValue().isGreaterThan(existing.getMessage().getValue())
@@ -407,10 +415,12 @@ public class DefaultExecutionPayloadBidManager
       final BuilderConfig builderConfig,
       final BlockProductionPerformance blockProductionPerformance) {
     final UInt64 slot = state.getSlot();
-    final SafeFuture<Optional<RemoteBid>> remoteBidFuture;
-    if (executionPayloadBidCircuitBreaker.isEngaged(parentRoot, state)) {
+    final SafeFuture<List<RemoteBid>> remoteBidFuture;
+    final boolean circuitBreakerEngaged =
+        executionPayloadBidCircuitBreaker.isEngaged(parentRoot, state);
+    if (circuitBreakerEngaged) {
       LOG.info("Builder circuit breaker engaged for block at slot {}; self-building", slot);
-      remoteBidFuture = SafeFuture.completedFuture(Optional.empty());
+      remoteBidFuture = SafeFuture.completedFuture(List.of());
     } else {
       // Remote bids include the bids retrieved from configured builders plus any valid p2p bids
       // received by block proposal time
@@ -423,26 +433,17 @@ public class DefaultExecutionPayloadBidManager
                   parentBlockHash,
                   parentRoot,
                   blockProductionPerformance)
-              .thenApply(
-                  builderBids -> {
-                    final Set<RemoteBid> p2pBids =
-                        considerP2PBidsDuringBlockProduction
-                            ? getP2PBidsForSlot(slot)
-                            : Collections.emptySet();
-                    return bidSelector.selectBestRemoteBid(
-                        p2pBids, builderBids, parentRoot, parentBlockHash, state, builderConfig);
-                  })
               .exceptionally(
                   error -> {
                     LOG.warn(
                         "Remote bid is unavailable for block at slot {}. Will proceed with the local bid instead.",
                         slot,
                         error);
-                    return Optional.empty();
+                    return List.of();
                   });
     }
 
-    final SafeFuture<Optional<LocalBid>> localBidFuture =
+    final SafeFuture<Optional<GetPayloadResponse>> localBidFuture =
         getPayloadResponseFuture
             .thenApply(
                 getPayloadResponse -> {
@@ -454,10 +455,7 @@ public class DefaultExecutionPayloadBidManager
                       localParentBlockHash,
                       parentBlockHash,
                       slot);
-                  return new LocalBid(
-                      createLocalSelfBuiltSignedBid(getPayloadResponse, slot, parentRoot),
-                      getPayloadResponse.getExecutionPayloadValue(),
-                      getPayloadResponse.getShouldOverrideBuilder());
+                  return getPayloadResponse;
                 })
             .thenApply(Optional::of)
             .exceptionally(
@@ -471,9 +469,88 @@ public class DefaultExecutionPayloadBidManager
 
     return localBidFuture.thenCombine(
         remoteBidFuture,
-        (maybeLocalBid, maybeRemoteBid) ->
-            bidSelector.selectBestBidForBlock(maybeLocalBid, maybeRemoteBid, builderConfig, slot));
+        (maybePayload, builderBids) -> {
+          final Optional<InclusionListBitViews> inclusionListBitViews =
+              getInclusionListBitViews(state, parentRoot);
+          final Optional<SszBitvector> allInclusionListBits =
+              inclusionListBitViews.map(InclusionListBitViews::all);
+          final Optional<SszBitvector> timelyInclusionListBits =
+              inclusionListBitViews.map(InclusionListBitViews::timely);
+          Optional<LocalBid> maybeLocalBid = Optional.empty();
+          try {
+            maybeLocalBid =
+                maybePayload.map(
+                    payload ->
+                        new LocalBid(
+                            createLocalSelfBuiltSignedBid(
+                                payload, slot, parentRoot, allInclusionListBits),
+                            payload.getExecutionPayloadValue(),
+                            payload.getShouldOverrideBuilder()));
+          } catch (final Exception error) {
+            LOG.warn(
+                "Local bid creation failed for slot {}; will attempt a remote bid", slot, error);
+          }
+          Optional<RemoteBid> maybeRemoteBid = Optional.empty();
+          if (!circuitBreakerEngaged) {
+            try {
+              final Set<RemoteBid> p2pBids =
+                  considerP2PBidsDuringBlockProduction
+                      ? getP2PBidsForSlot(slot).stream()
+                          .filter(bid -> isInclusive(bid, timelyInclusionListBits))
+                          .collect(Collectors.toUnmodifiableSet())
+                      : Collections.emptySet();
+              final List<RemoteBid> inclusiveBuilderBids =
+                  builderBids.stream()
+                      .filter(bid -> isInclusive(bid, timelyInclusionListBits))
+                      .toList();
+              maybeRemoteBid =
+                  bidSelector.selectBestRemoteBid(
+                      p2pBids,
+                      inclusiveBuilderBids,
+                      parentRoot,
+                      parentBlockHash,
+                      state,
+                      builderConfig);
+            } catch (final Exception error) {
+              LOG.warn("Remote bid selection failed for slot {}; self-building", slot, error);
+            }
+          }
+          return bidSelector.selectBestBidForBlock(
+              maybeLocalBid, maybeRemoteBid, builderConfig, slot);
+        });
   }
+
+  private Optional<InclusionListBitViews> getInclusionListBitViews(
+      final BeaconState state, final Bytes32 parentRoot) {
+    return spec.atSlot(state.getSlot())
+        .getInclusionListUtil()
+        .map(
+            util -> {
+              final SlotAndBlockRoot inclusionListKey =
+                  ShufflingDependentRootUtil.getInclusionListKey(
+                      spec, forkChoiceStrategySupplier.get(), parentRoot, state, state.getSlot());
+              final var inclusionListCommittee =
+                  util.getInclusionListCommittee(state, inclusionListKey.getSlot());
+              return new InclusionListBitViews(
+                  inclusionListStore.getInclusionListBits(
+                      inclusionListCommittee, inclusionListKey, false),
+                  inclusionListStore.getInclusionListBits(
+                      inclusionListCommittee, inclusionListKey, true));
+            });
+  }
+
+  private boolean isInclusive(final RemoteBid bid, final Optional<SszBitvector> localBits) {
+    return localBits
+        .map(
+            bits ->
+                spec.atSlot(bid.bid().getMessage().getSlot())
+                    .getInclusionListUtil()
+                    .map(util -> util.isInclusionListBitsInclusive(bid.bid().getMessage(), bits))
+                    .orElse(false))
+        .orElse(true);
+  }
+
+  private record InclusionListBitViews(SszBitvector all, SszBitvector timely) {}
 
   /**
    * P2P bids are scored solely by `bid.value`, the on-chain collateral commitment.
@@ -488,7 +565,10 @@ public class DefaultExecutionPayloadBidManager
   }
 
   private SignedExecutionPayloadBid createLocalSelfBuiltSignedBid(
-      final GetPayloadResponse getPayloadResponse, final UInt64 slot, final Bytes32 parentRoot) {
+      final GetPayloadResponse getPayloadResponse,
+      final UInt64 slot,
+      final Bytes32 parentRoot,
+      final Optional<SszBitvector> inclusionListBits) {
     final SpecVersion specVersion = spec.atSlot(slot);
     final SchemaDefinitionsGloas schemaDefinitions =
         SchemaDefinitionsGloas.required(specVersion.getSchemaDefinitions());
@@ -501,10 +581,19 @@ public class DefaultExecutionPayloadBidManager
         getPayloadResponse.getExecutionRequests().orElseThrow().hashTreeRoot();
 
     final ExecutionPayloadBid bid =
-        schemaDefinitions
-            .getExecutionPayloadBidSchema()
-            .createLocalSelfBuiltBid(
-                parentRoot, slot, executionPayload, blobKzgCommitments, executionRequestsRoot);
+        schemaDefinitions.getExecutionPayloadBidSchema()
+                instanceof ExecutionPayloadBidSchemaHeze hezeSchema
+            ? hezeSchema.createLocalSelfBuiltBid(
+                parentRoot,
+                slot,
+                executionPayload,
+                blobKzgCommitments,
+                executionRequestsRoot,
+                inclusionListBits.orElseThrow())
+            : schemaDefinitions
+                .getExecutionPayloadBidSchema()
+                .createLocalSelfBuiltBid(
+                    parentRoot, slot, executionPayload, blobKzgCommitments, executionRequestsRoot);
     // Using G2_POINT_AT_INFINITY as signature for self-builds
     return schemaDefinitions
         .getSignedExecutionPayloadBidSchema()
@@ -513,4 +602,7 @@ public class DefaultExecutionPayloadBidManager
 
   private record BuilderAndParent(
       UInt64 builderIndex, Bytes32 parentBlockRoot, Bytes32 parentBlockHash) {}
+
+  private record BidCacheKey(
+      BuilderAndParent builderAndParent, Optional<SszBitvector> inclusionListBits) {}
 }

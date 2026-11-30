@@ -18,6 +18,8 @@ import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus;
 import tech.pegasys.teku.statetransition.execution.ReceivedExecutionPayloadEventsChannel;
@@ -33,6 +35,7 @@ public class IndependentTimerEventChannelEventAdapter
   private final boolean generateEarlyAttestations;
   private final ValidatorTimingChannel validatorTimingChannel;
   private final EventChannels eventChannels;
+  private final Spec spec;
 
   /**
    * The block of the head last reported by fork choice, which the payload timeliness attestation
@@ -45,11 +48,13 @@ public class IndependentTimerEventChannelEventAdapter
       final EventChannels eventChannels,
       final boolean generateEarlyAttestations,
       final BeaconChainEventAdapter timeBasedEventAdapter,
-      final ValidatorTimingChannel validatorTimingChannel) {
+      final ValidatorTimingChannel validatorTimingChannel,
+      final Spec spec) {
     this.eventChannels = eventChannels;
     this.timeBasedEventAdapter = timeBasedEventAdapter;
     this.validatorTimingChannel = validatorTimingChannel;
     this.generateEarlyAttestations = generateEarlyAttestations;
+    this.spec = spec;
   }
 
   @Override
@@ -84,6 +89,10 @@ public class IndependentTimerEventChannelEventAdapter
         slot, previousDutyDependentRoot, currentDutyDependentRoot, bestBlockRoot);
     if (generateEarlyAttestations) {
       validatorTimingChannel.onAttestationCreationDue(slot);
+      // Build the inclusion list on the slot's block as soon as it's head
+      if (spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.HEZE)) {
+        validatorTimingChannel.onInclusionListCreationDue(slot);
+      }
     }
   }
 

@@ -112,7 +112,6 @@ public class BlockProposalTestUtil {
       final boolean buildOnEmptyParent,
       final boolean skipStateTransition)
       throws EpochProcessingException, SlotProcessingException {
-    final UInt64 newEpoch = spec.computeEpochAtSlot(newSlot);
     final BeaconBlockBodyLists blockBodyLists = BeaconBlockBodyLists.ofSpecAtSlot(spec, newSlot);
     if (skipStateTransition) {
       return createNewBlockSkippingStateTransition(
@@ -120,11 +119,11 @@ public class BlockProposalTestUtil {
           newSlot,
           previousState,
           parentBlockSigningRoot,
-          eth1Data.orElse(getEth1DataStub(previousState, newEpoch)),
+          eth1Data,
           attestations.orElse(blockBodyLists.createAttestations()),
           proposerSlashings.orElse(blockBodyLists.createProposerSlashings()),
           attesterSlashings.orElse(blockBodyLists.createAttesterSlashings()),
-          deposits.orElse(blockBodyLists.createDeposits()),
+          deposits,
           exits.orElse(blockBodyLists.createVoluntaryExits()),
           transactions,
           terminalBlock,
@@ -140,11 +139,11 @@ public class BlockProposalTestUtil {
         newSlot,
         previousState,
         parentBlockSigningRoot,
-        eth1Data.orElse(getEth1DataStub(previousState, newEpoch)),
+        eth1Data,
         attestations.orElse(blockBodyLists.createAttestations()),
         proposerSlashings.orElse(blockBodyLists.createProposerSlashings()),
         attesterSlashings.orElse(blockBodyLists.createAttesterSlashings()),
-        deposits.orElse(blockBodyLists.createDeposits()),
+        deposits,
         exits.orElse(blockBodyLists.createVoluntaryExits()),
         transactions,
         terminalBlock,
@@ -180,7 +179,6 @@ public class BlockProposalTestUtil {
       final boolean buildOnEmptyParent,
       final boolean skipStateTransition)
       throws EpochProcessingException, SlotProcessingException {
-    final UInt64 newEpoch = spec.computeEpochAtSlot(newSlot);
     final BeaconBlockBodyLists blockBodyLists = BeaconBlockBodyLists.ofSpecAtSlot(spec, newSlot);
     final List<KZGCommitment> generatedBlobKzgCommitments = blobsUtil.blobsToKzgCommitments(blobs);
 
@@ -199,11 +197,11 @@ public class BlockProposalTestUtil {
           newSlot,
           previousState,
           parentBlockSigningRoot,
-          eth1Data.orElse(getEth1DataStub(previousState, newEpoch)),
+          eth1Data,
           attestations.orElse(blockBodyLists.createAttestations()),
           proposerSlashings.orElse(blockBodyLists.createProposerSlashings()),
           attesterSlashings.orElse(blockBodyLists.createAttesterSlashings()),
-          deposits.orElse(blockBodyLists.createDeposits()),
+          deposits,
           exits.orElse(blockBodyLists.createVoluntaryExits()),
           transactions,
           terminalBlock,
@@ -219,11 +217,11 @@ public class BlockProposalTestUtil {
           newSlot,
           previousState,
           parentBlockSigningRoot,
-          eth1Data.orElse(getEth1DataStub(previousState, newEpoch)),
+          eth1Data,
           attestations.orElse(blockBodyLists.createAttestations()),
           proposerSlashings.orElse(blockBodyLists.createProposerSlashings()),
           attesterSlashings.orElse(blockBodyLists.createAttesterSlashings()),
-          deposits.orElse(blockBodyLists.createDeposits()),
+          deposits,
           exits.orElse(blockBodyLists.createVoluntaryExits()),
           transactions,
           terminalBlock,
@@ -263,11 +261,11 @@ public class BlockProposalTestUtil {
       final UInt64 newSlot,
       final BeaconState state,
       final Bytes32 parentBlockSigningRoot,
-      final Eth1Data eth1Data,
+      final Optional<Eth1Data> eth1Data,
       final SszList<Attestation> attestations,
       final SszList<ProposerSlashing> proposerSlashings,
       final SszList<AttesterSlashing> attesterSlashings,
-      final SszList<Deposit> deposits,
+      final Optional<SszList<Deposit>> deposits,
       final SszList<SignedVoluntaryExit> exits,
       final Optional<List<Bytes>> transactions,
       final Optional<Bytes32> terminalBlock,
@@ -294,13 +292,19 @@ public class BlockProposalTestUtil {
             builder -> {
               builder
                   .randaoReveal(randaoReveal)
-                  .eth1Data(eth1Data)
                   .graffiti(Bytes32.ZERO)
                   .attestations(attestations)
                   .proposerSlashings(proposerSlashings)
                   .attesterSlashings(attesterSlashings)
-                  .deposits(deposits)
                   .voluntaryExits(exits);
+              if (builder.supportsEth1DataAndDeposits()) {
+                builder
+                    .eth1Data(eth1Data.orElseGet(() -> getEth1DataStub(state, newEpoch)))
+                    .deposits(
+                        deposits.orElseGet(
+                            () ->
+                                BeaconBlockBodyLists.ofSpecAtSlot(spec, newSlot).createDeposits()));
+              }
               if (builder.supportsSyncAggregate()) {
                 builder.syncAggregate(
                     syncAggregate.orElse(
@@ -381,11 +385,11 @@ public class BlockProposalTestUtil {
       final UInt64 newSlot,
       final BeaconState state,
       final Bytes32 parentBlockSigningRoot,
-      final Eth1Data eth1Data,
+      final Optional<Eth1Data> eth1Data,
       final SszList<Attestation> attestations,
       final SszList<ProposerSlashing> proposerSlashings,
       final SszList<AttesterSlashing> attesterSlashings,
-      final SszList<Deposit> deposits,
+      final Optional<SszList<Deposit>> deposits,
       final SszList<SignedVoluntaryExit> exits,
       final Optional<List<Bytes>> transactions,
       final Optional<Bytes32> terminalBlock,
@@ -411,13 +415,19 @@ public class BlockProposalTestUtil {
             builder -> {
               builder
                   .randaoReveal(randaoReveal)
-                  .eth1Data(eth1Data)
                   .graffiti(Bytes32.ZERO)
                   .attestations(attestations)
                   .proposerSlashings(proposerSlashings)
                   .attesterSlashings(attesterSlashings)
-                  .deposits(deposits)
                   .voluntaryExits(exits);
+              if (builder.supportsEth1DataAndDeposits()) {
+                builder
+                    .eth1Data(eth1Data.orElseGet(() -> getEth1DataStub(state, newEpoch)))
+                    .deposits(
+                        deposits.orElseGet(
+                            () ->
+                                BeaconBlockBodyLists.ofSpecAtSlot(spec, newSlot).createDeposits()));
+              }
               if (builder.supportsSyncAggregate()) {
                 builder.syncAggregate(
                     dataStructureUtil.emptySyncAggregateIfRequiredByState(blockSlotState));

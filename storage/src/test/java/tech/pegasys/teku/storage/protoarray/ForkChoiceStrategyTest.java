@@ -703,6 +703,8 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
     final ForkChoiceStrategy strategy = getProtoArray(storageSystem);
     // Genesis = 0, block1 = 1, block2 = 2, block3 = 3, block4 = 4
     strategy.setPruneThreshold(3);
+    strategy.onUnsatisfiedInclusionList(block1.getRoot());
+    strategy.onUnsatisfiedInclusionList(block4.getRoot());
 
     // Not pruned because threshold isn't reached.
     strategy.applyUpdate(
@@ -711,6 +713,8 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
     assertThat(strategy.contains(block2.getRoot())).isTrue();
     assertThat(strategy.contains(block3.getRoot())).isTrue();
     assertThat(strategy.contains(block4.getRoot())).isTrue();
+    assertThat(strategy.satisfiesInclusionList(block1.getRoot())).isFalse();
+    assertThat(strategy.satisfiesInclusionList(block4.getRoot())).isFalse();
 
     // Prune when threshold is exceeded
     strategy.applyUpdate(
@@ -719,6 +723,8 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
     assertThat(strategy.contains(block2.getRoot())).isFalse();
     assertThat(strategy.contains(block3.getRoot())).isTrue();
     assertThat(strategy.contains(block4.getRoot())).isTrue();
+    assertThat(strategy.satisfiesInclusionList(block1.getRoot())).isTrue();
+    assertThat(strategy.satisfiesInclusionList(block4.getRoot())).isFalse();
   }
 
   @Test
@@ -1560,6 +1566,8 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
     addProjectedNodeToProtoArray(
         gloasSpec, protoArray, blockC, emptyC, baseC, ONE, payloadHashB, true);
     final ForkChoiceStrategy strategy = ForkChoiceStrategy.initialize(gloasSpec, protoArray);
+    strategy.onUnsatisfiedInclusionList(blockC.getRoot());
+    assertThat(strategy.satisfiesInclusionList(blockC.getRoot())).isFalse();
 
     final SlotAndForkChoiceNode headSentToEl =
         strategy.findHead(ZERO, genesisCheckpoint, genesisCheckpoint);
@@ -1590,6 +1598,7 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
             strategy.getBlockData(blockC.getRoot(), ForkChoicePayloadStatus.PAYLOAD_STATUS_EMPTY))
         .describedAs("EMPTY(C)")
         .isEmpty();
+    assertThat(strategy.satisfiesInclusionList(blockC.getRoot())).isTrue();
     // B's block and EMPTY variant are untouched
     assertThat(
             strategy

@@ -27,16 +27,20 @@ import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
+import tech.pegasys.teku.infrastructure.ssz.collections.SszBitvector;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsGloas;
+import tech.pegasys.teku.spec.datastructures.forkchoice.InclusionListStore;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
+import tech.pegasys.teku.spec.logic.versions.heze.util.InclusionListUtil;
 import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.statetransition.execution.ProposerPreferencesManager;
 
@@ -45,15 +49,18 @@ public class ExecutionPayloadBidValidator {
   private final Spec spec;
   private final GossipValidationHelper gossipValidationHelper;
   private final ProposerPreferencesManager proposerPreferencesManager;
+  private final InclusionListStore inclusionListStore;
   private final SigningRootUtil signingRootUtil;
 
   public ExecutionPayloadBidValidator(
       final Spec spec,
       final GossipValidationHelper gossipValidationHelper,
-      final ProposerPreferencesManager proposerPreferencesManager) {
+      final ProposerPreferencesManager proposerPreferencesManager,
+      final InclusionListStore inclusionListStore) {
     this.spec = spec;
     this.gossipValidationHelper = gossipValidationHelper;
     this.proposerPreferencesManager = proposerPreferencesManager;
+    this.inclusionListStore = inclusionListStore;
     signingRootUtil = new SigningRootUtil(spec);
   }
 
@@ -129,6 +136,11 @@ public class ExecutionPayloadBidValidator {
                   validateParentPayload(bid, state, parentSlot.get());
               if (!parentPayloadResult.isAccept()) {
                 return parentPayloadResult;
+              }
+              final InternalValidationResult inclusionListResult =
+                  validateInclusionListBits(bid, state, inclusionListStore);
+              if (!inclusionListResult.isAccept()) {
+                return inclusionListResult;
               }
               return validateSignature(signedBid, state);
             });
@@ -293,6 +305,29 @@ public class ExecutionPayloadBidValidator {
     if (!gossipValidationHelper.isSignatureValidWithRespectToBuilderIndex(
         signingRoot, signedBid.getMessage().getBuilderIndex(), signedBid.getSignature(), state)) {
       return rejectBid(signedBid.getMessage(), "invalid execution payload bid signature");
+    }
+    return ACCEPT;
+  }
+
+  InternalValidationResult validateInclusionListBits(
+      final ExecutionPayloadBid bid,
+      final BeaconState state,
+      final InclusionListStore inclusionListStore) {
+    final Optional<InclusionListUtil> maybeInclusionListUtil =
+        spec.atSlot(bid.getSlot()).getInclusionListUtil();
+    if (maybeInclusionListUtil.isPresent()) {
+      final InclusionListUtil inclusionListUtil = maybeInclusionListUtil.get();
+      final SlotAndBlockRoot inclusionListKey =
+          gossipValidationHelper.getInclusionListKey(
+              bid.getParentBlockRoot(), state, bid.getSlot());
+      final SszBitvector inclusionListBits =
+          inclusionListStore.getInclusionListBits(
+              inclusionListUtil.getInclusionListCommittee(state, inclusionListKey.getSlot()),
+              inclusionListKey,
+              true);
+      if (!inclusionListUtil.isInclusionListBitsInclusive(bid, inclusionListBits)) {
+        return ignoreBid(bid, "inclusion list bits are not inclusive");
+      }
     }
     return ACCEPT;
   }

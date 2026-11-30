@@ -21,6 +21,7 @@ import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -87,10 +88,13 @@ public class DepositProviderTest {
         dataStructureUtil
             .randomBeaconState(UInt64.valueOf(1234))
             .updated(
-                mutableState ->
+                mutableState -> {
+                  if (milestone.isLessThan(SpecMilestone.HEZE)) {
                     // no votes
                     mutableState.setEth1DataVotes(
-                        SszListSchema.create(Eth1Data.SSZ_SCHEMA, 32).of()));
+                        SszListSchema.create(Eth1Data.SSZ_SCHEMA, 32).of());
+                  }
+                });
     depositProvider =
         new DepositProvider(
             new StubMetricsSystem(),
@@ -223,6 +227,23 @@ public class DepositProviderTest {
     depositProvider.onNewFinalizedCheckpoint(new Checkpoint(UInt64.ONE, finalizedBlockRoot), false);
 
     assertThat(depositProvider.getDepositMapSize()).isEqualTo(10);
+  }
+
+  @Test
+  void shouldNotReadRemovedEth1FieldsWhenFinalizedStateIsHeze() {
+    setup(16, SpecMilestone.HEZE);
+    mockDepositsFromEth1Block(0, 20);
+    final AnchorPoint anchorPoint = mock(AnchorPoint.class);
+    final UpdatableStore store = mock(UpdatableStore.class);
+    when(recentChainData.getStore()).thenReturn(store);
+    when(store.getLatestFinalized()).thenReturn(anchorPoint);
+    when(anchorPoint.getState()).thenAnswer(__ -> state);
+
+    depositProvider.onNewFinalizedCheckpoint(
+        new Checkpoint(UInt64.ONE, Bytes32.fromHexString("0x01")), false);
+
+    assertThat(depositProvider.getDepositMapSize()).isEqualTo(20);
+    verifyNoInteractions(storageUpdateChannel);
   }
 
   @Test

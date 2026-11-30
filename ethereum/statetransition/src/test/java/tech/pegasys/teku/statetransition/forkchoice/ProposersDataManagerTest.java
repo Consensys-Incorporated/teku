@@ -40,6 +40,7 @@ import tech.pegasys.teku.spec.TestSpecInvocationContextProvider;
 import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoiceNode;
+import tech.pegasys.teku.spec.datastructures.forkchoice.InclusionListStore;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.validator.BeaconPreparableProposer;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannel;
@@ -99,7 +100,8 @@ class ProposersDataManagerTest {
             recentChainData,
             Optional.of(defaultAddress),
             false,
-            proposerPreferencesManager);
+            proposerPreferencesManager,
+            new InclusionListStore(4));
     proposers =
         List.of(
             new BeaconPreparableProposer(UInt64.ONE, dataStructureUtil.randomEth1Address()),

@@ -17,6 +17,7 @@ import static tech.pegasys.teku.spec.constants.WithdrawalPrefixes.ETH1_ADDRESS_W
 
 import com.google.common.annotations.VisibleForTesting;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -32,8 +33,10 @@ import tech.pegasys.teku.spec.config.SpecConfigCapella;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.common.BlockBodyFields;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadHeader;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadSummary;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionList;
 import tech.pegasys.teku.spec.datastructures.operations.BlsToExecutionChange;
 import tech.pegasys.teku.spec.datastructures.operations.Deposit;
 import tech.pegasys.teku.spec.datastructures.operations.SignedBlsToExecutionChange;
@@ -101,12 +104,13 @@ public class BlockProcessorCapella extends BlockProcessorBellatrix {
   public void executionProcessing(
       final MutableBeaconState genericState,
       final BeaconBlock beaconBlock,
-      final Optional<? extends OptimisticExecutionPayloadExecutor> payloadExecutor)
+      final Optional<? extends OptimisticExecutionPayloadExecutor> payloadExecutor,
+      final Optional<List<InclusionList>> inclusionLists)
       throws BlockProcessingException {
     final ExecutionPayloadHeader executionPayloadHeader =
         extractExecutionPayloadHeader(beaconBlock.getBody());
     processWithdrawals(genericState, Optional.of(executionPayloadHeader));
-    super.executionProcessing(genericState, beaconBlock, payloadExecutor);
+    super.executionProcessing(genericState, beaconBlock, payloadExecutor, inclusionLists);
   }
 
   @Override
@@ -116,8 +120,8 @@ public class BlockProcessorCapella extends BlockProcessorBellatrix {
       final SignedBeaconBlock block,
       final BLSSignatureVerifier signatureVerifier)
       throws BlockProcessingException {
-    final SszList<Deposit> deposits = block.getMessage().getBody().getDeposits();
     BeaconState validationState = preState;
+    final BeaconBlockBody body = block.getMessage().getBody();
     final SszList<SignedBlsToExecutionChange> signedBlsToExecutionChanges =
         block
             .getMessage()
@@ -132,16 +136,20 @@ public class BlockProcessorCapella extends BlockProcessorBellatrix {
         verifyBlsToExecutionChangesPreProcessing(
             validationState, signedBlsToExecutionChanges, signatureVerifier);
 
-    if (!blockValidationResult.isValid() && !deposits.isEmpty()) {
+    if (!blockValidationResult.isValid()
+        && body.getSchema().getFieldIndex(BlockBodyFields.DEPOSITS) >= 0) {
       // It's possible that a bls change referred to a validator which is in the
       // pending deposits list, so apply deposits and attempt validation again.
-      final MutableBeaconStateCapella mutableBeaconStateCapella =
-          BeaconStateCapella.required(preState).createWritableCopy();
-      processDeposits(mutableBeaconStateCapella, block.getMessage().getBody().getDeposits());
-      validationState = mutableBeaconStateCapella.commitChanges();
-      blockValidationResult =
-          verifyBlsToExecutionChangesPreProcessing(
-              validationState, signedBlsToExecutionChanges, signatureVerifier);
+      final SszList<Deposit> deposits = body.getDeposits();
+      if (!deposits.isEmpty()) {
+        final MutableBeaconStateCapella mutableBeaconStateCapella =
+            BeaconStateCapella.required(preState).createWritableCopy();
+        processDeposits(mutableBeaconStateCapella, deposits);
+        validationState = mutableBeaconStateCapella.commitChanges();
+        blockValidationResult =
+            verifyBlsToExecutionChangesPreProcessing(
+                validationState, signedBlsToExecutionChanges, signatureVerifier);
+      }
     }
     return blockValidationResult;
   }

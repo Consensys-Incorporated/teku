@@ -111,6 +111,38 @@ class ReferenceTestFinderTest {
   }
 
   @Test
+  void shouldIncludeHezeInAutomaticArchiveDiscovery() throws IOException {
+    final Path forkArchives = tmp.resolve("fork-archives");
+    zip(
+        forkArchives.resolve("minimal.zip"),
+        List.of(
+            "minimal/gloas/sanity/blocks/pyspec_tests/case_a/meta.yaml",
+            "minimal/heze/sanity/blocks/pyspec_tests/case_a/meta.yaml",
+            "minimal/eip8198/sanity/blocks/pyspec_tests/case_a/meta.yaml"));
+
+    try (Stream<TestDefinition> tests =
+        ReferenceTestFinder.findReferenceTests(ReferenceTestRoot.ofArchivesDir(forkArchives))) {
+      assertThat(tests).extracting(TestDefinition::getFork).containsExactly("gloas", "heze");
+    }
+  }
+
+  @Test
+  void shouldIncludeHezeInAutomaticLocalDirectoryDiscovery() throws IOException {
+    final Path root = tmp.resolve("local-fixtures");
+    for (final String fork : List.of("gloas", "heze", "eip8198")) {
+      final Path testDirectory =
+          root.resolve("minimal").resolve(fork).resolve("sanity/blocks/pyspec_tests/case_a");
+      Files.createDirectories(testDirectory);
+      Files.writeString(testDirectory.resolve("meta.yaml"), "{}", UTF_8);
+    }
+
+    try (Stream<TestDefinition> tests =
+        ReferenceTestFinder.findReferenceTests(ReferenceTestRoot.ofDirectory(root))) {
+      assertThat(tests).extracting(TestDefinition::getFork).containsExactly("gloas", "heze");
+    }
+  }
+
+  @Test
   void testDirectory_shouldResolveIntoTheArchive() {
     final TestDefinition pyspec =
         new TestDefinition(

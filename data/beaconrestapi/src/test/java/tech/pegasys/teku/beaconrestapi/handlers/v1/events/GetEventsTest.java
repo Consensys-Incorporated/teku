@@ -33,14 +33,17 @@ import tech.pegasys.teku.infrastructure.restapi.StubRestApiRequest;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionCache;
 
 class GetEventsTest {
 
   private final Spec spec = TestSpecFactory.createDefault();
+  private final SchemaDefinitionCache schemaDefinitionCache = new SchemaDefinitionCache(spec);
 
   private final GetEvents handler =
       new GetEvents(
           spec,
+          schemaDefinitionCache,
           mock(NodeDataProvider.class),
           mock(ChainDataProvider.class),
           mock(SyncDataProvider.class),

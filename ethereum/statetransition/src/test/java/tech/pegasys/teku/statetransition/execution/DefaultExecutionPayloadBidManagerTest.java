@@ -14,6 +14,7 @@
 package tech.pegasys.teku.statetransition.execution;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -42,12 +43,15 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.units.bigints.UInt256;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestTemplate;
 import org.mockito.InOrder;
+import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.ethereum.performance.trackers.BlockProductionPerformance;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.SafeFutureAssert;
@@ -55,8 +59,12 @@ import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
+import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfig;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBidSchema;
@@ -64,12 +72,15 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPrefere
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.heze.ExecutionPayloadBidHeze;
 import tech.pegasys.teku.spec.datastructures.execution.GetPayloadResponse;
+import tech.pegasys.teku.spec.datastructures.forkchoice.InclusionListStore;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.OperationAddedSubscriber;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager.BidForBlock;
@@ -83,7 +94,9 @@ import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidValidator
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.storage.client.ValidatorIsConnectedProvider;
+import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
 
+@TestSpecContext(milestone = {SpecMilestone.GLOAS, SpecMilestone.HEZE})
 public class DefaultExecutionPayloadBidManagerTest {
   private static final UInt64 CURRENT_TIME = UInt64.valueOf(10_000);
 
@@ -91,8 +104,12 @@ public class DefaultExecutionPayloadBidManagerTest {
   private final Supplier<Optional<ReadOnlyForkChoiceStrategy>> forkChoiceStrategySupplier =
       mock(Supplier.class);
 
-  private final Spec spec = TestSpecFactory.createMainnetGloas();
-  private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
+  private Spec spec;
+  private DataStructureUtil dataStructureUtil;
+  private final InclusionListStore inclusionListStore = new InclusionListStore(16);
+  private final ReadOnlyForkChoiceStrategy forkChoiceStrategy =
+      mock(ReadOnlyForkChoiceStrategy.class);
+  private final Bytes32 dependentRoot = Bytes32.fromHexStringLenient("0x1234");
 
   private final BlockProductionPerformance blockProductionPerformance =
       mock(BlockProductionPerformance.class);
@@ -109,40 +126,487 @@ public class DefaultExecutionPayloadBidManagerTest {
   private final ReceivedExecutionPayloadBidEventsChannel
       receivedExecutionPayloadBidEventsChannelPublisher =
           mock(ReceivedExecutionPayloadBidEventsChannel.class);
-  private final PendingPool<PendingExecutionPayloadBid> pendingExecutionPayloadBids =
-      new PoolFactory(new StubMetricsSystem()).createPendingPoolForExecutionPayloadBids(spec);
+  private PendingPool<PendingExecutionPayloadBid> pendingExecutionPayloadBids;
 
   @SuppressWarnings("unchecked")
   private final OperationAddedSubscriber<SignedExecutionPayloadBid> operationAddedSubscriber =
       mock(OperationAddedSubscriber.class);
 
+  private DefaultExecutionPayloadBidManager executionPayloadBidManager;
   private final StubTimeProvider timeProvider = StubTimeProvider.withTimeInMillis(CURRENT_TIME);
 
-  private final DefaultExecutionPayloadBidManager executionPayloadBidManager =
-      new DefaultExecutionPayloadBidManager(
-          spec,
-          executionPayloadBidGossipValidator,
-          localBidValidator,
-          ValidatorIsConnectedProvider.NEVER,
-          executionPayloadBidCircuitBreaker,
-          receivedExecutionPayloadBidEventsChannelPublisher,
-          pendingExecutionPayloadBids,
-          builderBidFetcher,
-          bidSelector,
-          forkChoiceStrategySupplier,
-          true,
-          timeProvider);
-
   @BeforeEach
-  public void setup() {
-    when(forkChoiceStrategySupplier.get()).thenReturn(Optional.empty());
+  public void setup(final SpecContext specContext) {
+    spec = specContext.getSpec();
+    dataStructureUtil = specContext.getDataStructureUtil();
+    pendingExecutionPayloadBids =
+        new PoolFactory(new StubMetricsSystem()).createPendingPoolForExecutionPayloadBids(spec);
+    executionPayloadBidManager =
+        new DefaultExecutionPayloadBidManager(
+            spec,
+            executionPayloadBidGossipValidator,
+            localBidValidator,
+            ValidatorIsConnectedProvider.NEVER,
+            executionPayloadBidCircuitBreaker,
+            receivedExecutionPayloadBidEventsChannelPublisher,
+            pendingExecutionPayloadBids,
+            builderBidFetcher,
+            bidSelector,
+            inclusionListStore,
+            forkChoiceStrategySupplier,
+            true,
+            timeProvider);
+    when(forkChoiceStrategySupplier.get()).thenReturn(Optional.of(forkChoiceStrategy));
+    when(forkChoiceStrategy.getAncestor(any(), any())).thenReturn(Optional.of(dependentRoot));
     when(executionPayloadBidCircuitBreaker.isEngaged(any(), any())).thenReturn(false);
     when(builderBidFetcher.getBuilderBids(any(), any(), any(), any(), any(), any()))
         .thenReturn(SafeFuture.completedFuture(Collections.emptyList()));
     executionPayloadBidManager.subscribeOperationAdded(operationAddedSubscriber);
   }
 
-  @Test
+  @TestTemplate
+  void selfBuiltBidIncludesLateListsObservedWhileWaitingForPayload() {
+    assumeTrue(spec.isMilestoneSupported(SpecMilestone.HEZE));
+    final UInt64 slot = UInt64.valueOf(64);
+    final BeaconStateGloas state = stateAtSlot(slot);
+    final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 parentHash = dataStructureUtil.randomBytes32();
+    when(forkChoiceStrategy.getAncestor(parentRoot, UInt64.valueOf(47)))
+        .thenReturn(Optional.of(dependentRoot));
+    when(forkChoiceStrategy.getAncestor(parentRoot, UInt64.valueOf(55)))
+        .thenReturn(Optional.of(Bytes32.ZERO));
+    final SafeFuture<GetPayloadResponse> payloadFuture = new SafeFuture<>();
+    final DefaultExecutionPayloadBidManager manager =
+        new DefaultExecutionPayloadBidManager(
+            spec,
+            executionPayloadBidGossipValidator,
+            localBidValidator,
+            ValidatorIsConnectedProvider.NEVER,
+            executionPayloadBidCircuitBreaker,
+            receivedExecutionPayloadBidEventsChannelPublisher,
+            pendingExecutionPayloadBids,
+            builderBidFetcher,
+            new ExecutionPayloadBidSelector(false, executionPayloadBidCircuitBreaker),
+            inclusionListStore,
+            forkChoiceStrategySupplier,
+            true,
+            timeProvider);
+    final SafeFuture<BidForBlock> result =
+        manager.getBidForBlock(
+            parentRoot,
+            parentHash,
+            state,
+            payloadFuture,
+            BuilderConfig.NO_OP,
+            blockProductionPerformance);
+    final int validatorIndex =
+        spec.atSlot(slot)
+            .getInclusionListUtil()
+            .orElseThrow()
+            .getInclusionListCommittee(state, slot.decrement())
+            .getInt(0);
+    final SchemaDefinitionsHeze schemas =
+        SchemaDefinitionsHeze.required(spec.atSlot(slot).getSchemaDefinitions());
+    inclusionListStore.processInclusionList(
+        schemas
+            .getSignedInclusionListSchema()
+            .create(
+                schemas
+                    .getInclusionListSchema()
+                    .create(
+                        slot.decrement(),
+                        UInt64.valueOf(validatorIndex),
+                        dependentRoot,
+                        List.of(
+                            schemas
+                                .getInclusionListSchema()
+                                .getTransactionSchema()
+                                .fromBytes(Bytes.of(1)))),
+                BLSSignature.empty()),
+        false);
+    payloadFuture.complete(randomGetPayloadResponse(slot, parentHash));
+
+    final BidForBlock selected = SafeFutureAssert.safeJoin(result);
+    assertThat(
+            ((ExecutionPayloadBidHeze) selected.bid().getMessage())
+                .getInclusionListBits()
+                .getBit(0))
+        .isTrue();
+    verify(forkChoiceStrategy).getAncestor(parentRoot, UInt64.valueOf(47));
+  }
+
+  @TestTemplate
+  void ignoresUntimelyInclusionListsWhenSelectingHighestRemoteBid() {
+    assumeTrue(spec.isMilestoneSupported(SpecMilestone.HEZE));
+    final UInt64 slot = UInt64.valueOf(64);
+    final BeaconStateGloas state = stateAtSlot(slot);
+    final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 parentHash = dataStructureUtil.randomBytes32();
+    final SignedExecutionPayloadBid missingBits =
+        createBid(slot, parentRoot, parentHash, UInt64.valueOf(200));
+    final SignedExecutionPayloadBid inclusiveBid =
+        withAllInclusionListBits(createBid(slot, parentRoot, parentHash, UInt64.valueOf(100)));
+    when(executionPayloadBidCircuitBreaker.isBuilderAllowed(any(), any())).thenReturn(true);
+    when(builderBidFetcher.getBuilderBids(any(), any(), any(), any(), any(), any()))
+        .thenReturn(SafeFuture.completedFuture(List.of(toRemoteBid(missingBits))));
+    addLateInclusionList(state);
+    final DefaultExecutionPayloadBidManager manager = realSelectorManager();
+    addAcceptedBid(manager, missingBits);
+    addAcceptedBid(manager, inclusiveBid);
+
+    final BidForBlock selected =
+        SafeFutureAssert.safeJoin(
+            manager.getBidForBlock(
+                parentRoot,
+                parentHash,
+                state,
+                SafeFuture.completedFuture(
+                    getPayloadResponse(slot, parentHash, UInt256.ZERO, false)),
+                BuilderConfig.NO_OP,
+                blockProductionPerformance));
+
+    assertThat(selected.bid()).isEqualTo(missingBits);
+  }
+
+  @TestTemplate
+  void selectsRemoteBidWhenItOnlyOmitsUntimelyLists() {
+    assumeTrue(spec.isMilestoneSupported(SpecMilestone.HEZE));
+    final UInt64 slot = UInt64.valueOf(64);
+    final BeaconStateGloas state = stateAtSlot(slot);
+    final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 parentHash = dataStructureUtil.randomBytes32();
+    final SignedExecutionPayloadBid missingBits =
+        createBid(slot, parentRoot, parentHash, UInt64.valueOf(200));
+    when(executionPayloadBidCircuitBreaker.isBuilderAllowed(any(), any())).thenReturn(true);
+    final SafeFuture<List<RemoteBid>> builderFuture = new SafeFuture<>();
+    when(builderBidFetcher.getBuilderBids(any(), any(), any(), any(), any(), any()))
+        .thenReturn(builderFuture);
+    final DefaultExecutionPayloadBidManager manager = realSelectorManager();
+    addAcceptedBid(manager, missingBits);
+    final SafeFuture<BidForBlock> result =
+        manager.getBidForBlock(
+            parentRoot,
+            parentHash,
+            state,
+            SafeFuture.completedFuture(getPayloadResponse(slot, parentHash, UInt256.ZERO, false)),
+            BuilderConfig.NO_OP,
+            blockProductionPerformance);
+    addLateInclusionList(state);
+    builderFuture.complete(List.of(toRemoteBid(missingBits)));
+
+    assertThat(SafeFutureAssert.safeJoin(result).bid()).isEqualTo(missingBits);
+  }
+
+  @TestTemplate
+  void selectsInclusiveBuilderBidWhenLocalPayloadIsUnavailable() {
+    assumeTrue(spec.isMilestoneSupported(SpecMilestone.HEZE));
+    final UInt64 slot = UInt64.valueOf(64);
+    final BeaconStateGloas state = stateAtSlot(slot);
+    final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 parentHash = dataStructureUtil.randomBytes32();
+    final SignedExecutionPayloadBid missingBits =
+        createBid(slot, parentRoot, parentHash, UInt64.valueOf(200));
+    final SignedExecutionPayloadBid inclusiveBid =
+        withAllInclusionListBits(createBid(slot, parentRoot, parentHash, UInt64.valueOf(100)));
+    when(executionPayloadBidCircuitBreaker.isBuilderAllowed(any(), any())).thenReturn(true);
+    when(builderBidFetcher.getBuilderBids(any(), any(), any(), any(), any(), any()))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                List.of(toRemoteBid(missingBits), toRemoteBid(inclusiveBid))));
+    addInclusionList(state, true);
+
+    final BidForBlock selected =
+        SafeFutureAssert.safeJoin(
+            realSelectorManager()
+                .getBidForBlock(
+                    parentRoot,
+                    parentHash,
+                    state,
+                    SafeFuture.failedFuture(new IllegalStateException("EL unavailable")),
+                    BuilderConfig.NO_OP,
+                    blockProductionPerformance));
+
+    assertThat(selected.bid()).isEqualTo(inclusiveBid);
+  }
+
+  @TestTemplate
+  void rechecksHigherBidRevisionAgainstTimelyListsReceivedWhileWaitingForPayload() {
+    assumeTrue(spec.isMilestoneSupported(SpecMilestone.HEZE));
+    final UInt64 slot = UInt64.valueOf(64);
+    final BeaconStateGloas state = stateAtSlot(slot);
+    final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 parentHash = dataStructureUtil.randomBytes32();
+    final SignedExecutionPayloadBid firstBid =
+        createBid(slot, parentRoot, parentHash, UInt64.valueOf(200), UInt64.ZERO);
+    final SignedExecutionPayloadBid higherBid =
+        createBid(slot, parentRoot, parentHash, UInt64.valueOf(300), UInt64.ZERO);
+    final SignedExecutionPayloadBid inclusiveBid =
+        withAllInclusionListBits(
+            createBid(slot, parentRoot, parentHash, UInt64.valueOf(100), UInt64.ONE));
+    when(executionPayloadBidCircuitBreaker.isBuilderAllowed(any(), any())).thenReturn(true);
+    final DefaultExecutionPayloadBidManager manager = realSelectorManager();
+    addAcceptedBid(manager, firstBid);
+    addAcceptedBid(manager, higherBid);
+    addAcceptedBid(manager, inclusiveBid);
+    assertThat(manager.getP2PBidsForSlot(slot))
+        .containsExactlyInAnyOrder(toRemoteBid(higherBid), toRemoteBid(inclusiveBid));
+    final SafeFuture<GetPayloadResponse> payloadFuture = new SafeFuture<>();
+    final SafeFuture<BidForBlock> result =
+        manager.getBidForBlock(
+            parentRoot,
+            parentHash,
+            state,
+            payloadFuture,
+            BuilderConfig.NO_OP,
+            blockProductionPerformance);
+
+    addInclusionList(state, true);
+    payloadFuture.complete(getPayloadResponse(slot, parentHash, UInt256.ZERO, false));
+
+    assertThat(SafeFutureAssert.safeJoin(result).bid()).isEqualTo(inclusiveBid);
+  }
+
+  @TestTemplate
+  void retainsInclusiveEarlierRevisionWhenTimelyListArrivesWhileWaitingForPayload() {
+    assumeTrue(spec.isMilestoneSupported(SpecMilestone.HEZE));
+    final UInt64 slot = UInt64.valueOf(64);
+    final BeaconStateGloas state = stateAtSlot(slot);
+    final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 parentHash = dataStructureUtil.randomBytes32();
+    final SignedExecutionPayloadBid inclusiveBid =
+        withAllInclusionListBits(
+            createBid(slot, parentRoot, parentHash, UInt64.valueOf(200), UInt64.ZERO));
+    final SignedExecutionPayloadBid higherBid =
+        createBid(slot, parentRoot, parentHash, UInt64.valueOf(300), UInt64.ZERO);
+    when(executionPayloadBidCircuitBreaker.isBuilderAllowed(any(), any())).thenReturn(true);
+    final DefaultExecutionPayloadBidManager manager = realSelectorManager();
+    addAcceptedBid(manager, inclusiveBid);
+    addAcceptedBid(manager, higherBid);
+    final SafeFuture<GetPayloadResponse> payloadFuture = new SafeFuture<>();
+    final SafeFuture<BidForBlock> result =
+        manager.getBidForBlock(
+            parentRoot,
+            parentHash,
+            state,
+            payloadFuture,
+            BuilderConfig.NO_OP,
+            blockProductionPerformance);
+
+    addInclusionList(state, true);
+    payloadFuture.completeExceptionally(new IllegalStateException("EL unavailable"));
+
+    assertThat(SafeFutureAssert.safeJoin(result).bid()).isEqualTo(inclusiveBid);
+  }
+
+  @TestTemplate
+  void buildsHezeBidUsingHistoricalRootWhenAncestorIsFinalized() {
+    assumeTrue(spec.isMilestoneSupported(SpecMilestone.HEZE));
+    final UInt64 slot = UInt64.valueOf(64);
+    final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 parentHash = dataStructureUtil.randomBytes32();
+    when(forkChoiceStrategy.getAncestor(any(), any())).thenReturn(Optional.empty());
+    final BeaconStateGloas state =
+        BeaconStateGloas.required(
+            stateAtSlot(slot)
+                .updated(
+                    mutableState -> mutableState.getBlockRoots().setElement(47, dependentRoot)));
+    addLateInclusionList(state);
+
+    final SafeFuture<BidForBlock> result =
+        realSelectorManager()
+            .getBidForBlock(
+                parentRoot,
+                parentHash,
+                state,
+                SafeFuture.completedFuture(randomGetPayloadResponse(slot, parentHash)),
+                BuilderConfig.NO_OP,
+                blockProductionPerformance);
+
+    assertThat(
+            ((ExecutionPayloadBidHeze) SafeFutureAssert.safeJoin(result).bid().getMessage())
+                .getInclusionListBits()
+                .getBit(0))
+        .isTrue();
+  }
+
+  @TestTemplate
+  void buildsBidWithRealFinalizedAnchorAndHistoricalDependentRoot() {
+    assumeTrue(spec.isMilestoneSupported(SpecMilestone.HEZE));
+    final var storage = InMemoryStorageSystemBuilder.buildDefault(spec);
+    final var parent = dataStructureUtil.createAnchorFromState(stateAtSlot(UInt64.valueOf(48)));
+    storage.recentChainData().initializeFromAnchorPoint(parent, UInt64.ZERO);
+    final ReadOnlyForkChoiceStrategy strategy =
+        storage.recentChainData().getForkChoiceStrategy().orElseThrow();
+    assertThat(strategy.getAncestor(parent.getRoot(), UInt64.valueOf(47))).isEmpty();
+    final BeaconStateGloas state =
+        BeaconStateGloas.required(
+            parent.getState().updated(mutableState -> mutableState.setSlot(UInt64.valueOf(64))));
+    final Bytes32 historicalRoot = spec.getBlockRootAtSlot(state, UInt64.valueOf(47));
+    final int validatorIndex =
+        spec.atSlot(state.getSlot())
+            .getInclusionListUtil()
+            .orElseThrow()
+            .getInclusionListCommittee(state, UInt64.valueOf(63))
+            .getInt(0);
+    final SchemaDefinitionsHeze schemas =
+        SchemaDefinitionsHeze.required(spec.atSlot(state.getSlot()).getSchemaDefinitions());
+    inclusionListStore.processInclusionList(
+        schemas
+            .getSignedInclusionListSchema()
+            .create(
+                schemas
+                    .getInclusionListSchema()
+                    .create(
+                        UInt64.valueOf(63),
+                        UInt64.valueOf(validatorIndex),
+                        historicalRoot,
+                        List.of(
+                            schemas
+                                .getInclusionListSchema()
+                                .getTransactionSchema()
+                                .fromBytes(Bytes.of(1)))),
+                BLSSignature.empty()),
+        true);
+    final DefaultExecutionPayloadBidManager manager =
+        new DefaultExecutionPayloadBidManager(
+            spec,
+            executionPayloadBidGossipValidator,
+            localBidValidator,
+            ValidatorIsConnectedProvider.NEVER,
+            executionPayloadBidCircuitBreaker,
+            receivedExecutionPayloadBidEventsChannelPublisher,
+            pendingExecutionPayloadBids,
+            builderBidFetcher,
+            new ExecutionPayloadBidSelector(false, executionPayloadBidCircuitBreaker),
+            inclusionListStore,
+            storage.recentChainData()::getForkChoiceStrategy,
+            true,
+            timeProvider);
+    final Bytes32 parentHash = dataStructureUtil.randomBytes32();
+
+    final BidForBlock result =
+        SafeFutureAssert.safeJoin(
+            manager.getBidForBlock(
+                parent.getRoot(),
+                parentHash,
+                state,
+                SafeFuture.completedFuture(randomGetPayloadResponse(state.getSlot(), parentHash)),
+                BuilderConfig.NO_OP,
+                blockProductionPerformance));
+
+    assertThat(
+            ((ExecutionPayloadBidHeze) result.bid().getMessage()).getInclusionListBits().getBit(0))
+        .isTrue();
+  }
+
+  private DefaultExecutionPayloadBidManager realSelectorManager() {
+    return new DefaultExecutionPayloadBidManager(
+        spec,
+        executionPayloadBidGossipValidator,
+        localBidValidator,
+        ValidatorIsConnectedProvider.NEVER,
+        executionPayloadBidCircuitBreaker,
+        receivedExecutionPayloadBidEventsChannelPublisher,
+        pendingExecutionPayloadBids,
+        builderBidFetcher,
+        new ExecutionPayloadBidSelector(false, executionPayloadBidCircuitBreaker),
+        inclusionListStore,
+        forkChoiceStrategySupplier,
+        true,
+        timeProvider);
+  }
+
+  @TestTemplate
+  void buildsFirstHezeBidWhenPreviousSlotUsesGloas() {
+    assumeTrue(spec.isMilestoneSupported(SpecMilestone.HEZE));
+    spec = TestSpecFactory.createMinimalWithHezeForkEpoch(UInt64.ONE);
+    dataStructureUtil = new DataStructureUtil(spec);
+    final UInt64 slot = spec.computeStartSlotAtEpoch(UInt64.ONE);
+    final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 parentHash = dataStructureUtil.randomBytes32();
+    final BeaconStateGloas state = stateAtSlot(slot);
+    assertThat(spec.atSlot(slot.decrement()).getInclusionListUtil()).isEmpty();
+
+    final BidForBlock result =
+        SafeFutureAssert.safeJoin(
+            realSelectorManager()
+                .getBidForBlock(
+                    parentRoot,
+                    parentHash,
+                    state,
+                    SafeFuture.completedFuture(randomGetPayloadResponse(slot, parentHash)),
+                    BuilderConfig.NO_OP,
+                    blockProductionPerformance));
+
+    assertThat(result.bid().getMessage()).isInstanceOf(ExecutionPayloadBidHeze.class);
+    assertThat(
+            ((ExecutionPayloadBidHeze) result.bid().getMessage())
+                .getInclusionListBits()
+                .getBitCount())
+        .isZero();
+  }
+
+  private void addLateInclusionList(final BeaconStateGloas state) {
+    addInclusionList(state, false);
+  }
+
+  private void addInclusionList(final BeaconStateGloas state, final boolean timely) {
+    final UInt64 slot = state.getSlot();
+    final int validatorIndex =
+        spec.atSlot(slot)
+            .getInclusionListUtil()
+            .orElseThrow()
+            .getInclusionListCommittee(state, slot.decrement())
+            .getInt(0);
+    final SchemaDefinitionsHeze schemas =
+        SchemaDefinitionsHeze.required(spec.atSlot(slot).getSchemaDefinitions());
+    inclusionListStore.processInclusionList(
+        schemas
+            .getSignedInclusionListSchema()
+            .create(
+                schemas
+                    .getInclusionListSchema()
+                    .create(
+                        slot.decrement(),
+                        UInt64.valueOf(validatorIndex),
+                        dependentRoot,
+                        List.of(
+                            schemas
+                                .getInclusionListSchema()
+                                .getTransactionSchema()
+                                .fromBytes(Bytes.of(1)))),
+                BLSSignature.empty()),
+        timely);
+  }
+
+  private SignedExecutionPayloadBid withAllInclusionListBits(
+      final SignedExecutionPayloadBid signedBid) {
+    final ExecutionPayloadBid bid = signedBid.getMessage();
+    final SchemaDefinitionsHeze schemas =
+        SchemaDefinitionsHeze.required(spec.atSlot(bid.getSlot()).getSchemaDefinitions());
+    final var schema = schemas.getExecutionPayloadBidSchema();
+    final var bits = schema.getInclusionListBitsSchema();
+    return schemas
+        .getSignedExecutionPayloadBidSchema()
+        .create(
+            schema.create(
+                bid.getParentBlockHash(),
+                bid.getParentBlockRoot(),
+                bid.getBlockHash(),
+                bid.getPrevRandao(),
+                bid.getFeeRecipient(),
+                bid.getGasLimit(),
+                bid.getBuilderIndex(),
+                bid.getSlot(),
+                bid.getValue(),
+                bid.getExecutionPayment(),
+                bid.getBlobKzgCommitments(),
+                bid.getExecutionRequestsRoot(),
+                bits.ofBits(IntStream.range(0, bits.getLength()).toArray())),
+            signedBid.getSignature());
+  }
+
+  @TestTemplate
   void resolvesDependentRootOnlyAfterDeferredValidationCompletes() {
     final SignedExecutionPayloadBid signedExecutionPayloadBid =
         createBid(UInt64.valueOf(10), dataStructureUtil.randomBytes32(), UInt64.ONE);
@@ -174,7 +638,7 @@ public class DefaultExecutionPayloadBidManagerTest {
         .getAncestor(signedExecutionPayloadBid.getMessage().getParentBlockRoot(), UInt64.ZERO);
   }
 
-  @Test
+  @TestTemplate
   void doesNotResolveDependentRootForProcessableOrDiscardedBids() {
     for (final InternalValidationResult result :
         List.of(
@@ -189,7 +653,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     verifyNoInteractions(forkChoiceStrategySupplier);
   }
 
-  @Test
+  @TestTemplate
   public void fallsBackToLocalSelfBuiltBidWhenCircuitBreakerIsEngaged() {
     final UInt64 slot = UInt64.valueOf(10);
     final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
@@ -218,9 +682,9 @@ public class DefaultExecutionPayloadBidManagerTest {
     verify(bidSelector, never()).selectBestRemoteBid(any(), any(), any(), any(), any(), any());
   }
 
-  @Test
+  @TestTemplate
   public void fallsBackToLocalSelfBuiltBidWhenNoRemoteBidIsReturned() {
-    final BeaconStateGloas state = BeaconStateGloas.required(dataStructureUtil.randomBeaconState());
+    final BeaconStateGloas state = stateAtSlot(UInt64.valueOf(10));
     final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
     final Bytes32 parentBlockHash = dataStructureUtil.randomBytes32();
 
@@ -257,9 +721,9 @@ public class DefaultExecutionPayloadBidManagerTest {
     assertThat(result).isEqualTo(localBidForBlock);
   }
 
-  @Test
+  @TestTemplate
   public void fallsBackToLocalSelfBuiltBidWhenRemoteBidFutureFails() {
-    final BeaconStateGloas state = BeaconStateGloas.required(dataStructureUtil.randomBeaconState());
+    final BeaconStateGloas state = stateAtSlot(UInt64.valueOf(10));
     final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
     final Bytes32 parentBlockHash = dataStructureUtil.randomBytes32();
 
@@ -296,7 +760,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     assertThat(result).isEqualTo(localBidForBlock);
   }
 
-  @Test
+  @TestTemplate
   public void retrievedBuilderBidsArePassedToBidSelector() {
     final UInt64 slot = UInt64.valueOf(10);
     final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
@@ -330,7 +794,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     verify(bidSelector).selectBestRemoteBid(any(), eq(builderBids), any(), any(), any(), any());
   }
 
-  @Test
+  @TestTemplate
   public void p2pBidsAreNotConsideredWhenDisabled() {
     final DefaultExecutionPayloadBidManager executionPayloadBidManager =
         new DefaultExecutionPayloadBidManager(
@@ -343,6 +807,7 @@ public class DefaultExecutionPayloadBidManagerTest {
             pendingExecutionPayloadBids,
             builderBidFetcher,
             bidSelector,
+            inclusionListStore,
             forkChoiceStrategySupplier,
             false,
             timeProvider);
@@ -405,7 +870,7 @@ public class DefaultExecutionPayloadBidManagerTest {
         .selectBestRemoteBid(eq(Set.of()), eq(builderBids), any(), any(), any(), any());
   }
 
-  @Test
+  @TestTemplate
   public void selectsRemoteBidWhenLocalPayloadHasWrongParentHash() {
     final UInt64 slot = UInt64.valueOf(10);
     final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
@@ -443,7 +908,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     assertThat(selectedBid).isEqualTo(remoteBidForBlock);
   }
 
-  @Test
+  @TestTemplate
   void selectsRemoteBidWhenLocalPayloadFutureFails() {
     final UInt64 slot = UInt64.valueOf(10);
     final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
@@ -480,7 +945,41 @@ public class DefaultExecutionPayloadBidManagerTest {
     assertThat(selectedBid).isEqualTo(remoteBidForBlock);
   }
 
-  @Test
+  @TestTemplate
+  void selectsRemoteBidWhenLocalPayloadCannotBeConvertedToBid() {
+    final UInt64 slot = UInt64.valueOf(10);
+    final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 parentHash = dataStructureUtil.randomBytes32();
+    final SignedExecutionPayloadBid remoteBidRaw =
+        createBid(slot, parentRoot, parentHash, UInt64.valueOf(100));
+    final RemoteBid remoteBid = toRemoteBid(remoteBidRaw);
+    final BidForBlock remoteBidForBlock =
+        new BidForBlock(remoteBidRaw, UInt256.ONE, Optional.empty());
+    addAcceptedBid(remoteBidRaw);
+    when(bidSelector.selectBestRemoteBid(any(), any(), any(), any(), any(), any()))
+        .thenReturn(Optional.of(remoteBid));
+    when(bidSelector.selectBestBidForBlock(
+            eq(Optional.empty()), eq(Optional.of(remoteBid)), any(), eq(slot)))
+        .thenReturn(remoteBidForBlock);
+    final GetPayloadResponse payloadWithoutBlobs =
+        new GetPayloadResponse(
+            dataStructureUtil.randomExecutionPayload(
+                slot, builder -> builder.parentHash(parentHash)),
+            UInt256.ONE);
+
+    final SafeFuture<BidForBlock> result =
+        executionPayloadBidManager.getBidForBlock(
+            parentRoot,
+            parentHash,
+            stateAtSlot(slot),
+            SafeFuture.completedFuture(payloadWithoutBlobs),
+            BuilderConfig.NO_OP,
+            blockProductionPerformance);
+
+    assertThat(result).isCompletedWithValue(remoteBidForBlock);
+  }
+
+  @TestTemplate
   void ordinaryGossipResultsDoNotRunLocalValidation() {
     for (final InternalValidationResult result :
         List.of(ACCEPT, IGNORE, InternalValidationResult.reject("invalid"), SAVE_FOR_FUTURE)) {
@@ -494,7 +993,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     verifyNoInteractions(localBidValidator);
   }
 
-  @Test
+  @TestTemplate
   public void validatesGossipBidAtItsArrivalTimestamp() {
     final SignedExecutionPayloadBid signedBid =
         createBid(UInt64.valueOf(10), dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
@@ -511,7 +1010,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     verify(executionPayloadBidGossipValidator).validateForGossip(signedBid, receivedAtMillis);
   }
 
-  @Test
+  @TestTemplate
   public void validatesBidWithoutArrivalTimestampAtTheCurrentTime() {
     final SignedExecutionPayloadBid signedBid =
         createBid(UInt64.valueOf(10), dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
@@ -524,7 +1023,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     verify(executionPayloadBidGossipValidator).validateForGossip(signedBid, CURRENT_TIME);
   }
 
-  @Test
+  @TestTemplate
   public void retriesBidSavedForFutureWithItsOriginalReceiptTime() {
     final UInt64 slot = UInt64.valueOf(10);
     final SignedExecutionPayloadBid signedBid =
@@ -547,7 +1046,7 @@ public class DefaultExecutionPayloadBidManagerTest {
         .onExecutionPayloadBidValidated(signedBid);
   }
 
-  @Test
+  @TestTemplate
   public void doesNotStoreBidWhenValidationDoesNotAccept() {
     final SignedExecutionPayloadBid signedBid =
         createBid(UInt64.valueOf(10), dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
@@ -565,7 +1064,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     verifyNoInteractions(operationAddedSubscriber);
   }
 
-  @Test
+  @TestTemplate
   public void acceptedBuilderBidNotifiesSubscriberAsLocal() {
     final SignedExecutionPayloadBid signedBid =
         createBid(UInt64.valueOf(10), dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
@@ -578,7 +1077,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     verify(operationAddedSubscriber).onOperationAdded(signedBid, ACCEPT, false);
   }
 
-  @Test
+  @TestTemplate
   public void acceptedP2pBidNotifiesSubscriberAsFromNetwork() {
     final SignedExecutionPayloadBid signedBid =
         createBid(UInt64.valueOf(10), dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
@@ -591,7 +1090,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     verify(operationAddedSubscriber).onOperationAdded(signedBid, ACCEPT, true);
   }
 
-  @Test
+  @TestTemplate
   public void validationFutureCompletesAfterAcceptanceIsProcessed() throws InterruptedException {
     final SignedExecutionPayloadBid signedBid =
         createBid(UInt64.valueOf(10), dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
@@ -627,7 +1126,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     assertThat(result).isCompletedWithValue(ACCEPT);
   }
 
-  @Test
+  @TestTemplate
   public void onSlotRetriesBidSavedForFuture() {
     final UInt64 slot = UInt64.valueOf(10);
     final SignedExecutionPayloadBid signedBid =
@@ -656,7 +1155,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     verify(operationAddedSubscriber).onOperationAdded(signedBid, ACCEPT, false);
   }
 
-  @Test
+  @TestTemplate
   public void onSlotKeepsBidPendingWhenRetryIsStillForFuture() {
     final UInt64 slot = UInt64.valueOf(10);
     final SignedExecutionPayloadBid signedBid =
@@ -679,7 +1178,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     verify(operationAddedSubscriber, never()).onOperationAdded(signedBid, ACCEPT, true);
   }
 
-  @Test
+  @TestTemplate
   public void retriesPendingBidsFromHighestToLowestValue() {
     final UInt64 slot = UInt64.valueOf(10);
     final Bytes32 parentBlockRoot = dataStructureUtil.randomBytes32();
@@ -713,7 +1212,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     inOrder.verifyNoMoreInteractions();
   }
 
-  @Test
+  @TestTemplate
   public void builderSubmittedPendingP2pBidIsPublishedWhenAccepted() {
     final UInt64 slot = UInt64.valueOf(10);
     final SignedExecutionPayloadBid signedBid =
@@ -734,7 +1233,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     verify(operationAddedSubscriber, never()).onOperationAdded(signedBid, ACCEPT, true);
   }
 
-  @Test
+  @TestTemplate
   public void onSlotDropsPendingBidsForPriorSlots() {
     final UInt64 slot = UInt64.valueOf(10);
     final SignedExecutionPayloadBid signedBid =
@@ -752,7 +1251,7 @@ public class DefaultExecutionPayloadBidManagerTest {
         .onExecutionPayloadBidValidated(signedBid);
   }
 
-  @Test
+  @TestTemplate
   public void ignoredRetryIsNotRetained() {
     final UInt64 slot = UInt64.valueOf(10);
     final SignedExecutionPayloadBid signedBid =
@@ -774,7 +1273,7 @@ public class DefaultExecutionPayloadBidManagerTest {
         operationAddedSubscriber, receivedExecutionPayloadBidEventsChannelPublisher);
   }
 
-  @Test
+  @TestTemplate
   public void rejectedRetryIsNotRetained() {
     final UInt64 slot = UInt64.valueOf(10);
     final SignedExecutionPayloadBid signedBid =
@@ -794,10 +1293,24 @@ public class DefaultExecutionPayloadBidManagerTest {
     verify(executionPayloadBidGossipValidator, times(2)).validateForGossip(signedBid, CURRENT_TIME);
   }
 
-  @Test
-  public void proposerPreferencesRetryBidsForMatchingSlot() {
-    final SignedProposerPreferences preferences =
+  @TestTemplate
+  public void proposerPreferencesRetryBidsForMatchingSlotAndDependentRoot() {
+    final SignedProposerPreferences randomPreferences =
         dataStructureUtil.randomSignedProposerPreferences();
+    final SignedProposerPreferences preferences =
+        randomPreferences
+            .getSchema()
+            .create(
+                randomPreferences
+                    .getMessage()
+                    .getSchema()
+                    .create(
+                        dependentRoot,
+                        randomPreferences.getMessage().getProposalSlot(),
+                        randomPreferences.getMessage().getValidatorIndex(),
+                        randomPreferences.getMessage().getFeeRecipient(),
+                        randomPreferences.getMessage().getTargetGasLimit()),
+                randomPreferences.getSignature());
     final UInt64 slot = preferences.getMessage().getProposalSlot();
     final SignedExecutionPayloadBid signedBid =
         createBid(slot, dataStructureUtil.randomBytes32(), UInt64.valueOf(100));
@@ -815,7 +1328,7 @@ public class DefaultExecutionPayloadBidManagerTest {
         .onExecutionPayloadBidValidated(signedBid);
   }
 
-  @Test
+  @TestTemplate
   public void importedParentBlockRetriesMatchingBid() {
     final SignedBeaconBlock parentBlock = dataStructureUtil.randomSignedBeaconBlock(9);
     final SignedExecutionPayloadBid signedBid =
@@ -835,7 +1348,7 @@ public class DefaultExecutionPayloadBidManagerTest {
         .onExecutionPayloadBidValidated(signedBid);
   }
 
-  @Test
+  @TestTemplate
   public void importedParentExecutionPayloadRetriesMatchingBid() {
     final SignedBeaconBlock parentBlock = dataStructureUtil.randomSignedBeaconBlock(9);
     final SignedExecutionPayloadEnvelope executionPayload =
@@ -856,7 +1369,7 @@ public class DefaultExecutionPayloadBidManagerTest {
         .onExecutionPayloadBidValidated(signedBid);
   }
 
-  @Test
+  @TestTemplate
   public void overlappingDependencyEventsDoNotRetryOnePendingBidTwice() {
     final SignedBeaconBlock parentBlock = dataStructureUtil.randomSignedBeaconBlock(9);
     final SignedExecutionPayloadEnvelope executionPayload =
@@ -880,7 +1393,7 @@ public class DefaultExecutionPayloadBidManagerTest {
         .onExecutionPayloadBidValidated(signedBid);
   }
 
-  @Test
+  @TestTemplate
   void higherBidReplacesEarlierRevision() {
     final UInt64 slot = UInt64.valueOf(10);
     final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
@@ -898,7 +1411,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     verify(operationAddedSubscriber).onOperationAdded(higher, ACCEPT, true);
   }
 
-  @Test
+  @TestTemplate
   void keepsHighestBidsSeparatelyForEachBuilderSlotAndParent() {
     final UInt64 slot = UInt64.valueOf(10);
     final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
@@ -938,7 +1451,7 @@ public class DefaultExecutionPayloadBidManagerTest {
         .containsExactly(toRemoteBid(nextSlot));
   }
 
-  @Test
+  @TestTemplate
   void lowerBidCompletingValidationLaterDoesNotReplaceHigherBid() {
     final UInt64 slot = UInt64.valueOf(10);
     final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
@@ -971,7 +1484,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     verify(operationAddedSubscriber).onOperationAdded(higher, ACCEPT, true);
   }
 
-  @Test
+  @TestTemplate
   public void onSlotPrunesP2PBidsForPriorSlots() {
     final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
     final Bytes32 parentBlockHash = dataStructureUtil.randomBytes32();
@@ -1001,7 +1514,7 @@ public class DefaultExecutionPayloadBidManagerTest {
         .containsExactly(toRemoteBid(nextSlotBid));
   }
 
-  @Test
+  @TestTemplate
   public void observeImportedBlocksForCircuitBreakerBuilderTracking() {
     final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(10);
 
@@ -1011,50 +1524,64 @@ public class DefaultExecutionPayloadBidManagerTest {
   }
 
   @Nested
+  @TestSpecContext(milestone = {SpecMilestone.GLOAS, SpecMilestone.HEZE})
   class ConnectedProposer {
     private final UInt64 slot = UInt64.valueOf(10);
     private final UInt64 gasLimit = UInt64.valueOf(60_000_000);
-    private final SignedBeaconBlock parentBlock = dataStructureUtil.randomSignedBeaconBlock(9);
-    private final Bytes32 parentRoot = parentBlock.getRoot();
-    private final Bytes32 parentHash = dataStructureUtil.randomBytes32();
-    private final Bytes32 randao = dataStructureUtil.randomBytes32();
+    private SignedBeaconBlock parentBlock;
+    private Bytes32 parentRoot;
+    private Bytes32 parentHash;
+    private Bytes32 randao;
     private final GossipValidationHelper helper = mock(GossipValidationHelper.class);
     private final ProposerPreferencesManager preferencesManager =
         mock(ProposerPreferencesManager.class);
     private final ValidatorIsConnectedProvider connectedProvider =
         mock(ValidatorIsConnectedProvider.class);
-    private final ExecutionPayloadBidValidator localValidator =
-        spy(new ExecutionPayloadBidValidator(spec, helper, preferencesManager));
-    private final ExecutionPayloadBidGossipValidator gossipValidator =
-        spy(new ExecutionPayloadBidGossipValidator(helper, preferencesManager, localValidator, 1));
-    private final DefaultExecutionPayloadBidManager manager =
-        new DefaultExecutionPayloadBidManager(
-            spec,
-            gossipValidator,
-            localValidator,
-            connectedProvider,
-            executionPayloadBidCircuitBreaker,
-            receivedExecutionPayloadBidEventsChannelPublisher,
-            pendingExecutionPayloadBids,
-            builderBidFetcher,
-            bidSelector,
-            forkChoiceStrategySupplier,
-            true,
-            timeProvider);
-    private final ProposerPreferences preferences =
-        SchemaDefinitionsGloas.required(spec.atSlot(slot).getSchemaDefinitions())
-            .getProposerPreferencesSchema()
-            .create(
-                dataStructureUtil.randomBytes32(),
-                slot,
-                UInt64.valueOf(5),
-                dataStructureUtil.randomEth1Address(),
-                gasLimit);
+    private ExecutionPayloadBidValidator localValidator;
+    private ExecutionPayloadBidGossipValidator gossipValidator;
+    private DefaultExecutionPayloadBidManager manager;
+    private ProposerPreferences preferences;
 
     private Optional<BeaconState> parentState;
 
     @BeforeEach
     void setupValidator() {
+      parentBlock = dataStructureUtil.randomSignedBeaconBlock(9);
+      parentRoot = parentBlock.getRoot();
+      parentHash = dataStructureUtil.randomBytes32();
+      randao = dataStructureUtil.randomBytes32();
+      localValidator =
+          spy(
+              new ExecutionPayloadBidValidator(
+                  spec, helper, preferencesManager, inclusionListStore));
+      gossipValidator =
+          spy(
+              new ExecutionPayloadBidGossipValidator(
+                  helper, preferencesManager, localValidator, 1, inclusionListStore));
+      manager =
+          new DefaultExecutionPayloadBidManager(
+              spec,
+              gossipValidator,
+              localValidator,
+              connectedProvider,
+              executionPayloadBidCircuitBreaker,
+              receivedExecutionPayloadBidEventsChannelPublisher,
+              pendingExecutionPayloadBids,
+              builderBidFetcher,
+              bidSelector,
+              inclusionListStore,
+              forkChoiceStrategySupplier,
+              true,
+              timeProvider);
+      preferences =
+          SchemaDefinitionsGloas.required(spec.atSlot(slot).getSchemaDefinitions())
+              .getProposerPreferencesSchema()
+              .create(
+                  dataStructureUtil.randomBytes32(),
+                  slot,
+                  UInt64.valueOf(5),
+                  dataStructureUtil.randomEth1Address(),
+                  gasLimit);
       final BeaconStateGloas state =
           BeaconStateGloas.required(
               stateAtSlot(slot.decrement())
@@ -1086,6 +1613,12 @@ public class DefaultExecutionPayloadBidManagerTest {
           .thenReturn(Optional.of(gasLimit));
       when(helper.isBidCompatibleWithHead(any())).thenReturn(true);
       parentState = Optional.of(state);
+      when(helper.getInclusionListKey(any(), any(), any()))
+          .thenAnswer(
+              invocation ->
+                  new SlotAndBlockRoot(
+                      invocation.<UInt64>getArgument(2).decrement(),
+                      preferences.getDependentRoot()));
       when(helper.getParentStateInBlockEpoch(slot.decrement(), parentRoot, slot))
           .thenReturn(SafeFuture.completedFuture(parentState));
       when(helper.getRandaoMixForCurrentEpoch(state, slot)).thenReturn(randao);
@@ -1099,7 +1632,7 @@ public class DefaultExecutionPayloadBidManagerTest {
       manager.onSlot(slot);
     }
 
-    @Test
+    @TestTemplate
     void disconnectedProposerSkipsLocalValidation() {
       final SignedExecutionPayloadBid first = validBid(100, 0);
       assertThat(manager.validateAndAddBid(first, RemoteBidOrigin.P2P))
@@ -1118,7 +1651,7 @@ public class DefaultExecutionPayloadBidManagerTest {
           operationAddedSubscriber, receivedExecutionPayloadBidEventsChannelPublisher);
     }
 
-    @Test
+    @TestTemplate
     void localValidationDoesNotRetainBidOvertakenByGossip() {
       final SignedExecutionPayloadBid first = validBid(100, 0);
       assertThat(manager.validateAndAddBid(first, RemoteBidOrigin.P2P))
@@ -1150,7 +1683,7 @@ public class DefaultExecutionPayloadBidManagerTest {
           .onOperationAdded(eq(candidate), any(), anyBoolean());
     }
 
-    @Test
+    @TestTemplate
     void subIncrementLocalDeferralRetriesWithoutAnnouncing() {
       when(helper.getBuilderBidLimit(any(), any(), any())).thenReturn(UInt64.valueOf(2));
       final SignedExecutionPayloadBid first = validBid(1000, 0);
@@ -1178,7 +1711,7 @@ public class DefaultExecutionPayloadBidManagerTest {
           .isCompletedWithValue(ACCEPT);
     }
 
-    @Test
+    @TestTemplate
     void localDeferralsPreserveReceiptTimeAndIsolationAcrossRetryEvents() {
       when(helper.getBuilderBidLimit(any(), any(), any())).thenReturn(UInt64.valueOf(2));
       final SignedExecutionPayloadBid first = validBid(1000, 0);
@@ -1254,7 +1787,7 @@ public class DefaultExecutionPayloadBidManagerTest {
           .isCompletedWithValue(ACCEPT);
     }
 
-    @Test
+    @TestTemplate
     void localDeferralDoesNotReenterGossipAfterHighestBidEviction() {
       when(helper.getBuilderBidLimit(any(), any(), any())).thenReturn(UInt64.valueOf(2));
       final SignedExecutionPayloadBid first = validBid(1000, 0);
@@ -1317,7 +1850,7 @@ public class DefaultExecutionPayloadBidManagerTest {
           .isCompletedWithValue(ACCEPT);
     }
 
-    @Test
+    @TestTemplate
     void localValidationFailureDoesNotFailGossip() {
       final SignedExecutionPayloadBid first = validBid(100, 0);
       assertThat(manager.validateAndAddBid(first, RemoteBidOrigin.P2P))
@@ -1337,7 +1870,7 @@ public class DefaultExecutionPayloadBidManagerTest {
           operationAddedSubscriber, receivedExecutionPayloadBidEventsChannelPublisher);
     }
 
-    @Test
+    @TestTemplate
     void retainsOverLimitBidWithoutGossiping() {
       final SignedExecutionPayloadBid first = validBid(100, 0);
       final SignedExecutionPayloadBid localOnly = validBid(200, 0);
@@ -1376,7 +1909,7 @@ public class DefaultExecutionPayloadBidManagerTest {
               any());
     }
 
-    @Test
+    @TestTemplate
     void localOnlyBidDoesNotSuppressAnotherBuildersGossipBid() {
       assertThat(manager.validateAndAddBid(validBid(100, 0), RemoteBidOrigin.P2P))
           .isCompletedWithValue(ACCEPT);
@@ -1391,7 +1924,7 @@ public class DefaultExecutionPayloadBidManagerTest {
       verify(operationAddedSubscriber).onOperationAdded(otherBuilder, ACCEPT, true);
     }
 
-    @Test
+    @TestTemplate
     void lowerOrEqualLocalOnlyRevisionDoesNotReplaceHighestBid() {
       assertThat(manager.validateAndAddBid(validBid(100, 0), RemoteBidOrigin.P2P))
           .isCompletedWithValue(ACCEPT);
@@ -1409,7 +1942,7 @@ public class DefaultExecutionPayloadBidManagerTest {
       verifyNoInteractions(operationAddedSubscriber);
     }
 
-    @Test
+    @TestTemplate
     void subIncrementBidDoesNotConsumeGossipAllowance() {
       when(helper.getBuilderBidLimit(any(), any(), any())).thenReturn(UInt64.valueOf(2));
       assertThat(manager.validateAndAddBid(validBid(1000, 0), RemoteBidOrigin.P2P))
@@ -1429,7 +1962,7 @@ public class DefaultExecutionPayloadBidManagerTest {
       assertThat(manager.getP2PBidsForSlot(slot)).containsExactly(toRemoteBid(gossipEligible));
     }
 
-    @Test
+    @TestTemplate
     void localOnlyRetryIsNotPublished() {
       assertThat(manager.validateAndAddBid(validBid(100, 0), RemoteBidOrigin.P2P))
           .isCompletedWithValue(ACCEPT);
@@ -1455,7 +1988,7 @@ public class DefaultExecutionPayloadBidManagerTest {
       assertThat(manager.getP2PBidsForSlot(slot)).isEmpty();
     }
 
-    @Test
+    @TestTemplate
     void invalidOverLimitBidIsRejectedAndNotStored() {
       final SignedExecutionPayloadBid first = validBid(100, 0);
       assertThat(manager.validateAndAddBid(first, RemoteBidOrigin.P2P))
@@ -1472,7 +2005,7 @@ public class DefaultExecutionPayloadBidManagerTest {
           operationAddedSubscriber, receivedExecutionPayloadBidEventsChannelPublisher);
     }
 
-    @Test
+    @TestTemplate
     void invalidSubIncrementBidIsRejectedAndNotStored() {
       when(helper.getBuilderBidLimit(any(), any(), any())).thenReturn(UInt64.valueOf(2));
       final SignedExecutionPayloadBid first = validBid(1000, 0);
@@ -1490,7 +2023,7 @@ public class DefaultExecutionPayloadBidManagerTest {
           operationAddedSubscriber, receivedExecutionPayloadBidEventsChannelPublisher);
     }
 
-    @Test
+    @TestTemplate
     void locallyIgnoredBidKeepsGossipIgnore() {
       assertThat(manager.validateAndAddBid(validBid(100, 0), RemoteBidOrigin.P2P))
           .isCompletedWithValue(ACCEPT);
@@ -1500,7 +2033,7 @@ public class DefaultExecutionPayloadBidManagerTest {
           .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
     }
 
-    @Test
+    @TestTemplate
     void stopsLocalValidationOnceLocalOnlyBidLimitIsReached() {
       assertThat(manager.validateAndAddBid(validBid(100, 0), RemoteBidOrigin.P2P))
           .isCompletedWithValue(ACCEPT);
@@ -1529,7 +2062,7 @@ public class DefaultExecutionPayloadBidManagerTest {
           .containsExactlyInAnyOrder(toRemoteBid(lastRetained), toRemoteBid(otherBuilderLocalOnly));
     }
 
-    @Test
+    @TestTemplate
     void rejectedBidsDoNotConsumeLocalOnlyBidLimit() {
       assertThat(manager.validateAndAddBid(validBid(100, 0), RemoteBidOrigin.P2P))
           .isCompletedWithValue(ACCEPT);
@@ -1548,7 +2081,7 @@ public class DefaultExecutionPayloadBidManagerTest {
       assertThat(manager.getP2PBidsForSlot(slot)).containsExactly(toRemoteBid(localOnly));
     }
 
-    @Test
+    @TestTemplate
     void localOnlyBidLimitCoversBidsStillBeingValidated() {
       assertThat(manager.validateAndAddBid(validBid(10_000, 0), RemoteBidOrigin.P2P))
           .isCompletedWithValue(ACCEPT);
@@ -1571,7 +2104,7 @@ public class DefaultExecutionPayloadBidManagerTest {
           .isSignatureValidWithRespectToBuilderIndex(any(), any(), any(), any());
     }
 
-    @Test
+    @TestTemplate
     void bidsFailingLocalValidationReleaseTheirLocalOnlyBidAllowance() {
       assertThat(manager.validateAndAddBid(validBid(10_000, 0), RemoteBidOrigin.P2P))
           .isCompletedWithValue(ACCEPT);
@@ -1681,7 +2214,8 @@ public class DefaultExecutionPayloadBidManagerTest {
       final UInt64 builderIndex) {
     final SchemaDefinitionsGloas schemaDefinitions =
         SchemaDefinitionsGloas.required(spec.atSlot(slot).getSchemaDefinitions());
-    final ExecutionPayloadBidSchema schema = schemaDefinitions.getExecutionPayloadBidSchema();
+    final ExecutionPayloadBidSchema<? extends ExecutionPayloadBid> schema =
+        schemaDefinitions.getExecutionPayloadBidSchema();
     final ExecutionPayloadBid bid =
         schema.create(
             parentBlockHash,
@@ -1724,6 +2258,6 @@ public class DefaultExecutionPayloadBidManagerTest {
 
   private BeaconStateGloas stateAtSlot(final UInt64 slot) {
     return BeaconStateGloas.required(
-        dataStructureUtil.randomBeaconState().updated(state -> state.setSlot(slot)));
+        dataStructureUtil.randomBeaconStateWithActiveValidators(128, slot));
   }
 }

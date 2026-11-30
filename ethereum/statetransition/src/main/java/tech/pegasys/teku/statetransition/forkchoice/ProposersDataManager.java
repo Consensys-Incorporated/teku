@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.hyperledger.besu.plugin.services.metrics.LabelledSuppliedMetric;
@@ -44,6 +45,7 @@ import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.versions.capella.Withdrawal;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoiceNode;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus;
+import tech.pegasys.teku.spec.datastructures.forkchoice.InclusionListStore;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.validator.BeaconPreparableProposer;
@@ -72,6 +74,7 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
   private final Optional<Eth1Address> proposerDefaultFeeRecipient;
   private final boolean forkChoiceUpdatedAlwaysSendPayloadAttribute;
   private final ProposerPreferencesManager proposerPreferencesManager;
+  private final InclusionListStore inclusionListStore;
 
   public ProposersDataManager(
       final EventThread eventThread,
@@ -80,7 +83,8 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
       final ExecutionLayerChannel executionLayerChannel,
       final RecentChainData recentChainData,
       final Optional<Eth1Address> proposerDefaultFeeRecipient,
-      final boolean forkChoiceUpdatedAlwaysSendPayloadAttribute) {
+      final boolean forkChoiceUpdatedAlwaysSendPayloadAttribute,
+      final InclusionListStore inclusionListStore) {
     this(
         eventThread,
         spec,
@@ -89,7 +93,8 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
         recentChainData,
         proposerDefaultFeeRecipient,
         forkChoiceUpdatedAlwaysSendPayloadAttribute,
-        ProposerPreferencesManager.NOOP);
+        ProposerPreferencesManager.NOOP,
+        inclusionListStore);
   }
 
   public ProposersDataManager(
@@ -100,7 +105,8 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
       final RecentChainData recentChainData,
       final Optional<Eth1Address> proposerDefaultFeeRecipient,
       final boolean forkChoiceUpdatedAlwaysSendPayloadAttribute,
-      final ProposerPreferencesManager proposerPreferencesManager) {
+      final ProposerPreferencesManager proposerPreferencesManager,
+      final InclusionListStore inclusionListStore) {
     final LabelledSuppliedMetric labelledGauge =
         metricsSystem.createLabelledSuppliedGauge(
             TekuMetricCategory.BEACON,
@@ -118,6 +124,7 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
     this.proposerDefaultFeeRecipient = proposerDefaultFeeRecipient;
     this.forkChoiceUpdatedAlwaysSendPayloadAttribute = forkChoiceUpdatedAlwaysSendPayloadAttribute;
     this.proposerPreferencesManager = proposerPreferencesManager;
+    this.inclusionListStore = inclusionListStore;
   }
 
   @Override
@@ -370,8 +377,20 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
                         targetGasLimit,
                         validatorRegistration,
                         withdrawals,
-                        currentHeadBlock)),
+                        currentHeadBlock,
+                        getInclusionListTransactions(currentHeadBlock, state, blockSlot))),
             eventThread);
+  }
+
+  private List<Bytes> getInclusionListTransactions(
+      final ForkChoiceNode parentBeaconBlock, final BeaconState state, final UInt64 blockSlot) {
+    if (blockSlot.isZero() || !spec.isInclusionListAvailableAtSlot(blockSlot)) {
+      return List.of();
+    }
+    return inclusionListStore.getInclusionListTransactions(
+        ShufflingDependentRootUtil.getInclusionListKey(
+            spec, getForkChoiceStrategy(), parentBeaconBlock.blockRoot(), state, blockSlot),
+        false);
   }
 
   private SafeFuture<Optional<List<Withdrawal>>> getPayloadAttributeWithdrawals(
@@ -441,13 +460,17 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
 
   private Optional<Bytes32> getShufflingDependentRoot(
       final Bytes32 blockRoot, final UInt64 proposalSlot) {
+    return getForkChoiceStrategy()
+        .flatMap(
+            forkChoiceStrategy ->
+                ShufflingDependentRootUtil.getShufflingDependentRoot(
+                    spec, forkChoiceStrategy, blockRoot, proposalSlot));
+  }
+
+  private Optional<ReadOnlyForkChoiceStrategy> getForkChoiceStrategy() {
     final Optional<ReadOnlyForkChoiceStrategy> maybeForkChoiceStrategy =
         recentChainData.getForkChoiceStrategy();
-    if (maybeForkChoiceStrategy == null || maybeForkChoiceStrategy.isEmpty()) {
-      return Optional.empty();
-    }
-    return ShufflingDependentRootUtil.getShufflingDependentRoot(
-        spec, maybeForkChoiceStrategy.get(), blockRoot, proposalSlot);
+    return maybeForkChoiceStrategy == null ? Optional.empty() : maybeForkChoiceStrategy;
   }
 
   // this function MUST return a fee recipient.
@@ -504,5 +527,10 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
 
   public boolean isProposerDefaultFeeRecipientDefined() {
     return proposerDefaultFeeRecipient.isPresent();
+  }
+
+  public boolean isProposerForSlot(final UInt64 slot, final BeaconState state) {
+    final UInt64 proposerIndex = UInt64.valueOf(spec.getBeaconProposerIndex(state, slot));
+    return preparedProposerInfoByValidatorIndex.containsKey(proposerIndex);
   }
 }

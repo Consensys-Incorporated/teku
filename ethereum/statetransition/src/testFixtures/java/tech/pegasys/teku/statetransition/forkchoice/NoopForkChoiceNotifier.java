@@ -47,5 +47,11 @@ public class NoopForkChoiceNotifier implements ForkChoiceNotifier {
   }
 
   @Override
+  public SafeFuture<Optional<ExecutionPayloadContext>> preparePayloadAttributes(
+      final ForkChoiceNode parentBeaconBlock, final UInt64 blockSlot) {
+    return getPayloadId(parentBeaconBlock, blockSlot);
+  }
+
+  @Override
   public void onTerminalBlockReached(final Bytes32 executionBlockHash) {}
 }

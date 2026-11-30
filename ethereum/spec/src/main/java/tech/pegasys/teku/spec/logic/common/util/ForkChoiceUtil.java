@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.function.Supplier;
 import javax.annotation.CheckReturnValue;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -38,8 +39,10 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionList;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoiceNode;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoiceReorgContext;
+import tech.pegasys.teku.spec.datastructures.forkchoice.InclusionListStore;
 import tech.pegasys.teku.spec.datastructures.forkchoice.MutableStore;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ProtoNodeData;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
@@ -885,6 +888,24 @@ public class ForkChoiceUtil {
    */
   public boolean isDataAvailabilityRequiredForTimeliness() {
     return false;
+  }
+
+  // get_inclusion_list_due_ms
+  public Optional<Integer> getInclusionListDueMillis() {
+    return Optional.empty();
+  }
+
+  /**
+   * The inclusion lists a payload must satisfy, as used by {@code
+   * record_payload_inclusion_list_satisfaction}.
+   *
+   * @param inclusionListKeySupplier supplies the previous slot and the shuffling dependent root of
+   *     the payload's beacon block for that slot's epoch; only called from Heze
+   */
+  public Optional<List<InclusionList>> getInclusionListsForPayloadValidation(
+      final InclusionListStore inclusionListStore,
+      final Supplier<SlotAndBlockRoot> inclusionListKeySupplier) {
+    return Optional.empty();
   }
 
   private boolean isExecutionBlock(final ReadOnlyStore store, final SignedBeaconBlock block) {

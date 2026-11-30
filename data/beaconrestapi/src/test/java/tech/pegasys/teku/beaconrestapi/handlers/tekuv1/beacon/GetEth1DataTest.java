@@ -16,6 +16,7 @@ package tech.pegasys.teku.beaconrestapi.handlers.tekuv1.beacon;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_BAD_REQUEST;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_INTERNAL_SERVER_ERROR;
@@ -38,9 +39,11 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.http.HttpErrorResponse;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.metadata.StateAndMetaData;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.coordinator.Eth1DataProvider;
 
 public class GetEth1DataTest extends AbstractMigratedBeaconHandlerTest {
@@ -75,6 +78,28 @@ public class GetEth1DataTest extends AbstractMigratedBeaconHandlerTest {
     assertThat(request.getResponseCode()).isEqualTo(SC_NOT_FOUND);
     assertThat(request.getResponseBody())
         .isEqualTo(new HttpErrorResponse(SC_NOT_FOUND, "Not found"));
+  }
+
+  @Test
+  public void shouldReturnBadRequestForHezeState() throws Exception {
+    when(chainDataProvider.getBeaconStateAtHead())
+        .thenReturn(
+            SafeFuture.completedFuture(
+                Optional.of(
+                    new StateAndMetaData(
+                        new DataStructureUtil(TestSpecFactory.createMinimalHeze())
+                            .randomBeaconState(),
+                        SpecMilestone.HEZE,
+                        false,
+                        true,
+                        false))));
+
+    handler.handleRequest(request);
+
+    assertThat(request.getResponseCode()).isEqualTo(SC_BAD_REQUEST);
+    assertThat(request.getResponseBody())
+        .isEqualTo(new HttpErrorResponse(SC_BAD_REQUEST, GetEth1Data.ETH1_DATA_REMOVED_MESSAGE));
+    verifyNoInteractions(eth1DataProvider);
   }
 
   @Test

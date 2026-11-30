@@ -34,6 +34,7 @@ import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.MetadataMessage
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.StatusMessageFactory;
 import tech.pegasys.teku.networking.eth2.rpc.core.RpcRequestDecoder;
 import tech.pegasys.teku.networking.eth2.rpc.core.encodings.RpcEncoding;
+import tech.pegasys.teku.networking.p2p.rpc.RpcMethod;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.status.StatusMessage;
@@ -41,6 +42,7 @@ import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.status.versio
 import tech.pegasys.teku.statetransition.datacolumns.CustodyGroupCountManager;
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarArchiveReconstructor;
 import tech.pegasys.teku.statetransition.datacolumns.log.rpc.DasReqRespLogger;
+import tech.pegasys.teku.statetransition.inclusionlist.InclusionListManager;
 import tech.pegasys.teku.statetransition.lightclient.LightClientUpdateStore;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
 import tech.pegasys.teku.storage.client.RecentChainData;
@@ -64,6 +66,7 @@ public class BeaconChainMethodsTest {
   final AsyncRunner asyncRunner = new StubAsyncRunner();
   final CombinedChainDataClient combinedChainDataClient = mock(CombinedChainDataClient.class);
   final RecentChainData recentChainData = mock(RecentChainData.class);
+  final InclusionListManager inclusionListManager = mock(InclusionListManager.class);
   final MetricsSystem metricsSystem = new NoOpMetricsSystem();
   final StatusMessageFactory statusMessageFactory =
       new StatusMessageFactory(spec, combinedChainDataClient, metricsSystem);
@@ -271,6 +274,29 @@ public class BeaconChainMethodsTest {
                     .containsExactly("/eth2/beacon_chain/req/light_client_bootstrap/1/ssz_snappy"));
   }
 
+  @Test
+  public void shouldCreateInclusionListsByIndicesWithHezeEnabled() {
+    final BeaconChainMethods methods = getMethods(TestSpecFactory.createMinimalHeze());
+
+    assertThat(methods.inclusionListByCommitteeIndices())
+        .hasValueSatisfying(
+            method ->
+                assertThat(method.getIds())
+                    .containsExactly(
+                        "/eth2/beacon_chain/req/inclusion_lists_by_indices/1/ssz_snappy"));
+    assertThat(methods.all()).contains(methods.inclusionListByCommitteeIndices().orElseThrow());
+  }
+
+  @Test
+  public void shouldNotCreateInclusionListsByIndicesWithHezeDisabled() {
+    final BeaconChainMethods methods = getMethods(TestSpecFactory.createMinimalGloas());
+
+    assertThat(methods.inclusionListByCommitteeIndices()).isEmpty();
+    assertThat(methods.all())
+        .flatMap(RpcMethod::getIds)
+        .noneMatch(id -> id.contains("inclusion_lists_by_indices"));
+  }
+
   private BeaconChainMethods getMethods() {
     return getMethods(TestSpecFactory.createMinimalPhase0());
   }
@@ -288,6 +314,7 @@ public class BeaconChainMethodsTest {
         combinedChainDataClient,
         () -> CustodyGroupCountManager.NOOP,
         recentChainData,
+        inclusionListManager,
         metricsSystem,
         statusMessageFactory,
         metadataMessagesFactory,

@@ -99,4 +99,16 @@ class MinCustodyPeriodSlotCalculatorTest {
 
     assertThat(resultSlot).isEmpty();
   }
+
+  @Test
+  void shouldKeepEpochBasedRetentionAfterHezeFork() {
+    final Spec hezeSpec = TestSpecFactory.createMinimalWithHezeForkEpoch(UInt64.ONE);
+    final UInt64 currentSlot = UInt64.valueOf(6000).times(slotsPerEpoch);
+
+    final Optional<UInt64> resultSlot =
+        MinCustodyPeriodSlotCalculator.createFromSpec(hezeSpec)
+            .getMinCustodyPeriodSlot(currentSlot);
+
+    assertThat(resultSlot).contains(UInt64.valueOf(1904).times(slotsPerEpoch));
+  }
 }

@@ -35,6 +35,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
+import tech.pegasys.teku.spec.datastructures.forkchoice.InclusionListStore;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.statetransition.execution.ProposerPreferencesManager;
 
@@ -50,15 +51,19 @@ public class ExecutionPayloadBidGossipValidator {
   private final Map<BidParent, UInt64> highestBids =
       LimitedMap.createSynchronizedLRU(HIGHEST_BID_SET_SIZE);
 
+  private final InclusionListStore inclusionListStore;
+
   public ExecutionPayloadBidGossipValidator(
       final GossipValidationHelper gossipValidationHelper,
       final ProposerPreferencesManager proposerPreferencesManager,
       final ExecutionPayloadBidValidator bidValidator,
-      final int minBidIncrementPercentage) {
+      final int minBidIncrementPercentage,
+      final InclusionListStore inclusionListStore) {
     this.gossipValidationHelper = gossipValidationHelper;
     this.proposerPreferencesManager = proposerPreferencesManager;
     this.bidValidator = bidValidator;
     this.minBidIncrementPercentage = minBidIncrementPercentage;
+    this.inclusionListStore = inclusionListStore;
   }
 
   /**
@@ -185,6 +190,11 @@ public class ExecutionPayloadBidGossipValidator {
                   bidValidator.validateParentPayload(bid, state, parentSlot);
               if (!parentPayloadResult.isAccept()) {
                 return result(bid, parentPayloadResult);
+              }
+              final InternalValidationResult inclusionListResult =
+                  bidValidator.validateInclusionListBits(bid, state, inclusionListStore);
+              if (!inclusionListResult.isAccept()) {
+                return result(bid, inclusionListResult);
               }
               final InternalValidationResult signatureResult =
                   bidValidator.validateSignature(signedBid, state);

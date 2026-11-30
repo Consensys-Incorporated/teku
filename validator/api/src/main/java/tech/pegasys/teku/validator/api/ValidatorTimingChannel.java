@@ -48,6 +48,8 @@ public interface ValidatorTimingChannel extends VoidReturningChannelInterface {
 
   default void onPayloadAttestationCreationDue(final UInt64 slot) {}
 
+  default void onInclusionListCreationDue(final UInt64 slot) {}
+
   default void onAttesterSlashing(final AttesterSlashing attesterSlashing) {}
 
   default void onProposerSlashing(final ProposerSlashing proposerSlashing) {}

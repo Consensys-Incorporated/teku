@@ -34,6 +34,20 @@ class SpecTest {
   private final ChainBuilder chainBuilder = storageSystem.chainBuilder();
 
   @Test
+  void shouldMakeInclusionListsAvailableAtHezeFork() {
+    final UInt64 hezeForkEpoch = UInt64.valueOf(12);
+    final Spec hezeSpec = TestSpecFactory.createMinimalWithHezeForkEpoch(hezeForkEpoch);
+    final UInt64 hezeForkSlot = hezeSpec.computeStartSlotAtEpoch(hezeForkEpoch);
+
+    assertThat(hezeSpec.isInclusionListAvailableAtSlot(hezeForkSlot.decrement())).isFalse();
+    assertThat(hezeSpec.isInclusionListAvailableAtSlot(hezeForkSlot)).isTrue();
+    assertThat(hezeSpec.getSlotDurationMillis(hezeForkSlot.decrement())).isEqualTo(6000);
+    assertThat(hezeSpec.getSlotDurationMillis(hezeForkSlot)).isEqualTo(6000);
+    assertThat(hezeSpec.getInclusionListDueMillis(hezeForkSlot.decrement())).isEmpty();
+    assertThat(hezeSpec.getInclusionListDueMillis(hezeForkSlot)).contains(4500);
+  }
+
+  @Test
   void shouldWindStateForwardIfOutsidePeriod() {
     chainBuilder.generateGenesis();
     chainBuilder.generateBlocksUpToSlot(8);

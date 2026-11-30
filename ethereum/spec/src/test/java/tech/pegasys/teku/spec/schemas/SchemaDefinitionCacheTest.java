@@ -13,7 +13,8 @@
 
 package tech.pegasys.teku.spec.schemas;
 
-import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -105,12 +106,20 @@ public class SchemaDefinitionCacheTest {
     final SchemaDefinitionCache cache = new SchemaDefinitionCache(spec);
 
     final List<Method> methods = Arrays.asList(SchemaDefinitions.class.getMethods());
-    // all the get methods should return the same object on subsequent calls,
+    // Supported get methods should return the same object on subsequent calls,
     // as creation of the schema objects is relatively expensive
     methods.stream()
         .filter(method -> method.getAnnotation(NonSchema.class) == null)
         .forEach(
             method -> {
+              if (specMilestone.isGreaterThanOrEqualTo(SpecMilestone.HEZE)
+                  && method.getName().equals("getDepositsSchema")) {
+                assertThatThrownBy(() -> method.invoke(cache.getSchemaDefinition(specMilestone)))
+                    .isInstanceOf(InvocationTargetException.class)
+                    .hasCauseInstanceOf(UnsupportedOperationException.class)
+                    .hasRootCauseMessage("deposits field was removed in Heze");
+                return;
+              }
               try {
                 LOG.info(method.getName());
                 final SszSchema<?> first =

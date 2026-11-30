@@ -74,7 +74,7 @@ import tech.pegasys.teku.storage.store.UpdatableStore;
 
 @TestSpecContext(
     signatureVerifierNoop = true,
-    milestone = {SpecMilestone.PHASE0, SpecMilestone.FULU, SpecMilestone.GLOAS})
+    milestone = {SpecMilestone.PHASE0, SpecMilestone.FULU, SpecMilestone.GLOAS, SpecMilestone.HEZE})
 public class GossipValidationHelperTest {
   private Spec spec;
   private RecentChainData recentChainData;
@@ -87,7 +87,7 @@ public class GossipValidationHelperTest {
     spec = specContext.getSpec();
     dataStructureUtil = specContext.getDataStructureUtil();
     storageSystem = InMemoryStorageSystemBuilder.buildDefault(spec);
-    storageSystem.chainUpdater().initializeGenesis(false);
+    storageSystem.chainUpdater().initializeGenesis();
     recentChainData = storageSystem.recentChainData();
 
     gossipValidationHelper =
@@ -356,8 +356,8 @@ public class GossipValidationHelperTest {
   }
 
   @TestTemplate
-  void isProposerTheExpectedProposer_GetsProposerFromStateInFulu() {
-    assumeThat(spec.atEpoch(ZERO).getMilestone()).isGreaterThanOrEqualTo(SpecMilestone.FULU);
+  void isProposerTheExpectedProposer_GetsProposerFromStateInFulu(final SpecContext specContext) {
+    specContext.assumeMilestonesActive(SpecMilestone.FULU, SpecMilestone.GLOAS);
     final UInt64 defaultProposerIndex = UInt64.valueOf(1234);
 
     final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
@@ -788,7 +788,7 @@ public class GossipValidationHelperTest {
   @TestTemplate
   void isPreviousSlotPayloadAttestationDeadlineReached_shouldNeverBeReachedBeforeGloas(
       final SpecContext specContext) {
-    specContext.assumeIsNotOneOf(SpecMilestone.GLOAS);
+    specContext.assumeIsNotOneOf(SpecMilestone.GLOAS, SpecMilestone.HEZE);
     final UInt64 slot = UInt64.valueOf(1000);
     assertIsPreviousSlotPayloadAttestationDeadlineReached(
         slot, getSlotStartTimeMillis(slot), false);

@@ -36,6 +36,7 @@ import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.SignedInclusionList;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientUpdate;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.BlobIdentifier;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.DataColumnsByRootIdentifier;
@@ -61,6 +62,7 @@ public interface Eth2Peer extends Peer, SyncSource {
       final RateTracker dataColumnSidecarsRequestTracker,
       final RateTracker executionPayloadEnvelopesRequestTracker,
       final RateTracker lightClientUpdatesRequestTracker,
+      final RateTracker inclusionListRequestTracker,
       final RateTracker requestTracker,
       final MetricsSystem metricsSystem,
       final TimeProvider timeProvider,
@@ -79,6 +81,7 @@ public interface Eth2Peer extends Peer, SyncSource {
         dataColumnSidecarsRequestTracker,
         executionPayloadEnvelopesRequestTracker,
         lightClientUpdatesRequestTracker,
+        inclusionListRequestTracker,
         requestTracker,
         metricsSystem,
         timeProvider,
@@ -206,6 +209,16 @@ public interface Eth2Peer extends Peer, SyncSource {
   }
 
   long getAvailableDataColumnSidecarsRequestCount();
+
+  default Optional<RequestKey> approveInclusionListsRequest(
+      final ResponseCallback<SignedInclusionList> callback, final long inclusionListsCount) {
+    return approveObjectsRequest(RequestObject.INCLUSION_LIST, callback, inclusionListsCount);
+  }
+
+  default void adjustInclusionListsRequest(
+      final RequestKey requestKey, final long returnedInclusionListsCount) {
+    adjustObjectsRequest(RequestObject.INCLUSION_LIST, requestKey, returnedInclusionListsCount);
+  }
 
   boolean approveRequest();
 
