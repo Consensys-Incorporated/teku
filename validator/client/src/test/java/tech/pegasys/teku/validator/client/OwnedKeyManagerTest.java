@@ -64,8 +64,10 @@ import tech.pegasys.teku.validator.client.loader.OwnedValidators;
 import tech.pegasys.teku.validator.client.loader.ValidatorLoader;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.DeleteKeyResult;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.DeleteKeysResponse;
+import tech.pegasys.teku.validator.client.restapi.apis.schema.DeleteRemoteKeysResponse;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.DeletionStatus;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.ExternalValidator;
+import tech.pegasys.teku.validator.client.restapi.apis.schema.ImportStatus;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.PostKeyResult;
 import tech.pegasys.teku.validator.client.slashingriskactions.SlashingRiskAction;
 
@@ -500,6 +502,46 @@ class OwnedKeyManagerTest {
         String.format(
             "Failed to perform doppelganger detection for public keys %s",
             doppelgangerPublicKey.toAbbreviatedString()));
+  }
+
+  @Test
+  void shouldNotActivateExternalKeyDeletedDuringDoppelgangerDetection()
+      throws MalformedURLException {
+    final Optional<URL> signerUrl = Optional.of(URI.create("https://url.test").toURL());
+    final SafeFuture<Map<UInt64, BLSPublicKey>> detection = new SafeFuture<>();
+    when(validatorLoader.getOwnedValidators()).thenReturn(ownedValidators);
+    when(ownedValidators.getValidator(any())).thenReturn(Optional.empty());
+    when(validatorLoader.loadExternalMutableValidator(validatorPublicKey, signerUrl, false))
+        .thenReturn(
+            new ExternalValidatorImportResult.Builder(PostKeyResult.success(), signerUrl)
+                .publicKey(Optional.of(validatorPublicKey))
+                .build());
+    when(doppelgangerDetector.performDoppelgangerDetection(any())).thenReturn(detection);
+    final ExternalValidator externalValidator =
+        new ExternalValidator(validatorPublicKey, signerUrl);
+
+    final List<PostKeyResult> firstImport =
+        keyManager.importExternalValidators(
+            List.of(externalValidator),
+            Optional.of(doppelgangerDetector),
+            doppelgangerDetectionAction);
+    assertThat(firstImport.getFirst().getImportStatus()).isEqualTo(ImportStatus.IMPORTED);
+
+    final List<PostKeyResult> secondImport =
+        keyManager.importExternalValidators(
+            List.of(externalValidator),
+            Optional.of(doppelgangerDetector),
+            doppelgangerDetectionAction);
+    assertThat(secondImport.getFirst().getImportStatus()).isEqualTo(ImportStatus.DUPLICATE);
+    verify(doppelgangerDetector, times(1)).performDoppelgangerDetection(any());
+
+    final DeleteRemoteKeysResponse deleted =
+        keyManager.deleteExternalValidators(List.of(validatorPublicKey));
+    assertThat(deleted.getData().getFirst().getStatus()).isEqualTo(DeletionStatus.DELETED);
+
+    detection.complete(Map.of());
+
+    verify(validatorLoader, never()).addExternalValidator(any(), any());
   }
 
   private String getKeystore(final String fileName) throws IOException, URISyntaxException {
