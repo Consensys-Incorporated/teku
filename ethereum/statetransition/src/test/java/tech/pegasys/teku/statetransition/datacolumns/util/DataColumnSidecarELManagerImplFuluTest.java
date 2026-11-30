@@ -29,6 +29,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.IntStream;
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -43,6 +44,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.execution.BlobAndCellProofs;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.BlobIdentifier;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.type.SszKZGCommitment;
 import tech.pegasys.teku.spec.logic.versions.deneb.helpers.MiscHelpersDeneb;
 import tech.pegasys.teku.spec.logic.versions.deneb.types.VersionedHash;
@@ -198,6 +200,37 @@ public class DataColumnSidecarELManagerImplFuluTest
     assertThat(asyncRunner.hasDelayedActions()).isFalse();
 
     verifyRecovery(true);
+  }
+
+  @Test
+  public void shouldStartRecovery_whenVerificationCompletesAfterSlotAdvances() {
+    final SafeFuture<Optional<BeaconState>> parentStateFuture = new SafeFuture<>();
+    when(gossipValidationHelper.getParentStateInBlockEpoch(
+            any(UInt64.class), any(Bytes32.class), any(UInt64.class)))
+        .thenReturn(parentStateFuture);
+    when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
+        .thenReturn(SafeFuture.completedFuture(blobAndCellProofs));
+    dataColumnSidecarELManager.onSlot(currentSlot);
+    dataColumnSidecarELManager.onNewBlock(block, Optional.of(RemoteOrigin.RPC));
+    verifyNoInteractions(executionLayer);
+
+    // the parent state only becomes available once the next slot has started
+    dataColumnSidecarELManager.onSlot(currentSlot.plus(1));
+    parentStateFuture.complete(Optional.of(parentState));
+
+    verify(executionLayer).engineGetBlobAndCellProofsList(any(), any());
+    verifyRecovery(true);
+  }
+
+  @Test
+  public void shouldNotStartRecovery_whenBlockArrivesAfterItsSlot() {
+    when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
+        .thenReturn(SafeFuture.completedFuture(blobAndCellProofs));
+    dataColumnSidecarELManager.onSlot(currentSlot.plus(1));
+    dataColumnSidecarELManager.onNewBlock(block, Optional.of(RemoteOrigin.RPC));
+
+    verifyNoInteractions(executionLayer);
+    verifyNoRecovery();
   }
 
   @Test

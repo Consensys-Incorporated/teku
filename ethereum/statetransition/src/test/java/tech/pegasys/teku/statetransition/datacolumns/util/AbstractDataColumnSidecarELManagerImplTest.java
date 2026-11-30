@@ -88,6 +88,7 @@ public abstract class AbstractDataColumnSidecarELManagerImplTest {
   protected static final int EL_BLOBS_FETCHING_MAX_RETRIES = 3;
 
   protected CustodyGroupCountManager custodyGroupCountManager;
+  protected BeaconState parentState;
   protected DataColumnSidecarELManager dataColumnSidecarELManager;
   protected UInt64 currentSlot;
 
@@ -134,7 +135,7 @@ public abstract class AbstractDataColumnSidecarELManagerImplTest {
    */
   protected void stubBlockProposerAndSignatureAsValid() {
     // separate instance so the shared dataStructureUtil's random sequence is unchanged
-    final BeaconState parentState = new DataStructureUtil(spec).randomBeaconState();
+    parentState = new DataStructureUtil(spec).randomBeaconState();
     when(gossipValidationHelper.getSlotForBlockRoot(any(Bytes32.class)))
         .thenReturn(Optional.of(UInt64.ZERO));
     when(gossipValidationHelper.getParentStateInBlockEpoch(

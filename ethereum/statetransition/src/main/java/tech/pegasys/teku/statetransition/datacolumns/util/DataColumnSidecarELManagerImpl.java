@@ -242,6 +242,11 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
       return;
     }
 
+    // Decide whether this block may start a new recovery task now, when it arrives, rather than
+    // after verification completes: the proposer and signature check may need to load the parent
+    // state and can finish after the slot has advanced, notably at epoch boundaries.
+    final boolean isCurrentSlotOnArrival = block.getSlot().equals(getCurrentSlot());
+
     final SafeFuture<Boolean> verified =
         remoteOrigin.equals(Optional.of(RemoteOrigin.GOSSIP))
             ? SafeFuture.completedFuture(true) // already checked by BlockGossipValidator
@@ -256,7 +261,8 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
                     block::getSlotAndBlockRoot);
                 return;
               }
-              final Optional<RecoveryTask> task = createRecoveryTaskFromBlock(block);
+              final Optional<RecoveryTask> task =
+                  createRecoveryTaskFromBlock(block, isCurrentSlotOnArrival);
               if (shouldStartRecovery(task)) {
                 startRecovery(block.getSlotAndBlockRoot());
               }
@@ -271,7 +277,9 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
     final Optional<UInt64> parentSlot =
         gossipValidationHelper.getSlotForBlockRoot(block.getParentRoot());
     if (parentSlot.isEmpty()) {
-      return SafeFuture.completedFuture(false); // can't verify yet; the retry will come back here
+      // Can't verify without the parent. The block is retried once its parent is imported, but
+      // that retry only starts recovery if it happens within the block's slot.
+      return SafeFuture.completedFuture(false);
     }
     return gossipValidationHelper
         .getParentStateInBlockEpoch(parentSlot.get(), block.getParentRoot(), block.getSlot())
@@ -346,7 +354,13 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
     return recoveryTask;
   }
 
-  private Optional<RecoveryTask> createRecoveryTaskFromBlock(final SignedBeaconBlock block) {
+  /**
+   * @param isCurrentSlotOnArrival whether the block's slot was the current slot when the block was
+   *     received. New tasks are only created for such blocks, so a block whose verification
+   *     completes after the slot advanced still gets recovered.
+   */
+  private Optional<RecoveryTask> createRecoveryTaskFromBlock(
+      final SignedBeaconBlock block, final boolean isCurrentSlotOnArrival) {
     final SlotAndBlockRoot slotAndBlockRoot = block.getSlotAndBlockRoot();
     final DataColumnSidecarUtil dataColumnSidecarUtil =
         spec.getDataColumnSidecarUtil(block.getSlot());
@@ -357,7 +371,7 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
           .complete(dataColumnSidecarUtil.getKzgCommitments(block.getMessage()));
       return Optional.of(existingTask);
     }
-    if (!block.getSlot().equals(getCurrentSlot())) {
+    if (!isCurrentSlotOnArrival || shouldIgnoreItemAtSlot(block.getSlot())) {
       return Optional.empty();
     }
     makeRoomForNewTracker();
