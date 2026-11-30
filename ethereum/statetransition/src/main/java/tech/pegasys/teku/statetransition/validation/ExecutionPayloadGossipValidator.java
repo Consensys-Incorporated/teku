@@ -38,6 +38,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloa
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.heze.ExecutionPayloadBidHeze;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.Transaction;
 import tech.pegasys.teku.spec.datastructures.execution.versions.capella.ExecutionPayloadCapella;
@@ -256,6 +257,24 @@ public class ExecutionPayloadGossipValidator {
                     reject(
                         "Invalid execution requests. Execution Payload Envelope had execution requests root of %s but ExecutionPayload Bid had %s",
                         executionRequestsRoot, bidExecutionRequestsRoot));
+              }
+
+              /*
+               * [REJECT] The envelope's omission claims match the commitment in the Heze bid
+               */
+              if (bid instanceof ExecutionPayloadBidHeze hezeBid
+                  && !envelope
+                      .getOmissionClaims()
+                      .map(claims -> claims.hashTreeRoot().equals(hezeBid.getOmissionClaimsRoot()))
+                      .orElse(false)) {
+                return Optional.of(
+                    reject(
+                        "Invalid omission claims. Execution Payload Envelope had omission claims root of %s but ExecutionPayload Bid had %s",
+                        envelope
+                            .getOmissionClaims()
+                            .map(claims -> claims.hashTreeRoot())
+                            .orElse(null),
+                        hezeBid.getOmissionClaimsRoot()));
               }
 
               /*

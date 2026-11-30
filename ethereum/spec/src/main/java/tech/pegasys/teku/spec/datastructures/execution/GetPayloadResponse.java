@@ -17,6 +17,8 @@ import com.google.common.base.MoreObjects;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.tuweni.units.bigints.UInt256;
+import tech.pegasys.teku.infrastructure.ssz.SszList;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.OmissionClaim;
 
 public class GetPayloadResponse {
 
@@ -25,6 +27,7 @@ public class GetPayloadResponse {
   private final Optional<BlobsBundle> blobsBundle;
   private final boolean shouldOverrideBuilder;
   private final Optional<ExecutionRequests> executionRequests;
+  private final Optional<SszList<OmissionClaim>> omissionClaims;
 
   public GetPayloadResponse(final ExecutionPayload executionPayload) {
     this.executionPayload = executionPayload;
@@ -32,6 +35,7 @@ public class GetPayloadResponse {
     this.blobsBundle = Optional.empty();
     this.shouldOverrideBuilder = false;
     this.executionRequests = Optional.empty();
+    this.omissionClaims = Optional.empty();
   }
 
   public GetPayloadResponse(
@@ -41,6 +45,7 @@ public class GetPayloadResponse {
     this.blobsBundle = Optional.empty();
     this.shouldOverrideBuilder = false;
     this.executionRequests = Optional.empty();
+    this.omissionClaims = Optional.empty();
   }
 
   public GetPayloadResponse(
@@ -53,6 +58,7 @@ public class GetPayloadResponse {
     this.blobsBundle = Optional.of(blobsBundle);
     this.shouldOverrideBuilder = shouldOverrideBuilder;
     this.executionRequests = Optional.empty();
+    this.omissionClaims = Optional.empty();
   }
 
   public GetPayloadResponse(
@@ -66,6 +72,22 @@ public class GetPayloadResponse {
     this.blobsBundle = Optional.of(blobsBundle);
     this.shouldOverrideBuilder = shouldOverrideBuilder;
     this.executionRequests = Optional.of(executionRequests);
+    this.omissionClaims = Optional.empty();
+  }
+
+  public GetPayloadResponse(
+      final ExecutionPayload executionPayload,
+      final UInt256 executionPayloadValue,
+      final BlobsBundle blobsBundle,
+      final boolean shouldOverrideBuilder,
+      final ExecutionRequests executionRequests,
+      final SszList<OmissionClaim> omissionClaims) {
+    this.executionPayload = executionPayload;
+    this.executionPayloadValue = executionPayloadValue;
+    this.blobsBundle = Optional.of(blobsBundle);
+    this.shouldOverrideBuilder = shouldOverrideBuilder;
+    this.executionRequests = Optional.of(executionRequests);
+    this.omissionClaims = Optional.of(omissionClaims);
   }
 
   public ExecutionPayload getExecutionPayload() {
@@ -88,6 +110,10 @@ public class GetPayloadResponse {
     return executionRequests;
   }
 
+  public Optional<SszList<OmissionClaim>> getOmissionClaims() {
+    return omissionClaims;
+  }
+
   @Override
   public boolean equals(final Object o) {
     if (this == o) {
@@ -101,7 +127,8 @@ public class GetPayloadResponse {
         && Objects.equals(executionPayload, that.executionPayload)
         && Objects.equals(executionPayloadValue, that.executionPayloadValue)
         && Objects.equals(blobsBundle, that.blobsBundle)
-        && Objects.equals(executionRequests, that.executionRequests);
+        && Objects.equals(executionRequests, that.executionRequests)
+        && Objects.equals(omissionClaims, that.omissionClaims);
   }
 
   @Override
@@ -111,7 +138,8 @@ public class GetPayloadResponse {
         executionPayloadValue,
         blobsBundle,
         shouldOverrideBuilder,
-        executionRequests);
+        executionRequests,
+        omissionClaims);
   }
 
   @Override
@@ -122,6 +150,7 @@ public class GetPayloadResponse {
         .add("blobsBundle", blobsBundle)
         .add("shouldOverrideBuilder", shouldOverrideBuilder)
         .add("executionRequests", executionRequests)
+        .add("omissionClaims", omissionClaims)
         .toString();
   }
 }

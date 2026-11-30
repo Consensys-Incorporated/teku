@@ -36,6 +36,8 @@ import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV3Response;
 import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV4Response;
 import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV5Response;
 import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV6Response;
+import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV7Response;
+import tech.pegasys.teku.ethereum.executionclient.schema.OmissionClaimV1;
 import tech.pegasys.teku.ethereum.executionclient.schema.PayloadAttributesV1;
 import tech.pegasys.teku.ethereum.executionclient.schema.PayloadAttributesV2;
 import tech.pegasys.teku.ethereum.executionclient.schema.PayloadAttributesV3;
@@ -80,6 +82,7 @@ public class MetricRecordingExecutionEngineClient extends MetricRecordingAbstrac
   public static final String GET_PAYLOAD_V4_METHOD = "get_payloadV4";
   public static final String GET_PAYLOAD_V5_METHOD = "get_payloadV5";
   public static final String GET_PAYLOAD_V6_METHOD = "get_payloadV6";
+  public static final String GET_PAYLOAD_V7_METHOD = "get_payloadV7";
   public static final String NEW_PAYLOAD_V3_METHOD = "new_payloadV3";
   public static final String NEW_PAYLOAD_V4_METHOD = "new_payloadV4";
   public static final String NEW_PAYLOAD_V5_METHOD = "new_payloadV5";
@@ -103,7 +106,8 @@ public class MetricRecordingExecutionEngineClient extends MetricRecordingAbstrac
             TekuMetricCategory.BEACON,
             metricsSystem,
             ENGINE_REQUESTS_COUNTER_NAME,
-            "Counter recording the number of requests made to the execution engine by method, outcome and execution time interval",
+            "Counter recording the number of requests made to the execution engine by method,"
+                + " outcome and execution time interval",
             List.of("method", "outcome"),
             Map.of(List.of(), List.of(100L, 300L, 500L, 1000L, 2000L, 3000L, 5000L))));
     this.delegate = delegate;
@@ -147,6 +151,11 @@ public class MetricRecordingExecutionEngineClient extends MetricRecordingAbstrac
   @Override
   public SafeFuture<Response<GetPayloadV6Response>> getPayloadV6(final Bytes8 payloadId) {
     return countRequest(() -> delegate.getPayloadV6(payloadId), GET_PAYLOAD_V6_METHOD);
+  }
+
+  @Override
+  public SafeFuture<Response<GetPayloadV7Response>> getPayloadV7(final Bytes8 payloadId) {
+    return countRequest(() -> delegate.getPayloadV7(payloadId), GET_PAYLOAD_V7_METHOD);
   }
 
   @Override
@@ -247,7 +256,8 @@ public class MetricRecordingExecutionEngineClient extends MetricRecordingAbstrac
       final List<VersionedHash> blobVersionedHashes,
       final Bytes32 parentBeaconBlockRoot,
       final List<Bytes> executionRequests,
-      final List<Bytes> inclusionListTransactions) {
+      final List<List<Bytes>> inclusionLists,
+      final List<OmissionClaimV1> omissionClaims) {
     return countRequest(
         () ->
             delegate.newPayloadV6(
@@ -255,7 +265,8 @@ public class MetricRecordingExecutionEngineClient extends MetricRecordingAbstrac
                 blobVersionedHashes,
                 parentBeaconBlockRoot,
                 executionRequests,
-                inclusionListTransactions),
+                inclusionLists,
+                omissionClaims),
         NEW_PAYLOAD_V6_METHOD);
   }
 

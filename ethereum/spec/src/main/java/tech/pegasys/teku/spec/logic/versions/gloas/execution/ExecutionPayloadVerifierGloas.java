@@ -147,6 +147,7 @@ public class ExecutionPayloadVerifierGloas implements ExecutionPayloadVerifier {
       throw new ExecutionPayloadVerificationException(
           "Execution requests root of the committed bid is not consistent with the execution requests of the payload");
     }
+    verifyAdditionalBidCommitments(envelope, committedBid);
 
     // Verify the execution payload is valid
     if (!payload.getParentHash().equals(stateGloas.getLatestBlockHash())) {
@@ -177,6 +178,10 @@ public class ExecutionPayloadVerifierGloas implements ExecutionPayloadVerifier {
       }
     }
   }
+
+  protected void verifyAdditionalBidCommitments(
+      final ExecutionPayloadEnvelope envelope, final ExecutionPayloadBid committedBid)
+      throws ExecutionPayloadVerificationException {}
 
   @Override
   public boolean verifyExecutionPayloadEnvelopeSignature(

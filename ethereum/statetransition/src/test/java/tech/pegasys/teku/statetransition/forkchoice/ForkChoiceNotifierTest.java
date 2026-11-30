@@ -1877,7 +1877,7 @@ class ForkChoiceNotifierTest {
         payloadBuildingAttributes.validatorRegistration(),
         payloadBuildingAttributes.withdrawals(),
         payloadBuildingAttributes.parentBeaconBlock(),
-        inclusionListTransactions);
+        List.of(inclusionListTransactions));
   }
 
   private ForkChoiceState getCurrentForkChoiceState() {

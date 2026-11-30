@@ -5,6 +5,9 @@
 # 2**4 (= 16) validators
 INCLUSION_LIST_COMMITTEE_SIZE: 16
 
+# 2**12 (= 4096) omission claims
+MAX_OMISSION_CLAIMS: 4096
+
 # Type-specific SSZ bounds
 # ---------------------------------------------------------------
 # 152 + 5 * MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST = 41,112 bytes, ~40 KiB

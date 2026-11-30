@@ -589,7 +589,8 @@ public class DefaultExecutionPayloadBidManager
                 executionPayload,
                 blobKzgCommitments,
                 executionRequestsRoot,
-                inclusionListBits.orElseThrow())
+                inclusionListBits.orElseThrow(),
+                getPayloadResponse.getOmissionClaims().orElseThrow().hashTreeRoot())
             : schemaDefinitions
                 .getExecutionPayloadBidSchema()
                 .createLocalSelfBuiltBid(

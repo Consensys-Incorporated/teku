@@ -556,7 +556,8 @@ public class ForkChoiceNotifierImpl implements ForkChoiceNotifier {
         .getPayloadBuildingAttributes()
         .filter(
             payloadBuildingAttributes ->
-                !payloadBuildingAttributes.inclusionListTransactions().isEmpty())
+                payloadBuildingAttributes.inclusionLists().stream()
+                    .anyMatch(transactions -> !transactions.isEmpty()))
         .filter(
             payloadBuildingAttributes ->
                 payloadBuildingAttributes.parentBeaconBlock().equals(forkChoiceState.headBlock()))
@@ -901,7 +902,8 @@ public class ForkChoiceNotifierImpl implements ForkChoiceNotifier {
                 payloadBuildingAttributes.proposalSlot().equals(proposalSlot))
         .filter(
             payloadBuildingAttributes ->
-                !payloadBuildingAttributes.inclusionListTransactions().isEmpty())
+                payloadBuildingAttributes.inclusionLists().stream()
+                    .anyMatch(transactions -> !transactions.isEmpty()))
         .isPresent();
   }
 

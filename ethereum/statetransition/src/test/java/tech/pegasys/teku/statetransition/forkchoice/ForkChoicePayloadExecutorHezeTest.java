@@ -65,22 +65,22 @@ class ForkChoicePayloadExecutorHezeTest {
   void optimisticallyExecute_shouldAddInclusionListTransactionsWhenPresent() {
     final InclusionList inclusionList = dataStructureUtil.randomInclusionList(2);
     final ForkChoicePayloadExecutorHeze payloadExecutor =
-        new ForkChoicePayloadExecutorHeze(signedEnvelope, executionLayer, List.of(inclusionList));
+        new ForkChoicePayloadExecutorHeze(
+            signedEnvelope, executionLayer, List.of(inclusionList.getTransactions().asList()));
 
     final boolean result =
         payloadExecutor.optimisticallyExecute(Optional.empty(), requestWithoutInclusionLists);
 
     final NewPayloadRequest request = captureNewPayloadRequest();
-    assertThat(request.getInclusionList())
-        .hasValueSatisfying(
-            transactions ->
-                assertThat(transactions)
-                    .containsExactlyElementsOf(inclusionList.getTransactions()));
+    assertThat(request.getInclusionLists())
+        .hasValue(List.of(inclusionList.getTransactions().asList()));
+    assertThat(request.getOmissionClaims())
+        .isEqualTo(signedEnvelope.getMessage().getOmissionClaims());
     assertThat(result).isTrue();
   }
 
   @Test
-  void optimisticallyExecute_shouldDeduplicateTransactionsWithinAndAcrossLists() {
+  void optimisticallyExecute_shouldPreserveTransactionsWithinAndAcrossLists() {
     final var schema =
         SchemaDefinitionsHeze.required(spec.getGenesisSchemaDefinitions()).getInclusionListSchema();
     final var transactionSchema = schema.getTransactionSchema();
@@ -101,47 +101,67 @@ class ForkChoicePayloadExecutorHezeTest {
                 transactionSchema.fromBytes(Bytes.of(1)),
                 transactionSchema.fromBytes(Bytes.of(2))));
     final ForkChoicePayloadExecutorHeze payloadExecutor =
-        new ForkChoicePayloadExecutorHeze(signedEnvelope, executionLayer, List.of(first, second));
+        new ForkChoicePayloadExecutorHeze(
+            signedEnvelope,
+            executionLayer,
+            List.of(
+                first.getTransactions().asList(),
+                List.of(),
+                second.getTransactions().asList(),
+                first.getTransactions().asList()));
 
     payloadExecutor.optimisticallyExecute(Optional.empty(), requestWithoutInclusionLists);
 
-    assertThat(captureNewPayloadRequest().getInclusionList())
+    assertThat(captureNewPayloadRequest().getInclusionLists())
         .hasValueSatisfying(
-            transactions ->
-                assertThat(transactions)
-                    .extracting(Transaction::getBytes)
-                    .containsExactly(Bytes.of(1), Bytes.of(2)));
+            lists ->
+                assertThat(lists)
+                    .containsExactly(
+                        first.getTransactions().asList(),
+                        List.of(),
+                        second.getTransactions().asList(),
+                        first.getTransactions().asList()));
   }
 
   @Test
   void optimisticallyExecute_shouldAddEmptyInclusionListWhenNonePresent() {
     final ForkChoicePayloadExecutorHeze payloadExecutor =
-        new ForkChoicePayloadExecutorHeze(signedEnvelope, executionLayer, List.of());
+        new ForkChoicePayloadExecutorHeze(
+            signedEnvelope, executionLayer, List.of(List.of(), List.of(), List.of()));
 
     final boolean result =
         payloadExecutor.optimisticallyExecute(Optional.empty(), requestWithoutInclusionLists);
 
     final NewPayloadRequest request = captureNewPayloadRequest();
-    assertThat(request.getInclusionList())
-        .hasValueSatisfying(transactions -> assertThat(transactions).isEmpty());
+    assertThat(request.getInclusionLists()).hasValue(List.of(List.of(), List.of(), List.of()));
     assertThat(result).isTrue();
   }
 
   @Test
-  void optimisticallyExecute_shouldPreserveExistingInclusionList() {
-    final List<Transaction> existingInclusionList =
-        List.of(dataStructureUtil.randomExecutionPayloadTransaction());
+  void optimisticallyExecute_shouldReplaceExistingListsWithCommitteeAlignedLists() {
+    final List<List<Transaction>> existingInclusionLists =
+        List.of(List.of(dataStructureUtil.randomExecutionPayloadTransaction()));
     final InclusionList inclusionList = dataStructureUtil.randomInclusionList(2);
     final NewPayloadRequest requestWithInclusionList =
-        new NewPayloadRequest(payload, List.of(), Bytes32.ZERO, List.of(), existingInclusionList);
+        new NewPayloadRequest(
+            payload,
+            List.of(),
+            Bytes32.ZERO,
+            List.of(),
+            existingInclusionLists,
+            signedEnvelope.getMessage().getOmissionClaims().orElseThrow());
     final ForkChoicePayloadExecutorHeze payloadExecutor =
-        new ForkChoicePayloadExecutorHeze(signedEnvelope, executionLayer, List.of(inclusionList));
+        new ForkChoicePayloadExecutorHeze(
+            signedEnvelope, executionLayer, List.of(inclusionList.getTransactions().asList()));
 
     final boolean result =
         payloadExecutor.optimisticallyExecute(Optional.empty(), requestWithInclusionList);
 
     final NewPayloadRequest request = captureNewPayloadRequest();
-    assertThat(request.getInclusionList()).hasValue(existingInclusionList);
+    assertThat(request.getInclusionLists())
+        .hasValue(List.of(inclusionList.getTransactions().asList()));
+    assertThat(request.getOmissionClaims())
+        .isEqualTo(signedEnvelope.getMessage().getOmissionClaims());
     assertThat(result).isTrue();
   }
 

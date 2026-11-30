@@ -34,6 +34,7 @@ public class HezeBuilder extends BaseForkBuilder
   // heze preset
   private Integer inclusionListCommitteeSize;
   private Integer maxSignedInclusionListSize;
+  private Integer maxOmissionClaims;
 
   HezeBuilder() {}
 
@@ -48,7 +49,8 @@ public class HezeBuilder extends BaseForkBuilder
             minSlotsForInclusionListsRequests,
             maxTransactionsBytesPerInclusionList,
             maxSignedInclusionListSize,
-            inclusionListCommitteeSize),
+            inclusionListCommitteeSize,
+            maxOmissionClaims),
         specConfigAndParent);
   }
 
@@ -90,6 +92,12 @@ public class HezeBuilder extends BaseForkBuilder
     return this;
   }
 
+  public HezeBuilder maxOmissionClaims(final Integer maxOmissionClaims) {
+    checkNotNull(maxOmissionClaims);
+    this.maxOmissionClaims = maxOmissionClaims;
+    return this;
+  }
+
   @Override
   public void validate() {
     defaultValuesIfRequired(this);
@@ -105,6 +113,7 @@ public class HezeBuilder extends BaseForkBuilder
     constants.put("maxTransactionsBytesPerInclusionList", maxTransactionsBytesPerInclusionList);
     constants.put("inclusionListCommitteeSize", inclusionListCommitteeSize);
     constants.put("maxSignedInclusionListSize", maxSignedInclusionListSize);
+    constants.put("maxOmissionClaims", maxOmissionClaims);
     return constants;
   }
 

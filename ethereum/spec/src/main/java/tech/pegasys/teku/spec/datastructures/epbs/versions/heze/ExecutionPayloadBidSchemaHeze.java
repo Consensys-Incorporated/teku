@@ -29,13 +29,14 @@ import static tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadFi
 import static tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadFields.SLOT;
 import static tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadFields.VALUE;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.BLOB_KZG_COMMITMENTS_SCHEMA;
+import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.OMISSION_CLAIMS_SCHEMA;
 
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.bytes.Bytes20;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszBitvector;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
-import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema13;
+import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema14;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.ssz.schema.ProgressiveSchemaUtils;
@@ -46,13 +47,14 @@ import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszByteVectorSche
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigHeze;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBidSchema;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.type.SszKZGCommitment;
 import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
 
 public class ExecutionPayloadBidSchemaHeze
-    extends ContainerSchema13<
+    extends ContainerSchema14<
         ExecutionPayloadBidHeze,
         SszBytes32,
         SszBytes32,
@@ -66,12 +68,14 @@ public class ExecutionPayloadBidSchemaHeze
         SszUInt64,
         SszList<SszKZGCommitment>,
         SszBytes32,
-        SszBitvector>
+        SszBitvector,
+        SszBytes32>
     implements ExecutionPayloadBidSchema<ExecutionPayloadBidHeze> {
 
-  private static final boolean[] ACTIVE_FIELDS = ProgressiveSchemaUtils.allActive(13);
+  private static final boolean[] ACTIVE_FIELDS = ProgressiveSchemaUtils.allActive(14);
 
   private final SszBitvectorSchema<?> inclusionListBitsSchema;
+  private final Bytes32 emptyOmissionClaimsRoot;
 
   public ExecutionPayloadBidSchemaHeze(
       final SchemaRegistry schemaRegistry, final SpecConfigHeze specConfig) {
@@ -99,9 +103,12 @@ public class ExecutionPayloadBidSchemaHeze
         namedSchema(EXECUTION_REQUESTS_ROOT, SszPrimitiveSchemas.BYTES32_SCHEMA),
         namedSchema(
             INCLUSION_LIST_BITS,
-            SszBitvectorSchema.create(specConfig.getInclusionListCommitteeSize())));
+            SszBitvectorSchema.create(specConfig.getInclusionListCommitteeSize())),
+        namedSchema("omission_claims_root", SszPrimitiveSchemas.BYTES32_SCHEMA));
     this.inclusionListBitsSchema =
         (SszBitvectorSchema<?>) getChildSchema(getFieldIndex(INCLUSION_LIST_BITS));
+    this.emptyOmissionClaimsRoot =
+        schemaRegistry.get(OMISSION_CLAIMS_SCHEMA).getDefault().hashTreeRoot();
   }
 
   public ExecutionPayloadBidHeze create(
@@ -118,6 +125,38 @@ public class ExecutionPayloadBidSchemaHeze
       final SszList<SszKZGCommitment> blobKzgCommitments,
       final Bytes32 executionRequestsRoot,
       final SszBitvector inclusionListBits) {
+    return create(
+        parentBlockHash,
+        parentBlockRoot,
+        blockHash,
+        prevRandao,
+        feeRecipient,
+        gasLimit,
+        builderIndex,
+        slot,
+        value,
+        executionPayment,
+        blobKzgCommitments,
+        executionRequestsRoot,
+        inclusionListBits,
+        emptyOmissionClaimsRoot);
+  }
+
+  public ExecutionPayloadBidHeze create(
+      final Bytes32 parentBlockHash,
+      final Bytes32 parentBlockRoot,
+      final Bytes32 blockHash,
+      final Bytes32 prevRandao,
+      final Bytes20 feeRecipient,
+      final UInt64 gasLimit,
+      final UInt64 builderIndex,
+      final UInt64 slot,
+      final UInt64 value,
+      final UInt64 executionPayment,
+      final SszList<SszKZGCommitment> blobKzgCommitments,
+      final Bytes32 executionRequestsRoot,
+      final SszBitvector inclusionListBits,
+      final Bytes32 omissionClaimsRoot) {
     return new ExecutionPayloadBidHeze(
         this,
         parentBlockHash,
@@ -132,7 +171,29 @@ public class ExecutionPayloadBidSchemaHeze
         executionPayment,
         blobKzgCommitments,
         executionRequestsRoot,
-        inclusionListBits);
+        inclusionListBits,
+        omissionClaimsRoot);
+  }
+
+  @Override
+  public ExecutionPayloadBidHeze createFromExecutionPayloadBid(final ExecutionPayloadBid bid) {
+    return create(
+        bid.getParentBlockHash(),
+        bid.getParentBlockRoot(),
+        bid.getBlockHash(),
+        bid.getPrevRandao(),
+        bid.getFeeRecipient(),
+        bid.getGasLimit(),
+        bid.getBuilderIndex(),
+        bid.getSlot(),
+        bid.getValue(),
+        bid.getExecutionPayment(),
+        bid.getBlobKzgCommitments(),
+        bid.getExecutionRequestsRoot(),
+        bid.getOptionalInclusionListBits().orElseGet(inclusionListBitsSchema::ofBits),
+        bid instanceof ExecutionPayloadBidHeze hezeBid
+            ? hezeBid.getOmissionClaimsRoot()
+            : emptyOmissionClaimsRoot);
   }
 
   @Override
@@ -182,6 +243,24 @@ public class ExecutionPayloadBidSchemaHeze
       final SszList<SszKZGCommitment> blobKzgCommitments,
       final Bytes32 executionRequestsRoot,
       final SszBitvector inclusionListBits) {
+    return createLocalSelfBuiltBid(
+        parentBlockRoot,
+        slot,
+        executionPayload,
+        blobKzgCommitments,
+        executionRequestsRoot,
+        inclusionListBits,
+        emptyOmissionClaimsRoot);
+  }
+
+  public ExecutionPayloadBidHeze createLocalSelfBuiltBid(
+      final Bytes32 parentBlockRoot,
+      final UInt64 slot,
+      final ExecutionPayload executionPayload,
+      final SszList<SszKZGCommitment> blobKzgCommitments,
+      final Bytes32 executionRequestsRoot,
+      final SszBitvector inclusionListBits,
+      final Bytes32 omissionClaimsRoot) {
     return new ExecutionPayloadBidHeze(
         this,
         executionPayload.getParentHash(),
@@ -196,7 +275,8 @@ public class ExecutionPayloadBidSchemaHeze
         ZERO,
         blobKzgCommitments,
         executionRequestsRoot,
-        inclusionListBits);
+        inclusionListBits,
+        omissionClaimsRoot);
   }
 
   public SszBitvectorSchema<?> getInclusionListBitsSchema() {

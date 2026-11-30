@@ -52,7 +52,7 @@ class InclusionListStoreTest {
       schemaDefinitionsHeze.getSignedInclusionListSchema();
 
   @Test
-  void shouldDeduplicateTransactionsAndFilterUntimelyLists() {
+  void shouldPreserveDuplicateTransactionsAndFilterUntimelyLists() {
     final InclusionListStore store = new InclusionListStore(4);
     final Transaction firstTransaction =
         inclusionListSchema.getTransactionSchema().fromBytes(Bytes.of(1));
@@ -71,9 +71,60 @@ class InclusionListStoreTest {
         false);
     final SlotAndBlockRoot key = new SlotAndBlockRoot(SLOT, DEPENDENT_ROOT_1);
 
-    assertThat(store.getInclusionListTransactions(key, false))
-        .containsExactly(Bytes.of(1), Bytes.of(2));
-    assertThat(store.getInclusionListTransactions(key, true)).containsExactly(Bytes.of(1));
+    final IntList committee = IntList.of(8, 9, 7, 8);
+    assertThat(store.getInclusionLists(committee, key, false))
+        .containsExactly(
+            List.of(Bytes.of(1), Bytes.of(2)),
+            List.of(),
+            List.of(Bytes.of(1), Bytes.of(1)),
+            List.of(Bytes.of(1), Bytes.of(2)));
+    assertThat(store.getInclusionLists(committee, key, true))
+        .containsExactly(List.of(), List.of(), List.of(Bytes.of(1), Bytes.of(1)), List.of());
+  }
+
+  @Test
+  void shouldReturnEmptyPositionsForMissingKeyWithoutPopulatingStore() {
+    final InclusionListStore store = new InclusionListStore(4);
+    final SlotAndBlockRoot key = new SlotAndBlockRoot(SLOT, DEPENDENT_ROOT_1);
+
+    assertThat(store.getInclusionLists(IntList.of(7, 8, 7), key, true))
+        .containsExactly(List.of(), List.of(), List.of());
+    assertThat(store.getInclusionLists(key)).isEmpty();
+  }
+
+  @Test
+  void shouldEmptyEveryEquivocatingPositionWithoutMixingOtherRootsOrSlots() {
+    final InclusionListStore store = new InclusionListStore(4);
+    final Transaction transaction =
+        inclusionListSchema.getTransactionSchema().fromBytes(Bytes.of(1));
+    store.processInclusionList(
+        createSignedInclusionList(SLOT, VALIDATOR_INDEX, DEPENDENT_ROOT_1), true);
+    store.processInclusionList(
+        createSignedInclusionList(SLOT, VALIDATOR_INDEX, DEPENDENT_ROOT_1, List.of(transaction)),
+        false);
+    store.processInclusionList(
+        createSignedInclusionList(
+            SLOT, OTHER_VALIDATOR_INDEX, DEPENDENT_ROOT_1, List.of(transaction)),
+        true);
+    store.processInclusionList(
+        createSignedInclusionList(SLOT, VALIDATOR_INDEX, DEPENDENT_ROOT_2, List.of(transaction)),
+        true);
+    store.processInclusionList(
+        createSignedInclusionList(
+            OTHER_SLOT, VALIDATOR_INDEX, DEPENDENT_ROOT_1, List.of(transaction)),
+        true);
+    final IntList committee = IntList.of(7, 8, 7);
+
+    assertThat(
+            store.getInclusionLists(committee, new SlotAndBlockRoot(SLOT, DEPENDENT_ROOT_1), false))
+        .containsExactly(List.of(), List.of(Bytes.of(1)), List.of());
+    assertThat(
+            store.getInclusionLists(committee, new SlotAndBlockRoot(SLOT, DEPENDENT_ROOT_2), true))
+        .containsExactly(List.of(Bytes.of(1)), List.of(), List.of(Bytes.of(1)));
+    assertThat(
+            store.getInclusionLists(
+                committee, new SlotAndBlockRoot(OTHER_SLOT, DEPENDENT_ROOT_1), true))
+        .containsExactly(List.of(Bytes.of(1)), List.of(), List.of(Bytes.of(1)));
   }
 
   @Test

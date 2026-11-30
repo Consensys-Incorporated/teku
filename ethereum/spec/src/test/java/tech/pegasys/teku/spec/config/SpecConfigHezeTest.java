@@ -102,6 +102,12 @@ public class SpecConfigHezeTest {
     assertThat(loadHezeConfig(network, Map.of()).getInclusionListDueBps()).isEqualTo(7500);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"mainnet", "minimal", "swift", "gnosis"})
+  void shouldUseBoundedOmissionClaimsPreset(final String network) {
+    assertThat(loadHezeConfig(network, Map.of()).getMaxOmissionClaims()).isEqualTo(4096);
+  }
+
   private SpecConfigHeze loadHezeConfig(
       final String network, final Map<String, Object> configOverrides) {
     return SpecConfigLoader.loadConfig(network, __ -> {}, configOverrides)
@@ -114,6 +120,7 @@ public class SpecConfigHezeTest {
     final DataStructureUtil dataStructureUtil = new DataStructureUtil(seed, spec);
     return new SpecConfigHezeImpl(
         gloasConfig,
+        dataStructureUtil.randomPositiveInt(),
         dataStructureUtil.randomPositiveInt(),
         dataStructureUtil.randomPositiveInt(),
         dataStructureUtil.randomPositiveInt(),

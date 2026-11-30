@@ -38,7 +38,6 @@ import tech.pegasys.teku.spec.logic.versions.capella.operations.validation.Opera
 import tech.pegasys.teku.spec.logic.versions.electra.operations.validation.VoluntaryExitValidatorElectra;
 import tech.pegasys.teku.spec.logic.versions.fulu.util.BlindBlockUtilFulu;
 import tech.pegasys.teku.spec.logic.versions.fulu.util.BlockProposalUtilFulu;
-import tech.pegasys.teku.spec.logic.versions.gloas.execution.ExecutionPayloadVerifierGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.execution.ExecutionRequestsProcessorGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateMutatorsGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
@@ -51,6 +50,7 @@ import tech.pegasys.teku.spec.logic.versions.gloas.util.ValidatorsUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.weaksubjectivity.WeakSubjectivityCalculatorGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.withdrawals.WithdrawalsHelpersGloas;
 import tech.pegasys.teku.spec.logic.versions.heze.block.BlockProcessorHeze;
+import tech.pegasys.teku.spec.logic.versions.heze.execution.ExecutionPayloadVerifierHeze;
 import tech.pegasys.teku.spec.logic.versions.heze.forktransition.HezeStateUpgrade;
 import tech.pegasys.teku.spec.logic.versions.heze.helpers.BeaconStateAccessorsHeze;
 import tech.pegasys.teku.spec.logic.versions.heze.helpers.MiscHelpersHeze;
@@ -88,7 +88,7 @@ public class SpecLogicHeze extends AbstractSpecLogic {
       final ExecutionRequestsProcessorGloas executionRequestsProcessor,
       final ExecutionRequestsDataCodec executionRequestsDataCodec,
       final BlockProcessorHeze blockProcessor,
-      final ExecutionPayloadVerifierGloas executionPayloadVerifier,
+      final ExecutionPayloadVerifier executionPayloadVerifier,
       final ForkChoiceUtil forkChoiceUtil,
       final BlockProposalUtil blockProposalUtil,
       final BlindBlockUtilFulu blindBlockUtil,
@@ -223,8 +223,8 @@ public class SpecLogicHeze extends AbstractSpecLogic {
             withdrawalsHelpers,
             executionRequestsDataCodec,
             executionRequestsProcessor);
-    final ExecutionPayloadVerifierGloas executionPayloadVerifier =
-        new ExecutionPayloadVerifierGloas(
+    final ExecutionPayloadVerifierHeze executionPayloadVerifier =
+        new ExecutionPayloadVerifierHeze(
             miscHelpers, beaconStateAccessors, executionRequestsDataCodec);
     final ForkChoiceUtil forkChoiceUtil =
         new ForkChoiceUtilHeze(

@@ -64,7 +64,8 @@ public class ExecutionPayloadFactoryGloas implements ExecutionPayloadFactory {
                         schemaDefinitions
                             .getBlobKzgCommitmentsSchema()
                             .createFromBlobsBundle(
-                                getPayloadResponse.getBlobsBundle().orElseThrow())));
+                                getPayloadResponse.getBlobsBundle().orElseThrow()),
+                        getPayloadResponse.getOmissionClaims()));
     return spec.createNewUnsignedExecutionPayload(
         proposalSlot, blockAndState, executionPayloadProposalDataFuture);
   }

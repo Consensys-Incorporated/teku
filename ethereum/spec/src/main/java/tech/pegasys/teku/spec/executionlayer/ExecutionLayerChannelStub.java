@@ -374,7 +374,20 @@ public class ExecutionLayerChannelStub implements ExecutionLayerChannel {
                 })
             .orElse(new GetPayloadResponse(executionPayload, UInt256.valueOf(434242424242424242L)));
 
-    return SafeFuture.completedFuture(getPayloadResponse);
+    return SafeFuture.completedFuture(
+        spec.atSlot(slot)
+            .getSchemaDefinitions()
+            .toVersionHeze()
+            .map(
+                schemas ->
+                    new GetPayloadResponse(
+                        getPayloadResponse.getExecutionPayload(),
+                        getPayloadResponse.getExecutionPayloadValue(),
+                        getPayloadResponse.getBlobsBundle().orElseThrow(),
+                        getPayloadResponse.getShouldOverrideBuilder(),
+                        getPayloadResponse.getExecutionRequests().orElseThrow(),
+                        schemas.getOmissionClaimsSchema().getDefault()))
+            .orElse(getPayloadResponse));
   }
 
   private Optional<ExecutionRequests> getExecutionRequests(final UInt64 slot) {

@@ -107,7 +107,14 @@ class ProposersDataManagerGloasTest {
     final Bytes32 replacementParentRoot = data.randomBytes32();
     final Bytes32 dependentRoot = data.randomBytes32();
     final Bytes32 replacementDependentRoot = data.randomBytes32();
-    final BeaconState state = data.randomBeaconState(blockSlot);
+    final BeaconState state = data.randomBeaconStateWithActiveValidators(64, blockSlot);
+    final var committee =
+        TestSpecFactory.createMinimalHeze()
+            .atSlot(blockSlot)
+            .getInclusionListUtil()
+            .orElseThrow()
+            .getInclusionListCommittee(state, inclusionListSlot);
+    final int[] members = committee.intStream().distinct().limit(3).toArray();
     final ReadOnlyForkChoiceStrategy forkChoiceStrategy = mock(ReadOnlyForkChoiceStrategy.class);
     when(recentChainData.getForkChoiceStrategy()).thenReturn(Optional.of(forkChoiceStrategy));
     // Slot 23 depends on slot 7, while the proposal at slot 24 depends on slot 15.
@@ -119,12 +126,13 @@ class ProposersDataManagerGloasTest {
         .thenReturn(SafeFuture.completedFuture(Optional.of(state)));
     when(recentChainData.retrieveBlockState(new SlotAndBlockRoot(blockSlot, replacementParentRoot)))
         .thenReturn(SafeFuture.completedFuture(Optional.of(state)));
-    storeInclusionList(inclusionListSlot, dependentRoot, 0, false, Bytes.of(1), Bytes.of(2));
-    storeInclusionList(inclusionListSlot, dependentRoot, 1, true, Bytes.of(2));
-    storeInclusionList(inclusionListSlot, dependentRoot, 2, true, Bytes.of(3));
-    storeInclusionList(inclusionListSlot, dependentRoot, 2, true, Bytes.of(4));
-    storeInclusionList(inclusionListSlot, replacementDependentRoot, 0, true, Bytes.of(5));
-    storeInclusionList(inclusionListSlot.decrement(), dependentRoot, 0, true, Bytes.of(6));
+    storeInclusionList(
+        inclusionListSlot, dependentRoot, members[0], false, Bytes.of(1), Bytes.of(1), Bytes.of(2));
+    storeInclusionList(inclusionListSlot, dependentRoot, members[1], true, Bytes.of(2));
+    storeInclusionList(inclusionListSlot, dependentRoot, members[2], true, Bytes.of(3));
+    storeInclusionList(inclusionListSlot, dependentRoot, members[2], true, Bytes.of(4));
+    storeInclusionList(inclusionListSlot, replacementDependentRoot, members[0], true, Bytes.of(5));
+    storeInclusionList(inclusionListSlot.decrement(), dependentRoot, members[0], true, Bytes.of(6));
 
     final ForkChoiceUpdateData initialForkChoiceUpdateData =
         forkChoiceUpdateData(ForkChoiceNode.createEmpty(initialParentRoot), blockSlot);
@@ -140,14 +148,19 @@ class ProposersDataManagerGloasTest {
     final PayloadBuildingAttributes replacementAttributes =
         safeJoin(calculate(blockSlot, replacementForkChoiceUpdateData)).orElseThrow();
 
-    final List<Bytes> expectedTransactions =
+    final List<List<Bytes>> expectedLists =
         spec.isInclusionListAvailableAtSlot(blockSlot)
-            ? List.of(Bytes.of(1), Bytes.of(2))
+            ? committee
+                .intStream()
+                .<List<Bytes>>mapToObj(
+                    index ->
+                        index == members[0]
+                            ? List.of(Bytes.of(1), Bytes.of(1), Bytes.of(2))
+                            : index == members[1] ? List.of(Bytes.of(2)) : List.of())
+                .toList()
             : List.of();
-    assertThat(initialAttributes.inclusionListTransactions())
-        .containsExactlyInAnyOrderElementsOf(expectedTransactions);
-    assertThat(replacementAttributes.inclusionListTransactions())
-        .containsExactlyInAnyOrderElementsOf(expectedTransactions);
+    assertThat(initialAttributes.inclusionLists()).isEqualTo(expectedLists);
+    assertThat(replacementAttributes.inclusionLists()).isEqualTo(expectedLists);
     assertThat(replacementAttributes.parentBeaconBlock())
         .isEqualTo(ForkChoiceNode.createEmpty(replacementParentRoot));
 
@@ -155,9 +168,15 @@ class ProposersDataManagerGloasTest {
         .thenReturn(Optional.of(replacementDependentRoot));
     final PayloadBuildingAttributes differentForkAttributes =
         safeJoin(calculate(blockSlot, replacementForkChoiceUpdateData)).orElseThrow();
-    assertThat(differentForkAttributes.inclusionListTransactions())
+    assertThat(differentForkAttributes.inclusionLists())
         .containsExactlyElementsOf(
-            spec.isInclusionListAvailableAtSlot(blockSlot) ? List.of(Bytes.of(5)) : List.of());
+            spec.isInclusionListAvailableAtSlot(blockSlot)
+                ? committee
+                    .intStream()
+                    .<List<Bytes>>mapToObj(
+                        index -> index == members[0] ? List.of(Bytes.of(5)) : List.of())
+                    .toList()
+                : List.of());
   }
 
   private void storeInclusionList(
@@ -248,7 +267,7 @@ class ProposersDataManagerGloasTest {
                     .createFromElements(data.randomBlobKzgCommitments().asList()),
                 parentExecutionRequests.hashTreeRoot());
 
-    return data.randomBeaconState(blockSlot)
+    return data.randomBeaconStateWithActiveValidators(64, blockSlot)
         .updated(
             state -> {
               final MutableBeaconStateGloas stateGloas = MutableBeaconStateGloas.required(state);
@@ -320,7 +339,7 @@ class ProposersDataManagerGloasTest {
     final UInt64 blockSlot = UInt64.valueOf(16);
     final Bytes32 parentRoot = data.randomBytes32();
     final ForkChoiceNode parent = ForkChoiceNode.createBase(parentRoot);
-    final BeaconState state = data.randomBeaconState(blockSlot);
+    final BeaconState state = data.randomBeaconStateWithActiveValidators(64, blockSlot);
     final ForkChoiceUpdateData forkChoiceUpdateData = forkChoiceUpdateData(parent, blockSlot);
     prepareLocalProposer(state, blockSlot);
     when(recentChainData.retrieveBlockState(new SlotAndBlockRoot(blockSlot, parentRoot)))
@@ -338,7 +357,7 @@ class ProposersDataManagerGloasTest {
     final UInt64 blockSlot = UInt64.valueOf(16);
     final Bytes32 parentRoot = data.randomBytes32();
     final ForkChoiceNode parent = ForkChoiceNode.createFull(parentRoot);
-    final BeaconState state = data.randomBeaconState(blockSlot);
+    final BeaconState state = data.randomBeaconStateWithActiveValidators(64, blockSlot);
     final ForkChoiceUpdateData forkChoiceUpdateData = forkChoiceUpdateData(parent, blockSlot);
     prepareLocalProposer(state, blockSlot);
     when(recentChainData.retrieveBlockState(new SlotAndBlockRoot(blockSlot, parentRoot)))
@@ -355,7 +374,7 @@ class ProposersDataManagerGloasTest {
   void updatePreparedProposers_shouldUseFeeRecipientFromAcceptedProposerPreferences() {
     final UInt64 blockSlot = UInt64.valueOf(16);
     final Bytes32 dependentRoot = data.randomBytes32();
-    final BeaconState state = data.randomBeaconState(blockSlot);
+    final BeaconState state = data.randomBeaconStateWithActiveValidators(64, blockSlot);
     final UInt64 proposerIndex = UInt64.valueOf(spec.getBeaconProposerIndex(state, blockSlot));
     final Eth1Address feeRecipient = data.randomEth1Address();
     assertThat(feeRecipient).isNotEqualTo(defaultFeeRecipient);
@@ -376,7 +395,7 @@ class ProposersDataManagerGloasTest {
   void calculatePayloadBuildingAttributes_shouldSkipOurProposerWithoutAcceptedPreferences() {
     final UInt64 blockSlot = UInt64.valueOf(16);
     final Bytes32 dependentRoot = data.randomBytes32();
-    final BeaconState state = data.randomBeaconState(blockSlot);
+    final BeaconState state = data.randomBeaconStateWithActiveValidators(64, blockSlot);
     final UInt64 proposerIndex = UInt64.valueOf(spec.getBeaconProposerIndex(state, blockSlot));
     final SignedProposerPreferences preferences =
         signedProposerPreferences(
@@ -404,7 +423,7 @@ class ProposersDataManagerGloasTest {
   void updatePreparedProposers_shouldNotUseFeeRecipientAcceptedForAnotherDependentRoot() {
     final UInt64 blockSlot = UInt64.valueOf(16);
     final Bytes32 dependentRoot = data.randomBytes32();
-    final BeaconState state = data.randomBeaconState(blockSlot);
+    final BeaconState state = data.randomBeaconStateWithActiveValidators(64, blockSlot);
     final UInt64 proposerIndex = UInt64.valueOf(spec.getBeaconProposerIndex(state, blockSlot));
     final Eth1Address feeRecipient = data.randomEth1Address();
     assertThat(feeRecipient).isNotEqualTo(defaultFeeRecipient);
@@ -424,7 +443,7 @@ class ProposersDataManagerGloasTest {
   void updatePreparedProposers_shouldIgnoreProposerPreferencesWhichWereNotAccepted() {
     final UInt64 blockSlot = UInt64.valueOf(16);
     final Bytes32 dependentRoot = data.randomBytes32();
-    final BeaconState state = data.randomBeaconState(blockSlot);
+    final BeaconState state = data.randomBeaconStateWithActiveValidators(64, blockSlot);
     final UInt64 proposerIndex = UInt64.valueOf(spec.getBeaconProposerIndex(state, blockSlot));
     final SignedProposerPreferences preferences =
         signedProposerPreferences(
@@ -439,7 +458,7 @@ class ProposersDataManagerGloasTest {
   void updatePreparedProposers_shouldIgnoreProposerPreferencesWhichDifferFromTheAcceptedOnes() {
     final UInt64 blockSlot = UInt64.valueOf(16);
     final Bytes32 dependentRoot = data.randomBytes32();
-    final BeaconState state = data.randomBeaconState(blockSlot);
+    final BeaconState state = data.randomBeaconStateWithActiveValidators(64, blockSlot);
     final UInt64 proposerIndex = UInt64.valueOf(spec.getBeaconProposerIndex(state, blockSlot));
     final SignedProposerPreferences accepted =
         signedProposerPreferences(
@@ -459,7 +478,7 @@ class ProposersDataManagerGloasTest {
   @TestTemplate
   void updatePreparedProposers_shouldIgnorePrepareBeaconProposerAfterGloas() {
     final UInt64 blockSlot = UInt64.valueOf(16);
-    final BeaconState state = data.randomBeaconState(blockSlot);
+    final BeaconState state = data.randomBeaconStateWithActiveValidators(64, blockSlot);
     final UInt64 proposerIndex = UInt64.valueOf(spec.getBeaconProposerIndex(state, blockSlot));
     final Eth1Address feeRecipient = data.randomEth1Address();
     assertThat(feeRecipient).isNotEqualTo(defaultFeeRecipient);

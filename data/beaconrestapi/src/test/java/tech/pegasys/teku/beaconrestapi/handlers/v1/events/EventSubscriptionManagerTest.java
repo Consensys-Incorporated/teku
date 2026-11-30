@@ -173,7 +173,7 @@ public class EventSubscriptionManagerTest {
                   Optional.of(samplePayloadAttributes.parentBeaconBlock().blockRoot()),
                   Optional.of(samplePayloadAttributes.proposalSlot()),
                   Optional.of(samplePayloadAttributes.targetGasLimit()),
-                  Optional.of(samplePayloadAttributes.inclusionListTransactions()))));
+                  Optional.of(samplePayloadAttributes.inclusionLists()))));
   final ForkChoiceUpdatedResultNotification forkChoiceUpdatedResultNotification =
       new ForkChoiceUpdatedResultNotification(
           new ForkChoiceState(

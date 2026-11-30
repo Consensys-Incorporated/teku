@@ -52,6 +52,11 @@ public class JsonRpcRequestParams {
     return getRequiredParameter(index, (Class<List<T>>) (Object) List.class);
   }
 
+  @SuppressWarnings({"unchecked", "unused"})
+  public <T> List<List<T>> getRequiredNestedListParameter(final int index, final Class<T> __) {
+    return getRequiredParameter(index, (Class<List<List<T>>>) (Object) List.class);
+  }
+
   public static class Builder {
 
     private final List<Object> params = new ArrayList<>();

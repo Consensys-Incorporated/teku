@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ZERO;
 import static tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadFields.INCLUSION_LIST_BITS;
 
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -28,6 +29,75 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 class ExecutionPayloadBidSchemaHezeTest {
+
+  @Test
+  void shouldBoundHezeSignedBidsIncludingOmissionClaimsRoot() {
+    final Spec spec = TestSpecFactory.createMinimalHeze();
+    final SchemaDefinitionsHeze schemas =
+        SchemaDefinitionsHeze.required(spec.atSlot(ZERO).getSchemaDefinitions());
+
+    assertThat(
+            schemas.getSignedExecutionPayloadBidSchema().getNetworkSszLengthBounds().getMaxBytes())
+        .isEqualTo(196966);
+  }
+
+  @Test
+  void shouldInitializeAndPreserveOmissionClaimsCommitmentsWhenCopyingBids() {
+    final Spec spec = TestSpecFactory.createMinimalHeze();
+    final DataStructureUtil data = new DataStructureUtil(spec);
+    final SchemaDefinitionsHeze schemas =
+        SchemaDefinitionsHeze.required(spec.atSlot(ZERO).getSchemaDefinitions());
+    final ExecutionPayloadBidSchemaHeze schema = schemas.getExecutionPayloadBidSchema();
+    final ExecutionPayloadBidHeze bid = (ExecutionPayloadBidHeze) data.randomExecutionPayloadBid();
+    final Bytes32 emptyRoot = schemas.getOmissionClaimsSchema().getDefault().hashTreeRoot();
+
+    assertThat(bid.getOmissionClaimsRoot()).isEqualTo(emptyRoot).isNotEqualTo(Bytes32.ZERO);
+    assertThat(schema.createFromExecutionPayloadBid(bid)).isEqualTo(bid);
+    final ExecutionPayloadBidHeze withClaims =
+        schema.createLocalSelfBuiltBid(
+            data.randomBytes32(),
+            data.randomSlot(),
+            data.randomExecutionPayload(),
+            bid.getBlobKzgCommitments(),
+            data.randomBytes32(),
+            schema.getInclusionListBitsSchema().ofBits(1),
+            data.randomBytes32());
+    assertThat(schema.createFromExecutionPayloadBid(withClaims)).isEqualTo(withClaims);
+    assertThat(
+            schema
+                .createLocalSelfBuiltBid(
+                    data.randomBytes32(),
+                    data.randomSlot(),
+                    data.randomExecutionPayload(),
+                    bid.getBlobKzgCommitments(),
+                    data.randomBytes32(),
+                    schema.getInclusionListBitsSchema().ofBits())
+                .getOmissionClaimsRoot())
+        .isEqualTo(emptyRoot);
+  }
+
+  @Test
+  void shouldAppendAndRoundTripOmissionClaimsCommitment() {
+    final Spec spec = TestSpecFactory.createMinimalHeze();
+    final DataStructureUtil data = new DataStructureUtil(spec);
+    final SchemaDefinitionsHeze schemas =
+        SchemaDefinitionsHeze.required(spec.atSlot(ZERO).getSchemaDefinitions());
+    final ExecutionPayloadBidSchemaHeze schema = schemas.getExecutionPayloadBidSchema();
+    final Bytes32 root = data.randomBytes32();
+    final ExecutionPayloadBidHeze bid =
+        schema.createLocalSelfBuiltBid(
+            data.randomBytes32(),
+            data.randomSlot(),
+            data.randomExecutionPayload(),
+            data.randomBlobKzgCommitments(schema.getBlobKzgCommitmentsSchema()),
+            data.randomBytes32(),
+            schema.getInclusionListBitsSchema().ofBits(1),
+            root);
+
+    assertThat(schema.getFieldIndex("omission_claims_root")).isEqualTo(13);
+    assertThat(schema.sszDeserialize(bid.sszSerialize()).getOmissionClaimsRoot()).isEqualTo(root);
+    assertThat(schema.sszDeserialize(bid.sszSerialize())).isEqualTo(bid);
+  }
 
   @Test
   void gloasSchemaDoesNotIncludeInclusionListBits() {

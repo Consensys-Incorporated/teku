@@ -5024,7 +5024,7 @@
 - name: get_inclusion_list_transactions#heze
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/forkchoice/InclusionListStore.java
-      search: public List<Bytes> getInclusionListTransactions(
+      search: public List<List<Bytes>> getInclusionLists(
   spec: |
     <spec fn="get_inclusion_list_transactions" fork="heze" hash="787245f5">
     def get_inclusion_list_transactions(
@@ -9971,7 +9971,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/forkchoice/ProposersDataManager.java
       search: private SafeFuture<Optional<PayloadBuildingAttributes>> calculatePayloadBuildingAttributes(
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/forkchoice/ProposersDataManager.java
-      search: private List<Bytes> getInclusionListTransactions(
+      search: private List<List<Bytes>> getInclusionLists(
   spec: |
     <spec fn="prepare_execution_payload" fork="heze" hash="5dab736d">
     def prepare_execution_payload(

@@ -119,7 +119,7 @@ class EngineForkChoiceUpdatedV5Test {
     final PayloadBuildingAttributes payloadBuildingAttributes =
         dataStructureUtil.randomPayloadBuildingAttributes(false);
     // Heze attributes must carry a non-empty inclusion list for this test to be meaningful
-    assertThat(payloadBuildingAttributes.inclusionListTransactions()).isNotEmpty();
+    assertThat(payloadBuildingAttributes.inclusionLists()).isNotEmpty();
 
     when(executionEngineClient.forkChoiceUpdatedV5(any(), any()))
         .thenReturn(successfulResponse(ExecutionPayloadStatus.VALID, null, null));
@@ -153,10 +153,10 @@ class EngineForkChoiceUpdatedV5Test {
                             withdrawal.getAmount()))
                 .toList());
 
-    assertThat(payloadAttributes.inclusionListTransactions)
+    assertThat(payloadAttributes.inclusionLists)
         .containsExactlyElementsOf(
-            payloadBuildingAttributes.inclusionListTransactions().stream()
-                .map(Bytes::toHexString)
+            payloadBuildingAttributes.inclusionLists().stream()
+                .map(transactions -> transactions.stream().map(Bytes::toHexString).toList())
                 .toList());
   }
 
@@ -167,7 +167,7 @@ class EngineForkChoiceUpdatedV5Test {
         new DataStructureUtil(TestSpecFactory.createMinimalGloas());
     final PayloadBuildingAttributes payloadBuildingAttributes =
         gloasDataStructureUtil.randomPayloadBuildingAttributes(false);
-    assertThat(payloadBuildingAttributes.inclusionListTransactions()).isEmpty();
+    assertThat(payloadBuildingAttributes.inclusionLists()).isEmpty();
 
     when(executionEngineClient.forkChoiceUpdatedV5(any(), any()))
         .thenReturn(successfulResponse(ExecutionPayloadStatus.VALID, null, null));
@@ -176,7 +176,7 @@ class EngineForkChoiceUpdatedV5Test {
         .isCompleted();
 
     final PayloadAttributesV5 payloadAttributes = captureSentPayloadAttributes();
-    assertThat(payloadAttributes.inclusionListTransactions).isNotNull().isEmpty();
+    assertThat(payloadAttributes.inclusionLists).isNotNull().isEmpty();
   }
 
   @Test
@@ -194,7 +194,7 @@ class EngineForkChoiceUpdatedV5Test {
             withWithdrawals.validatorRegistration(),
             Optional.empty(),
             withWithdrawals.parentBeaconBlock(),
-            withWithdrawals.inclusionListTransactions());
+            withWithdrawals.inclusionLists());
 
     assertThatThrownBy(() -> jsonRpcMethod.execute(paramsWithAttributes(payloadBuildingAttributes)))
         .isInstanceOf(IllegalArgumentException.class)

@@ -54,7 +54,8 @@ class PayloadAttributesEventTest {
             base.validatorRegistration(),
             base.withdrawals(),
             base.parentBeaconBlock(),
-            List.of(Bytes.fromHexString("0x1234"), Bytes.fromHexString("0xabcd")));
+            List.of(
+                List.of(Bytes.fromHexString("0x1234"), Bytes.fromHexString("0xabcd")), List.of()));
     final ForkChoiceState forkChoiceState =
         new ForkChoiceState(
             base.parentBeaconBlock(),
@@ -95,11 +96,12 @@ class PayloadAttributesEventTest {
     }
     if (milestone.isGreaterThanOrEqualTo(SpecMilestone.HEZE)) {
       assertThat(eventData.path("inclusion_list_bits").asText()).isEqualTo("0x0102");
-      assertThat(payloadAttributes.path("inclusion_list_transactions"))
-          .isEqualTo(new ObjectMapper().readTree("[\"0x1234\",\"0xabcd\"]"));
+      assertThat(payloadAttributes.path("inclusion_lists"))
+          .isEqualTo(new ObjectMapper().readTree("[[\"0x1234\",\"0xabcd\"],[]]"));
     } else {
-      assertThat(payloadAttributes.has("inclusion_list_transactions")).isFalse();
+      assertThat(payloadAttributes.has("inclusion_lists")).isFalse();
       assertThat(eventData.has("inclusion_list_bits")).isFalse();
     }
+    assertThat(payloadAttributes.has("inclusion_list_transactions")).isFalse();
   }
 }

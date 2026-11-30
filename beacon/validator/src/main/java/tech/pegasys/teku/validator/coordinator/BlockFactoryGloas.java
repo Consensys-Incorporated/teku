@@ -34,6 +34,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.SlotCaches;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 
 // Gloas is more similar to BlockFactoryPhase0 than BlockFactoryFulu
 public class BlockFactoryGloas extends BlockFactoryPhase0 {
@@ -85,14 +86,24 @@ public class BlockFactoryGloas extends BlockFactoryPhase0 {
                         final BlobsBundle blobsBundle =
                             getPayloadResponse.getBlobsBundle().orElseThrow();
                         final ExecutionPayloadEnvelope envelope =
-                            schemaDefinitions
-                                .getExecutionPayloadEnvelopeSchema()
-                                .create(
-                                    getPayloadResponse.getExecutionPayload(),
-                                    getPayloadResponse.getExecutionRequests().orElseThrow(),
-                                    bid.getMessage().getBuilderIndex(),
-                                    block.hashTreeRoot(),
-                                    block.getParentRoot());
+                            schemaDefinitions instanceof SchemaDefinitionsHeze
+                                ? schemaDefinitions
+                                    .getExecutionPayloadEnvelopeSchema()
+                                    .create(
+                                        getPayloadResponse.getExecutionPayload(),
+                                        getPayloadResponse.getExecutionRequests().orElseThrow(),
+                                        bid.getMessage().getBuilderIndex(),
+                                        block.hashTreeRoot(),
+                                        block.getParentRoot(),
+                                        getPayloadResponse.getOmissionClaims().orElseThrow())
+                                : schemaDefinitions
+                                    .getExecutionPayloadEnvelopeSchema()
+                                    .create(
+                                        getPayloadResponse.getExecutionPayload(),
+                                        getPayloadResponse.getExecutionRequests().orElseThrow(),
+                                        bid.getMessage().getBuilderIndex(),
+                                        block.hashTreeRoot(),
+                                        block.getParentRoot());
                         final BlockContainer blockContents =
                             schemaDefinitions
                                 .getBlockContentsSchema()

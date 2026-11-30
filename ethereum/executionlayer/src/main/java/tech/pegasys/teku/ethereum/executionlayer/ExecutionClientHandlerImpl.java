@@ -126,10 +126,17 @@ public class ExecutionClientHandlerImpl implements ExecutionClientHandler {
             .addOptional(newPayloadRequest.getExecutionRequests())
             .addOptional(
                 newPayloadRequest
-                    .getInclusionList()
+                    .getInclusionLists()
                     .map(
-                        transactions ->
-                            transactions.stream().map(SszByteListImpl::getBytes).toList()));
+                        inclusionLists ->
+                            inclusionLists.stream()
+                                .map(
+                                    transactions ->
+                                        transactions.stream()
+                                            .map(SszByteListImpl::getBytes)
+                                            .toList())
+                                .toList()))
+            .addOptional(newPayloadRequest.getOmissionClaims().map(claims -> claims.asList()));
 
     return engineMethodsResolver
         .getMethod(

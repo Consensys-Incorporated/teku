@@ -20,7 +20,7 @@ import tech.pegasys.teku.infrastructure.bytes.Bytes20;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszBitvector;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
-import tech.pegasys.teku.infrastructure.ssz.containers.Container13;
+import tech.pegasys.teku.infrastructure.ssz.containers.Container14;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
@@ -29,7 +29,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloa
 import tech.pegasys.teku.spec.datastructures.type.SszKZGCommitment;
 
 public class ExecutionPayloadBidHeze
-    extends Container13<
+    extends Container14<
         ExecutionPayloadBidHeze,
         SszBytes32,
         SszBytes32,
@@ -43,7 +43,8 @@ public class ExecutionPayloadBidHeze
         SszUInt64,
         SszList<SszKZGCommitment>,
         SszBytes32,
-        SszBitvector>
+        SszBitvector,
+        SszBytes32>
     implements ExecutionPayloadBid {
 
   ExecutionPayloadBidHeze(
@@ -60,7 +61,8 @@ public class ExecutionPayloadBidHeze
       final UInt64 executionPayment,
       final SszList<SszKZGCommitment> blobKzgCommitments,
       final Bytes32 executionRequestsRoot,
-      final SszBitvector inclusionListBits) {
+      final SszBitvector inclusionListBits,
+      final Bytes32 omissionClaimsRoot) {
     super(
         schema,
         SszBytes32.of(parentBlockHash),
@@ -75,7 +77,8 @@ public class ExecutionPayloadBidHeze
         SszUInt64.of(executionPayment),
         blobKzgCommitments,
         SszBytes32.of(executionRequestsRoot),
-        inclusionListBits);
+        inclusionListBits,
+        SszBytes32.of(omissionClaimsRoot));
   }
 
   ExecutionPayloadBidHeze(final ExecutionPayloadBidSchemaHeze schema, final TreeNode backingTree) {
@@ -144,6 +147,10 @@ public class ExecutionPayloadBidHeze
 
   public SszBitvector getInclusionListBits() {
     return getField12();
+  }
+
+  public Bytes32 getOmissionClaimsRoot() {
+    return getField13().get();
   }
 
   @Override

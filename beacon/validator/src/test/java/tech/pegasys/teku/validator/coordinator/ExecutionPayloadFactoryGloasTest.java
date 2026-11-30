@@ -23,13 +23,16 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.SpecVersion;
-import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.TestSpecContext;
+import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.config.SpecConfigFulu;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
@@ -48,15 +51,17 @@ import tech.pegasys.teku.spec.executionlayer.ExecutionLayerBlockProductionManage
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
 import tech.pegasys.teku.storage.storageSystem.StorageSystem;
 
+@TestSpecContext(milestone = {SpecMilestone.GLOAS, SpecMilestone.HEZE})
 class ExecutionPayloadFactoryGloasTest {
 
-  private final Spec spec = TestSpecFactory.createMinimalGloas();
+  private Spec spec;
 
-  private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
+  private DataStructureUtil dataStructureUtil;
 
   private final ExecutionLayerBlockProductionManager executionLayerBlockProductionManager =
       mock(ExecutionLayerBlockProductionManager.class);
@@ -64,15 +69,22 @@ class ExecutionPayloadFactoryGloasTest {
   private BlobsBundle blobsBundle;
   private GetPayloadResponse getPayloadResponse;
 
-  private final ExecutionPayloadFactoryGloas executionPayloadFactory =
-      new ExecutionPayloadFactoryGloas(spec, executionLayerBlockProductionManager);
+  private ExecutionPayloadFactoryGloas executionPayloadFactory;
 
-  @Test
+  @BeforeEach
+  void setUp(final SpecContext specContext) {
+    spec = specContext.getSpec();
+    dataStructureUtil = specContext.getDataStructureUtil();
+    executionPayloadFactory =
+        new ExecutionPayloadFactoryGloas(spec, executionLayerBlockProductionManager);
+  }
+
+  @TestTemplate
   public void createsUnsignedExecutionPayload() {
     assertExecutionPayloadCreated(UInt64.ONE, 3, this::prepareValidGetPayloadResponse);
   }
 
-  @Test
+  @TestTemplate
   public void createsDataColumnSidecars() {
     final UInt64 slot = UInt64.ONE;
 
@@ -110,7 +122,7 @@ class ExecutionPayloadFactoryGloasTest {
                 .isEqualTo(executionPayload.getBeaconBlockRoot()));
   }
 
-  @Test
+  @TestTemplate
   public void failsToCreateDataColumnSidecarsWhenPayloadResultIsNotCached() {
     final UInt64 slot = UInt64.ONE;
     final SignedExecutionPayloadEnvelope signedExecutionPayload =
@@ -124,7 +136,7 @@ class ExecutionPayloadFactoryGloasTest {
         .hasMessage(DataColumnSidecarCreationException.noCachedBlobData(slot).getMessage());
   }
 
-  @Test
+  @TestTemplate
   public void failsToCreateDataColumnSidecarsWhenCachedPayloadDoesNotMatchEnvelope() {
     final UInt64 slot = UInt64.ONE;
     final SignedExecutionPayloadEnvelope signedExecutionPayload =
@@ -173,6 +185,8 @@ class ExecutionPayloadFactoryGloasTest {
     assertThat(executionPayload.getPayload()).isEqualTo(getPayloadResponse.getExecutionPayload());
     assertThat(executionPayload.getExecutionRequests())
         .isEqualTo(getPayloadResponse.getExecutionRequests().orElseThrow());
+    assertThat(executionPayload.getOmissionClaims())
+        .isEqualTo(getPayloadResponse.getOmissionClaims());
     assertThat(executionPayload.getBuilderIndex())
         .isEqualTo(getBidFromBlock(blockAndState.getBlock()).getBuilderIndex());
     assertThat(executionPayload.getBeaconBlockRoot()).isEqualTo(blockAndState.getRoot());
@@ -196,6 +210,17 @@ class ExecutionPayloadFactoryGloasTest {
                     .timestamp(
                         miscHelpers.computeTimeAtSlot(state.getGenesisTime(), state.getSlot()))
                     .withdrawals(Collections::emptyList));
+    if (specVersion.getSchemaDefinitions() instanceof SchemaDefinitionsHeze) {
+      getPayloadResponse =
+          new GetPayloadResponse(
+              executionPayload,
+              dataStructureUtil.randomUInt256(),
+              blobsBundle,
+              false,
+              dataStructureUtil.randomExecutionRequests(state.getSlot()),
+              dataStructureUtil.randomOmissionClaims(state.getSlot()));
+      return;
+    }
     getPayloadResponse =
         new GetPayloadResponse(
             executionPayload,

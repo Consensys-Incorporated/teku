@@ -224,7 +224,8 @@ public class DefaultExecutionPayloadBidManagerTest {
                                 .fromBytes(Bytes.of(1)))),
                 BLSSignature.empty()),
         false);
-    payloadFuture.complete(randomGetPayloadResponse(slot, parentHash));
+    final GetPayloadResponse response = randomGetPayloadResponse(slot, parentHash);
+    payloadFuture.complete(response);
 
     final BidForBlock selected = SafeFutureAssert.safeJoin(result);
     assertThat(
@@ -232,6 +233,8 @@ public class DefaultExecutionPayloadBidManagerTest {
                 .getInclusionListBits()
                 .getBit(0))
         .isTrue();
+    assertThat(((ExecutionPayloadBidHeze) selected.bid().getMessage()).getOmissionClaimsRoot())
+        .isEqualTo(response.getOmissionClaims().orElseThrow().hashTreeRoot());
     verify(forkChoiceStrategy).getAncestor(parentRoot, UInt64.valueOf(47));
   }
 
@@ -2183,6 +2186,16 @@ public class DefaultExecutionPayloadBidManagerTest {
       final Bytes32 parentBlockHash,
       final UInt256 value,
       final boolean shouldOverrideBuilder) {
+    if (spec.atSlot(slot).getSchemaDefinitions() instanceof SchemaDefinitionsHeze) {
+      return new GetPayloadResponse(
+          dataStructureUtil.randomExecutionPayload(
+              slot, builder -> builder.parentHash(parentBlockHash)),
+          value,
+          dataStructureUtil.randomBlobsBundle(3),
+          shouldOverrideBuilder,
+          dataStructureUtil.randomExecutionRequests(slot),
+          dataStructureUtil.randomOmissionClaims(slot));
+    }
     return new GetPayloadResponse(
         dataStructureUtil.randomExecutionPayload(
             slot, builder -> builder.parentHash(parentBlockHash)),

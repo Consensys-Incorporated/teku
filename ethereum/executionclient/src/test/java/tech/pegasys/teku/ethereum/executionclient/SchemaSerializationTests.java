@@ -31,7 +31,6 @@ import java.io.StringWriter;
 import java.io.Writer;
 import java.util.List;
 import java.util.Optional;
-import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.units.bigints.UInt256;
 import org.junit.jupiter.api.BeforeEach;
@@ -381,8 +380,13 @@ public class SchemaSerializationTests {
 
   @TestTemplate
   void shouldSerializeDeserializePayloadAttributesV5() throws IOException {
-    final List<Bytes> inclusionListTransactions =
-        List.of(dataStructureUtil.randomBytes(32), dataStructureUtil.randomBytes(100));
+    final List<List<String>> inclusionLists =
+        List.of(
+            List.of(),
+            List.of("0x01", "0x01"),
+            List.of(),
+            List.of("0x02"),
+            List.of("0x01", "0x01"));
     final PayloadAttributesV5 payloadAttributesV5Orig =
         new PayloadAttributesV5(
             dataStructureUtil.randomUInt64(),
@@ -397,7 +401,7 @@ public class SchemaSerializationTests {
             dataStructureUtil.randomBytes32(),
             dataStructureUtil.randomUInt64(),
             dataStructureUtil.randomUInt64(),
-            inclusionListTransactions.stream().map(Bytes::toHexString).toList());
+            inclusionLists);
 
     final String serialized = objectMapper.writeValueAsString(payloadAttributesV5Orig);
     final PayloadAttributesV5 payloadAttributesV5New =
@@ -413,13 +417,10 @@ public class SchemaSerializationTests {
     assertThat(json.get("parentBeaconBlockRoot").asText())
         .isEqualTo(payloadAttributesV5Orig.parentBeaconBlockRoot.toHexString());
     assertThat(json.get("withdrawals").size()).isEqualTo(1);
-    final JsonNode inclusionListJson = json.get("inclusionListTransactions");
-    assertThat(inclusionListJson.isArray()).isTrue();
-    assertThat(inclusionListJson.size()).isEqualTo(inclusionListTransactions.size());
-    for (int i = 0; i < inclusionListTransactions.size(); i++) {
-      assertThat(inclusionListJson.get(i).asText())
-          .isEqualTo(inclusionListTransactions.get(i).toHexString());
-    }
+    assertThat(json.has("inclusionListTransactions")).isFalse();
+    assertThat(json.get("inclusionLists"))
+        .isEqualTo(
+            objectMapper.readTree("[[],[\"0x01\",\"0x01\"],[],[\"0x02\"],[\"0x01\",\"0x01\"]]"));
   }
 
   @TestTemplate
@@ -436,8 +437,7 @@ public class SchemaSerializationTests {
             List.of());
 
     final String serialized = objectMapper.writeValueAsString(payloadAttributesV5);
-    final JsonNode inclusionListJson =
-        objectMapper.readTree(serialized).get("inclusionListTransactions");
+    final JsonNode inclusionListJson = objectMapper.readTree(serialized).get("inclusionLists");
 
     assertThat(inclusionListJson.isArray()).isTrue();
     assertThat(inclusionListJson.isEmpty()).isTrue();

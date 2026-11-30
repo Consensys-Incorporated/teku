@@ -90,6 +90,8 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDep
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequestSchema;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionListSchema;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.OmissionClaim;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.OmissionClaimSchema;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.SignedInclusionListSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientBootstrapSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientFinalityUpdateSchema;
@@ -342,6 +344,10 @@ public class SchemaTypes {
   // Heze
   public static final SchemaId<InclusionListSchema> INCLUSION_LIST_SCHEMA =
       create("INCLUSION_LIST_SCHEMA");
+  public static final SchemaId<OmissionClaimSchema> OMISSION_CLAIM_SCHEMA =
+      create("OMISSION_CLAIM_SCHEMA");
+  public static final SchemaId<SszListSchema<OmissionClaim, ?>> OMISSION_CLAIMS_SCHEMA =
+      create("OMISSION_CLAIMS_SCHEMA");
   public static final SchemaId<SignedInclusionListSchema> SIGNED_INCLUSION_LIST_SCHEMA =
       create("SIGNED_INCLUSION_LIST_SCHEMA");
   public static final SchemaId<InclusionListByCommitteeRequestMessageSchema>

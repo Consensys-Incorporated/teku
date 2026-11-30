@@ -21,9 +21,11 @@ import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.ethereum.executionclient.ExecutionEngineClient;
 import tech.pegasys.teku.ethereum.executionclient.response.ResponseUnwrapper;
 import tech.pegasys.teku.ethereum.executionclient.schema.ExecutionPayloadV4;
+import tech.pegasys.teku.ethereum.executionclient.schema.OmissionClaimV1;
 import tech.pegasys.teku.ethereum.executionclient.schema.PayloadStatusV2;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.OmissionClaim;
 import tech.pegasys.teku.spec.executionlayer.PayloadStatus;
 import tech.pegasys.teku.spec.logic.versions.deneb.types.VersionedHash;
 
@@ -53,17 +55,20 @@ public class EngineNewPayloadV6 extends AbstractEngineJsonRpcMethod<PayloadStatu
         params.getRequiredListParameter(1, VersionedHash.class);
     final Bytes32 parentBeaconBlockRoot = params.getRequiredParameter(2, Bytes32.class);
     final List<Bytes> executionRequests = params.getRequiredListParameter(3, Bytes.class);
-    final List<Bytes> inclusionListTransactions = params.getRequiredListParameter(4, Bytes.class);
+    final List<List<Bytes>> inclusionLists = params.getRequiredNestedListParameter(4, Bytes.class);
+    final List<OmissionClaim> omissionClaims =
+        params.getRequiredListParameter(5, OmissionClaim.class);
 
     LOG.trace(
         "Calling {}(executionPayload={}, blobVersionedHashes={}, parentBeaconBlockRoot={},"
-            + " executionRequests={}, inclusionListTransactions={})",
+            + " executionRequests={}, inclusionLists={}, omissionClaims={})",
         getVersionedName(),
         executionPayload,
         blobVersionedHashes,
         parentBeaconBlockRoot,
         executionRequests,
-        inclusionListTransactions);
+        inclusionLists,
+        omissionClaims);
 
     final ExecutionPayloadV4 executionPayloadV4 =
         ExecutionPayloadV4.fromInternalExecutionPayload(executionPayload);
@@ -73,7 +78,8 @@ public class EngineNewPayloadV6 extends AbstractEngineJsonRpcMethod<PayloadStatu
             blobVersionedHashes,
             parentBeaconBlockRoot,
             executionRequests,
-            inclusionListTransactions)
+            inclusionLists,
+            omissionClaims.stream().map(OmissionClaimV1::fromInternalOmissionClaim).toList())
         .thenApply(ResponseUnwrapper::unwrapExecutionClientResponseOrThrow)
         .thenApply(PayloadStatusV2::asInternalExecutionPayload)
         .thenPeek(

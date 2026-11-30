@@ -14,12 +14,12 @@
 package tech.pegasys.teku.spec.logic.versions.heze.block;
 
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
-import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigGloas;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
@@ -41,31 +41,33 @@ import tech.pegasys.teku.spec.logic.common.util.ValidatorsUtil;
 import tech.pegasys.teku.spec.logic.versions.deneb.types.VersionedHash;
 import tech.pegasys.teku.spec.logic.versions.gloas.block.BlockProcessorGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.execution.ExecutionRequestsProcessorGloas;
-import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateAccessorsGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateMutatorsGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.MiscHelpersGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.AttestationUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.withdrawals.WithdrawalsHelpersGloas;
-import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.logic.versions.heze.helpers.BeaconStateAccessorsHeze;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 
 public class BlockProcessorHeze extends BlockProcessorGloas {
 
   private final ExecutionRequestsDataCodec executionRequestsDataCodec;
+  private final BeaconStateAccessorsHeze beaconStateAccessorsHeze;
+  private final SchemaDefinitionsHeze schemaDefinitionsHeze;
 
   public BlockProcessorHeze(
       final SpecConfigGloas specConfig,
       final PredicatesGloas predicates,
       final MiscHelpersGloas miscHelpers,
       final SyncCommitteeUtil syncCommitteeUtil,
-      final BeaconStateAccessorsGloas beaconStateAccessors,
+      final BeaconStateAccessorsHeze beaconStateAccessors,
       final BeaconStateMutatorsGloas beaconStateMutators,
       final OperationSignatureVerifier operationSignatureVerifier,
       final BeaconStateUtil beaconStateUtil,
       final AttestationUtilGloas attestationUtil,
       final ValidatorsUtil validatorsUtil,
       final OperationValidator operationValidator,
-      final SchemaDefinitionsGloas schemaDefinitions,
+      final SchemaDefinitionsHeze schemaDefinitions,
       final WithdrawalsHelpersGloas withdrawalsHelpers,
       final ExecutionRequestsDataCodec executionRequestsDataCodec,
       final ExecutionRequestsProcessorGloas executionRequestsProcessor) {
@@ -86,6 +88,8 @@ public class BlockProcessorHeze extends BlockProcessorGloas {
         executionRequestsDataCodec,
         executionRequestsProcessor);
     this.executionRequestsDataCodec = executionRequestsDataCodec;
+    this.beaconStateAccessorsHeze = beaconStateAccessors;
+    this.schemaDefinitionsHeze = schemaDefinitions;
   }
 
   @Override
@@ -137,14 +141,22 @@ public class BlockProcessorHeze extends BlockProcessorGloas {
         versionedHashes,
         parentBeaconBlockRoot,
         executionRequestsDataCodec.encode(executionRequests),
-        inclusionLists.map(this::getInclusionListTransactions).orElse(Collections.emptyList()));
+        getInclusionLists(state, inclusionLists.orElse(List.of())),
+        schemaDefinitionsHeze.getOmissionClaimsSchema().getDefault());
   }
 
-  private List<Transaction> getInclusionListTransactions(final List<InclusionList> inclusionLists) {
-    return inclusionLists.stream()
-        .map(InclusionList::getTransactions)
-        .flatMap(transactions -> transactions.stream())
-        .distinct()
+  private List<List<Transaction>> getInclusionLists(
+      final BeaconState state, final List<InclusionList> inclusionLists) {
+    return beaconStateAccessorsHeze
+        .getInclusionListCommittee(state, state.getSlot().minusMinZero(1))
+        .intStream()
+        .mapToObj(
+            validatorIndex ->
+                inclusionLists.stream()
+                    .filter(list -> list.getValidatorIndex().equals(UInt64.valueOf(validatorIndex)))
+                    .findFirst()
+                    .map(list -> list.getTransactions().asList())
+                    .orElse(List.of()))
         .toList();
   }
 }

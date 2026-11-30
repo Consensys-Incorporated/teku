@@ -128,18 +128,17 @@ class ForkChoicePayloadExecutorGloasTest {
         new NewPayloadRequest(payload, List.of(), dataStructureUtil.randomBytes32(), List.of());
     final ForkChoicePayloadExecutorHeze payloadExecutor =
         ForkChoicePayloadExecutorHeze.create(
-            signedEnvelope, executionLayer, List.of(inclusionList));
+            hezeDataStructureUtil.randomSignedExecutionPayloadEnvelope(0),
+            executionLayer,
+            List.of(inclusionList.getTransactions().asList()));
 
     final boolean result = payloadExecutor.optimisticallyExecute(Optional.empty(), payloadRequest);
 
     final ArgumentCaptor<NewPayloadRequest> payloadRequestCaptor =
         ArgumentCaptor.forClass(NewPayloadRequest.class);
     verify(executionLayer).engineNewPayload(payloadRequestCaptor.capture(), eq(UInt64.ZERO));
-    assertThat(payloadRequestCaptor.getValue().getInclusionList())
-        .hasValueSatisfying(
-            transactions ->
-                assertThat(transactions)
-                    .containsExactlyElementsOf(inclusionList.getTransactions()));
+    assertThat(payloadRequestCaptor.getValue().getInclusionLists())
+        .hasValue(List.of(inclusionList.getTransactions().asList()));
     assertThat(result).isTrue();
   }
 }

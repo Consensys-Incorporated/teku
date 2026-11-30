@@ -88,6 +88,8 @@ import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.LIGHT_CLIENT_O
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.LIGHT_CLIENT_UPDATE_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.MATRIX_ENTRY_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.METADATA_MESSAGE_SCHEMA;
+import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.OMISSION_CLAIMS_SCHEMA;
+import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.OMISSION_CLAIM_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.PAYLOAD_ATTESTATION_DATA_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.PAYLOAD_ATTESTATION_MESSAGE_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.PAYLOAD_ATTESTATION_SCHEMA;
@@ -218,6 +220,7 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionP
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionPayloadSchemaGloas;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsSchemaGloas;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionListSchema;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.OmissionClaimSchema;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.SignedInclusionListSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientBootstrapSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientFinalityUpdateSchema;
@@ -392,6 +395,19 @@ public class SchemaRegistryBuilder {
 
         // HEZE
         .addProvider(createInclusionListSchemaProvider())
+        .addProvider(
+            providerBuilder(OMISSION_CLAIM_SCHEMA)
+                .withCreator(HEZE, (_, _, _) -> new OmissionClaimSchema())
+                .build())
+        .addProvider(
+            providerBuilder(OMISSION_CLAIMS_SCHEMA)
+                .withCreator(
+                    HEZE,
+                    (registry, specConfig, _) ->
+                        SszListSchema.create(
+                            registry.get(OMISSION_CLAIM_SCHEMA),
+                            SpecConfigHeze.required(specConfig).getMaxOmissionClaims()))
+                .build())
         .addProvider(createSignedInclusionListSchemaProvider())
         .addProvider(createInclusionListByCommitteeIndicesRequestMessageSchemaProvider())
         .addProvider(createInclusionListCommitteeSchemaProvider());
@@ -1384,6 +1400,10 @@ public class SchemaRegistryBuilder {
         .withCreator(
             GLOAS,
             (registry, specConfig, schemaName) -> new ExecutionPayloadEnvelopeSchema(registry))
+        .withCreator(
+            HEZE,
+            (registry, _, schemaName) ->
+                new ExecutionPayloadEnvelopeSchema(schemaName, registry, true))
         .build();
   }
 
@@ -1393,6 +1413,10 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, specConfig, schemaName) ->
                 new BlindedExecutionPayloadEnvelopeSchema(registry))
+        .withCreator(
+            HEZE,
+            (registry, _, schemaName) ->
+                new BlindedExecutionPayloadEnvelopeSchema(schemaName, registry, true))
         .build();
   }
 
@@ -1547,7 +1571,8 @@ public class SchemaRegistryBuilder {
     } else {
       checkArgument(
           lastBuiltSchemaRegistryMilestone.ordinal() == milestone.ordinal() - 1,
-          "Build must follow the milestone ordering. Last built milestone: %s, requested milestone: %s",
+          "Build must follow the milestone ordering. Last built milestone: %s, requested milestone:"
+              + " %s",
           lastBuiltSchemaRegistryMilestone,
           milestone);
     }

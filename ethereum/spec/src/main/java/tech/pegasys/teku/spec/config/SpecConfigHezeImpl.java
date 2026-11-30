@@ -25,6 +25,7 @@ public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements Spe
   private final int maxTransactionsBytesPerInclusionList;
   private final int maxSignedInclusionListSize;
   private final int inclusionListCommitteeSize;
+  private final int maxOmissionClaims;
 
   public SpecConfigHezeImpl(
       final SpecConfigGloas specConfig,
@@ -33,7 +34,8 @@ public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements Spe
       final int minSlotsForInclusionListsRequests,
       final int maxTransactionsBytesPerInclusionList,
       final int maxSignedInclusionListSize,
-      final int inclusionListCommitteeSize) {
+      final int inclusionListCommitteeSize,
+      final int maxOmissionClaims) {
     super(specConfig);
     this.inclusionListDueBps = inclusionListDueBps;
     this.maxRequestInclusionList = maxRequestInclusionList;
@@ -41,6 +43,7 @@ public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements Spe
     this.maxTransactionsBytesPerInclusionList = maxTransactionsBytesPerInclusionList;
     this.maxSignedInclusionListSize = maxSignedInclusionListSize;
     this.inclusionListCommitteeSize = inclusionListCommitteeSize;
+    this.maxOmissionClaims = maxOmissionClaims;
   }
 
   @Override
@@ -79,6 +82,11 @@ public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements Spe
   }
 
   @Override
+  public int getMaxOmissionClaims() {
+    return maxOmissionClaims;
+  }
+
+  @Override
   public Optional<SpecConfigHeze> toVersionHeze() {
     return Optional.of(this);
   }
@@ -97,7 +105,8 @@ public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements Spe
         && minSlotsForInclusionListsRequests == that.minSlotsForInclusionListsRequests
         && maxTransactionsBytesPerInclusionList == that.maxTransactionsBytesPerInclusionList
         && maxSignedInclusionListSize == that.maxSignedInclusionListSize
-        && inclusionListCommitteeSize == that.inclusionListCommitteeSize;
+        && inclusionListCommitteeSize == that.inclusionListCommitteeSize
+        && maxOmissionClaims == that.maxOmissionClaims;
   }
 
   @Override
@@ -109,6 +118,7 @@ public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements Spe
         minSlotsForInclusionListsRequests,
         maxTransactionsBytesPerInclusionList,
         maxSignedInclusionListSize,
-        inclusionListCommitteeSize);
+        inclusionListCommitteeSize,
+        maxOmissionClaims);
   }
 }
