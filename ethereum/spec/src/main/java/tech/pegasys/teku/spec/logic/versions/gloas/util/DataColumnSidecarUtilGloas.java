@@ -242,8 +242,8 @@ public class DataColumnSidecarUtilGloas implements DataColumnSidecarUtil {
               if (maybeBlobKzgCommitments.isEmpty()) {
                 return Optional.of(
                     DataColumnSidecarValidationError.BadTiming.format(
-                        "DataColumnSidecar's beacon_block_root %s does not correspond to a known block",
-                        beaconBlockRoot));
+                        "DataColumnSidecar's beacon_block_root %s does not correspond to a known block at slot %s",
+                        beaconBlockRoot, dataColumnSidecar.getSlot()));
               }
               final SszList<SszKZGCommitment> blobKzgCommitments = maybeBlobKzgCommitments.get();
               final Optional<DataColumnSidecarValidationError> maybeVerifyDataColumnSidecarResult =
