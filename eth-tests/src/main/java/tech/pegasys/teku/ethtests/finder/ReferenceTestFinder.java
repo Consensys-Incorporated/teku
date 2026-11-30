@@ -112,22 +112,6 @@ public class ReferenceTestFinder {
             "gloas - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_previous_epoch",
             "gloas - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_current_epoch",
             "gloas - minimal - fork_choice/reorg - include_votes_another_empty_chain_without_enough_ffg_votes_current_epoch",
-            // TODO: https://github.com/ethereum/consensus-specs/pull/5838
-            // enable after selecting sync committees by message slot (consensus-specs#5838)
-            "altair - minimal - networking/gossip_sync_committee_contribution_and_proof - gossip_sync_committee_contribution_and_proof__missed_period_boundary_slot",
-            "bellatrix - minimal - networking/gossip_sync_committee_contribution_and_proof - gossip_sync_committee_contribution_and_proof__missed_period_boundary_slot",
-            "capella - minimal - networking/gossip_sync_committee_contribution_and_proof - gossip_sync_committee_contribution_and_proof__missed_period_boundary_slot",
-            "deneb - minimal - networking/gossip_sync_committee_contribution_and_proof - gossip_sync_committee_contribution_and_proof__missed_period_boundary_slot",
-            "electra - minimal - networking/gossip_sync_committee_contribution_and_proof - gossip_sync_committee_contribution_and_proof__missed_period_boundary_slot",
-            "fulu - minimal - networking/gossip_sync_committee_contribution_and_proof - gossip_sync_committee_contribution_and_proof__missed_period_boundary_slot",
-            "gloas - minimal - networking/gossip_sync_committee_contribution_and_proof - gossip_sync_committee_contribution_and_proof__missed_period_boundary_slot",
-            "altair - minimal - networking/gossip_sync_committee_message - gossip_sync_committee_message__missed_period_boundary_slot",
-            "bellatrix - minimal - networking/gossip_sync_committee_message - gossip_sync_committee_message__missed_period_boundary_slot",
-            "capella - minimal - networking/gossip_sync_committee_message - gossip_sync_committee_message__missed_period_boundary_slot",
-            "deneb - minimal - networking/gossip_sync_committee_message - gossip_sync_committee_message__missed_period_boundary_slot",
-            "electra - minimal - networking/gossip_sync_committee_message - gossip_sync_committee_message__missed_period_boundary_slot",
-            "fulu - minimal - networking/gossip_sync_committee_message - gossip_sync_committee_message__missed_period_boundary_slot",
-            "gloas - minimal - networking/gossip_sync_committee_message - gossip_sync_committee_message__missed_period_boundary_slot",
             // TODO: https://github.com/Consensys-Incorporated/teku/issues/10608
             // enable after accepting bids on the parent of a head whose proposer equivocated
             // (consensus-specs#5803)
