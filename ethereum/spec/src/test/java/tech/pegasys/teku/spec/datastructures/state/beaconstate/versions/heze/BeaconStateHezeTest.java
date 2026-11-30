@@ -14,16 +14,19 @@
 package tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
-import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.heze.ExecutionPayloadBidHeze;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.heze.ExecutionPayloadBidSchemaHeze;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields;
-import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 class BeaconStateHezeTest {
@@ -47,7 +50,6 @@ class BeaconStateHezeTest {
     assertThat(schema.getFieldIndex(BeaconStateFields.ETH1_DATA_VOTES)).isEqualTo(-1);
     assertThat(schema.getFieldIndex(BeaconStateFields.ETH1_DEPOSIT_INDEX)).isEqualTo(-1);
     assertThat(schema.getFieldIndex(BeaconStateFields.DEPOSIT_REQUESTS_START_INDEX)).isEqualTo(-1);
-    // Fields after the gaps keep their Gloas tree positions
     assertThat(schema.getTreePosition(schema.getFieldIndex(BeaconStateFields.VALIDATORS)))
         .isEqualTo(11);
     assertThat(
@@ -57,75 +59,119 @@ class BeaconStateHezeTest {
   }
 
   @Test
-  void removedFieldGetters_shouldReturnEmptyValuesAndLogErrors() {
-    final BeaconState state = dataStructureUtil.randomBeaconState();
-
-    try (final LogCaptor logCaptor = LogCaptor.forClass(Eip8015RemovedFields.class)) {
-      final BeaconStateHeze stateHeze = (BeaconStateHeze) state;
-      assertThat(stateHeze.getEth1Data()).isEqualTo(Eip8015RemovedFields.EMPTY_ETH1_DATA);
-      assertThat(stateHeze.getEth1DataVotes()).isEmpty();
-      assertThat(stateHeze.getEth1DepositIndex()).isEqualTo(UInt64.ZERO);
-      assertThat(stateHeze.getDepositRequestsStartIndex()).isEqualTo(UInt64.ZERO);
-
-      assertThat(logCaptor.getErrorLogs())
-          .containsExactly(
-              "Accessed eth1_data, which was removed in Heze (EIP-8015)",
-              "Accessed eth1_data_votes, which was removed in Heze (EIP-8015)",
-              "Accessed eth1_deposit_index, which was removed in Heze (EIP-8015)",
-              "Accessed deposit_requests_start_index, which was removed in Heze (EIP-8015)");
+  void removedFieldGetters_shouldThrow() {
+    final BeaconStateHeze state = (BeaconStateHeze) dataStructureUtil.randomBeaconState();
+    for (final BeaconStateHeze stateHeze :
+        new BeaconStateHeze[] {state, state.createWritableCopy()}) {
+      assertThatThrownBy(stateHeze::getEth1Data)
+          .isInstanceOf(UnsupportedOperationException.class)
+          .hasMessage("eth1_data field was removed in Heze");
+      assertThatThrownBy(stateHeze::getEth1DataVotes)
+          .isInstanceOf(UnsupportedOperationException.class)
+          .hasMessage("eth1_data_votes field was removed in Heze");
+      assertThatThrownBy(stateHeze::getEth1DepositIndex)
+          .isInstanceOf(UnsupportedOperationException.class)
+          .hasMessage("eth1_deposit_index field was removed in Heze");
+      assertThatThrownBy(stateHeze::getDepositRequestsStartIndex)
+          .isInstanceOf(UnsupportedOperationException.class)
+          .hasMessage("deposit_requests_start_index field was removed in Heze");
     }
   }
 
   @Test
-  void removedFieldWrites_shouldNotChangeStateAndLogErrors() {
+  void removedFieldWrites_shouldThrow() {
     final BeaconState state = dataStructureUtil.randomBeaconState();
+    final MutableBeaconStateHeze mutableState = (MutableBeaconStateHeze) state.createWritableCopy();
+    final var votes =
+        TestSpecFactory.createMinimalGloas()
+            .getGenesisSchemaDefinitions()
+            .getBeaconStateSchema()
+            .getEth1DataVotesSchema()
+            .getDefault();
 
-    try (final LogCaptor logCaptor = LogCaptor.forClass(Eip8015RemovedFields.class)) {
-      final BeaconState updatedState =
-          state.updated(
-              mutableState -> {
-                final MutableBeaconStateHeze mutableStateHeze =
-                    (MutableBeaconStateHeze) mutableState;
-                mutableStateHeze.setEth1Data(dataStructureUtil.randomEth1Data());
-                mutableStateHeze.getEth1DataVotes().append(dataStructureUtil.randomEth1Data());
-                mutableStateHeze.setEth1DataVotes(Eip8015RemovedFields.EMPTY_ETH1_DATA_VOTES);
-                mutableStateHeze.setEth1DepositIndex(UInt64.valueOf(5));
-                mutableStateHeze.setDepositRequestsStartIndex(UInt64.valueOf(5));
-              });
-
-      assertThat(updatedState.hashTreeRoot()).isEqualTo(state.hashTreeRoot());
-      assertThat(logCaptor.getErrorLogs()).hasSize(5);
-    }
+    assertThatThrownBy(() -> mutableState.setEth1Data(dataStructureUtil.randomEth1Data()))
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("eth1_data field was removed in Heze");
+    assertThatThrownBy(() -> mutableState.setEth1DataVotes(votes))
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("eth1_data_votes field was removed in Heze");
+    assertThatThrownBy(() -> mutableState.setEth1DepositIndex(UInt64.valueOf(5)))
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("eth1_deposit_index field was removed in Heze");
+    assertThatThrownBy(() -> mutableState.setDepositRequestsStartIndex(UInt64.valueOf(5)))
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("deposit_requests_start_index field was removed in Heze");
+    assertThat(mutableState.hashTreeRoot()).isEqualTo(state.hashTreeRoot());
   }
 
   @Test
-  void eth1DataVotesSchema_shouldReturnEmptyListSchemaAndLogError() {
-    try (final LogCaptor logCaptor = LogCaptor.forClass(Eip8015RemovedFields.class)) {
-      assertThat(schema.getEth1DataVotesSchema())
-          .isEqualTo(Eip8015RemovedFields.EMPTY_ETH1_DATA_VOTES.getSchema());
-      assertThat(logCaptor.getErrorLogs())
-          .containsExactly("Accessed eth1_data_votes, which was removed in Heze (EIP-8015)");
-    }
+  void eth1DataVotesSchema_shouldThrow() {
+    assertThatThrownBy(schema::getEth1DataVotesSchema)
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("eth1_data_votes field was removed in Heze");
   }
 
   @Test
   void toString_shouldNotAccessRemovedFields() {
     final BeaconState state = dataStructureUtil.randomBeaconState();
 
-    try (final LogCaptor logCaptor = LogCaptor.forClass(Eip8015RemovedFields.class)) {
-      assertThat(state.toString()).doesNotContain("eth1_data").contains("validators");
-      assertThat(state.createWritableCopy().toString()).doesNotContain("eth1_data");
-      assertThat(logCaptor.getErrorLogs()).isEmpty();
-    }
+    assertThat(state.toString())
+        .doesNotContain("eth1_data", "eth1_deposit_index", "deposit_requests_start_index")
+        .contains("validators");
+    assertThat(state.createWritableCopy().toString()).doesNotContain("eth1_data");
   }
 
   @Test
-  void sszRoundTrip_shouldPreserveState() {
+  void copyCommonFields_shouldNotAccessRemovedFields() {
     final BeaconState state = dataStructureUtil.randomBeaconState();
 
-    final BeaconState deserialized = schema.sszDeserialize(state.sszSerialize());
+    final BeaconState copiedState =
+        state.updated(target -> BeaconStateFields.copyCommonFieldsFromSource(target, state));
+    final BeaconState rematerializedState =
+        state.updated(
+            target ->
+                BeaconStateFields.copyCommonFieldsFromSourceUsingTargetSchemas(target, state));
+
+    assertThat(copiedState.hashTreeRoot()).isEqualTo(state.hashTreeRoot());
+    assertThat(rematerializedState.hashTreeRoot()).isEqualTo(state.hashTreeRoot());
+  }
+
+  @Test
+  void sszRoundTrip_shouldPreserveStateAndHezeBid() {
+    final ExecutionPayloadBidSchemaHeze bidSchema =
+        SchemaDefinitionsHeze.required(spec.getGenesisSchemaDefinitions())
+            .getExecutionPayloadBidSchema();
+    final ExecutionPayloadBidHeze bid =
+        bidSchema.create(
+            dataStructureUtil.randomBytes32(),
+            dataStructureUtil.randomBytes32(),
+            dataStructureUtil.randomBytes32(),
+            dataStructureUtil.randomBytes32(),
+            dataStructureUtil.randomEth1Address(),
+            dataStructureUtil.randomUInt64(),
+            dataStructureUtil.randomBuilderIndex(),
+            dataStructureUtil.randomSlot(),
+            dataStructureUtil.randomUInt64(),
+            dataStructureUtil.randomUInt64(),
+            dataStructureUtil.randomBlobKzgCommitments(bidSchema.getBlobKzgCommitmentsSchema()),
+            dataStructureUtil.randomBytes32(),
+            bidSchema.getInclusionListBitsSchema().ofBits(0, 2));
+    final BeaconState state =
+        dataStructureUtil.stateBuilderHeze(10, 10, 10).latestExecutionPayloadBid(bid).build();
+
+    final BeaconStateGloas deserialized = schema.sszDeserialize(state.sszSerialize());
 
     assertThat(deserialized).isInstanceOf(BeaconStateHeze.class);
+    assertThat(
+            schema.getChildSchema(
+                schema.getFieldIndex(BeaconStateFields.LATEST_EXECUTION_PAYLOAD_BID)))
+        .isSameAs(
+            SchemaDefinitionsHeze.required(spec.getGenesisSchemaDefinitions())
+                .getExecutionPayloadBidSchema());
+    assertThat(deserialized.getLatestExecutionPayloadBid())
+        .isInstanceOf(ExecutionPayloadBidHeze.class);
+    assertThat(deserialized.getLatestExecutionPayloadBid().getOptionalInclusionListBits())
+        .contains(bid.getInclusionListBits());
     assertThat(deserialized.hashTreeRoot()).isEqualTo(state.hashTreeRoot());
   }
 }

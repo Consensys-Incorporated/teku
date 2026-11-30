@@ -103,8 +103,7 @@ public class RewardsAndPenaltiesCalculatorAltair extends RewardsAndPenaltiesCalc
     // Cache baseRewardPerIncrement - while it is also cached in transition caches,
     // looking it up from there for every single validator is quite expensive.
     final UInt64 baseRewardPerIncrement =
-        beaconStateAccessorsAltair.getBaseRewardPerIncrement(
-            stateAltair, beaconStateAccessorsAltair.getPreviousEpoch(stateAltair));
+        beaconStateAccessorsAltair.getBaseRewardPerIncrement(stateAltair);
     for (int i = 0; i < statusList.size(); i++) {
       final ValidatorStatus validator = statusList.get(i);
       if (!validator.isEligibleValidator()) {
@@ -168,7 +167,8 @@ public class RewardsAndPenaltiesCalculatorAltair extends RewardsAndPenaltiesCalc
   public void processInactivityPenaltyDeltas(final RewardAndPenaltyDeltas deltas) {
     final List<ValidatorStatus> statusList = validatorStatuses.getStatuses();
     final SszUInt64List inactivityScores = stateAltair.getInactivityScores();
-    final UInt64 penaltyDenominator = getInactivityPenaltyDenominator();
+    final UInt64 penaltyDenominator =
+        specConfigAltair.getInactivityScoreBias().times(getInactivityPenaltyQuotient());
     for (int i = 0; i < statusList.size(); i++) {
       final ValidatorStatus validator = statusList.get(i);
       if (!validator.isEligibleValidator()) {
@@ -184,10 +184,6 @@ public class RewardsAndPenaltiesCalculatorAltair extends RewardsAndPenaltiesCalc
       final UInt64 penalty = penaltyNumerator.dividedBy(penaltyDenominator);
       deltas.getDelta(i).penalize(RewardComponent.INACTIVITY, penalty);
     }
-  }
-
-  protected UInt64 getInactivityPenaltyDenominator() {
-    return specConfigAltair.getInactivityScoreBias().times(getInactivityPenaltyQuotient());
   }
 
   protected UInt64 getInactivityPenaltyQuotient() {

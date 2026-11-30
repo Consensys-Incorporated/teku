@@ -222,10 +222,12 @@ public class BeaconStateBuilderGloas
   public BeaconStateBuilderGloas latestExecutionPayloadBid(
       final ExecutionPayloadBid latestExecutionPayloadBid) {
     checkNotNull(latestExecutionPayloadBid);
+    final ExecutionPayloadBidSchema<? extends ExecutionPayloadBid> bidSchema =
+        SchemaDefinitionsGloas.required(spec.getSchemaDefinitions()).getExecutionPayloadBidSchema();
     this.latestExecutionPayloadBid =
-        SchemaDefinitionsGloas.required(spec.getSchemaDefinitions())
-            .getExecutionPayloadBidSchema()
-            .createFromExecutionPayloadBid(latestExecutionPayloadBid);
+        bidSchema.equals(latestExecutionPayloadBid.getSchema())
+            ? bidSchema.createFromBackingNode(latestExecutionPayloadBid.getBackingNode())
+            : bidSchema.createFromExecutionPayloadBid(latestExecutionPayloadBid);
     return this;
   }
 

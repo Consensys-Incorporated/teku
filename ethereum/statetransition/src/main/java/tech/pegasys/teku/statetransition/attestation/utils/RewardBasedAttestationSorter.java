@@ -209,25 +209,13 @@ public class RewardBasedAttestationSorter {
     }
   }
 
-  // Base rewards are priced at the attestation's target epoch (EIP-8198), which is either the
-  // current or the previous epoch
-  private final Int2ObjectOpenHashMap<UInt64> currentEpochBaseRewardCache =
-      new Int2ObjectOpenHashMap<>();
-  private final Int2ObjectOpenHashMap<UInt64> previousEpochBaseRewardCache =
+  private final Int2ObjectOpenHashMap<UInt64> validatorBaseRewardCache =
       new Int2ObjectOpenHashMap<>();
 
-  private UInt64 getValidatorBaseRewards(final int index, final boolean isCurrentEpoch) {
-    final Int2ObjectOpenHashMap<UInt64> cache =
-        isCurrentEpoch ? currentEpochBaseRewardCache : previousEpochBaseRewardCache;
-    return cache.computeIfAbsent(
+  private UInt64 getValidatorBaseRewards(final int index) {
+    return validatorBaseRewardCache.computeIfAbsent(
         index,
-        k ->
-            beaconStateAccessors.getBaseReward(
-                state,
-                k,
-                isCurrentEpoch
-                    ? beaconStateAccessors.getCurrentEpoch(state)
-                    : beaconStateAccessors.getPreviousEpoch(state)));
+        k -> BeaconStateAccessorsAltair.required(beaconStateAccessors).getBaseReward(state, k));
   }
 
   private PooledAttestationWithRewardInfo initializeRewardInfo(
@@ -262,8 +250,7 @@ public class RewardBasedAttestationSorter {
           epochParticipation.getParticipation(attestingIndexInt);
       byte newParticipationFlags = 0;
 
-      final UInt64 baseReward =
-          getValidatorBaseRewards(attestingIndexInt, attestation.isCurrentEpoch);
+      final UInt64 baseReward = getValidatorBaseRewards(attestingIndexInt);
 
       if (attestation.timelySource
           && !miscHelpers.hasFlag(previousParticipationFlags, TIMELY_SOURCE_FLAG_INDEX)) {

@@ -256,6 +256,11 @@ public class BeaconStateSchemaGloas
     return new BeaconStateSchemaGloas(specConfig, schemaRegistry);
   }
 
+  public static BeaconStateSchemaGloas create(
+      final SpecConfig specConfig, final String schemaName, final SchemaRegistry schemaRegistry) {
+    return new BeaconStateSchemaGloas(schemaName, specConfig, schemaRegistry);
+  }
+
   public static BeaconStateSchemaGloas required(final BeaconStateSchema<?, ?> schema) {
     checkArgument(
         schema instanceof BeaconStateSchemaGloas,

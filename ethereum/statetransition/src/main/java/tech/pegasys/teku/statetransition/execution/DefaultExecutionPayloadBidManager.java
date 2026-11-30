@@ -17,12 +17,15 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentNavigableMap;
 import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
@@ -35,6 +38,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszBitvector;
 import tech.pegasys.teku.infrastructure.subscribers.Subscribers;
+import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecVersion;
@@ -58,7 +62,9 @@ import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
 import tech.pegasys.teku.statetransition.util.PendingPool;
 import tech.pegasys.teku.statetransition.util.ShufflingDependentRootUtil;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidGossipValidator;
+import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidValidator;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
+import tech.pegasys.teku.storage.client.ValidatorIsConnectedProvider;
 
 public class DefaultExecutionPayloadBidManager
     implements ExecutionPayloadBidManager,
@@ -69,8 +75,14 @@ public class DefaultExecutionPayloadBidManager
 
   private static final Logger LOG = LogManager.getLogger();
 
+  // Bids kept only for local block production bypass the gossip bid limit, so the signature checks
+  // a builder can trigger for a slot and parent are bounded separately
+  static final int MAX_LOCAL_ONLY_BIDS_PER_BUILDER_AND_PARENT = 32;
+
   private final Spec spec;
   private final ExecutionPayloadBidGossipValidator executionPayloadBidGossipValidator;
+  private final ExecutionPayloadBidValidator executionPayloadBidValidator;
+  private final ValidatorIsConnectedProvider validatorIsConnectedProvider;
   private final ExecutionPayloadBidCircuitBreaker executionPayloadBidCircuitBreaker;
   private final ReceivedExecutionPayloadBidEventsChannel
       receivedExecutionPayloadBidEventsChannelPublisher;
@@ -80,19 +92,25 @@ public class DefaultExecutionPayloadBidManager
   private final InclusionListStore inclusionListStore;
   private final Supplier<Optional<ReadOnlyForkChoiceStrategy>> forkChoiceStrategySupplier;
   private final boolean considerP2PBidsDuringBlockProduction;
+  private final TimeProvider timeProvider;
 
   private final Subscribers<OperationAddedSubscriber<SignedExecutionPayloadBid>> subscribers =
       Subscribers.create(true);
 
-  // bids are valid for the current and next slot, so they're indexed by bid.slot for pruning;
-  // Sorting bids is only needed during block production, which occurs infrequently. To prevent
-  // unnecessary insertion overhead the rest of the time, we keep them in a standard set.
-  private final ConcurrentNavigableMap<UInt64, Set<SignedExecutionPayloadBid>> bidsBySlot =
-      new ConcurrentSkipListMap<>();
+  // Keep the highest bid for each coverage pattern: newly received ILs can disqualify a revision.
+  private final ConcurrentNavigableMap<UInt64, Map<BidCacheKey, SignedExecutionPayloadBid>>
+      bidsBySlot = new ConcurrentSkipListMap<>();
+
+  // Counts the bids which passed local-only validation, i.e. carried a valid builder signature,
+  // together with the ones still being validated
+  private final ConcurrentNavigableMap<UInt64, Map<BuilderAndParent, Integer>>
+      localOnlyBidCountsBySlot = new ConcurrentSkipListMap<>();
 
   public DefaultExecutionPayloadBidManager(
       final Spec spec,
       final ExecutionPayloadBidGossipValidator executionPayloadBidGossipValidator,
+      final ExecutionPayloadBidValidator executionPayloadBidValidator,
+      final ValidatorIsConnectedProvider validatorIsConnectedProvider,
       final ExecutionPayloadBidCircuitBreaker executionPayloadBidCircuitBreaker,
       final ReceivedExecutionPayloadBidEventsChannel
           receivedExecutionPayloadBidEventsChannelPublisher,
@@ -101,9 +119,12 @@ public class DefaultExecutionPayloadBidManager
       final ExecutionPayloadBidSelector bidSelector,
       final InclusionListStore inclusionListStore,
       final Supplier<Optional<ReadOnlyForkChoiceStrategy>> forkChoiceStrategySupplier,
-      final boolean considerP2PBidsDuringBlockProduction) {
+      final boolean considerP2PBidsDuringBlockProduction,
+      final TimeProvider timeProvider) {
     this.spec = spec;
     this.executionPayloadBidGossipValidator = executionPayloadBidGossipValidator;
+    this.executionPayloadBidValidator = executionPayloadBidValidator;
+    this.validatorIsConnectedProvider = validatorIsConnectedProvider;
     this.executionPayloadBidCircuitBreaker = executionPayloadBidCircuitBreaker;
     this.receivedExecutionPayloadBidEventsChannelPublisher =
         receivedExecutionPayloadBidEventsChannelPublisher;
@@ -113,12 +134,19 @@ public class DefaultExecutionPayloadBidManager
     this.inclusionListStore = inclusionListStore;
     this.forkChoiceStrategySupplier = forkChoiceStrategySupplier;
     this.considerP2PBidsDuringBlockProduction = considerP2PBidsDuringBlockProduction;
+    this.timeProvider = timeProvider;
   }
 
   @Override
   public SafeFuture<InternalValidationResult> validateAndAddBid(
-      final SignedExecutionPayloadBid signedBid, final RemoteBidOrigin remoteBidOrigin) {
-    return validateAndAddBid(signedBid, remoteBidOrigin == RemoteBidOrigin.P2P);
+      final SignedExecutionPayloadBid signedBid,
+      final RemoteBidOrigin remoteBidOrigin,
+      final Optional<UInt64> arrivalTimestamp) {
+    // A bid without an arrival timestamp is being submitted right now
+    return validateAndAddBid(
+        signedBid,
+        remoteBidOrigin == RemoteBidOrigin.P2P,
+        arrivalTimestamp.orElseGet(timeProvider::getTimeInMillis));
   }
 
   @Override
@@ -128,48 +156,164 @@ public class DefaultExecutionPayloadBidManager
   }
 
   private SafeFuture<InternalValidationResult> validateAndAddBid(
-      final SignedExecutionPayloadBid signedBid, final boolean fromNetwork) {
+      final SignedExecutionPayloadBid signedBid,
+      final boolean fromNetwork,
+      final UInt64 receivedAtMillis) {
     return executionPayloadBidGossipValidator
-        .validate(signedBid)
-        .thenApply(
+        .validateForGossip(signedBid, receivedAtMillis)
+        .thenCompose(
             result -> {
-              processValidationResult(signedBid, fromNetwork, result);
-              return result;
+              final InternalValidationResult gossipResult = result.gossipValidationResult();
+              if (gossipResult.isAccept()) {
+                addBid(signedBid);
+              }
+              processValidationResult(signedBid, fromNetwork, receivedAtMillis, gossipResult);
+              if (!result.requiresLocalValidation() || !considerP2PBidsDuringBlockProduction) {
+                return SafeFuture.completedFuture(gossipResult);
+              }
+              // Gossip ignored the bid before checking everything, so a bid found to be invalid by
+              // the local validation is rejected to make sure its sender is penalised
+              return validateForLocalUse(signedBid, receivedAtMillis)
+                  .thenApply(
+                      localResult ->
+                          localResult
+                              .filter(InternalValidationResult::isReject)
+                              .orElse(gossipResult));
             });
+  }
+
+  /**
+   * @return the local validation result, or empty when the bid was not validated
+   */
+  private SafeFuture<Optional<InternalValidationResult>> validateForLocalUse(
+      final SignedExecutionPayloadBid signedBid, final UInt64 receivedAtMillis) {
+    final ExecutionPayloadBid bid = signedBid.getMessage();
+    return SafeFuture.of(
+            () -> {
+              if (!isProposerConnected(bid)) {
+                return SafeFuture.completedFuture(Optional.<InternalValidationResult>empty());
+              }
+              // The allowance is taken before validating, so bids arriving while earlier ones are
+              // still being validated can't exceed the limit
+              if (!tryReserveLocalOnlyBid(bid)) {
+                LOG.debug(
+                    "Bid for slot {} from builder {} not considered for local block production: local-only bid limit of {} reached",
+                    bid.getSlot(),
+                    bid.getBuilderIndex(),
+                    MAX_LOCAL_ONLY_BIDS_PER_BUILDER_AND_PARENT);
+                return SafeFuture.completedFuture(Optional.<InternalValidationResult>empty());
+              }
+              return SafeFuture.of(
+                      () -> executionPayloadBidValidator.validate(signedBid, receivedAtMillis))
+                  .whenException(__ -> releaseLocalOnlyBid(bid))
+                  .thenApply(
+                      result -> {
+                        if (!result.isAccept()) {
+                          releaseLocalOnlyBid(bid);
+                        }
+                        if (result.isAccept()) {
+                          if (executionPayloadBidGossipValidator.isHigherThanHighestBid(bid)) {
+                            addBid(signedBid);
+                          }
+                        } else if (result.isSaveForFuture()) {
+                          addPendingBid(signedBid, receivedAtMillis, true);
+                        } else {
+                          LOG.debug(
+                              "Bid for slot {} from builder {} did not pass validation for local block production: {}",
+                              bid.getSlot(),
+                              bid.getBuilderIndex(),
+                              result);
+                        }
+                        return Optional.of(result);
+                      });
+            })
+        .exceptionally(
+            error -> {
+              LOG.warn(
+                  "Unable to validate bid for local block production at slot {} from builder {}",
+                  bid.getSlot(),
+                  bid.getBuilderIndex(),
+                  error);
+              return Optional.empty();
+            });
+  }
+
+  private boolean tryReserveLocalOnlyBid(final ExecutionPayloadBid bid) {
+    final AtomicBoolean reserved = new AtomicBoolean(false);
+    localOnlyBidCountsBySlot
+        .computeIfAbsent(bid.getSlot(), __ -> new ConcurrentHashMap<>())
+        .compute(
+            builderAndParent(bid),
+            (__, count) -> {
+              final int current = count == null ? 0 : count;
+              if (current >= MAX_LOCAL_ONLY_BIDS_PER_BUILDER_AND_PARENT) {
+                return count;
+              }
+              reserved.set(true);
+              return current + 1;
+            });
+    return reserved.get();
+  }
+
+  private void releaseLocalOnlyBid(final ExecutionPayloadBid bid) {
+    final Map<BuilderAndParent, Integer> counts = localOnlyBidCountsBySlot.get(bid.getSlot());
+    if (counts != null) {
+      counts.computeIfPresent(builderAndParent(bid), (__, count) -> count > 1 ? count - 1 : null);
+    }
+  }
+
+  private static BuilderAndParent builderAndParent(final ExecutionPayloadBid bid) {
+    return new BuilderAndParent(
+        bid.getBuilderIndex(), bid.getParentBlockRoot(), bid.getParentBlockHash());
+  }
+
+  private boolean isProposerConnected(final ExecutionPayloadBid bid) {
+    return executionPayloadBidValidator
+        .getProposerPreferences(bid)
+        .map(
+            preferences ->
+                validatorIsConnectedProvider.isValidatorConnected(
+                    preferences.getValidatorIndex().intValue(), bid.getSlot()))
+        .orElse(false);
   }
 
   private void processValidationResult(
       final SignedExecutionPayloadBid signedBid,
       final boolean fromNetwork,
+      final UInt64 receivedAtMillis,
       final InternalValidationResult result) {
     switch (result.code()) {
       case ACCEPT -> {
-        addBid(signedBid);
         receivedExecutionPayloadBidEventsChannelPublisher.onExecutionPayloadBidValidated(signedBid);
         subscribers.forEach(
             subscriber -> subscriber.onOperationAdded(signedBid, result, fromNetwork));
       }
       case SAVE_FOR_FUTURE -> {
-        final ExecutionPayloadBid executionPayloadBid = signedBid.getMessage();
-        final Optional<Bytes32> dependentRoot =
-            forkChoiceStrategySupplier
-                .get()
-                .flatMap(
-                    forkChoiceStrategy ->
-                        ShufflingDependentRootUtil.getShufflingDependentRoot(
-                            spec,
-                            forkChoiceStrategy,
-                            executionPayloadBid.getParentBlockRoot(),
-                            executionPayloadBid.getSlot()));
-        pendingExecutionPayloadBids.add(new PendingExecutionPayloadBid(signedBid, dependentRoot));
+        addPendingBid(signedBid, receivedAtMillis, false);
       }
       case REJECT, IGNORE ->
           LOG.debug(
-              "Wouldn't consider bid for slot {} from builder {} because it didn't pass gossip validation: {}",
+              "Bid for slot {} from builder {} did not pass gossip validation: {}",
               signedBid.getMessage().getSlot(),
               signedBid.getMessage().getBuilderIndex(),
               result);
     }
+  }
+
+  private void addPendingBid(
+      final SignedExecutionPayloadBid signedBid,
+      final UInt64 receivedAtMillis,
+      final boolean localOnly) {
+    final ExecutionPayloadBid bid = signedBid.getMessage();
+    final Optional<Bytes32> dependentRoot =
+        forkChoiceStrategySupplier
+            .get()
+            .flatMap(
+                strategy ->
+                    ShufflingDependentRootUtil.getShufflingDependentRoot(
+                        spec, strategy, bid.getParentBlockRoot(), bid.getSlot()));
+    pendingExecutionPayloadBids.add(
+        new PendingExecutionPayloadBid(signedBid, dependentRoot, receivedAtMillis, localOnly));
   }
 
   private void addBid(final SignedExecutionPayloadBid signedBid) {
@@ -177,23 +321,46 @@ public class DefaultExecutionPayloadBidManager
     if (!considerP2PBidsDuringBlockProduction) {
       return;
     }
+    final ExecutionPayloadBid bid = signedBid.getMessage();
     bidsBySlot
-        .computeIfAbsent(signedBid.getMessage().getSlot(), __ -> ConcurrentHashMap.newKeySet())
-        .add(signedBid);
+        .computeIfAbsent(bid.getSlot(), __ -> new ConcurrentHashMap<>())
+        .merge(
+            new BidCacheKey(builderAndParent(bid), bid.getOptionalInclusionListBits()),
+            signedBid,
+            (existing, incoming) ->
+                incoming.getMessage().getValue().isGreaterThan(existing.getMessage().getValue())
+                    ? incoming
+                    : existing);
   }
 
   private void retryPendingBids(final Collection<PendingExecutionPayloadBid> pendingBids) {
-    // As with non-deferred bids, gossip validation accepts the first valid bid for each
-    // (slot, builder index). Reconsider ordering if the spec allows multiple bids per tuple.
+    // Gossip validation accepts several bids from a builder for the same slot and parent, up to its
+    // bid limit, as long as each one beats the highest bid seen. Retry the highest value bids first
+    // so lower bids are ignored where possible, instead of being forwarded and using up the limit.
     // Deferred gossip was ignored by gossipsub, so accepted retries must be explicitly published.
-    pendingBids.forEach(
-        pendingBid -> validateAndAddBid(pendingBid.signedBid(), false).finishError(LOG));
+    // Local-only deferrals must not re-enter gossip validation, even after seen-state eviction.
+    pendingBids.stream()
+        .sorted(Comparator.comparing(DefaultExecutionPayloadBidManager::bidValue).reversed())
+        .forEach(
+            pendingBid -> {
+              final SafeFuture<?> validation =
+                  pendingBid.localOnly()
+                      ? validateForLocalUse(pendingBid.signedBid(), pendingBid.receivedAtMillis())
+                      : validateAndAddBid(
+                          pendingBid.signedBid(), false, pendingBid.receivedAtMillis());
+              validation.finishError(LOG);
+            });
+  }
+
+  private static UInt64 bidValue(final PendingExecutionPayloadBid pendingBid) {
+    return pendingBid.signedBid().getMessage().getValue();
   }
 
   @Override
   public void onSlot(final UInt64 slot) {
     // bids are valid for the current and next slot, so anything below the current slot is stale
     bidsBySlot.headMap(slot, false).clear();
+    localOnlyBidCountsBySlot.headMap(slot, false).clear();
     pendingExecutionPayloadBids.onSlot(slot);
     // PendingPool prunes historical items only once per epoch, so remove stale bids before retrying
     pendingExecutionPayloadBids.removeItemsMatching(
@@ -392,7 +559,7 @@ public class DefaultExecutionPayloadBidManager
    */
   @VisibleForTesting
   Set<RemoteBid> getP2PBidsForSlot(final UInt64 slot) {
-    return bidsBySlot.getOrDefault(slot, Collections.emptySet()).stream()
+    return bidsBySlot.getOrDefault(slot, Collections.emptyMap()).values().stream()
         .map(p2pBid -> new RemoteBid(p2pBid, p2pBid.getMessage().getValue(), Optional.empty()))
         .collect(Collectors.toUnmodifiableSet());
   }
@@ -432,4 +599,10 @@ public class DefaultExecutionPayloadBidManager
         .getSignedExecutionPayloadBidSchema()
         .create(bid, BLSSignature.infinity());
   }
+
+  private record BuilderAndParent(
+      UInt64 builderIndex, Bytes32 parentBlockRoot, Bytes32 parentBlockHash) {}
+
+  private record BidCacheKey(
+      BuilderAndParent builderAndParent, Optional<SszBitvector> inclusionListBits) {}
 }

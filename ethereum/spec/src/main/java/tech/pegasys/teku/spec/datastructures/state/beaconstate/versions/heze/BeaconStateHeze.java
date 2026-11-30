@@ -16,38 +16,33 @@ package tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
-import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
 
 /**
  * Heze removes {@code eth1_data}, {@code eth1_data_votes}, {@code eth1_deposit_index} and {@code
- * deposit_requests_start_index} (EIP-8015). Their accessors return empty values and log an error.
+ * deposit_requests_start_index} (EIP-8015). Their legacy accessors throw when called.
  */
 public interface BeaconStateHeze extends BeaconStateGloas {
 
   @Override
   default Eth1Data getEth1Data() {
-    Eip8015RemovedFields.logAccess(BeaconStateFields.ETH1_DATA);
-    return Eip8015RemovedFields.EMPTY_ETH1_DATA;
+    throw new UnsupportedOperationException("eth1_data field was removed in Heze");
   }
 
   @Override
   default SszList<Eth1Data> getEth1DataVotes() {
-    Eip8015RemovedFields.logAccess(BeaconStateFields.ETH1_DATA_VOTES);
-    return Eip8015RemovedFields.EMPTY_ETH1_DATA_VOTES;
+    throw new UnsupportedOperationException("eth1_data_votes field was removed in Heze");
   }
 
   @Override
   default UInt64 getEth1DepositIndex() {
-    Eip8015RemovedFields.logAccess(BeaconStateFields.ETH1_DEPOSIT_INDEX);
-    return Eip8015RemovedFields.EMPTY_INDEX;
+    throw new UnsupportedOperationException("eth1_deposit_index field was removed in Heze");
   }
 
   @Override
   default UInt64 getDepositRequestsStartIndex() {
-    Eip8015RemovedFields.logAccess(BeaconStateFields.DEPOSIT_REQUESTS_START_INDEX);
-    return Eip8015RemovedFields.EMPTY_INDEX;
+    throw new UnsupportedOperationException(
+        "deposit_requests_start_index field was removed in Heze");
   }
 
   @Override

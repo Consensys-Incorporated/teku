@@ -14,11 +14,12 @@
 package tech.pegasys.teku.spec.logic.versions.heze.forktransition;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ZERO;
 
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
-import tech.pegasys.infrastructure.logging.LogCaptor;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecVersion;
@@ -29,7 +30,6 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.heze.ExecutionPayload
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.BeaconStateHeze;
-import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
 import tech.pegasys.teku.spec.logic.common.forktransition.StateUpgrade;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
@@ -73,28 +73,45 @@ class HezeStateUpgradeTest {
   }
 
   @Test
-  void shouldFailWhenEth1DepositBridgeIsNotFinished() {
+  void shouldDropEth1BridgeFieldsWithoutAccessingRemovedFields() {
     final BeaconStateGloas preState =
-        createPreState(UInt64.valueOf(10), SpecConfigHeze.UNSET_DEPOSIT_REQUESTS_START_INDEX);
+        createPreState(UInt64.valueOf(64), UInt64.valueOf(64))
+            .updatedGloas(
+                state -> {
+                  state.setEth1Data(dataStructureUtil.randomEth1Data());
+                  state.getEth1DataVotes().set(0, dataStructureUtil.randomEth1Data());
+                });
 
-    assertThatThrownBy(() -> getHezeStateUpgrade().upgrade(preState))
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("Eth1 deposit bridge");
+    final BeaconStateGloas postState = getHezeStateUpgrade().upgrade(preState);
+
+    assertThat(postState).isInstanceOf(BeaconStateHeze.class);
+    assertRemovedEth1Fields(postState);
+    assertThat(postState.getValidators()).isEqualTo(preState.getValidators());
+    assertThat(postState.getPendingDeposits()).isEqualTo(preState.getPendingDeposits());
   }
 
-  @Test
-  void shouldDropRemovedFieldsWithoutAccessingThemOnTheHezeState() {
-    final BeaconStateGloas preState = createPreState(UInt64.valueOf(64), UInt64.valueOf(64));
+  @ParameterizedTest
+  @MethodSource("unfinishedBridgeStartIndices")
+  void shouldUpgradeWithUnfinishedEth1DepositBridge(final UInt64 depositRequestsStartIndex) {
+    final BeaconStateGloas preState = createPreState(UInt64.valueOf(10), depositRequestsStartIndex);
 
-    try (final LogCaptor logCaptor = LogCaptor.forClass(Eip8015RemovedFields.class)) {
-      final BeaconStateGloas postState = getHezeStateUpgrade().upgrade(preState);
+    final BeaconStateGloas postState = getHezeStateUpgrade().upgrade(preState);
 
-      assertThat(postState).isInstanceOf(BeaconStateHeze.class);
-      assertThat(postState.getSchema().getFieldIndex(BeaconStateFields.ETH1_DATA)).isEqualTo(-1);
-      assertThat(postState.getValidators()).isEqualTo(preState.getValidators());
-      assertThat(postState.getPendingDeposits()).isEqualTo(preState.getPendingDeposits());
-      assertThat(logCaptor.getErrorLogs()).isEmpty();
-    }
+    assertRemovedEth1Fields(postState);
+    assertThat(postState.getValidators()).isEqualTo(preState.getValidators());
+    assertThat(postState.getPendingDeposits()).isEqualTo(preState.getPendingDeposits());
+  }
+
+  private static Stream<UInt64> unfinishedBridgeStartIndices() {
+    return Stream.of(SpecConfigHeze.UNSET_DEPOSIT_REQUESTS_START_INDEX, UInt64.valueOf(11), ZERO);
+  }
+
+  private void assertRemovedEth1Fields(final BeaconStateGloas state) {
+    assertThat(state.getSchema().getFieldIndex(BeaconStateFields.ETH1_DATA)).isEqualTo(-1);
+    assertThat(state.getSchema().getFieldIndex(BeaconStateFields.ETH1_DATA_VOTES)).isEqualTo(-1);
+    assertThat(state.getSchema().getFieldIndex(BeaconStateFields.ETH1_DEPOSIT_INDEX)).isEqualTo(-1);
+    assertThat(state.getSchema().getFieldIndex(BeaconStateFields.DEPOSIT_REQUESTS_START_INDEX))
+        .isEqualTo(-1);
   }
 
   private BeaconStateGloas createPreState(

@@ -23,7 +23,6 @@ import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
-import tech.pegasys.teku.spec.datastructures.blocks.blockbody.common.BlockBodyFields;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.altair.SyncAggregate;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodyGloas;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestation;
@@ -36,7 +35,6 @@ import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.SignedBlsToExecutionChange;
 import tech.pegasys.teku.spec.datastructures.operations.SignedVoluntaryExit;
 import tech.pegasys.teku.spec.datastructures.type.SszSignature;
-import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
 
 public class BeaconBlockBodyHezeImpl
     extends Container11<
@@ -111,8 +109,7 @@ public class BeaconBlockBodyHezeImpl
   /** {@code eth1_data} was removed in Heze (EIP-8015). */
   @Override
   public Eth1Data getEth1Data() {
-    Eip8015RemovedFields.logAccess(BlockBodyFields.ETH1_DATA);
-    return Eip8015RemovedFields.EMPTY_ETH1_DATA;
+    throw new UnsupportedOperationException("eth1_data field was removed in Heze");
   }
 
   @Override
@@ -143,8 +140,7 @@ public class BeaconBlockBodyHezeImpl
   /** {@code deposits} was removed in Heze (EIP-8015). */
   @Override
   public SszList<Deposit> getDeposits() {
-    Eip8015RemovedFields.logAccess(BlockBodyFields.DEPOSITS);
-    return Eip8015RemovedFields.EMPTY_DEPOSITS;
+    throw new UnsupportedOperationException("deposits field was removed in Heze");
   }
 
   @Override

@@ -15,9 +15,13 @@ package tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.heze;
 
 import static com.google.common.base.Preconditions.checkNotNull;
 
+import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
+import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBodyBuilder;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodyBuilderGloas;
+import tech.pegasys.teku.spec.datastructures.operations.Deposit;
 import tech.pegasys.teku.spec.datastructures.type.SszSignature;
 
 /** Builds Heze block bodies, which have no {@code eth1_data} or {@code deposits} (EIP-8015). */
@@ -30,6 +34,16 @@ public class BeaconBlockBodyBuilderHeze extends BeaconBlockBodyBuilderGloas {
   @Override
   public boolean supportsEth1DataAndDeposits() {
     return false;
+  }
+
+  @Override
+  public BeaconBlockBodyBuilder eth1Data(final Eth1Data eth1Data) {
+    throw new UnsupportedOperationException("eth1_data field was removed in Heze");
+  }
+
+  @Override
+  public BeaconBlockBodyBuilder deposits(final SszList<Deposit> deposits) {
+    throw new UnsupportedOperationException("deposits field was removed in Heze");
   }
 
   @Override

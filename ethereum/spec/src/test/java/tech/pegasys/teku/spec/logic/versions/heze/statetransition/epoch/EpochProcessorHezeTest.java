@@ -18,7 +18,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
-import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.bls.BLSKeyPair;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.BLSSignature;
@@ -35,7 +34,6 @@ import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDepos
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 import tech.pegasys.teku.spec.datastructures.type.SszSignature;
 import tech.pegasys.teku.spec.datastructures.util.DepositGenerator;
-import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.EpochProcessor;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
@@ -61,16 +59,15 @@ class EpochProcessorHezeTest {
             (long) spec.getGenesisSpecConfig().getEpochsPerEth1VotingPeriod()
                 * spec.getSlotsPerEpoch(UInt64.ZERO));
 
-    try (final LogCaptor logCaptor = LogCaptor.forClass(Eip8015RemovedFields.class)) {
-      final BeaconState genesisState =
-          new GenesisStateBuilder().spec(spec).addMockValidators(16).build();
-      final BeaconState preState =
-          genesisState.updated(state -> state.setSlot(slotsPerVotingPeriod.minus(1)));
+    final BeaconState genesisState =
+        new GenesisStateBuilder().spec(spec).addMockValidators(16).build();
+    final BeaconState preState =
+        genesisState.updated(state -> state.setSlot(slotsPerVotingPeriod.minus(1)));
 
-      epochProcessor.processEpoch(preState);
+    final BeaconState postState = epochProcessor.processEpoch(preState);
 
-      assertThat(logCaptor.getErrorLogs()).isEmpty();
-    }
+    assertThat(postState.getValidators()).hasSize(16);
+    assertThat(postState.getSlot()).isEqualTo(preState.getSlot());
   }
 
   @Test

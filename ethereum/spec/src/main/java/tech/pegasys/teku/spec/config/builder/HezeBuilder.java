@@ -17,9 +17,7 @@ import static com.google.common.base.Preconditions.checkNotNull;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Optional;
 import java.util.function.BiConsumer;
-import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigAndParent;
 import tech.pegasys.teku.spec.config.SpecConfigGloas;
 import tech.pegasys.teku.spec.config.SpecConfigHeze;
@@ -37,29 +35,20 @@ public class HezeBuilder extends BaseForkBuilder
   private Integer inclusionListCommitteeSize;
   private Integer maxSignedInclusionListSize;
 
-  // EIP-8198: optional, defaults to the MIN_EPOCHS_FOR_DATA_COLUMN_SIDECARS_REQUESTS window
-  private Optional<UInt64> minBlobDataRetentionMs = Optional.empty();
-
   HezeBuilder() {}
 
   @Override
   public SpecConfigAndParent<SpecConfigHeze> build(
       final SpecConfigAndParent<SpecConfigGloas> specConfigAndParent) {
-    final SpecConfigGloas gloasConfig = specConfigAndParent.specConfig();
     return SpecConfigAndParent.of(
         new SpecConfigHezeImpl(
-            gloasConfig,
+            specConfigAndParent.specConfig(),
             inclusionListDueBps,
             maxRequestInclusionList,
             minSlotsForInclusionListsRequests,
             maxTransactionsBytesPerInclusionList,
             maxSignedInclusionListSize,
-            inclusionListCommitteeSize,
-            minBlobDataRetentionMs.orElseGet(
-                () ->
-                    UInt64.valueOf(gloasConfig.getMinEpochsForDataColumnSidecarsRequests())
-                        .times(gloasConfig.getSlotsPerEpoch())
-                        .times(gloasConfig.getSlotDurationMillis()))),
+            inclusionListCommitteeSize),
         specConfigAndParent);
   }
 
@@ -98,12 +87,6 @@ public class HezeBuilder extends BaseForkBuilder
   public HezeBuilder maxSignedInclusionListSize(final Integer maxSignedInclusionListSize) {
     checkNotNull(maxSignedInclusionListSize);
     this.maxSignedInclusionListSize = maxSignedInclusionListSize;
-    return this;
-  }
-
-  public HezeBuilder minBlobDataRetentionMs(final UInt64 minBlobDataRetentionMs) {
-    checkNotNull(minBlobDataRetentionMs);
-    this.minBlobDataRetentionMs = Optional.of(minBlobDataRetentionMs);
     return this;
   }
 

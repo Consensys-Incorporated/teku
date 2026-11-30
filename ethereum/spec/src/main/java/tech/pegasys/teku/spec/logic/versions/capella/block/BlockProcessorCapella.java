@@ -33,6 +33,7 @@ import tech.pegasys.teku.spec.config.SpecConfigCapella;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.common.BlockBodyFields;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadHeader;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadSummary;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionList;
@@ -120,6 +121,7 @@ public class BlockProcessorCapella extends BlockProcessorBellatrix {
       final BLSSignatureVerifier signatureVerifier)
       throws BlockProcessingException {
     BeaconState validationState = preState;
+    final BeaconBlockBody body = block.getMessage().getBody();
     final SszList<SignedBlsToExecutionChange> signedBlsToExecutionChanges =
         block
             .getMessage()
@@ -134,10 +136,11 @@ public class BlockProcessorCapella extends BlockProcessorBellatrix {
         verifyBlsToExecutionChangesPreProcessing(
             validationState, signedBlsToExecutionChanges, signatureVerifier);
 
-    if (!blockValidationResult.isValid()) {
+    if (!blockValidationResult.isValid()
+        && body.getSchema().getFieldIndex(BlockBodyFields.DEPOSITS) >= 0) {
       // It's possible that a bls change referred to a validator which is in the
       // pending deposits list, so apply deposits and attempt validation again.
-      final SszList<Deposit> deposits = getDepositsForBlsChangeRetry(block.getMessage().getBody());
+      final SszList<Deposit> deposits = body.getDeposits();
       if (!deposits.isEmpty()) {
         final MutableBeaconStateCapella mutableBeaconStateCapella =
             BeaconStateCapella.required(preState).createWritableCopy();
@@ -149,11 +152,6 @@ public class BlockProcessorCapella extends BlockProcessorBellatrix {
       }
     }
     return blockValidationResult;
-  }
-
-  /** The block's deposits to apply before retrying its BLS to execution change validation. */
-  protected SszList<Deposit> getDepositsForBlsChangeRetry(final BeaconBlockBody body) {
-    return body.getDeposits();
   }
 
   @Override

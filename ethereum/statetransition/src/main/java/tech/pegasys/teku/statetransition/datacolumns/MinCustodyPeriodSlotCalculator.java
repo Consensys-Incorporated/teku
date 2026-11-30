@@ -17,6 +17,7 @@ import java.util.Optional;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.config.SpecConfigFulu;
 
 @FunctionalInterface
 public interface MinCustodyPeriodSlotCalculator {
@@ -30,14 +31,12 @@ public interface MinCustodyPeriodSlotCalculator {
 
     return currentSlot -> {
       final UInt64 currentEpoch = spec.computeEpochAtSlot(currentSlot);
-      return spec.atEpoch(currentEpoch)
-          .miscHelpers()
+      return spec.getSpecConfig(currentEpoch)
           .toVersionFulu()
+          .map(SpecConfigFulu::getMinEpochsForDataColumnSidecarsRequests)
           .map(
-              miscHelpersFulu ->
-                  miscHelpersFulu
-                      .computeDataColumnSidecarRetentionStartEpoch(currentEpoch)
-                      .max(fuluActivationEpoch))
+              custodyPeriodEpochs ->
+                  currentEpoch.minusMinZero(custodyPeriodEpochs).max(fuluActivationEpoch))
           .map(spec::computeStartSlotAtEpoch);
     };
   }

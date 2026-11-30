@@ -192,6 +192,7 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.electra.Withdraw
 import tech.pegasys.teku.spec.datastructures.execution.versions.fulu.BlobsBundleFulu;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionPayloadGloas;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionList;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.SignedInclusionList;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoiceNode;
@@ -1576,9 +1577,13 @@ public final class DataStructureUtil {
     return schema
         .createBlockBody(
             builder -> {
+              builder.randaoReveal(randomSignature());
+              // Preserve the seed sequence used by serialized fixtures.
+              final Eth1Data eth1Data = randomEth1Data();
+              if (builder.supportsEth1DataAndDeposits()) {
+                builder.eth1Data(eth1Data);
+              }
               builder
-                  .randaoReveal(randomSignature())
-                  .eth1Data(randomEth1Data())
                   .graffiti(Bytes32.ZERO)
                   .proposerSlashings(
                       randomSszList(
@@ -1587,12 +1592,14 @@ public final class DataStructureUtil {
                       randomSszList(
                           schema.getAttesterSlashingsSchema(), this::randomAttesterSlashing, 1))
                   .attestations(
-                      randomSszList(schema.getAttestationsSchema(), this::randomAttestation, 3))
-                  .deposits(
-                      randomSszList(schema.getDepositsSchema(), this::randomDepositWithoutIndex, 1))
-                  .voluntaryExits(
-                      randomSszList(
-                          schema.getVoluntaryExitsSchema(), this::randomSignedVoluntaryExit, 1));
+                      randomSszList(schema.getAttestationsSchema(), this::randomAttestation, 3));
+              if (builder.supportsEth1DataAndDeposits()) {
+                builder.deposits(
+                    randomSszList(schema.getDepositsSchema(), this::randomDepositWithoutIndex, 1));
+              }
+              builder.voluntaryExits(
+                  randomSszList(
+                      schema.getVoluntaryExitsSchema(), this::randomSignedVoluntaryExit, 1));
               if (builder.supportsSyncAggregate()) {
                 builder.syncAggregate(randomSyncAggregateIfRequiredBySchema(schema));
               }
@@ -1726,9 +1733,13 @@ public final class DataStructureUtil {
     return schema
         .createBlockBody(
             builder -> {
+              builder.randaoReveal(randomSignature());
+              // Preserve the seed sequence used by serialized fixtures.
+              final Eth1Data eth1Data = randomEth1Data();
+              if (builder.supportsEth1DataAndDeposits()) {
+                builder.eth1Data(eth1Data);
+              }
               builder
-                  .randaoReveal(randomSignature())
-                  .eth1Data(randomEth1Data())
                   .graffiti(Bytes32.ZERO)
                   .proposerSlashings(
                       randomSszList(
@@ -1740,12 +1751,14 @@ public final class DataStructureUtil {
                           1))
                   .attestations(
                       randomSszList(
-                          schema.getAttestationsSchema(), () -> randomAttestation(slot), 3))
-                  .deposits(
-                      randomSszList(schema.getDepositsSchema(), this::randomDepositWithoutIndex, 1))
-                  .voluntaryExits(
-                      randomSszList(
-                          schema.getVoluntaryExitsSchema(), this::randomSignedVoluntaryExit, 1));
+                          schema.getAttestationsSchema(), () -> randomAttestation(slot), 3));
+              if (builder.supportsEth1DataAndDeposits()) {
+                builder.deposits(
+                    randomSszList(schema.getDepositsSchema(), this::randomDepositWithoutIndex, 1));
+              }
+              builder.voluntaryExits(
+                  randomSszList(
+                      schema.getVoluntaryExitsSchema(), this::randomSignedVoluntaryExit, 1));
               if (builder.supportsSyncAggregate()) {
                 builder.syncAggregate(randomSyncAggregateIfRequiredBySchema(schema));
               }
@@ -1797,9 +1810,13 @@ public final class DataStructureUtil {
     return schema
         .createBlockBody(
             builder -> {
+              builder.randaoReveal(randomSignature());
+              // Preserve the seed sequence used by serialized fixtures.
+              final Eth1Data eth1Data = randomEth1Data();
+              if (builder.supportsEth1DataAndDeposits()) {
+                builder.eth1Data(eth1Data);
+              }
               builder
-                  .randaoReveal(randomSignature())
-                  .eth1Data(randomEth1Data())
                   .graffiti(Bytes32.ZERO)
                   .proposerSlashings(
                       randomFullSszList(
@@ -1809,13 +1826,14 @@ public final class DataStructureUtil {
                           schema.getAttesterSlashingsSchema(), () -> randomAttesterSlashing(slot)))
                   .attestations(
                       randomFullSszList(
-                          schema.getAttestationsSchema(), () -> randomAttestation(slot)))
-                  .deposits(
-                      randomFullSszList(
-                          schema.getDepositsSchema(), this::randomDepositWithoutIndex))
-                  .voluntaryExits(
-                      randomFullSszList(
-                          schema.getVoluntaryExitsSchema(), this::randomSignedVoluntaryExit));
+                          schema.getAttestationsSchema(), () -> randomAttestation(slot)));
+              if (builder.supportsEth1DataAndDeposits()) {
+                builder.deposits(
+                    randomFullSszList(schema.getDepositsSchema(), this::randomDepositWithoutIndex));
+              }
+              builder.voluntaryExits(
+                  randomFullSszList(
+                      schema.getVoluntaryExitsSchema(), this::randomSignedVoluntaryExit));
               if (builder.supportsSyncAggregate()) {
                 builder.syncAggregate(randomSyncAggregateIfRequiredBySchema(schema));
               }
@@ -2542,6 +2560,11 @@ public final class DataStructureUtil {
   }
 
   public LightClientHeader randomLightClientHeader(final UInt64 slot) {
+    return randomLightClientHeader(slot, randomBeaconBlockHeader());
+  }
+
+  public LightClientHeader randomLightClientHeader(
+      final UInt64 slot, final BeaconBlockHeader beaconBlockHeader) {
     final LightClientHeaderSchema<?> headerSchema =
         getAltairSchemaDefinitions(slot).getLightClientHeaderSchema();
     final SpecMilestone milestone = spec.atSlot(slot).getMilestone();
@@ -2549,26 +2572,36 @@ public final class DataStructureUtil {
     if (milestone.isGreaterThanOrEqualTo(SpecMilestone.GLOAS)) {
       final LightClientHeaderSchemaGloas gloasSchema = headerSchema.toVersionGloasRequired();
       return gloasSchema.create(
-          randomBeaconBlockHeader(),
+          beaconBlockHeader,
           SszBytes32.of(randomBytes32()),
           randomSszBytes32Vector(gloasSchema.getExecutionBranchSchema(), this::randomBytes32));
     }
     if (milestone.isGreaterThanOrEqualTo(SpecMilestone.CAPELLA)) {
       final LightClientHeaderSchemaCapella capellaSchema = headerSchema.toVersionCapellaRequired();
       return capellaSchema.create(
-          randomBeaconBlockHeader(),
+          beaconBlockHeader,
           randomExecutionPayloadHeader(spec.atSlot(slot)),
           randomSszBytes32Vector(capellaSchema.getExecutionBranchSchema(), this::randomBytes32));
     }
-    return headerSchema.create(randomBeaconBlockHeader());
+    return headerSchema.create(beaconBlockHeader);
   }
 
   public LightClientBootstrap randomLightClientBoostrap(final UInt64 slot) {
+    return randomLightClientBoostrap(slot, randomLightClientHeader(slot));
+  }
+
+  public LightClientBootstrap randomLightClientBoostrapWithHeaderSlot(final UInt64 slot) {
+    return randomLightClientBoostrap(
+        slot, randomLightClientHeader(slot, randomBeaconBlockHeader(slot, randomUInt64())));
+  }
+
+  private LightClientBootstrap randomLightClientBoostrap(
+      final UInt64 slot, final LightClientHeader header) {
     final LightClientBootstrapSchema bootstrapSchema =
         getAltairSchemaDefinitions(slot).getLightClientBootstrapSchema();
 
     return bootstrapSchema.create(
-        randomLightClientHeader(slot),
+        header,
         randomSyncCommittee(),
         randomSszBytes32Vector(
             bootstrapSchema.getSyncCommitteeBranchSchema(), this::randomBytes32));
@@ -3836,6 +3869,41 @@ public final class DataStructureUtil {
     return getGloasSchemaDefinitions(UInt64.valueOf(slot))
         .getSignedExecutionPayloadEnvelopeSchema()
         .create(randomExecutionPayloadEnvelope(UInt64.valueOf(slot)), randomSignature());
+  }
+
+  /** Copies the Gloas payload, applying {@code payloadModifier} on top of the copied fields. */
+  public ExecutionPayload executionPayloadWithModifications(
+      final UInt64 slot,
+      final ExecutionPayload executionPayload,
+      final Consumer<ExecutionPayloadBuilder> payloadModifier) {
+    final ExecutionPayloadGloas payload = ExecutionPayloadGloas.required(executionPayload);
+    return getGloasSchemaDefinitions(slot)
+        .getExecutionPayloadSchema()
+        .createExecutionPayload(
+            builder -> {
+              builder
+                  .parentHash(payload.getParentHash())
+                  .feeRecipient(payload.getFeeRecipient())
+                  .stateRoot(payload.getStateRoot())
+                  .receiptsRoot(payload.getReceiptsRoot())
+                  .logsBloom(payload.getLogsBloom())
+                  .prevRandao(payload.getPrevRandao())
+                  .blockNumber(payload.getBlockNumber())
+                  .gasLimit(payload.getGasLimit())
+                  .gasUsed(payload.getGasUsed())
+                  .timestamp(payload.getTimestamp())
+                  .extraData(payload.getExtraData())
+                  .baseFeePerGas(payload.getBaseFeePerGas())
+                  .blockHash(payload.getBlockHash())
+                  .transactions(
+                      payload.getTransactions().stream().map(Transaction::getBytes).toList())
+                  .withdrawals(payload.getWithdrawals()::asList)
+                  .blobGasUsed(payload::getBlobGasUsed)
+                  .excessBlobGas(payload::getExcessBlobGas)
+                  .blockAccessList(() -> payload.getBlockAccessList().getBytes())
+                  .slotNumber(payload::getSlotNumber);
+              payloadModifier.accept(builder);
+            });
   }
 
   public BlindedExecutionPayloadEnvelope randomBlindedExecutionPayloadEnvelope() {

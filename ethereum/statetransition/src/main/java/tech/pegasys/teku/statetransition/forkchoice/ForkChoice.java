@@ -254,7 +254,6 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
       final Optional<BlockImportPerformance> blockImportPerformance,
       final BlockBroadcastValidator blockBroadcastValidator,
       final ExecutionLayerChannel executionLayer) {
-    recentChainData.setBlockTimelinessIfEmpty(block);
     final ForkChoiceUtil forkChoiceUtil = spec.atSlot(block.getSlot()).getForkChoiceUtil();
     return forkChoiceUtil
         .retrievePreStateRequiredOnBlock(recentChainData.getStore(), block)
@@ -283,6 +282,19 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
       final Optional<ReceivedExecutionPayloadEventsChannel>
           receivedExecutionPayloadEventsChannelPublisher) {
     final Bytes32 blockRoot = signedEnvelope.getBeaconBlockRoot();
+    final Optional<ProtoNodeData> knownPayload =
+        recentChainData
+            .getForkChoiceStrategy()
+            .flatMap(
+                strategy ->
+                    strategy.getBlockData(blockRoot, ForkChoicePayloadStatus.PAYLOAD_STATUS_FULL))
+            .filter(node -> spec.isInclusionListAvailableAtSlot(node.getSlot()));
+    if (knownPayload.isPresent()) {
+      return SafeFuture.completedFuture(
+          knownPayload.get().isOptimistic()
+              ? ExecutionPayloadImportResult.optimisticallySuccessful(signedEnvelope)
+              : ExecutionPayloadImportResult.successful(signedEnvelope));
+    }
     final Optional<AnchorPoint> stateOnlyAnchor =
         recentChainData
             .getLatestFinalized()
@@ -436,13 +448,16 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
       return SafeFuture.completedFuture(InclusionListImportResult.failedEmptyTransaction());
     }
 
+    final int slotDurationMillis =
+        spec.atSlot(inclusionListSlot).getConfig().getSlotDurationMillis();
     final UInt64 timeIntoSlotMillis =
-        store
-            .getTimeInMillis()
-            .minusMinZero(spec.computeTimeMillisAtSlot(currentSlot, store.getGenesisTimeMillis()));
+        store.getTimeInMillis().minusMinZero(store.getGenesisTimeMillis()).mod(slotDurationMillis);
 
     final boolean timely =
         isInclusionListTimely(spec, currentSlot, signedInclusionList, timeIntoSlotMillis);
+    inclusionListStore.prune(
+        currentSlot.minusMinZero(
+            UInt64.valueOf(specConfigHeze.getMinSlotsForInclusionListsRequests()).increment()));
     inclusionListStore.processInclusionList(signedInclusionList, timely);
     return SafeFuture.completedFuture(InclusionListImportResult.success(signedInclusionList));
   }
@@ -918,6 +933,8 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
         blobSidecars,
         earliestBlobSidecarsSlot);
 
+    // Record only successful imports using the same store time as the boost decision
+    recentChainData.setBlockTimelinessAtImport(block, transaction.getTimeInMillis());
     final boolean shouldUpdateProposerBoostRoot =
         preImportHead
             .filter(
@@ -980,9 +997,10 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
                   "Invalid ExecutionPayload: "
                       + payloadStatus.getValidationError().orElse("No reason provided")));
       reportInvalidExecutionPayload(signedEnvelope, result);
+      // Use the block's own root, so the parent's payload is also invalidated when the latest
+      // valid hash is from before it
       getForkChoiceStrategy()
-          .onExecutionPayloadResult(
-              signedEnvelope.getParentBeaconBlockRoot(), payloadStatus, false);
+          .onExecutionPayloadResult(signedEnvelope.getBeaconBlockRoot(), payloadStatus, false);
       return result;
     }
 
@@ -1041,12 +1059,17 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     if (transaction.getProposerBoostRoot().isPresent()) {
       return false;
     }
+    // is_current_slot
+    final UInt64 currentSlot = spec.getCurrentSlot(transaction);
+    if (!block.getSlot().equals(currentSlot)) {
+      return false;
+    }
     // is_timely
     if (recentChainData.isBlockLate(block.getRoot())) {
       return false;
     }
 
-    final UInt64 currentEpoch = spec.computeEpochAtSlot(spec.getCurrentSlot(transaction));
+    final UInt64 currentEpoch = spec.computeEpochAtSlot(currentSlot);
     final Optional<Bytes32> maybeBlockDependentRoot =
         getShufflingDependentRoot(block, currentEpoch, forkChoiceStrategy);
     final Optional<Bytes32> maybeHeadDependentRoot =

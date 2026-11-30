@@ -8,6 +8,7 @@ on:
     types: [opened,closed,synchronize]
 
 permissions:
+  actions: write # re-run the failed PR check once the contributor signs
   contents: write # 'write' = this repo itself, 'read' = remote repository
   pull-requests: write
   statuses: write
@@ -25,6 +26,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           path-to-signatures: 'signatures/version1/cla.json'
-          path-to-document: 'https://github.com/Consensys/cla/blob/main/CLA.md' 
+          path-to-document: 'https://github.com/Consensys-Incorporated/cla/blob/main/CLA.md' 
           branch: 'cla'
           allowlist: dependabot[bot],ci-protocols-renovate[bot]

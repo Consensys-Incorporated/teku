@@ -272,7 +272,7 @@ class InclusionListStoreTest {
   }
 
   @Test
-  void shouldEvictOldestKeyWhenCacheSizeIsExceeded() {
+  void shouldRetainRecentKeysWhenCacheSizeIsExceeded() {
     final InclusionListStore inclusionListStore = new InclusionListStore(2);
     final SignedInclusionList inclusionList1 =
         createSignedInclusionList(SLOT, VALIDATOR_INDEX, DEPENDENT_ROOT_1);
@@ -285,9 +285,43 @@ class InclusionListStoreTest {
     inclusionListStore.processInclusionList(inclusionList2, true);
     inclusionListStore.processInclusionList(inclusionList3, true);
 
+    assertThat(inclusionListStore.getInclusionLists(keyFor(inclusionList1))).isPresent();
+    assertThat(inclusionListStore.getInclusionLists(keyFor(inclusionList2))).isPresent();
+    assertThat(inclusionListStore.getInclusionLists(keyFor(inclusionList3))).isPresent();
+
+    inclusionListStore.prune(OTHER_SLOT);
+
     assertThat(inclusionListStore.getInclusionLists(keyFor(inclusionList1))).isEmpty();
     assertThat(inclusionListStore.getInclusionLists(keyFor(inclusionList2))).isPresent();
     assertThat(inclusionListStore.getInclusionLists(keyFor(inclusionList3))).isPresent();
+  }
+
+  @Test
+  void shouldRetainEquivocationsUnderCachePressureUntilTheirSlotExpires() {
+    final InclusionListStore store = new InclusionListStore(1);
+    final SignedInclusionList first =
+        createSignedInclusionList(SLOT, VALIDATOR_INDEX, DEPENDENT_ROOT_1);
+    final Transaction transaction =
+        inclusionListSchema.getTransactionSchema().fromBytes(Bytes.of(1));
+    store.prune(SLOT);
+    store.processInclusionList(first, true);
+    store.processInclusionList(
+        createSignedInclusionList(SLOT, VALIDATOR_INDEX, DEPENDENT_ROOT_1, List.of(transaction)),
+        false);
+    store.processInclusionList(
+        createSignedInclusionList(SLOT, OTHER_VALIDATOR_INDEX, DEPENDENT_ROOT_2), true);
+    store.processInclusionList(
+        createSignedInclusionList(OTHER_SLOT, OTHER_VALIDATOR_INDEX, DEPENDENT_ROOT_3), true);
+    final SlotAndBlockRoot firstKey = keyFor(first);
+
+    assertThat(store.getInclusionLists(firstKey)).isPresent();
+    assertThat(store.isInclusionListEquivocator(firstKey, VALIDATOR_INDEX)).isTrue();
+    assertThat(store.getTimelyInclusionLists(firstKey)).isEmpty();
+
+    store.prune(OTHER_SLOT);
+
+    assertThat(store.getInclusionLists(firstKey)).isEmpty();
+    assertThat(store.isInclusionListEquivocator(firstKey, VALIDATOR_INDEX)).isFalse();
   }
 
   private SignedInclusionList createSignedInclusionList(

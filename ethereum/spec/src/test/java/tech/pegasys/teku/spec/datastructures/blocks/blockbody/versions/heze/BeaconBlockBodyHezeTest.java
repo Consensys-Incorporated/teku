@@ -14,16 +14,21 @@
 package tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.heze;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
-import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.common.BlockBodyFields;
-import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodyGloas;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.heze.ExecutionPayloadBidHeze;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.heze.ExecutionPayloadBidSchemaHeze;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 class BeaconBlockBodyHezeTest {
@@ -35,11 +40,12 @@ class BeaconBlockBodyHezeTest {
 
   @Test
   void schema_shouldLeaveGapsForRemovedFields() {
-    assertThat(schema.getActiveFields())
-        .isEqualTo(
-            new boolean[] {
-              true, false, true, true, true, true, false, true, true, true, true, true, true
-            });
+    final boolean[] expectedActiveFields = new boolean[13];
+    IntStream.range(0, 13).forEach(i -> expectedActiveFields[i] = true);
+    expectedActiveFields[1] = false;
+    expectedActiveFields[6] = false;
+
+    assertThat(schema.getActiveFields()).isEqualTo(expectedActiveFields);
     assertThat(schema.getFieldIndex(BlockBodyFields.ETH1_DATA)).isEqualTo(-1);
     assertThat(schema.getFieldIndex(BlockBodyFields.DEPOSITS)).isEqualTo(-1);
     assertThat(schema.getTreePosition(schema.getFieldIndex(BlockBodyFields.GRAFFITI))).isEqualTo(2);
@@ -84,27 +90,95 @@ class BeaconBlockBodyHezeTest {
   }
 
   @Test
-  void removedFieldGetters_shouldReturnEmptyValuesAndLogErrors() {
-    final BeaconBlockBody body = dataStructureUtil.randomBeaconBlockBody();
+  void randomFullBody_shouldNotRequireRemovedFields() {
+    final BeaconBlockBody body = dataStructureUtil.randomFullBeaconBlockBody(UInt64.ZERO);
 
-    try (final LogCaptor logCaptor = LogCaptor.forClass(Eip8015RemovedFields.class)) {
-      assertThat(body.getEth1Data()).isEqualTo(Eip8015RemovedFields.EMPTY_ETH1_DATA);
-      assertThat(body.getDeposits()).isEmpty();
-
-      assertThat(logCaptor.getErrorLogs())
-          .containsExactly(
-              "Accessed eth1_data, which was removed in Heze (EIP-8015)",
-              "Accessed deposits, which was removed in Heze (EIP-8015)");
-    }
+    assertThat(body).isInstanceOf(BeaconBlockBodyHezeImpl.class);
+    assertThat(body.getSchema().getFieldIndex(BlockBodyFields.DEPOSITS)).isEqualTo(-1);
   }
 
   @Test
-  void sszRoundTrip_shouldPreserveBody() {
+  void randomBlindedBody_shouldNotRequireRemovedFields() {
+    final BeaconBlockBody body = dataStructureUtil.randomBlindedBeaconBlockBody(UInt64.ZERO);
+
+    assertThat(body).isInstanceOf(BeaconBlockBodyHezeImpl.class);
+    assertThat(body.getSchema().getFieldIndex(BlockBodyFields.DEPOSITS)).isEqualTo(-1);
+  }
+
+  @Test
+  void removedFieldGetters_shouldThrow() {
     final BeaconBlockBody body = dataStructureUtil.randomBeaconBlockBody();
 
-    final BeaconBlockBody deserialized = schema.sszDeserialize(body.sszSerialize());
+    assertThatThrownBy(body::getEth1Data)
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("eth1_data field was removed in Heze");
+    assertThatThrownBy(body::getDeposits)
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("deposits field was removed in Heze");
+  }
+
+  @Test
+  void depositsSchema_shouldThrow() {
+    assertThatThrownBy(schema::getDepositsSchema)
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("deposits field was removed in Heze");
+  }
+
+  @Test
+  void builder_shouldRejectRemovedFields() {
+    final var builder = spec.getGenesisSchemaDefinitions().createBeaconBlockBodyBuilder();
+    final var deposits =
+        TestSpecFactory.createMinimalGloas()
+            .getGenesisSchemaDefinitions()
+            .getDepositsSchema()
+            .getDefault();
+
+    assertThatThrownBy(() -> builder.eth1Data(dataStructureUtil.randomEth1Data()))
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("eth1_data field was removed in Heze");
+    assertThatThrownBy(() -> builder.deposits(deposits))
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("deposits field was removed in Heze");
+  }
+
+  @Test
+  void sszRoundTrip_shouldPreserveBodyAndHezeBid() {
+    final ExecutionPayloadBidSchemaHeze bidSchema =
+        SchemaDefinitionsHeze.required(spec.getGenesisSchemaDefinitions())
+            .getExecutionPayloadBidSchema();
+    final ExecutionPayloadBidHeze bid =
+        bidSchema.create(
+            dataStructureUtil.randomBytes32(),
+            dataStructureUtil.randomBytes32(),
+            dataStructureUtil.randomBytes32(),
+            dataStructureUtil.randomBytes32(),
+            dataStructureUtil.randomEth1Address(),
+            dataStructureUtil.randomUInt64(),
+            dataStructureUtil.randomBuilderIndex(),
+            dataStructureUtil.randomSlot(),
+            dataStructureUtil.randomUInt64(),
+            dataStructureUtil.randomUInt64(),
+            dataStructureUtil.randomBlobKzgCommitments(bidSchema.getBlobKzgCommitmentsSchema()),
+            dataStructureUtil.randomBytes32(),
+            bidSchema.getInclusionListBitsSchema().ofBits(0, 2));
+    final BeaconBlockBody body =
+        dataStructureUtil.randomBeaconBlockBody(
+            builder ->
+                builder.signedExecutionPayloadBid(
+                    dataStructureUtil.randomSignedExecutionPayloadBid(bid)));
+
+    final BeaconBlockBodyGloas deserialized = schema.sszDeserialize(body.sszSerialize());
 
     assertThat(deserialized).isInstanceOf(BeaconBlockBodyHezeImpl.class);
+    assertThat(deserialized.getSignedExecutionPayloadBid().getMessage())
+        .isInstanceOf(ExecutionPayloadBidHeze.class);
+    assertThat(deserialized.getSignedExecutionPayloadBid().getMessage().getSchema())
+        .isSameAs(
+            SchemaDefinitionsHeze.required(spec.getGenesisSchemaDefinitions())
+                .getExecutionPayloadBidSchema());
+    assertThat(
+            deserialized.getSignedExecutionPayloadBid().getMessage().getOptionalInclusionListBits())
+        .contains(bid.getInclusionListBits());
     assertThat(deserialized.hashTreeRoot()).isEqualTo(body.hashTreeRoot());
   }
 }

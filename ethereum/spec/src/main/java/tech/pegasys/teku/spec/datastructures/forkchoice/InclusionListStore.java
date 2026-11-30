@@ -16,18 +16,20 @@ package tech.pegasys.teku.spec.datastructures.forkchoice;
 import static com.google.common.base.Preconditions.checkArgument;
 
 import it.unimi.dsi.fastutil.ints.IntList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
-import tech.pegasys.teku.infrastructure.collections.LimitedMap;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszBitvector;
 import tech.pegasys.teku.infrastructure.ssz.collections.impl.SszByteListImpl;
 import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszBitvectorSchema;
@@ -37,16 +39,19 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionLi
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.SignedInclusionList;
 
 public class InclusionListStore {
-  private final LimitedMap<SlotAndBlockRoot, Map<UInt64, InclusionListEntry>> inclusionListsByKey;
-  private final LimitedMap<SlotAndBlockRoot, Set<UInt64>> equivocatedValidatorIndicesByKey;
+  private final NavigableMap<SlotAndBlockRoot, Map<UInt64, InclusionListEntry>>
+      inclusionListsByKey = new TreeMap<>();
+  private final Map<SlotAndBlockRoot, Set<UInt64>> equivocatedValidatorIndicesByKey =
+      new HashMap<>();
+  private final int cacheSize;
+  private UInt64 earliestSlotToRetain = UInt64.ZERO;
   private final ReadWriteLock lock = new ReentrantReadWriteLock();
   private final Lock readLock = lock.readLock();
   private final Lock writeLock = lock.writeLock();
 
   public InclusionListStore(final int cacheSize) {
     checkArgument(cacheSize > 0, "Cache size must be positive");
-    inclusionListsByKey = LimitedMap.createSynchronizedNatural(cacheSize);
-    equivocatedValidatorIndicesByKey = LimitedMap.createSynchronizedNatural(cacheSize);
+    this.cacheSize = cacheSize;
   }
 
   public void processInclusionList(
@@ -60,6 +65,7 @@ public class InclusionListStore {
       final UInt64 validatorIndex = inclusionList.getValidatorIndex();
       if (!inclusionLists.containsKey(validatorIndex)) {
         inclusionLists.put(validatorIndex, new InclusionListEntry(signedInclusionList, timely));
+        pruneToCacheSize();
         return;
       }
 
@@ -73,6 +79,27 @@ public class InclusionListStore {
       }
     } finally {
       writeLock.unlock();
+    }
+  }
+
+  /**
+   * The cache limit is soft: required slots and their equivocation records must survive pressure.
+   */
+  public void prune(final UInt64 earliestSlotToRetain) {
+    writeLock.lock();
+    try {
+      this.earliestSlotToRetain = this.earliestSlotToRetain.max(earliestSlotToRetain);
+      pruneToCacheSize();
+    } finally {
+      writeLock.unlock();
+    }
+  }
+
+  private void pruneToCacheSize() {
+    while (inclusionListsByKey.size() > cacheSize
+        && inclusionListsByKey.firstKey().getSlot().isLessThan(earliestSlotToRetain)) {
+      final SlotAndBlockRoot key = inclusionListsByKey.pollFirstEntry().getKey();
+      equivocatedValidatorIndicesByKey.remove(key);
     }
   }
 

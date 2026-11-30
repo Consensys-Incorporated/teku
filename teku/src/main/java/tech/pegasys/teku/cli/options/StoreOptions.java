@@ -40,7 +40,9 @@ public class StoreOptions {
       hidden = true,
       names = {"--Xstore-inclusion-list-cache-size"},
       paramLabel = "<INTEGER>",
-      description = "Number of inclusion lists to cache in memory",
+      description =
+          "Target number of slot/dependent-root inclusion list entries to cache in memory, "
+              + "subject to the minimum retention window",
       arity = "1")
   private int inclusionListCacheSize = StoreConfig.DEFAULT_INCLUSION_LIST_CACHE_SIZE;
 

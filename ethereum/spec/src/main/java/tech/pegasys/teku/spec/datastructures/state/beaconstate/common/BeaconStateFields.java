@@ -162,11 +162,13 @@ public enum BeaconStateFields implements SszFieldName {
     state.setStateRoots(source.getStateRoots());
     // historical_roots stays a bounded primitive (Bytes32) list across the upgrade
     state.setHistoricalRoots(source.getHistoricalRoots());
-    // Eth1
-    state.setEth1Data(source.getEth1Data());
-    // eth1_data_votes schema is unchanged across the upgrade (bounded list), so copy directly.
-    state.setEth1DataVotes(source.getEth1DataVotes());
-    state.setEth1DepositIndex(source.getEth1DepositIndex());
+    // Eth1 (removed in Heze by EIP-8015)
+    if (state.getSchema().getFieldIndex(ETH1_DATA) >= 0) {
+      state.setEth1Data(source.getEth1Data());
+      // eth1_data_votes schema is unchanged across the upgrade (bounded list), so copy directly.
+      state.setEth1DataVotes(source.getEth1DataVotes());
+      state.setEth1DepositIndex(source.getEth1DepositIndex());
+    }
     // Registry
     state.setValidators(
         BeaconStateListFieldMigration.rematerialize(

@@ -31,7 +31,6 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
-import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.ethereum.pow.api.DepositTreeSnapshot;
 import tech.pegasys.teku.ethereum.pow.api.DepositsFromBlockEvent;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -52,7 +51,6 @@ import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.electra.MutableBeaconStateElectra;
 import tech.pegasys.teku.spec.datastructures.util.DepositUtil;
-import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
 import tech.pegasys.teku.spec.datastructures.util.MerkleTree;
 import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
@@ -90,10 +88,13 @@ public class DepositProviderTest {
         dataStructureUtil
             .randomBeaconState(UInt64.valueOf(1234))
             .updated(
-                mutableState ->
+                mutableState -> {
+                  if (milestone.isLessThan(SpecMilestone.HEZE)) {
                     // no votes
                     mutableState.setEth1DataVotes(
-                        SszListSchema.create(Eth1Data.SSZ_SCHEMA, 32).of()));
+                        SszListSchema.create(Eth1Data.SSZ_SCHEMA, 32).of());
+                  }
+                });
     depositProvider =
         new DepositProvider(
             new StubMetricsSystem(),
@@ -238,12 +239,9 @@ public class DepositProviderTest {
     when(store.getLatestFinalized()).thenReturn(anchorPoint);
     when(anchorPoint.getState()).thenAnswer(__ -> state);
 
-    try (final LogCaptor logCaptor = LogCaptor.forClass(Eip8015RemovedFields.class)) {
-      depositProvider.onNewFinalizedCheckpoint(
-          new Checkpoint(UInt64.ONE, Bytes32.fromHexString("0x01")), false);
+    depositProvider.onNewFinalizedCheckpoint(
+        new Checkpoint(UInt64.ONE, Bytes32.fromHexString("0x01")), false);
 
-      assertThat(logCaptor.getErrorLogs()).isEmpty();
-    }
     assertThat(depositProvider.getDepositMapSize()).isEqualTo(20);
     verifyNoInteractions(storageUpdateChannel);
   }

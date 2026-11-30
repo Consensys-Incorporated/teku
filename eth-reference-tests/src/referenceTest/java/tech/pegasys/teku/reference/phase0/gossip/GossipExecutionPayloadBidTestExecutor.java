@@ -38,6 +38,7 @@ import tech.pegasys.teku.reference.BlsSetting;
 import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBidSchema;
@@ -49,7 +50,6 @@ import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.SignedInclusionList;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
-import tech.pegasys.teku.spec.executionlayer.PayloadStatus;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
@@ -57,17 +57,15 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.statetransition.OperationAddedSubscriber;
 import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
 import tech.pegasys.teku.statetransition.execution.ProposerPreferencesManager;
-import tech.pegasys.teku.statetransition.forkchoice.ForkChoice;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator;
 import tech.pegasys.teku.statetransition.validation.BlockGossipValidator;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidGossipValidator;
+import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidValidator;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadGossipValidator;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.statetransition.validation.ProposerPreferencesGossipValidator;
 import tech.pegasys.teku.statetransition.validation.SignedInclusionListValidator;
-import tech.pegasys.teku.storage.client.RecentChainData;
-import tech.pegasys.teku.storage.store.UpdatableStore;
 
 public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
   private final List<String> testsToSkip;
@@ -137,7 +135,13 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
       // separately via the per-message helper below.
       final UInt64 blockSlotStartMs =
           spec.computeTimeMillisAtSlot(block.getSlot(), ctx.recentChainData.getGenesisTimeMillis());
-      ctx.forkChoice.onTick(blockSlotStartMs, Optional.empty());
+      // A late block is received after its slot's attestation deadline, which is what makes
+      // is_head_late true for it.
+      final UInt64 blockImportTimeMs =
+          blockEntry.isLate()
+              ? blockSlotStartMs.plus(spec.getAttestationDueMillis(block.getSlot()))
+              : blockSlotStartMs;
+      ctx.forkChoice.onTick(blockImportTimeMs, Optional.empty());
       final BlockImportResult importResult =
           safeJoin(
               ctx.forkChoice.onBlock(
@@ -158,10 +162,7 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
         final Path envelopeFile =
             testDefinition.getTestDirectory().resolve(blockEntry.getPayload() + ".ssz_snappy");
         if (Files.exists(envelopeFile)) {
-          applyExecutionPayloadToStore(
-              spec,
-              ctx.recentChainData,
-              ctx.forkChoice,
+          ctx.applyExecutionPayloadToStore(
               loadSsz(
                   testDefinition,
                   blockEntry.getPayload() + ".ssz_snappy",
@@ -207,6 +208,13 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
           @Override
           public UInt64 getCurrentTimeMillis() {
             return validationTimeMs[0];
+          }
+
+          @Override
+          public Bytes32 computeExecutionPayloadBlockHash(final ExecutionPayloadEnvelope envelope) {
+            // The fixtures carry a zero payload block hash, so Teku's content check (not a spec
+            // rule) must treat the declared hash as matching
+            return envelope.getPayload().getBlockHash();
           }
 
           @Override
@@ -294,9 +302,10 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
             spec, gossipValidationHelper, blockGossipValidator, invalidBlockRoots);
     final ExecutionPayloadBidGossipValidator bidValidator =
         new ExecutionPayloadBidGossipValidator(
-            spec,
             gossipValidationHelper,
             proposerPreferencesManager,
+            new ExecutionPayloadBidValidator(
+                spec, gossipValidationHelper, proposerPreferencesManager, ctx.inclusionListStore),
             MIN_BID_INCREMENT_PERCENTAGE,
             ctx.inclusionListStore);
 
@@ -336,7 +345,7 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
         if (result.isAccept()) {
           final ExecutionPayload payload = signedEnvelope.getMessage().getPayload();
           seenExecutionPayloadGasLimits.put(payload.getBlockHash(), payload.getGasLimit());
-          applyExecutionPayloadToStore(spec, ctx.recentChainData, ctx.forkChoice, signedEnvelope);
+          ctx.applyExecutionPayloadToStore(signedEnvelope);
         }
       } else if (messageName.startsWith("inclusion_list_")) {
         final SignedInclusionList signedInclusionList =
@@ -346,14 +355,16 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
                 SchemaDefinitionsHeze.required(schemaDefinitions).getSignedInclusionListSchema()
                     ::sszDeserialize);
         result = safeJoin(inclusionListValidator.validate(signedInclusionList));
-        // As InclusionListManager does, record accepted lists for the bid's inclusivity check
+        // These bid fixtures explicitly seed process_inclusion_list(..., timely=True),
+        // independently
+        // of the gossip receipt time. Reproduce that setup rather than recomputing timeliness.
         if (result.isAccept()) {
-          safeJoin(ctx.forkChoice.onInclusionList(signedInclusionList));
+          ctx.inclusionListStore.processInclusionList(signedInclusionList, true);
         }
       } else if (messageName.startsWith("execution_payload_bid_")) {
         final SignedExecutionPayloadBid signedBid =
             loadSsz(testDefinition, messageName + ".ssz_snappy", signedBidSchema::sszDeserialize);
-        result = safeJoin(bidValidator.validate(signedBid));
+        result = safeJoin(bidValidator.validate(signedBid, validationTimeMs[0]));
       } else {
         throw new AssertionError("Unknown message type for: " + messageName);
       }
@@ -361,36 +372,6 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
       GossipTestContext.assertValidationResult(
           "message " + messageName, message.getExpected(), result);
     }
-  }
-
-  /**
-   * Reveals an execution payload in the store without running full envelope verification, marking
-   * its fork choice node FULL.
-   *
-   * <p>These fixtures reuse a single beacon block across the suite while varying the payload
-   * revealed for it -- the gas limit tests exist precisely to vary the parent payload's gas limit
-   * -- so the payload frequently does not match the gas limit the block's bid committed to. pyspec
-   * builds that store state directly and never verifies it, whereas {@code
-   * ForkChoice#onExecutionPayloadEnvelope} rightly refuses it. Verification is the subject of the
-   * execution payload envelope tests, not these, so the store state is set up directly here.
-   */
-  private static void applyExecutionPayloadToStore(
-      final Spec spec,
-      final RecentChainData recentChainData,
-      final ForkChoice forkChoice,
-      final SignedExecutionPayloadEnvelope signedEnvelope) {
-    final UpdatableStore.StoreTransaction transaction = recentChainData.startStoreTransaction();
-    spec.atSlot(signedEnvelope.getSlot())
-        .getForkChoiceUtil()
-        .applyExecutionPayloadToStore(transaction, signedEnvelope, false);
-    safeJoin(transaction.commit());
-    recentChainData
-        .getStore()
-        .getForkChoiceStrategy()
-        .onExecutionPayloadResult(signedEnvelope.getBeaconBlockRoot(), PayloadStatus.VALID, false);
-    // Recompute the head so it reflects the newly revealed payload; the full envelope import path
-    // does this itself, and without it the chain head keeps the payload status it had before.
-    safeJoin(forkChoice.processHead());
   }
 
   @SuppressWarnings("unused")
@@ -437,6 +418,9 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
       @JsonProperty(value = "payload")
       private String payload;
 
+      @JsonProperty(value = "late", defaultValue = "false")
+      private boolean late;
+
       public String getBlock() {
         return block;
       }
@@ -447,6 +431,10 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
 
       public String getPayload() {
         return payload;
+      }
+
+      public boolean isLate() {
+        return late;
       }
     }
 

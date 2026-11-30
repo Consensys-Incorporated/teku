@@ -39,9 +39,11 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.http.HttpErrorResponse;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.metadata.StateAndMetaData;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.coordinator.Eth1DataProvider;
 
 public class GetEth1DataTest extends AbstractMigratedBeaconHandlerTest {
@@ -85,7 +87,8 @@ public class GetEth1DataTest extends AbstractMigratedBeaconHandlerTest {
             SafeFuture.completedFuture(
                 Optional.of(
                     new StateAndMetaData(
-                        dataStructureUtil.randomBeaconState(),
+                        new DataStructureUtil(TestSpecFactory.createMinimalHeze())
+                            .randomBeaconState(),
                         SpecMilestone.HEZE,
                         false,
                         true,

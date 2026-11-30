@@ -28,7 +28,6 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.SlotCaches;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateSchemaGloas;
-import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
 import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
 
 /**
@@ -76,8 +75,7 @@ public class BeaconStateSchemaHeze extends BeaconStateSchemaGloas {
   /** {@code eth1_data_votes} was removed in Heze (EIP-8015). */
   @Override
   public SszListSchema<Eth1Data, ?> getEth1DataVotesSchema() {
-    Eip8015RemovedFields.logAccess(BeaconStateFields.ETH1_DATA_VOTES);
-    return Eip8015RemovedFields.EMPTY_ETH1_DATA_VOTES.getSchema();
+    throw new UnsupportedOperationException("eth1_data_votes field was removed in Heze");
   }
 
   @Override

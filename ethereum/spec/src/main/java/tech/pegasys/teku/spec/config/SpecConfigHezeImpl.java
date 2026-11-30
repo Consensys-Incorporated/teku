@@ -15,7 +15,6 @@ package tech.pegasys.teku.spec.config;
 
 import java.util.Objects;
 import java.util.Optional;
-import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.SpecMilestone;
 
 public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements SpecConfigHeze {
@@ -26,7 +25,6 @@ public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements Spe
   private final int maxTransactionsBytesPerInclusionList;
   private final int maxSignedInclusionListSize;
   private final int inclusionListCommitteeSize;
-  private final UInt64 minBlobDataRetentionMs;
 
   public SpecConfigHezeImpl(
       final SpecConfigGloas specConfig,
@@ -35,8 +33,7 @@ public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements Spe
       final int minSlotsForInclusionListsRequests,
       final int maxTransactionsBytesPerInclusionList,
       final int maxSignedInclusionListSize,
-      final int inclusionListCommitteeSize,
-      final UInt64 minBlobDataRetentionMs) {
+      final int inclusionListCommitteeSize) {
     super(specConfig);
     this.inclusionListDueBps = inclusionListDueBps;
     this.maxRequestInclusionList = maxRequestInclusionList;
@@ -44,7 +41,6 @@ public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements Spe
     this.maxTransactionsBytesPerInclusionList = maxTransactionsBytesPerInclusionList;
     this.maxSignedInclusionListSize = maxSignedInclusionListSize;
     this.inclusionListCommitteeSize = inclusionListCommitteeSize;
-    this.minBlobDataRetentionMs = minBlobDataRetentionMs;
   }
 
   @Override
@@ -83,11 +79,6 @@ public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements Spe
   }
 
   @Override
-  public UInt64 getMinBlobDataRetentionMs() {
-    return minBlobDataRetentionMs;
-  }
-
-  @Override
   public Optional<SpecConfigHeze> toVersionHeze() {
     return Optional.of(this);
   }
@@ -106,8 +97,7 @@ public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements Spe
         && minSlotsForInclusionListsRequests == that.minSlotsForInclusionListsRequests
         && maxTransactionsBytesPerInclusionList == that.maxTransactionsBytesPerInclusionList
         && maxSignedInclusionListSize == that.maxSignedInclusionListSize
-        && inclusionListCommitteeSize == that.inclusionListCommitteeSize
-        && Objects.equals(minBlobDataRetentionMs, that.minBlobDataRetentionMs);
+        && inclusionListCommitteeSize == that.inclusionListCommitteeSize;
   }
 
   @Override
@@ -119,7 +109,6 @@ public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements Spe
         minSlotsForInclusionListsRequests,
         maxTransactionsBytesPerInclusionList,
         maxSignedInclusionListSize,
-        inclusionListCommitteeSize,
-        minBlobDataRetentionMs);
+        inclusionListCommitteeSize);
   }
 }

@@ -59,7 +59,6 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.Be
 import tech.pegasys.teku.spec.datastructures.type.SszKZGCommitment;
 import tech.pegasys.teku.spec.datastructures.type.SszSignature;
 import tech.pegasys.teku.spec.datastructures.type.SszSignatureSchema;
-import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
 import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
 import tech.pegasys.teku.spec.schemas.registry.SchemaTypes;
 
@@ -87,10 +86,6 @@ public class BeaconBlockBodySchemaHezeImpl
   private static final boolean[] ACTIVE_FIELDS = {
     true, false, true, true, true, true, false, true, true, true, true, true, true
   };
-
-  // `deposits` isn't a field any more, but the schema is still part of the block body schema API
-  private static final SszListSchema<Deposit, ?> DEPOSITS_SCHEMA =
-      Eip8015RemovedFields.EMPTY_DEPOSITS.getSchema();
 
   protected BeaconBlockBodySchemaHezeImpl(
       final String containerName,
@@ -235,7 +230,7 @@ public class BeaconBlockBodySchemaHezeImpl
 
   @Override
   public SszListSchema<Deposit, ?> getDepositsSchema() {
-    return DEPOSITS_SCHEMA;
+    throw new UnsupportedOperationException("deposits field was removed in Heze");
   }
 
   @SuppressWarnings("unchecked")

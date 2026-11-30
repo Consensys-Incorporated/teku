@@ -30,14 +30,9 @@ class P2PConfigTest {
   }
 
   @Test
-  void seenTtl_shouldUseTheLongerSlotDurationAcrossAnEip8198Change() {
-    assertThat(seenTtl(createMinimalWithHezeSlotDuration(5000))).isEqualTo(Duration.ofSeconds(96));
-    assertThat(seenTtl(createMinimalWithHezeSlotDuration(7000))).isEqualTo(Duration.ofSeconds(112));
-  }
-
-  private static Spec createMinimalWithHezeSlotDuration(final int slotDurationMsHeze) {
-    return TestSpecFactory.createMinimalHeze(
-        builder -> builder.hezeForkEpoch(UInt64.ONE).slotDurationMsHeze(slotDurationMsHeze));
+  void seenTtl_shouldCoverTwoEpochsWithHezeScheduled() {
+    assertThat(seenTtl(TestSpecFactory.createMinimalWithHezeForkEpoch(UInt64.ONE)))
+        .isEqualTo(Duration.ofSeconds(96));
   }
 
   private static Duration seenTtl(final Spec spec) {
