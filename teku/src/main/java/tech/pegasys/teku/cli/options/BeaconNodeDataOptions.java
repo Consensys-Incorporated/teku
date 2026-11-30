@@ -237,13 +237,13 @@ public class BeaconNodeDataOptions extends ValidatorClientDataOptions {
   private boolean debugDataDumpingEnabled = DEFAULT_DEBUG_DATA_DUMPING_ENABLED;
 
   @CommandLine.Option(
-      names = {"--Xdata-storage-rocksdb-blob-db-enabled"},
-      hidden = true,
+      names = {"--data-storage-rocksdb-blob-db-enabled"},
       paramLabel = "<BOOLEAN>",
       showDefaultValue = Visibility.ALWAYS,
       description =
           "Enable RocksDB BlobDB for column families containing static data. "
-              + "BlobDB separates large values into blob files, which can reduce write amplification.",
+              + "BlobDB separates large values into blob files, which can reduce write amplification. "
+              + "Only applies when creating a new database; existing databases keep the mode they were created with.",
       fallbackValue = "true",
       arity = "0..1")
   private boolean rocksdbBlobDbEnabled = DEFAULT_ROCKSDB_BLOB_DB_ENABLED;

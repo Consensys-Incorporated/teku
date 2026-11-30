@@ -267,6 +267,7 @@ import tech.pegasys.teku.statetransition.validation.BlockGossipValidator;
 import tech.pegasys.teku.statetransition.validation.BlockValidator;
 import tech.pegasys.teku.statetransition.validation.DataColumnSidecarGossipValidator;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidGossipValidator;
+import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidValidator;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadGossipValidator;
 import tech.pegasys.teku.statetransition.validation.ExecutionProofGossipValidator;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
@@ -1029,11 +1030,14 @@ public class BeaconChainController extends Service implements BeaconChainControl
 
   protected void initExecutionPayloadBidManager() {
     if (spec.isMilestoneSupported(SpecMilestone.GLOAS)) {
+      final ExecutionPayloadBidValidator executionPayloadBidValidator =
+          new ExecutionPayloadBidValidator(
+              spec, gossipValidationHelper, proposerPreferencesManager);
       final ExecutionPayloadBidGossipValidator executionPayloadBidGossipValidator =
           new ExecutionPayloadBidGossipValidator(
-              spec,
               gossipValidationHelper,
               proposerPreferencesManager,
+              executionPayloadBidValidator,
               beaconConfig.p2pConfig().getMinBidIncrementPercentage());
       final ReceivedExecutionPayloadBidEventsChannel
           receivedExecutionPayloadBidEventsChannelPublisher =
@@ -1056,13 +1060,16 @@ public class BeaconChainController extends Service implements BeaconChainControl
           new DefaultExecutionPayloadBidManager(
               spec,
               executionPayloadBidGossipValidator,
+              executionPayloadBidValidator,
+              new ValidatorIsConnectedProviderReference(() -> proposersDataManager),
               executionPayloadBidCircuitBreaker,
               receivedExecutionPayloadBidEventsChannelPublisher,
               poolFactory.createPendingPoolForExecutionPayloadBids(spec),
               builderBidFetcher,
               executionPayloadBidSelector,
               recentChainData::getForkChoiceStrategy,
-              beaconConfig.executionLayerConfig().getConsiderP2PBidsDuringBlockProduction());
+              beaconConfig.executionLayerConfig().getConsiderP2PBidsDuringBlockProduction(),
+              timeProvider);
       proposerPreferencesManager.subscribeOperationAdded(defaultExecutionPayloadBidManager);
       eventChannels.subscribe(SlotEventsChannel.class, defaultExecutionPayloadBidManager);
       eventChannels.subscribe(ReceivedBlockEventsChannel.class, defaultExecutionPayloadBidManager);
@@ -2236,7 +2243,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
             .gossipedPayloadAttestationMessageProcessor(payloadAttestationPool::addRemote)
             .gossipedExecutionPayloadBidProcessor(
                 (signedBid, arrivalTimestamp) ->
-                    executionPayloadBidManager.validateAndAddBid(signedBid, RemoteBidOrigin.P2P))
+                    executionPayloadBidManager.validateAndAddBid(
+                        signedBid, RemoteBidOrigin.P2P, arrivalTimestamp))
             .gossipedProposerPreferencesProcessor(
                 (signedProposerPreferences, arrivalTimestamp) ->
                     proposerPreferencesManager.addRemote(signedProposerPreferences))
