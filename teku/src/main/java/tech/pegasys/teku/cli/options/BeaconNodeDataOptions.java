@@ -237,7 +237,7 @@ public class BeaconNodeDataOptions extends ValidatorClientDataOptions {
   private boolean debugDataDumpingEnabled = DEFAULT_DEBUG_DATA_DUMPING_ENABLED;
 
   @CommandLine.Option(
-      names = {"--Xdata-storage-rocksdb-blob-db-enabled"},
+      names = {"--data-storage-rocksdb-blob-db-enabled"},
       hidden = true,
       paramLabel = "<BOOLEAN>",
       showDefaultValue = Visibility.ALWAYS,
