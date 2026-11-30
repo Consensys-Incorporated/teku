@@ -13,46 +13,65 @@
 
 package tech.pegasys.teku.spec.datastructures.epbs.versions.gloas;
 
+import static com.google.common.base.Preconditions.checkArgument;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.EXECUTION_PAYLOAD_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.EXECUTION_REQUESTS_SCHEMA;
+import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.OMISSION_CLAIMS_SCHEMA;
 
+import java.util.ArrayList;
+import java.util.List;
 import org.apache.tuweni.bytes.Bytes32;
-import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema5;
+import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.ssz.schema.ProgressiveSchemaUtils;
+import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchemas;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszSchema;
+import tech.pegasys.teku.infrastructure.ssz.schema.impl.AbstractSszContainerSchema;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.OmissionClaim;
 import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
 
 public class ExecutionPayloadEnvelopeSchema
-    extends ContainerSchema5<
-        ExecutionPayloadEnvelope,
-        ExecutionPayload,
-        ExecutionRequests,
-        SszUInt64,
-        SszBytes32,
-        SszBytes32> {
-
-  private static final boolean[] ACTIVE_FIELDS = ProgressiveSchemaUtils.allActive(5);
+    extends AbstractSszContainerSchema<ExecutionPayloadEnvelope> {
 
   public ExecutionPayloadEnvelopeSchema(final SchemaRegistry schemaRegistry) {
-    super(
-        "ExecutionPayloadEnvelope",
-        ACTIVE_FIELDS,
-        namedSchema(
-            "payload",
-            SszSchema.as(ExecutionPayload.class, schemaRegistry.get(EXECUTION_PAYLOAD_SCHEMA))),
-        namedSchema(
-            "execution_requests",
-            SszSchema.as(ExecutionRequests.class, schemaRegistry.get(EXECUTION_REQUESTS_SCHEMA))),
-        namedSchema("builder_index", SszPrimitiveSchemas.UINT64_SCHEMA),
-        namedSchema("beacon_block_root", SszPrimitiveSchemas.BYTES32_SCHEMA),
-        namedSchema("parent_beacon_block_root", SszPrimitiveSchemas.BYTES32_SCHEMA));
+    this("ExecutionPayloadEnvelope", schemaRegistry, false);
+  }
+
+  public ExecutionPayloadEnvelopeSchema(
+      final String name, final SchemaRegistry schemaRegistry, final boolean withOmissionClaims) {
+    this(name, getFields(schemaRegistry, withOmissionClaims));
+  }
+
+  private ExecutionPayloadEnvelopeSchema(final String name, final List<NamedSchema<?>> fields) {
+    super(name, ProgressiveSchemaUtils.allActive(fields.size()), fields);
+  }
+
+  private static List<NamedSchema<?>> getFields(
+      final SchemaRegistry schemaRegistry, final boolean withOmissionClaims) {
+    final List<NamedSchema<?>> fields =
+        new ArrayList<>(
+            List.of(
+                namedSchema(
+                    "payload",
+                    SszSchema.as(
+                        ExecutionPayload.class, schemaRegistry.get(EXECUTION_PAYLOAD_SCHEMA))),
+                namedSchema(
+                    "execution_requests",
+                    SszSchema.as(
+                        ExecutionRequests.class, schemaRegistry.get(EXECUTION_REQUESTS_SCHEMA))),
+                namedSchema("builder_index", SszPrimitiveSchemas.UINT64_SCHEMA),
+                namedSchema("beacon_block_root", SszPrimitiveSchemas.BYTES32_SCHEMA),
+                namedSchema("parent_beacon_block_root", SszPrimitiveSchemas.BYTES32_SCHEMA)));
+    if (withOmissionClaims) {
+      fields.add(namedSchema("omission_claims", schemaRegistry.get(OMISSION_CLAIMS_SCHEMA)));
+    }
+    return fields;
   }
 
   public ExecutionPayloadEnvelope create(
@@ -61,8 +80,45 @@ public class ExecutionPayloadEnvelopeSchema
       final UInt64 builderIndex,
       final Bytes32 beaconBlockRoot,
       final Bytes32 parentBeaconBlockRoot) {
+    if (getFieldIndex("omission_claims") >= 0) {
+      return create(
+          payload,
+          executionRequests,
+          builderIndex,
+          beaconBlockRoot,
+          parentBeaconBlockRoot,
+          getOmissionClaimsSchema().getDefault());
+    }
     return new ExecutionPayloadEnvelope(
-        this, payload, executionRequests, builderIndex, beaconBlockRoot, parentBeaconBlockRoot);
+        this,
+        payload,
+        executionRequests,
+        SszUInt64.of(builderIndex),
+        SszBytes32.of(beaconBlockRoot),
+        SszBytes32.of(parentBeaconBlockRoot));
+  }
+
+  public ExecutionPayloadEnvelope create(
+      final ExecutionPayload payload,
+      final ExecutionRequests executionRequests,
+      final UInt64 builderIndex,
+      final Bytes32 beaconBlockRoot,
+      final Bytes32 parentBeaconBlockRoot,
+      final SszList<OmissionClaim> omissionClaims) {
+    checkArgument(getFieldIndex("omission_claims") >= 0, "Omission claims require Heze");
+    return new ExecutionPayloadEnvelope(
+        this,
+        payload,
+        executionRequests,
+        SszUInt64.of(builderIndex),
+        SszBytes32.of(beaconBlockRoot),
+        SszBytes32.of(parentBeaconBlockRoot),
+        omissionClaims);
+  }
+
+  @SuppressWarnings("unchecked")
+  private SszListSchema<OmissionClaim, ?> getOmissionClaimsSchema() {
+    return (SszListSchema<OmissionClaim, ?>) getChildSchema(getFieldIndex("omission_claims"));
   }
 
   @Override

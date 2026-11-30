@@ -30,7 +30,9 @@ import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
@@ -104,6 +106,7 @@ class ForkChoiceNotifierGloasHezeTest {
   private ForkChoiceNode parent;
   private ForkChoiceState forkChoiceState;
   private UInt64 blockSlot;
+  private final Map<UInt64, List<List<Bytes>>> expectedListsBySlot = new HashMap<>();
 
   @BeforeEach
   void setUp(final SpecContext specContext) {
@@ -111,7 +114,7 @@ class ForkChoiceNotifierGloasHezeTest {
     specMilestone = specContext.getSpecMilestone();
     dataStructureUtil = specContext.getDataStructureUtil();
 
-    final StorageSystem storageSystem = InMemoryStorageSystemBuilder.buildDefault(spec);
+    final StorageSystem storageSystem = InMemoryStorageSystemBuilder.buildDefault(64, spec);
     recentChainData = storageSystem.recentChainData();
     genesisRoot = storageSystem.chainUpdater().initializeGenesis().getRoot();
     final SignedBlockAndState head = storageSystem.chainUpdater().advanceChain(UInt64.ONE);
@@ -195,7 +198,16 @@ class ForkChoiceNotifierGloasHezeTest {
     // block production is pinned before any inclusion list is known
     notifier.onForkChoiceUpdated(forkChoiceState, Optional.of(blockSlot));
     final PayloadBuildingAttributes initialAttributes = getLastSentPayloadBuildingAttributes();
-    assertThat(initialAttributes.inclusionListTransactions()).isEmpty();
+    assertThat(initialAttributes.inclusionLists()).allMatch(List::isEmpty);
+    if (isHezeActive()) {
+      assertThat(initialAttributes.inclusionLists())
+          .hasSize(
+              SchemaDefinitionsHeze.required(spec.atSlot(blockSlot).getSchemaDefinitions())
+                  .getExecutionPayloadBidSchema()
+                  .getInclusionListBitsSchema()
+                  .getDefault()
+                  .size());
+    }
 
     // inclusion lists arrive and the payload attributes are refreshed for the pinned production
     storeInclusionLists();
@@ -240,7 +252,7 @@ class ForkChoiceNotifierGloasHezeTest {
       // without inclusion lists, payload attestations due refreshes the attributes as usual
       verify(proposersDataManager, atLeastOnce())
           .calculatePayloadBuildingAttributes(eq(blockSlot), anyBoolean(), any(), eq(false));
-      assertThat(getLastSentPayloadBuildingAttributes().inclusionListTransactions()).isEmpty();
+      assertThat(getLastSentPayloadBuildingAttributes().inclusionLists()).isEmpty();
     }
   }
 
@@ -477,10 +489,10 @@ class ForkChoiceNotifierGloasHezeTest {
 
   private void assertExpectedInclusionListTransactions(final PayloadBuildingAttributes attributes) {
     if (isHezeActive()) {
-      assertThat(attributes.inclusionListTransactions())
-          .containsExactlyInAnyOrder(IL_TX_1, IL_TX_2, IL_TX_3);
+      assertThat(attributes.inclusionLists())
+          .isEqualTo(expectedListsBySlot.get(attributes.proposalSlot()));
     } else {
-      assertThat(attributes.inclusionListTransactions()).isEmpty();
+      assertThat(attributes.inclusionLists()).isEmpty();
     }
   }
 
@@ -503,12 +515,38 @@ class ForkChoiceNotifierGloasHezeTest {
    * because they are for another dependent root or another slot.
    */
   private void storeInclusionLists(final UInt64 inclusionListSlot) {
+    final UInt64 proposalSlot = inclusionListSlot.increment();
+    final BeaconState state =
+        safeJoin(
+                recentChainData.retrieveBlockState(
+                    new SlotAndBlockRoot(proposalSlot, parent.blockRoot())))
+            .orElseThrow();
+    final var committee =
+        TestSpecFactory.createMinimalHeze()
+            .atSlot(proposalSlot)
+            .getInclusionListUtil()
+            .orElseThrow()
+            .getInclusionListCommittee(state, inclusionListSlot);
+    final int[] members = committee.intStream().distinct().limit(3).toArray();
     // early in the chain the shuffling dependent root is the genesis block
-    storeInclusionList(inclusionListSlot, genesisRoot, 0, IL_TX_1, IL_TX_2);
-    storeInclusionList(inclusionListSlot, genesisRoot, 1, IL_TX_2, IL_TX_3);
+    storeInclusionList(inclusionListSlot, genesisRoot, members[0], IL_TX_1, IL_TX_1, IL_TX_2);
+    storeInclusionList(inclusionListSlot, genesisRoot, members[1], IL_TX_2, IL_TX_3);
     storeInclusionList(
-        inclusionListSlot, dataStructureUtil.randomBytes32(), 2, IL_TX_OTHER_DEPENDENT_ROOT);
-    storeInclusionList(inclusionListSlot.increment(), genesisRoot, 2, IL_TX_OTHER_SLOT);
+        inclusionListSlot,
+        dataStructureUtil.randomBytes32(),
+        members[2],
+        IL_TX_OTHER_DEPENDENT_ROOT);
+    storeInclusionList(inclusionListSlot.increment(), genesisRoot, members[2], IL_TX_OTHER_SLOT);
+    expectedListsBySlot.put(
+        proposalSlot,
+        committee
+            .intStream()
+            .<List<Bytes>>mapToObj(
+                index ->
+                    index == members[0]
+                        ? List.of(IL_TX_1, IL_TX_1, IL_TX_2)
+                        : index == members[1] ? List.of(IL_TX_2, IL_TX_3) : List.of())
+            .toList());
   }
 
   private void storeInclusionList(

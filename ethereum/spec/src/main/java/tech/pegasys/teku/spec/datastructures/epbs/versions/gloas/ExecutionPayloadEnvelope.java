@@ -15,8 +15,11 @@ package tech.pegasys.teku.spec.datastructures.epbs.versions.gloas;
 
 import static com.google.common.base.Preconditions.checkState;
 
+import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes32;
-import tech.pegasys.teku.infrastructure.ssz.containers.Container5;
+import tech.pegasys.teku.infrastructure.ssz.SszData;
+import tech.pegasys.teku.infrastructure.ssz.SszList;
+import tech.pegasys.teku.infrastructure.ssz.impl.AbstractSszImmutableContainer;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
@@ -26,31 +29,13 @@ import tech.pegasys.teku.spec.datastructures.epbs.BlockRootAndBuilderIndex;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionPayloadGloas;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.OmissionClaim;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 
-public class ExecutionPayloadEnvelope
-    extends Container5<
-        ExecutionPayloadEnvelope,
-        ExecutionPayload,
-        ExecutionRequests,
-        SszUInt64,
-        SszBytes32,
-        SszBytes32> {
+public class ExecutionPayloadEnvelope extends AbstractSszImmutableContainer {
 
-  ExecutionPayloadEnvelope(
-      final ExecutionPayloadEnvelopeSchema schema,
-      final ExecutionPayload payload,
-      final ExecutionRequests executionRequests,
-      final UInt64 builderIndex,
-      final Bytes32 beaconBlockRoot,
-      final Bytes32 parentBeaconBlockRoot) {
-    super(
-        schema,
-        payload,
-        executionRequests,
-        SszUInt64.of(builderIndex),
-        SszBytes32.of(beaconBlockRoot),
-        SszBytes32.of(parentBeaconBlockRoot));
+  ExecutionPayloadEnvelope(final ExecutionPayloadEnvelopeSchema schema, final SszData... fields) {
+    super(schema, fields);
   }
 
   ExecutionPayloadEnvelope(final ExecutionPayloadEnvelopeSchema type, final TreeNode backingNode) {
@@ -58,23 +43,29 @@ public class ExecutionPayloadEnvelope
   }
 
   public ExecutionPayload getPayload() {
-    return getField0();
+    return getAny(0);
   }
 
   public ExecutionRequests getExecutionRequests() {
-    return getField1();
+    return getAny(1);
   }
 
   public UInt64 getBuilderIndex() {
-    return getField2().get();
+    return this.<SszUInt64>getAny(2).get();
   }
 
   public Bytes32 getBeaconBlockRoot() {
-    return getField3().get();
+    return this.<SszBytes32>getAny(3).get();
   }
 
   public Bytes32 getParentBeaconBlockRoot() {
-    return getField4().get();
+    return this.<SszBytes32>getAny(4).get();
+  }
+
+  public Optional<SszList<OmissionClaim>> getOmissionClaims() {
+    return getSchema().getFieldIndex("omission_claims") >= 0
+        ? Optional.of(getAny(5))
+        : Optional.empty();
   }
 
   public UInt64 getSlot() {
@@ -95,17 +86,30 @@ public class ExecutionPayloadEnvelope
   }
 
   public BlindedExecutionPayloadEnvelope blind(final SchemaDefinitionsGloas schemaDefinitions) {
-    final BlindedExecutionPayloadEnvelope blinded =
+    final var schema = schemaDefinitions.getBlindedExecutionPayloadEnvelopeSchema();
+    final var header =
         schemaDefinitions
-            .getBlindedExecutionPayloadEnvelopeSchema()
-            .create(
-                schemaDefinitions
-                    .getExecutionPayloadHeaderSchema()
-                    .createFromExecutionPayload(getPayload()),
-                getExecutionRequests(),
-                getBuilderIndex(),
-                getBeaconBlockRoot(),
-                getParentBeaconBlockRoot());
+            .getExecutionPayloadHeaderSchema()
+            .createFromExecutionPayload(getPayload());
+    final BlindedExecutionPayloadEnvelope blinded =
+        getOmissionClaims()
+            .map(
+                claims ->
+                    schema.create(
+                        header,
+                        getExecutionRequests(),
+                        getBuilderIndex(),
+                        getBeaconBlockRoot(),
+                        getParentBeaconBlockRoot(),
+                        claims))
+            .orElseGet(
+                () ->
+                    schema.create(
+                        header,
+                        getExecutionRequests(),
+                        getBuilderIndex(),
+                        getBeaconBlockRoot(),
+                        getParentBeaconBlockRoot()));
     checkState(
         blinded.hashTreeRoot().equals(hashTreeRoot()),
         "The blinded root does not match the unblinded root");

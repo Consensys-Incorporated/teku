@@ -45,6 +45,7 @@ import tech.pegasys.teku.ethereum.executionclient.methods.EngineGetPayloadV3;
 import tech.pegasys.teku.ethereum.executionclient.methods.EngineGetPayloadV4;
 import tech.pegasys.teku.ethereum.executionclient.methods.EngineGetPayloadV5;
 import tech.pegasys.teku.ethereum.executionclient.methods.EngineGetPayloadV6;
+import tech.pegasys.teku.ethereum.executionclient.methods.EngineGetPayloadV7;
 import tech.pegasys.teku.ethereum.executionclient.methods.EngineJsonRpcMethod;
 import tech.pegasys.teku.ethereum.executionclient.methods.EngineNewPayloadV1;
 import tech.pegasys.teku.ethereum.executionclient.methods.EngineNewPayloadV2;
@@ -315,7 +316,7 @@ class MilestoneBasedEngineJsonRpcMethodsResolverTest {
   private static Stream<Arguments> hezeMethods() {
     return Stream.of(
         arguments(ENGINE_NEW_PAYLOAD, EngineNewPayloadV6.class),
-        arguments(ENGINE_GET_PAYLOAD, EngineGetPayloadV6.class),
+        arguments(ENGINE_GET_PAYLOAD, EngineGetPayloadV7.class),
         arguments(ENGINE_FORK_CHOICE_UPDATED, EngineForkChoiceUpdatedV5.class),
         arguments(ENGINE_GET_PAYLOAD_BODIES_BY_HASH, EngineGetPayloadBodiesByHashV2.class),
         arguments(ENGINE_GET_INCLUSION_LIST, EngineGetInclusionListV1.class));
@@ -349,6 +350,7 @@ class MilestoneBasedEngineJsonRpcMethodsResolverTest {
             "engine_newPayloadV4",
             "engine_getPayloadV5",
             "engine_getPayloadV6",
+            "engine_getPayloadV7",
             "engine_newPayloadV1",
             "engine_newPayloadV2",
             "engine_getPayloadBodiesByHashV2",

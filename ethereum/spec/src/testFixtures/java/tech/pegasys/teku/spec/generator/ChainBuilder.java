@@ -61,6 +61,7 @@ import tech.pegasys.teku.spec.datastructures.execution.BlobAndCellProofs;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadHeader;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.OmissionClaim;
 import tech.pegasys.teku.spec.datastructures.interop.GenesisStateBuilder;
 import tech.pegasys.teku.spec.datastructures.interop.MockStartValidatorKeyPairFactory;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.BlobIdentifier;
@@ -816,6 +817,7 @@ public class ChainBuilder {
             options.getKzgCommitments(),
             options.getPayloadAttestations(),
             options.getParentExecutionRequests(),
+            options.getOmissionClaims(),
             options.isBuildOnEmptyParentEnabled(),
             options.isSkipStateTransitionEnabled()));
   }
@@ -881,6 +883,7 @@ public class ChainBuilder {
                   blobs,
                   options.getPayloadAttestations(),
                   options.getParentExecutionRequests(),
+                  options.getOmissionClaims(),
                   options.isBuildOnEmptyParentEnabled(),
                   options.isSkipStateTransitionEnabled()));
     } else {
@@ -905,6 +908,7 @@ public class ChainBuilder {
                   options.getKzgCommitments(),
                   options.getPayloadAttestations(),
                   options.getParentExecutionRequests(),
+                  options.getOmissionClaims(),
                   options.isBuildOnEmptyParentEnabled(),
                   options.isSkipStateTransitionEnabled()));
     }
@@ -995,6 +999,7 @@ public class ChainBuilder {
                   blobs,
                   options.getPayloadAttestations(),
                   options.getParentExecutionRequests(),
+                  options.getOmissionClaims(),
                   options.isBuildOnEmptyParentEnabled(),
                   options.isSkipStateTransitionEnabled()));
     } else {
@@ -1019,6 +1024,7 @@ public class ChainBuilder {
                   options.getKzgCommitments(),
                   options.getPayloadAttestations(),
                   options.getParentExecutionRequests(),
+                  options.getOmissionClaims(),
                   options.isBuildOnEmptyParentEnabled(),
                   options.isSkipStateTransitionEnabled()));
     }
@@ -1171,6 +1177,7 @@ public class ChainBuilder {
     private Optional<SszList<SszKZGCommitment>> kzgCommitments = Optional.empty();
     private Optional<SszList<PayloadAttestation>> payloadAttestations = Optional.empty();
     private Optional<ExecutionRequests> parentExecutionRequests = Optional.empty();
+    private Optional<SszList<OmissionClaim>> omissionClaims = Optional.empty();
     private Optional<List<Blob>> blobs = Optional.empty();
     private Optional<List<BlobSidecar>> blobSidecars = Optional.empty();
     private Optional<List<DataColumnSidecar>> dataColumnSidecars = Optional.empty();
@@ -1259,6 +1266,11 @@ public class ChainBuilder {
     public BlockOptions setParentExecutionRequests(
         final ExecutionRequests parentExecutionRequests) {
       this.parentExecutionRequests = Optional.of(parentExecutionRequests);
+      return this;
+    }
+
+    public BlockOptions setOmissionClaims(final SszList<OmissionClaim> omissionClaims) {
+      this.omissionClaims = Optional.of(omissionClaims);
       return this;
     }
 
@@ -1363,6 +1375,10 @@ public class ChainBuilder {
 
     public Optional<ExecutionRequests> getParentExecutionRequests() {
       return parentExecutionRequests;
+    }
+
+    public Optional<SszList<OmissionClaim>> getOmissionClaims() {
+      return omissionClaims;
     }
 
     public Optional<List<Blob>> getBlobs() {

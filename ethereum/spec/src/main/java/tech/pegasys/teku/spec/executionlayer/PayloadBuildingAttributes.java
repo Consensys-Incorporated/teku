@@ -34,7 +34,7 @@ public record PayloadBuildingAttributes(
     Optional<SignedValidatorRegistration> validatorRegistration,
     Optional<List<Withdrawal>> withdrawals,
     ForkChoiceNode parentBeaconBlock,
-    List<Bytes> inclusionListTransactions) {
+    List<List<Bytes>> inclusionLists) {
 
   public PayloadBuildingAttributes(
       final UInt64 proposerIndex,

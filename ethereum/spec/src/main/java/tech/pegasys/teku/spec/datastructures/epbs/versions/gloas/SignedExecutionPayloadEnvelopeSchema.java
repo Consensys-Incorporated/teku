@@ -27,8 +27,13 @@ public class SignedExecutionPayloadEnvelopeSchema
         SignedExecutionPayloadEnvelope, ExecutionPayloadEnvelope, SszSignature> {
 
   public SignedExecutionPayloadEnvelopeSchema(final SchemaRegistry schemaRegistry) {
+    this("SignedExecutionPayloadEnvelope", schemaRegistry);
+  }
+
+  public SignedExecutionPayloadEnvelopeSchema(
+      final String schemaName, final SchemaRegistry schemaRegistry) {
     super(
-        "SignedExecutionPayloadEnvelope",
+        schemaName,
         namedSchema("message", schemaRegistry.get(EXECUTION_PAYLOAD_ENVELOPE_SCHEMA)),
         namedSchema("signature", SszSignatureSchema.INSTANCE));
   }

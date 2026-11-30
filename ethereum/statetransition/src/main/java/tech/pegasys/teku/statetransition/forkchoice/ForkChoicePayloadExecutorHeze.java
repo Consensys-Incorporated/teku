@@ -14,49 +14,42 @@
 package tech.pegasys.teku.statetransition.forkchoice;
 
 import java.util.List;
+import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.execution.NewPayloadRequest;
 import tech.pegasys.teku.spec.datastructures.execution.Transaction;
-import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionList;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.OmissionClaim;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannel;
 
 class ForkChoicePayloadExecutorHeze extends ForkChoicePayloadExecutorGloas {
 
-  private final List<InclusionList> inclusionLists;
+  private final List<List<Transaction>> inclusionLists;
+  private final SszList<OmissionClaim> omissionClaims;
 
   ForkChoicePayloadExecutorHeze(
       final SignedExecutionPayloadEnvelope signedEnvelope,
       final ExecutionLayerChannel executionLayer,
-      final List<InclusionList> inclusionLists) {
+      final List<List<Transaction>> inclusionLists) {
     super(signedEnvelope, executionLayer);
     this.inclusionLists = inclusionLists;
+    this.omissionClaims = signedEnvelope.getMessage().getOmissionClaims().orElseThrow();
   }
 
   public static ForkChoicePayloadExecutorHeze create(
       final SignedExecutionPayloadEnvelope signedEnvelope,
       final ExecutionLayerChannel executionLayer,
-      final List<InclusionList> inclusionLists) {
+      final List<List<Transaction>> inclusionLists) {
     return new ForkChoicePayloadExecutorHeze(signedEnvelope, executionLayer, inclusionLists);
   }
 
   @Override
   protected NewPayloadRequest preparePayloadToExecute(final NewPayloadRequest payloadToExecute) {
-    if (payloadToExecute.getInclusionList().isPresent()) {
-      return payloadToExecute;
-    }
     return new NewPayloadRequest(
         payloadToExecute.getExecutionPayload(),
         payloadToExecute.getVersionedHashes().orElseThrow(),
         payloadToExecute.getParentBeaconBlockRoot().orElseThrow(),
         payloadToExecute.getExecutionRequests().orElseThrow(),
-        getInclusionListTransactions());
-  }
-
-  private List<Transaction> getInclusionListTransactions() {
-    return inclusionLists.stream()
-        .map(InclusionList::getTransactions)
-        .flatMap(transactions -> transactions.stream())
-        .distinct()
-        .toList();
+        inclusionLists,
+        omissionClaims);
   }
 }

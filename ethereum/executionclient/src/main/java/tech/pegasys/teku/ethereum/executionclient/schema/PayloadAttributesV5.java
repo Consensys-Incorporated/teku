@@ -17,7 +17,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.base.MoreObjects;
 import java.util.List;
 import java.util.Objects;
-import java.util.stream.Collectors;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.bytes.Bytes20;
@@ -26,7 +25,7 @@ import tech.pegasys.teku.spec.executionlayer.PayloadBuildingAttributes;
 
 public class PayloadAttributesV5 extends PayloadAttributesV4 {
 
-  public final List<String> inclusionListTransactions;
+  public final List<List<String>> inclusionLists;
 
   public PayloadAttributesV5(
       final @JsonProperty("timestamp") UInt64 timestamp,
@@ -36,7 +35,7 @@ public class PayloadAttributesV5 extends PayloadAttributesV4 {
       final @JsonProperty("parentBeaconBlockRoot") Bytes32 parentBeaconBlockRoot,
       final @JsonProperty("slotNumber") UInt64 slotNumber,
       final @JsonProperty("targetGasLimit") UInt64 targetGasLimit,
-      final @JsonProperty("inclusionListTransactions") List<String> inclusionListTransactions) {
+      final @JsonProperty("inclusionLists") List<List<String>> inclusionLists) {
     super(
         timestamp,
         prevRandao,
@@ -45,15 +44,15 @@ public class PayloadAttributesV5 extends PayloadAttributesV4 {
         parentBeaconBlockRoot,
         slotNumber,
         targetGasLimit);
-    this.inclusionListTransactions = inclusionListTransactions;
+    this.inclusionLists = inclusionLists;
   }
 
   public static PayloadAttributesV5 fromInternalPayloadBuildingAttributesV5(
       final PayloadBuildingAttributes payloadBuildingAttributes) {
-    final List<String> inclusionListTransactionHexes =
-        payloadBuildingAttributes.inclusionListTransactions().stream()
-            .map(Bytes::toHexString)
-            .collect(Collectors.toList());
+    final List<List<String>> inclusionListHexes =
+        payloadBuildingAttributes.inclusionLists().stream()
+            .map(transactions -> transactions.stream().map(Bytes::toHexString).toList())
+            .toList();
     return new PayloadAttributesV5(
         payloadBuildingAttributes.timestamp(),
         payloadBuildingAttributes.prevRandao(),
@@ -62,7 +61,7 @@ public class PayloadAttributesV5 extends PayloadAttributesV4 {
         payloadBuildingAttributes.parentBeaconBlock().blockRoot(),
         payloadBuildingAttributes.proposalSlot(),
         payloadBuildingAttributes.targetGasLimit(),
-        inclusionListTransactionHexes);
+        inclusionListHexes);
   }
 
   @Override
@@ -77,12 +76,12 @@ public class PayloadAttributesV5 extends PayloadAttributesV4 {
       return false;
     }
     final PayloadAttributesV5 that = (PayloadAttributesV5) o;
-    return Objects.equals(inclusionListTransactions, that.inclusionListTransactions);
+    return Objects.equals(inclusionLists, that.inclusionLists);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(super.hashCode(), inclusionListTransactions);
+    return Objects.hash(super.hashCode(), inclusionLists);
   }
 
   @Override
@@ -95,7 +94,7 @@ public class PayloadAttributesV5 extends PayloadAttributesV4 {
         .add("parentBeaconBlockRoot", parentBeaconBlockRoot)
         .add("slotNumber", slotNumber)
         .add("targetGasLimit", targetGasLimit)
-        .add("inclusionListTransactions", inclusionListTransactions)
+        .add("inclusionLists", inclusionLists)
         .toString();
   }
 }

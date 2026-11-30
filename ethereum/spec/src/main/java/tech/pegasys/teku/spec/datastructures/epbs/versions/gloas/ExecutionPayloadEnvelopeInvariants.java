@@ -105,7 +105,9 @@ public class ExecutionPayloadEnvelopeInvariants {
     }
     final int payloadDataOffset =
         SszType.sszBytesToLength(bytes.slice(envelopeDataOffset, BYTES_PER_LENGTH_OFFSET));
-    if (payloadDataOffset != EXECUTION_PAYLOAD_ENVELOPE_FIXED_PART_SIZE) {
+    if (payloadDataOffset != EXECUTION_PAYLOAD_ENVELOPE_FIXED_PART_SIZE
+        && payloadDataOffset
+            != EXECUTION_PAYLOAD_ENVELOPE_FIXED_PART_SIZE + BYTES_PER_LENGTH_OFFSET) {
       throw new IllegalArgumentException("Unexpected execution payload envelope format");
     }
     final Bytes slotData =

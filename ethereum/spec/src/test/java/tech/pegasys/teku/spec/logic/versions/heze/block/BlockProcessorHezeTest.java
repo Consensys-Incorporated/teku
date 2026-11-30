@@ -91,15 +91,21 @@ class BlockProcessorHezeTest {
   }
 
   @Test
-  void computeNewPayloadRequest_shouldDeduplicateTransactionsWithinAndAcrossLists()
+  void computeNewPayloadRequest_shouldPreserveCommitteePositionsAndDuplicateTransactions()
       throws Exception {
     final var schemas = SchemaDefinitionsHeze.required(spec.getGenesisSchemaDefinitions());
     final var schema = schemas.getInclusionListSchema();
     final var transactionSchema = schema.getTransactionSchema();
+    final BeaconState state = ChainBuilder.create(spec).generateGenesis().getState();
+    final var committee =
+        spec.getGenesisSpec()
+            .getInclusionListUtil()
+            .orElseThrow()
+            .getInclusionListCommittee(state, state.getSlot().minusMinZero(1));
     final InclusionList first =
         schema.create(
             UInt64.ZERO,
-            UInt64.ZERO,
+            UInt64.valueOf(committee.getInt(0)),
             Bytes32.ZERO,
             List.of(
                 transactionSchema.fromBytes(Bytes.of(1)),
@@ -107,7 +113,7 @@ class BlockProcessorHezeTest {
     final InclusionList second =
         schema.create(
             UInt64.ZERO,
-            UInt64.ONE,
+            UInt64.valueOf(committee.getInt(1)),
             Bytes32.ZERO,
             List.of(
                 transactionSchema.fromBytes(Bytes.of(1)),
@@ -123,14 +129,23 @@ class BlockProcessorHezeTest {
     final NewPayloadRequest request =
         spec.getGenesisSpec()
             .getBlockProcessor()
-            .computeNewPayloadRequest(
-                dataStructureUtil.randomBeaconState(), body, Optional.of(List.of(first, second)));
+            .computeNewPayloadRequest(state, body, Optional.of(List.of(first, second)));
 
-    assertThat(request.getInclusionList())
+    assertThat(request.getInclusionLists())
         .hasValueSatisfying(
-            transactions ->
-                assertThat(transactions)
-                    .extracting(Transaction::getBytes)
-                    .containsExactly(Bytes.of(1), Bytes.of(2)));
+            lists -> {
+              assertThat(lists).hasSize(committee.size());
+              for (int position = 0; position < committee.size(); position++) {
+                final var expected =
+                    committee.getInt(position) == committee.getInt(0)
+                        ? first.getTransactions().asList()
+                        : committee.getInt(position) == committee.getInt(1)
+                            ? second.getTransactions().asList()
+                            : List.<Transaction>of();
+                assertThat(lists.get(position)).containsExactlyElementsOf(expected);
+              }
+            });
+    assertThat(request.getOmissionClaims())
+        .contains(schemas.getOmissionClaimsSchema().getDefault());
   }
 }

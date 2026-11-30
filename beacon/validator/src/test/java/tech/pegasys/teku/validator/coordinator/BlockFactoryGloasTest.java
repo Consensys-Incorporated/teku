@@ -18,26 +18,36 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import org.junit.jupiter.api.Test;
-import tech.pegasys.teku.bls.BLSSignatureVerifier;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.ethereum.performance.trackers.BlockPublishingPerformance;
 import tech.pegasys.teku.spec.Spec;
-import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.TestSpecContext;
+import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.BlockContainer;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodyGloas;
 import tech.pegasys.teku.spec.datastructures.blocks.versions.gloas.BlockContentsGloas;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.heze.ExecutionPayloadBidHeze;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
+@TestSpecContext(
+    milestone = {SpecMilestone.GLOAS, SpecMilestone.HEZE},
+    signatureVerifierNoop = true)
 public class BlockFactoryGloasTest extends AbstractBlockFactoryTest {
 
-  private final Spec spec =
-      TestSpecFactory.createMinimalGloas(
-          builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP));
-  private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
+  private Spec spec;
+  private DataStructureUtil dataStructureUtil;
 
-  @Test
+  @BeforeEach
+  void setUpSpec(final SpecContext context) {
+    spec = context.getSpec();
+    dataStructureUtil = context.getDataStructureUtil();
+  }
+
+  @TestTemplate
   void shouldCreateBlock() {
     prepareBlobsBundle(spec, 3);
 
@@ -49,7 +59,7 @@ public class BlockFactoryGloasTest extends AbstractBlockFactoryTest {
     assertThat(blockContainer.getBlock().getBody()).isInstanceOf(BeaconBlockBodyGloas.class);
   }
 
-  @Test
+  @TestTemplate
   void shouldCreateBlockContentsWhenIncludePayloadIsTrue() {
     prepareBlobsBundle(spec, 3);
 
@@ -59,10 +69,19 @@ public class BlockFactoryGloasTest extends AbstractBlockFactoryTest {
 
     assertThat(blockContainer).isInstanceOf(BlockContentsGloas.class);
     assertThat(blockContainer.getExecutionPayloadEnvelope()).isPresent();
+    final var response =
+        cachedExecutionPayloadResult.getPayloadResponseFutureFromLocalFlowRequired().getNow(null);
+    final var envelope = blockContainer.getExecutionPayloadEnvelope().orElseThrow();
+    assertThat(envelope.getPayload()).isEqualTo(response.getExecutionPayload());
+    assertThat(envelope.getOmissionClaims()).isEqualTo(response.getOmissionClaims());
+    if (executionPayloadBid instanceof ExecutionPayloadBidHeze hezeBid) {
+      assertThat(hezeBid.getOmissionClaimsRoot())
+          .isEqualTo(envelope.getOmissionClaims().orElseThrow().hashTreeRoot());
+    }
     assertThat(blockContainer.getBlock().getBody()).isInstanceOf(BeaconBlockBodyGloas.class);
   }
 
-  @Test
+  @TestTemplate
   void unblindSignedBlock_shouldPassthroughUnblindedBlock() {
     final SignedBeaconBlock signedBlock = dataStructureUtil.randomSignedBeaconBlock();
     final SignedBeaconBlock unblindedSignedBlock = assertBlockUnblinded(signedBlock, spec);
@@ -70,7 +89,7 @@ public class BlockFactoryGloasTest extends AbstractBlockFactoryTest {
   }
 
   // this theoretically will never happen, but testing throwing the exception
-  @Test
+  @TestTemplate
   void unblindSignedBlock_shouldFailIfBlockIsBlinded() {
     final SignedBeaconBlock signedBlindedBlock = mock(SignedBeaconBlock.class);
     when(signedBlindedBlock.isBlinded()).thenReturn(true);

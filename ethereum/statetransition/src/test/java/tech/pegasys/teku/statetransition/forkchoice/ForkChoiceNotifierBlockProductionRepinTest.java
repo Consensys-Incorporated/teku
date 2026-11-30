@@ -298,7 +298,7 @@ class ForkChoiceNotifierBlockProductionRepinTest {
         attributes.validatorRegistration(),
         attributes.withdrawals(),
         attributes.parentBeaconBlock(),
-        List.of(Bytes.fromHexString("0x01"), Bytes.fromHexString("0x02")));
+        List.of(List.of(Bytes.fromHexString("0x01"), Bytes.fromHexString("0x02"))));
   }
 
   private static SafeFuture<ForkChoiceUpdatedResult> forkChoiceUpdatedResult(

@@ -41,6 +41,7 @@ import tech.pegasys.teku.ethereum.executionclient.methods.EngineGetPayloadV3;
 import tech.pegasys.teku.ethereum.executionclient.methods.EngineGetPayloadV4;
 import tech.pegasys.teku.ethereum.executionclient.methods.EngineGetPayloadV5;
 import tech.pegasys.teku.ethereum.executionclient.methods.EngineGetPayloadV6;
+import tech.pegasys.teku.ethereum.executionclient.methods.EngineGetPayloadV7;
 import tech.pegasys.teku.ethereum.executionclient.methods.EngineJsonRpcMethod;
 import tech.pegasys.teku.ethereum.executionclient.methods.EngineNewPayloadV1;
 import tech.pegasys.teku.ethereum.executionclient.methods.EngineNewPayloadV2;
@@ -150,7 +151,7 @@ public class MilestoneBasedEngineJsonRpcMethodsResolver implements EngineJsonRpc
     final Map<EngineApiMethod, EngineJsonRpcMethod<?>> methods = new HashMap<>();
 
     methods.put(ENGINE_NEW_PAYLOAD, new EngineNewPayloadV6(executionEngineClient));
-    methods.put(ENGINE_GET_PAYLOAD, new EngineGetPayloadV6(executionEngineClient, spec));
+    methods.put(ENGINE_GET_PAYLOAD, new EngineGetPayloadV7(executionEngineClient, spec));
     methods.put(ENGINE_FORK_CHOICE_UPDATED, new EngineForkChoiceUpdatedV5(executionEngineClient));
     methods.put(
         ENGINE_GET_PAYLOAD_BODIES_BY_HASH,

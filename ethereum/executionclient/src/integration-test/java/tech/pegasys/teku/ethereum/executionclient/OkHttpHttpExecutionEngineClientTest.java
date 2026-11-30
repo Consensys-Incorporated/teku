@@ -28,9 +28,11 @@ import static tech.pegasys.teku.spec.SpecMilestone.DENEB;
 import static tech.pegasys.teku.spec.SpecMilestone.ELECTRA;
 import static tech.pegasys.teku.spec.SpecMilestone.FULU;
 import static tech.pegasys.teku.spec.SpecMilestone.GLOAS;
+import static tech.pegasys.teku.spec.SpecMilestone.HEZE;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -47,21 +49,28 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.units.bigints.UInt256;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.ethereum.events.ExecutionClientEventsChannel;
 import tech.pegasys.teku.ethereum.executionclient.schema.BlobAndProofV1;
 import tech.pegasys.teku.ethereum.executionclient.schema.BlobAndProofV2;
+import tech.pegasys.teku.ethereum.executionclient.schema.BlobsBundleV2;
 import tech.pegasys.teku.ethereum.executionclient.schema.ClientVersionV1;
 import tech.pegasys.teku.ethereum.executionclient.schema.ExecutionPayloadV3;
+import tech.pegasys.teku.ethereum.executionclient.schema.ExecutionPayloadV4;
 import tech.pegasys.teku.ethereum.executionclient.schema.ForkChoiceStateV1;
 import tech.pegasys.teku.ethereum.executionclient.schema.ForkChoiceUpdatedResult;
+import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV7Response;
+import tech.pegasys.teku.ethereum.executionclient.schema.OmissionClaimV1;
 import tech.pegasys.teku.ethereum.executionclient.schema.PayloadAttributesV1;
 import tech.pegasys.teku.ethereum.executionclient.schema.PayloadStatusV1;
+import tech.pegasys.teku.ethereum.executionclient.schema.PayloadStatusV2;
 import tech.pegasys.teku.ethereum.executionclient.schema.Response;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
+import tech.pegasys.teku.infrastructure.bytes.Bytes8;
 import tech.pegasys.teku.infrastructure.json.JsonTestUtil;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -77,7 +86,7 @@ import tech.pegasys.teku.spec.executionlayer.PayloadStatus;
 import tech.pegasys.teku.spec.logic.versions.deneb.types.VersionedHash;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
-@TestSpecContext(milestone = {CAPELLA, DENEB, ELECTRA, FULU, GLOAS})
+@TestSpecContext(milestone = {CAPELLA, DENEB, ELECTRA, FULU, GLOAS, HEZE})
 public class OkHttpHttpExecutionEngineClientTest {
   private static final Logger LOG = LogManager.getLogger();
   private static final Duration DEFAULT_TIMEOUT = Duration.ofMinutes(1);
@@ -460,6 +469,139 @@ public class OkHttpHttpExecutionEngineClientTest {
     assertThat(requestData.get("params"))
         .asInstanceOf(LIST)
         .containsExactly(parentHash.toHexString());
+  }
+
+  @TestTemplate
+  void newPayloadV6_shouldEncodeNestedListsAndClaims() {
+    assumeThat(specMilestone).isEqualTo(HEZE);
+    mockSuccessfulResponse(
+        """
+        {"jsonrpc":"2.0","id":0,"result":{"status":"VALID","latestValidHash":null,
+        "validationError":null,"inclusionListSatisfied":false}}
+        """);
+    final ExecutionPayloadV4 payload =
+        ExecutionPayloadV4.fromInternalExecutionPayload(dataStructureUtil.randomExecutionPayload());
+    final List<VersionedHash> hashes = dataStructureUtil.randomVersionedHashes(2);
+    final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
+    final List<Bytes> requests = List.of(Bytes.fromHexString("0x0102"));
+    final List<List<Bytes>> lists =
+        List.of(List.of(), List.of(Bytes.of(1), Bytes.of(1)), List.of(), List.of(Bytes.of(1)));
+    final Bytes32 transactionHash = dataStructureUtil.randomBytes32();
+
+    final SafeFuture<Response<PayloadStatusV2>> response =
+        eeClient.newPayloadV6(
+            payload,
+            hashes,
+            parentRoot,
+            requests,
+            lists,
+            List.of(new OmissionClaimV1(transactionHash, UInt64.MAX_VALUE)));
+
+    assertThat(response)
+        .succeedsWithin(1, TimeUnit.SECONDS)
+        .matches(
+            result ->
+                result
+                    .payload()
+                    .asInternalExecutionPayload()
+                    .getInclusionListSatisfied()
+                    .equals(Optional.of(false)));
+    final Map<String, Object> data = takeRequest();
+    verifyJsonRpcMethodCall(data, "engine_newPayloadV6");
+    assertThat(data.get("params"))
+        .asInstanceOf(LIST)
+        .hasSize(6)
+        .satisfies(
+            params -> {
+              assertThat(params.get(1))
+                  .isEqualTo(hashes.stream().map(VersionedHash::toHexString).toList());
+              assertThat(params.get(2)).isEqualTo(parentRoot.toHexString());
+              assertThat(params.get(3)).isEqualTo(List.of("0x0102"));
+              assertThat(params.get(4))
+                  .isEqualTo(
+                      List.of(List.of(), List.of("0x01", "0x01"), List.of(), List.of("0x01")));
+              assertThat(params.get(5))
+                  .isEqualTo(
+                      List.of(
+                          Map.of(
+                              "transactionHash",
+                              transactionHash.toHexString(),
+                              "evaluationIndex",
+                              "0xffffffffffffffff")));
+            });
+  }
+
+  @TestTemplate
+  void getPayloadV7_shouldDeserializeClaimsAndUseV7Method() throws Exception {
+    assumeThat(specMilestone).isEqualTo(HEZE);
+    final ExecutionPayloadV4 payload =
+        ExecutionPayloadV4.fromInternalExecutionPayload(dataStructureUtil.randomExecutionPayload());
+    final Bytes32 transactionHash = dataStructureUtil.randomBytes32();
+    mockSuccessfulResponse(
+        objectMapper.writeValueAsString(
+            new JsonRpcResponse(
+                new GetPayloadV7Response(
+                    payload,
+                    UInt256.ONE,
+                    BlobsBundleV2.fromInternalBlobsBundle(dataStructureUtil.randomBlobsBundle()),
+                    false,
+                    List.of(),
+                    List.of(new OmissionClaimV1(transactionHash, UInt64.MAX_VALUE))))));
+
+    final Bytes8 payloadId = Bytes8.fromHexString("0x0102030405060708");
+    final SafeFuture<Response<GetPayloadV7Response>> response = eeClient.getPayloadV7(payloadId);
+
+    assertThat(response)
+        .succeedsWithin(1, TimeUnit.SECONDS)
+        .satisfies(
+            result -> {
+              assertThat(result.payload().executionPayload).isEqualTo(payload);
+              assertThat(result.payload().omissionClaims)
+                  .containsExactly(new OmissionClaimV1(transactionHash, UInt64.MAX_VALUE));
+            });
+    final Map<String, Object> data = takeRequest();
+    verifyJsonRpcMethodCall(data, "engine_getPayloadV7");
+    assertThat(data.get("params")).isEqualTo(List.of(payloadId.toHexString()));
+  }
+
+  @TestTemplate
+  void getPayloadV7_shouldRejectMissingClaims() throws Exception {
+    assumeThat(specMilestone).isEqualTo(HEZE);
+    final ObjectNode body = validGetPayloadV7Response();
+    ((ObjectNode) body.get("result")).remove("omissionClaims");
+    assertInvalidGetPayloadV7Response(body);
+  }
+
+  @TestTemplate
+  void getPayloadV7_shouldRejectNullClaims() throws Exception {
+    assumeThat(specMilestone).isEqualTo(HEZE);
+    final ObjectNode body = validGetPayloadV7Response();
+    ((ObjectNode) body.get("result")).putNull("omissionClaims");
+    assertInvalidGetPayloadV7Response(body);
+  }
+
+  private ObjectNode validGetPayloadV7Response() {
+    return objectMapper.valueToTree(
+        new JsonRpcResponse(
+            new GetPayloadV7Response(
+                ExecutionPayloadV4.fromInternalExecutionPayload(
+                    dataStructureUtil.randomExecutionPayload()),
+                UInt256.ONE,
+                BlobsBundleV2.fromInternalBlobsBundle(dataStructureUtil.randomBlobsBundle()),
+                false,
+                List.of(),
+                List.of())));
+  }
+
+  private void assertInvalidGetPayloadV7Response(final ObjectNode body) throws Exception {
+    mockSuccessfulResponse(objectMapper.writeValueAsString(body));
+    assertThat(eeClient.getPayloadV7(Bytes8.fromHexString("0x0102030405060708")))
+        .succeedsWithin(1, TimeUnit.SECONDS)
+        .satisfies(
+            response -> {
+              assertThat(response.isFailure()).isTrue();
+              assertThat(response.payload()).isNull();
+            });
   }
 
   private void mockSuccessfulResponse(final String responseBody) {

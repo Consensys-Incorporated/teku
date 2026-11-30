@@ -33,6 +33,8 @@ import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV3Response;
 import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV4Response;
 import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV5Response;
 import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV6Response;
+import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV7Response;
+import tech.pegasys.teku.ethereum.executionclient.schema.OmissionClaimV1;
 import tech.pegasys.teku.ethereum.executionclient.schema.PayloadAttributesV1;
 import tech.pegasys.teku.ethereum.executionclient.schema.PayloadAttributesV2;
 import tech.pegasys.teku.ethereum.executionclient.schema.PayloadAttributesV3;
@@ -65,6 +67,8 @@ public interface ExecutionEngineClient {
 
   SafeFuture<Response<GetPayloadV6Response>> getPayloadV6(Bytes8 payloadId);
 
+  SafeFuture<Response<GetPayloadV7Response>> getPayloadV7(Bytes8 payloadId);
+
   SafeFuture<Response<PayloadStatusV1>> newPayloadV1(ExecutionPayloadV1 executionPayload);
 
   SafeFuture<Response<PayloadStatusV1>> newPayloadV2(ExecutionPayloadV2 executionPayload);
@@ -91,7 +95,8 @@ public interface ExecutionEngineClient {
       List<VersionedHash> blobVersionedHashes,
       Bytes32 parentBeaconBlockRoot,
       List<Bytes> executionRequests,
-      List<Bytes> inclusionList);
+      List<List<Bytes>> inclusionLists,
+      List<OmissionClaimV1> omissionClaims);
 
   SafeFuture<Response<ForkChoiceUpdatedResult>> forkChoiceUpdatedV1(
       ForkChoiceStateV1 forkChoiceState, Optional<PayloadAttributesV1> payloadAttributes);

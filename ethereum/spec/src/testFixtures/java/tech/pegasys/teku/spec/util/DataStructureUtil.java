@@ -183,6 +183,7 @@ import tech.pegasys.teku.spec.datastructures.execution.ExecutionProof;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionProofSchema;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsBuilder;
+import tech.pegasys.teku.spec.datastructures.execution.GetPayloadResponse;
 import tech.pegasys.teku.spec.datastructures.execution.Transaction;
 import tech.pegasys.teku.spec.datastructures.execution.versions.capella.Withdrawal;
 import tech.pegasys.teku.spec.datastructures.execution.versions.deneb.BlobsBundleDeneb;
@@ -194,6 +195,8 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDep
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionPayloadGloas;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionList;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.OmissionClaim;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.OmissionClaimSchema;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.SignedInclusionList;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoiceNode;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus;
@@ -2157,7 +2160,7 @@ public final class DataStructureUtil {
             : Optional.empty(),
         randomWithdrawalList(),
         new ForkChoiceNode(randomBytes32(), ForkChoicePayloadStatus.PAYLOAD_STATUS_PENDING),
-        randomInclusionListTransactionsIfSupported(proposalSlot));
+        randomInclusionListsIfSupported(proposalSlot));
   }
 
   public ClientVersion randomClientVersion() {
@@ -3855,6 +3858,17 @@ public final class DataStructureUtil {
   }
 
   public ExecutionPayloadEnvelope randomExecutionPayloadEnvelope(final UInt64 slot) {
+    if (spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.HEZE)) {
+      return getHezeSchemaDefinitions(slot)
+          .getExecutionPayloadEnvelopeSchema()
+          .create(
+              randomExecutionPayload(slot),
+              randomExecutionRequests(slot),
+              randomBuilderIndex(),
+              randomBytes32(),
+              randomBytes32(),
+              randomOmissionClaims(slot));
+    }
     return getGloasSchemaDefinitions(slot)
         .getExecutionPayloadEnvelopeSchema()
         .create(
@@ -3863,6 +3877,50 @@ public final class DataStructureUtil {
             randomBuilderIndex(),
             randomBytes32(),
             randomBytes32());
+  }
+
+  public OmissionClaim randomOmissionClaim() {
+    return new OmissionClaimSchema().create(randomBytes32(), randomUInt64());
+  }
+
+  public SszList<OmissionClaim> randomOmissionClaims() {
+    return randomOmissionClaims(randomSlot());
+  }
+
+  public SszList<OmissionClaim> randomOmissionClaims(final UInt64 slot) {
+    return getHezeSchemaDefinitions(slot)
+        .getOmissionClaimsSchema()
+        .createFromElements(
+            IntStream.range(0, randomInt(1, 5)).mapToObj(__ -> randomOmissionClaim()).toList());
+  }
+
+  public GetPayloadResponse randomGetPayloadResponse() {
+    return randomGetPayloadResponse(randomSlot());
+  }
+
+  public GetPayloadResponse randomGetPayloadResponse(final UInt64 slot) {
+    final ExecutionPayload payload = randomExecutionPayload(slot);
+    return switch (spec.atSlot(slot).getMilestone()) {
+      case HEZE ->
+          new GetPayloadResponse(
+              payload,
+              randomUInt256(),
+              randomBlobsBundle(Optional.empty(), slot),
+              randomBoolean(),
+              randomExecutionRequests(slot),
+              randomOmissionClaims(slot));
+      case ELECTRA, FULU, GLOAS ->
+          new GetPayloadResponse(
+              payload,
+              randomUInt256(),
+              randomBlobsBundle(Optional.empty(), slot),
+              randomBoolean(),
+              randomExecutionRequests(slot));
+      case DENEB ->
+          new GetPayloadResponse(
+              payload, randomUInt256(), randomBlobsBundle(Optional.empty(), slot), randomBoolean());
+      default -> new GetPayloadResponse(payload, randomUInt256());
+    };
   }
 
   public SignedExecutionPayloadEnvelope randomSignedExecutionPayloadEnvelope(final long slot) {
@@ -3946,11 +4004,15 @@ public final class DataStructureUtil {
     return randomInclusionListTransactions(specConfigHeze);
   }
 
-  private List<Bytes> randomInclusionListTransactionsIfSupported(final UInt64 slot) {
+  private List<List<Bytes>> randomInclusionListsIfSupported(final UInt64 slot) {
     return spec.atSlot(slot)
         .getConfig()
         .toVersionHeze()
-        .map(this::randomInclusionListTransactions)
+        .map(
+            config ->
+                IntStream.range(0, config.getInclusionListCommitteeSize())
+                    .mapToObj(__ -> randomInclusionListTransactions(config))
+                    .toList())
         .orElse(List.of());
   }
 

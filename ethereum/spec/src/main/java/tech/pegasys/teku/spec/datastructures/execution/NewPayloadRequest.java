@@ -19,6 +19,8 @@ import java.util.Objects;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
+import tech.pegasys.teku.infrastructure.ssz.SszList;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.OmissionClaim;
 import tech.pegasys.teku.spec.logic.versions.deneb.types.VersionedHash;
 
 public class NewPayloadRequest {
@@ -27,14 +29,16 @@ public class NewPayloadRequest {
   private final Optional<List<VersionedHash>> versionedHashes;
   private final Optional<Bytes32> parentBeaconBlockRoot;
   private final Optional<List<Bytes>> executionRequests;
-  private final Optional<List<Transaction>> inclusionList;
+  private final Optional<List<List<Transaction>>> inclusionLists;
+  private final Optional<SszList<OmissionClaim>> omissionClaims;
 
   public NewPayloadRequest(final ExecutionPayload executionPayload) {
     this.executionPayload = executionPayload;
     this.versionedHashes = Optional.empty();
     this.parentBeaconBlockRoot = Optional.empty();
     this.executionRequests = Optional.empty();
-    this.inclusionList = Optional.empty();
+    this.inclusionLists = Optional.empty();
+    this.omissionClaims = Optional.empty();
   }
 
   public NewPayloadRequest(
@@ -45,7 +49,8 @@ public class NewPayloadRequest {
     this.versionedHashes = Optional.of(versionedHashes);
     this.parentBeaconBlockRoot = Optional.of(parentBeaconBlockRoot);
     this.executionRequests = Optional.empty();
-    this.inclusionList = Optional.empty();
+    this.inclusionLists = Optional.empty();
+    this.omissionClaims = Optional.empty();
   }
 
   public NewPayloadRequest(
@@ -57,7 +62,8 @@ public class NewPayloadRequest {
     this.versionedHashes = Optional.of(versionedHashes);
     this.parentBeaconBlockRoot = Optional.of(parentBeaconBlockRoot);
     this.executionRequests = Optional.of(executionRequests);
-    this.inclusionList = Optional.empty();
+    this.inclusionLists = Optional.empty();
+    this.omissionClaims = Optional.empty();
   }
 
   public NewPayloadRequest(
@@ -65,12 +71,14 @@ public class NewPayloadRequest {
       final List<VersionedHash> versionedHashes,
       final Bytes32 parentBeaconBlockRoot,
       final List<Bytes> executionRequests,
-      final List<Transaction> inclusionList) {
+      final List<List<Transaction>> inclusionLists,
+      final SszList<OmissionClaim> omissionClaims) {
     this.executionPayload = executionPayload;
     this.versionedHashes = Optional.of(versionedHashes);
     this.parentBeaconBlockRoot = Optional.of(parentBeaconBlockRoot);
     this.executionRequests = Optional.of(executionRequests);
-    this.inclusionList = Optional.of(inclusionList);
+    this.inclusionLists = Optional.of(inclusionLists.stream().map(List::copyOf).toList());
+    this.omissionClaims = Optional.of(omissionClaims);
   }
 
   public ExecutionPayload getExecutionPayload() {
@@ -89,8 +97,12 @@ public class NewPayloadRequest {
     return executionRequests;
   }
 
-  public Optional<List<Transaction>> getInclusionList() {
-    return inclusionList;
+  public Optional<List<List<Transaction>>> getInclusionLists() {
+    return inclusionLists;
+  }
+
+  public Optional<SszList<OmissionClaim>> getOmissionClaims() {
+    return omissionClaims;
   }
 
   @Override
@@ -104,7 +116,8 @@ public class NewPayloadRequest {
           && Objects.equals(versionedHashes, that.versionedHashes)
           && Objects.equals(parentBeaconBlockRoot, that.parentBeaconBlockRoot)
           && Objects.equals(executionRequests, that.executionRequests)
-          && Objects.equals(inclusionList, that.inclusionList);
+          && Objects.equals(inclusionLists, that.inclusionLists)
+          && Objects.equals(omissionClaims, that.omissionClaims);
     } else {
       return false;
     }
@@ -113,7 +126,12 @@ public class NewPayloadRequest {
   @Override
   public int hashCode() {
     return Objects.hash(
-        executionPayload, versionedHashes, parentBeaconBlockRoot, executionRequests, inclusionList);
+        executionPayload,
+        versionedHashes,
+        parentBeaconBlockRoot,
+        executionRequests,
+        inclusionLists,
+        omissionClaims);
   }
 
   @Override
@@ -123,7 +141,8 @@ public class NewPayloadRequest {
         .add("versionedHashes", versionedHashes)
         .add("parentBeaconBlockRoot", parentBeaconBlockRoot)
         .add("executionRequests", executionRequests)
-        .add("inclusionList", inclusionList)
+        .add("inclusionLists", inclusionLists)
+        .add("omissionClaims", omissionClaims)
         .toString();
   }
 }

@@ -210,6 +210,14 @@ class ForkChoiceTest {
 
   private void setupWithSpec(
       final Spec unmockedSpec, final StoreConfig storeConfig, final boolean initializeGenesis) {
+    setupWithSpec(unmockedSpec, storeConfig, initializeGenesis, 16);
+  }
+
+  private void setupWithSpec(
+      final Spec unmockedSpec,
+      final StoreConfig storeConfig,
+      final boolean initializeGenesis,
+      final int numberOfValidators) {
     unmockedSpec.reinitializeForTesting(
         block -> blobSidecarsAvailabilityChecker,
         AvailabilityCheckerFactory.NOOP_DATACOLUMN_SIDECAR,
@@ -223,7 +231,7 @@ class ForkChoiceTest {
             .storageMode(StateStorageMode.PRUNE)
             .specProvider(spec)
             .storeConfig(storeConfig)
-            .numberOfValidators(16)
+            .numberOfValidators(numberOfValidators)
             .build();
     this.chainBuilder = storageSystem.chainBuilder();
     this.genesis = chainBuilder.generateGenesis();
@@ -2557,28 +2565,64 @@ class ForkChoiceTest {
   void onExecutionPayloadEnvelope_shouldOnlyUseTimelyInclusionListsForBlockDependentRoot() {
     setupWithSpec(
         TestSpecFactory.createMinimalHeze(
-            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)),
+        StoreConfig.createDefault(),
+        true,
+        64);
 
-    final SignedBlockAndState targetBlock = chainBuilder.generateBlockAtSlot(ONE);
+    final var claims = dataStructureUtil.randomOmissionClaims(ONE);
+    final SignedBlockAndState targetBlock =
+        chainBuilder.generateBlockAtSlot(ONE, BlockOptions.create().setOmissionClaims(claims));
+    assertThat(
+            chainBuilder
+                .getExecutionPayloadAtSlot(ONE)
+                .orElseThrow()
+                .getMessage()
+                .getOmissionClaims())
+        .hasValue(claims);
     importBlock(targetBlock);
 
     // Inclusion lists for the previous slot: the block's shuffling dependent root for epoch 0 is
     // the genesis block
     final UInt64 inclusionListSlot = ZERO;
     final Bytes32 dependentRoot = chainBuilder.getBlockAtSlot(ZERO).getRoot();
+    final var committee =
+        spec.atSlot(targetBlock.getSlot())
+            .getInclusionListUtil()
+            .orElseThrow()
+            .getInclusionListCommittee(targetBlock.getState(), inclusionListSlot);
+    final int[] members = committee.intStream().distinct().limit(4).toArray();
+    assertThat(committee.intStream().distinct().count()).isLessThan(committee.size());
     final Transaction expectedTransaction = inclusionListTransaction(Bytes.of(1));
     final Transaction otherRootTransaction = inclusionListTransaction(Bytes.of(2));
     final Transaction untimelyTransaction = inclusionListTransaction(Bytes.of(3));
     inclusionListStore.processInclusionList(
-        signedInclusionList(inclusionListSlot, ZERO, dependentRoot, expectedTransaction), true);
-    inclusionListStore.processInclusionList(
         signedInclusionList(
-            inclusionListSlot, ONE, dataStructureUtil.randomBytes32(), otherRootTransaction),
+            inclusionListSlot,
+            UInt64.valueOf(members[0]),
+            dependentRoot,
+            expectedTransaction,
+            expectedTransaction),
         true);
     inclusionListStore.processInclusionList(
         signedInclusionList(
-            inclusionListSlot, UInt64.valueOf(2), dependentRoot, untimelyTransaction),
+            inclusionListSlot,
+            UInt64.valueOf(members[1]),
+            dataStructureUtil.randomBytes32(),
+            otherRootTransaction),
+        true);
+    inclusionListStore.processInclusionList(
+        signedInclusionList(
+            inclusionListSlot, UInt64.valueOf(members[2]), dependentRoot, untimelyTransaction),
         false);
+    inclusionListStore.processInclusionList(
+        signedInclusionList(
+            inclusionListSlot, UInt64.valueOf(members[3]), dependentRoot, otherRootTransaction),
+        true);
+    inclusionListStore.processInclusionList(
+        signedInclusionList(
+            inclusionListSlot, UInt64.valueOf(members[3]), dependentRoot, untimelyTransaction),
+        true);
 
     executionLayer = spy(executionLayer);
     importPayload(targetBlock);
@@ -2586,13 +2630,49 @@ class ForkChoiceTest {
     final ArgumentCaptor<NewPayloadRequest> newPayloadRequest =
         ArgumentCaptor.forClass(NewPayloadRequest.class);
     verify(executionLayer).engineNewPayload(newPayloadRequest.capture(), any());
-    assertThat(newPayloadRequest.getValue().getInclusionList())
-        .hasValue(List.of(expectedTransaction));
+    assertThat(newPayloadRequest.getValue().getInclusionLists())
+        .hasValue(
+            committee
+                .intStream()
+                .<List<Transaction>>mapToObj(
+                    index ->
+                        index == members[0]
+                            ? List.of(expectedTransaction, expectedTransaction)
+                            : List.of())
+                .toList());
+    assertThat(newPayloadRequest.getValue().getOmissionClaims()).hasValue(claims);
   }
 
   private SchemaDefinitionsHeze hezeSchemaDefinitions() {
     return SchemaDefinitionsHeze.required(
         spec.forMilestone(SpecMilestone.HEZE).getSchemaDefinitions());
+  }
+
+  @Test
+  void onExecutionPayloadEnvelope_shouldSendCommitteeSizedEmptyInclusionLists() {
+    setupWithSpec(
+        TestSpecFactory.createMinimalHeze(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+    final SignedBlockAndState targetBlock = chainBuilder.generateBlockAtSlot(ONE);
+    importBlock(targetBlock);
+    executionLayer = spy(executionLayer);
+
+    importPayload(targetBlock);
+
+    final ArgumentCaptor<NewPayloadRequest> request =
+        ArgumentCaptor.forClass(NewPayloadRequest.class);
+    verify(executionLayer).engineNewPayload(request.capture(), any());
+    final int committeeSize =
+        spec.atSlot(ONE)
+            .getInclusionListUtil()
+            .orElseThrow()
+            .getInclusionListCommittee(targetBlock.getState(), ZERO)
+            .size();
+    assertThat(request.getValue().getInclusionLists())
+        .hasValueSatisfying(
+            lists -> assertThat(lists).hasSize(committeeSize).allMatch(List::isEmpty));
+    assertThat(request.getValue().getOmissionClaims())
+        .hasValue(hezeSchemaDefinitions().getOmissionClaimsSchema().getDefault());
   }
 
   private Transaction inclusionListTransaction(final Bytes transactionBytes) {
@@ -2606,14 +2686,14 @@ class ForkChoiceTest {
       final UInt64 slot,
       final UInt64 validatorIndex,
       final Bytes32 dependentRoot,
-      final Transaction transaction) {
+      final Transaction... transactions) {
     final SchemaDefinitionsHeze schemaDefinitions = hezeSchemaDefinitions();
     return schemaDefinitions
         .getSignedInclusionListSchema()
         .create(
             schemaDefinitions
                 .getInclusionListSchema()
-                .create(slot, validatorIndex, dependentRoot, List.of(transaction)),
+                .create(slot, validatorIndex, dependentRoot, List.of(transactions)),
             dataStructureUtil.randomSignature());
   }
 

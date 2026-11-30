@@ -36,6 +36,8 @@ import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV3Response;
 import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV4Response;
 import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV5Response;
 import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV6Response;
+import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV7Response;
+import tech.pegasys.teku.ethereum.executionclient.schema.OmissionClaimV1;
 import tech.pegasys.teku.ethereum.executionclient.schema.PayloadAttributesV1;
 import tech.pegasys.teku.ethereum.executionclient.schema.PayloadAttributesV2;
 import tech.pegasys.teku.ethereum.executionclient.schema.PayloadAttributesV3;
@@ -122,6 +124,11 @@ public class ThrottlingExecutionEngineClient implements ExecutionEngineClient {
   }
 
   @Override
+  public SafeFuture<Response<GetPayloadV7Response>> getPayloadV7(final Bytes8 payloadId) {
+    return taskQueue.queueTask(() -> delegate.getPayloadV7(payloadId));
+  }
+
+  @Override
   public SafeFuture<Response<PayloadStatusV1>> newPayloadV1(
       final ExecutionPayloadV1 executionPayload) {
     return taskQueue.queueTask(() -> delegate.newPayloadV1(executionPayload));
@@ -204,7 +211,8 @@ public class ThrottlingExecutionEngineClient implements ExecutionEngineClient {
       final List<VersionedHash> blobVersionedHashes,
       final Bytes32 parentBeaconBlockRoot,
       final List<Bytes> executionRequests,
-      final List<Bytes> inclusionListTransactions) {
+      final List<List<Bytes>> inclusionLists,
+      final List<OmissionClaimV1> omissionClaims) {
     return taskQueue.queueTask(
         () ->
             delegate.newPayloadV6(
@@ -212,7 +220,8 @@ public class ThrottlingExecutionEngineClient implements ExecutionEngineClient {
                 blobVersionedHashes,
                 parentBeaconBlockRoot,
                 executionRequests,
-                inclusionListTransactions));
+                inclusionLists,
+                omissionClaims));
   }
 
   @Override

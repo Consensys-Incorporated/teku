@@ -55,7 +55,9 @@ import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV3Response;
 import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV4Response;
 import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV5Response;
 import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV6Response;
+import tech.pegasys.teku.ethereum.executionclient.schema.GetPayloadV7Response;
 import tech.pegasys.teku.ethereum.executionclient.schema.JsonRpcRequest;
+import tech.pegasys.teku.ethereum.executionclient.schema.OmissionClaimV1;
 import tech.pegasys.teku.ethereum.executionclient.schema.PayloadAttributesV1;
 import tech.pegasys.teku.ethereum.executionclient.schema.PayloadAttributesV2;
 import tech.pegasys.teku.ethereum.executionclient.schema.PayloadAttributesV3;
@@ -182,6 +184,15 @@ public abstract class AbstractExecutionEngineClient implements ExecutionEngineCl
   }
 
   @Override
+  public SafeFuture<Response<GetPayloadV7Response>> getPayloadV7(final Bytes8 payloadId) {
+    return doRequest(
+        "engine_getPayloadV7",
+        Collections.singletonList(payloadId.toHexString()),
+        GetPayloadV7Response.class,
+        GET_PAYLOAD_TIMEOUT);
+  }
+
+  @Override
   public SafeFuture<Response<PayloadStatusV1>> newPayloadV1(
       final ExecutionPayloadV1 executionPayload) {
     return doRequest(
@@ -263,13 +274,16 @@ public abstract class AbstractExecutionEngineClient implements ExecutionEngineCl
       final List<VersionedHash> blobVersionedHashes,
       final Bytes32 parentBeaconBlockRoot,
       final List<Bytes> executionRequests,
-      final List<Bytes> inclusionListTransactions) {
+      final List<List<Bytes>> inclusionLists,
+      final List<OmissionClaimV1> omissionClaims) {
     final List<String> versionedHashHexes =
         blobVersionedHashes.stream().map(VersionedHash::toHexString).toList();
     final List<String> executionRequestHexes =
         executionRequests.stream().map(Bytes::toHexString).toList();
-    final List<String> inclusionListTransactionHexes =
-        inclusionListTransactions.stream().map(Bytes::toHexString).toList();
+    final List<List<String>> inclusionListHexes =
+        inclusionLists.stream()
+            .map(transactions -> transactions.stream().map(Bytes::toHexString).toList())
+            .toList();
     return doRequest(
         "engine_newPayloadV6",
         list(
@@ -277,7 +291,8 @@ public abstract class AbstractExecutionEngineClient implements ExecutionEngineCl
             versionedHashHexes,
             parentBeaconBlockRoot.toHexString(),
             executionRequestHexes,
-            inclusionListTransactionHexes),
+            inclusionListHexes,
+            omissionClaims),
         PayloadStatusV2.class,
         EL_ENGINE_BLOCK_EXECUTION_TIMEOUT);
   }

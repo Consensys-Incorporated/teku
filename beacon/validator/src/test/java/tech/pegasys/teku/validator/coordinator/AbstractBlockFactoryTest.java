@@ -69,6 +69,7 @@ import tech.pegasys.teku.spec.datastructures.builder.BuilderPayload;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfig;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestation;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.heze.ExecutionPayloadBidSchemaHeze;
 import tech.pegasys.teku.spec.datastructures.execution.BlobsBundle;
 import tech.pegasys.teku.spec.datastructures.execution.BuilderBidOrFallbackData;
 import tech.pegasys.teku.spec.datastructures.execution.BuilderPayloadOrFallbackData;
@@ -79,7 +80,6 @@ import tech.pegasys.teku.spec.datastructures.execution.GetPayloadResponse;
 import tech.pegasys.teku.spec.datastructures.metadata.BlockContainerAndMetaData;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
-import tech.pegasys.teku.spec.datastructures.operations.Deposit;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.SignedBlsToExecutionChange;
 import tech.pegasys.teku.spec.datastructures.operations.SignedVoluntaryExit;
@@ -97,6 +97,7 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsBellatrix;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsDeneb;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsFulu;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.OperationPool;
 import tech.pegasys.teku.statetransition.attestation.AggregatingAttestationPool;
@@ -190,7 +191,6 @@ public abstract class AbstractBlockFactoryTest {
     final StorageSystem localChain = InMemoryStorageSystemBuilder.buildDefault(spec);
     final RecentChainData recentChainData = localChain.recentChainData();
 
-    final SszList<Deposit> deposits = blockBodyLists.createDeposits();
     final SszList<Attestation> attestations = blockBodyLists.createAttestations();
     final SszList<AttesterSlashing> attesterSlashings = blockBodyLists.createAttesterSlashings();
     final SszList<ProposerSlashing> proposerSlashings = blockBodyLists.createProposerSlashings();
@@ -218,7 +218,9 @@ public abstract class AbstractBlockFactoryTest {
 
     final BlockFactory blockFactory = createBlockFactory(spec);
 
-    when(depositProvider.getDeposits(any(), any())).thenReturn(deposits);
+    if (!milestone.isGreaterThanOrEqualTo(SpecMilestone.HEZE)) {
+      when(depositProvider.getDeposits(any(), any())).thenReturn(blockBodyLists.createDeposits());
+    }
     when(attestationsPool.getAttestationsForBlock(any(), any())).thenReturn(attestations);
     when(attesterSlashingPool.getItemsForBlock(any(), anyInt(), any(), any()))
         .thenReturn(attesterSlashings);
@@ -315,8 +317,12 @@ public abstract class AbstractBlockFactoryTest {
     assertThat(block).isNotNull();
     assertThat(block.getSlot()).isEqualTo(newSlot);
     assertThat(block.getBody().getRandaoReveal()).isEqualTo(randaoReveal);
-    assertThat(block.getBody().getEth1Data()).isEqualTo(ETH1_DATA);
-    assertThat(block.getBody().getDeposits()).isEqualTo(deposits);
+    if (milestone.isGreaterThanOrEqualTo(SpecMilestone.HEZE)) {
+      verifyNoInteractions(depositProvider, eth1DataCache);
+    } else {
+      assertThat(block.getBody().getEth1Data()).isEqualTo(ETH1_DATA);
+      assertThat(block.getBody().getDeposits()).isEqualTo(blockBodyLists.createDeposits());
+    }
     assertThat(block.getBody().getAttestations()).isEqualTo(attestations);
     assertThat(block.getBody().getAttesterSlashings()).isEqualTo(attesterSlashings);
     assertThat(block.getBody().getProposerSlashings()).isEqualTo(proposerSlashings);
@@ -579,7 +585,17 @@ public abstract class AbstractBlockFactoryTest {
               final GetPayloadResponse getPayloadResponse;
 
               if (blobsBundle.isPresent()) {
-                if (spec.isMilestoneSupported(SpecMilestone.ELECTRA)) {
+                if (spec.atSlot(blockSlot).getSchemaDefinitions()
+                    instanceof SchemaDefinitionsHeze) {
+                  getPayloadResponse =
+                      new GetPayloadResponse(
+                          executionPayload,
+                          value,
+                          blobsBundle.get(),
+                          false,
+                          dataStructureUtil.emptyExecutionRequests(blockSlot),
+                          dataStructureUtil.randomOmissionClaims(blockSlot));
+                } else if (spec.isMilestoneSupported(SpecMilestone.ELECTRA)) {
                   getPayloadResponse =
                       new GetPayloadResponse(
                           executionPayload,
@@ -647,24 +663,40 @@ public abstract class AbstractBlockFactoryTest {
               final BlobKzgCommitmentsSchema blobKzgCommitmentsSchema =
                   schemaDefinitions.getBlobKzgCommitmentsSchema();
               this.executionPayloadBid =
-                  schemaDefinitions
-                      .getExecutionPayloadBidSchema()
-                      .create(
-                          executionPayload.getParentHash(),
+                  schemaDefinitions.getExecutionPayloadBidSchema()
+                          instanceof ExecutionPayloadBidSchemaHeze hezeSchema
+                      ? hezeSchema.createLocalSelfBuiltBid(
                           parentRoot,
-                          executionPayload.getBlockHash(),
-                          executionPayload.getPrevRandao(),
-                          executionPayload.getFeeRecipient(),
-                          executionPayload.getGasLimit(),
-                          // self-built for simplification
-                          BUILDER_INDEX_SELF_BUILD,
                           slot,
-                          ZERO,
-                          ZERO,
+                          executionPayload,
                           blobsBundle
                               .map(blobKzgCommitmentsSchema::createFromBlobsBundle)
                               .orElse(blobKzgCommitmentsSchema.of()),
-                          dataStructureUtil.emptyExecutionRequests(slot).hashTreeRoot());
+                          dataStructureUtil.emptyExecutionRequests(slot).hashTreeRoot(),
+                          hezeSchema.getInclusionListBitsSchema().getDefault(),
+                          getPayloadResponseFuture
+                              .getNow(null)
+                              .getOmissionClaims()
+                              .orElseThrow()
+                              .hashTreeRoot())
+                      : schemaDefinitions
+                          .getExecutionPayloadBidSchema()
+                          .create(
+                              executionPayload.getParentHash(),
+                              parentRoot,
+                              executionPayload.getBlockHash(),
+                              executionPayload.getPrevRandao(),
+                              executionPayload.getFeeRecipient(),
+                              executionPayload.getGasLimit(),
+                              // self-built for simplification
+                              BUILDER_INDEX_SELF_BUILD,
+                              slot,
+                              ZERO,
+                              ZERO,
+                              blobsBundle
+                                  .map(blobKzgCommitmentsSchema::createFromBlobsBundle)
+                                  .orElse(blobKzgCommitmentsSchema.of()),
+                              dataStructureUtil.emptyExecutionRequests(slot).hashTreeRoot());
               return getPayloadResponseFuture.thenApply(
                   getPayloadResponse ->
                       new BidForBlock(

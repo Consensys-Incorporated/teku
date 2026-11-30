@@ -94,6 +94,7 @@ import tech.pegasys.teku.spec.logic.common.statetransition.results.InclusionList
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.logic.common.util.ForkChoiceUtil;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.statetransition.attestation.DeferredAttestations;
 import tech.pegasys.teku.statetransition.attestation.VoteUpdates;
 import tech.pegasys.teku.statetransition.block.BlockImportPerformance;
@@ -778,14 +779,8 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
 
     final AvailabilityChecker<?> availabilityChecker =
         forkChoiceUtil.createAvailabilityCheckerOnExecutionPayloadEnvelope(state, signedEnvelope);
-    final Optional<List<InclusionList>> inclusionLists =
-        forkChoiceUtil.getInclusionListsForPayloadValidation(
-            inclusionListStore,
-            () ->
-                ShufflingDependentRootUtil.getInclusionListKey(
-                    spec, state, signedEnvelope.getSlot()));
     final ForkChoicePayloadExecutorGloas payloadExecutor =
-        createPayloadExecutor(signedEnvelope, executionLayer, inclusionLists);
+        createPayloadExecutor(signedEnvelope, executionLayer, state);
 
     // Verify the execution payload envelope. Use the spec-configured verifier (SIMPLE in
     // production) rather than hardcoding it, so reference tests with bls_setting: 2 can disable
@@ -841,10 +836,28 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
   private ForkChoicePayloadExecutorGloas createPayloadExecutor(
       final SignedExecutionPayloadEnvelope signedEnvelope,
       final ExecutionLayerChannel executionLayer,
-      final Optional<List<InclusionList>> inclusionLists) {
-    return inclusionLists
+      final BeaconState state) {
+    return spec.atSlot(signedEnvelope.getSlot())
+        .getInclusionListUtil()
         .<ForkChoicePayloadExecutorGloas>map(
-            lists -> ForkChoicePayloadExecutorHeze.create(signedEnvelope, executionLayer, lists))
+            util -> {
+              final var key =
+                  ShufflingDependentRootUtil.getInclusionListKey(
+                      spec, state, signedEnvelope.getSlot());
+              final var committee = util.getInclusionListCommittee(state, key.getSlot());
+              final var transactionSchema =
+                  SchemaDefinitionsHeze.required(
+                          spec.atSlot(signedEnvelope.getSlot()).getSchemaDefinitions())
+                      .getInclusionListSchema()
+                      .getTransactionSchema();
+              final var lists =
+                  inclusionListStore.getInclusionLists(committee, key, true).stream()
+                      .map(
+                          transactions ->
+                              transactions.stream().map(transactionSchema::fromBytes).toList())
+                      .toList();
+              return ForkChoicePayloadExecutorHeze.create(signedEnvelope, executionLayer, lists);
+            })
         .orElseGet(() -> ForkChoicePayloadExecutorGloas.create(signedEnvelope, executionLayer));
   }
 

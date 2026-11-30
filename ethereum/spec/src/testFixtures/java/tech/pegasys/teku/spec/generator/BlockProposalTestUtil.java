@@ -48,11 +48,13 @@ import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.capella.B
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestation;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.heze.ExecutionPayloadBidSchemaHeze;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadBlockHashCalculator;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadHeader;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadSchema;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.OmissionClaim;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.Deposit;
@@ -71,6 +73,7 @@ import tech.pegasys.teku.spec.logic.common.util.ExecutionPayloadProposalUtil.Exe
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsBellatrix;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsDeneb;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.signatures.Signer;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
@@ -109,6 +112,7 @@ public class BlockProposalTestUtil {
       final Optional<SszList<SszKZGCommitment>> kzgCommitments,
       final Optional<SszList<PayloadAttestation>> payloadAttestations,
       final Optional<ExecutionRequests> parentExecutionRequests,
+      final Optional<SszList<OmissionClaim>> omissionClaims,
       final boolean buildOnEmptyParent,
       final boolean skipStateTransition)
       throws EpochProcessingException, SlotProcessingException {
@@ -132,6 +136,7 @@ public class BlockProposalTestUtil {
           kzgCommitments,
           payloadAttestations,
           parentExecutionRequests,
+          omissionClaims,
           buildOnEmptyParent);
     }
     return createNewBlock(
@@ -153,6 +158,7 @@ public class BlockProposalTestUtil {
         kzgCommitments,
         payloadAttestations,
         parentExecutionRequests,
+        omissionClaims,
         buildOnEmptyParent);
   }
 
@@ -176,6 +182,7 @@ public class BlockProposalTestUtil {
       final List<Blob> blobs,
       final Optional<SszList<PayloadAttestation>> payloadAttestations,
       final Optional<ExecutionRequests> parentExecutionRequests,
+      final Optional<SszList<OmissionClaim>> omissionClaims,
       final boolean buildOnEmptyParent,
       final boolean skipStateTransition)
       throws EpochProcessingException, SlotProcessingException {
@@ -210,6 +217,7 @@ public class BlockProposalTestUtil {
           Optional.of(kzgCommitments),
           payloadAttestations,
           parentExecutionRequests,
+          omissionClaims,
           buildOnEmptyParent);
     } else {
       return createNewBlock(
@@ -231,6 +239,7 @@ public class BlockProposalTestUtil {
           Optional.of(kzgCommitments),
           payloadAttestations,
           parentExecutionRequests,
+          omissionClaims,
           buildOnEmptyParent);
     }
   }
@@ -275,6 +284,7 @@ public class BlockProposalTestUtil {
       final Optional<SszList<SszKZGCommitment>> kzgCommitments,
       final Optional<SszList<PayloadAttestation>> payloadAttestations,
       final Optional<ExecutionRequests> parentExecutionRequests,
+      final Optional<SszList<OmissionClaim>> omissionClaims,
       final boolean buildOnEmptyParent)
       throws EpochProcessingException, SlotProcessingException {
     final UInt64 parentSlot = state.getSlot();
@@ -346,7 +356,8 @@ public class BlockProposalTestUtil {
                     new ExecutionPayloadProposalData(
                         payload,
                         executionRequests,
-                        kzgCommitments.orElseGet(dataStructureUtil::emptyBlobKzgCommitments));
+                        kzgCommitments.orElseGet(dataStructureUtil::emptyBlobKzgCommitments),
+                        omissionClaims.or(() -> emptyOmissionClaims(newSlot)));
                 executionPayloadProposalDataCache.put(newSlot, executionPayloadProposalData);
                 builder.signedExecutionPayloadBid(
                     createSignedExecutionPayloadBid(
@@ -398,6 +409,7 @@ public class BlockProposalTestUtil {
       final Optional<SszList<SszKZGCommitment>> kzgCommitments,
       final Optional<SszList<PayloadAttestation>> payloadAttestations,
       final Optional<ExecutionRequests> parentExecutionRequests,
+      final Optional<SszList<OmissionClaim>> omissionClaims,
       final boolean buildOnEmptyParent)
       throws EpochProcessingException, SlotProcessingException {
     final UInt64 parentSlot = state.getSlot();
@@ -468,7 +480,8 @@ public class BlockProposalTestUtil {
                     new ExecutionPayloadProposalData(
                         payload,
                         executionRequests,
-                        kzgCommitments.orElseGet(dataStructureUtil::emptyBlobKzgCommitments));
+                        kzgCommitments.orElseGet(dataStructureUtil::emptyBlobKzgCommitments),
+                        omissionClaims.or(() -> emptyOmissionClaims(newSlot)));
                 executionPayloadProposalDataCache.put(newSlot, executionPayloadProposalData);
                 builder.signedExecutionPayloadBid(
                     createSignedExecutionPayloadBid(
@@ -664,6 +677,12 @@ public class BlockProposalTestUtil {
         .build();
   }
 
+  private Optional<SszList<OmissionClaim>> emptyOmissionClaims(final UInt64 slot) {
+    return spec.atSlot(slot).getSchemaDefinitions() instanceof SchemaDefinitionsHeze hezeSchemas
+        ? Optional.of(hezeSchemas.getOmissionClaimsSchema().getDefault())
+        : Optional.empty();
+  }
+
   private SignedExecutionPayloadBid createSignedExecutionPayloadBid(
       final UInt64 newSlot,
       final BeaconState state,
@@ -679,21 +698,31 @@ public class BlockProposalTestUtil {
             .createFromElements(executionPayloadProposalData.kzgCommitments().asList());
     // self-building bid
     final ExecutionPayloadBid bid =
-        schemaDefinitions
-            .getExecutionPayloadBidSchema()
-            .create(
-                executionPayload.getParentHash(),
+        schemaDefinitions.getExecutionPayloadBidSchema()
+                instanceof ExecutionPayloadBidSchemaHeze hezeSchema
+            ? hezeSchema.createLocalSelfBuiltBid(
                 state.getLatestBlockHeader().getRoot(),
-                executionPayload.getBlockHash(),
-                executionPayload.getPrevRandao(),
-                executionPayload.getFeeRecipient(),
-                executionPayload.getGasLimit(),
-                BUILDER_INDEX_SELF_BUILD,
                 newSlot,
-                UInt64.ZERO,
-                UInt64.ZERO,
+                executionPayload,
                 kzgCommitments,
-                executionPayloadProposalData.executionRequests().hashTreeRoot());
+                executionPayloadProposalData.executionRequests().hashTreeRoot(),
+                hezeSchema.getInclusionListBitsSchema().getDefault(),
+                executionPayloadProposalData.omissionClaims().orElseThrow().hashTreeRoot())
+            : schemaDefinitions
+                .getExecutionPayloadBidSchema()
+                .create(
+                    executionPayload.getParentHash(),
+                    state.getLatestBlockHeader().getRoot(),
+                    executionPayload.getBlockHash(),
+                    executionPayload.getPrevRandao(),
+                    executionPayload.getFeeRecipient(),
+                    executionPayload.getGasLimit(),
+                    BUILDER_INDEX_SELF_BUILD,
+                    newSlot,
+                    UInt64.ZERO,
+                    UInt64.ZERO,
+                    kzgCommitments,
+                    executionPayloadProposalData.executionRequests().hashTreeRoot());
     return schemaDefinitions
         .getSignedExecutionPayloadBidSchema()
         .create(bid, BLSSignature.infinity());

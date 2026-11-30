@@ -139,18 +139,28 @@ public class InclusionListStore {
     }
   }
 
-  public List<Bytes> getInclusionListTransactions(
-      final SlotAndBlockRoot key, final boolean onlyTimely) {
+  public List<List<Bytes>> getInclusionLists(
+      final IntList committee, final SlotAndBlockRoot key, final boolean onlyTimely) {
     readLock.lock();
     try {
+      final Map<UInt64, InclusionListEntry> inclusionLists =
+          inclusionListsByKey.getOrDefault(key, Map.of());
       final Set<UInt64> equivocators = equivocatedValidatorIndicesByKey.getOrDefault(key, Set.of());
-      return inclusionListsByKey.getOrDefault(key, Map.of()).entrySet().stream()
-          .filter(entry -> !equivocators.contains(entry.getKey()))
-          .map(Map.Entry::getValue)
-          .filter(entry -> !onlyTimely || entry.timely())
-          .flatMap(entry -> entry.signedInclusionList().getMessage().getTransactions().stream())
-          .map(SszByteListImpl::getBytes)
-          .distinct()
+      return committee
+          .intStream()
+          .mapToObj(
+              validatorIndex -> {
+                final UInt64 index = UInt64.valueOf(validatorIndex);
+                final InclusionListEntry entry = inclusionLists.get(index);
+                if (entry == null
+                    || equivocators.contains(index)
+                    || (onlyTimely && !entry.timely())) {
+                  return List.<Bytes>of();
+                }
+                return entry.signedInclusionList().getMessage().getTransactions().stream()
+                    .map(SszByteListImpl::getBytes)
+                    .toList();
+              })
           .toList();
     } finally {
       readLock.unlock();

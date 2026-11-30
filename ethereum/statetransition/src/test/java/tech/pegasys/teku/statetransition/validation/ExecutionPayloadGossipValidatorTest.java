@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.statetransition.validation;
 
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -44,6 +45,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloa
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.heze.ExecutionPayloadBidSchemaHeze;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.versions.capella.ExecutionPayloadCapella;
 import tech.pegasys.teku.spec.datastructures.execution.versions.capella.Withdrawal;
@@ -54,9 +56,10 @@ import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
 import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
-@TestSpecContext(milestone = {SpecMilestone.GLOAS})
+@TestSpecContext(milestone = {SpecMilestone.GLOAS, SpecMilestone.HEZE})
 public class ExecutionPayloadGossipValidatorTest {
   private final Spec spec = mock(Spec.class);
   private final GossipValidationHelper gossipValidationHelper = mock(GossipValidationHelper.class);
@@ -140,6 +143,53 @@ public class ExecutionPayloadGossipValidatorTest {
 
   @TestTemplate
   void shouldAcceptWhenValid() {
+    assertThatSafeFuture(validator.validate(signedEnvelope)).isCompletedWithValue(ACCEPT);
+  }
+
+  @TestTemplate
+  void shouldRejectIfOmissionClaimsRootDoesNotMatchBid() {
+    assumeTrue(schemaDefinitions instanceof SchemaDefinitionsHeze);
+    final var claimsSchema = ((SchemaDefinitionsHeze) schemaDefinitions).getOmissionClaimsSchema();
+    final var claims = dataStructureUtil.randomOmissionClaims(slot);
+    final ExecutionPayloadEnvelope mismatchedEnvelope =
+        envelope
+            .getSchema()
+            .create(
+                payload,
+                envelope.getExecutionRequests(),
+                envelope.getBuilderIndex(),
+                blockRoot,
+                envelope.getParentBeaconBlockRoot(),
+                claims);
+
+    assertThatSafeFuture(
+            validator.validate(
+                signedEnvelope
+                    .getSchema()
+                    .create(mismatchedEnvelope, signedEnvelope.getSignature())))
+        .isCompletedWithValue(
+            reject(
+                "Invalid omission claims. Execution Payload Envelope had omission claims root of %s but ExecutionPayload Bid had %s",
+                claims.hashTreeRoot(), claimsSchema.getDefault().hashTreeRoot()));
+    assertThatSafeFuture(validator.validate(signedEnvelope)).isCompletedWithValue(ACCEPT);
+  }
+
+  @TestTemplate
+  void shouldAcceptNonemptyOmissionClaimsMatchingBid() {
+    assumeTrue(schemaDefinitions instanceof SchemaDefinitionsHeze);
+    envelope =
+        envelope
+            .getSchema()
+            .create(
+                payload,
+                envelope.getExecutionRequests(),
+                envelope.getBuilderIndex(),
+                blockRoot,
+                envelope.getParentBeaconBlockRoot(),
+                dataStructureUtil.randomOmissionClaims(slot));
+    signedEnvelope = signedEnvelope.getSchema().create(envelope, signedEnvelope.getSignature());
+    beaconBlock = mockBlockWithMatchingBid();
+
     assertThatSafeFuture(validator.validate(signedEnvelope)).isCompletedWithValue(ACCEPT);
   }
 
@@ -518,9 +568,9 @@ public class ExecutionPayloadGossipValidatorTest {
       final Bytes32 blockHash,
       final Bytes32 executionRequestsRoot) {
     final ExecutionPayloadBidSchema<?> bidSchema = schemaDefinitions.getExecutionPayloadBidSchema();
-    final SignedExecutionPayloadBid bid =
-        dataStructureUtil.randomSignedExecutionPayloadBid(
-            bidSchema.create(
+    final ExecutionPayloadBid bidMessage =
+        bidSchema instanceof ExecutionPayloadBidSchemaHeze hezeSchema
+            ? hezeSchema.create(
                 dataStructureUtil.randomBytes32(),
                 dataStructureUtil.randomBytes32(),
                 blockHash,
@@ -532,7 +582,24 @@ public class ExecutionPayloadGossipValidatorTest {
                 dataStructureUtil.randomUInt64(),
                 dataStructureUtil.randomUInt64(),
                 bidSchema.getBlobKzgCommitmentsSchema().getDefault(),
-                executionRequestsRoot));
+                executionRequestsRoot,
+                hezeSchema.getInclusionListBitsSchema().getDefault(),
+                envelope.getOmissionClaims().orElseThrow().hashTreeRoot())
+            : bidSchema.create(
+                dataStructureUtil.randomBytes32(),
+                dataStructureUtil.randomBytes32(),
+                blockHash,
+                prevRandao,
+                dataStructureUtil.randomEth1Address(),
+                gasLimit,
+                builderIndex,
+                slot,
+                dataStructureUtil.randomUInt64(),
+                dataStructureUtil.randomUInt64(),
+                bidSchema.getBlobKzgCommitmentsSchema().getDefault(),
+                executionRequestsRoot);
+    final SignedExecutionPayloadBid bid =
+        dataStructureUtil.randomSignedExecutionPayloadBid(bidMessage);
     final BeaconBlock block =
         dataStructureUtil.randomBeaconBlock(
             slot,

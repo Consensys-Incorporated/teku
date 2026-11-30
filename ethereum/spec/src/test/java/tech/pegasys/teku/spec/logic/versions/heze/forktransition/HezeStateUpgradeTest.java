@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ZERO;
 
 import java.util.stream.Stream;
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -31,6 +32,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStat
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.BeaconStateHeze;
 import tech.pegasys.teku.spec.logic.common.forktransition.StateUpgrade;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 class HezeStateUpgradeTest {
@@ -70,6 +72,13 @@ class HezeStateUpgradeTest {
             SpecConfigHeze.required(hezeSpecVersion.getConfig()).getInclusionListCommitteeSize());
     assertThat(((ExecutionPayloadBidHeze) postStateBid).getInclusionListBits().streamAllSetBits())
         .isEmpty();
+    assertThat(((ExecutionPayloadBidHeze) postStateBid).getOmissionClaimsRoot())
+        .isEqualTo(
+            SchemaDefinitionsHeze.required(hezeSpecVersion.getSchemaDefinitions())
+                .getOmissionClaimsSchema()
+                .getDefault()
+                .hashTreeRoot())
+        .isNotEqualTo(Bytes32.ZERO);
   }
 
   @Test

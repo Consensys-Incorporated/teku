@@ -378,19 +378,24 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
                         validatorRegistration,
                         withdrawals,
                         currentHeadBlock,
-                        getInclusionListTransactions(currentHeadBlock, state, blockSlot))),
+                        getInclusionLists(currentHeadBlock, state, blockSlot))),
             eventThread);
   }
 
-  private List<Bytes> getInclusionListTransactions(
+  private List<List<Bytes>> getInclusionLists(
       final ForkChoiceNode parentBeaconBlock, final BeaconState state, final UInt64 blockSlot) {
-    if (blockSlot.isZero() || !spec.isInclusionListAvailableAtSlot(blockSlot)) {
+    if (!spec.isInclusionListAvailableAtSlot(blockSlot)) {
       return List.of();
     }
-    return inclusionListStore.getInclusionListTransactions(
+    final var inclusionListKey =
         ShufflingDependentRootUtil.getInclusionListKey(
-            spec, getForkChoiceStrategy(), parentBeaconBlock.blockRoot(), state, blockSlot),
-        false);
+            spec, getForkChoiceStrategy(), parentBeaconBlock.blockRoot(), state, blockSlot);
+    final var committee =
+        spec.atSlot(blockSlot)
+            .getInclusionListUtil()
+            .orElseThrow()
+            .getInclusionListCommittee(state, inclusionListKey.getSlot());
+    return inclusionListStore.getInclusionLists(committee, inclusionListKey, false);
   }
 
   private SafeFuture<Optional<List<Withdrawal>>> getPayloadAttributeWithdrawals(

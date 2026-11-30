@@ -57,12 +57,18 @@ public class PayloadAttributesEvent extends Event<PayloadAttributesData> {
           .withOptionalField("slot_number", UINT64_TYPE, PayloadAttributes::slotNumber)
           .withOptionalField("target_gas_limit", UINT64_TYPE, PayloadAttributes::targetGasLimit)
           .withOptionalField(
-              "inclusion_list_transactions",
-              SerializableTypeDefinition.listOf(STRING_TYPE),
+              "inclusion_lists",
+              SerializableTypeDefinition.listOf(SerializableTypeDefinition.listOf(STRING_TYPE)),
               attributes ->
                   attributes
-                      .inclusionListTransactions()
-                      .map(transactions -> transactions.stream().map(Bytes::toHexString).toList()))
+                      .inclusionLists()
+                      .map(
+                          lists ->
+                              lists.stream()
+                                  .map(
+                                      transactions ->
+                                          transactions.stream().map(Bytes::toHexString).toList())
+                                  .toList()))
           .build();
 
   private static final SerializableTypeDefinition<PayloadAttributesEvent.Data> DATA_TYPE =
@@ -128,7 +134,7 @@ public class PayloadAttributesEvent extends Event<PayloadAttributesData> {
       Optional<Bytes32> parentBeaconBlockRoot,
       Optional<UInt64> slotNumber,
       Optional<UInt64> targetGasLimit,
-      Optional<List<Bytes>> inclusionListTransactions) {}
+      Optional<List<List<Bytes>>> inclusionLists) {}
 
   /**
    * @param forkChoiceState The fork choice state before sending the fCu so can use it to get
@@ -203,7 +209,7 @@ public class PayloadAttributesEvent extends Event<PayloadAttributesData> {
                         ? Optional.of(payloadAttributes.targetGasLimit())
                         : Optional.empty(),
                     inclusionListAvailable
-                        ? Optional.of(payloadAttributes.inclusionListTransactions())
+                        ? Optional.of(payloadAttributes.inclusionLists())
                         : Optional.empty())));
     return new PayloadAttributesEvent(data);
   }
