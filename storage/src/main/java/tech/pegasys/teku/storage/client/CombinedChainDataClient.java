@@ -214,11 +214,27 @@ public class CombinedChainDataClient {
 
   public SafeFuture<Optional<SignedBlockAndState>> getSignedBlockAndStateInEffectAtSlot(
       final UInt64 slot) {
-    return getBlockInEffectAtSlot(slot)
+    if (!isChainDataFullyAvailable()) {
+      return SafeFuture.completedFuture(Optional.empty());
+    }
+
+    // Try to pull root from recent data
+    final Optional<Bytes32> recentRoot = recentChainData.getBlockRootInEffectBySlot(slot);
+    if (recentRoot.isPresent()) {
+      return getBlockByBlockRoot(recentRoot.get())
+          .thenCompose(
+              maybeBlock ->
+                  maybeBlock
+                      .map(this::getStateForBlock)
+                      .orElseGet(() -> SafeFuture.completedFuture(Optional.empty())));
+    }
+
+    return historicalChainData
+        .getLatestFinalizedBlockAtSlot(slot)
         .thenCompose(
             maybeBlock ->
                 maybeBlock
-                    .map(this::getStateForBlock)
+                    .map(this::getStateForFinalizedBlock)
                     .orElseGet(() -> SafeFuture.completedFuture(Optional.empty())));
   }
 
@@ -1103,6 +1119,23 @@ public class CombinedChainDataClient {
   private SafeFuture<Optional<SignedBlockAndState>> getStateForBlock(
       final SignedBeaconBlock block) {
     return getStateByBlockRoot(block.getRoot())
+        .thenApply(maybeState -> maybeState.map(state -> new SignedBlockAndState(block, state)));
+  }
+
+  /**
+   * Returns the state of a block that was read from finalized storage. Finalized states are looked
+   * up by slot, which the block already carries, so there is no need to hash the block and map its
+   * root back to its slot.
+   */
+  private SafeFuture<Optional<SignedBlockAndState>> getStateForFinalizedBlock(
+      final SignedBeaconBlock block) {
+    if (block.getSlot().isGreaterThanOrEqualTo(getStore().getLatestFinalizedBlockSlot())) {
+      // The store still holds the state of its latest finalized block, even when finalized states
+      // are not stored
+      return getStateForBlock(block);
+    }
+    return historicalChainData
+        .getLatestFinalizedStateAtSlot(block.getSlot())
         .thenApply(maybeState -> maybeState.map(state -> new SignedBlockAndState(block, state)));
   }
 
