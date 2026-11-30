@@ -26,7 +26,6 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.reference.BlsSetting;
 import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.spec.Spec;
-import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.SignedContributionAndProof;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
@@ -50,10 +49,9 @@ public class GossipSyncCommitteeContributionAndProofTestExecutor implements Test
         signatureVerificationDisabled ? BLSSignatureVerifier.NOOP : BLSSignatureVerifier.SIMPLE;
     final Spec spec = testDefinition.getSpec(!signatureVerificationDisabled);
     final BeaconState state = loadStateFromSsz(testDefinition, "state.ssz_snappy");
-    final List<SignedBeaconBlock> blocks =
-        GossipTestContext.loadBlocks(testDefinition, spec, metaData.getBlocks());
-    final GossipTestContext ctx = GossipTestContext.create(spec, state, blocks);
-    ctx.importBlocks(blocks);
+    final GossipTestContext ctx =
+        GossipTestContext.createWithImportedBlocks(
+            testDefinition, spec, state, metaData.getBlocks());
     final RecentChainData recentChainData = ctx.recentChainData;
 
     final SyncCommitteeStateUtils syncCommitteeStateUtils =

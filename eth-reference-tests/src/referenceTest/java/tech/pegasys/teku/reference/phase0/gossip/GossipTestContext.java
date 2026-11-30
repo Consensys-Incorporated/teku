@@ -113,8 +113,22 @@ final class GossipTestContext {
         spec, anchorPoint, recentChainData, forkChoice, executionLayer, metricsSystem);
   }
 
-  /** Imports every block other than the anchor through fork choice, in order. */
-  void importBlocks(final List<SignedBeaconBlock> blocks) {
+  /**
+   * Creates a context anchored on the fixture's state and imports every other fixture block through
+   * fork choice, in order, so the head is the last block.
+   */
+  static GossipTestContext createWithImportedBlocks(
+      final TestDefinition testDefinition,
+      final Spec spec,
+      final BeaconState state,
+      final List<BlockEntry> blockEntries) {
+    final List<SignedBeaconBlock> blocks = loadBlocks(testDefinition, spec, blockEntries);
+    final GossipTestContext ctx = create(spec, state, blocks);
+    ctx.importBlocks(blocks);
+    return ctx;
+  }
+
+  private void importBlocks(final List<SignedBeaconBlock> blocks) {
     for (final SignedBeaconBlock block : blocks) {
       if (block.getRoot().equals(anchorPoint.getRoot())) {
         continue;

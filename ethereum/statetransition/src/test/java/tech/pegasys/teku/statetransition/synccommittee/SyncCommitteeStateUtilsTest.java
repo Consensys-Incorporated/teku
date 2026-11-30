@@ -58,8 +58,6 @@ class SyncCommitteeStateUtilsTest {
   private final SyncCommitteeUtil syncCommitteeUtil =
       spec.atEpoch(ALTAIR_FORK_EPOCH).getSyncCommitteeUtil().orElseThrow();
 
-  private final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
-
   private final RecentChainData recentChainData = mock(RecentChainData.class);
 
   private final SyncCommitteeStateUtils stateUtils =
@@ -140,11 +138,15 @@ class SyncCommitteeStateUtilsTest {
   void shouldReturnEmptyWhenChainHeadStateIsTooOld() {
     final UInt64 slot = UInt64.valueOf(500);
     final UInt64 epoch = spec.computeEpochAtSlot(slot);
-    final UInt64 blockSlot =
+    // More than an epoch before the minimum required slot, so not worth processing slots for
+    final UInt64 headSlot =
         spec.computeStartSlotAtEpoch(
                 syncCommitteeUtil.getMinEpochForSyncCommitteeAssignments(epoch).minus(1))
             .minus(1);
-    when(recentChainData.getSlotForBlockRoot(blockRoot)).thenReturn(Optional.of(blockSlot));
+    when(recentChainData.getChainHead())
+        .thenReturn(
+            Optional.of(
+                ChainHead.create(StateAndBlockSummary.create(stateWithBlockAtSlot(headSlot)))));
 
     assertThatSafeFuture(stateUtils.getStateForSyncCommittee(slot)).isCompletedWithEmptyOptional();
     verify(recentChainData, never()).retrieveBlockState(any(SlotAndBlockRoot.class));
@@ -152,7 +154,8 @@ class SyncCommitteeStateUtilsTest {
 
   @Test
   void shouldUseChainHeadStateForLastSlotOfPeriodWhenInMinimumRequiredEpochOfNextPeriod() {
-    // The committee for the last slot of a period is the one of the following period
+    // The committee for the last slot of a period is the one of the following period, so the
+    // earliest usable head is the first slot of the period before that one
     final UInt64 slot =
         spec.computeStartSlotAtEpoch(UInt64.valueOf(EPOCHS_PER_SYNC_COMMITTEE_PERIOD * 3L))
             .minus(1);
@@ -177,6 +180,28 @@ class SyncCommitteeStateUtilsTest {
 
     assertThatSafeFuture(stateUtils.getStateForSyncCommittee(slot)).isCompletedWithEmptyOptional();
     verify(recentChainData, never()).retrieveBlockState(any(SlotAndBlockRoot.class));
+  }
+
+  @Test
+  void shouldProcessSlotsForLastSlotOfPeriodWhenChainHeadIsWithinAnEpochOfNextPeriodMinimum() {
+    // The committee for the last slot of period 2 is the one of period 3, so a head in the last
+    // epoch of period 1 needs empty slots processed up to the start of period 2
+    final UInt64 slot =
+        spec.computeStartSlotAtEpoch(UInt64.valueOf(EPOCHS_PER_SYNC_COMMITTEE_PERIOD * 3L))
+            .minus(1);
+    final UInt64 requiredSlot =
+        spec.computeStartSlotAtEpoch(UInt64.valueOf(EPOCHS_PER_SYNC_COMMITTEE_PERIOD * 2L));
+    final ChainHead chainHead =
+        ChainHead.create(StateAndBlockSummary.create(stateWithBlockAtSlot(requiredSlot.minus(1))));
+    when(recentChainData.getChainHead()).thenReturn(Optional.of(chainHead));
+
+    final BeaconStateAltair generatedState = stateWithBlockAtSlot(requiredSlot);
+    when(recentChainData.retrieveBlockState(
+            new SlotAndBlockRoot(requiredSlot, chainHead.getRoot())))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(generatedState)));
+
+    assertThatSafeFuture(stateUtils.getStateForSyncCommittee(slot))
+        .isCompletedWithOptionalContaining(generatedState);
   }
 
   private BeaconStateAltair stateWithBlockAtSlot(final UInt64 slot) {
