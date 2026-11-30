@@ -93,6 +93,7 @@ public class DataColumnSidecarELManagerImplFuluTest
                 executionLayer,
                 dataColumnSidecarPublisher,
                 dataColumnSidecarGossipValidator,
+                gossipValidationHelper,
                 custodyGroupCountManager,
                 metricsSystem,
                 timeProvider);
@@ -229,7 +230,8 @@ public class DataColumnSidecarELManagerImplFuluTest
             timeProvider,
             EL_BLOBS_FETCHING_DELAY,
             EL_BLOBS_FETCHING_MAX_RETRIES,
-            dataColumnSidecarGossipValidator);
+            dataColumnSidecarGossipValidator,
+            gossipValidationHelper);
     dataColumnSidecarELRecoveryManager.onSlot(currentSlot);
     when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
         .thenReturn(SafeFuture.failedFuture(new IllegalArgumentException("error")));
@@ -261,7 +263,8 @@ public class DataColumnSidecarELManagerImplFuluTest
             timeProvider,
             EL_BLOBS_FETCHING_DELAY,
             EL_BLOBS_FETCHING_MAX_RETRIES,
-            dataColumnSidecarGossipValidator);
+            dataColumnSidecarGossipValidator,
+            gossipValidationHelper);
     dataColumnSidecarELRecoveryManager.onSlot(currentSlot);
     final List<BlobSidecar> blobSidecars =
         dataStructureUtil.randomBlobSidecarsForBlock(block).subList(0, 1);
@@ -308,7 +311,8 @@ public class DataColumnSidecarELManagerImplFuluTest
             timeProvider,
             EL_BLOBS_FETCHING_DELAY,
             EL_BLOBS_FETCHING_MAX_RETRIES,
-            dataColumnSidecarGossipValidator);
+            dataColumnSidecarGossipValidator,
+            gossipValidationHelper);
     dataColumnSidecarELRecoveryManager.onSlot(currentSlot);
     when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
         .thenReturn(SafeFuture.completedFuture(Collections.emptyList()));
@@ -343,7 +347,8 @@ public class DataColumnSidecarELManagerImplFuluTest
             timeProvider,
             EL_BLOBS_FETCHING_DELAY,
             EL_BLOBS_FETCHING_MAX_RETRIES,
-            dataColumnSidecarGossipValidator);
+            dataColumnSidecarGossipValidator,
+            gossipValidationHelper);
     dataColumnSidecarELRecoveryManager.onSlot(currentSlot);
     // 2 first call fails and then the 3rd succeeds
     when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
@@ -389,7 +394,8 @@ public class DataColumnSidecarELManagerImplFuluTest
             timeProvider,
             EL_BLOBS_FETCHING_DELAY,
             EL_BLOBS_FETCHING_MAX_RETRIES,
-            dataColumnSidecarGossipValidator);
+            dataColumnSidecarGossipValidator,
+            gossipValidationHelper);
     dataColumnSidecarELRecoveryManager.onSlot(currentSlot);
     // all calls fail so we keep retrying
     when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
@@ -429,7 +435,8 @@ public class DataColumnSidecarELManagerImplFuluTest
             timeProvider,
             EL_BLOBS_FETCHING_DELAY,
             EL_BLOBS_FETCHING_MAX_RETRIES,
-            dataColumnSidecarGossipValidator);
+            dataColumnSidecarGossipValidator,
+            gossipValidationHelper);
     dataColumnSidecarELRecoveryManager.onSlot(currentSlot);
     dataColumnSidecarELRecoveryManager.onSyncingStatusChanged(true);
     dataColumnSidecarELRecoveryManager.subscribeToRecoveredColumnSidecar(

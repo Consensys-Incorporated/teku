@@ -1474,6 +1474,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
               executionLayer,
               dataColumnSidecarGossipChannel::publishDataColumnSidecars,
               dataColumnSidecarGossipValidator,
+              gossipValidationHelper,
               custodyGroupCountManager,
               metricsSystem,
               timeProvider);

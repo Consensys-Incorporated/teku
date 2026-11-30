@@ -58,12 +58,14 @@ import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannel;
 import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 import tech.pegasys.teku.spec.logic.common.util.DataColumnSidecarUtil;
 import tech.pegasys.teku.spec.logic.versions.deneb.types.VersionedHash;
+import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
 import tech.pegasys.teku.statetransition.datacolumns.CustodyGroupCountManager;
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarELManager;
 import tech.pegasys.teku.statetransition.datacolumns.ValidDataColumnSidecarsListener;
 import tech.pegasys.teku.statetransition.util.AbstractIgnoringFutureHistoricalSlot;
 import tech.pegasys.teku.statetransition.validation.DataColumnSidecarGossipValidator;
+import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
 public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistoricalSlot
@@ -86,6 +88,7 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
   private final ConcurrentSkipListMap<SlotAndBlockRoot, RecoveryTask> recoveryTasks =
       new ConcurrentSkipListMap<>();
   private final Spec spec;
+  private final SigningRootUtil signingRootUtil;
   private final AsyncRunner asyncRunner;
   private final RecentChainData recentChainData;
   private final ExecutionLayerChannel executionLayer;
@@ -101,6 +104,7 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
   private final Duration localElBlobsFetchingRetryDelay;
   private final int localElBlobsFetchingMaxRetries;
   private final DataColumnSidecarGossipValidator dataColumnSidecarGossipValidator;
+  private final GossipValidationHelper gossipValidationHelper;
 
   static final Set<RemoteOrigin> LOCAL_OR_RECOVERED_ORIGINS =
       Set.of(LOCAL_PROPOSAL, LOCAL_EL, RECOVERED);
@@ -130,9 +134,12 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
       final TimeProvider timeProvider,
       final Duration localElBlobsFetchingRetryDelay,
       final int localElBlobsFetchingMaxRetries,
-      final DataColumnSidecarGossipValidator dataColumnSidecarGossipValidator) {
+      final DataColumnSidecarGossipValidator dataColumnSidecarGossipValidator,
+      final GossipValidationHelper gossipValidationHelper) {
     super(spec, futureSlotTolerance, historicalSlotTolerance);
+
     this.spec = spec;
+    this.signingRootUtil = new SigningRootUtil(spec);
     this.asyncRunner = asyncRunner;
     this.recentChainData = recentChainData;
     this.executionLayer = executionLayer;
@@ -142,6 +149,8 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
     this.localElBlobsFetchingRetryDelay = localElBlobsFetchingRetryDelay;
     this.localElBlobsFetchingMaxRetries = localElBlobsFetchingMaxRetries;
     this.dataColumnSidecarGossipValidator = dataColumnSidecarGossipValidator;
+    this.gossipValidationHelper = gossipValidationHelper;
+
     this.dataColumnSidecarComputationTimeSeconds =
         DATA_COLUMN_SIDECAR_COMPUTATION_HISTOGRAM.apply(metricsSystem, timeProvider);
     this.getBlobsV2RequestsCounter =
@@ -232,10 +241,55 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
       LOG.debug("Block {} is too old or from the future. Ignoring.", block::getSlotAndBlockRoot);
       return;
     }
-    final Optional<RecoveryTask> recoveryTaskFromBlock = createRecoveryTaskFromBlock(block);
-    if (shouldStartRecovery(recoveryTaskFromBlock)) {
-      startRecovery(block.getSlotAndBlockRoot());
+
+    final SafeFuture<Boolean> verified =
+        remoteOrigin.equals(Optional.of(RemoteOrigin.GOSSIP))
+            ? SafeFuture.completedFuture(true) // already checked by BlockGossipValidator
+            : isProposerAndSignatureValid(block);
+
+    verified
+        .thenAccept(
+            valid -> {
+              if (!valid) {
+                LOG.debug(
+                    "Block {} failed proposer/signature check. Not recovering.",
+                    block::getSlotAndBlockRoot);
+                return;
+              }
+              final Optional<RecoveryTask> task = createRecoveryTaskFromBlock(block);
+              if (shouldStartRecovery(task)) {
+                startRecovery(block.getSlotAndBlockRoot());
+              }
+            })
+        .finish(
+            err ->
+                LOG.debug(
+                    "Unable to verify block {} for EL recovery", block.getSlotAndBlockRoot(), err));
+  }
+
+  private SafeFuture<Boolean> isProposerAndSignatureValid(final SignedBeaconBlock block) {
+    final Optional<UInt64> parentSlot =
+        gossipValidationHelper.getSlotForBlockRoot(block.getParentRoot());
+    if (parentSlot.isEmpty()) {
+      return SafeFuture.completedFuture(false); // can't verify yet; the retry will come back here
     }
+    return gossipValidationHelper
+        .getParentStateInBlockEpoch(parentSlot.get(), block.getParentRoot(), block.getSlot())
+        .thenApply(
+            maybeState ->
+                maybeState
+                    .map(
+                        state ->
+                            gossipValidationHelper.isProposerTheExpectedProposer(
+                                    block.getProposerIndex(), block.getSlot(), state)
+                                && gossipValidationHelper
+                                    .isSignatureValidWithRespectToProposerIndex(
+                                        signingRootUtil.signingRootForSignBlock(
+                                            block.getMessage(), state.getForkInfo()),
+                                        block.getProposerIndex(),
+                                        block.getSignature(),
+                                        state))
+                    .orElse(false));
   }
 
   private boolean shouldStartRecovery(final Optional<RecoveryTask> recoveryTask) {
