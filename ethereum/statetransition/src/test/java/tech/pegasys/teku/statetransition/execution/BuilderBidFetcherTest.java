@@ -61,7 +61,7 @@ public class BuilderBidFetcherTest {
 
   @BeforeEach
   void setUp() {
-    when(bidValidator.validateBid(any(), any(), any(), any(), any())).thenReturn(true);
+    when(bidValidator.validateBid(any(), any(), any(), any(), any(), any())).thenReturn(true);
   }
 
   @Test
@@ -169,7 +169,8 @@ public class BuilderBidFetcherTest {
     when(builderClient.getExecutionPayloadBid(any(), any(), any(), any(), any()))
         .thenReturn(SafeFuture.completedFuture(Optional.of(validBid)))
         .thenReturn(SafeFuture.completedFuture(Optional.of(invalidBid)));
-    when(bidValidator.validateBid(eq(invalidBid), any(), any(), any(), any())).thenReturn(false);
+    when(bidValidator.validateBid(eq(invalidBid), any(), any(), any(), any(), any()))
+        .thenReturn(false);
 
     final List<RemoteBid> result =
         SafeFutureAssert.safeJoin(
@@ -197,7 +198,7 @@ public class BuilderBidFetcherTest {
     // rejecting by entry rather than by bid: the second bid is only dropped if it was validated
     // against the second entry, the one whose request returned it
     when(bidValidator.validateBid(
-            any(), any(), any(), any(), eq(builderConfig.getBuilders().get(1))))
+            any(), any(), any(), any(), any(), eq(builderConfig.getBuilders().get(1))))
         .thenReturn(false);
 
     final List<RemoteBid> result =

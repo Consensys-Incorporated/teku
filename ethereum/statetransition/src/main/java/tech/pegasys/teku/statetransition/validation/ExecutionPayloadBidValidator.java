@@ -33,6 +33,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloa
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
@@ -267,7 +268,7 @@ public class ExecutionPayloadBidValidator {
             bid, "parent execution payload is unavailable. Saving for future processing");
       }
       final Builder builder = gloas.getBuilders().get(bid.getBuilderIndex().intValue());
-      if (parentPayloadMayExitBuilder(parentPayload.get(), builder)) {
+      if (exitsBuilder(parentPayload.get().getMessage().getExecutionRequests(), builder)) {
         return ignoreBid(bid, "parent payload may exit builder %s", bid.getBuilderIndex());
       }
     }
@@ -275,16 +276,14 @@ public class ExecutionPayloadBidValidator {
   }
 
   /**
-   * Whether the parent payload carries an exit request for the builder. Block processing applies
-   * the parent payload before the bid, so such a builder is no longer active when its bid is
+   * Whether the parent payload's execution requests carry an exit request for the builder. Block
+   * processing applies them before the bid, so such a builder is no longer active when its bid is
    * processed. The exit is a no-op if the builder still has a pending balance to withdraw, which is
    * not checked here.
    */
-  public static boolean parentPayloadMayExitBuilder(
-      final SignedExecutionPayloadEnvelope parentPayload, final Builder builder) {
-    return ExecutionRequestsGloas.required(parentPayload.getMessage().getExecutionRequests())
-        .getBuilderExits()
-        .stream()
+  public static boolean exitsBuilder(
+      final ExecutionRequests parentExecutionRequests, final Builder builder) {
+    return ExecutionRequestsGloas.required(parentExecutionRequests).getBuilderExits().stream()
         .anyMatch(
             request ->
                 request.getPubkey().equals(builder.getPublicKey())

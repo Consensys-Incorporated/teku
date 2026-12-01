@@ -137,7 +137,7 @@ public class DefaultExecutionPayloadBidManagerTest {
   public void setup() {
     when(forkChoiceStrategySupplier.get()).thenReturn(Optional.empty());
     when(executionPayloadBidCircuitBreaker.isEngaged(any(), any())).thenReturn(false);
-    when(builderBidFetcher.getBuilderBids(any(), any(), any(), any(), any(), any()))
+    when(builderBidFetcher.getBuilderBids(any(), any(), any(), any(), any(), any(), any()))
         .thenReturn(SafeFuture.completedFuture(Collections.emptyList()));
     executionPayloadBidManager.subscribeOperationAdded(operationAddedSubscriber);
   }
@@ -309,7 +309,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     final BidForBlock builderBidForBlock =
         new BidForBlock(builderBidRaw, UInt256.ONE, Optional.empty());
 
-    when(builderBidFetcher.getBuilderBids(any(), any(), any(), any(), any(), any()))
+    when(builderBidFetcher.getBuilderBids(any(), any(), any(), any(), any(), any(), any()))
         .thenReturn(SafeFuture.completedFuture(builderBids));
     when(bidSelector.selectBestRemoteBid(any(), eq(builderBids), any(), any(), any(), any()))
         .thenReturn(Optional.of(builderBid));
@@ -382,7 +382,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     final List<RemoteBid> builderBids = List.of(builderBid);
     final BidForBlock builderBidForBlock =
         new BidForBlock(builderBidRaw, UInt256.ONE, Optional.empty());
-    when(builderBidFetcher.getBuilderBids(any(), any(), any(), any(), any(), any()))
+    when(builderBidFetcher.getBuilderBids(any(), any(), any(), any(), any(), any(), any()))
         .thenReturn(SafeFuture.completedFuture(builderBids));
     when(bidSelector.selectBestRemoteBid(any(), eq(builderBids), any(), any(), any(), any()))
         .thenReturn(Optional.of(builderBid));

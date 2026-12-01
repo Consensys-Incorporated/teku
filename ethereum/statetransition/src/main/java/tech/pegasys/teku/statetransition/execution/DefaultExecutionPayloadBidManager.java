@@ -47,6 +47,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.GetPayloadResponse;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -398,10 +399,32 @@ public class DefaultExecutionPayloadBidManager
         pendingExecutionPayloadBids.removeItemsDependingOn(executionPayload.getBeaconBlockRoot()));
   }
 
+  /** Selects the bid for a block built on a parent whose execution requests are empty. */
+  @VisibleForTesting
+  SafeFuture<BidForBlock> getBidForBlock(
+      final Bytes32 parentRoot,
+      final Bytes32 parentBlockHash,
+      final BeaconState state,
+      final SafeFuture<GetPayloadResponse> getPayloadResponseFuture,
+      final BuilderConfig builderConfig,
+      final BlockProductionPerformance blockProductionPerformance) {
+    return getBidForBlock(
+        parentRoot,
+        parentBlockHash,
+        SchemaDefinitionsGloas.required(spec.atSlot(state.getSlot()).getSchemaDefinitions())
+            .getExecutionRequestsSchema()
+            .getDefault(),
+        state,
+        getPayloadResponseFuture,
+        builderConfig,
+        blockProductionPerformance);
+  }
+
   @Override
   public SafeFuture<BidForBlock> getBidForBlock(
       final Bytes32 parentRoot,
       final Bytes32 parentBlockHash,
+      final ExecutionRequests parentExecutionRequests,
       final BeaconState state,
       final SafeFuture<GetPayloadResponse> getPayloadResponseFuture,
       final BuilderConfig builderConfig,
@@ -422,6 +445,7 @@ public class DefaultExecutionPayloadBidManager
                   builderConfig,
                   parentBlockHash,
                   parentRoot,
+                  parentExecutionRequests,
                   blockProductionPerformance)
               .thenApply(
                   builderBids -> {
