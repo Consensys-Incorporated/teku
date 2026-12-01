@@ -217,7 +217,10 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
   }
 
   @Override
-  public void onNewBlock(final SignedBeaconBlock block, final Optional<RemoteOrigin> remoteOrigin) {
+  public void onNewBlock(
+      final SignedBeaconBlock block,
+      final Optional<RemoteOrigin> remoteOrigin,
+      final boolean isBlockProposerAndSignatureVerified) {
     final SpecMilestone milestone = spec.atSlot(block.getSlot()).getMilestone();
     if (milestone.isLessThan(SpecMilestone.FULU)) {
       LOG.debug("Received block {} before Fulu. Ignoring.", block.getSlotAndBlockRoot());
@@ -248,7 +251,7 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
     final boolean isCurrentSlotOnArrival = block.getSlot().equals(getCurrentSlot());
 
     final SafeFuture<Boolean> verified =
-        remoteOrigin.equals(Optional.of(RemoteOrigin.GOSSIP))
+        isBlockProposerAndSignatureVerified
             ? SafeFuture.completedFuture(true) // already checked by BlockGossipValidator
             : isProposerAndSignatureValid(block);
 
