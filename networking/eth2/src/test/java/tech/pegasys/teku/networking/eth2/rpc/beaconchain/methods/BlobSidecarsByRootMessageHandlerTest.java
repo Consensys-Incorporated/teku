@@ -149,8 +149,8 @@ public class BlobSidecarsByRootMessageHandlerTest {
             .getMaxRequestBlobSidecars();
     when(recentChainData.getCurrentEpoch())
         .thenReturn(Optional.of(dataStructureUtil.randomEpoch()));
-    // the schema is bounded at the largest limit of any fork, so a request over the current fork's
-    // limit can't always be built from it
+    // the milestone schema is bounded at that milestone's MAX_REQUEST_BLOB_SIDECARS, so a request
+    // over the limit can't be built from it
     final BlobSidecarsByRootRequestMessage request = mock(BlobSidecarsByRootRequestMessage.class);
     when(request.size()).thenReturn(maxRequestBlobSidecars + 1);
 
