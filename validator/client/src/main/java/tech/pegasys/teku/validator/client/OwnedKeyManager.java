@@ -306,17 +306,12 @@ public class OwnedKeyManager implements KeyManager {
       final Map<UInt64, BLSPublicKey> doppelgangers) {
     final List<BLSPublicKey> doppelgangerList =
         takePendingDoppelgangers(pendingLocalImports, importResults, importRequest, doppelgangers);
-    try {
-      if (!doppelgangerList.isEmpty()) {
-        doppelgangerDetectionAction.perform(doppelgangerList);
-      }
-      importEligibleLocalValidators(importResults, importRequest, doppelgangerList);
-    } finally {
-      // this is the last chance to activate keys from this request, so if a key failed to load
-      // don't leave the ones after it pending forever
-      cancelPendingImports(pendingLocalImports, importRequest);
-      validatorTimingChannel.onValidatorsAdded();
+    if (!doppelgangerList.isEmpty()) {
+      doppelgangerDetectionAction.perform(doppelgangerList);
     }
+    // if this throws, the failed detection handler deals with the keys that are still pending
+    importEligibleLocalValidators(importResults, importRequest, doppelgangerList);
+    validatorTimingChannel.onValidatorsAdded();
   }
 
   private synchronized void handleFailedLocalDoppelgangerCheck(
@@ -590,17 +585,12 @@ public class OwnedKeyManager implements KeyManager {
     final List<BLSPublicKey> doppelgangerList =
         takePendingDoppelgangers(
             pendingExternalImports, importResults, importRequest, doppelgangers);
-    try {
-      if (!doppelgangerList.isEmpty()) {
-        doppelgangerDetectionAction.perform(doppelgangerList);
-      }
-      importEligibleExternalValidators(importResults, importRequest, doppelgangerList);
-    } finally {
-      // this is the last chance to activate keys from this request, so if a key failed to load
-      // don't leave the ones after it pending forever
-      cancelPendingImports(pendingExternalImports, importRequest);
-      validatorTimingChannel.onValidatorsAdded();
+    if (!doppelgangerList.isEmpty()) {
+      doppelgangerDetectionAction.perform(doppelgangerList);
     }
+    // if this throws, the failed detection handler deals with the keys that are still pending
+    importEligibleExternalValidators(importResults, importRequest, doppelgangerList);
+    validatorTimingChannel.onValidatorsAdded();
   }
 
   private synchronized void handleFailedExternalDoppelgangerCheck(

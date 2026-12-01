@@ -515,6 +515,10 @@ class OwnedKeyManagerTest {
   void shouldNotLeaveKeysPendingWhenActivationFailsAfterDoppelgangerDetection()
       throws MalformedURLException {
     assertKeysNotLeftPendingWhenActivationFails(SafeFuture.completedFuture(Map.of()));
+    // the key after the one that failed is still activated, the import reported it as imported
+    verify(validatorLoader)
+        .addExternalValidator(
+            Optional.of(URI.create("https://url.test").toURL()), doppelgangerPublicKey);
   }
 
   private void assertKeysNotLeftPendingWhenActivationFails(
