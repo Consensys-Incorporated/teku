@@ -153,7 +153,7 @@ public class BlockManager extends Service
         blockValidator.initiateBroadcastValidation(block, broadcastValidationLevel);
 
     final SafeFuture<BlockImportResult> importResult =
-        doImportBlock(block, Optional.empty(), blockBroadcastValidator, origin, false, true);
+        doImportBlock(block, Optional.empty(), blockBroadcastValidator, origin, false, false);
 
     // we want to intercept any early import exceptions happening before the consensus validation is
     // completed
@@ -203,7 +203,7 @@ public class BlockManager extends Service
                         BlockBroadcastValidator.NOOP,
                         Optional.of(RemoteOrigin.GOSSIP),
                         result.isSaveForFuture(),
-                        true)
+                        false)
                     .finish(err -> LOG.error("Failed to process received block.", err));
 
             // block failed gossip validation, let's drop it from the pool, so it won't be served
@@ -246,7 +246,7 @@ public class BlockManager extends Service
     // Check if any pending blocks can now be imported
     final List<SignedBeaconBlock> children =
         pendingBlockPool.removeBlocksWaitingForParent(block.getRoot());
-    children.forEach((b) -> importBlockIgnoringResult(b, true));
+    children.forEach((b) -> importBlockIgnoringResult(b, false));
   }
 
   @Override
