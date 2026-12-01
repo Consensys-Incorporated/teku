@@ -28,7 +28,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.spec.config.Constants.HIGHEST_BID_SET_SIZE;
-import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 import static tech.pegasys.teku.spec.config.SpecConfigGloas.PAYLOAD_BUILDER_VERSION;
 import static tech.pegasys.teku.statetransition.execution.DefaultExecutionPayloadBidManager.MAX_LOCAL_ONLY_BIDS_PER_BUILDER_AND_PARENT;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ACCEPT;
@@ -67,12 +66,9 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.execution.GetPayloadResponse;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
-import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateSchemaGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
-import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.OperationAddedSubscriber;
@@ -415,7 +411,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
     final Bytes32 parentBlockHash = dataStructureUtil.randomBytes32();
     final SignedExecutionPayloadBid remoteBidRaw =
-        createBid(slot, parentRoot, parentBlockHash, UInt64.valueOf(100), UInt64.ZERO);
+        createBid(slot, parentRoot, parentBlockHash, UInt64.valueOf(100));
     addAcceptedBid(remoteBidRaw);
     final RemoteBid remoteBid = toRemoteBid(remoteBidRaw);
     final BidForBlock remoteBidForBlock =
@@ -438,7 +434,7 @@ public class DefaultExecutionPayloadBidManagerTest {
             executionPayloadBidManager.getBidForBlock(
                 parentRoot,
                 parentBlockHash,
-                stateWithActiveBuilder(slot),
+                stateAtSlot(slot),
                 SafeFuture.completedFuture(
                     randomGetPayloadResponse(slot, dataStructureUtil.randomBytes32())),
                 BuilderConfig.NO_OP,
@@ -448,62 +444,12 @@ public class DefaultExecutionPayloadBidManagerTest {
   }
 
   @Test
-  void p2pBidFromBuilderNoLongerActiveInTheBidStateIsNotConsidered() {
-    final UInt64 slot = UInt64.valueOf(10);
-    final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
-    final Bytes32 parentBlockHash = dataStructureUtil.randomBytes32();
-    addAcceptedBid(createBid(slot, parentRoot, parentBlockHash, UInt64.valueOf(100), UInt64.ZERO));
-    // e.g. the parent payload exited the builder after the bid passed gossip validation
-    final BeaconStateGloas bidState =
-        stateWithBuilder(
-            slot,
-            dataStructureUtil
-                .builderBuilder()
-                .depositEpoch(UInt64.ZERO)
-                .withdrawableEpoch(UInt64.valueOf(7))
-                .balance(UInt64.valueOf(32_000_000_000L))
-                .build());
-
-    SafeFutureAssert.safeJoin(
-        executionPayloadBidManager.getBidForBlock(
-            parentRoot,
-            parentBlockHash,
-            bidState,
-            SafeFuture.completedFuture(randomGetPayloadResponse(slot, parentBlockHash)),
-            BuilderConfig.NO_OP,
-            blockProductionPerformance));
-
-    verify(bidSelector).selectBestRemoteBid(eq(Set.of()), any(), any(), any(), any(), any());
-  }
-
-  @Test
-  void p2pBidThatTheBuilderCanNoLongerCoverIsNotConsidered() {
-    final UInt64 slot = UInt64.valueOf(10);
-    final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
-    final Bytes32 parentBlockHash = dataStructureUtil.randomBytes32();
-    // stateWithActiveBuilder can cover up to 31 ETH
-    addAcceptedBid(
-        createBid(slot, parentRoot, parentBlockHash, UInt64.valueOf(31_000_000_001L), UInt64.ZERO));
-
-    SafeFutureAssert.safeJoin(
-        executionPayloadBidManager.getBidForBlock(
-            parentRoot,
-            parentBlockHash,
-            stateWithActiveBuilder(slot),
-            SafeFuture.completedFuture(randomGetPayloadResponse(slot, parentBlockHash)),
-            BuilderConfig.NO_OP,
-            blockProductionPerformance));
-
-    verify(bidSelector).selectBestRemoteBid(eq(Set.of()), any(), any(), any(), any(), any());
-  }
-
-  @Test
   void selectsRemoteBidWhenLocalPayloadFutureFails() {
     final UInt64 slot = UInt64.valueOf(10);
     final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
     final Bytes32 parentBlockHash = dataStructureUtil.randomBytes32();
     final SignedExecutionPayloadBid remoteBidRaw =
-        createBid(slot, parentRoot, parentBlockHash, UInt64.valueOf(100), UInt64.ZERO);
+        createBid(slot, parentRoot, parentBlockHash, UInt64.valueOf(100));
     addAcceptedBid(remoteBidRaw);
     final RemoteBid remoteBid = toRemoteBid(remoteBidRaw);
     final BidForBlock remoteBidForBlock =
@@ -526,7 +472,7 @@ public class DefaultExecutionPayloadBidManagerTest {
             executionPayloadBidManager.getBidForBlock(
                 parentRoot,
                 parentBlockHash,
-                stateWithActiveBuilder(slot),
+                stateAtSlot(slot),
                 SafeFuture.failedFuture(new RuntimeException("engine unavailable")),
                 BuilderConfig.NO_OP,
                 blockProductionPerformance));
@@ -1415,7 +1361,7 @@ public class DefaultExecutionPayloadBidManagerTest {
               manager.getBidForBlock(
                   parentRoot,
                   parentHash,
-                  stateWithActiveBuilder(slot),
+                  stateAtSlot(slot),
                   SafeFuture.completedFuture(randomGetPayloadResponse(slot, parentHash)),
                   BuilderConfig.NO_OP,
                   blockProductionPerformance))
@@ -1779,36 +1725,5 @@ public class DefaultExecutionPayloadBidManagerTest {
   private BeaconStateGloas stateAtSlot(final UInt64 slot) {
     return BeaconStateGloas.required(
         dataStructureUtil.randomBeaconState().updated(state -> state.setSlot(slot)));
-  }
-
-  /** A state where builder 0 is active and can cover bids up to 31 ETH. */
-  private BeaconStateGloas stateWithActiveBuilder(final UInt64 slot) {
-    return stateWithBuilder(
-        slot,
-        dataStructureUtil
-            .builderBuilder()
-            .depositEpoch(UInt64.ZERO)
-            .withdrawableEpoch(FAR_FUTURE_EPOCH)
-            .balance(UInt64.valueOf(32_000_000_000L))
-            .build());
-  }
-
-  private BeaconStateGloas stateWithBuilder(final UInt64 slot, final Builder builder) {
-    return BeaconStateGloas.required(
-        stateAtSlot(slot)
-            .updated(
-                state -> {
-                  final MutableBeaconStateGloas stateGloas =
-                      MutableBeaconStateGloas.required(state);
-                  stateGloas.getBuilders().setAll(List.of(builder));
-                  // builder placement is finalized
-                  stateGloas.setFinalizedCheckpoint(
-                      new Checkpoint(UInt64.ONE, dataStructureUtil.randomBytes32()));
-                  stateGloas.setBuilderPendingPayments(
-                      BeaconStateSchemaGloas.required(stateGloas.getBeaconStateSchema())
-                          .getBuilderPendingPaymentsSchema()
-                          .getDefault());
-                  stateGloas.getBuilderPendingWithdrawals().clear();
-                }));
   }
 }

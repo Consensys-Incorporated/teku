@@ -51,8 +51,6 @@ import tech.pegasys.teku.spec.datastructures.execution.GetPayloadResponse;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.type.SszKZGCommitment;
-import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateAccessorsGloas;
-import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.statetransition.OperationAddedSubscriber;
 import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
@@ -429,9 +427,7 @@ public class DefaultExecutionPayloadBidManager
                   builderBids -> {
                     final Set<RemoteBid> p2pBids =
                         considerP2PBidsDuringBlockProduction
-                            ? getP2PBidsForSlot(slot).stream()
-                                .filter(p2pBid -> canBuilderStillPayForBid(p2pBid, state))
-                                .collect(Collectors.toUnmodifiableSet())
+                            ? getP2PBidsForSlot(slot)
                             : Collections.emptySet();
                     return bidSelector.selectBestRemoteBid(
                         p2pBids, builderBids, parentRoot, parentBlockHash, state, builderConfig);
@@ -489,35 +485,6 @@ public class DefaultExecutionPayloadBidManager
     return bidsBySlot.getOrDefault(slot, Collections.emptyMap()).values().stream()
         .map(p2pBid -> new RemoteBid(p2pBid, p2pBid.getMessage().getValue(), Optional.empty()))
         .collect(Collectors.toUnmodifiableSet());
-  }
-
-  /**
-   * P2P bids were validated against the state before the block, but process_execution_payload_bid
-   * runs after the parent payload is applied, which can exit the builder or lower the funds it can
-   * cover a bid with. Recheck those builder conditions against {@code state}, the state the bid
-   * will be processed on, so such a bid cannot win selection and then fail block processing.
-   */
-  private boolean canBuilderStillPayForBid(final RemoteBid p2pBid, final BeaconState state) {
-    final ExecutionPayloadBid bid = p2pBid.bid().getMessage();
-    final SpecVersion specVersion = spec.atSlot(state.getSlot());
-    final UInt64 builderIndex = bid.getBuilderIndex();
-    if (!PredicatesGloas.required(specVersion.predicates()).isActiveBuilder(state, builderIndex)) {
-      LOG.info(
-          "Ignoring p2p bid from builder {} for block at slot {}: builder is no longer active",
-          builderIndex,
-          state.getSlot());
-      return false;
-    }
-    if (!BeaconStateAccessorsGloas.required(specVersion.beaconStateAccessors())
-        .canBuilderCoverBid(state, builderIndex, bid.getValue())) {
-      LOG.info(
-          "Ignoring p2p bid from builder {} for block at slot {}: builder can no longer cover bid value {}",
-          builderIndex,
-          state.getSlot(),
-          bid.getValue());
-      return false;
-    }
-    return true;
   }
 
   private SignedExecutionPayloadBid createLocalSelfBuiltSignedBid(
