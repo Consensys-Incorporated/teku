@@ -28,6 +28,7 @@ import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderEntry
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
@@ -35,6 +36,7 @@ import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateAccessorsGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidGossipValidator;
+import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidValidator;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
@@ -68,10 +70,7 @@ public class BuilderBidValidator {
    * a SignedExecutionPayloadBid</a>
    *
    * @param signedBid the signed bid to validate
-   * @param state the state process_execution_payload_bid runs on, with the parent payload (when
-   *     building on it) and withdrawals applied. builder-specs validate_bid uses the state before
-   *     the block, but the parent payload can exit the builder or lower the funds it can cover the
-   *     bid with, and such a bid would then fail block processing.
+   * @param state the current beacon state
    * @param parentBlockHash the block hash of the parent the block is being built on
    * @param parentBlockRoot the block root of the parent the block is being built on
    * @param builderEntry the entry whose bid request returned this bid
@@ -219,6 +218,35 @@ public class BuilderBidValidator {
           parentBlockHash,
           parentBlockRoot);
       return false;
+    }
+
+    /*
+     * Block processing applies the parent payload before process_execution_payload_bid, so if that
+     * payload exits the builder, the builder is no longer active by the time its bid is processed
+     * and our block would fail. Gossip ignores such bids because the parent payload "may" exit the
+     * builder, but here it is not a "may": we are producing the block, on top of this parent
+     * payload, so its exit requests are certainly applied before our bid. The only case where the
+     * exit would not take effect is a builder that still has a pending balance to withdraw, and
+     * rejecting its bid then costs us just that one bid.
+     */
+    if (extendsParentPayload) {
+      final Optional<SignedExecutionPayloadEnvelope> parentPayload =
+          gossipValidationHelper.getRecentlyImportedExecutionPayload(bid.getParentBlockRoot());
+      if (parentPayload.isEmpty()) {
+        LOG.warn(
+            "Bid from {} (builder {}) rejected: parent execution payload for block root {} is unavailable, so its builder exits cannot be checked",
+            builderEntry.getUrl(),
+            bid.getBuilderIndex(),
+            bid.getParentBlockRoot());
+        return false;
+      }
+      if (ExecutionPayloadBidValidator.parentPayloadMayExitBuilder(parentPayload.get(), builder)) {
+        LOG.warn(
+            "Bid from {} (builder {}) rejected: the parent execution payload exits the builder",
+            builderEntry.getUrl(),
+            bid.getBuilderIndex());
+        return false;
+      }
     }
 
     if (!bid.getPrevRandao()

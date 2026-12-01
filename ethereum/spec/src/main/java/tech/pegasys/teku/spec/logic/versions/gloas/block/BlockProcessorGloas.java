@@ -20,7 +20,6 @@ import java.util.Optional;
 import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.cache.IndexedAttestationCache;
@@ -220,38 +219,6 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
             .getExecutionPayloadAvailability()
             .withBit(parentSlot.mod(specConfig.getSlotsPerHistoricalRoot()).intValue()));
     state.setLatestBlockHash(parentBid.getBlockHash());
-  }
-
-  /**
-   * Returns the state {@code process_execution_payload_bid} runs on, for a block at the slot of
-   * {@code state} whose bid builds on {@code parentBlockHash}. Block processing applies the parent
-   * execution payload, when building on it, and processes withdrawals before the bid, and both can
-   * change the builder checks: the parent payload may exit the builder or add a pending withdrawal
-   * for it. The block header is also processed in between, but it does not affect the bid.
-   *
-   * @param state the state after process_slots for the block slot
-   * @param parentBlockHash the execution block hash the bid builds on
-   * @param parentExecutionRequests the execution requests of the parent payload, which are only
-   *     used when building on it
-   */
-  public BeaconState getStateForExecutionPayloadBidProcessing(
-      final BeaconState state,
-      final Bytes32 parentBlockHash,
-      final ExecutionRequests parentExecutionRequests) {
-    return state.updated(
-        mutableState -> {
-          final MutableBeaconStateGloas mutableStateGloas =
-              MutableBeaconStateGloas.required(mutableState);
-          // Same condition as is_bid_building_on_full_parent in process_parent_execution_payload
-          if (parentBlockHash.equals(
-              mutableStateGloas.getLatestExecutionPayloadBid().getBlockHash())) {
-            applyParentExecutionPayload(
-                mutableStateGloas,
-                parentExecutionRequests,
-                beaconStateMutatorsGloas.createValidatorExitContextSupplier(mutableStateGloas));
-          }
-          withdrawalsHelpers.processWithdrawals(mutableStateGloas);
-        });
   }
 
   // process_withdrawals with only state as a parameter

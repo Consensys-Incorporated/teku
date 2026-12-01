@@ -76,14 +76,6 @@ public interface ExecutionPayloadBidManager {
 
   void subscribeOperationAdded(OperationAddedSubscriber<SignedExecutionPayloadBid> subscriber);
 
-  /**
-   * Selects the bid for a block being produced.
-   *
-   * @param state the state process_execution_payload_bid runs on for the block, i.e. the block slot
-   *     state with the parent payload (when building on it) and withdrawals applied, see {@link
-   *     tech.pegasys.teku.spec.Spec#getStateForExecutionPayloadBidProcessing}. Builder API bids are
-   *     validated against it, so a bid whose builder the parent payload exits is not selected.
-   */
   SafeFuture<BidForBlock> getBidForBlock(
       Bytes32 parentRoot,
       Bytes32 parentBlockHash,

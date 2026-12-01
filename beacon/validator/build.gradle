@@ -38,7 +38,6 @@ dependencies {
 	implementation 'io.consensys.tuweni:tuweni-ssz'
 
 	testImplementation project(':infrastructure:metrics')
-	testImplementation project(':ethereum:execution-types')
 	testImplementation testFixtures(project(':ethereum:spec'))
 	testImplementation testFixtures(project(':ethereum:statetransition'))
 	testImplementation testFixtures(project(':ethereum:networks'))

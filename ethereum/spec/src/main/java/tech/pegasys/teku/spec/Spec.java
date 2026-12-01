@@ -134,7 +134,6 @@ import tech.pegasys.teku.spec.logic.versions.deneb.util.ForkChoiceUtilDeneb;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.BlobParameters;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.MiscHelpersFulu;
 import tech.pegasys.teku.spec.logic.versions.fulu.util.ForkChoiceUtilFulu;
-import tech.pegasys.teku.spec.logic.versions.gloas.block.BlockProcessorGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.MiscHelpersGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.ForkChoiceUtilGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
@@ -1150,24 +1149,6 @@ public class Spec {
   }
 
   // Block Processor Utils
-
-  /**
-   * Returns the state {@code process_execution_payload_bid} runs on for a block at the slot of the
-   * supplied post-slot-processing state, whose bid builds on {@code parentBlockHash}. See {@link
-   * BlockProcessorGloas#getStateForExecutionPayloadBidProcessing}.
-   */
-  public BeaconState getStateForExecutionPayloadBidProcessing(
-      final BeaconState state,
-      final Bytes32 parentBlockHash,
-      final ExecutionRequests parentExecutionRequests) {
-    final BlockProcessor blockProcessor = atState(state).getBlockProcessor();
-    checkState(
-        blockProcessor instanceof BlockProcessorGloas,
-        "Execution payload bids are not processed before Gloas, state slot %s",
-        state.getSlot());
-    return ((BlockProcessorGloas) blockProcessor)
-        .getStateForExecutionPayloadBidProcessing(state, parentBlockHash, parentExecutionRequests);
-  }
 
   public BlockProcessor getBlockProcessor(final UInt64 slot) {
     return atSlot(slot).getBlockProcessor();

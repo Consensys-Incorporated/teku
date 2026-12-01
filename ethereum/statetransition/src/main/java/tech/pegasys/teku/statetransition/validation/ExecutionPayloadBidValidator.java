@@ -267,22 +267,31 @@ public class ExecutionPayloadBidValidator {
             bid, "parent execution payload is unavailable. Saving for future processing");
       }
       final Builder builder = gloas.getBuilders().get(bid.getBuilderIndex().intValue());
-      final boolean mayExitBuilder =
-          ExecutionRequestsGloas.required(parentPayload.get().getMessage().getExecutionRequests())
-              .getBuilderExits()
-              .stream()
-              .anyMatch(
-                  request ->
-                      request.getPubkey().equals(builder.getPublicKey())
-                          && request
-                              .getSourceAddress()
-                              .getWrappedBytes()
-                              .equals(builder.getExecutionAddress().getWrappedBytes()));
-      if (mayExitBuilder) {
+      if (parentPayloadMayExitBuilder(parentPayload.get(), builder)) {
         return ignoreBid(bid, "parent payload may exit builder %s", bid.getBuilderIndex());
       }
     }
     return ACCEPT;
+  }
+
+  /**
+   * Whether the parent payload carries an exit request for the builder. Block processing applies
+   * the parent payload before the bid, so such a builder is no longer active when its bid is
+   * processed. The exit is a no-op if the builder still has a pending balance to withdraw, which is
+   * not checked here.
+   */
+  public static boolean parentPayloadMayExitBuilder(
+      final SignedExecutionPayloadEnvelope parentPayload, final Builder builder) {
+    return ExecutionRequestsGloas.required(parentPayload.getMessage().getExecutionRequests())
+        .getBuilderExits()
+        .stream()
+        .anyMatch(
+            request ->
+                request.getPubkey().equals(builder.getPublicKey())
+                    && request
+                        .getSourceAddress()
+                        .getWrappedBytes()
+                        .equals(builder.getExecutionAddress().getWrappedBytes()));
   }
 
   InternalValidationResult validateSignature(

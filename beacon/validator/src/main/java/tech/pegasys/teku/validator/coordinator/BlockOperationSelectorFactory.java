@@ -18,7 +18,6 @@ import static tech.pegasys.teku.infrastructure.async.SafeFuture.COMPLETE;
 import static tech.pegasys.teku.kzg.KZG.CELLS_PER_EXT_BLOB;
 import static tech.pegasys.teku.statetransition.datacolumns.util.DataColumnSidecarELManagerImpl.DATA_COLUMN_SIDECAR_COMPUTATION_HISTOGRAM;
 
-import com.google.common.base.Suppliers;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -26,7 +25,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
@@ -163,16 +161,6 @@ public class BlockOperationSelectorFactory {
       final SchemaDefinitions schemaDefinitions =
           spec.atSlot(blockSlotState.getSlot()).getSchemaDefinitions();
 
-      // Post-Gloas: the parent execution requests are needed by both the bid and the voluntary
-      // exits
-      final Supplier<SafeFuture<ExecutionRequests>> parentExecutionRequestsFuture =
-          Suppliers.memoize(
-              () ->
-                  executionPayloadManager.getParentExecutionRequestsForBlock(
-                      blockSlotState.getSlot(),
-                      parentRoot,
-                      blockProductionContext.parentPayloadStatus()));
-
       final SafeFuture<Void> setExecutionData;
 
       // In `setExecutionData` the following fields are set:
@@ -208,7 +196,6 @@ public class BlockOperationSelectorFactory {
                         setExecutionPayloadBid(
                             parentRoot,
                             executionPayloadContext,
-                            parentExecutionRequestsFuture.get(),
                             bodyBuilder,
                             blockProductionContext));
 
@@ -252,8 +239,11 @@ public class BlockOperationSelectorFactory {
       // in the same block.
       if (bodyBuilder.supportsParentExecutionRequests()) {
         setVoluntaryExitsAndParentExecutionRequests =
-            parentExecutionRequestsFuture
-                .get()
+            executionPayloadManager
+                .getParentExecutionRequestsForBlock(
+                    blockSlotState.getSlot(),
+                    parentRoot,
+                    blockProductionContext.parentPayloadStatus())
                 .thenAccept(
                     parentExecutionRequests -> {
                       final Set<UInt64> validatorsWithConflictingParentRequests = new HashSet<>();
@@ -560,7 +550,6 @@ public class BlockOperationSelectorFactory {
   private SafeFuture<Void> setExecutionPayloadBid(
       final Bytes32 parentRoot,
       final Optional<ExecutionPayloadContext> executionPayloadContext,
-      final SafeFuture<ExecutionRequests> parentExecutionRequests,
       final BeaconBlockBodyBuilder bodyBuilder,
       final BlockProductionContext blockProductionContext) {
     final BeaconState blockSlotState = blockProductionContext.blockSlotState();
@@ -585,20 +574,14 @@ public class BlockOperationSelectorFactory {
                     new IllegalStateException(
                         "BuilderConfig is missing for production of block at slot "
                             + blockSlotState.getSlot()));
-    final Bytes32 parentExecutionBlockHash = blockProductionContext.parentExecutionBlockHash();
-    return parentExecutionRequests
-        .thenCompose(
-            requests ->
-                executionPayloadBidManager.getBidForBlock(
-                    parentRoot,
-                    parentExecutionBlockHash,
-                    // Bids are checked against the state process_execution_payload_bid runs on,
-                    // since applying the parent payload can exit a builder or lower its funds
-                    spec.getStateForExecutionPayloadBidProcessing(
-                        blockSlotState, parentExecutionBlockHash, requests),
-                    executionPayloadResult.getPayloadResponseFutureFromLocalFlowRequired(),
-                    builderConfig,
-                    blockProductionContext.blockProductionPerformance()))
+    return executionPayloadBidManager
+        .getBidForBlock(
+            parentRoot,
+            blockProductionContext.parentExecutionBlockHash(),
+            blockSlotState,
+            executionPayloadResult.getPayloadResponseFutureFromLocalFlowRequired(),
+            builderConfig,
+            blockProductionContext.blockProductionPerformance())
         .thenAccept(
             bidForBlock -> {
               bodyBuilder.signedExecutionPayloadBid(bidForBlock.bid());
