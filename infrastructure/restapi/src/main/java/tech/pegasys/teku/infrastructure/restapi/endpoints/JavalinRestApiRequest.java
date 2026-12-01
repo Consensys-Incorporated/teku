@@ -137,7 +137,7 @@ public class JavalinRestApiRequest implements RestApiRequest {
   private void writeAsyncResponse(final Optional<AsyncApiResponse> maybeResponse) {
     try {
       if (maybeResponse.isEmpty()) {
-        respondError(SC_INTERNAL_SERVER_ERROR, "Request timeout");
+        respondWithTimeout();
       } else {
         respondWithOptionalBody(
             maybeResponse.get().getResponseCode(), maybeResponse.get().getResponseBody());
@@ -159,6 +159,16 @@ public class JavalinRestApiRequest implements RestApiRequest {
   public void respondError(final int statusCode, final String message)
       throws JsonProcessingException {
     respond(statusCode, new HttpErrorResponse(statusCode, message));
+  }
+
+  private void respondWithTimeout() throws JsonProcessingException {
+    try {
+      respondError(SC_INTERNAL_SERVER_ERROR, "Request timeout");
+    } catch (final RuntimeException e) {
+      // The endpoint's own 500 response may not take an error body
+      LOG.warn("Failed to write request timeout error for {}", context.path(), e);
+      context.status(SC_INTERNAL_SERVER_ERROR);
+    }
   }
 
   private void respondWithOptionalBody(final int statusCode, final Optional<Object> response)

@@ -130,6 +130,15 @@ class EndpointMetadataTest {
   }
 
   @Test
+  void getContentType_shouldThrowExceptionWhenStatusCodeNotDeclared() {
+    final EndpointMetadata metadata =
+        validBuilder().response(SC_OK, "Success", STRING_TYPE).build();
+    assertThatThrownBy(() -> metadata.getContentType(SC_NOT_FOUND, Optional.empty()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Status code " + SC_NOT_FOUND + " not supported");
+  }
+
+  @Test
   void
       selectResponseContentType_shouldReturnDefaultContentTypeWhenRequestedContentTypeNotSupported() {
     final String contentType = "application/foo";
@@ -213,16 +222,28 @@ class EndpointMetadataTest {
     final String contentType = "application/foo";
     final EndpointMetadata metadata =
         validBuilder()
+            .response(SC_OK, "Success", STRING_TYPE)
             .response(
-                SC_OK,
-                "Success",
+                SC_NOT_FOUND,
+                "Not found",
                 List.of(
                     new CustomResponseTypeDefinition<>(contentType, STRING_TYPE),
                     octetStream(STRING_TYPE)))
             .build();
 
-    assertThat(metadata.createResponseMetadata(SC_OK, Optional.of("text/plain"), "foo"))
+    assertThat(metadata.createResponseMetadata(SC_NOT_FOUND, Optional.of("text/plain"), "foo"))
         .isEqualTo(new ResponseMetadata(contentType, emptyMap()));
+  }
+
+  @Test
+  void build_shouldRejectDefaultResponseTypeNotSupportedBySuccessResponse() {
+    final EndpointMetaDataBuilder builder =
+        validBuilder()
+            .defaultResponseType(ContentTypes.OCTET_STREAM)
+            .response(SC_OK, "Success", STRING_TYPE);
+    assertThatThrownBy(builder::build)
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining(ContentTypes.OCTET_STREAM);
   }
 
   private EndpointMetadata octetStreamDefaultMetadata() {

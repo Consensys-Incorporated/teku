@@ -14,6 +14,7 @@
 package tech.pegasys.teku.beaconrestapi.handlers.v1.events;
 
 import static tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.TOPICS_PARAMETER;
+import static tech.pegasys.teku.infrastructure.http.ContentTypes.EVENT_STREAM;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_BAD_REQUEST;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.TAG_EVENTS;
@@ -83,6 +84,7 @@ public class GetEvents extends RestApiEndpoint {
                     + "__Note:__ blob_sidecar events will be removed at gloas hard fork")
             .tags(TAG_EVENTS, TAG_VALIDATOR_REQUIRED)
             .queryParam(TOPICS_PARAMETER)
+            .defaultResponseType(EVENT_STREAM)
             .response(SC_OK, "Request successful", new EventStreamResponseContentTypeDefinition())
             .withBadRequestResponse(Optional.of("The topics supplied could not be parsed"))
             .withChainDataResponses()

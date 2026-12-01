@@ -333,6 +333,10 @@ public abstract class AbstractDataBackedRestAPIIntegrationTest {
     setupAndStartRestAPI(CONFIG);
   }
 
+  protected void startPreGenesisRestAPI() {
+    startPreGenesisRestAPIWithConfig(CONFIG);
+  }
+
   protected void startPreGenesisRestAPIWithConfig(final BeaconRestApiConfig config) {
     setupStorage(StateStorageMode.ARCHIVE, false, SpecMilestone.PHASE0);
     // Start API
