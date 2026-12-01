@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -31,6 +32,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.execution.ReceivedExecutionPayloadEventsChannel;
 import tech.pegasys.teku.storage.api.ChainHeadChannel;
@@ -120,7 +122,7 @@ class IndependentTimerEventChannelEventAdapterTest {
 
   @Test
   void chainHeadUpdated_shouldTriggerAttestationCreationBeforeHeze() {
-    notifyChainHeadUpdated(createAdapter(true, TestSpecFactory.createMinimalGloas()));
+    notifyChainHeadUpdated(adapter, ForkChoicePayloadStatus.PAYLOAD_STATUS_FULL, false);
 
     verify(validatorTimingChannel)
         .onHeadUpdate(SLOT, previousDutyDependentRoot, currentDutyDependentRoot, blockRoot);
@@ -129,8 +131,18 @@ class IndependentTimerEventChannelEventAdapterTest {
   }
 
   @Test
-  void chainHeadUpdated_shouldTriggerInclusionListCreationFromHeze() {
-    notifyChainHeadUpdated(createAdapter(true, TestSpecFactory.createMinimalHeze()));
+  void chainHeadUpdated_shouldWaitForFullHeadBeforeTriggeringInclusionListCreation() {
+    final IndependentTimerEventChannelEventAdapter hezeAdapter =
+        createAdapter(true, TestSpecFactory.createMinimalHeze());
+    notifyChainHeadUpdated(hezeAdapter, ForkChoicePayloadStatus.PAYLOAD_STATUS_EMPTY, false);
+
+    verify(validatorTimingChannel)
+        .onHeadUpdate(SLOT, previousDutyDependentRoot, currentDutyDependentRoot, blockRoot);
+    verify(validatorTimingChannel).onAttestationCreationDue(SLOT);
+    verify(validatorTimingChannel, never()).onInclusionListCreationDue(SLOT);
+    clearInvocations(validatorTimingChannel);
+
+    notifyChainHeadUpdated(hezeAdapter, ForkChoicePayloadStatus.PAYLOAD_STATUS_FULL, false);
 
     verify(validatorTimingChannel)
         .onHeadUpdate(SLOT, previousDutyDependentRoot, currentDutyDependentRoot, blockRoot);
@@ -140,8 +152,22 @@ class IndependentTimerEventChannelEventAdapterTest {
   }
 
   @Test
+  void chainHeadUpdated_shouldNotTriggerInclusionListCreationForOptimisticFullHead() {
+    notifyChainHeadUpdated(
+        createAdapter(true, TestSpecFactory.createMinimalHeze()),
+        ForkChoicePayloadStatus.PAYLOAD_STATUS_FULL,
+        true);
+
+    verify(validatorTimingChannel).onAttestationCreationDue(SLOT);
+    verify(validatorTimingChannel, never()).onInclusionListCreationDue(SLOT);
+  }
+
+  @Test
   void chainHeadUpdated_shouldNotTriggerEarlyDutiesWhenDisabled() {
-    notifyChainHeadUpdated(createAdapter(false, TestSpecFactory.createMinimalHeze()));
+    notifyChainHeadUpdated(
+        createAdapter(false, TestSpecFactory.createMinimalHeze()),
+        ForkChoicePayloadStatus.PAYLOAD_STATUS_FULL,
+        false);
 
     verify(validatorTimingChannel)
         .onHeadUpdate(SLOT, previousDutyDependentRoot, currentDutyDependentRoot, blockRoot);
@@ -175,16 +201,19 @@ class IndependentTimerEventChannelEventAdapterTest {
   private final Bytes32 previousDutyDependentRoot = dataStructureUtil.randomBytes32();
   private final Bytes32 currentDutyDependentRoot = dataStructureUtil.randomBytes32();
 
-  private void notifyChainHeadUpdated(final IndependentTimerEventChannelEventAdapter adapter) {
+  private void notifyChainHeadUpdated(
+      final IndependentTimerEventChannelEventAdapter adapter,
+      final ForkChoicePayloadStatus payloadStatus,
+      final boolean executionOptimistic) {
     adapter.chainHeadUpdated(
         SLOT,
         dataStructureUtil.randomBytes32(),
         blockRoot,
         false,
-        false,
+        executionOptimistic,
         previousDutyDependentRoot,
         currentDutyDependentRoot,
-        Optional.empty(),
+        Optional.of(payloadStatus),
         Optional.empty());
   }
 }

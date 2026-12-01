@@ -89,8 +89,11 @@ public class IndependentTimerEventChannelEventAdapter
         slot, previousDutyDependentRoot, currentDutyDependentRoot, bestBlockRoot);
     if (generateEarlyAttestations) {
       validatorTimingChannel.onAttestationCreationDue(slot);
-      // Build the inclusion list on the slot's block as soon as it's head
-      if (spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.HEZE)) {
+      // A head update can precede execution payload import.
+      if (!executionOptimistic
+          && payloadStatus.orElse(ForkChoicePayloadStatus.PAYLOAD_STATUS_PENDING)
+              == ForkChoicePayloadStatus.PAYLOAD_STATUS_FULL
+          && spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.HEZE)) {
         validatorTimingChannel.onInclusionListCreationDue(slot);
       }
     }

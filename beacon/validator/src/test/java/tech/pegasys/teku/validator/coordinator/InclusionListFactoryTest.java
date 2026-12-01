@@ -23,6 +23,8 @@ import java.util.List;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -33,7 +35,9 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionLi
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannel;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.storage.client.ChainHead;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
+import tech.pegasys.teku.validator.api.NodeSyncingException;
 
 class InclusionListFactoryTest {
 
@@ -46,14 +50,17 @@ class InclusionListFactoryTest {
   private final InclusionListFactory inclusionListFactory =
       new InclusionListFactory(executionLayerChannel, combinedChainDataClient, spec);
 
-  @Test
-  void createInclusionListShouldUseLatestExecutionPayloadBidAndDependentRoot() {
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void createInclusionListShouldUseExecutionHashAndStateFromTheSelectedHead(
+      final boolean fullHead) {
     final UInt64 slot = UInt64.valueOf(12);
     final UInt64 validatorIndex = UInt64.valueOf(3);
-    final Bytes32 blockHash = dataStructureUtil.randomBytes32();
+    final Bytes32 bidHash = dataStructureUtil.randomBytes32();
+    final Bytes32 parentHash = dataStructureUtil.randomBytes32();
+    final Bytes32 headHash = fullHead ? bidHash : parentHash;
     final ExecutionPayloadBid latestExecutionPayloadBid =
-        dataStructureUtil.randomExecutionPayloadBid(
-            slot, UInt64.ONE, blockHash, dataStructureUtil.randomBytes32());
+        dataStructureUtil.randomExecutionPayloadBid(slot, UInt64.ONE, bidHash, parentHash);
     final BeaconState state =
         dataStructureUtil
             .stateBuilderHeze(64, 16, 4)
@@ -63,10 +70,19 @@ class InclusionListFactoryTest {
     final List<Transaction> transactions =
         dataStructureUtil.randomInclusionList(2).getTransactions().asList();
 
+    final ChainHead head = mock(ChainHead.class);
     when(combinedChainDataClient.getBestState())
         .thenReturn(Optional.of(SafeFuture.completedFuture(state)));
-    when(executionLayerChannel.engineGetInclusionList(blockHash, slot))
+    when(combinedChainDataClient.getChainHead()).thenReturn(Optional.of(head));
+    when(head.getState()).thenReturn(SafeFuture.completedFuture(state));
+    when(head.getExecutionBlockHash()).thenReturn(headHash);
+    when(executionLayerChannel.engineGetInclusionList(headHash, slot))
         .thenReturn(SafeFuture.completedFuture(transactions));
+    if (!fullHead) {
+      when(executionLayerChannel.engineGetInclusionList(bidHash, slot))
+          .thenReturn(
+              SafeFuture.failedFuture(new IllegalArgumentException("Unknown parent block")));
+    }
 
     final InclusionList expectedInclusionList =
         spec.atSlot(slot)
@@ -78,7 +94,38 @@ class InclusionListFactoryTest {
     assertThatSafeFuture(inclusionListFactory.createInclusionList(slot, validatorIndex))
         .isCompletedWithValue(Optional.of(expectedInclusionList));
 
-    verify(executionLayerChannel).engineGetInclusionList(blockHash, slot);
+    verify(executionLayerChannel).engineGetInclusionList(headHash, slot);
+  }
+
+  @Test
+  void getInclusionListShouldUseExecutionHashFromTheSelectedHead() {
+    final UInt64 slot = UInt64.valueOf(12);
+    final ChainHead head = mock(ChainHead.class);
+    final Bytes32 headHash = dataStructureUtil.randomBytes32();
+    final List<Transaction> transactions =
+        dataStructureUtil.randomInclusionList(2).getTransactions().asList();
+    when(combinedChainDataClient.getChainHead()).thenReturn(Optional.of(head));
+    when(head.getExecutionBlockHash()).thenReturn(headHash);
+    when(executionLayerChannel.engineGetInclusionList(headHash, slot))
+        .thenReturn(SafeFuture.completedFuture(transactions));
+
+    assertThatSafeFuture(inclusionListFactory.getInclusionList(slot))
+        .isCompletedWithValue(Optional.of(transactions));
+  }
+
+  @Test
+  void shouldNotRequestInclusionListsForAnOptimisticHead() {
+    final UInt64 slot = UInt64.valueOf(12);
+    final ChainHead head = mock(ChainHead.class);
+    when(combinedChainDataClient.getChainHead()).thenReturn(Optional.of(head));
+    when(head.isOptimistic()).thenReturn(true);
+
+    assertThatSafeFuture(inclusionListFactory.createInclusionList(slot, UInt64.ZERO))
+        .isCompletedExceptionallyWith(NodeSyncingException.class);
+    assertThatSafeFuture(inclusionListFactory.getInclusionList(slot))
+        .isCompletedExceptionallyWith(NodeSyncingException.class);
+
+    verifyNoInteractions(executionLayerChannel);
   }
 
   @Test

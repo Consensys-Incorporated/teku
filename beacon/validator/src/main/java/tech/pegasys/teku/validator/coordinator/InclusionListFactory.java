@@ -15,7 +15,6 @@ package tech.pegasys.teku.validator.coordinator;
 
 import java.util.List;
 import java.util.Optional;
-import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -23,10 +22,11 @@ import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.execution.Transaction;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionList;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionListSchema;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannel;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
+import tech.pegasys.teku.storage.client.ChainHead;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
+import tech.pegasys.teku.validator.api.NodeSyncingException;
 
 public class InclusionListFactory {
 
@@ -53,25 +53,20 @@ public class InclusionListFactory {
     }
     final InclusionListSchema inclusionListSchema =
         maybeSchemaDefinitions.get().getInclusionListSchema();
-    return combinedChainDataClient
-        .getBestState()
-        .orElseGet(
-            () ->
-                SafeFuture.failedFuture(
-                    new IllegalStateException("Head state is not yet available")))
+    return getExecutionReadyHead()
         .thenCompose(
-            state -> {
-              final Bytes32 dependentRoot = spec.getInclusionListDependentRoot(state, slot);
-              final Bytes32 parentHash =
-                  BeaconStateGloas.required(state).getLatestExecutionPayloadBid().getBlockHash();
-              return executionLayerChannel
-                  .engineGetInclusionList(parentHash, slot)
-                  .thenApply(
-                      transactions ->
-                          inclusionListSchema.create(
-                              slot, validatorIndex, dependentRoot, transactions))
-                  .thenApply(Optional::ofNullable);
-            });
+            head ->
+                head.getState()
+                    .thenApply(state -> spec.getInclusionListDependentRoot(state, slot))
+                    .thenCompose(
+                        dependentRoot ->
+                            executionLayerChannel
+                                .engineGetInclusionList(head.getExecutionBlockHash(), slot)
+                                .thenApply(
+                                    transactions ->
+                                        inclusionListSchema.create(
+                                            slot, validatorIndex, dependentRoot, transactions))))
+        .thenApply(Optional::ofNullable);
   }
 
   @SuppressWarnings("FutureReturnValueIgnored")
@@ -79,20 +74,23 @@ public class InclusionListFactory {
     if (spec.atSlot(slot).getMilestone().isLessThan(SpecMilestone.HEZE)) {
       return preHezeSlotFailure(slot);
     }
-    return combinedChainDataClient
-        .getBestState()
-        .orElseGet(
-            () ->
-                SafeFuture.failedFuture(
-                    new IllegalStateException("Head state is not yet available")))
+    return getExecutionReadyHead()
         .thenCompose(
-            state -> {
-              final Bytes32 parentHash =
-                  BeaconStateGloas.required(state).getLatestExecutionPayloadBid().getBlockHash();
-              return executionLayerChannel
-                  .engineGetInclusionList(parentHash, slot)
-                  .thenApply(Optional::ofNullable);
-            });
+            head ->
+                executionLayerChannel.engineGetInclusionList(head.getExecutionBlockHash(), slot))
+        .thenApply(Optional::ofNullable);
+  }
+
+  private SafeFuture<ChainHead> getExecutionReadyHead() {
+    final Optional<ChainHead> maybeHead = combinedChainDataClient.getChainHead();
+    if (maybeHead.isEmpty()) {
+      return SafeFuture.failedFuture(new IllegalStateException("Head state is not yet available"));
+    }
+    // For an EMPTY head, the execution hash is inherited from its parent, not its bid.
+    final ChainHead head = maybeHead.get();
+    return head.isOptimistic()
+        ? NodeSyncingException.failedFuture()
+        : SafeFuture.completedFuture(head);
   }
 
   private static <T> SafeFuture<T> preHezeSlotFailure(final UInt64 slot) {
