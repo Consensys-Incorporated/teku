@@ -25,6 +25,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.api.response.ValidatorStatus;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.keystore.KeyStoreLoader;
@@ -376,23 +377,27 @@ public class OwnedKeyManager implements KeyManager {
       final Optional<KeyStoreData> maybeKeystoreData =
           getKeyStoreData(importResults, keystores.get(i), passwords.get(i));
       if (maybeKeystoreData.isPresent()) {
-        LocalValidatorImportResult localValidatorImportResult =
+        final BLSPublicKey publicKey =
+            BLSPublicKey.fromBytesCompressed(Bytes48.wrap(maybeKeystoreData.get().getPubkey()));
+        // checked before the loader so that a retry of a pending key reports duplicate without
+        // importing slashing protection data or checking the password
+        if (isPendingImport(publicKey)) {
+          importResults.add(
+              new LocalValidatorImportResult.Builder(PostKeyResult.duplicate(), passwords.get(i))
+                  .publicKey(Optional.of(publicKey))
+                  .keyStoreData(maybeKeystoreData)
+                  .build());
+          continue;
+        }
+        final LocalValidatorImportResult localValidatorImportResult =
             validatorLoader.loadLocalMutableValidator(
                 maybeKeystoreData.get(),
                 passwords.get(i),
                 slashingProtectionImporter,
                 addToOwnedValidators);
         if (!addToOwnedValidators && isImported(localValidatorImportResult)) {
-          final BLSPublicKey publicKey = localValidatorImportResult.getPublicKey().orElseThrow();
-          if (isPendingImport(publicKey)) {
-            localValidatorImportResult =
-                new LocalValidatorImportResult.Builder(PostKeyResult.duplicate(), passwords.get(i))
-                    .publicKey(Optional.of(publicKey))
-                    .keyStoreData(maybeKeystoreData)
-                    .build();
-          } else {
-            pendingLocalImports.put(publicKey, importRequest);
-          }
+          pendingLocalImports.put(
+              localValidatorImportResult.getPublicKey().orElseThrow(), importRequest);
         }
         importResults.add(localValidatorImportResult);
         if (isImported(localValidatorImportResult)) {
@@ -505,21 +510,21 @@ public class OwnedKeyManager implements KeyManager {
 
     if (maybeDoppelgangerDetector.isPresent()) {
       for (ExternalValidator externalValidator : validators) {
+        if (isPendingImport(externalValidator.getPublicKey())) {
+          importResults.add(
+              new ExternalValidatorImportResult.Builder(
+                      PostKeyResult.duplicate(), externalValidator.getUrl())
+                  .publicKey(Optional.of(externalValidator.getPublicKey()))
+                  .build());
+          continue;
+        }
         try {
-          ExternalValidatorImportResult importResult =
+          final ExternalValidatorImportResult importResult =
               validatorLoader.loadExternalMutableValidator(
                   externalValidator.getPublicKey(), externalValidator.getUrl(), false);
           if (isImported(importResult)) {
-            if (isPendingImport(externalValidator.getPublicKey())) {
-              importResult =
-                  new ExternalValidatorImportResult.Builder(
-                          PostKeyResult.duplicate(), externalValidator.getUrl())
-                      .publicKey(Optional.of(externalValidator.getPublicKey()))
-                      .build();
-            } else {
-              pendingExternalImports.put(externalValidator.getPublicKey(), importRequest);
-              reloadRequired = true;
-            }
+            pendingExternalImports.put(externalValidator.getPublicKey(), importRequest);
+            reloadRequired = true;
           }
           importResults.add(importResult);
         } catch (Exception e) {

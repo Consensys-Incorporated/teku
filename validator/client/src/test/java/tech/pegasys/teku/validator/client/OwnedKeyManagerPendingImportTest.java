@@ -176,6 +176,18 @@ class OwnedKeyManagerPendingImportTest {
   }
 
   @Test
+  void shouldReportDuplicateWithoutCheckingPasswordWhenKeyIsPendingDoppelgangerDetection() {
+    assertThat(importKeystore().getImportStatus()).isEqualTo(ImportStatus.IMPORTED);
+    // an error here would look like the original import had failed
+    assertThat(importKeystore("wrong password").getImportStatus())
+        .isEqualTo(ImportStatus.DUPLICATE);
+
+    detection.complete(Map.of());
+
+    assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isTrue();
+  }
+
+  @Test
   void shouldWaitForNewDetectionWhenKeyImportedAgainAfterPendingImportDeleted() {
     final SafeFuture<Map<UInt64, BLSPublicKey>> secondDetection = new SafeFuture<>();
     when(doppelgangerDetector.performDoppelgangerDetection(any()))
@@ -265,10 +277,14 @@ class OwnedKeyManagerPendingImportTest {
   }
 
   private PostKeyResult importKeystore() {
+    return importKeystore(PASSWORD);
+  }
+
+  private PostKeyResult importKeystore(final String password) {
     return keyManager
         .importValidators(
             List.of(keystoreJson),
-            List.of(PASSWORD),
+            List.of(password),
             Optional.empty(),
             Optional.of(doppelgangerDetector),
             doppelgangerDetectionAction)
