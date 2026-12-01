@@ -13,7 +13,6 @@
 
 package tech.pegasys.teku.reference.phase0.gossip;
 
-import static tech.pegasys.teku.reference.TestDataUtils.createAnchorFromState;
 import static tech.pegasys.teku.reference.TestDataUtils.loadSsz;
 import static tech.pegasys.teku.reference.TestDataUtils.loadStateFromSsz;
 import static tech.pegasys.teku.reference.TestDataUtils.loadYaml;
@@ -23,7 +22,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
-import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.reference.BlsSetting;
 import tech.pegasys.teku.reference.TestExecutor;
@@ -37,9 +35,6 @@ import tech.pegasys.teku.statetransition.synccommittee.SyncCommitteeStateUtils;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.storage.client.RecentChainData;
-import tech.pegasys.teku.storage.server.StateStorageMode;
-import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
-import tech.pegasys.teku.storage.storageSystem.StorageSystem;
 import tech.pegasys.teku.storage.store.UpdatableStore.StoreTransaction;
 
 public class GossipSyncCommitteeContributionAndProofTestExecutor implements TestExecutor {
@@ -54,16 +49,10 @@ public class GossipSyncCommitteeContributionAndProofTestExecutor implements Test
         signatureVerificationDisabled ? BLSSignatureVerifier.NOOP : BLSSignatureVerifier.SIMPLE;
     final Spec spec = testDefinition.getSpec(!signatureVerificationDisabled);
     final BeaconState state = loadStateFromSsz(testDefinition, "state.ssz_snappy");
-    final StubMetricsSystem metricsSystem = new StubMetricsSystem();
-
-    final StorageSystem storageSystem =
-        InMemoryStorageSystemBuilder.create()
-            .specProvider(spec)
-            .storageMode(StateStorageMode.ARCHIVE)
-            .build();
-    final RecentChainData recentChainData = storageSystem.recentChainData();
-
-    recentChainData.initializeFromAnchorPoint(createAnchorFromState(spec, state), UInt64.ZERO);
+    final GossipTestContext ctx =
+        GossipTestContext.createWithImportedBlocks(
+            testDefinition, spec, state, metaData.getBlocks());
+    final RecentChainData recentChainData = ctx.recentChainData;
 
     final SyncCommitteeStateUtils syncCommitteeStateUtils =
         new SyncCommitteeStateUtils(spec, recentChainData);
@@ -73,7 +62,7 @@ public class GossipSyncCommitteeContributionAndProofTestExecutor implements Test
             recentChainData,
             syncCommitteeStateUtils,
             AsyncBLSSignatureVerifier.wrap(blsVerifier),
-            new GossipValidationHelper(spec, recentChainData, metricsSystem));
+            new GossipValidationHelper(spec, recentChainData, ctx.metricsSystem));
 
     for (final GossipSyncCommitteeContributionAndProofMetaData.Message message :
         metaData.getMessages()) {
@@ -108,11 +97,18 @@ public class GossipSyncCommitteeContributionAndProofTestExecutor implements Test
     @JsonProperty(value = "topic", required = true)
     private String topic;
 
+    @JsonProperty(value = "blocks", required = true)
+    private List<GossipTestContext.BlockEntry> blocks;
+
     @JsonProperty(value = "messages", required = true)
     private List<Message> messages;
 
     @JsonProperty(value = "bls_setting", required = false, defaultValue = "0")
     private int blsSetting;
+
+    public List<GossipTestContext.BlockEntry> getBlocks() {
+      return blocks;
+    }
 
     public List<Message> getMessages() {
       return messages;

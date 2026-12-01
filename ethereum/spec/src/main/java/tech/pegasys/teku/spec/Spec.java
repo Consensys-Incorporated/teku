@@ -81,6 +81,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBodyBui
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelopeInvariants;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedBlindedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadBlockHashCalculator;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadHeader;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsDataCodec;
@@ -996,6 +997,13 @@ public class Spec {
         .validateVoluntaryExitForGossip(state.getFork(), state, signedExit);
   }
 
+  public Optional<OperationInvalidReason> validateVoluntaryExitIgnoreConditionsForGossip(
+      final BeaconState state, final SignedVoluntaryExit signedExit) {
+    return atState(state)
+        .getOperationValidator()
+        .validateVoluntaryExitIgnoreConditionsForGossip(state.getFork(), state, signedExit);
+  }
+
   public Optional<OperationInvalidReason> validateBlsToExecutionChange(
       final BeaconState state,
       final UInt64 currentTime,
@@ -1256,6 +1264,15 @@ public class Spec {
             () ->
                 new IllegalStateException(
                     "Attempting to use execution requests data codec when spec does not have execution requests data codec"));
+  }
+
+  /**
+   * The execution block hash computed locally from the envelope content, with the same header rules
+   * the execution client applies and without an Engine API call, to compare with the declared one.
+   */
+  public Bytes32 computeExecutionPayloadBlockHash(final ExecutionPayloadEnvelope envelope) {
+    return ExecutionPayloadBlockHashCalculator.computeGloasBlockHash(
+        envelope, getExecutionRequestsDataCodec(envelope.getSlot()));
   }
 
   // Data Column Sidecar Util

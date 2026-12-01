@@ -267,6 +267,7 @@ import tech.pegasys.teku.statetransition.validation.BlockGossipValidator;
 import tech.pegasys.teku.statetransition.validation.BlockValidator;
 import tech.pegasys.teku.statetransition.validation.DataColumnSidecarGossipValidator;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidGossipValidator;
+import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidValidator;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadGossipValidator;
 import tech.pegasys.teku.statetransition.validation.ExecutionProofGossipValidator;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
@@ -415,6 +416,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
   protected volatile GossipValidationHelper gossipValidationHelper;
   protected volatile DasGossipLogger dasGossipLogger;
   protected volatile DasReqRespLogger dasReqRespLogger;
+  protected volatile DataColumnSidecarArchiveReconstructor dataColumnSidecarArchiveReconstructor =
+      DataColumnSidecarArchiveReconstructor.NOOP;
   protected volatile LightClientUpdateStore lightClientUpdateStore;
   protected volatile LightClientServerService lightClientServerService;
   protected volatile SyncCommitteeSubscriptionManager syncCommitteeSubscriptionManager;
@@ -499,7 +502,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
               Optional.of(fastConfirmationAsyncRunner),
               serviceConfig.getEventChannels().getPublisher(FastConfirmationEventChannel.class),
               serviceConfig.getMetricsSystem(),
-              serviceConfig.getTimeProvider());
+              serviceConfig.getTimeProvider(),
+              eth2NetworkConfig.getFastConfirmationByzantineThreshold());
     } else {
       this.fastConfirmationTracker = FastConfirmationTracker.NOOP;
     }
@@ -723,6 +727,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
         // Init other services
         .thenRun(this::initAll)
         .thenCompose(__ -> loadLightClientUpdates())
+        // before startServices starts the p2p network, so ReqResp handlers see existing archives
+        .thenCompose(__ -> dataColumnSidecarArchiveReconstructor.loadLastArchivedSlot())
         .thenRun(
             () -> {
               // complete spec initialization
@@ -1024,11 +1030,14 @@ public class BeaconChainController extends Service implements BeaconChainControl
 
   protected void initExecutionPayloadBidManager() {
     if (spec.isMilestoneSupported(SpecMilestone.GLOAS)) {
+      final ExecutionPayloadBidValidator executionPayloadBidValidator =
+          new ExecutionPayloadBidValidator(
+              spec, gossipValidationHelper, proposerPreferencesManager);
       final ExecutionPayloadBidGossipValidator executionPayloadBidGossipValidator =
           new ExecutionPayloadBidGossipValidator(
-              spec,
               gossipValidationHelper,
               proposerPreferencesManager,
+              executionPayloadBidValidator,
               beaconConfig.p2pConfig().getMinBidIncrementPercentage());
       final ReceivedExecutionPayloadBidEventsChannel
           receivedExecutionPayloadBidEventsChannelPublisher =
@@ -1051,13 +1060,16 @@ public class BeaconChainController extends Service implements BeaconChainControl
           new DefaultExecutionPayloadBidManager(
               spec,
               executionPayloadBidGossipValidator,
+              executionPayloadBidValidator,
+              new ValidatorIsConnectedProviderReference(() -> proposersDataManager),
               executionPayloadBidCircuitBreaker,
               receivedExecutionPayloadBidEventsChannelPublisher,
               poolFactory.createPendingPoolForExecutionPayloadBids(spec),
               builderBidFetcher,
               executionPayloadBidSelector,
               recentChainData::getForkChoiceStrategy,
-              beaconConfig.executionLayerConfig().getConsiderP2PBidsDuringBlockProduction());
+              beaconConfig.executionLayerConfig().getConsiderP2PBidsDuringBlockProduction(),
+              timeProvider);
       proposerPreferencesManager.subscribeOperationAdded(defaultExecutionPayloadBidManager);
       eventChannels.subscribe(SlotEventsChannel.class, defaultExecutionPayloadBidManager);
       eventChannels.subscribe(ReceivedBlockEventsChannel.class, defaultExecutionPayloadBidManager);
@@ -2187,7 +2199,6 @@ public class BeaconChainController extends Service implements BeaconChainControl
     final SuperNodeSupplier isSuperNodeSupplier =
         new SuperNodeSupplier(spec, () -> custodyGroupCountManager);
 
-    final DataColumnSidecarArchiveReconstructor dataColumnSidecarArchiveReconstructor;
     if (spec.isMilestoneSupported(SpecMilestone.FULU)) {
       dataColumnSidecarArchiveReconstructor =
           new DataColumnSidecarArchiveReconstructorImpl(
@@ -2203,8 +2214,6 @@ public class BeaconChainController extends Service implements BeaconChainControl
       eventChannels
           .subscribe(FinalizedCheckpointChannel.class, dataColumnSidecarArchiveReconstructor)
           .subscribe(SlotEventsChannel.class, dataColumnSidecarArchiveReconstructor);
-    } else {
-      dataColumnSidecarArchiveReconstructor = DataColumnSidecarArchiveReconstructor.NOOP;
     }
 
     final Eth2P2PNetworkBuilder p2pNetworkBuilder =
@@ -2234,7 +2243,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
             .gossipedPayloadAttestationMessageProcessor(payloadAttestationPool::addRemote)
             .gossipedExecutionPayloadBidProcessor(
                 (signedBid, arrivalTimestamp) ->
-                    executionPayloadBidManager.validateAndAddBid(signedBid, RemoteBidOrigin.P2P))
+                    executionPayloadBidManager.validateAndAddBid(
+                        signedBid, RemoteBidOrigin.P2P, arrivalTimestamp))
             .gossipedProposerPreferencesProcessor(
                 (signedProposerPreferences, arrivalTimestamp) ->
                     proposerPreferencesManager.addRemote(signedProposerPreferences))
@@ -2782,6 +2792,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
     }
     slotProcessor.setCurrentSlot(currentSlot);
     performanceTracker.start(currentSlot);
+    dataColumnSidecarArchiveReconstructor.onNewFinalizedCheckpoint(
+        recentChainData.getStore().getFinalizedCheckpoint(), false);
   }
 
   protected UInt64 getCurrentSlot(final UInt64 genesisTime) {
