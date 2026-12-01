@@ -18,6 +18,7 @@ import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_UNSUPPORT
 import java.io.IOException;
 import okhttp3.Request;
 import okhttp3.ResponseBody;
+import okio.BufferedSource;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import tech.pegasys.teku.ethereum.executionclient.schema.Response;
@@ -25,6 +26,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 
 public abstract class AbstractResponseHandler {
   private static final Logger LOG = LogManager.getLogger();
+  private static final long MAX_ERROR_MESSAGE_BYTES = 1024;
 
   abstract void handleFailure(final IOException exception);
 
@@ -57,7 +59,10 @@ public abstract class AbstractResponseHandler {
       if (bodyIsEmpty(responseBody)) {
         return response.code() + ": " + response.message();
       }
-      return responseBody.string();
+      // Only the start of an error body is useful, so don't buffer more than that
+      final BufferedSource source = responseBody.source();
+      source.request(MAX_ERROR_MESSAGE_BYTES);
+      return source.readUtf8(Math.min(MAX_ERROR_MESSAGE_BYTES, source.getBuffer().size()));
     }
   }
 

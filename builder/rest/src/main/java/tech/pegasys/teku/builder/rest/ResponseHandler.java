@@ -79,7 +79,7 @@ public class ResponseHandler<T> {
     final ResponseBody responseBody = response.body();
     if (responseBody != null && maybeTypeDefinition.isPresent()) {
       try {
-        return Optional.of(JsonUtil.parse(responseBody.string(), maybeTypeDefinition.get()));
+        return Optional.of(JsonUtil.parse(responseBody.byteStream(), maybeTypeDefinition.get()));
       } catch (JsonProcessingException ex) {
         throw new UncheckedIOException("Failed to decode builder response body", ex);
       }

@@ -115,7 +115,7 @@ public abstract class AbstractBuilderRequest {
             try (response) {
               LOG.trace("{} {} {}", request.method(), request.url(), response.code());
               responseFuture.complete(responseHandler.handleResponse(request, response));
-            } catch (final Exception ex) {
+            } catch (final Throwable ex) {
               responseFuture.completeExceptionally(ex);
             }
           }

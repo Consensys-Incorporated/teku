@@ -14,6 +14,7 @@
 package tech.pegasys.teku.statetransition.execution;
 
 import static tech.pegasys.teku.infrastructure.logging.Converter.gweiToEth;
+import static tech.pegasys.teku.spec.config.Constants.BUILDER_PROPOSAL_DELAY_TOLERANCE;
 
 import java.util.Collections;
 import java.util.List;
@@ -146,12 +147,16 @@ public class BuilderBidFetcher {
       final Bytes32 parentRoot,
       final BLSPublicKey proposerPubkey,
       final BuilderEntry builderEntry) {
+    // The HTTP call has the same timeout, but it does not always stop the response from being read
+    // (e.g. with HTTP/2), so also time out the bid itself. Otherwise a builder could hold up block
+    // production, which waits for every bid before falling back to the local one.
     return SafeFuture.of(
-        () ->
-            stakedBuilderClientProvider
-                .getClient(builderEntry.getUrl())
-                .getExecutionPayloadBid(
-                    slot, parentHash, parentRoot, proposerPubkey, builderEntry.getAuth()));
+            () ->
+                stakedBuilderClientProvider
+                    .getClient(builderEntry.getUrl())
+                    .getExecutionPayloadBid(
+                        slot, parentHash, parentRoot, proposerPubkey, builderEntry.getAuth()))
+        .orTimeout(BUILDER_PROPOSAL_DELAY_TOLERANCE);
   }
 
   private boolean validateBid(

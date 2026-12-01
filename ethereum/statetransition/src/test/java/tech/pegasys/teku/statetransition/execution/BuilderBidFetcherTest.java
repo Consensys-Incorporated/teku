@@ -20,6 +20,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.spec.config.Constants.BUILDER_PROPOSAL_DELAY_TOLERANCE;
 import static tech.pegasys.teku.spec.schemas.ApiSchemas.BUILDER_CONFIG_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.ApiSchemas.BUILDER_ENTRY_SCHEMA;
 
@@ -113,6 +114,31 @@ public class BuilderBidFetcherTest {
         .containsExactly(
             Optional.of(builderConfig.getBuilders().get(0)),
             Optional.of(builderConfig.getBuilders().get(1)));
+  }
+
+  @Test
+  void dropsBidThatDoesNotCompleteInTime() {
+    final BeaconState state = dataStructureUtil.randomBeaconState();
+    final SignedExecutionPayloadBid bid = dataStructureUtil.randomSignedExecutionPayloadBid();
+    final BuilderConfig builderConfig = dataStructureUtil.randomBuilderConfig(2);
+    when(stakedBuilderClientProvider.getClient(any())).thenReturn(builderClient);
+    // The second builder never answers, e.g. its response is still being read
+    when(builderClient.getExecutionPayloadBid(any(), any(), any(), any(), any()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(bid)))
+        .thenReturn(new SafeFuture<>());
+
+    final SafeFuture<List<RemoteBid>> result =
+        fetcher.getBuilderBids(
+            state,
+            state.getSlot(),
+            builderConfig,
+            dataStructureUtil.randomBytes32(),
+            dataStructureUtil.randomBytes32(),
+            blockProductionPerformance);
+
+    assertThat(result)
+        .succeedsWithin(BUILDER_PROPOSAL_DELAY_TOLERANCE.multipliedBy(5))
+        .satisfies(bids -> assertThat(bids).map(RemoteBid::bid).containsExactly(bid));
   }
 
   @ParameterizedTest

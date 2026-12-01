@@ -20,30 +20,40 @@ import okhttp3.ConnectionPool;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import tech.pegasys.teku.infrastructure.collections.cache.LRUCache;
+import tech.pegasys.teku.infrastructure.http.ResponseSizeLimitInterceptor;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfigSchema;
 
 public class OkHttpStakedBuilderClientProvider implements StakedBuilderClientProvider {
 
+  // Builders return small JSON bids, so this leaves plenty of headroom while stopping a builder
+  // from making us buffer an arbitrarily large (e.g. gzip-inflated) response
+  static final int MAX_RESPONSE_SIZE_MEGABYTES = 1;
+
   private final Spec spec;
 
-  private final OkHttpClient okHttpClient =
-      new OkHttpClient.Builder()
-          // Default pool (5 connections, 5-min keep-alive) is too small and short-lived:
-          // connections
-          // expire mid-epoch (~6.4 min), forcing TCP/TLS re-handshakes during posting. Size the
-          // pool to one connection per known builder with a keep-alive that outlasts an epoch.
-          .connectionPool(
-              new ConnectionPool(
-                  (int) BuilderConfigSchema.MAX_BUILDER_ENTRIES, 10, TimeUnit.MINUTES))
-          .callTimeout(BUILDER_CALL_TIMEOUT)
-          .build();
+  private final OkHttpClient okHttpClient = createOkHttpClient();
   private final LRUCache<String, StakedBuilderClient> clients =
       // reuse MAX_BUILDER_ENTRIES for the clients cache capacity
       LRUCache.create((int) BuilderConfigSchema.MAX_BUILDER_ENTRIES);
 
   public OkHttpStakedBuilderClientProvider(final Spec spec) {
     this.spec = spec;
+  }
+
+  private static OkHttpClient createOkHttpClient() {
+    final OkHttpClient.Builder builder =
+        new OkHttpClient.Builder()
+            // Default pool (5 connections, 5-min keep-alive) is too small and short-lived:
+            // connections
+            // expire mid-epoch (~6.4 min), forcing TCP/TLS re-handshakes during posting. Size the
+            // pool to one connection per known builder with a keep-alive that outlasts an epoch.
+            .connectionPool(
+                new ConnectionPool(
+                    (int) BuilderConfigSchema.MAX_BUILDER_ENTRIES, 10, TimeUnit.MINUTES))
+            .callTimeout(BUILDER_CALL_TIMEOUT);
+    ResponseSizeLimitInterceptor.addTo(builder, MAX_RESPONSE_SIZE_MEGABYTES, "Builder API");
+    return builder.build();
   }
 
   @Override
