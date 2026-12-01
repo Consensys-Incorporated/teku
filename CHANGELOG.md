@@ -9,6 +9,7 @@
 ### Breaking Changes
 
 ### Additions and Improvements
+- The light client server is now enabled by default. Use `--Xlight-client-server-enabled=false` to disable it. [#11811](https://github.com/Consensys-Incorporated/teku/pull/11811)
 
 ### Bug Fixes
 - `BlobSidecarsByRoot` requests longer than the spec limit are now rejected before they are read.
