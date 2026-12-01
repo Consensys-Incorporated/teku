@@ -505,6 +505,50 @@ class OwnedKeyManagerTest {
   }
 
   @Test
+  void shouldNotLeaveKeysPendingWhenActivationFailsAfterFailedDoppelgangerDetection()
+      throws MalformedURLException {
+    assertKeysNotLeftPendingWhenActivationFails(
+        SafeFuture.failedFuture(new IllegalStateException("detection failed")));
+  }
+
+  @Test
+  void shouldNotLeaveKeysPendingWhenActivationFailsAfterDoppelgangerDetection()
+      throws MalformedURLException {
+    assertKeysNotLeftPendingWhenActivationFails(SafeFuture.completedFuture(Map.of()));
+  }
+
+  private void assertKeysNotLeftPendingWhenActivationFails(
+      final SafeFuture<Map<UInt64, BLSPublicKey>> detection) throws MalformedURLException {
+    final Optional<URL> signerUrl = Optional.of(URI.create("https://url.test").toURL());
+    for (final BLSPublicKey key : List.of(validatorPublicKey, doppelgangerPublicKey)) {
+      when(validatorLoader.loadExternalMutableValidator(key, signerUrl, false))
+          .thenReturn(
+              new ExternalValidatorImportResult.Builder(PostKeyResult.success(), signerUrl)
+                  .publicKey(Optional.of(key))
+                  .build());
+    }
+    when(validatorLoader.addExternalValidator(signerUrl, validatorPublicKey))
+        .thenThrow(new IllegalStateException("oops"));
+    when(doppelgangerDetector.performDoppelgangerDetection(any()))
+        .thenReturn(detection)
+        .thenReturn(new SafeFuture<>());
+
+    keyManager.importExternalValidators(
+        List.of(
+            new ExternalValidator(validatorPublicKey, signerUrl),
+            new ExternalValidator(doppelgangerPublicKey, signerUrl)),
+        Optional.of(doppelgangerDetector),
+        doppelgangerDetectionAction);
+
+    final List<PostKeyResult> reimport =
+        keyManager.importExternalValidators(
+            List.of(new ExternalValidator(doppelgangerPublicKey, signerUrl)),
+            Optional.of(doppelgangerDetector),
+            doppelgangerDetectionAction);
+    assertThat(reimport.getFirst().getImportStatus()).isEqualTo(ImportStatus.IMPORTED);
+  }
+
+  @Test
   void shouldNotActivateExternalKeyDeletedDuringDoppelgangerDetection()
       throws MalformedURLException {
     final Optional<URL> signerUrl = Optional.of(URI.create("https://url.test").toURL());
