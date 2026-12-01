@@ -14,6 +14,7 @@
 package tech.pegasys.teku.networking.eth2.rpc.beaconchain;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -32,10 +33,16 @@ import tech.pegasys.teku.networking.eth2.peers.PeerLookup;
 import tech.pegasys.teku.networking.eth2.rpc.Utils;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.MetadataMessagesFactory;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.StatusMessageFactory;
+import tech.pegasys.teku.networking.eth2.rpc.core.RpcException.LengthOutOfBoundsException;
 import tech.pegasys.teku.networking.eth2.rpc.core.RpcRequestDecoder;
+import tech.pegasys.teku.networking.eth2.rpc.core.encodings.ProtobufEncoder;
 import tech.pegasys.teku.networking.eth2.rpc.core.encodings.RpcEncoding;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.config.SpecConfigDeneb;
+import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.BlobIdentifier;
+import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.BlobSidecarsByRootRequestMessage;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.status.StatusMessage;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.status.versions.phase0.StatusMessagePhase0;
 import tech.pegasys.teku.statetransition.datacolumns.CustodyGroupCountManager;
@@ -141,6 +148,48 @@ public class BeaconChainMethodsTest {
             method ->
                 assertThat(method.getIds())
                     .containsExactly("/eth2/beacon_chain/req/blob_sidecars_by_root/1/ssz_snappy"));
+  }
+
+  @Test
+  public void shouldBoundBlobSidecarsByRootRequestAtDenebLimitWhenOnlyDenebIsSupported() {
+    final Spec spec = TestSpecFactory.createMinimalDeneb();
+
+    assertThat(BeaconChainMethods.getBlobSidecarsByRootRequestMessageSchema(spec).getMaxLength())
+        .isEqualTo(getMaxRequestBlobSidecars(spec, SpecMilestone.DENEB));
+  }
+
+  @Test
+  public void shouldBoundBlobSidecarsByRootRequestAtLargestLimitOfSupportedMilestones() {
+    final Spec spec = TestSpecFactory.createMinimalFulu();
+    final int denebLimit = getMaxRequestBlobSidecars(spec, SpecMilestone.DENEB);
+    final int electraLimit = getMaxRequestBlobSidecars(spec, SpecMilestone.ELECTRA);
+
+    assertThat(electraLimit).isGreaterThan(denebLimit);
+    assertThat(BeaconChainMethods.getBlobSidecarsByRootRequestMessageSchema(spec).getMaxLength())
+        .isEqualTo(electraLimit);
+  }
+
+  @Test
+  public void shouldRejectOversizedBlobSidecarsByRootRequestFromLengthPrefix() {
+    final Spec spec = TestSpecFactory.createMinimalFulu();
+    final BeaconChainMethods methods = getMethods(spec);
+    final RpcRequestDecoder<BlobSidecarsByRootRequestMessage> decoder =
+        methods.blobSidecarsByRoot().orElseThrow().createRequestDecoder();
+    final int oversizedLength =
+        (getMaxRequestBlobSidecars(spec, SpecMilestone.ELECTRA) + 1)
+            * BlobIdentifier.SSZ_SCHEMA.getSszFixedPartSize();
+
+    // only the length prefix is sent: the request must be rejected before any payload is read
+    assertThatThrownBy(
+            () ->
+                decoder.decodeRequest(
+                    Utils.toByteBuf(ProtobufEncoder.encodeVarInt(oversizedLength))))
+        .isInstanceOf(LengthOutOfBoundsException.class);
+  }
+
+  private static int getMaxRequestBlobSidecars(final Spec spec, final SpecMilestone milestone) {
+    return SpecConfigDeneb.required(spec.forMilestone(milestone).getConfig())
+        .getMaxRequestBlobSidecars();
   }
 
   @Test
