@@ -20,11 +20,11 @@ import tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.GetProposerPreferences
 import tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.GetSignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.GetStateBuilderPendingPayments;
 import tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.GetStateBuilderPendingWithdrawals;
+import tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.GetStatePtc;
 import tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.PostExecutionPayloadEnvelope;
 import tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.PostPayloadAttestations;
 import tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.PostPublishExecutionPayloadBid;
 import tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.PostStateBuilders;
-import tech.pegasys.teku.beaconrestapi.handlers.v1.validator.GetExecutionPayloadBid;
 import tech.pegasys.teku.beaconrestapi.handlers.v1.validator.GetExecutionPayloadEnvelope;
 import tech.pegasys.teku.beaconrestapi.handlers.v1.validator.GetPayloadAttestationData;
 import tech.pegasys.teku.beaconrestapi.handlers.v1.validator.PostBuilderPreferences;
@@ -57,12 +57,12 @@ public class GloasRestApiBuilderAddon implements RestApiBuilderAddon {
     return builder
         .endpoint(new GetStateBuilderPendingWithdrawals(dataProvider, schemaCache))
         .endpoint(new GetStateBuilderPendingPayments(dataProvider, schemaCache))
+        .endpoint(new GetStatePtc(dataProvider))
         .endpoint(new GetSignedExecutionPayloadEnvelope(dataProvider, schemaCache))
         .endpoint(new GetPayloadAttestations(dataProvider, schemaCache))
         .endpoint(
             new PostExecutionPayloadEnvelope(dataProvider.getValidatorDataProvider(), schemaCache))
         .endpoint(new PostPayloadAttestations(dataProvider, spec, schemaCache))
-        .endpoint(new GetExecutionPayloadBid(dataProvider, schemaCache))
         .endpoint(new GetExecutionPayloadEnvelope(dataProvider, schemaCache))
         .endpoint(new GetPayloadAttestationData(dataProvider, schemaCache))
         .endpoint(new PostPublishExecutionPayloadBid(dataProvider, schemaCache))

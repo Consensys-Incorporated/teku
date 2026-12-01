@@ -1,5 +1,5 @@
 ARG BASE_IMAGE_PREFIX=mirror.gcr.io/library/
-FROM ${BASE_IMAGE_PREFIX}eclipse-temurin:26 AS jre-build
+FROM ${BASE_IMAGE_PREFIX}eclipse-temurin:27 AS jre-build
 
 # Create a custom Java runtime
 RUN $JAVA_HOME/bin/jlink \
@@ -37,7 +37,7 @@ ENV JAVA_HOME=/opt/java/openjdk
 ENV PATH="${JAVA_HOME}/bin:${PATH}"
 COPY --from=jre-build /javaruntime $JAVA_HOME
 
-RUN apt-get -y update && apt-get -y upgrade && apt-get -y install curl libc-bin libc6 adduser libjemalloc-dev && \
+RUN apt-get -y update && apt-get -y upgrade && apt-get -y install --no-install-recommends ca-certificates curl libc-bin libc6 adduser libjemalloc-dev && \
     # Clean apt cache
     apt-get clean && \
     rm -rf /var/cache/apt/archives/* && \

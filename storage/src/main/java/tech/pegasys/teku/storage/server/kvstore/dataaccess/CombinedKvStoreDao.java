@@ -26,6 +26,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -320,6 +321,47 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
   }
 
   @Override
+  public void compactSlotRange(
+      final SlotKeyedColumn column, final UInt64 startSlot, final UInt64 endSlot) {
+    slotKeyRange(column, startSlot, endSlot).compact(db);
+  }
+
+  @Override
+  public OptionalLong countSlotRangeTombstones(
+      final SlotKeyedColumn column, final UInt64 startSlot, final UInt64 endSlot) {
+    return slotKeyRange(column, startSlot, endSlot).countTombstones(db);
+  }
+
+  @Override
+  public Optional<List<SlotRangeDataFile>> getSlotRangeDataFiles(
+      final SlotKeyedColumn column, final UInt64 startSlot, final UInt64 endSlot) {
+    return slotKeyRange(column, startSlot, endSlot).getDataFiles(db);
+  }
+
+  private SlotKeyRange<?> slotKeyRange(
+      final SlotKeyedColumn column, final UInt64 startSlot, final UInt64 endSlot) {
+    return switch (column) {
+      case BLOB_SIDECARS ->
+          SlotKeyRange.ofBlobSidecars(
+              schema.getColumnBlobSidecarBySlotRootBlobIndex(), startSlot, endSlot);
+      case NON_CANONICAL_BLOB_SIDECARS ->
+          SlotKeyRange.ofBlobSidecars(
+              schema.getColumnNonCanonicalBlobSidecarBySlotRootBlobIndex(), startSlot, endSlot);
+      case DATA_COLUMN_SIDECARS ->
+          SlotKeyRange.ofDataColumnSidecars(
+              schema.getColumnSidecarByColumnSlotAndIdentifier(), startSlot, endSlot);
+      case NON_CANONICAL_DATA_COLUMN_SIDECARS ->
+          SlotKeyRange.ofDataColumnSidecars(
+              schema.getColumnNonCanonicalSidecarByColumnSlotAndIdentifier(), startSlot, endSlot);
+      case DATA_COLUMN_SIDECARS_PROOFS ->
+          SlotKeyRange.ofSlots(
+              schema.getColumnDataColumnSidecarsProofsBySlot(), startSlot, endSlot);
+      case FINALIZED_BLOCKS ->
+          SlotKeyRange.ofSlots(schema.getColumnFinalizedBlocksBySlot(), startSlot, endSlot);
+    };
+  }
+
+  @Override
   public Optional<SignedBeaconBlock> getFinalizedBlockAtSlot(final UInt64 slot) {
     try (final OperationTimer.TimingContext ignored =
         getFinalizedBlockTimer.labels().startTimer()) {
@@ -516,6 +558,11 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
   }
 
   @Override
+  public Optional<UInt64> getLastDataColumnSidecarArchivedSlot() {
+    return db.get(schema.getVariableLastDataColumnSidecarArchivedSlot());
+  }
+
+  @Override
   public Map<String, Long> getColumnCounts(final Optional<String> maybeColumnFilter) {
     final Map<String, Long> columnCounts = new LinkedHashMap<>();
     schema
@@ -565,7 +612,10 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
             getEarliestAvailableDataColumnSlot().map(Objects::toString))
         .put(
             "LAST_DATA_COLUMN_SLOT_PRUNED",
-            getLastDataColumnSidecarPrunedSlot().map(Objects::toString));
+            getLastDataColumnSidecarPrunedSlot().map(Objects::toString))
+        .put(
+            "LAST_DATA_COLUMN_SLOT_ARCHIVED",
+            getLastDataColumnSidecarArchivedSlot().map(Objects::toString));
 
     // get a list of the known keys, so that we can add missing variables
     final Map<String, Optional<String>> knownVariables = knownVariablesBuilder.build();
@@ -744,11 +794,6 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
                 slotAndBlockRoot.getSlot(), slotAndBlockRoot.getBlockRoot(), UInt64.MAX_VALUE)); ) {
       return columnSlotAndIdentifierStream.toList();
     }
-  }
-
-  @Override
-  public Optional<UInt64> getLastDataColumnSidecarsProofsSlot() {
-    return db.getLastKey(schema.getColumnDataColumnSidecarsProofsBySlot());
   }
 
   @Override
@@ -955,6 +1000,11 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
     @Override
     public void setLastDataColumnSidecarPrunedSlot(final UInt64 slot) {
       transaction.put(schema.getVariableLastDataColumnSidecarPrunedSlot(), slot);
+    }
+
+    @Override
+    public void setLastDataColumnSidecarArchivedSlot(final UInt64 slot) {
+      transaction.put(schema.getVariableLastDataColumnSidecarArchivedSlot(), slot);
     }
 
     @Override
