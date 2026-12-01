@@ -29,6 +29,7 @@ import java.io.IOException;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import tech.pegasys.teku.api.response.EventType;
 import tech.pegasys.teku.infrastructure.json.JsonUtil;
@@ -151,8 +152,11 @@ class EventSourceHandlerTest {
     verifyNoMoreInteractions(validatorTimingChannel);
   }
 
-  @Test
-  void onMessage_shouldTriggerInclusionListCreationOnHeadEventFromHeze() throws Exception {
+  @ParameterizedTest
+  @CsvSource({"empty, false, 0", "pending, false, 0", "full, true, 0", "full, false, 1"})
+  void onMessage_shouldTriggerInclusionListCreationOnlyForNonOptimisticFullHead(
+      final String payloadStatus, final boolean executionOptimistic, final int expectedRequests)
+      throws Exception {
     final Spec hezeSpec = TestSpecFactory.createMinimalHeze();
     final EventSourceHandler hezeHandler = createHandler(true, hezeSpec);
     final UInt64 slot = UInt64.valueOf(134);
@@ -168,8 +172,8 @@ class EventSourceHandlerTest {
                 false,
                 previousDutyDependentRoot,
                 currentDutyDependentRoot,
-                false,
-                PayloadStatus.PAYLOAD_STATUS_PENDING.toString()));
+                executionOptimistic,
+                payloadStatus));
     hezeHandler.onMessage(
         EventType.head_v2.name(),
         new MessageEvent(JsonUtil.serialize(event, HeadV2Event.TYPE_DEFINITION)));
@@ -178,7 +182,7 @@ class EventSourceHandlerTest {
         .onHeadUpdate(
             eq(slot), eq(previousDutyDependentRoot), eq(currentDutyDependentRoot), eq(blockRoot));
     verify(validatorTimingChannel).onAttestationCreationDue(slot);
-    verify(validatorTimingChannel).onInclusionListCreationDue(slot);
+    verify(validatorTimingChannel, times(expectedRequests)).onInclusionListCreationDue(slot);
     verifyNoMoreInteractions(validatorTimingChannel);
   }
 

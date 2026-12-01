@@ -177,7 +177,7 @@ class EventSourceHandler implements BackgroundEventHandler {
         headEvent.previousDutyDependentRoot(),
         headEvent.currentDutyDependentRoot(),
         headEvent.block());
-    onEarlyDutiesDue(headEvent.slot());
+    onEarlyDutiesDue(headEvent.slot(), false);
   }
 
   private void handleHeadV2Event(final String data) throws JsonProcessingException {
@@ -188,16 +188,18 @@ class EventSourceHandler implements BackgroundEventHandler {
         headEvent.data().currentEpochDependentRoot(),
         headEvent.data().nextEpochDependentRoot(),
         headEvent.data().block());
-    onEarlyDutiesDue(headEvent.data().slot());
+    onEarlyDutiesDue(
+        headEvent.data().slot(),
+        "full".equals(headEvent.data().payloadStatus()) && !headEvent.data().executionOptimistic());
   }
 
-  private void onEarlyDutiesDue(final UInt64 slot) {
+  private void onEarlyDutiesDue(final UInt64 slot, final boolean hasValidatedHeadPayload) {
     if (!generateEarlyAttestations) {
       return;
     }
     validatorTimingChannel.onAttestationCreationDue(slot);
-    // Build the inclusion list on the slot's block as soon as it's head
-    if (spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.HEZE)) {
+    if (hasValidatedHeadPayload
+        && spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.HEZE)) {
       validatorTimingChannel.onInclusionListCreationDue(slot);
     }
   }
