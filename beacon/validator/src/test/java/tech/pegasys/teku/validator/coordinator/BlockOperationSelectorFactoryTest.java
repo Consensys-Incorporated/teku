@@ -15,6 +15,7 @@ package tech.pegasys.teku.validator.coordinator;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -24,6 +25,7 @@ import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ZERO;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ACCEPT;
 import static tech.pegasys.teku.validator.coordinator.BlockProductionTestUtil.blockProductionContext;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
@@ -49,6 +51,7 @@ import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.config.SpecConfigGloas;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
@@ -57,6 +60,8 @@ import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBodySch
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.common.AbstractSignedBeaconBlockUnblinder;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.altair.SyncAggregate;
 import tech.pegasys.teku.spec.datastructures.builder.BuilderBid;
+import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfig;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestation;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.execution.BlobsBundle;
@@ -79,14 +84,18 @@ import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.SignedBlsToExecutionChange;
 import tech.pegasys.teku.spec.datastructures.operations.SignedVoluntaryExit;
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.SignedContributionAndProof;
+import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.electra.MutableBeaconStateElectra;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateSchemaGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
+import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.datastructures.type.SszKZGCommitment;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerBlockProductionManager;
 import tech.pegasys.teku.spec.logic.versions.capella.operations.validation.BlsToExecutionChangesValidator.BlsToExecutionChangeInvalidReason;
+import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
 import tech.pegasys.teku.spec.logic.versions.phase0.operations.validation.AttesterSlashingValidator.AttesterSlashingInvalidReason;
 import tech.pegasys.teku.spec.logic.versions.phase0.operations.validation.ProposerSlashingValidator.ProposerSlashingInvalidReason;
 import tech.pegasys.teku.spec.logic.versions.phase0.operations.validation.VoluntaryExitValidator.ExitInvalidReason;
@@ -98,6 +107,7 @@ import tech.pegasys.teku.statetransition.OperationPool;
 import tech.pegasys.teku.statetransition.SimpleOperationPool;
 import tech.pegasys.teku.statetransition.attestation.AggregatingAttestationPool;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager;
+import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager.BidForBlock;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadManager;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoiceNotifier;
 import tech.pegasys.teku.statetransition.payloadattestation.PayloadAttestationPool;
@@ -299,6 +309,146 @@ class BlockOperationSelectorFactoryTest {
     assertThat(attestationRewardState.getExecutionPayloadAvailability().getBit(parentSlotIndex))
         .isTrue();
     assertThat(blockSlotState.getExecutionPayloadAvailability().getBit(parentSlotIndex)).isFalse();
+  }
+
+  @Test
+  void shouldSelectGloasBidAgainstStateWithParentPayloadApplied() {
+    final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
+    final DataStructureUtil gloasData = new DataStructureUtil(gloasSpec);
+    final SchemaDefinitionsGloas schemaDefinitions =
+        SchemaDefinitionsGloas.required(gloasSpec.getGenesisSchemaDefinitions());
+    final UInt64 blockSlot = UInt64.valueOf(10);
+    final Bytes32 parentBidBlockHash = gloasData.randomBytes32();
+    final Builder builder = gloasData.builderBuilder().depositEpoch(UInt64.ZERO).build();
+    final BeaconStateGloas blockSlotState =
+        BeaconStateGloas.required(
+            gloasData
+                .randomBeaconState(blockSlot)
+                .updated(
+                    mutableState -> {
+                      final MutableBeaconStateGloas stateGloas =
+                          MutableBeaconStateGloas.required(mutableState);
+                      // An active builder with no pending payments or withdrawals, so that a
+                      // builder exit request takes effect
+                      stateGloas.getBuilders().setAll(List.of(builder));
+                      stateGloas.setFinalizedCheckpoint(
+                          new Checkpoint(UInt64.ONE, gloasData.randomBytes32()));
+                      stateGloas.setNextWithdrawalBuilderIndex(UInt64.ZERO);
+                      stateGloas.getBuilderPendingWithdrawals().clear();
+                      stateGloas.getPendingPartialWithdrawals().clear();
+                      stateGloas.setBuilderPendingPayments(
+                          BeaconStateSchemaGloas.required(stateGloas.getBeaconStateSchema())
+                              .getBuilderPendingPaymentsSchema()
+                              .getDefault());
+                      // The parent bid is a self-build committing to a payload, so no payment
+                      final ExecutionPayloadBid parentBid =
+                          gloasData.randomExecutionPayloadBid(
+                              blockSlot.minus(1),
+                              SpecConfigGloas.BUILDER_INDEX_SELF_BUILD,
+                              parentBidBlockHash,
+                              gloasData.randomBytes32());
+                      stateGloas.setLatestExecutionPayloadBid(
+                          schemaDefinitions
+                              .getExecutionPayloadBidSchema()
+                              .create(
+                                  parentBid.getParentBlockHash(),
+                                  parentBid.getParentBlockRoot(),
+                                  parentBid.getBlockHash(),
+                                  parentBid.getPrevRandao(),
+                                  parentBid.getFeeRecipient(),
+                                  parentBid.getGasLimit(),
+                                  parentBid.getBuilderIndex(),
+                                  parentBid.getSlot(),
+                                  UInt64.ZERO,
+                                  UInt64.ZERO,
+                                  parentBid.getBlobKzgCommitments(),
+                                  parentBid.getExecutionRequestsRoot()));
+                    }));
+    final PredicatesGloas predicates =
+        PredicatesGloas.required(gloasSpec.getGenesisSpec().predicates());
+    assertThat(predicates.isActiveBuilder(blockSlotState, UInt64.ZERO)).isTrue();
+
+    final ExecutionRequests parentRequests =
+        schemaDefinitions
+            .getExecutionRequestsSchema()
+            .createBuilder()
+            .builderExits(
+                () ->
+                    List.of(
+                        schemaDefinitions
+                            .getBuilderExitRequestSchema()
+                            .create(builder.getExecutionAddress(), builder.getPublicKey())))
+            .build();
+    when(executionPayloadManager.getParentExecutionRequestsForBlock(any(), any(), any()))
+        .thenReturn(SafeFuture.completedFuture(parentRequests));
+    when(executionLayer.initiateBlockProduction(any(), any(), eq(false), any(), any()))
+        .thenReturn(
+            ExecutionPayloadResult.createForLocalFlow(
+                executionPayloadContext,
+                SafeFuture.completedFuture(
+                    new GetPayloadResponse(gloasData.randomExecutionPayload()))));
+    final SignedExecutionPayloadBid selectedBid = gloasData.randomSignedExecutionPayloadBid();
+    when(executionPayloadBidManager.getBidForBlock(any(), any(), any(), any(), any(), any()))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                new BidForBlock(selectedBid, UInt256.ONE, Optional.empty())));
+
+    final List<SignedExecutionPayloadBid> capturedBids = new ArrayList<>();
+    final CapturingBeaconBlockBodyBuilder gloasBodyBuilder =
+        new CapturingBeaconBlockBodyBuilder(false, false, true) {
+          @Override
+          public Boolean supportsSyncAggregate() {
+            return false;
+          }
+
+          @Override
+          public Boolean supportsExecutionPayload() {
+            return false;
+          }
+
+          @Override
+          public Boolean supportsBlsToExecutionChanges() {
+            return false;
+          }
+
+          @Override
+          public Boolean supportsSignedExecutionPayloadBid() {
+            return true;
+          }
+
+          @Override
+          public BeaconBlockBodyBuilder signedExecutionPayloadBid(
+              final SignedExecutionPayloadBid signedExecutionPayloadBid) {
+            capturedBids.add(signedExecutionPayloadBid);
+            return this;
+          }
+        };
+    final BlockProductionContext context =
+        new BlockProductionContext(
+            blockSlot,
+            blockSlotState,
+            ForkChoiceNode.createFull(parentRoot),
+            parentBidBlockHash,
+            randaoReveal,
+            Optional.empty(),
+            false,
+            Optional.of(BuilderConfig.NO_OP),
+            BlockProductionPerformance.NOOP);
+
+    safeJoin(createFactory(gloasSpec).createSelector(context).apply(gloasBodyBuilder));
+
+    final ArgumentCaptor<BeaconState> stateCaptor = ArgumentCaptor.forClass(BeaconState.class);
+    verify(executionPayloadBidManager)
+        .getBidForBlock(
+            eq(parentRoot), eq(parentBidBlockHash), stateCaptor.capture(), any(), any(), any());
+    // The parent payload exits the builder before process_execution_payload_bid, so bids from it
+    // must be checked against that state rather than the block slot state
+    assertThat(predicates.isActiveBuilder(stateCaptor.getValue(), UInt64.ZERO)).isFalse();
+    assertThat(predicates.isActiveBuilder(blockSlotState, UInt64.ZERO)).isTrue();
+    assertThat(capturedBids).containsExactly(selectedBid);
+    assertThat(gloasBodyBuilder.parentExecutionRequests).isEqualTo(parentRequests);
+    // fetched once and shared with the voluntary exit selection
+    verify(executionPayloadManager).getParentExecutionRequestsForBlock(any(), any(), any());
   }
 
   @Test

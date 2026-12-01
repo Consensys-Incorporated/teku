@@ -48,6 +48,7 @@ import tech.pegasys.teku.spec.logic.common.helpers.BeaconStateMutators.Validator
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.BlockProcessingException;
 import tech.pegasys.teku.spec.logic.versions.altair.block.BlockProcessorAltair.AttestationProcessingResult;
 import tech.pegasys.teku.spec.logic.versions.altair.helpers.MiscHelpersAltair;
+import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
@@ -212,6 +213,45 @@ class BlockProcessorGloasTest {
         .isEqualTo(expectedWithdrawableEpoch);
   }
 
+  @Test
+  void getStateForExecutionPayloadBidProcessing_shouldApplyParentPayloadWhenBuildingOnIt() {
+    final ParentPayloadFixture fixture = parentPayloadFixture(UInt64.ZERO);
+    final BeaconStateGloas preState = fixture.state().commitChanges();
+    final Bytes32 parentBidBlockHash = preState.getLatestExecutionPayloadBid().getBlockHash();
+    assertThat(predicates().isActiveBuilder(preState, UInt64.ZERO)).isTrue();
+
+    final BeaconState bidState =
+        blockProcessor()
+            .getStateForExecutionPayloadBidProcessing(
+                preState, parentBidBlockHash, fixture.requests());
+
+    // The parent payload's exit request deactivates the builder before the bid is processed
+    assertThat(predicates().isActiveBuilder(bidState, UInt64.ZERO)).isFalse();
+    assertThat(BeaconStateGloas.required(bidState).getLatestBlockHash())
+        .isEqualTo(parentBidBlockHash);
+    // The supplied state is left untouched
+    assertThat(predicates().isActiveBuilder(preState, UInt64.ZERO)).isTrue();
+  }
+
+  @Test
+  void getStateForExecutionPayloadBidProcessing_shouldNotApplyParentPayloadWhenBuildingOnEmpty() {
+    final ParentPayloadFixture fixture = parentPayloadFixture(UInt64.ZERO);
+    final BeaconStateGloas preState = fixture.state().commitChanges();
+
+    final BeaconState bidState =
+        blockProcessor()
+            .getStateForExecutionPayloadBidProcessing(
+                preState, preState.getLatestBlockHash(), fixture.requests());
+
+    assertThat(predicates().isActiveBuilder(bidState, UInt64.ZERO)).isTrue();
+    assertThat(BeaconStateGloas.required(bidState).getLatestBlockHash())
+        .isEqualTo(preState.getLatestBlockHash());
+  }
+
+  private PredicatesGloas predicates() {
+    return PredicatesGloas.required(spec.getGenesisSpec().predicates());
+  }
+
   private ParentPayloadFixture parentPayloadFixture(final UInt64 bidValue) {
     // state in epoch 2, parent in epoch 0 (older than the previous epoch)
     final UInt64 stateSlot = UInt64.valueOf(2L * slotsPerEpoch + 1);
@@ -227,6 +267,7 @@ class BlockProcessorGloasTest {
     // builder placement is finalized, so the builder is active
     state.setFinalizedCheckpoint(new Checkpoint(UInt64.ONE, dataStructureUtil.randomBytes32()));
     state.getBuilders().setAll(List.of(builder));
+    state.setNextWithdrawalBuilderIndex(UInt64.ZERO);
     state.setBuilderPendingPayments(stateSchema.getBuilderPendingPaymentsSchema().getDefault());
     state.getBuilderPendingWithdrawals().clear();
     state.setLatestBlockHeader(

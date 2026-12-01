@@ -36,11 +36,14 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderEntry;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBidSchema;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
+import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
@@ -48,6 +51,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.Be
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateAccessorsGloas;
+import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
@@ -513,6 +517,102 @@ public class BuilderBidValidatorTest {
     assertThat(validate(bid, state)).isTrue();
   }
 
+  @Test
+  void rejectsBidFromBuilderThatTheParentPayloadExits() {
+    state = withWithdrawalsOfTheOnlyBuilder(state);
+    final SignedExecutionPayloadBid bid = validSignedBid();
+    // Valid against the state before the block, where the builder is still active
+    assertThat(validate(bid, state)).isTrue();
+
+    final Builder builder = state.getBuilders().get(BUILDER_INDEX.intValue());
+    final SchemaDefinitionsGloas schemaDefinitions =
+        SchemaDefinitionsGloas.required(spec.atSlot(state.getSlot()).getSchemaDefinitions());
+    final BuilderExitRequest exit =
+        schemaDefinitions
+            .getBuilderExitRequestSchema()
+            .create(builder.getExecutionAddress(), builder.getPublicKey());
+    final ExecutionRequests parentRequests =
+        schemaDefinitions
+            .getExecutionRequestsSchema()
+            .createBuilder()
+            .builderExits(() -> List.of(exit))
+            .build();
+    final BeaconState bidState =
+        spec.getStateForExecutionPayloadBidProcessing(state, validParentBlockHash, parentRequests);
+    assertThat(
+            PredicatesGloas.required(spec.atSlot(state.getSlot()).predicates())
+                .isActiveBuilder(bidState, BUILDER_INDEX))
+        .isFalse();
+
+    assertThat(validate(bid, bidState)).isFalse();
+  }
+
+  @Test
+  void rejectsBidThatTheBuilderCannotCoverOnceTheEvictedParentPaymentIsQueued() {
+    state = withWithdrawalsOfTheOnlyBuilder(state);
+    final UInt64 slotsPerEpoch = UInt64.valueOf(spec.getGenesisSpecConfig().getSlotsPerEpoch());
+    final UInt64 parentBidValue = UInt64.valueOf(1_000_000_000L);
+    final Bytes32 parentBidBlockHash = dataStructureUtil.randomBytes32();
+    // The parent is older than the previous epoch, so its payment was evicted from
+    // builder_pending_payments and is only queued when the parent payload is applied
+    final BeaconState oldParentState =
+        state.updated(
+            mutable -> {
+              final MutableBeaconStateGloas stateGloas = MutableBeaconStateGloas.required(mutable);
+              stateGloas.setLatestBlockHeader(
+                  new BeaconBlockHeader(
+                      state.getSlot().minus(slotsPerEpoch.times(3)),
+                      UInt64.ZERO,
+                      Bytes32.ZERO,
+                      Bytes32.ZERO,
+                      Bytes32.ZERO));
+              final ExecutionPayloadBid latestBid = stateGloas.getLatestExecutionPayloadBid();
+              stateGloas.setLatestExecutionPayloadBid(
+                  SchemaDefinitionsGloas.required(
+                          spec.atSlot(state.getSlot()).getSchemaDefinitions())
+                      .getExecutionPayloadBidSchema()
+                      .create(
+                          latestBid.getParentBlockHash(),
+                          latestBid.getParentBlockRoot(),
+                          parentBidBlockHash,
+                          latestBid.getPrevRandao(),
+                          latestBid.getFeeRecipient(),
+                          latestBid.getGasLimit(),
+                          BUILDER_INDEX,
+                          stateGloas.getLatestBlockHeader().getSlot(),
+                          parentBidValue,
+                          UInt64.ZERO,
+                          latestBid.getBlobKzgCommitments(),
+                          latestBid.getExecutionRequestsRoot()));
+            });
+
+    // The largest value the builder can cover in the state before the block
+    final Builder builder = state.getBuilders().get(BUILDER_INDEX.intValue());
+    final UInt64 maxCoveredValue =
+        builder.getBalance().minus(spec.getGenesisSpecConfig().getMinDepositAmount());
+    final SignedExecutionPayloadBid bid =
+        signedBidWith(
+            BUILDER_INDEX,
+            state.getSlot(),
+            maxCoveredValue,
+            parentBidBlockHash,
+            oldParentState.getLatestBlockHeader().hashTreeRoot(),
+            validPrevRandao,
+            validGasLimit,
+            validFeeRecipient);
+    assertThat(validate(bid, oldParentState)).isTrue();
+
+    final BeaconState bidState =
+        spec.getStateForExecutionPayloadBidProcessing(
+            oldParentState,
+            parentBidBlockHash,
+            SchemaDefinitionsGloas.required(spec.atSlot(state.getSlot()).getSchemaDefinitions())
+                .getExecutionRequestsSchema()
+                .getDefault());
+
+    assertThat(validate(bid, bidState)).isFalse();
+  }
+
   /**
    * Validates the bid against the parent it was built on, so that each test exercises the check it
    * targets. The bids that do not extend the parent being built on are covered separately.
@@ -561,6 +661,46 @@ public class BuilderBidValidatorTest {
                       bid.getBlobKzgCommitments(),
                       bid.getExecutionRequestsRoot()));
         });
+  }
+
+  /**
+   * The random state only replaces the builder list, so its withdrawal fields can refer to builders
+   * that do not exist. Reset them so that processing withdrawals sees the one builder.
+   */
+  private BeaconStateGloas withWithdrawalsOfTheOnlyBuilder(final BeaconStateGloas state) {
+    return BeaconStateGloas.required(
+        state.updated(
+            mutable -> {
+              final MutableBeaconStateGloas stateGloas = MutableBeaconStateGloas.required(mutable);
+              stateGloas.setNextWithdrawalBuilderIndex(UInt64.ZERO);
+              stateGloas.getBuilderPendingWithdrawals().clear();
+              // random validator indices can carry the builder index flag
+              stateGloas.getPendingPartialWithdrawals().clear();
+              // the parent bid's payment is queued for its builder when the parent payload is
+              // applied, so make it carry no payment
+              final ExecutionPayloadBid latestBid = stateGloas.getLatestExecutionPayloadBid();
+              stateGloas.setLatestExecutionPayloadBid(
+                  SchemaDefinitionsGloas.required(
+                          spec.atSlot(stateGloas.getSlot()).getSchemaDefinitions())
+                      .getExecutionPayloadBidSchema()
+                      .create(
+                          latestBid.getParentBlockHash(),
+                          latestBid.getParentBlockRoot(),
+                          latestBid.getBlockHash(),
+                          latestBid.getPrevRandao(),
+                          latestBid.getFeeRecipient(),
+                          latestBid.getGasLimit(),
+                          latestBid.getBuilderIndex(),
+                          latestBid.getSlot(),
+                          UInt64.ZERO,
+                          latestBid.getExecutionPayment(),
+                          latestBid.getBlobKzgCommitments(),
+                          latestBid.getExecutionRequestsRoot()));
+              stateGloas.setBuilderPendingPayments(
+                  BeaconStateSchemaGloas.required(stateGloas.getBeaconStateSchema())
+                      .getBuilderPendingPaymentsSchema()
+                      .getDefault());
+            }));
   }
 
   private BLSPublicKey builderPubkey() {

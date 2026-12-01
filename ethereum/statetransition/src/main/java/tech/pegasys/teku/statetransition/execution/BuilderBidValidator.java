@@ -68,7 +68,10 @@ public class BuilderBidValidator {
    * a SignedExecutionPayloadBid</a>
    *
    * @param signedBid the signed bid to validate
-   * @param state the current beacon state
+   * @param state the state process_execution_payload_bid runs on, with the parent payload (when
+   *     building on it) and withdrawals applied. builder-specs validate_bid uses the state before
+   *     the block, but the parent payload can exit the builder or lower the funds it can cover the
+   *     bid with, and such a bid would then fail block processing.
    * @param parentBlockHash the block hash of the parent the block is being built on
    * @param parentBlockRoot the block root of the parent the block is being built on
    * @param builderEntry the entry whose bid request returned this bid
