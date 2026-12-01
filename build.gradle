@@ -520,6 +520,8 @@ allprojects {
 		options.addStringOption('Xdoclint:all,-missing', '-quiet')
 		options.addStringOption('Xwerror', '-html5')
 		options.encoding = 'UTF-8'
+		// JDK 23+ bundles ~4 MB of web fonts into every javadoc jar
+		options.addBooleanOption('-no-fonts', true)
 	}
 }
 
