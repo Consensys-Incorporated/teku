@@ -16,6 +16,8 @@ package tech.pegasys.teku.storage.storageSystem;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.infrastructure.async.SyncAsyncRunner.SYNC_RUNNER;
 
+import java.util.Optional;
+import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.beacon.pow.api.TrackingEth1EventsChannel;
 import tech.pegasys.teku.dataproviders.lookup.BlindedExecutionPayloadProvider;
 import tech.pegasys.teku.dataproviders.lookup.ExecutionPayloadProvider;
@@ -49,17 +51,20 @@ public class StorageSystem implements AutoCloseable {
 
   private final TrackingChainHeadChannel chainHeadChannel;
   private final StubMetricsSystem metricsSystem;
+  private final StubMetricsSystem databaseMetricsSystem;
   private final RecentChainData recentChainData;
   private final StateStorageMode storageMode;
   private final CombinedChainDataClient combinedChainDataClient;
   private final ChainStorage chainStorage;
   private final Database database;
   private final RestartedStorageSupplier restartedSupplier;
+  private final OfflineDatabaseSupplier offlineDatabaseSupplier;
 
   private final BlobSidecarManager blobSidecarManager;
 
   private StorageSystem(
       final StubMetricsSystem metricsSystem,
+      final StubMetricsSystem databaseMetricsSystem,
       final TrackingChainHeadChannel chainHeadChannel,
       final StateStorageMode storageMode,
       final ChainStorage chainStorage,
@@ -67,10 +72,12 @@ public class StorageSystem implements AutoCloseable {
       final RecentChainData recentChainData,
       final CombinedChainDataClient combinedChainDataClient,
       final RestartedStorageSupplier restartedSupplier,
+      final OfflineDatabaseSupplier offlineDatabaseSupplier,
       final ChainBuilder chainBuilder,
       final BlobSidecarManager blobSidecarManager,
       final Spec spec) {
     this.metricsSystem = metricsSystem;
+    this.databaseMetricsSystem = databaseMetricsSystem;
     this.chainStorage = chainStorage;
     this.recentChainData = recentChainData;
     this.chainHeadChannel = chainHeadChannel;
@@ -78,6 +85,7 @@ public class StorageSystem implements AutoCloseable {
     this.database = database;
     this.combinedChainDataClient = combinedChainDataClient;
     this.restartedSupplier = restartedSupplier;
+    this.offlineDatabaseSupplier = offlineDatabaseSupplier;
     this.blobSidecarManager = blobSidecarManager;
 
     this.chainBuilder = chainBuilder;
@@ -86,9 +94,28 @@ public class StorageSystem implements AutoCloseable {
             this.recentChainData, this.chainBuilder, this.blobSidecarManager, spec, chainStorage);
   }
 
+  /**
+   * {@code storeConfig} requesting state diff storage, as the command line flag does: a chain
+   * started from an anchor then persists its hot states as state diff nodes.
+   */
+  static StoreConfig requestingStateDiffs(final StoreConfig storeConfig) {
+    return StoreConfig.builder()
+        .stateCacheSize(storeConfig.getStateCacheSize())
+        .epochStateCacheSize(storeConfig.getEpochStateCacheSize())
+        .blockCacheSize(storeConfig.getBlockCacheSize())
+        .checkpointStateCacheSize(storeConfig.getCheckpointStateCacheSize())
+        .hotStatePersistenceFrequencyInEpochs(storeConfig.getHotStatePersistenceFrequencyInEpochs())
+        .initialCanonicalBlockRoot(
+            storeConfig.getInitialCanonicalBlockRoot().map(Bytes32::toHexString).orElse(null))
+        .stateDiffsEnabled(true)
+        .build();
+  }
+
   static StorageSystem create(
       final Database database,
+      final StubMetricsSystem databaseMetricsSystem,
       final RestartedStorageSupplier restartedSupplier,
+      final OfflineDatabaseSupplier offlineDatabaseSupplier,
       final StateStorageMode storageMode,
       final StoreConfig storeConfig,
       final Spec spec,
@@ -110,23 +137,34 @@ public class StorageSystem implements AutoCloseable {
     final FinalizedCheckpointChannel finalizedCheckpointChannel =
         new StubFinalizedCheckpointChannel();
     final TrackingChainHeadChannel chainHeadChannel = new TrackingChainHeadChannel();
-    final RecentChainData recentChainData =
-        StorageBackedRecentChainData.createImmediately(
-            SYNC_RUNNER,
-            metricsSystem,
-            storeConfig,
-            SingleBlockProvider.NOOP,
-            SingleBlobSidecarProvider.NOOP,
-            RecentlyValidatedDataColumnSlotProvider.NOOP,
-            ExecutionPayloadProvider.NOOP,
-            BlindedExecutionPayloadProvider.NOOP,
-            chainStorageServer,
-            chainStorageServer,
-            chainStorageServer,
-            finalizedCheckpointChannel,
-            chainHeadChannel,
-            ValidatorIsConnectedProvider.ALWAYS,
-            spec);
+    // A refused start closes the database, as a node that fails to start does
+    final RecentChainData recentChainData;
+    try {
+      recentChainData =
+          StorageBackedRecentChainData.createImmediately(
+              SYNC_RUNNER,
+              metricsSystem,
+              storeConfig,
+              SingleBlockProvider.NOOP,
+              SingleBlobSidecarProvider.NOOP,
+              RecentlyValidatedDataColumnSlotProvider.NOOP,
+              ExecutionPayloadProvider.NOOP,
+              BlindedExecutionPayloadProvider.NOOP,
+              chainStorageServer,
+              chainStorageServer,
+              chainStorageServer,
+              finalizedCheckpointChannel,
+              chainHeadChannel,
+              ValidatorIsConnectedProvider.ALWAYS,
+              spec);
+    } catch (final RuntimeException e) {
+      try {
+        database.close();
+      } catch (final Exception closeFailure) {
+        e.addSuppressed(closeFailure);
+      }
+      throw e;
+    }
 
     // Create combined client
     final CombinedChainDataClient combinedChainDataClient =
@@ -137,6 +175,7 @@ public class StorageSystem implements AutoCloseable {
     // Return storage system
     return new StorageSystem(
         metricsSystem,
+        databaseMetricsSystem,
         chainHeadChannel,
         storageMode,
         chainStorageServer,
@@ -144,6 +183,7 @@ public class StorageSystem implements AutoCloseable {
         recentChainData,
         combinedChainDataClient,
         restartedSupplier,
+        offlineDatabaseSupplier,
         chainBuilder,
         blobSidecarManager,
         spec);
@@ -155,6 +195,11 @@ public class StorageSystem implements AutoCloseable {
 
   public StubMetricsSystem getMetricsSystem() {
     return metricsSystem;
+  }
+
+  /** The metrics system {@link #database()} reports to, fresh for each database opened. */
+  public StubMetricsSystem getDatabaseMetricsSystem() {
+    return databaseMetricsSystem;
   }
 
   public RecentChainData recentChainData() {
@@ -190,12 +235,35 @@ public class StorageSystem implements AutoCloseable {
   }
 
   public StorageSystem restarted(final StateStorageMode storageMode) {
+    return restarted(storageMode, Optional.empty());
+  }
+
+  /** Restarts with state diff storage requested ({@code true}) or not by the configuration. */
+  public StorageSystem restartedWithStateDiffs(final boolean stateDiffsEnabled) {
+    return restarted(storageMode, Optional.of(stateDiffsEnabled));
+  }
+
+  /**
+   * Closes this database and opens it again in {@code storageMode} as the offline debug tools do:
+   * the store is not loaded, so nothing of a node start runs. The caller closes it.
+   */
+  public Database reopenedOffline(final StateStorageMode storageMode) {
     try {
       database.close();
     } catch (Exception e) {
       throw new RuntimeException(e);
     }
-    return restartedSupplier.restart(storageMode);
+    return offlineDatabaseSupplier.open(storageMode);
+  }
+
+  private StorageSystem restarted(
+      final StateStorageMode storageMode, final Optional<Boolean> stateDiffsEnabled) {
+    try {
+      database.close();
+    } catch (Exception e) {
+      throw new RuntimeException(e);
+    }
+    return restartedSupplier.restart(storageMode, stateDiffsEnabled);
   }
 
   public CombinedChainDataClient combinedChainDataClient() {
@@ -216,6 +284,15 @@ public class StorageSystem implements AutoCloseable {
   }
 
   public interface RestartedStorageSupplier {
-    StorageSystem restart(final StateStorageMode storageMode);
+    /**
+     * @param stateDiffsEnabled the state diffs flag of the restarted database, or empty to keep the
+     *     current one
+     */
+    StorageSystem restart(StateStorageMode storageMode, Optional<Boolean> stateDiffsEnabled);
+  }
+
+  public interface OfflineDatabaseSupplier {
+    /** Opens the database in {@code storageMode} without loading the store. */
+    Database open(StateStorageMode storageMode);
   }
 }

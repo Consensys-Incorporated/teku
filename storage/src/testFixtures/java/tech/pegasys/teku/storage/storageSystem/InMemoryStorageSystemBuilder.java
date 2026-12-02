@@ -17,12 +17,14 @@ import static com.google.common.base.Preconditions.checkNotNull;
 
 import java.util.List;
 import tech.pegasys.teku.bls.BLSKeyPair;
+import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.interop.MockStartValidatorKeyPairFactory;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.DatabaseVersion;
+import tech.pegasys.teku.storage.server.StateDiffDagConfig;
 import tech.pegasys.teku.storage.server.StateStorageMode;
 import tech.pegasys.teku.storage.server.kvstore.InMemoryKvStoreDatabaseFactory;
 import tech.pegasys.teku.storage.server.kvstore.MockKvStoreInstance;
@@ -40,6 +42,8 @@ public class InMemoryStorageSystemBuilder {
   private int numberOfValidators = 8;
   private long stateStorageFrequency = 1L;
   private boolean storeNonCanonicalBlocks = false;
+  private boolean stateDiffsEnabled = false;
+  private long stateDiffRetainedSlots = 0;
 
   private int stateRebuildTimeoutSeconds = 120;
 
@@ -77,29 +81,33 @@ public class InMemoryStorageSystemBuilder {
   }
 
   public StorageSystem build() {
-    final Database database =
-        switch (version) {
-          case LEVELDB_TREE, ROCKSDB_TREE ->
-              createTreeDatabase(); // Tree only varies by db type which doesn't apply to
-          // in-memory
-          case LEVELDB2, V6 ->
-              createV6Database(); // Leveldb only varies by db type which doesn't apply to in-memory
-          case LEVELDB1, V5 -> createV5Database();
-          case V4 -> createV4Database();
-          default ->
-              throw new UnsupportedOperationException("Unsupported database version: " + version);
-        };
+    final StubMetricsSystem databaseMetricsSystem = new StubMetricsSystem();
+    final Database database = buildDatabase(databaseMetricsSystem);
 
     final List<BLSKeyPair> validatorKeys =
         new MockStartValidatorKeyPairFactory().generateKeyPairs(0, numberOfValidators);
     return StorageSystem.create(
         database,
+        databaseMetricsSystem,
         createRestartSupplier(),
+        createOfflineDatabaseSupplier(),
         storageMode,
-        storeConfig,
+        stateDiffsEnabled ? StorageSystem.requestingStateDiffs(storeConfig) : storeConfig,
         spec,
         ChainBuilder.create(spec, validatorKeys),
         stateRebuildTimeoutSeconds);
+  }
+
+  private Database buildDatabase(final StubMetricsSystem databaseMetricsSystem) {
+    return switch (version) {
+      // Tree and Leveldb only vary by db type, which doesn't apply to in-memory
+      case LEVELDB_TREE, ROCKSDB_TREE -> createTreeDatabase(databaseMetricsSystem);
+      case LEVELDB2, V6 -> createV6Database(databaseMetricsSystem);
+      case LEVELDB1, V5 -> createV5Database(databaseMetricsSystem);
+      case V4 -> createV4Database(databaseMetricsSystem);
+      default ->
+          throw new UnsupportedOperationException("Unsupported database version: " + version);
+    };
   }
 
   public InMemoryStorageSystemBuilder specProvider(final Spec spec) {
@@ -114,7 +122,9 @@ public class InMemoryStorageSystemBuilder {
             .storageMode(storageMode)
             .stateStorageFrequency(stateStorageFrequency)
             .storeConfig(storeConfig)
-            .numberOfValidators(numberOfValidators);
+            .numberOfValidators(numberOfValidators)
+            .stateDiffsEnabled(stateDiffsEnabled)
+            .stateDiffRetainedSlots(stateDiffRetainedSlots);
 
     copy.unifiedDb = unifiedDb;
     copy.hotDb = hotDb;
@@ -133,6 +143,20 @@ public class InMemoryStorageSystemBuilder {
   public InMemoryStorageSystemBuilder storeNonCanonicalBlocks(
       final boolean storeNonCanonicalBlocks) {
     this.storeNonCanonicalBlocks = storeNonCanonicalBlocks;
+    return this;
+  }
+
+  public InMemoryStorageSystemBuilder stateDiffsEnabled(final boolean stateDiffsEnabled) {
+    this.stateDiffsEnabled = stateDiffsEnabled;
+    return this;
+  }
+
+  /**
+   * The configured number of finalized slots to retain, which state diff storage refuses in a mode
+   * that stores finalized states unless it is 0.
+   */
+  public InMemoryStorageSystemBuilder stateDiffRetainedSlots(final long stateDiffRetainedSlots) {
+    this.stateDiffRetainedSlots = stateDiffRetainedSlots;
     return this;
   }
 
@@ -164,38 +188,58 @@ public class InMemoryStorageSystemBuilder {
     return this;
   }
 
-  private StorageSystem.RestartedStorageSupplier createRestartSupplier() {
-    return (mode) -> {
+  private StorageSystem.OfflineDatabaseSupplier createOfflineDatabaseSupplier() {
+    return mode -> {
       final InMemoryStorageSystemBuilder copy = copy().storageMode(mode);
+      copy.reopenDatabases();
+      return copy.buildDatabase(new StubMetricsSystem());
+    };
+  }
+
+  private StorageSystem.RestartedStorageSupplier createRestartSupplier() {
+    return (mode, stateDiffs) -> {
+      final InMemoryStorageSystemBuilder copy = copy().storageMode(mode);
+      stateDiffs.ifPresent(copy::stateDiffsEnabled);
       copy.reopenDatabases();
       return copy.build();
     };
   }
 
-  private Database createTreeDatabase() {
+  private Database createTreeDatabase(final StubMetricsSystem metricsSystem) {
     if (hotDb == null) {
       final V6SchemaCombinedTreeState schema = new V6SchemaCombinedTreeState(spec);
       hotDb = MockKvStoreInstance.createEmpty(schema.getAllColumns(), schema.getAllVariables());
     }
     return InMemoryKvStoreDatabaseFactory.createTree(
-        hotDb, storageMode, storeNonCanonicalBlocks, spec);
+        hotDb,
+        storageMode,
+        storeNonCanonicalBlocks,
+        spec,
+        new StateDiffDagConfig(stateDiffsEnabled, stateDiffRetainedSlots),
+        metricsSystem);
   }
 
-  private Database createV6Database() {
+  private Database createV6Database(final StubMetricsSystem metricsSystem) {
     if (hotDb == null) {
       final V6SchemaCombinedSnapshot schema = V6SchemaCombinedSnapshot.createV6(spec);
       hotDb = MockKvStoreInstance.createEmpty(schema.getAllColumns(), schema.getAllVariables());
     }
     return InMemoryKvStoreDatabaseFactory.createV6(
-        hotDb, storageMode, stateStorageFrequency, storeNonCanonicalBlocks, spec);
+        hotDb,
+        storageMode,
+        stateStorageFrequency,
+        storeNonCanonicalBlocks,
+        spec,
+        new StateDiffDagConfig(stateDiffsEnabled, stateDiffRetainedSlots),
+        metricsSystem);
   }
 
   // V5 only differs by the RocksDB configuration which doesn't apply to the in-memory version
-  private Database createV5Database() {
-    return createV4Database();
+  private Database createV5Database(final StubMetricsSystem metricsSystem) {
+    return createV4Database(metricsSystem);
   }
 
-  private Database createV4Database() {
+  private Database createV4Database(final StubMetricsSystem metricsSystem) {
     final V6SchemaCombinedSnapshot combinedSchema = V6SchemaCombinedSnapshot.createV4(spec);
     if (hotDb == null) {
       final Schema v4SchemaHot = combinedSchema.asSchemaHot();
@@ -211,7 +255,13 @@ public class InMemoryStorageSystemBuilder {
               v4SchemaFinalized.getAllColumns(), v4SchemaFinalized.getAllVariables());
     }
     return InMemoryKvStoreDatabaseFactory.createV4(
-        hotDb, coldDb, storageMode, stateStorageFrequency, storeNonCanonicalBlocks, spec);
+        hotDb,
+        coldDb,
+        storageMode,
+        stateStorageFrequency,
+        storeNonCanonicalBlocks,
+        spec,
+        metricsSystem);
   }
 
   private void reopenDatabases() {

@@ -56,7 +56,8 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
  *     retained set: the finalized anchor, the hot roots and, on an archive database, every root the
  *     slot index names. No read serves them. A node that prune or minimal mode kept below the
  *     anchor of a switch to archive, and that no retained chain reaches, appears here. Empty when
- *     the caller defines no retained set. A warning only, not part of {@link #hasProblems()}
+ *     the caller defines no retained set. A warning only, not part of {@link #hasProblems()}.
+ *     {@link Database#pruneStateDiffs} deletes such nodes
  * @param nodeValueProblems a value of a node missing, stored without the node's metadata, or a
  *     reference list that does not match its node, by root and then kind
  * @param indexProblems entries of the slot index that name no stored node or another slot than
