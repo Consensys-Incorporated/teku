@@ -15,7 +15,6 @@ package tech.pegasys.teku.statetransition.execution;
 
 import static tech.pegasys.teku.spec.config.SpecConfigGloas.PAYLOAD_BUILDER_VERSION;
 
-import com.google.common.annotations.VisibleForTesting;
 import java.util.Optional;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -36,7 +35,6 @@ import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateAccessorsGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
-import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidGossipValidator;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidValidator;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
@@ -60,26 +58,6 @@ public class BuilderBidValidator {
     this.proposerPreferencesManager = proposerPreferencesManager;
     this.recentChainData = recentChainData;
     this.gossipValidationHelper = gossipValidationHelper;
-  }
-
-  /** Validates a bid built on a parent whose execution requests are empty. */
-  @VisibleForTesting
-  boolean validateBid(
-      final SignedExecutionPayloadBid signedBid,
-      final BeaconState state,
-      final Bytes32 parentBlockHash,
-      final Bytes32 parentBlockRoot,
-      final BuilderEntry builderEntry) {
-    return validateBid(
-        signedBid,
-        state,
-        parentBlockHash,
-        parentBlockRoot,
-        SchemaDefinitionsGloas.required(
-                spec.forMilestone(SpecMilestone.GLOAS).getSchemaDefinitions())
-            .getExecutionRequestsSchema()
-            .getDefault(),
-        builderEntry);
   }
 
   /**

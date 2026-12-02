@@ -399,27 +399,6 @@ public class DefaultExecutionPayloadBidManager
         pendingExecutionPayloadBids.removeItemsDependingOn(executionPayload.getBeaconBlockRoot()));
   }
 
-  /** Selects the bid for a block built on a parent whose execution requests are empty. */
-  @VisibleForTesting
-  SafeFuture<BidForBlock> getBidForBlock(
-      final Bytes32 parentRoot,
-      final Bytes32 parentBlockHash,
-      final BeaconState state,
-      final SafeFuture<GetPayloadResponse> getPayloadResponseFuture,
-      final BuilderConfig builderConfig,
-      final BlockProductionPerformance blockProductionPerformance) {
-    return getBidForBlock(
-        parentRoot,
-        parentBlockHash,
-        SchemaDefinitionsGloas.required(spec.atSlot(state.getSlot()).getSchemaDefinitions())
-            .getExecutionRequestsSchema()
-            .getDefault(),
-        state,
-        getPayloadResponseFuture,
-        builderConfig,
-        blockProductionPerformance);
-  }
-
   @Override
   public SafeFuture<BidForBlock> getBidForBlock(
       final Bytes32 parentRoot,

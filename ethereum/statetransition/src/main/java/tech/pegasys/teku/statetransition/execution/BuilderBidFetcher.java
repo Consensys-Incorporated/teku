@@ -15,7 +15,6 @@ package tech.pegasys.teku.statetransition.execution;
 
 import static tech.pegasys.teku.infrastructure.logging.Converter.gweiToEth;
 
-import com.google.common.annotations.VisibleForTesting;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -31,13 +30,11 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
-import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfig;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderEntry;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
-import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager.RemoteBid;
 
 /**
@@ -64,28 +61,6 @@ public class BuilderBidFetcher {
     this.spec = spec;
     this.stakedBuilderClientProvider = stakedBuilderClientProvider;
     this.bidValidator = bidValidator;
-  }
-
-  /** Requests bids for a block built on a parent whose execution requests are empty. */
-  @VisibleForTesting
-  SafeFuture<List<RemoteBid>> getBuilderBids(
-      final BeaconState state,
-      final UInt64 slot,
-      final BuilderConfig builderConfig,
-      final Bytes32 parentHash,
-      final Bytes32 parentRoot,
-      final BlockProductionPerformance blockProductionPerformance) {
-    return getBuilderBids(
-        state,
-        slot,
-        builderConfig,
-        parentHash,
-        parentRoot,
-        SchemaDefinitionsGloas.required(
-                spec.forMilestone(SpecMilestone.GLOAS).getSchemaDefinitions())
-            .getExecutionRequestsSchema()
-            .getDefault(),
-        blockProductionPerformance);
   }
 
   /**

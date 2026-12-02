@@ -166,6 +166,7 @@ public class BuilderBidValidatorTest {
                 preGloasState,
                 bid.getMessage().getParentBlockHash(),
                 bid.getMessage().getParentBlockRoot(),
+                emptyParentExecutionRequests(),
                 builderEntryWithPubkeys(List.of())))
         .isFalse();
   }
@@ -258,6 +259,7 @@ public class BuilderBidValidatorTest {
                 state,
                 validParentBlockHash,
                 validParentBlockRoot,
+                emptyParentExecutionRequests(),
                 builderEntryWithPubkeys(List.of())))
         .isFalse();
   }
@@ -270,6 +272,7 @@ public class BuilderBidValidatorTest {
                 state,
                 validParentBlockHash,
                 dataStructureUtil.randomBytes32(),
+                emptyParentExecutionRequests(),
                 builderEntryWithPubkeys(List.of())))
         .isFalse();
   }
@@ -554,6 +557,10 @@ public class BuilderBidValidatorTest {
         .create(sourceAddress, builderPubkey);
   }
 
+  private ExecutionRequests emptyParentExecutionRequests() {
+    return parentExecutionRequests(List.of());
+  }
+
   private ExecutionRequests parentExecutionRequests(final List<BuilderExitRequest> builderExits) {
     return SchemaDefinitionsGloas.required(spec.atSlot(state.getSlot()).getSchemaDefinitions())
         .getExecutionRequestsSchema()
@@ -588,7 +595,12 @@ public class BuilderBidValidatorTest {
       final BuilderEntry builderEntry) {
     final ExecutionPayloadBid bid = signedBid.getMessage();
     return validator.validateBid(
-        signedBid, state, bid.getParentBlockHash(), bid.getParentBlockRoot(), builderEntry);
+        signedBid,
+        state,
+        bid.getParentBlockHash(),
+        bid.getParentBlockRoot(),
+        emptyParentExecutionRequests(),
+        builderEntry);
   }
 
   /**
