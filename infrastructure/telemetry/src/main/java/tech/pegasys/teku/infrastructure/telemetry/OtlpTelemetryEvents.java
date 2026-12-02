@@ -372,7 +372,7 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
     // Drains the batch processor; its exporter then announces any unacknowledged context
     provider.shutdown().join(shutdownTimeout.toMillis(), TimeUnit.MILLISECONDS);
     // Past the deadline, records still waiting on a context are not sent: they are counted below
-    exporter.stopping = true;
+    exporter.stop();
     contextProvider.shutdown();
     synchronized (lock) {
       finalised = true;
@@ -444,7 +444,9 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
     private final LogRecordExporter delegate;
     // Record exports waiting on a context announcement
     private final Set<CompletableResultCode> deferred = ConcurrentHashMap.newKeySet();
-    private volatile boolean stopping;
+    // Guards stopping, so that no export call starts once the exporter is shutting down
+    private final Object sendLock = new Object();
+    private boolean stopping;
 
     private AccountingExporter(final LogRecordExporter delegate) {
       this.delegate = delegate;
@@ -468,11 +470,6 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
       CompletableResultCode.ofAll(announcements)
           .whenComplete(
               () -> {
-                if (stopping) {
-                  // Past the drain deadline: the records are counted as shutdown drops
-                  result.fail();
-                  return;
-                }
                 final CompletableResultCode exported = exportRecords(records);
                 exported.whenComplete(
                     () -> {
@@ -489,16 +486,36 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
     private CompletableResultCode exportRecords(final Collection<LogRecordData> logs) {
       final Capture capture = new Capture();
       final CompletableResultCode result = send(capture, logs);
+      if (result == null) {
+        // Not sent: the records stay in flight and are counted as shutdown drops
+        return CompletableResultCode.ofFailure();
+      }
       result.whenComplete(() -> onExported(logs, result.isSuccess(), capture.acknowledgement()));
       return result;
     }
 
+    /** Stops export calls; one already started has returned once this does. */
+    private void stop() {
+      synchronized (sendLock) {
+        stopping = true;
+      }
+    }
+
+    /**
+     * Starts an export call, or returns null once stopping. The SDK exporter only queues the
+     * request here, so holding the lock does not wait on the network.
+     */
     private CompletableResultCode send(
         final Capture capture, final Collection<LogRecordData> logs) {
-      try {
-        return OtlpAcknowledgements.capture(capture, () -> delegate.export(logs));
-      } catch (final RuntimeException e) {
-        return CompletableResultCode.ofExceptionalFailure(e);
+      synchronized (sendLock) {
+        if (stopping) {
+          return null;
+        }
+        try {
+          return OtlpAcknowledgements.capture(capture, () -> delegate.export(logs));
+        } catch (final RuntimeException e) {
+          return CompletableResultCode.ofExceptionalFailure(e);
+        }
       }
     }
 
@@ -576,6 +593,13 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
       }
       final Capture capture = new Capture();
       final CompletableResultCode result = send(capture, List.of(context.record));
+      if (result == null) {
+        synchronized (lock) {
+          context.announcing = null;
+        }
+        announced.succeed();
+        return announced;
+      }
       result.whenComplete(
           () -> {
             final Acknowledgement acknowledgement = capture.acknowledgement();
@@ -618,7 +642,7 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
       unacknowledged.stream().map(this::announce).forEach(pending::add);
       CompletableResultCode.ofAll(pending).join(shutdownTimeout.toMillis(), TimeUnit.MILLISECONDS);
       // Records still waiting are not sent through the exporter being shut down
-      stopping = true;
+      stop();
       return delegate.shutdown();
     }
   }

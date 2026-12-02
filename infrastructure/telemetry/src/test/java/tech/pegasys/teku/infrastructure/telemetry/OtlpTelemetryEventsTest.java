@@ -533,7 +533,10 @@ class OtlpTelemetryEventsTest {
 
     assertThat(exporter.requests).hasSize(1);
     assertThat(exporter.exportsAfterShutdown).hasValue(0);
+    // Counted once, as a shutdown drop, not as a failed export
     assertThat(dropped("test.a", "shutdown")).isEqualTo(1);
+    assertThat(dropped("test.a", "export_failed")).isZero();
+    assertThat(exportErrors()).isZero();
   }
 
   @Test
