@@ -65,8 +65,10 @@ import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.spec.datastructures.util.SlotAndBlockRootAndBlobIndex;
+import tech.pegasys.teku.storage.api.OnDiskStoreData;
 import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.DatabaseStorageException;
+import tech.pegasys.teku.storage.server.StateDiffPruneReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport.CorruptNode;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport.IndexProblem;
@@ -292,7 +294,13 @@ public class DebugDbCommand implements Runnable {
 
   @Command(
       name = "get-latest-finalized-state",
-      description = "Get the latest finalized state, if available, as SSZ",
+      description =
+          "Get the latest finalized state, if available, as SSZ. Loads the store as a node start"
+              + " does: with state diff storage it is refused while an interrupted"
+              + " prune-state-diffs has not been run again to its end, and on a database recorded"
+              + " in archive mode whose slot index is empty, as after prune-state-diffs, it indexes"
+              + " the finalized state, so that prune or minimal mode then need prune-state-diffs"
+              + " again.",
       mixinStandardHelpOptions = true,
       showDefaultValues = true,
       abbreviateSynopsis = true,
@@ -320,9 +328,17 @@ public class DebugDbCommand implements Runnable {
             new MetricTrackingExecutorFactory(new NoOpMetricsSystem()));
     final AsyncRunner asyncRunner = asyncRunnerFactory.create("async", 1);
     try (final Database database = createDatabase(beaconNodeDataOptions, eth2NetworkOptions)) {
+      final Optional<OnDiskStoreData> onDiskStoreData;
+      try {
+        onDiskStoreData = database.createMemoryStore();
+      } catch (final DatabaseStorageException e) {
+        // Such as the draining marker of an interrupted prune-state-diffs; the message says what
+        // to do
+        System.err.println("Cannot load the store: " + e.getMessage());
+        return 1;
+      }
       final Optional<AnchorPoint> finalizedAnchor =
-          database
-              .createMemoryStore()
+          onDiskStoreData
               .map(
                   storeData ->
                       StoreBuilder.create()
@@ -583,6 +599,107 @@ public class DebugDbCommand implements Runnable {
     if (entries.size() > LISTED_ENTRIES) {
       out.printf("  ... and %d more%n", entries.size() - LISTED_ENTRIES);
     }
+  }
+
+  @Command(
+      name = "prune-state-diffs",
+      description =
+          "Turn the state diff storage of a stopped node's archive database into one that prune and"
+              + " minimal storage modes start on. It keeps the nodes of the reconstruction chains"
+              + " of the finalized anchor and of the hot blocks, deletes every other node with the"
+              + " supernodes only they referenced, and empties the slot index: the finalized"
+              + " states served in archive mode before the finalized checkpoint are gone"
+              + " afterwards. It first rebuilds the finalized state and writes nothing when that"
+              + " fails. While it runs the database carries a draining marker: after an"
+              + " interruption no node starts, in any mode, until this command has been run again"
+              + " to its end. It then verifies the storage as verify-state-diffs does. On a prune"
+              + " or minimal database it deletes the nodes no chain keeps. The database is opened"
+              + " in the storage mode it records. Exits with 1 when the database cannot be opened,"
+              + " the finalized state cannot be rebuilt or the storage then has a problem, and"
+              + " with 2 when the database does not use state diff storage.",
+      mixinStandardHelpOptions = true,
+      showDefaultValues = true,
+      abbreviateSynopsis = true,
+      versionProvider = PicoCliVersionProvider.class,
+      synopsisHeading = "%n",
+      descriptionHeading = "%nDescription:%n%n",
+      optionListHeading = "%nOptions:%n",
+      footerHeading = "%n",
+      footer = "Teku is licensed under the Apache License 2.0")
+  public int pruneStateDiffs(
+      @Mixin final BeaconNodeDataOptions beaconNodeDataOptions,
+      @Mixin final Eth2NetworkOptions eth2NetworkOptions)
+      throws Exception {
+    final Database database;
+    try {
+      database = createDatabase(beaconNodeDataOptions, eth2NetworkOptions);
+    } catch (final DatabaseStorageException e) {
+      System.err.println("Cannot open the database: " + e.getMessage());
+      System.err.println(
+          "This command opens the database in the storage mode recorded in "
+              + VersionedDatabaseFactory.STORAGE_MODE_FILENAME
+              + ". If that is prune or minimal and the database was refused for the finalized"
+              + " states it keeps in archive mode, start the node once with"
+              + " --data-storage-mode=archive, stop it and run this command again.");
+      return 1;
+    }
+    try (database) {
+      return pruneStateDiffs(database, System.out, System.err);
+    }
+  }
+
+  /**
+   * Runs {@link Database#pruneStateDiffs} on {@code database}, then the verification, printing
+   * both, and returns the exit code of {@code prune-state-diffs}.
+   */
+  @VisibleForTesting
+  static int pruneStateDiffs(
+      final Database database, final PrintStream out, final PrintStream err) {
+    if (!database.isStateDiffStorageActive()) {
+      err.println("The database does not use state diff storage.");
+      return 2;
+    }
+    out.println("Rebuilding the finalized state before anything is deleted");
+    final StateDiffPruneReport report;
+    try {
+      report =
+          database.pruneStateDiffs(
+              progress ->
+                  out.printf(
+                      "Nodes read: %d, nodes deleted: %d, index entries deleted: %d%n",
+                      progress.nodes(), progress.deletedNodes(), progress.deletedIndexEntries()));
+    } catch (final DatabaseStorageException e) {
+      // When the finalized state cannot be rebuilt, the message says nothing was written and names
+      // verify-state-diffs
+      err.println(e.getMessage());
+      err.println(
+          "Unless the message says nothing was written, the run stopped part way: run this command"
+              + " again until it completes. No node starts on this database until then.");
+      return 1;
+    }
+    printStateDiffPruneReport(report, out);
+    final StateDiffVerificationReport verification = database.verifyStateDiffs();
+    printStateDiffVerificationReport(verification, out);
+    if (verification.hasProblems()) {
+      err.println(
+          "The database still has the problems reported above: inspect them before starting the"
+              + " node in prune or minimal mode.");
+      return 1;
+    }
+    out.println(
+        "The database can now start with --data-storage-mode=prune or --data-storage-mode=minimal."
+            + " Started in archive mode instead, it serves finalized states from the finalized"
+            + " checkpoint on, and needs this command again before a start in prune or minimal"
+            + " mode. Disk space is reclaimed as the database compacts, or at once with"
+            + " `compact-db`.");
+    return 0;
+  }
+
+  @VisibleForTesting
+  static void printStateDiffPruneReport(final StateDiffPruneReport report, final PrintStream out) {
+    out.printf("Nodes read:                  %d%n", report.nodes());
+    out.printf("Nodes deleted:               %d%n", report.deletedNodes());
+    out.printf("Index entries deleted:       %d%n", report.deletedIndexEntries());
   }
 
   @Command(

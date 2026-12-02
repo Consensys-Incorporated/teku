@@ -1426,6 +1426,88 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
   }
 
   @TestTemplate
+  public void stateDiffs_storeBuiltInArchiveModeAfterTheCommandNeedsTheCommandAgain(
+      final DatabaseContext context) throws IOException {
+    final SignedBlockAndState anchor = finalizeArchiveAtEpoch36(context);
+    openOffline(StateStorageMode.ARCHIVE);
+    assertThat(database.pruneStateDiffs(__ -> {})).isEqualTo(new StateDiffPruneReport(41, 30, 37));
+    assertThat(indexEntries()).isEmpty();
+    final Set<Bytes32> retained = storedStateDiffNodeRoots();
+
+    // A node start still in archive mode builds the store: it puts the anchor's entry, and served
+    // history starts there again
+    restartStorage(StateStorageMode.ARCHIVE);
+    assertThat(indexEntries()).containsExactly(Map.entry(anchor.getSlot(), anchor.getRoot()));
+    assertThat(storedStateDiffNodeRoots()).isEqualTo(retained);
+    assertStateDiffsVerify();
+
+    // So a start in prune mode is refused again, naming the command
+    assertThat(assertNodeStartRefused(StateStorageMode.PRUNE))
+        .hasMessageContaining("(from slot " + anchor.getSlot() + ")")
+        .hasMessageContaining("debug-tools db prune-state-diffs");
+
+    // The refused start closed the store: the command opens it, and deletes the one entry
+    openOffline(StateStorageMode.ARCHIVE);
+    assertThat(database.pruneStateDiffs(__ -> {}))
+        .isEqualTo(new StateDiffPruneReport(retained.size(), 0, 1));
+    assertThat(indexEntries()).isEmpty();
+    assertThat(dao().isStateDiffDraining()).isFalse();
+    assertThat(storedStateDiffNodeRoots()).isEqualTo(retained);
+
+    restartStorage(StateStorageMode.PRUNE);
+    assertThat(database.getHotState(anchor.getRoot())).contains(anchor.getState());
+    assertStateDiffsVerify();
+  }
+
+  /**
+   * {@code debug-tools db get-latest-finalized-state}, the one offline tool that builds the store,
+   * opens the database in its recorded mode and calls {@link Database#createMemoryStore()}, which
+   * runs the node start's checks: as a node start, it puts the anchor's entry on an archive whose
+   * index is empty, and it is refused on a database carrying the draining marker.
+   */
+  @TestTemplate
+  public void stateDiffs_storeBuiltByAnOfflineToolAfterTheCommandNeedsTheCommandAgain(
+      final DatabaseContext context) throws IOException {
+    final SignedBlockAndState anchor = finalizeArchiveAtEpoch36(context);
+    openOffline(StateStorageMode.ARCHIVE);
+    assertThat(database.pruneStateDiffs(__ -> {})).isEqualTo(new StateDiffPruneReport(41, 30, 37));
+    final Set<Bytes32> retained = storedStateDiffNodeRoots();
+
+    openOffline(StateStorageMode.ARCHIVE);
+    assertThat(database.createMemoryStore()).isPresent();
+    assertThat(indexEntries()).containsExactly(Map.entry(anchor.getSlot(), anchor.getRoot()));
+    assertThat(assertNodeStartRefused(StateStorageMode.PRUNE))
+        .hasMessageContaining("debug-tools db prune-state-diffs");
+
+    // The command is interrupted once it has deleted that entry: the tool is refused
+    openOffline(StateStorageMode.ARCHIVE);
+    assertThatThrownBy(
+            () ->
+                database.pruneStateDiffs(
+                    __ -> {
+                      throw new IllegalStateException("interrupted");
+                    }))
+        .hasMessage("interrupted");
+    assertThat(indexEntries()).isEmpty();
+    assertThat(dao().isStateDiffDraining()).isTrue();
+    openOffline(StateStorageMode.ARCHIVE);
+    assertThatThrownBy(database::createMemoryStore)
+        .isInstanceOfSatisfying(
+            DatabaseStorageException.class, e -> assertThat(e.isUnrecoverable()).isTrue())
+        .hasMessage(StateDiffHotStateStorage.DRAINING_MESSAGE);
+    assertThat(indexEntries()).isEmpty();
+
+    openOffline(StateStorageMode.ARCHIVE);
+    assertThat(database.pruneStateDiffs(__ -> {}))
+        .isEqualTo(new StateDiffPruneReport(retained.size(), 0, 0));
+    assertThat(dao().isStateDiffDraining()).isFalse();
+    assertThat(storedStateDiffNodeRoots()).isEqualTo(retained);
+    restartStorage(StateStorageMode.PRUNE);
+    assertThat(database.getHotState(anchor.getRoot())).contains(anchor.getState());
+    assertStateDiffsVerify();
+  }
+
+  @TestTemplate
   public void stateDiffs_pruneStateDiffsWritesNothingWhenTheAnchorChainLostANode(
       final DatabaseContext context) throws IOException {
     final SignedBlockAndState anchor = finalizeArchiveAtEpoch36(context);

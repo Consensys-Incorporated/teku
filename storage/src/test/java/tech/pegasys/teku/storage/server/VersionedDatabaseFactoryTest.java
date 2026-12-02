@@ -27,6 +27,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -37,6 +38,8 @@ import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.state.AnchorPoint;
+import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.storage.server.network.EphemeryException;
 import tech.pegasys.teku.storage.storageSystem.SupportedDatabaseVersionArgumentsProvider;
@@ -188,13 +191,64 @@ public class VersionedDatabaseFactoryTest {
   }
 
   @Test
-  public void refusedArchiveOpenKeepsPreviousStorageMode() throws Exception {
+  public void createDatabase_archiveWithStateDiffsOpens() throws Exception {
     assumeTrue(DatabaseVersion.tryLoadRocksdbLibrary());
-    createAndCloseDatabase(stateDiffsFactory(DatabaseVersion.V6, PRUNE));
-    assertThatThrownBy(() -> stateDiffsFactory(DatabaseVersion.V6, ARCHIVE).createDatabase())
-        .isInstanceOf(DatabaseStorageException.class)
-        .hasMessageContaining("Archive state diff storage is not supported");
-    assertStorageModeSaved(dataDir, PRUNE);
+    // State diff storage starts with the initial anchor
+    try (final Database db = stateDiffsFactory(DatabaseVersion.V6, ARCHIVE).createDatabase()) {
+      db.storeInitialAnchor(
+          AnchorPoint.fromGenesisState(
+              spec, ChainBuilder.create(spec).generateGenesis().getState()));
+      assertThat(db.isStateDiffStorageActive()).isTrue();
+    }
+    assertStorageModeSaved(dataDir, ARCHIVE);
+
+    // Opened again, also without the option: the database keeps its state diff storage
+    try (final Database db = stateDiffsFactory(DatabaseVersion.V6, ARCHIVE).createDatabase()) {
+      assertThat(db.isStateDiffStorageActive()).isTrue();
+      assertThat(db.createMemoryStore()).isPresent();
+    }
+    try (final Database db =
+        new VersionedDatabaseFactory(
+                new StubMetricsSystem(),
+                dataDir,
+                StorageConfiguration.builder()
+                    .specProvider(spec)
+                    .eth1DepositContract(eth1Address)
+                    .dataStorageMode(ARCHIVE)
+                    .build(),
+                Optional.empty())
+            .createDatabase()) {
+      assertThat(db.isStateDiffStorageActive()).isTrue();
+    }
+    assertStorageModeSaved(dataDir, ARCHIVE);
+  }
+
+  @Test
+  public void createDatabase_refusedOpenKeepsPreviousStorageMode() throws Exception {
+    assumeTrue(DatabaseVersion.tryLoadRocksdbLibrary());
+    // A state diff archive database indexes its anchor in the slot index
+    try (final Database db = stateDiffsFactory(DatabaseVersion.V6, ARCHIVE).createDatabase()) {
+      db.storeInitialAnchor(
+          AnchorPoint.fromGenesisState(
+              spec, ChainBuilder.create(spec).generateGenesis().getState()));
+    }
+    assertStorageModeSaved(dataDir, ARCHIVE);
+
+    // Prune and minimal mode are refused while the slot index is not empty
+    for (final StateStorageMode mode : List.of(PRUNE, MINIMAL)) {
+      assertThatThrownBy(() -> stateDiffsFactory(DatabaseVersion.V6, mode).createDatabase())
+          .isInstanceOf(DatabaseStorageException.class)
+          .hasMessageContaining("debug-tools db prune-state-diffs");
+      assertStorageModeSaved(dataDir, ARCHIVE);
+    }
+
+    // The refused open released the database, and the offline tools, which open it in its
+    // recorded mode, still do: once pruned it opens in the new mode
+    try (final Database db = stateDiffsFactory(DatabaseVersion.V6, ARCHIVE).createDatabase()) {
+      db.pruneStateDiffs(__ -> {});
+    }
+    createAndCloseDatabase(stateDiffsFactory(DatabaseVersion.V6, MINIMAL));
+    assertStorageModeSaved(dataDir, MINIMAL);
   }
 
   @Test

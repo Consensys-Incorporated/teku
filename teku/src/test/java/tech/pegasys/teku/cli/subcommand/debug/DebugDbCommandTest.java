@@ -14,22 +14,37 @@
 package tech.pegasys.teku.cli.subcommand.debug;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.storage.server.Database;
+import tech.pegasys.teku.storage.server.DatabaseStorageException;
+import tech.pegasys.teku.storage.server.DatabaseVersion;
+import tech.pegasys.teku.storage.server.StateDiffPruneReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport.CorruptNode;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport.IndexProblem;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport.NodeValueProblem;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport.RefCountMismatch;
+import tech.pegasys.teku.storage.server.StateStorageMode;
+import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
+import tech.pegasys.teku.storage.storageSystem.StorageSystem;
 
 class DebugDbCommandTest {
 
@@ -243,6 +258,202 @@ class DebugDbCommandTest {
             false);
 
     assertThat(print(report)).contains("Unretained nodes (warning):  not checked\n");
+  }
+
+  @Test
+  void printsThePruneTotals() {
+    final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (final PrintStream out = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
+      DebugDbCommand.printStateDiffPruneReport(new StateDiffPruneReport(41, 30, 37), out);
+    }
+
+    assertThat(text(bytes))
+        .isEqualTo(
+            """
+            Nodes read:                  41
+            Nodes deleted:               30
+            Index entries deleted:       37
+            """);
+  }
+
+  @Test
+  void pruneStateDiffsPrintsProgressTotalsAndTheVerification() {
+    final Database database = mock(Database.class);
+    when(database.isStateDiffStorageActive()).thenReturn(true);
+    when(database.pruneStateDiffs(any()))
+        .thenAnswer(
+            invocation -> {
+              final Consumer<StateDiffPruneReport> progress = invocation.getArgument(0);
+              progress.accept(new StateDiffPruneReport(100, 64, 0));
+              progress.accept(new StateDiffPruneReport(100, 90, 0));
+              progress.accept(new StateDiffPruneReport(100, 90, 37));
+              return new StateDiffPruneReport(100, 90, 37);
+            });
+    final StateDiffVerificationReport verification = soundReport();
+    when(database.verifyStateDiffs()).thenReturn(verification);
+
+    final PruneRun run = pruneStateDiffs(database);
+
+    assertThat(run.exitCode()).isZero();
+    assertThat(run.err()).isEmpty();
+    assertThat(run.out())
+        .isEqualTo(
+            """
+            Rebuilding the finalized state before anything is deleted
+            Nodes read: 100, nodes deleted: 64, index entries deleted: 0
+            Nodes read: 100, nodes deleted: 90, index entries deleted: 0
+            Nodes read: 100, nodes deleted: 90, index entries deleted: 37
+            Nodes read:                  100
+            Nodes deleted:               90
+            Index entries deleted:       37
+            %s\
+            The database can now start with --data-storage-mode=prune or \
+            --data-storage-mode=minimal. Started in archive mode instead, it serves finalized \
+            states from the finalized checkpoint on, and needs this command again before a start \
+            in prune or minimal mode. Disk space is reclaimed as the database compacts, or at once \
+            with `compact-db`.
+            """
+                .formatted(print(verification)));
+  }
+
+  @Test
+  void pruneStateDiffsFailsWhenTheVerificationFindsAProblem() {
+    final Database database = mock(Database.class);
+    when(database.isStateDiffStorageActive()).thenReturn(true);
+    when(database.pruneStateDiffs(any())).thenReturn(new StateDiffPruneReport(5, 0, 0));
+    final StateDiffVerificationReport verification =
+        report(
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(new CorruptNode(root(0x01), "undecodable")),
+            Optional.of(List.of()),
+            List.of(),
+            List.of(),
+            false);
+    when(database.verifyStateDiffs()).thenReturn(verification);
+
+    final PruneRun run = pruneStateDiffs(database);
+
+    assertThat(run.exitCode()).isEqualTo(1);
+    assertThat(run.out()).endsWith(print(verification));
+    assertThat(run.err())
+        .isEqualTo(
+            "The database still has the problems reported above: inspect them before starting the"
+                + " node in prune or minimal mode.\n");
+  }
+
+  @Test
+  void pruneStateDiffsWritesNothingWhenTheFinalizedStateCannotBeRebuilt() {
+    final Database database = mock(Database.class);
+    when(database.isStateDiffStorageActive()).thenReturn(true);
+    final String failure =
+        "Cannot prune state diff storage: Missing parent node "
+            + root(0x20)
+            + ". Nothing was written. Run `teku debug-tools db verify-state-diffs"
+            + " --data-path=<data path>` to inspect.";
+    when(database.pruneStateDiffs(any()))
+        .thenThrow(DatabaseStorageException.unrecoverable(failure));
+
+    final PruneRun run = pruneStateDiffs(database);
+
+    assertThat(run.exitCode()).isEqualTo(1);
+    assertThat(run.out()).isEqualTo("Rebuilding the finalized state before anything is deleted\n");
+    assertThat(run.err())
+        .isEqualTo(
+            failure
+                + "\nUnless the message says nothing was written, the run stopped part way: run"
+                + " this command again until it completes. No node starts on this database until"
+                + " then.\n");
+    verify(database, never()).verifyStateDiffs();
+  }
+
+  @Test
+  void pruneStateDiffsRefusesADatabaseWithoutStateDiffStorage() {
+    final Database database = mock(Database.class);
+
+    final PruneRun run = pruneStateDiffs(database);
+
+    assertThat(run.exitCode()).isEqualTo(2);
+    assertThat(run.out()).isEmpty();
+    assertThat(run.err()).isEqualTo("The database does not use state diff storage.\n");
+    verify(database, never()).pruneStateDiffs(any());
+  }
+
+  /**
+   * The command on a real archive database, opened as the debug tools open it: it ends clean, a
+   * second run finds nothing to delete, and a node starts on it in prune mode.
+   */
+  @Test
+  void pruneStateDiffsTurnsAnArchiveDatabaseIntoOneThatStartsInPruneMode() throws Exception {
+    final Spec spec = TestSpecFactory.createMinimalPhase0();
+    final StorageSystem archive =
+        InMemoryStorageSystemBuilder.create()
+            .specProvider(spec)
+            .version(DatabaseVersion.V6)
+            .storageMode(StateStorageMode.ARCHIVE)
+            .stateDiffsEnabled(true)
+            .build();
+    archive.chainUpdater().initializeGenesis();
+    // One block per epoch: past epoch 32 the anchor's chain leaves most finalized nodes behind
+    for (int epoch = 1; epoch <= 40; epoch++) {
+      archive.chainUpdater().advanceChain(spec.computeStartSlotAtEpoch(UInt64.valueOf(epoch)));
+    }
+    archive.chainUpdater().finalizeEpoch(36);
+
+    final PruneRun first;
+    try (final Database database = archive.reopenedOffline(StateStorageMode.ARCHIVE)) {
+      first = pruneStateDiffs(database);
+    }
+    assertThat(first.exitCode()).describedAs(first.err()).isZero();
+    assertThat(first.err()).isEmpty();
+    assertThat(first.out())
+        .startsWith("Rebuilding the finalized state before anything is deleted\n")
+        .contains("No problems found.\n")
+        .containsPattern("Nodes deleted: +[1-9]")
+        .containsPattern("Index entries deleted: +[1-9]");
+
+    final PruneRun second;
+    try (final Database database = archive.reopenedOffline(StateStorageMode.ARCHIVE)) {
+      second = pruneStateDiffs(database);
+    }
+    assertThat(second.exitCode()).isZero();
+    assertThat(second.out())
+        .contains("Nodes deleted:               0\n")
+        .contains("Index entries deleted:       0\n");
+
+    try (final StorageSystem prune = archive.restarted(StateStorageMode.PRUNE)) {
+      assertThat(prune.database().verifyStateDiffs().hasProblems()).isFalse();
+    }
+  }
+
+  private static PruneRun pruneStateDiffs(final Database database) {
+    final ByteArrayOutputStream outBytes = new ByteArrayOutputStream();
+    final ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
+    final int exitCode;
+    try (final PrintStream out = new PrintStream(outBytes, true, StandardCharsets.UTF_8);
+        final PrintStream err = new PrintStream(errBytes, true, StandardCharsets.UTF_8)) {
+      exitCode = DebugDbCommand.pruneStateDiffs(database, out, err);
+    }
+    return new PruneRun(exitCode, text(outBytes), text(errBytes));
+  }
+
+  private record PruneRun(int exitCode, String out, String err) {}
+
+  private static StateDiffVerificationReport soundReport() {
+    return report(
+        List.of(),
+        List.of(),
+        List.of(),
+        List.of(),
+        Optional.of(List.of()),
+        List.of(),
+        List.of(),
+        false);
+  }
+
+  private static String text(final ByteArrayOutputStream bytes) {
+    return bytes.toString(StandardCharsets.UTF_8).replace(System.lineSeparator(), "\n");
   }
 
   private static StateDiffVerificationReport report(
