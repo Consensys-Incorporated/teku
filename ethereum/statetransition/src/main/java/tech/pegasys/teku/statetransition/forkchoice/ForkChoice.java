@@ -753,7 +753,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     final PayloadStatus payloadResult = payloadValidationResult.getStatus();
     if (payloadResult.hasInvalidStatus()) {
       final BlockImportResult result =
-          BlockImportResult.failedStateTransition(
+          BlockImportResult.failedInvalidExecutionPayload(
               new IllegalStateException(
                   "Invalid ExecutionPayload: "
                       + payloadResult.getValidationError().orElse("No reason provided")));
