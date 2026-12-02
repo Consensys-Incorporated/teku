@@ -78,7 +78,6 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
   private static final Logger LOG = LogManager.getLogger();
 
   static final String SCOPE_NAME = "teku.eth.telemetry";
-  static final String SERVICE_VERSION_ATTRIBUTE = "service.version";
 
   static final int MAX_QUEUED = 16_384;
   private static final int MAX_EXPORT_BATCH = 512;
@@ -227,9 +226,9 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
   }
 
   private static Resource resource(final Map<String, String> attributes, final String processId) {
+    // No service.version: the eth.telemetry registry doesn't declare it, so a live check reports
+    // it as a violation. The instrumentation scope and contexts carry Teku's version.
     final AttributesBuilder builder = Attributes.builder();
-    // Teku's version unless the operator supplied one
-    builder.put(SERVICE_VERSION_ATTRIBUTE, VersionProvider.IMPLEMENTATION_VERSION);
     attributes.forEach(builder::put);
     builder.put(OtlpLogsSettings.SERVICE_INSTANCE_ID_ATTRIBUTE, processId);
     return Resource.create(builder.build());
@@ -370,9 +369,16 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
         .setAllAttributes(attributes);
   }
 
+  /** The enabled family whose namespace the event is in, such as eth.cl for eth.cl.context. */
   private TelemetryEventFamily familyOf(final String eventName) {
-    final int separator = eventName.indexOf('.');
-    return separator < 0 ? null : families.get(eventName.substring(0, separator));
+    TelemetryEventFamily found = null;
+    for (final TelemetryEventFamily family : families.values()) {
+      if (eventName.startsWith(family.attributePrefix())
+          && (found == null || family.namespace().length() > found.namespace().length())) {
+        found = family;
+      }
+    }
+    return found;
   }
 
   /** Exports what is queued and stops, counting records not exported in time as dropped. */
