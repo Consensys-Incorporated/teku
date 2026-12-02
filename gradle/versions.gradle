@@ -14,7 +14,7 @@ dependencyManagement {
 		}
 		dependency 'com.fasterxml.jackson.module:jackson-module-blackbird:2.23.0'
 
-		dependencySet(group: 'com.google.errorprone', version: '2.50.0') {
+		dependencySet(group: 'com.google.errorprone', version: '2.53.0') {
 			entry 'error_prone_annotations'
 			entry 'error_prone_check_api'
 			entry 'error_prone_core'
