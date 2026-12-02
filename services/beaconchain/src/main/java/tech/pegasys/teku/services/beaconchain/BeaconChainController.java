@@ -752,6 +752,14 @@ public class BeaconChainController extends Service implements BeaconChainControl
                     ? "lean-pq protocol " + LeanVmAggregator.protocolVersion()
                     : "teku concatenation stand-in prover"),
             leanVm.map(LeanVmConfig::resolvedThreads),
+            // lean-pq doesn't expose leanVM's proof parameters, such as its inverse rate
+            leanVm.isPresent()
+                ? Map.of(
+                    "backend",
+                    "leanvm-in-process",
+                    "lean_pq_protocol_version",
+                    LeanVmAggregator.protocolVersion())
+                : Map.of("backend", "concatenation-stand-in"),
             metricsSystem);
     pqMeasurementController = Optional.of(controller);
     eventChannels.subscribe(SlotEventsChannel.class, controller);
