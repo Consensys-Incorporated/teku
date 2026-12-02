@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static tech.pegasys.teku.storage.server.StateStorageMode.ARCHIVE;
+import static tech.pegasys.teku.storage.server.StateStorageMode.MINIMAL;
 import static tech.pegasys.teku.storage.server.StateStorageMode.PRUNE;
 
 import java.io.File;
@@ -187,11 +188,39 @@ public class VersionedDatabaseFactoryTest {
   }
 
   @Test
-  public void refusesArchiveStateDiffStorage() {
+  public void refusedArchiveOpenKeepsPreviousStorageMode() throws Exception {
     assumeTrue(DatabaseVersion.tryLoadRocksdbLibrary());
+    createAndCloseDatabase(stateDiffsFactory(DatabaseVersion.V6, PRUNE));
     assertThatThrownBy(() -> stateDiffsFactory(DatabaseVersion.V6, ARCHIVE).createDatabase())
         .isInstanceOf(DatabaseStorageException.class)
         .hasMessageContaining("Archive state diff storage is not supported");
+    assertStorageModeSaved(dataDir, PRUNE);
+  }
+
+  @Test
+  public void createDatabase_failedFirstOpenRecordsRequestedStorageMode() throws Exception {
+    // A network file of another network fails the open before any store is opened
+    Files.writeString(
+        dataDir.resolve(VersionedDatabaseFactory.NETWORK_FILENAME),
+        "fork_version: \"0xdeadbeef\"\n");
+    final DatabaseFactory dbFactory =
+        new VersionedDatabaseFactory(
+            new StubMetricsSystem(),
+            dataDir,
+            StorageConfiguration.builder()
+                .specProvider(spec)
+                .eth1DepositContract(eth1Address)
+                .dataStorageMode(MINIMAL)
+                .build(),
+            Optional.empty());
+
+    assertThatThrownBy(dbFactory::createDatabase)
+        .isInstanceOf(DatabaseStorageException.class)
+        .hasMessageContaining("fork version");
+
+    // Without the file, the next start without --data-storage-mode would take the directory for a
+    // prune one
+    assertStorageModeSaved(dataDir, MINIMAL);
   }
 
   @Test
