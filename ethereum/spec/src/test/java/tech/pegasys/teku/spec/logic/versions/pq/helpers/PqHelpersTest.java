@@ -290,7 +290,7 @@ class PqHelpersTest {
   }
 
   @Test
-  void preregistrationsAreActiveUntilTheirExpirySlot() {
+  void preregistrationsAreFoundByKeyWhateverTheirExpiryEpoch() {
     final Bytes32 validatorKey = dataStructureUtil.randomBytes32();
     final Bytes32 builderKey = dataStructureUtil.randomBytes32();
     final BeaconStatePq state =
@@ -304,24 +304,25 @@ class PqHelpersTest {
                               dataStructureUtil.randomBytes32(),
                               Bytes32.ZERO,
                               Bytes32.ZERO,
-                              UInt64.valueOf(500)));
+                              UInt64.valueOf(63)));
                   mutable
                       .getValidatorPreregistrations()
                       .append(
                           new ValidatorPreregistration(
-                              validatorKey, Bytes32.ZERO, Bytes32.ZERO, UInt64.valueOf(101)));
+                              validatorKey, Bytes32.ZERO, Bytes32.ZERO, UInt64.valueOf(13)));
                   mutable
                       .getBuilderPreregistrations()
-                      .append(
-                          new BuilderPreregistration(
-                              builderKey, Bytes32.ZERO, UInt64.valueOf(100)));
+                      .append(new BuilderPreregistration(builderKey, Bytes32.ZERO, UInt64.ONE));
                 });
 
-    assertThat(accessors.getValidatorPreregistrationIndex(state, validatorKey)).contains(1);
-    assertThat(accessors.getActiveValidatorPreregistration(state, validatorKey)).isPresent();
-    // Expiry is exclusive: the parent payload's slot must be before it
-    assertThat(accessors.getBuilderPreregistrationIndex(state, builderKey)).contains(0);
-    assertThat(accessors.getActiveBuilderPreregistration(state, builderKey)).isEmpty();
+    assertThat(accessors.getValidatorPreregistration(state, validatorKey))
+        .contains(state.getValidatorPreregistrations().get(1));
+    // A record past its expiry epoch still binds until the epoch processing removes it
+    assertThat(accessors.getBuilderPreregistration(state, builderKey))
+        .contains(state.getBuilderPreregistrations().get(0));
+    assertThat(accessors.getValidatorPreregistration(state, dataStructureUtil.randomBytes32()))
+        .isEmpty();
+    assertThat(accessors.getBuilderPreregistration(state, validatorKey)).isEmpty();
 
     final BeaconStatePq removed =
         state.updatedPq(mutable -> mutators.removeValidatorPreregistration(mutable, validatorKey));

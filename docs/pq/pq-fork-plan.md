@@ -76,7 +76,7 @@ PQ is an emergency fork for when elliptic-curve cryptography can no longer be tr
 | preset | `MAX_STARK_PROOF_SIZE` | 2^20 (placeholder) |
 | preset | `MAX_ATTESTATIONS_PQ` | 16 |
 | preset | `MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD` / `MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD` / `MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD` | 64 / 4 / 16 |
-| preset (beacon-chain.md only, **not** in `pq.yaml`) | `PREREGISTRATIONS_LIMIT` / `PREREGISTRATION_EXPIRY_SLOTS` | 2^19 / 2^18 slots |
+| preset | `PREREGISTRATIONS_LIMIT` / `PREREGISTRATION_EXPIRY_EPOCHS` | 2^19 / 2^13 epochs (minimal 64 / 8) |
 | preset (p2p) | `MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE_PQ` / `MAX_ATTESTER_SLASHING_SIZE_PQ` / `MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_PQ` | mainnet 1,055,231 / 2,621,720 / 199,240; minimal 1,052,158 / 2,228,504 / 199,240 |
 | config | `PQ_FORK_VERSION` / `PQ_FORK_EPOCH` | mainnet `0xe0000000`, minimal `0xe0000001` / far future |
 | config | `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` | 16384 epochs |
@@ -133,9 +133,9 @@ PQ is an emergency fork for when elliptic-curve cryptography can no longer be tr
 
 **New:**
 - `ValidatorPreregistrationRequest(pubkey, withdrawal_credentials, vrf_root)`
-- `ValidatorPreregistration(+expiry_slot)`
+- `ValidatorPreregistration(+expiry_epoch)`
 - `BuilderPreregistrationRequest(pubkey, withdrawal_credentials)`
-- `BuilderPreregistration(+expiry_slot)`
+- `BuilderPreregistration(+expiry_epoch)`
 - `VoluntaryExitRequest(pubkey)`
 - dataclass `XMSSAggregateStatement(pubkeys, leaf_index, message)`
 
@@ -242,7 +242,7 @@ PQ is an emergency fork for when elliptic-curve cryptography can no longer be tr
 
 **Epoch processing:**
 - `process_sync_committee_updates` is removed.
-- After `process_ptc_window`, adds `process_aggregation_committee_window` (shift by an epoch, then fill epoch `current + MIN_SEED_LOOKAHEAD + 1`) and `process_preregistration_expiry` (garbage collection only).
+- After `process_ptc_window`, adds `process_aggregation_committee_window` (shift by an epoch, then fill epoch `current + MIN_SEED_LOOKAHEAD + 1`) and `process_preregistration_expiry` (drops records whose `expiry_epoch` is not after the latest payload's epoch; a stored record binds deposits until then).
 
 ### 1.6 Fork upgrade (`fork.md`, `upgrade_to_pq(pre: eip8483.BeaconState)`)
 
@@ -535,7 +535,7 @@ Fork naming follows the existing `Eip8483` pattern: milestone `PQ`, class suffix
   - the `SpecConfig.toVersionPq()` and `getPqForkEpoch()/getPqForkVersion()` accessors;
   - `DelegatingSpecConfig`.
 - **New config fields:**
-  - presets: `MAX_COMMITTEES_PER_SLOT_PQ`, `MAX_STARK_PROOF_SIZE`, `MAX_ATTESTATIONS_PQ`, the three request limits, the three `_SIZE_PQ` bounds, and `PREREGISTRATIONS_LIMIT` / `PREREGISTRATION_EXPIRY_SLOTS` (in the spec tables, not in `pq.yaml`, so they must be Java constants or added to the presets);
+  - presets: `MAX_COMMITTEES_PER_SLOT_PQ`, `MAX_STARK_PROOF_SIZE`, `MAX_ATTESTATIONS_PQ`, the three request limits, the three `_SIZE_PQ` bounds, and `PREREGISTRATIONS_LIMIT` / `PREREGISTRATION_EXPIRY_EPOCHS` (in `pq.yaml` since consensus-specs 66f143ec);
   - configs: `PQ_FORK_*`, `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`, `ATTESTATION_SUBNET_COUNT_PQ`.
 - **Resources:**
   - `ethereum/spec/src/main/resources/tech/pegasys/teku/spec/config/presets/{mainnet,minimal,gnosis,swift}/pq.yaml`;

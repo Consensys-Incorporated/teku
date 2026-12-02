@@ -106,30 +106,27 @@ class EpochProcessorPqTest {
   }
 
   @Test
-  void preregistrationExpirySweepsOnlyExpiredRecords() {
+  void preregistrationExpiryKeepsRecordsExpiringAfterTheLatestPayloadEpoch() {
+    // The state is at epoch 8 but the latest payload is from slot 47 (epoch 5), as after empty
+    // epochs: a record expiring at epoch 6 is kept so the requests of that payload still see it
+    final ValidatorPreregistration expiredValidator = validatorPreregistration(UInt64.valueOf(5));
+    final ValidatorPreregistration keptValidator = validatorPreregistration(UInt64.valueOf(6));
+    final BuilderPreregistration expiredBuilder = builderPreregistration(UInt64.valueOf(5));
+    final BuilderPreregistration keptBuilder = builderPreregistration(UInt64.valueOf(6));
     final BeaconStatePq state =
-        state(UInt64.valueOf(100))
+        state(UInt64.valueOf(47))
             .updatedPq(
                 mutable -> {
-                  mutable
-                      .getValidatorPreregistrations()
-                      .append(validatorPreregistration(UInt64.valueOf(100)));
-                  mutable
-                      .getValidatorPreregistrations()
-                      .append(validatorPreregistration(UInt64.valueOf(101)));
-                  mutable
-                      .getBuilderPreregistrations()
-                      .append(
-                          new BuilderPreregistration(
-                              dataStructureUtil.randomBytes32(), Bytes32.ZERO, UInt64.valueOf(50)));
+                  mutable.getValidatorPreregistrations().append(expiredValidator);
+                  mutable.getValidatorPreregistrations().append(keptValidator);
+                  mutable.getBuilderPreregistrations().append(keptBuilder);
+                  mutable.getBuilderPreregistrations().append(expiredBuilder);
                 });
 
     final BeaconStatePq processed = state.updatedPq(epochProcessor::processPreregistrationExpiry);
 
-    assertThat(processed.getValidatorPreregistrations()).hasSize(1);
-    assertThat(processed.getValidatorPreregistrations().get(0).getExpirySlot())
-        .isEqualTo(UInt64.valueOf(101));
-    assertThat(processed.getBuilderPreregistrations()).isEmpty();
+    assertThat(processed.getValidatorPreregistrations().asList()).containsExactly(keptValidator);
+    assertThat(processed.getBuilderPreregistrations().asList()).containsExactly(keptBuilder);
   }
 
   @Test
@@ -217,9 +214,13 @@ class EpochProcessorPqTest {
             });
   }
 
-  private ValidatorPreregistration validatorPreregistration(final UInt64 expirySlot) {
+  private ValidatorPreregistration validatorPreregistration(final UInt64 expiryEpoch) {
     return new ValidatorPreregistration(
-        dataStructureUtil.randomBytes32(), Bytes32.ZERO, Bytes32.ZERO, expirySlot);
+        dataStructureUtil.randomBytes32(), Bytes32.ZERO, Bytes32.ZERO, expiryEpoch);
+  }
+
+  private BuilderPreregistration builderPreregistration(final UInt64 expiryEpoch) {
+    return new BuilderPreregistration(dataStructureUtil.randomBytes32(), Bytes32.ZERO, expiryEpoch);
   }
 
   private PendingDeposit pendingDeposit(final Bytes48 pubkey, final UInt64 amount) {

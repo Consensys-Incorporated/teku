@@ -47,7 +47,10 @@ public interface SpecConfigPq extends SpecConfigEip8483 {
 
   int getPreregistrationsLimit();
 
-  int getPreregistrationExpirySlots();
+  /**
+   * PREREGISTRATION_EXPIRY_EPOCHS: how many epochs after it is stored a preregistration expires.
+   */
+  int getPreregistrationExpiryEpochs();
 
   int getMaxSignedAggregateAndProofSizePq();
 
