@@ -108,6 +108,7 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
   private final Map<String, String> contextIds = new HashMap<>();
   private boolean finalised;
   private boolean warnedOfFailure;
+  private long failedRecordExports;
 
   OtlpTelemetryEvents(
       final Collection<TelemetryEventFamily> families,
@@ -399,7 +400,10 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
     private final LogRecordData record;
     private boolean acknowledged;
     private boolean pending = true;
-    private boolean announcing;
+    // Completes once the announcement in flight, if any, has been accounted for
+    private CompletableResultCode announcing;
+    // The failed record exports counted when the announcement in flight started
+    private long failuresAtAnnouncement;
 
     private RetainedContext(final String event, final LogRecordData record) {
       this.event = event;
@@ -435,9 +439,36 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
       this.delegate = delegate;
     }
 
+    /**
+     * Exports records once any context announcement in flight or due has completed, so that a
+     * context reaches the collector before the records referencing it.
+     */
     @Override
     public CompletableResultCode export(final Collection<LogRecordData> logs) {
-      announcePending();
+      final List<CompletableResultCode> announcements = announcePending();
+      if (announcements.stream().allMatch(CompletableResultCode::isDone)) {
+        return exportRecords(logs);
+      }
+      // The batch processor clears its batch once this returns, so keep a copy to export later
+      final List<LogRecordData> records = List.copyOf(logs);
+      final CompletableResultCode result = new CompletableResultCode();
+      CompletableResultCode.ofAll(announcements)
+          .whenComplete(
+              () -> {
+                final CompletableResultCode exported = exportRecords(records);
+                exported.whenComplete(
+                    () -> {
+                      if (exported.isSuccess()) {
+                        result.succeed();
+                      } else {
+                        result.fail();
+                      }
+                    });
+              });
+      return result;
+    }
+
+    private CompletableResultCode exportRecords(final Collection<LogRecordData> logs) {
       final Capture capture = new Capture();
       final CompletableResultCode result = send(capture, logs);
       result.whenComplete(() -> onExported(logs, result.isSuccess(), capture.acknowledgement()));
@@ -469,6 +500,7 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
           metrics.exportFailed();
           byEvent.forEach(
               (event, count) -> metrics.dropped(event, DropReason.EXPORT_FAILED, count));
+          failedRecordExports++;
           contexts.values().forEach(context -> context.pending = true);
           if (!warnedOfFailure) {
             warnedOfFailure = true;
@@ -495,21 +527,34 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
       }
     }
 
-    private void announcePending() {
+    /** Starts announcing each pending context, returning the announcements in flight. */
+    private List<CompletableResultCode> announcePending() {
       final List<RetainedContext> pending;
       synchronized (lock) {
-        pending = contexts.values().stream().filter(context -> context.pending).toList();
+        pending =
+            contexts.values().stream()
+                .filter(context -> context.pending || context.announcing != null)
+                .toList();
       }
-      pending.forEach(this::announce);
+      return pending.stream().map(this::announce).toList();
     }
 
-    /** Sends a context alone; it stays pending until a request with it is fully acknowledged. */
+    /**
+     * Sends a context alone, or returns the announcement already in flight. It stays pending until
+     * a request with it is fully acknowledged with no failed record export since it was sent.
+     */
     private CompletableResultCode announce(final RetainedContext context) {
+      final CompletableResultCode announced;
       synchronized (lock) {
-        if (!context.pending || context.announcing || finalised) {
+        if (context.announcing != null) {
+          return context.announcing;
+        }
+        if (!context.pending || finalised) {
           return CompletableResultCode.ofSuccess();
         }
-        context.announcing = true;
+        announced = new CompletableResultCode();
+        context.announcing = announced;
+        context.failuresAtAnnouncement = failedRecordExports;
       }
       final Capture capture = new Capture();
       final CompletableResultCode result = send(capture, List.of(context.record));
@@ -517,13 +562,16 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
           () -> {
             final Acknowledgement acknowledgement = capture.acknowledgement();
             synchronized (lock) {
-              context.announcing = false;
+              context.announcing = null;
               if (!result.isSuccess()
                   || (acknowledgement != null && !acknowledgement.isValidFor(1))) {
                 metrics.exportFailed();
               } else if (acknowledgement == null || acknowledgement.rejected() == 0) {
                 context.acknowledged = true;
-                context.pending = false;
+                // A record export that failed meanwhile asks for another announcement
+                if (failedRecordExports == context.failuresAtAnnouncement) {
+                  context.pending = false;
+                }
               } else {
                 LOG.debug(
                     "Collector rejected telemetry context {}: {}",
@@ -531,8 +579,9 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
                     acknowledgement.message());
               }
             }
+            announced.succeed();
           });
-      return result;
+      return announced;
     }
 
     @Override

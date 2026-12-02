@@ -429,6 +429,59 @@ class OtlpTelemetryEventsTest {
   }
 
   @Test
+  void shouldExportRecordsOnlyAfterContextAnnouncementCompletes() {
+    final CompletableResultCode contextResult = new CompletableResultCode();
+    exporter.respond(logs -> new Response(contextResult, Acknowledgement.FULL));
+    events.publishContext(TelemetryEvent.of("test.context", 1L, Map.of()));
+    exporter.respond(logs -> Response.full());
+    events.emit(TelemetryEvent.of("test.a", 1L, Map.of()));
+    flush();
+
+    // The records wait for the context still in flight
+    assertThat(exporter.requests).hasSize(1);
+
+    contextResult.succeed();
+    assertThat(exporter.requests).hasSize(2);
+    assertThat(exporter.requests.get(1))
+        .extracting(LogRecordData::getEventName)
+        .containsExactly("test.a");
+    // The context was announced once, and is not announced again
+    events.emit(TelemetryEvent.of("test.a", 1L, Map.of()));
+    flush();
+    assertThat(exporter.requests).hasSize(3);
+  }
+
+  @Test
+  void shouldAnnounceContextAgainWhenRecordsFailWhileItWasInFlight() {
+    events.publishContext(TelemetryEvent.of("test.context", 1L, Map.of()));
+    // Records A stay in flight
+    final CompletableResultCode recordsA = new CompletableResultCode();
+    exporter.respond(logs -> new Response(recordsA, Acknowledgement.FULL));
+    events.emit(TelemetryEvent.of("test.a", 1L, Map.of()));
+    flush();
+    // Records B fail, so the context is due again
+    exporter.respond(logs -> Response.failed());
+    events.emit(TelemetryEvent.of("test.b", 1L, Map.of()));
+    flush();
+    // The context announcement stays in flight while records A fail
+    final CompletableResultCode announcement = new CompletableResultCode();
+    exporter.respond(logs -> new Response(announcement, Acknowledgement.FULL));
+    events.emit(TelemetryEvent.of("test.a", 1L, Map.of()));
+    flush();
+    exporter.respond(logs -> Response.full());
+    recordsA.fail();
+    announcement.succeed();
+    // The context is still due: it is announced before the next records
+    events.emit(TelemetryEvent.of("test.b", 1L, Map.of()));
+    flush();
+
+    assertThat(exporter.requests)
+        .extracting(request -> request.getFirst().getEventName())
+        .containsExactly(
+            "test.context", "test.a", "test.b", "test.context", "test.a", "test.context", "test.b");
+  }
+
+  @Test
   void shouldKeepAnnouncingRejectedContext() {
     exporter.respond(logs -> Response.acknowledged(Acknowledgement.rejected(1, "")));
     events.publishContext(TelemetryEvent.of("test.context", 1L, Map.of()));
