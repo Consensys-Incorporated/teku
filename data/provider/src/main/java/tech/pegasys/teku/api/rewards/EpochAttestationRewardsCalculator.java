@@ -32,6 +32,8 @@ import tech.pegasys.teku.api.migrated.TotalAttestationReward;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.SpecVersion;
+import tech.pegasys.teku.spec.config.SpecConfig;
+import tech.pegasys.teku.spec.config.SpecConfigElectra;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.EpochProcessor;
@@ -93,8 +95,9 @@ public class EpochAttestationRewardsCalculator {
 
   @VisibleForTesting
   List<IdealAttestationReward> idealAttestationRewards() {
+    final int maxEffectiveBalanceEth = getMaxEffectiveBalance().dividedBy(ETH_TO_GWEI).intValue();
     final List<IdealAttestationReward> idealAttestationRewards =
-        IntStream.rangeClosed(0, 32)
+        IntStream.rangeClosed(0, maxEffectiveBalanceEth)
             .boxed()
             .map(i -> new IdealAttestationReward(ETH_TO_GWEI.times(i)))
             .toList();
@@ -113,7 +116,9 @@ public class EpochAttestationRewardsCalculator {
       final UInt64 activeIncrements =
           totalBalances.getCurrentEpochActiveValidators().dividedBy(effectiveBalanceIncrement);
 
-      for (int effectiveBalanceEth = 0; effectiveBalanceEth <= 32; effectiveBalanceEth++) {
+      for (int effectiveBalanceEth = 0;
+          effectiveBalanceEth <= maxEffectiveBalanceEth;
+          effectiveBalanceEth++) {
         final UInt64 baseReward = UInt64.valueOf(effectiveBalanceEth).times(baseRewardPerIncrement);
         final UInt64 rewardNumerator =
             baseReward.times(weight).times(unslashedParticipatingIncrements);
@@ -135,6 +140,14 @@ public class EpochAttestationRewardsCalculator {
     }
 
     return idealAttestationRewards;
+  }
+
+  private UInt64 getMaxEffectiveBalance() {
+    final SpecConfig config = specVersion.getConfig();
+    return config
+        .toVersionElectra()
+        .map(SpecConfigElectra::getMaxEffectiveBalanceElectra)
+        .orElseGet(config::getMaxEffectiveBalance);
   }
 
   private boolean isInactivityLeak() {
