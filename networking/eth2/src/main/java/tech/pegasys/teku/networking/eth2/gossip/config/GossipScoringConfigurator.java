@@ -206,7 +206,11 @@ class GossipScoringConfigurator implements GossipConfigurator {
               configureTopic(
                   b,
                   scoringConfig.getBeaconAggregateProofTopicWeight(),
-                  scoringConfig.getAggregatorsPerSlot(eth2Context.getActiveValidatorCount()),
+                  scoringConfig.getAggregatorsPerSlot(
+                      eth2Context.getActiveValidatorCount(),
+                      scoringConfig.getScoringWindowStartEpoch(
+                          eth2Context.getCurrentSlot(), msgDeliveryOptions.getDecaySlots()),
+                      scoringConfig.getScoringWindowEndEpoch(eth2Context.getCurrentSlot())),
                   scoringConfig.calculateDecayFactor(scoringConfig.getEpochDuration()),
                   Optional.of(msgDeliveryOptions)));
     }
@@ -218,8 +222,13 @@ class GossipScoringConfigurator implements GossipConfigurator {
       final double subnetWeight = scoringConfig.getAttestationSubnetTopicWeight(currentSlot);
       final double messageRate =
           (double) eth2Context.getActiveValidatorCount() / subnetCount / slotsPerEpoch;
+      // Decided over the longest decay window either choice can use
       final boolean multipleBurstsPerSubnetPerEpoch =
-          scoringConfig.getCommitteesPerSlot(eth2Context.getActiveValidatorCount())
+          scoringConfig.getCommitteesPerSlot(
+                  eth2Context.getActiveValidatorCount(),
+                  scoringConfig.getScoringWindowStartEpoch(
+                      currentSlot, scoringConfig.convertEpochsToSlots(16)),
+                  scoringConfig.getScoringWindowEndEpoch(currentSlot))
               >= subnetCount * 2.0 / slotsPerEpoch;
       final Duration timeToDecay =
           multipleBurstsPerSubnetPerEpoch

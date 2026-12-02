@@ -227,7 +227,7 @@ public class ActiveEth2P2PNetwork extends DelegatingP2PNetwork<Eth2Peer> impleme
         asyncRunner.runWithFixedDelay(
             this::updateDynamicTopicScoring,
             allTopicsFilterEnabled ? Duration.ofMinutes(1) : Duration.ZERO,
-            Duration.ofMinutes(1),
+            GossipConfigurator.DYNAMIC_TOPIC_UPDATE_INTERVAL,
             (err) ->
                 LOG.error(
                     "Encountered error while attempting to updating gossip topic scoring", err));
