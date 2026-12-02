@@ -74,7 +74,7 @@ public class DataColumnSidecarUtilGloas implements DataColumnSidecarUtil {
     if (isSlotFromFuture.test(dataColumnSidecar.getSlot())) {
       return Optional.of(
           DataColumnSidecarValidationError.BadTiming.format(
-              "DataColumnSidecar slot %s is from the future. It will be saved for future processing",
+              "DataColumnSidecar slot %s is from the future",
               dataColumnSidecar.getSlot()));
     }
     return Optional.empty();
@@ -150,7 +150,7 @@ public class DataColumnSidecarUtilGloas implements DataColumnSidecarUtil {
     if (blockSlot.isEmpty()) {
       return Optional.of(
           DataColumnSidecarValidationError.BadTiming.format(
-              "DataColumnSidecar's beacon_block_root %s does not correspond to a known block. It will be saved for future processing",
+              "DataColumnSidecar's beacon_block_root %s does not correspond to a known block",
               beaconBlockRoot));
     }
     if (!blockSlot.get().equals(dataColumnSidecar.getSlot())) {
