@@ -38,6 +38,7 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.config.NetworkingSpecConfigDeneb;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidCircuitBreakerFactory;
 import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
+import tech.pegasys.teku.storage.server.StateDiffDagConfig;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
 import tech.pegasys.teku.storage.store.StoreConfig;
 import tech.pegasys.teku.validator.api.InteropConfig;
@@ -317,13 +318,20 @@ public class TekuConfiguration {
         }
       }
 
-      // Refused here so that nothing is written. The database refuses the same at its open, also
-      // when it uses state diff storage by its marker alone, which is not known here
-      if (storageConfiguration.getStateDiffDagConfig().enabled()
-          && storageConfiguration.getDataStorageMode().storesFinalizedStates()) {
+      // A database switched to state diff storage by its marker alone is not known here
+      if (syncConfig.isReconstructHistoricStatesEnabled()
+          && storageConfiguration.getStateDiffDagConfig().enabled()) {
         throw new InvalidConfigurationException(
-            "State diff storage is not supported in ARCHIVE data storage mode yet: use PRUNE or"
-                + " MINIMAL, or remove --Xdata-storage-state-diffs");
+            "Cannot reconstruct historic states with state diff storage: the integration is not"
+                + " available yet");
+      }
+
+      // State diff storage keeps every finalized state from the start of its history. The storage
+      // refuses the same at the database's open, also for a database switched by its marker alone
+      if (storageConfiguration.getStateDiffDagConfig().enabled()
+          && storageConfiguration.getDataStorageMode().storesFinalizedStates()
+          && storageConfiguration.getRetainedSlots() > 0) {
+        throw new InvalidConfigurationException(StateDiffDagConfig.RETAINED_SLOTS_MESSAGE);
       }
 
       if (storageConfiguration.getRetainedSlots() > 0) {

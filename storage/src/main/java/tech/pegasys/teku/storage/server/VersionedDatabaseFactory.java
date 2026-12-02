@@ -198,10 +198,6 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
     }
     // The caller never gets a database that fails here, so it has to be closed to release its locks
     try {
-      if (stateStorageMode.storesFinalizedStates()
-          && (stateDiffDagConfig.enabled() || database.isStateDiffStorageActive())) {
-        throw DatabaseStorageException.unrecoverable("Archive state diff storage is not supported");
-      }
       initDatabaseVersionMetrics(metricsSystem, dbVersion, stateStorageMode);
       // Last, so that a failure in any other step leaves the previous mode recorded
       saveStorageMode(stateStorageMode);
