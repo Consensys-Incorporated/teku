@@ -379,6 +379,20 @@ public final class PqMeasurement {
   }
 
   /**
+   * The gossip message of the received aggregate {@code message}, decoded from it and not yet
+   * pooled, to refer to it from the proposals that reuse its proof.
+   */
+  public static Optional<Map<String, Object>> receivedMessage(final Object message) {
+    final Session current = session;
+    if (current == null) {
+      return Optional.empty();
+    }
+    final List<Map<String, Object>> found = new ArrayList<>(1);
+    current.withAttempt(message, attempt -> found.add(attempt.message));
+    return found.stream().findFirst();
+  }
+
+  /**
    * Records requesting the publication of a local aggregate, immediately before the gossip publish
    * call.
    */

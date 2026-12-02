@@ -254,7 +254,12 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
     if (proof.isEmpty()) {
       return -1;
     }
-    final int added = committee.addAggregate(new ProvenAggregate(bits, proof.get()));
+    final int added =
+        committee.addAggregate(
+            new ProvenAggregate(
+                bits,
+                proof.get(),
+                attestation.getPqAggregate().flatMap(PqMeasurement::receivedMessage)));
     size += added;
     return added;
   }
@@ -332,13 +337,21 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
                         .mapToLong(committee -> committee.claims().size())
                         .sum(),
                     Long::sum));
+    // the network aggregates whose proofs the block's proof was merged from
+    final List<Map<String, Object>> reusedMessages =
+        merged.included().stream()
+            .flatMap(data -> data.committees().stream())
+            .flatMap(committee -> committee.networkMessage().stream())
+            .distinct()
+            .toList();
     PqDuties.proposalSelected(
         stateAtBlockSlot.getSlot(),
         // the parent's header, its state root filled in by the slot's processing
         stateAtBlockSlot.getLatestBlockHeader().hashTreeRoot(),
         merged.included().size(),
         claimsBySlot,
-        merged.operationId().stream().toList());
+        merged.operationId().stream().toList(),
+        reusedMessages);
   }
 
   /**
@@ -613,7 +626,9 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
       return;
     }
     size +=
-        source.addAggregate(new ProvenAggregate(source.toAggregationBits(committee.bits()), proof));
+        source.addAggregate(
+            new ProvenAggregate(
+                source.toAggregationBits(committee.bits()), proof, Optional.empty()));
   }
 
   /** Whether block proofs are merged ahead of local proposals, so block production proves none. */
@@ -1542,7 +1557,12 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
     expired.clear();
   }
 
-  private record ProvenAggregate(SszBitlist bits, Bytes proof) {}
+  /**
+   * @param message a network aggregate's gossip message, while measuring, for the proposal duties
+   *     that reuse its proof
+   */
+  private record ProvenAggregate(
+      SszBitlist bits, Bytes proof, Optional<Map<String, Object>> message) {}
 
   /** A single attestation's XMSS signature and the validator who made it. */
   private record SingleSignature(int attesterIndex, Bytes signature) {}
@@ -1596,6 +1616,7 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
       XmssAggregateStatement statement,
       Set<Claim> claims,
       Optional<Bytes> networkProof,
+      Optional<Map<String, Object>> networkMessage,
       List<Bytes> signatures) {}
 
   private record DataCandidate(
@@ -1612,15 +1633,18 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
     private final CommitteeAttestations committee;
     private final BitSet bits;
     private final Optional<Bytes> networkProof;
+    private final Optional<Map<String, Object>> networkMessage;
     private final int newAttesterCount;
 
     private CommitteeCandidate(
         final CommitteeAttestations committee,
         final BitSet bits,
-        final Optional<Bytes> networkProof) {
+        final Optional<Bytes> networkProof,
+        final Optional<Map<String, Object>> networkMessage) {
       this.committee = committee;
       this.bits = bits;
       this.networkProof = networkProof;
+      this.networkMessage = networkMessage;
       final BitSet newBits = (BitSet) bits.clone();
       newBits.andNot(committee.included);
       this.newAttesterCount = newBits.cardinality();
@@ -1662,6 +1686,7 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
           statement,
           Claim.of(statement),
           networkProof,
+          networkMessage,
           signatures);
     }
 
@@ -1764,7 +1789,7 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
       }
       final BitSet bits = new BitSet(committeeSize);
       singleSignatures.keySet().forEach(bits::set);
-      return Optional.of(new CommitteeCandidate(this, bits, Optional.empty()));
+      return Optional.of(new CommitteeCandidate(this, bits, Optional.empty(), Optional.empty()));
     }
 
     /**
@@ -1784,7 +1809,9 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
       for (final ProvenAggregate aggregate : aggregates) {
         final BitSet bits = new BitSet(committeeSize);
         aggregate.bits().streamAllSetBits().forEach(bits::set);
-        candidates.add(new CommitteeCandidate(this, bits, Optional.of(aggregate.proof())));
+        candidates.add(
+            new CommitteeCandidate(
+                this, bits, Optional.of(aggregate.proof()), aggregate.message()));
       }
       return candidates;
     }

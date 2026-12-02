@@ -140,7 +140,8 @@ public final class PqDuties {
       final Bytes32 parentRoot,
       final int attestationRecords,
       final SortedMap<UInt64, Long> claimsBySlot,
-      final List<String> selectedOperations) {
+      final List<String> selectedOperations,
+      final List<Map<String, Object>> reusedMessages) {
     final Session session = PqMeasurement.currentSession();
     if (session == null) {
       return;
@@ -148,8 +149,7 @@ public final class PqDuties {
     final Map<String, Object> details = new LinkedHashMap<>();
     details.put("selection_time", session.toData(session.now()));
     details.put("selected_operations", selectedOperations.stream().map(session::ref).toList());
-    // Reused network aggregates aren't referenced: the pool keeps their proofs, not their ids
-    details.put("reused_messages", List.of());
+    details.put("reused_messages", reusedMessages);
     details.put("parent_root", parentRoot.toHexString());
     details.put("attestation_records", (long) attestationRecords);
     final List<Map<String, Object>> claims = new ArrayList<>();
