@@ -181,6 +181,21 @@ public class MetricsOptionsTest extends AbstractBeaconNodeCommandTest {
   }
 
   @Test
+  public void telemetry_shouldEnableItsHealthCountersWithExplicitCategories() {
+    assertThat(
+            getTekuConfigurationFromArguments(
+                    "--metrics-categories",
+                    "BEACON,PROCESS",
+                    "--Xtelemetry-events-heartbeat-enabled")
+                .metricsConfig()
+                .getMetricsCategories())
+        .containsExactlyInAnyOrder(
+            TekuMetricCategory.BEACON,
+            StandardMetricCategory.PROCESS,
+            TekuMetricCategory.TELEMETRY_EVENTS);
+  }
+
+  @Test
   public void telemetryEvents_shouldRejectRepeatedOption() {
     beaconNodeCommand.parse(new String[] {"--telemetry-events", "a", "--telemetry-events", "a"});
     assertThat(getCommandLineOutput()).contains("--telemetry-events").contains("only once");
