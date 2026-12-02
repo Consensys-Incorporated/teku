@@ -18,6 +18,7 @@ import com.google.common.base.Throwables;
 import io.libp2p.pubsub.MessageAlreadySeenException;
 import io.libp2p.pubsub.NoPeersForOutboundMessageException;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -40,7 +41,6 @@ import tech.pegasys.teku.networking.p2p.gossip.GossipNetwork;
 import tech.pegasys.teku.networking.p2p.gossip.TopicChannel;
 import tech.pegasys.teku.spec.config.NetworkingSpecConfig;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
-import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
@@ -185,24 +185,25 @@ public abstract class AbstractGossipManager<T extends SszData> implements Gossip
   }
 
   /**
-   * Publishes the message as {@link #publishMessageWithFeedback} does, recording its handoff,
-   * library call and result for the CL object telemetry export.
+   * Publishes the message as {@link #publishMessageWithFeedback} does, telling the telemetry when
+   * the gossip library's publish call is invoked and what it returned: empty on success, or why it
+   * failed, see {@link #publicationFailure}, or encode_error.
    */
   protected SafeFuture<Void> publishMessageMeasured(
-      final T message, final ClMeasurement.Publication publication) {
+      final T message, final Runnable invoked, final Consumer<Optional<String>> returned) {
     final Bytes encoded;
     try {
       encoded = encode(message);
     } catch (final RuntimeException e) {
-      publication.returned(Optional.of("encode_error"));
+      returned.accept(Optional.of("encode_error"));
       throw e;
     }
-    publication.invoked();
+    invoked.run();
     final SafeFuture<Void> gossip = gossipEncoded(encoded);
     gossip
         .handle(
             (__, error) -> {
-              publication.returned(
+              returned.accept(
                   Optional.ofNullable(error).map(AbstractGossipManager::publicationFailure));
               return null;
             })

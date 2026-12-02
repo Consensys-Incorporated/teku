@@ -227,6 +227,11 @@ public final class PqMeasurement {
     return session != null;
   }
 
+  /** The current session, or null when not measuring. */
+  static Session currentSession() {
+    return session;
+  }
+
   /** Records an aggregate's first delivery to this node. Nothing is decoded yet. */
   public static AggregateAttempt aggregateReceived(final String topic, final Bytes gossipId) {
     final Session current = session;
@@ -397,7 +402,7 @@ public final class PqMeasurement {
   }
 
   /** The error.type of a failure outcome: its reason, or the outcome when the reason is none. */
-  private static Optional<String> errorType(
+  static Optional<String> errorType(
       final boolean failure, final String reason, final String outcome) {
     return failure ? Optional.of(reason.equals("none") ? outcome : reason) : Optional.empty();
   }
@@ -427,8 +432,12 @@ public final class PqMeasurement {
         "schedule_ref",
         "network config "
             + context.network()
-            + ": staggered aggregation cutoffs and aggregate due times by aggregator position;"
-            + " per-duty times are not recorded yet");
+            + ": staggered aggregation cutoffs and aggregate due times by aggregator position."
+            + " pq.duty_scheduled records each duty's times: a committee duty when the validator"
+            + " client subscribes as its aggregator (the lowest local position), a proposal duty"
+            + " a slot ahead when its proposer is connected. Duties the validator client drops"
+            + " aren't reported to the beacon node, so stay unfinished. Reused network"
+            + " aggregates aren't referenced in reused_messages");
     data.put(
         "gossip_id_algorithm",
         "consensus-specs altair message-id: SHA256(MESSAGE_DOMAIN_VALID_SNAPPY + topic length"
@@ -739,11 +748,8 @@ public final class PqMeasurement {
       data.put("reason", reason);
       vote.committeeIndex()
           .ifPresent(
-              committeeIndex -> {
-                data.put(
-                    "duty", session.ref(Workload.aggregationDutyId(vote.slot(), committeeIndex)));
-                data.put("duty_revision", 0L);
-              });
+              committeeIndex ->
+                  session.dutyRef(Workload.aggregationDutyId(vote.slot(), committeeIndex), data));
       data.put("metadata_status", "decoded");
       // The validator client chose the committee; this path doesn't see it
       data.put("vote", vote.toData(missing("not_exposed")));
@@ -753,6 +759,11 @@ public final class PqMeasurement {
           returned,
           data,
           errorType(outcome.equals("failed"), reason, outcome));
+      vote.committeeIndex()
+          .ifPresent(
+              committeeIndex ->
+                  PqDuties.committeePublication(session, vote.slot(), committeeIndex, id, requested)
+                      .returned(failureReason));
     }
   }
 
@@ -894,13 +905,7 @@ public final class PqMeasurement {
 
     private Map<String, Object> identity(final Map<String, Object> data) {
       data.put("operation", session.ref(id));
-      workload
-          .dutyId()
-          .ifPresent(
-              dutyId -> {
-                data.put("duty", session.ref(dutyId));
-                data.put("duty_revision", 0L);
-              });
+      workload.dutyId().ifPresent(dutyId -> session.dutyRef(dutyId, data));
       data.put("workload", workload.toData(session));
       data.put("queued", session.toData(queued));
       return data;
@@ -958,6 +963,7 @@ public final class PqMeasurement {
     private final AtomicLong nextId = new AtomicLong();
     private final Map<IdentityKey, Awaiting> awaitingPool = new LinkedHashMap<>();
     private final Map<UInt64, AtomicInteger> mergeAttempts = new ConcurrentHashMap<>();
+    private final PqDuties.Registry duties;
 
     private Session(
         final TelemetryEvents events,
@@ -965,6 +971,7 @@ public final class PqMeasurement {
         final LongSupplier nanoTime) {
       this.events = events;
       this.metrics = metrics;
+      this.duties = new PqDuties.Registry(metrics);
       this.nanoTime = nanoTime;
       this.processId = events.now().processId();
     }
@@ -977,6 +984,19 @@ public final class PqMeasurement {
 
     String nextId(final String prefix) {
       return prefix + "-" + nextId.incrementAndGet();
+    }
+
+    PqDuties.Registry duties() {
+      return duties;
+    }
+
+    /**
+     * Refers {@code data} to the duty and its current revision. Committee and proposal work always
+     * names its duty, as the contract requires; one this node hasn't recorded is at revision 0.
+     */
+    void dutyRef(final String dutyId, final Map<String, Object> data) {
+      data.put("duty", ref(dutyId));
+      data.put("duty_revision", (long) duties.revision(dutyId).orElse(0));
     }
 
     Map<String, Object> ref(final String id) {

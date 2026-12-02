@@ -41,6 +41,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -59,6 +60,7 @@ import tech.pegasys.teku.ethereum.events.SlotEventsChannel;
 import tech.pegasys.teku.ethereum.json.types.beacon.StateValidatorData;
 import tech.pegasys.teku.ethereum.json.types.node.PeerCount;
 import tech.pegasys.teku.ethereum.json.types.validator.AttesterDuties;
+import tech.pegasys.teku.ethereum.json.types.validator.AttesterDuty;
 import tech.pegasys.teku.ethereum.json.types.validator.BeaconCommitteeSelectionProof;
 import tech.pegasys.teku.ethereum.json.types.validator.PayloadTimelinessCommitteeDuties;
 import tech.pegasys.teku.ethereum.json.types.validator.ProposerDuties;
@@ -130,6 +132,8 @@ import tech.pegasys.teku.statetransition.executionproofs.ExecutionProofManager;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoiceTrigger;
 import tech.pegasys.teku.statetransition.forkchoice.ProposersDataManager;
 import tech.pegasys.teku.statetransition.payloadattestation.PayloadAttestationPool;
+import tech.pegasys.teku.statetransition.pq.measurement.PqDuties;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.synccommittee.SyncCommitteeContributionPool;
 import tech.pegasys.teku.statetransition.synccommittee.SyncCommitteeMessagePool;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
@@ -350,7 +354,42 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
                             state,
                             epoch,
                             validatorIndices,
-                            combinedChainDataClient.isChainHeadOptimistic())));
+                            combinedChainDataClient.isChainHeadOptimistic())))
+        .thenPeek(duties -> duties.ifPresent(this::noteServedAggregationDuties));
+  }
+
+  /**
+   * Remembers the PQ aggregation schedule of each duty served, for the PQ duty events of those
+   * whose validators then subscribe as aggregators.
+   */
+  private void noteServedAggregationDuties(final AttesterDuties duties) {
+    if (!PqMeasurement.isEnabled()) {
+      return;
+    }
+    final UInt64 genesisTimeMillis = combinedChainDataClient.getStore().getGenesisTimeMillis();
+    final List<PqDuties.AttesterDuty> served = new ArrayList<>();
+    for (final AttesterDuty duty : duties.getDuties()) {
+      if (!duty.getIsAggregator().orElse(false) || duty.getAggregatorPosition().isEmpty()) {
+        continue;
+      }
+      final UInt64 slot = duty.getSlot();
+      final int position = duty.getAggregatorPosition().get();
+      final long slotStartMillis =
+          spec.computeTimeMillisAtSlot(slot, genesisTimeMillis).longValue();
+      served.add(
+          new PqDuties.AttesterDuty(
+              slot,
+              duty.getValidatorIndex(),
+              duty.getCommitteeIndex(),
+              position,
+              duty.getCommitteeLength(),
+              duty.getCommitteesAtSlot(),
+              TimeUnit.MILLISECONDS.toNanos(
+                  slotStartMillis + spec.getAggregationCutoffMillis(slot, position)),
+              TimeUnit.MILLISECONDS.toNanos(
+                  slotStartMillis + spec.getAggregateDueMillis(slot, position))));
+    }
+    PqDuties.attesterDutiesServed(served);
   }
 
   @Override
@@ -799,6 +838,16 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
     }
     return attestationPool
         .createPqAggregateFor(attestationHashTreeRoot, committeeIndex)
+        .whenException(
+            error ->
+                PqDuties.committeeEnded(slot, committeeIndex.intValue(), "failed", "backend_error"))
+        .thenPeek(
+            aggregate -> {
+              if (aggregate.isEmpty()) {
+                // the pool closed the duty as suppressed if a received aggregate covers it
+                PqDuties.committeeEnded(slot, committeeIndex.intValue(), "no_inputs", "no_inputs");
+              }
+            })
         .thenApply(
             maybeAggregate ->
                 maybeAggregate
@@ -881,6 +930,20 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
 
   private void processCommitteeSubscriptionRequests(
       final List<CommitteeSubscriptionRequest> requests) {
+    if (PqMeasurement.isEnabled()) {
+      PqDuties.aggregatorsSubscribed(
+          requests.stream()
+              .filter(
+                  request ->
+                      request.isAggregator() && request.getValidatorIndex() != UNKNOWN_VALIDATOR_ID)
+              .map(
+                  request ->
+                      new PqDuties.AggregatorSubscription(
+                          request.getSlot(),
+                          request.getCommitteeIndex(),
+                          request.getValidatorIndex()))
+              .toList());
+    }
     requests.forEach(
         request -> {
           // The old subscription API can't provide the validator ID so until it can be removed,

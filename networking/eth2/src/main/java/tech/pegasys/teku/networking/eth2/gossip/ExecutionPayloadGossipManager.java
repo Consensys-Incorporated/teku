@@ -65,12 +65,12 @@ public class ExecutionPayloadGossipManager
 
   public SafeFuture<Void> publish(final SignedExecutionPayloadEnvelope message) {
     if (ClMeasurement.isEnabled()) {
-      return publishMessageMeasured(
-          message,
+      final ClMeasurement.Publication publication =
           ClMeasurement.publication(
               ClMeasurement.ObjectKind.EXECUTION_PAYLOAD_ENVELOPE,
               getTopicHandler().getTopic(),
-              message));
+              message);
+      return publishMessageMeasured(message, publication::invoked, publication::returned);
     }
     return publishMessageWithFeedback(message);
   }
