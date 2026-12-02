@@ -13,16 +13,21 @@
 
 package tech.pegasys.teku.cli.subcommand.debug;
 
+import com.google.common.annotations.VisibleForTesting;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -62,6 +67,10 @@ import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.spec.datastructures.util.SlotAndBlockRootAndBlobIndex;
 import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.DatabaseStorageException;
+import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
+import tech.pegasys.teku.storage.server.StateDiffVerificationReport.CorruptNode;
+import tech.pegasys.teku.storage.server.StateDiffVerificationReport.IndexProblem;
+import tech.pegasys.teku.storage.server.StateDiffVerificationReport.NodeValueProblem;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
 import tech.pegasys.teku.storage.server.VersionedDatabaseFactory;
 import tech.pegasys.teku.storage.store.StoreBuilder;
@@ -80,6 +89,7 @@ import tech.pegasys.teku.storage.store.UpdatableStore;
     footerHeading = "%n",
     footer = "Teku is licensed under the Apache License 2.0")
 public class DebugDbCommand implements Runnable {
+
   @Override
   public void run() {
     CommandLine.usage(this, System.out);
@@ -397,6 +407,182 @@ public class DebugDbCommand implements Runnable {
               });
     }
     return 0;
+  }
+
+  @Command(
+      name = "verify-state-diffs",
+      description =
+          "Verify the state diff storage: check the three values of every node, recount supernode"
+              + " references, check that supernode content hashes to its key, check parent"
+              + " pointers and the slot index, look for the draining marker an interrupted"
+              + " prune-state-diffs leaves, and reconstruct the finalized state. Exits with 1 when"
+              + " a problem is found. Also warns about stored nodes that nothing retains, which is"
+              + " not counted as a problem.",
+      mixinStandardHelpOptions = true,
+      showDefaultValues = true,
+      abbreviateSynopsis = true,
+      versionProvider = PicoCliVersionProvider.class,
+      synopsisHeading = "%n",
+      descriptionHeading = "%nDescription:%n%n",
+      optionListHeading = "%nOptions:%n",
+      footerHeading = "%n",
+      footer = "Teku is licensed under the Apache License 2.0")
+  public int verifyStateDiffs(
+      @Mixin final BeaconNodeDataOptions beaconNodeDataOptions,
+      @Mixin final Eth2NetworkOptions eth2NetworkOptions)
+      throws Exception {
+    final Database database;
+    try {
+      database = createDatabase(beaconNodeDataOptions, eth2NetworkOptions);
+    } catch (final DatabaseStorageException e) {
+      // Such as a database whose state diff storage was written by another build
+      System.err.println("Cannot open the database: " + e.getMessage());
+      return 1;
+    }
+    try (database) {
+      if (!database.isStateDiffStorageActive()) {
+        System.err.println("The database does not use state diff storage.");
+        return 2;
+      }
+      final StateDiffVerificationReport report = database.verifyStateDiffs();
+      printStateDiffVerificationReport(report, System.out);
+      return report.hasProblems() ? 1 : 0;
+    }
+  }
+
+  /** The most entries of one list of the verification report that are printed. */
+  private static final int LISTED_ENTRIES = 10;
+
+  /** The kinds of node value problem whose root holds references the recount does not see. */
+  private static final Set<NodeValueProblem.Kind> UNRECOUNTED_KINDS =
+      EnumSet.of(
+          NodeValueProblem.Kind.NO_PAYLOAD,
+          NodeValueProblem.Kind.PAYLOAD_WITHOUT_METADATA,
+          NodeValueProblem.Kind.REFS_WITHOUT_METADATA);
+
+  @VisibleForTesting
+  static void printStateDiffVerificationReport(
+      final StateDiffVerificationReport report, final PrintStream out) {
+    out.printf("Nodes:                       %d%n", report.nodeCount());
+    out.printf("Supernodes:                  %d%n", report.supernodeCount());
+    out.printf("Reference count mismatches:  %d%n", report.refCountMismatches().size());
+    final long unrecountedRoots = countRootsHoldingUnrecountedReferences(report);
+    if (!report.refCountMismatches().isEmpty() && unrecountedRoots > 0) {
+      // One lost payload leaves a mismatch for every supernode it references
+      out.printf(
+          "  Note: %d %s listed below as corrupt, without payload, or a payload or ref list without"
+              + " metadata hold references that are not recounted:%n",
+          unrecountedRoots, unrecountedRoots == 1 ? "root" : "roots");
+      out.println(
+          "  each count they hold appears here with the stored count above the recount, and a"
+              + " supernode only they held as unreferenced.");
+    }
+    printListed(
+        out,
+        report.refCountMismatches(),
+        mismatch ->
+            String.format(
+                "%s: referenced by %d nodes, stored count %s",
+                mismatch.hash(),
+                mismatch.referencingNodes(),
+                mismatch.storedCount().map(UInt64::toString).orElse("none")));
+    out.printf("Missing supernodes:          %d%n", report.missingSupernodes().size());
+    printListed(out, report.missingSupernodes(), Bytes32::toHexString);
+    out.printf("Unreferenced supernodes:     %d%n", report.unreferencedSupernodes().size());
+    printListed(out, report.unreferencedSupernodes(), Bytes32::toHexString);
+    out.printf("Supernodes hash-checked:     %d%n", report.supernodesHashChecked());
+    out.printf("Supernode hash mismatches:   %d%n", report.supernodeHashMismatches().size());
+    printListed(out, report.supernodeHashMismatches(), Bytes32::toHexString);
+    out.printf("Nodes with missing parent:   %d%n", report.nodesWithMissingParent().size());
+    printListed(out, report.nodesWithMissingParent(), Bytes32::toHexString);
+    out.printf("Corrupt nodes:               %d%n", report.corruptNodes().size());
+    printListed(out, report.corruptNodes(), node -> node.root() + ": " + node.reason());
+    for (final NodeValueProblem.Kind kind : NodeValueProblem.Kind.values()) {
+      final List<Bytes32> roots =
+          report.nodeValueProblems().stream()
+              .filter(problem -> problem.kind() == kind)
+              .map(NodeValueProblem::root)
+              .toList();
+      out.printf("%-29s%d%n", nodeValueProblemLabel(kind) + ":", roots.size());
+      printListed(out, roots, Bytes32::toHexString);
+    }
+    for (final IndexProblem.Kind kind : IndexProblem.Kind.values()) {
+      final List<IndexProblem> problems =
+          report.indexProblems().stream().filter(problem -> problem.kind() == kind).toList();
+      out.printf("%-29s%d%n", indexProblemLabel(kind) + ":", problems.size());
+      printListed(out, problems, problem -> "slot " + problem.slot() + ": " + problem.root());
+    }
+    out.printf(
+        "Finalized anchor:            %s%n",
+        report.anchorRoot().map(Bytes32::toHexString).orElse("none"));
+    out.printf("Anchor chain length:         %d%n", report.anchorChainLength());
+    if (report.anchorReconstructionOk()) {
+      out.printf("Anchor reconstruction:       OK in %d ms%n", report.anchorReconstructionMillis());
+    } else {
+      out.printf(
+          "Anchor reconstruction:       FAILED after %d ms: %s%n",
+          report.anchorReconstructionMillis(),
+          report.anchorReconstructionError().orElse("unknown error"));
+    }
+    out.printf(
+        "Unretained nodes (warning):  %s%n",
+        report.unretainedNodes().map(nodes -> String.valueOf(nodes.size())).orElse("not checked"));
+    report.unretainedNodes().ifPresent(nodes -> printListed(out, nodes, Bytes32::toHexString));
+    if (report.draining()) {
+      out.println("Draining marker:             present");
+      out.println(
+          "  prune-state-diffs did not complete: run `teku debug-tools db prune-state-diffs"
+              + " --data-path=<data path> --network=<network>` until it completes");
+    } else {
+      out.println("Draining marker:             absent");
+    }
+    out.println(report.hasProblems() ? "Problems found." : "No problems found.");
+  }
+
+  /**
+   * The roots, counted once each, of the corrupt nodes and of the node values whose references the
+   * recount does not see.
+   */
+  private static long countRootsHoldingUnrecountedReferences(
+      final StateDiffVerificationReport report) {
+    return Stream.concat(
+            report.corruptNodes().stream().map(CorruptNode::root),
+            report.nodeValueProblems().stream()
+                .filter(problem -> UNRECOUNTED_KINDS.contains(problem.kind()))
+                .map(NodeValueProblem::root))
+        .distinct()
+        .count();
+  }
+
+  private static String nodeValueProblemLabel(final NodeValueProblem.Kind kind) {
+    return switch (kind) {
+      case NO_PAYLOAD -> "Nodes without payload";
+      case NO_REFS -> "Nodes without ref list";
+      case PAYLOAD_WITHOUT_METADATA -> "Payloads without metadata";
+      case REFS_WITHOUT_METADATA -> "Ref lists without metadata";
+      case REFS_CHECKSUM_MISMATCH -> "Ref lists failing checksum";
+      case REFS_DIFFER_FROM_PAYLOAD -> "Ref lists unlike payload";
+    };
+  }
+
+  private static String indexProblemLabel(final IndexProblem.Kind kind) {
+    return switch (kind) {
+      case NO_NODE -> "Index entries without node";
+      case SLOT_MISMATCH -> "Index entries at wrong slot";
+    };
+  }
+
+  /**
+   * Prints the first {@link #LISTED_ENTRIES} entries, one per line, and how many more there are.
+   */
+  private static <T> void printListed(
+      final PrintStream out, final List<T> entries, final Function<T, String> format) {
+    entries.stream()
+        .limit(LISTED_ENTRIES)
+        .forEach(entry -> out.printf("  %s%n", format.apply(entry)));
+    if (entries.size() > LISTED_ENTRIES) {
+      out.printf("  ... and %d more%n", entries.size() - LISTED_ENTRIES);
+    }
   }
 
   @Command(
