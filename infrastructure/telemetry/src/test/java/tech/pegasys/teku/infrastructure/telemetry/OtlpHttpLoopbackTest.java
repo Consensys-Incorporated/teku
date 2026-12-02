@@ -88,6 +88,7 @@ class OtlpHttpLoopbackTest {
             "11111111-1111-4111-8111-111111111111",
             metricsSystem,
             64,
+            Duration.ofSeconds(5),
             Duration.ofSeconds(5));
   }
 

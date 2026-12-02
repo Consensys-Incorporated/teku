@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -90,6 +91,7 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
   private final Map<String, TelemetryEventFamily> families;
   private final int maxQueued;
   private final Duration shutdownTimeout;
+  private final Duration processorTimeout;
   private final AtomicLong queued = new AtomicLong();
   private final Map<String, AtomicLong> inFlightByEvent;
   private final TelemetryEventMetrics metrics;
@@ -117,9 +119,12 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
       final String processId,
       final MetricsSystem metricsSystem,
       final int maxQueued,
+      final Duration exportTimeout,
       final Duration shutdownTimeout) {
     this.processId = processId;
     this.shutdownTimeout = shutdownTimeout;
+    // A batch can take two export calls: a context announcement, then its records
+    this.processorTimeout = exportTimeout.multipliedBy(2);
     this.families =
         families.stream()
             .collect(Collectors.toUnmodifiableMap(TelemetryEventFamily::selector, f -> f));
@@ -148,7 +153,7 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
                     .setMaxQueueSize(maxQueued)
                     .setMaxExportBatchSize(Math.min(MAX_EXPORT_BATCH, maxQueued))
                     .setScheduleDelay(SCHEDULE_DELAY)
-                    .setExporterTimeout(shutdownTimeout)
+                    .setExporterTimeout(processorTimeout)
                     .build())
             .build();
     logger = scope(provider);
@@ -216,6 +221,7 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
         processId,
         metricsSystem,
         MAX_QUEUED,
+        settings.timeout(),
         SHUTDOWN_TIMEOUT);
   }
 
@@ -365,6 +371,8 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
     }
     // Drains the batch processor; its exporter then announces any unacknowledged context
     provider.shutdown().join(shutdownTimeout.toMillis(), TimeUnit.MILLISECONDS);
+    // Past the deadline, records still waiting on a context are not sent: they are counted below
+    exporter.stopping = true;
     contextProvider.shutdown();
     synchronized (lock) {
       finalised = true;
@@ -434,6 +442,9 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
    */
   private final class AccountingExporter implements LogRecordExporter {
     private final LogRecordExporter delegate;
+    // Record exports waiting on a context announcement
+    private final Set<CompletableResultCode> deferred = ConcurrentHashMap.newKeySet();
+    private volatile boolean stopping;
 
     private AccountingExporter(final LogRecordExporter delegate) {
       this.delegate = delegate;
@@ -452,9 +463,16 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
       // The batch processor clears its batch once this returns, so keep a copy to export later
       final List<LogRecordData> records = List.copyOf(logs);
       final CompletableResultCode result = new CompletableResultCode();
+      deferred.add(result);
+      result.whenComplete(() -> deferred.remove(result));
       CompletableResultCode.ofAll(announcements)
           .whenComplete(
               () -> {
+                if (stopping) {
+                  // Past the drain deadline: the records are counted as shutdown drops
+                  result.fail();
+                  return;
+                }
                 final CompletableResultCode exported = exportRecords(records);
                 exported.whenComplete(
                     () -> {
@@ -596,8 +614,11 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
         unacknowledged = contexts.values().stream().filter(c -> !c.acknowledged).toList();
         unacknowledged.forEach(context -> context.pending = true);
       }
-      CompletableResultCode.ofAll(unacknowledged.stream().map(this::announce).toList())
-          .join(shutdownTimeout.toMillis(), TimeUnit.MILLISECONDS);
+      final List<CompletableResultCode> pending = new ArrayList<>(deferred);
+      unacknowledged.stream().map(this::announce).forEach(pending::add);
+      CompletableResultCode.ofAll(pending).join(shutdownTimeout.toMillis(), TimeUnit.MILLISECONDS);
+      // Records still waiting are not sent through the exporter being shut down
+      stopping = true;
       return delegate.shutdown();
     }
   }

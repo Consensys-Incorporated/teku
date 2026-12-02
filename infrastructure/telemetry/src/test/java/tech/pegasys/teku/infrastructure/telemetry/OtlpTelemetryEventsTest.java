@@ -37,7 +37,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 import org.assertj.core.data.Offset;
@@ -72,6 +74,7 @@ class OtlpTelemetryEventsTest {
         PROCESS_ID,
         metricsSystem,
         maxQueued,
+        Duration.ofMillis(100),
         Duration.ofMillis(200));
   }
 
@@ -122,6 +125,7 @@ class OtlpTelemetryEventsTest {
             PROCESS_ID,
             metricsSystem,
             16,
+            Duration.ofMillis(100),
             Duration.ofMillis(200));
     events.publishContext(TelemetryEvent.of("test.context", 1L, Map.of()));
 
@@ -482,6 +486,57 @@ class OtlpTelemetryEventsTest {
   }
 
   @Test
+  void shouldExportDeferredRecordsBeforeShuttingDownTheExporter() {
+    // An exporter of its own, as closing the default instance shuts its exporter down
+    final RecordingExporter exporter = new RecordingExporter();
+    events.close();
+    events =
+        new OtlpTelemetryEvents(
+            List.of(FAMILY),
+            exporter,
+            RESOURCE,
+            PROCESS_ID,
+            metricsSystem,
+            16,
+            Duration.ofMillis(100),
+            Duration.ofSeconds(5));
+    final CompletableResultCode contextResult = new CompletableResultCode();
+    exporter.respond(logs -> new Response(contextResult, Acknowledgement.FULL));
+    events.publishContext(TelemetryEvent.of("test.context", 1L, Map.of()));
+    exporter.respond(logs -> Response.full());
+    events.emit(TelemetryEvent.of("test.a", 1L, Map.of()));
+    flush();
+    // The context is acknowledged while the node is shutting down
+    final CompletableFuture<Void> acknowledged =
+        CompletableFuture.runAsync(
+            contextResult::succeed, CompletableFuture.delayedExecutor(300, TimeUnit.MILLISECONDS));
+    events.close();
+
+    assertThat(exporter.requests)
+        .extracting(request -> request.getFirst().getEventName())
+        .containsExactly("test.context", "test.a");
+    assertThat(acknowledged).isDone();
+    assertThat(exporter.exportsAfterShutdown).hasValue(0);
+    assertThat(dropped("test.a", "shutdown")).isZero();
+  }
+
+  @Test
+  void shouldNotSendDeferredRecordsAfterShutdownDeadline() {
+    final CompletableResultCode contextResult = new CompletableResultCode();
+    exporter.respond(logs -> new Response(contextResult, Acknowledgement.FULL));
+    events.publishContext(TelemetryEvent.of("test.context", 1L, Map.of()));
+    exporter.respond(logs -> Response.full());
+    events.emit(TelemetryEvent.of("test.a", 1L, Map.of()));
+    flush();
+    events.close();
+    contextResult.succeed();
+
+    assertThat(exporter.requests).hasSize(1);
+    assertThat(exporter.exportsAfterShutdown).hasValue(0);
+    assertThat(dropped("test.a", "shutdown")).isEqualTo(1);
+  }
+
+  @Test
   void shouldKeepAnnouncingRejectedContext() {
     exporter.respond(logs -> Response.acknowledged(Acknowledgement.rejected(1, "")));
     events.publishContext(TelemetryEvent.of("test.context", 1L, Map.of()));
@@ -578,6 +633,8 @@ class OtlpTelemetryEventsTest {
   private static class RecordingExporter implements LogRecordExporter {
     private final List<List<LogRecordData>> requests =
         Collections.synchronizedList(new ArrayList<>());
+    private volatile boolean shutdown;
+    private final AtomicInteger exportsAfterShutdown = new AtomicInteger();
     private volatile Function<Collection<LogRecordData>, Response> responder =
         logs -> Response.full();
 
@@ -587,6 +644,9 @@ class OtlpTelemetryEventsTest {
 
     @Override
     public CompletableResultCode export(final Collection<LogRecordData> logs) {
+      if (shutdown) {
+        exportsAfterShutdown.incrementAndGet();
+      }
       requests.add(List.copyOf(logs));
       final Response response = responder.apply(logs);
       if (response.acknowledgement() != null) {
@@ -602,6 +662,7 @@ class OtlpTelemetryEventsTest {
 
     @Override
     public CompletableResultCode shutdown() {
+      shutdown = true;
       return CompletableResultCode.ofSuccess();
     }
   }
