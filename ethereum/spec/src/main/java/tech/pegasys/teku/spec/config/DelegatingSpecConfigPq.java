@@ -64,8 +64,8 @@ public class DelegatingSpecConfigPq extends DelegatingSpecConfigEip8483 implemen
   }
 
   @Override
-  public int getPreregistrationExpirySlots() {
-    return delegate.getPreregistrationExpirySlots();
+  public int getPreregistrationExpiryEpochs() {
+    return delegate.getPreregistrationExpiryEpochs();
   }
 
   @Override

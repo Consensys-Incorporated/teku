@@ -41,6 +41,7 @@ import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.ValidatorsUtilGloas;
@@ -162,37 +163,148 @@ class ExecutionRequestsProcessorPqTest {
   }
 
   @Test
-  void validatorPreregistrationsAreAddedOnceAndReplaceExpiredRecords() {
+  void validatorPreregistrationsAreAddedOnceAndExpireEpochsAfterTheCurrentEpoch() {
     final Bytes32 key = dataStructureUtil.randomBytes32();
     final ValidatorPreregistrationRequest request =
         new ValidatorPreregistrationRequest(key, Bytes32.ZERO, Bytes32.ZERO);
-    final BeaconStatePq expired =
+
+    final BeaconStatePq processed =
         state()
             .updatedPq(
-                mutable ->
+                mutable -> {
+                  processor.processValidatorPreregistrationRequests(mutable, List.of(request));
+                  // A stored record makes a second request a no-op
+                  processor.processValidatorPreregistrationRequests(
+                      mutable,
+                      List.of(
+                          new ValidatorPreregistrationRequest(
+                              key, Bytes32.ZERO, dataStructureUtil.randomBytes32())));
+                  // An existing validator's key cannot be preregistered
+                  processor.processValidatorPreregistrationRequests(
+                      mutable,
+                      List.of(
+                          new ValidatorPreregistrationRequest(
+                              validatorKey, Bytes32.ZERO, Bytes32.ZERO)));
+                });
+
+    assertThat(processed.getValidatorPreregistrations().asList())
+        .containsExactly(
+            new ValidatorPreregistration(
+                key,
+                Bytes32.ZERO,
+                Bytes32.ZERO,
+                spec.computeEpochAtSlot(SLOT).plus(config.getPreregistrationExpiryEpochs())));
+  }
+
+  @Test
+  void storedValidatorPreregistrationPastItsExpiryEpochStillBlocksRequestsAndBindsDeposits() {
+    final Bytes32 key = dataStructureUtil.randomBytes32();
+    final Bytes32 credentials = credentials(WithdrawalPrefixes.ETH1_ADDRESS_WITHDRAWAL_PREFIX);
+    final Bytes32 vrfRoot = dataStructureUtil.randomBytes32();
+    // Expiry is only enforced by the epoch processing, so this record is still in force
+    final ValidatorPreregistration stale =
+        new ValidatorPreregistration(key, credentials, vrfRoot, UInt64.ONE);
+    final BeaconStatePq withStale =
+        state().updatedPq(mutable -> mutable.getValidatorPreregistrations().append(stale));
+
+    final BeaconStatePq afterRequest =
+        withStale.updatedPq(
+            mutable ->
+                processor.processValidatorPreregistrationRequests(
+                    mutable,
+                    List.of(new ValidatorPreregistrationRequest(key, Bytes32.ZERO, Bytes32.ZERO))));
+    assertThat(afterRequest.getValidatorPreregistrations().asList()).containsExactly(stale);
+
+    final BeaconStatePq afterMismatchedDeposit =
+        afterRequest.updatedPq(
+            mutable ->
+                processor.processDepositRequests(
+                    mutable, List.of(deposit(key, credentials, Bytes32.ZERO))));
+    assertThat(afterMismatchedDeposit.getPendingDeposits()).isEmpty();
+
+    final BeaconStatePq afterMatchingDeposit =
+        afterMismatchedDeposit.updatedPq(
+            mutable ->
+                processor.processDepositRequests(
+                    mutable, List.of(deposit(key, credentials, vrfRoot))));
+    assertThat(afterMatchingDeposit.getPendingDeposits()).hasSize(1);
+    assertThat(afterMatchingDeposit.getValidatorPreregistrations()).isEmpty();
+  }
+
+  @Test
+  void validatorPreregistrationLimitCountsEveryStoredRecord() {
+    final BeaconStatePq full =
+        state()
+            .updatedPq(
+                mutable -> {
+                  for (int i = 0; i < config.getPreregistrationsLimit(); i++) {
                     mutable
                         .getValidatorPreregistrations()
                         .append(
                             new ValidatorPreregistration(
-                                key, Bytes32.ZERO, Bytes32.ZERO, UInt64.valueOf(5))));
+                                dataStructureUtil.randomBytes32(),
+                                Bytes32.ZERO,
+                                Bytes32.ZERO,
+                                UInt64.ONE));
+                  }
+                });
 
     final BeaconStatePq processed =
-        expired.updatedPq(
-            mutable -> {
-              processor.processValidatorPreregistrationRequests(mutable, List.of(request));
-              // An active binding makes a second request a no-op
-              processor.processValidatorPreregistrationRequests(mutable, List.of(request));
-              // An existing validator's key cannot be preregistered
-              processor.processValidatorPreregistrationRequests(
-                  mutable,
-                  List.of(
-                      new ValidatorPreregistrationRequest(
-                          validatorKey, Bytes32.ZERO, Bytes32.ZERO)));
-            });
+        full.updatedPq(
+            mutable ->
+                processor.processValidatorPreregistrationRequests(
+                    mutable,
+                    List.of(
+                        new ValidatorPreregistrationRequest(
+                            dataStructureUtil.randomBytes32(), Bytes32.ZERO, Bytes32.ZERO))));
 
-    assertThat(processed.getValidatorPreregistrations()).hasSize(1);
-    assertThat(processed.getValidatorPreregistrations().get(0).getExpirySlot())
-        .isEqualTo(SLOT.plus(config.getPreregistrationExpirySlots()));
+    assertThat(processed.getValidatorPreregistrations().asList())
+        .isEqualTo(full.getValidatorPreregistrations().asList());
+  }
+
+  @Test
+  void builderPreregistrationsAreAddedOnceAndLimitCountsEveryStoredRecord() {
+    final Bytes32 key = dataStructureUtil.randomBytes32();
+    final Bytes32 credentials = credentials(WithdrawalPrefixes.BUILDER_WITHDRAWAL_PREFIX);
+
+    final BeaconStatePq added =
+        state()
+            .updatedPq(
+                mutable -> {
+                  processor.processBuilderPreregistrationRequests(
+                      mutable, List.of(new BuilderPreregistrationRequest(key, credentials)));
+                  processor.processBuilderPreregistrationRequests(
+                      mutable, List.of(new BuilderPreregistrationRequest(key, Bytes32.ZERO)));
+                });
+    assertThat(added.getBuilderPreregistrations().asList())
+        .containsExactly(
+            new BuilderPreregistration(
+                key,
+                credentials,
+                spec.computeEpochAtSlot(SLOT).plus(config.getPreregistrationExpiryEpochs())));
+
+    final BeaconStatePq full =
+        added.updatedPq(
+            mutable -> {
+              while (mutable.getBuilderPreregistrations().size()
+                  < config.getPreregistrationsLimit()) {
+                mutable
+                    .getBuilderPreregistrations()
+                    .append(
+                        new BuilderPreregistration(
+                            dataStructureUtil.randomBytes32(), Bytes32.ZERO, UInt64.ONE));
+              }
+            });
+    final BeaconStatePq processed =
+        full.updatedPq(
+            mutable ->
+                processor.processBuilderPreregistrationRequests(
+                    mutable,
+                    List.of(
+                        new BuilderPreregistrationRequest(
+                            dataStructureUtil.randomBytes32(), credentials))));
+    assertThat(processed.getBuilderPreregistrations().asList())
+        .isEqualTo(full.getBuilderPreregistrations().asList());
   }
 
   @Test

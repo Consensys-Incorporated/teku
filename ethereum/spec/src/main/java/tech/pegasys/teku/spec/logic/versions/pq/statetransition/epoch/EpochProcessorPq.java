@@ -116,19 +116,22 @@ public class EpochProcessorPq extends EpochProcessorGloas {
   }
 
   /**
-   * process_preregistration_expiry: garbage collection only, since bindings are enforced through
-   * the activity checks.
+   * process_preregistration_expiry: a stored record binds deposits until it is removed here. Expiry
+   * is checked against the epoch of the latest payload, whose execution requests are applied by the
+   * next block, so a record outlives every payload before its {@code expiry_epoch}.
    */
   @Override
   public void processPreregistrationExpiry(final MutableBeaconState state) {
     final MutableBeaconStatePq statePq = MutableBeaconStatePq.required(state);
+    final UInt64 latestPayloadEpoch =
+        miscHelpersPq.computeEpochAtSlot(statePq.getLatestExecutionPayloadBid().getSlot());
     statePq.setValidatorPreregistrations(
         statePq
             .getValidatorPreregistrations()
             .getSchema()
             .createFromElements(
                 statePq.getValidatorPreregistrations().stream()
-                    .filter(record -> predicatesPq.isActiveValidatorPreregistration(state, record))
+                    .filter(record -> latestPayloadEpoch.isLessThan(record.getExpiryEpoch()))
                     .toList()));
     statePq.setBuilderPreregistrations(
         statePq
@@ -136,7 +139,7 @@ public class EpochProcessorPq extends EpochProcessorGloas {
             .getSchema()
             .createFromElements(
                 statePq.getBuilderPreregistrations().stream()
-                    .filter(record -> predicatesPq.isActiveBuilderPreregistration(state, record))
+                    .filter(record -> latestPayloadEpoch.isLessThan(record.getExpiryEpoch()))
                     .toList()));
   }
 

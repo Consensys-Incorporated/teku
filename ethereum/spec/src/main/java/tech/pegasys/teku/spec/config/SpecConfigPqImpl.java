@@ -27,7 +27,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigEip8483 implements Spe
   private final int maxBuilderPreregistrationRequestsPerPayload;
   private final int maxVoluntaryExitRequestsPerPayload;
   private final int preregistrationsLimit;
-  private final int preregistrationExpirySlots;
+  private final int preregistrationExpiryEpochs;
   private final int maxSignedAggregateAndProofSizePq;
   private final int maxAttesterSlashingSizePq;
   private final int maxSignedExecutionPayloadBidSizePq;
@@ -48,7 +48,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigEip8483 implements Spe
       final int maxBuilderPreregistrationRequestsPerPayload,
       final int maxVoluntaryExitRequestsPerPayload,
       final int preregistrationsLimit,
-      final int preregistrationExpirySlots,
+      final int preregistrationExpiryEpochs,
       final int maxSignedAggregateAndProofSizePq,
       final int maxAttesterSlashingSizePq,
       final int maxSignedExecutionPayloadBidSizePq,
@@ -68,7 +68,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigEip8483 implements Spe
     this.maxBuilderPreregistrationRequestsPerPayload = maxBuilderPreregistrationRequestsPerPayload;
     this.maxVoluntaryExitRequestsPerPayload = maxVoluntaryExitRequestsPerPayload;
     this.preregistrationsLimit = preregistrationsLimit;
-    this.preregistrationExpirySlots = preregistrationExpirySlots;
+    this.preregistrationExpiryEpochs = preregistrationExpiryEpochs;
     this.maxSignedAggregateAndProofSizePq = maxSignedAggregateAndProofSizePq;
     this.maxAttesterSlashingSizePq = maxAttesterSlashingSizePq;
     this.maxSignedExecutionPayloadBidSizePq = maxSignedExecutionPayloadBidSizePq;
@@ -126,8 +126,8 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigEip8483 implements Spe
   }
 
   @Override
-  public int getPreregistrationExpirySlots() {
-    return preregistrationExpirySlots;
+  public int getPreregistrationExpiryEpochs() {
+    return preregistrationExpiryEpochs;
   }
 
   @Override
@@ -205,7 +205,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigEip8483 implements Spe
             == that.maxBuilderPreregistrationRequestsPerPayload
         && maxVoluntaryExitRequestsPerPayload == that.maxVoluntaryExitRequestsPerPayload
         && preregistrationsLimit == that.preregistrationsLimit
-        && preregistrationExpirySlots == that.preregistrationExpirySlots
+        && preregistrationExpiryEpochs == that.preregistrationExpiryEpochs
         && maxSignedAggregateAndProofSizePq == that.maxSignedAggregateAndProofSizePq
         && maxAttesterSlashingSizePq == that.maxAttesterSlashingSizePq
         && maxSignedExecutionPayloadBidSizePq == that.maxSignedExecutionPayloadBidSizePq
@@ -230,7 +230,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigEip8483 implements Spe
         maxBuilderPreregistrationRequestsPerPayload,
         maxVoluntaryExitRequestsPerPayload,
         preregistrationsLimit,
-        preregistrationExpirySlots,
+        preregistrationExpiryEpochs,
         maxSignedAggregateAndProofSizePq,
         maxAttesterSlashingSizePq,
         maxSignedExecutionPayloadBidSizePq,

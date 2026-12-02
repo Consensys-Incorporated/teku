@@ -119,7 +119,7 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
       final Bytes48 requestPubkey = depositRequest.getPubkey().toBytesCompressed();
       final Bytes32 pubkey = miscHelpersPq.computeDepositPubkey(requestPubkey);
       final Optional<ValidatorPreregistration> preregistration =
-          beaconStateAccessorsPq.getActiveValidatorPreregistration(statePq, pubkey);
+          beaconStateAccessorsPq.getValidatorPreregistration(statePq, pubkey);
       if (preregistration.isPresent()) {
         if (!depositRequest
             .getWithdrawalCredentials()
@@ -146,8 +146,8 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
   }
 
   /**
-   * process_builder_deposit_request, modified in PQ: deposits carry no signature, must match an
-   * active preregistration if there is one, and a legacy deposit's new builder exits at once.
+   * process_builder_deposit_request, modified in PQ: deposits carry no signature, must match a
+   * stored preregistration if there is one, and a legacy deposit's new builder exits at once.
    */
   @Override
   public void processBuilderDepositRequests(
@@ -160,7 +160,7 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
       final Bytes48 requestPubkey = request.getPubkey().toBytesCompressed();
       final Bytes32 pubkey = miscHelpersPq.computeDepositPubkey(requestPubkey);
       final Optional<BuilderPreregistration> preregistration =
-          beaconStateAccessorsPq.getActiveBuilderPreregistration(statePq, pubkey);
+          beaconStateAccessorsPq.getBuilderPreregistration(statePq, pubkey);
       if (preregistration.isPresent()) {
         if (!request
             .getWithdrawalCredentials()
@@ -241,9 +241,13 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
       final MutableBeaconState state, final List<ValidatorPreregistrationRequest> requests) {
     final MutableBeaconStatePq statePq = MutableBeaconStatePq.required(state);
     for (final ValidatorPreregistrationRequest request : requests) {
+      if (statePq.getValidatorPreregistrations().size()
+          >= specConfigPq.getPreregistrationsLimit()) {
+        continue;
+      }
       final Bytes32 pubkey = request.getXmssPublicKey();
-      // An active binding for this pubkey makes the new request a no-op
-      if (beaconStateAccessorsPq.getActiveValidatorPreregistration(statePq, pubkey).isPresent()) {
+      // A stored record for this pubkey, even one past its expiry epoch, makes the request a no-op
+      if (beaconStateAccessorsPq.getValidatorPreregistration(statePq, pubkey).isPresent()) {
         continue;
       }
       // A pubkey with an existing validator or a pending deposit cannot be preregistered
@@ -253,26 +257,14 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
       if (miscHelpersPq.isPendingValidator(statePq.getPendingDeposits().asList(), pubkey)) {
         continue;
       }
-      // The capacity check counts only active records
-      final long activePreregistrations =
-          statePq.getValidatorPreregistrations().stream()
-              .filter(record -> predicatesPq.isActiveValidatorPreregistration(statePq, record))
-              .count();
-      if (activePreregistrations >= specConfigPq.getPreregistrationsLimit()) {
-        continue;
-      }
-      final ValidatorPreregistration preregistration =
-          new ValidatorPreregistration(
-              pubkey,
-              request.getWithdrawalCredentials(),
-              request.getVrfRoot(),
-              state.getSlot().plus(specConfigPq.getPreregistrationExpirySlots()));
-      beaconStateAccessorsPq
-          .getValidatorPreregistrationIndex(statePq, pubkey)
-          .ifPresentOrElse(
-              // Replace the expired record in place
-              index -> statePq.getValidatorPreregistrations().set(index, preregistration),
-              () -> statePq.getValidatorPreregistrations().append(preregistration));
+      statePq
+          .getValidatorPreregistrations()
+          .append(
+              new ValidatorPreregistration(
+                  pubkey,
+                  request.getWithdrawalCredentials(),
+                  request.getVrfRoot(),
+                  getPreregistrationExpiryEpoch(statePq)));
     }
   }
 
@@ -282,31 +274,30 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
       final MutableBeaconState state, final List<BuilderPreregistrationRequest> requests) {
     final MutableBeaconStatePq statePq = MutableBeaconStatePq.required(state);
     for (final BuilderPreregistrationRequest request : requests) {
+      if (statePq.getBuilderPreregistrations().size() >= specConfigPq.getPreregistrationsLimit()) {
+        continue;
+      }
       final Bytes32 pubkey = request.getXmssPublicKey();
-      if (beaconStateAccessorsPq.getActiveBuilderPreregistration(statePq, pubkey).isPresent()) {
+      if (beaconStateAccessorsPq.getBuilderPreregistration(statePq, pubkey).isPresent()) {
         continue;
       }
       if (beaconStateAccessorsPq.getBuilderIndexByXmssKey(statePq, pubkey).isPresent()) {
         continue;
       }
-      final long activePreregistrations =
-          statePq.getBuilderPreregistrations().stream()
-              .filter(record -> predicatesPq.isActiveBuilderPreregistration(statePq, record))
-              .count();
-      if (activePreregistrations >= specConfigPq.getPreregistrationsLimit()) {
-        continue;
-      }
-      final BuilderPreregistration preregistration =
-          new BuilderPreregistration(
-              pubkey,
-              request.getWithdrawalCredentials(),
-              state.getSlot().plus(specConfigPq.getPreregistrationExpirySlots()));
-      beaconStateAccessorsPq
-          .getBuilderPreregistrationIndex(statePq, pubkey)
-          .ifPresentOrElse(
-              index -> statePq.getBuilderPreregistrations().set(index, preregistration),
-              () -> statePq.getBuilderPreregistrations().append(preregistration));
+      statePq
+          .getBuilderPreregistrations()
+          .append(
+              new BuilderPreregistration(
+                  pubkey,
+                  request.getWithdrawalCredentials(),
+                  getPreregistrationExpiryEpoch(statePq)));
     }
+  }
+
+  private UInt64 getPreregistrationExpiryEpoch(final BeaconState state) {
+    return beaconStateAccessorsPq
+        .getCurrentEpoch(state)
+        .plus(specConfigPq.getPreregistrationExpiryEpochs());
   }
 
   /**

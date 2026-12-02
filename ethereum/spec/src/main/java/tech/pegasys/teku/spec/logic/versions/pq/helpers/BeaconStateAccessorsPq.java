@@ -49,7 +49,6 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
 
   private final SpecConfigPq configPq;
-  private final PredicatesPq predicatesPq;
   private final MiscHelpersPq miscHelpersPq;
   private final SchemaDefinitionsPq schemaDefinitionsPq;
 
@@ -60,7 +59,6 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
       final MiscHelpersPq miscHelpers) {
     super(config, schemaDefinitions, predicates, miscHelpers);
     this.configPq = config;
-    this.predicatesPq = predicates;
     this.miscHelpersPq = miscHelpers;
     this.schemaDefinitionsPq = schemaDefinitions;
   }
@@ -294,48 +292,30 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
     return Optional.empty();
   }
 
-  /** get_validator_preregistration_index */
-  public Optional<Integer> getValidatorPreregistrationIndex(
+  /**
+   * get_validator_preregistration: the stored preregistration of {@code pubkey}, if any. A stored
+   * record binds deposits until the epoch processing removes it.
+   */
+  public Optional<ValidatorPreregistration> getValidatorPreregistration(
       final BeaconState state, final Bytes32 pubkey) {
-    final SszList<ValidatorPreregistration> preregistrations =
-        BeaconStatePq.required(state).getValidatorPreregistrations();
-    for (int i = 0; i < preregistrations.size(); i++) {
-      if (preregistrations.get(i).getXmssPublicKey().equals(pubkey)) {
-        return Optional.of(i);
+    for (final ValidatorPreregistration preregistration :
+        BeaconStatePq.required(state).getValidatorPreregistrations()) {
+      if (preregistration.getXmssPublicKey().equals(pubkey)) {
+        return Optional.of(preregistration);
       }
     }
     return Optional.empty();
   }
 
-  /** get_active_validator_preregistration */
-  public Optional<ValidatorPreregistration> getActiveValidatorPreregistration(
+  /** get_builder_preregistration: the stored builder preregistration of {@code pubkey}, if any. */
+  public Optional<BuilderPreregistration> getBuilderPreregistration(
       final BeaconState state, final Bytes32 pubkey) {
-    return getValidatorPreregistrationIndex(state, pubkey)
-        .map(index -> BeaconStatePq.required(state).getValidatorPreregistrations().get(index))
-        .filter(
-            preregistration ->
-                predicatesPq.isActiveValidatorPreregistration(state, preregistration));
-  }
-
-  /** get_builder_preregistration_index */
-  public Optional<Integer> getBuilderPreregistrationIndex(
-      final BeaconState state, final Bytes32 pubkey) {
-    final SszList<BuilderPreregistration> preregistrations =
-        BeaconStatePq.required(state).getBuilderPreregistrations();
-    for (int i = 0; i < preregistrations.size(); i++) {
-      if (preregistrations.get(i).getXmssPublicKey().equals(pubkey)) {
-        return Optional.of(i);
+    for (final BuilderPreregistration preregistration :
+        BeaconStatePq.required(state).getBuilderPreregistrations()) {
+      if (preregistration.getXmssPublicKey().equals(pubkey)) {
+        return Optional.of(preregistration);
       }
     }
     return Optional.empty();
-  }
-
-  /** get_active_builder_preregistration */
-  public Optional<BuilderPreregistration> getActiveBuilderPreregistration(
-      final BeaconState state, final Bytes32 pubkey) {
-    return getBuilderPreregistrationIndex(state, pubkey)
-        .map(index -> BeaconStatePq.required(state).getBuilderPreregistrations().get(index))
-        .filter(
-            preregistration -> predicatesPq.isActiveBuilderPreregistration(state, preregistration));
   }
 }

@@ -138,7 +138,7 @@ class PqStateContainersTest {
                 validatorPreregistration.sszSerialize()))
         .isEqualTo(validatorPreregistration);
     assertThat(validatorPreregistration.getVrfRoot()).isEqualTo(Bytes32.repeat((byte) 3));
-    assertThat(validatorPreregistration.getExpirySlot()).isEqualTo(UInt64.valueOf(4));
+    assertThat(validatorPreregistration.getExpiryEpoch()).isEqualTo(UInt64.valueOf(4));
 
     final BuilderPreregistration builderPreregistration =
         new BuilderPreregistration(
@@ -149,6 +149,6 @@ class PqStateContainersTest {
         .isEqualTo(builderPreregistration);
     assertThat(builderPreregistration.getWithdrawalCredentials())
         .isEqualTo(Bytes32.repeat((byte) 2));
-    assertThat(builderPreregistration.getExpirySlot()).isEqualTo(UInt64.valueOf(3));
+    assertThat(builderPreregistration.getExpiryEpoch()).isEqualTo(UInt64.valueOf(3));
   }
 }

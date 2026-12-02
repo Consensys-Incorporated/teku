@@ -23,8 +23,8 @@ import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
 /**
- * A validator preregistration (EIP-8205) stored in the PQ state until it is used by a deposit or
- * expires at {@code expiry_slot}.
+ * A validator preregistration (EIP-8205) stored in the PQ state until it is used by a deposit or is
+ * removed by the epoch processing after {@code expiry_epoch}.
  */
 public class ValidatorPreregistration
     extends Container4<ValidatorPreregistration, SszBytes32, SszBytes32, SszBytes32, SszUInt64> {
@@ -39,7 +39,7 @@ public class ValidatorPreregistration
           namedSchema("pubkey", SszPrimitiveSchemas.BYTES32_SCHEMA),
           namedSchema("withdrawal_credentials", SszPrimitiveSchemas.BYTES32_SCHEMA),
           namedSchema("vrf_root", SszPrimitiveSchemas.BYTES32_SCHEMA),
-          namedSchema("expiry_slot", SszPrimitiveSchemas.UINT64_SCHEMA));
+          namedSchema("expiry_epoch", SszPrimitiveSchemas.UINT64_SCHEMA));
     }
 
     @Override
@@ -60,13 +60,13 @@ public class ValidatorPreregistration
       final Bytes32 xmssPublicKey,
       final Bytes32 withdrawalCredentials,
       final Bytes32 vrfRoot,
-      final UInt64 expirySlot) {
+      final UInt64 expiryEpoch) {
     super(
         SSZ_SCHEMA,
         SszBytes32.of(xmssPublicKey),
         SszBytes32.of(withdrawalCredentials),
         SszBytes32.of(vrfRoot),
-        SszUInt64.of(expirySlot));
+        SszUInt64.of(expiryEpoch));
   }
 
   public Bytes32 getXmssPublicKey() {
@@ -81,7 +81,7 @@ public class ValidatorPreregistration
     return getField2().get();
   }
 
-  public UInt64 getExpirySlot() {
+  public UInt64 getExpiryEpoch() {
     return getField3().get();
   }
 

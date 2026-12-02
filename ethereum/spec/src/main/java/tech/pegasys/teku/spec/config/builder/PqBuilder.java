@@ -36,7 +36,7 @@ public class PqBuilder extends BaseForkBuilder
   private Integer maxBuilderPreregistrationRequestsPerPayload;
   private Integer maxVoluntaryExitRequestsPerPayload;
   private Integer preregistrationsLimit;
-  private Integer preregistrationExpirySlots;
+  private Integer preregistrationExpiryEpochs;
   private Integer maxSignedAggregateAndProofSizePq;
   private Integer maxAttesterSlashingSizePq;
   private Integer maxSignedExecutionPayloadBidSizePq;
@@ -67,7 +67,7 @@ public class PqBuilder extends BaseForkBuilder
             maxBuilderPreregistrationRequestsPerPayload,
             maxVoluntaryExitRequestsPerPayload,
             preregistrationsLimit,
-            preregistrationExpirySlots,
+            preregistrationExpiryEpochs,
             maxSignedAggregateAndProofSizePq,
             maxAttesterSlashingSizePq,
             maxSignedExecutionPayloadBidSizePq,
@@ -132,9 +132,9 @@ public class PqBuilder extends BaseForkBuilder
     return this;
   }
 
-  public PqBuilder preregistrationExpirySlots(final Integer preregistrationExpirySlots) {
-    checkNotNull(preregistrationExpirySlots);
-    this.preregistrationExpirySlots = preregistrationExpirySlots;
+  public PqBuilder preregistrationExpiryEpochs(final Integer preregistrationExpiryEpochs) {
+    checkNotNull(preregistrationExpiryEpochs);
+    this.preregistrationExpiryEpochs = preregistrationExpiryEpochs;
     return this;
   }
 
@@ -234,7 +234,7 @@ public class PqBuilder extends BaseForkBuilder
         "maxBuilderPreregistrationRequestsPerPayload", maxBuilderPreregistrationRequestsPerPayload);
     constants.put("maxVoluntaryExitRequestsPerPayload", maxVoluntaryExitRequestsPerPayload);
     constants.put("preregistrationsLimit", preregistrationsLimit);
-    constants.put("preregistrationExpirySlots", preregistrationExpirySlots);
+    constants.put("preregistrationExpiryEpochs", preregistrationExpiryEpochs);
     constants.put("maxSignedAggregateAndProofSizePq", maxSignedAggregateAndProofSizePq);
     constants.put("maxAttesterSlashingSizePq", maxAttesterSlashingSizePq);
     constants.put("maxSignedExecutionPayloadBidSizePq", maxSignedExecutionPayloadBidSizePq);

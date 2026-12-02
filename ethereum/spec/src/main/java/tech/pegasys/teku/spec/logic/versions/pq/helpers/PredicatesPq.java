@@ -26,10 +26,7 @@ import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
 import tech.pegasys.teku.spec.signatures.xmss.VrfTree;
 
@@ -68,24 +65,5 @@ public class PredicatesPq extends PredicatesGloas {
         proof.size() == VRF_TREE_DEPTH + 1, "A VRF proof has %s elements", VRF_TREE_DEPTH + 1);
     final Bytes32 vrfRoot = ((ValidatorPq) state.getValidators().get(validatorIndex)).getVrfRoot();
     return VrfTree.computeRootFromProof(proof, slot).equals(vrfRoot);
-  }
-
-  /**
-   * is_active_validator_preregistration: activity is evaluated against the slot of the outstanding
-   * parent payload, whose execution requests are the ones being applied.
-   */
-  public boolean isActiveValidatorPreregistration(
-      final BeaconState state, final ValidatorPreregistration preregistration) {
-    return getParentPayloadSlot(state).isLessThan(preregistration.getExpirySlot());
-  }
-
-  /** is_active_builder_preregistration */
-  public boolean isActiveBuilderPreregistration(
-      final BeaconState state, final BuilderPreregistration preregistration) {
-    return getParentPayloadSlot(state).isLessThan(preregistration.getExpirySlot());
-  }
-
-  private static UInt64 getParentPayloadSlot(final BeaconState state) {
-    return BeaconStateGloas.required(state).getLatestExecutionPayloadBid().getSlot();
   }
 }

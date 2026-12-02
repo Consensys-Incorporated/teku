@@ -24,7 +24,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
 /**
  * A builder preregistration (EIP-8205) stored in the PQ state until it is used by a builder deposit
- * or expires at {@code expiry_slot}. A builder has no VRF root.
+ * or is removed by the epoch processing after {@code expiry_epoch}. A builder has no VRF root.
  */
 public class BuilderPreregistration
     extends Container3<BuilderPreregistration, SszBytes32, SszBytes32, SszUInt64> {
@@ -37,7 +37,7 @@ public class BuilderPreregistration
           "BuilderPreregistration",
           namedSchema("pubkey", SszPrimitiveSchemas.BYTES32_SCHEMA),
           namedSchema("withdrawal_credentials", SszPrimitiveSchemas.BYTES32_SCHEMA),
-          namedSchema("expiry_slot", SszPrimitiveSchemas.UINT64_SCHEMA));
+          namedSchema("expiry_epoch", SszPrimitiveSchemas.UINT64_SCHEMA));
     }
 
     @Override
@@ -54,12 +54,12 @@ public class BuilderPreregistration
   }
 
   public BuilderPreregistration(
-      final Bytes32 xmssPublicKey, final Bytes32 withdrawalCredentials, final UInt64 expirySlot) {
+      final Bytes32 xmssPublicKey, final Bytes32 withdrawalCredentials, final UInt64 expiryEpoch) {
     super(
         SSZ_SCHEMA,
         SszBytes32.of(xmssPublicKey),
         SszBytes32.of(withdrawalCredentials),
-        SszUInt64.of(expirySlot));
+        SszUInt64.of(expiryEpoch));
   }
 
   public Bytes32 getXmssPublicKey() {
@@ -70,7 +70,7 @@ public class BuilderPreregistration
     return getField1().get();
   }
 
-  public UInt64 getExpirySlot() {
+  public UInt64 getExpiryEpoch() {
     return getField2().get();
   }
 
