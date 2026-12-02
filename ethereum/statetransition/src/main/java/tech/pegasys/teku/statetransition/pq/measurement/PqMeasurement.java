@@ -43,7 +43,7 @@ import tech.pegasys.teku.statetransition.pq.timing.PqTiming;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 /**
- * The PQ measurement events of eth.telemetry/0.3 (github.com/ethDreamer/pq-measurement-spec):
+ * The PQ measurement events of eth.telemetry/0.4 (github.com/ethDreamer/pq-measurement-spec):
  * aggregate receipt, validation, pool insertion and publication, and committee proving and proof
  * merging. Exported through {@link TelemetryEvents} when {@code --telemetry-events=pq} is given.
  *
@@ -538,7 +538,7 @@ public final class PqMeasurement {
         "gossip_id_algorithm",
         "consensus-specs altair message-id: SHA256(MESSAGE_DOMAIN_VALID_SNAPPY + topic length"
             + " + topic + uncompressed payload)[:20]");
-    data.put("instrumentation_revision", "teku-pq-measurement-0.3-" + context.clientVersion());
+    data.put("instrumentation_revision", "teku-pq-measurement-0.4-" + context.clientVersion());
     data.put("hooks", HOOKS);
     final List<Object> unavailable = new ArrayList<>();
     if (context.proverThreads().isEmpty()) {

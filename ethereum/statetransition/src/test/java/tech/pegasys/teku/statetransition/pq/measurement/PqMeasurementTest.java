@@ -164,7 +164,7 @@ class PqMeasurementTest {
         .containsEntry("effective_prover_threads", 8L)
         .containsEntry("unavailable", List.of("prover_revision", "proof_parameters"))
         .containsEntry("metrics_node_ref", "deployment mapping of this process's eth.node.id")
-        .containsEntry("instrumentation_revision", "teku-pq-measurement-0.3-v26.11.0")
+        .containsEntry("instrumentation_revision", "teku-pq-measurement-0.4-v26.11.0")
         .containsKeys("hooks", "gossip_id_algorithm")
         .doesNotContainKey("prover_revision");
     assertThat(PqMeasurement.HOOKS)
