@@ -1638,7 +1638,7 @@ public class Spec {
 
   @Override
   public int hashCode() {
-    return Objects.hash(forkSchedule);
+    return Objects.hashCode(forkSchedule);
   }
 
   public Optional<Integer> getMaxBlobsPerBlockAtSlot(final UInt64 slot) {

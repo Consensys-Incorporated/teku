@@ -101,7 +101,7 @@ public class Bytes4 {
 
   @Override
   public int hashCode() {
-    return Objects.hash(bytes);
+    return Objects.hashCode(bytes);
   }
 
   public String toUnprefixedHexString() {

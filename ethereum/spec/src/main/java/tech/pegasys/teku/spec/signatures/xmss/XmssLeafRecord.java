@@ -260,7 +260,7 @@ public final class XmssLeafRecord {
 
   @Override
   public int hashCode() {
-    return Objects.hash(regions);
+    return Objects.hashCode(regions);
   }
 
   @Override

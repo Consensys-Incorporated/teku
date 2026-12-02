@@ -110,7 +110,7 @@ public class DeserializableArrayTypeDefinition<ItemT, CollectionT extends Iterab
     // types again and again while collecting the types each endpoint references
     int hash = cachedHashCode;
     if (hash == 0) {
-      hash = Objects.hash(itemType);
+      hash = Objects.hashCode(itemType);
       cachedHashCode = hash;
     }
     return hash;
