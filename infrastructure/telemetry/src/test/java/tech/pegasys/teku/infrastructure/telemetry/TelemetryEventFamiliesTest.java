@@ -68,9 +68,27 @@ class TelemetryEventFamiliesTest {
 
   @Test
   void shouldRejectEveryFamilyWhenNoneAreRegistered() {
-    assertThat(TelemetryEventFamilies.REGISTERED).isEmpty();
-    assertThatThrownBy(() -> TelemetryEventFamilies.parse("pq"))
+    assertThatThrownBy(() -> TelemetryEventFamilies.parse("pq", List.of()))
         .hasMessageContaining("registers no telemetry event families");
+  }
+
+  @Test
+  void shouldRegisterThePqFamily() {
+    assertThat(TelemetryEventFamilies.parse("pq")).containsExactly(TelemetryEventFamilies.PQ);
+    assertThat(TelemetryEventFamilies.PQ.eventNames()).hasSize(10);
+    assertThatThrownBy(() -> TelemetryEventFamilies.parse("el"))
+        .hasMessageContaining("Registered families: pq,cl");
+  }
+
+  @Test
+  void shouldRegisterTheClFamilyUnderItsOwnNamespace() {
+    assertThat(TelemetryEventFamilies.parse("pq,cl"))
+        .containsExactly(TelemetryEventFamilies.PQ, TelemetryEventFamilies.CL);
+    assertThat(TelemetryEventFamilies.CL.selector()).isEqualTo("cl");
+    assertThat(TelemetryEventFamilies.CL.attributePrefix()).isEqualTo("eth.cl.");
+    assertThat(TelemetryEventFamilies.CL.contextEventName()).isEqualTo("eth.cl.context");
+    assertThat(TelemetryEventFamilies.CL.eventNames()).hasSize(5);
+    assertThat(TelemetryEventFamilies.PQ.attributePrefix()).isEqualTo("pq.");
   }
 
   @Test
@@ -84,6 +102,12 @@ class TelemetryEventFamiliesTest {
         .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(
             () -> new TelemetryEventFamily("pq", "pq.context", Set.of("pq.context", "pq.")))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(
+            () -> new TelemetryEventFamily("cl", "eth.cl", "cl.context", Set.of("cl.context")))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(
+            () -> new TelemetryEventFamily("cl", "eth..cl", "eth..cl.a", Set.of("eth..cl.a")))
         .isInstanceOf(IllegalArgumentException.class);
   }
 }

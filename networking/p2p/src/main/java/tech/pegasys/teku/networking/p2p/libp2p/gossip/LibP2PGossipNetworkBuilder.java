@@ -34,11 +34,14 @@ import io.libp2p.pubsub.TopicSubscriptionFilter;
 import io.libp2p.pubsub.gossip.Gossip;
 import io.libp2p.pubsub.gossip.GossipParams;
 import io.libp2p.pubsub.gossip.GossipRouter;
+import io.libp2p.pubsub.gossip.GossipRouterEventListener;
 import io.libp2p.pubsub.gossip.GossipScoreParams;
 import io.libp2p.pubsub.gossip.builders.GossipRouterBuilder;
 import io.netty.channel.ChannelHandler;
 import io.netty.handler.logging.LogLevel;
 import io.netty.handler.logging.LoggingHandler;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
@@ -73,6 +76,7 @@ public class LibP2PGossipNetworkBuilder {
   protected boolean recordArrivalTime = DEFAULT_RECORD_MESSAGE_ARRIVAL;
 
   protected ChannelHandler debugGossipHandler = null;
+  protected final List<GossipRouterEventListener> routerEventListeners = new ArrayList<>();
 
   protected LibP2PGossipNetworkBuilder() {}
 
@@ -82,6 +86,7 @@ public class LibP2PGossipNetworkBuilder {
     final GossipRouter router =
         createGossipRouter(gossipConfig, networkingSpecConfig, gossipTopicFilter, topicHandlers);
     GossipMetricsListener.attachTo(metricsSystem, router);
+    router.getEventBroadcaster().getListeners().addAll(routerEventListeners);
     final Gossip gossip = createGossip(router, logWireGossip);
     final PubsubPublisherApi publisher = gossip.createPublisher(null, NULL_SEQNO_GENERATOR);
 
@@ -215,6 +220,13 @@ public class LibP2PGossipNetworkBuilder {
 
   public LibP2PGossipNetworkBuilder recordArrivalTime(final boolean recordArrivalTime) {
     this.recordArrivalTime = recordArrivalTime;
+    return this;
+  }
+
+  /** Adds a listener of the gossip router's events, such as its inbound and outbound RPCs. */
+  public LibP2PGossipNetworkBuilder routerEventListener(
+      final GossipRouterEventListener routerEventListener) {
+    this.routerEventListeners.add(routerEventListener);
     return this;
   }
 }

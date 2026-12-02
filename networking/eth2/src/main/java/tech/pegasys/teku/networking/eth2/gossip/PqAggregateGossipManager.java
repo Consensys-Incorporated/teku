@@ -13,13 +13,18 @@
 
 package tech.pegasys.teku.networking.eth2.gossip;
 
+import com.google.common.base.Throwables;
+import io.libp2p.pubsub.MessageAlreadySeenException;
 import java.util.Optional;
+import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.networking.eth2.gossip.encoding.GossipEncoding;
 import tech.pegasys.teku.networking.eth2.gossip.topics.GossipTopicName;
 import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
 import tech.pegasys.teku.networking.eth2.gossip.topics.topichandlers.DecodedPrefixFilter;
+import tech.pegasys.teku.networking.eth2.gossip.topics.topichandlers.Eth2TopicHandler;
 import tech.pegasys.teku.networking.eth2.gossip.topics.topichandlers.GossipInFlightLimiter;
 import tech.pegasys.teku.networking.eth2.gossip.topics.topichandlers.PqGossipTiming;
 import tech.pegasys.teku.networking.p2p.gossip.GossipNetwork;
@@ -28,6 +33,8 @@ import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggregateAndProofPq;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
+import tech.pegasys.teku.statetransition.pq.measurement.PqTraffic;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
@@ -80,6 +87,61 @@ public class PqAggregateGossipManager extends AbstractGossipManager<SignedAggreg
     validatableAttestation
         .getPqAggregate()
         .filter(__ -> validatableAttestation.markGossiped())
-        .ifPresent(this::publishMessage);
+        .ifPresent(
+            aggregate -> {
+              if (PqMeasurement.isEnabled()) {
+                publishMeasured(aggregate);
+              } else {
+                publishMessage(aggregate);
+              }
+            });
+  }
+
+  /** Why publishing failed, as the PQ measurement contract names it. */
+  private static String reason(final Throwable error) {
+    return Throwables.getRootCause(error) instanceof MessageAlreadySeenException
+        ? "duplicate_suppressed"
+        : "other";
+  }
+
+  /**
+   * Publishes the aggregate, recording the publish call and its result for the PQ measurement
+   * export, with the message id its receivers see.
+   */
+  private void publishMeasured(final SignedAggregateAndProofPq aggregate) {
+    final Bytes encoded = encode(aggregate);
+    final Eth2TopicHandler<SignedAggregateAndProofPq> topicHandler = getTopicHandler();
+    final Bytes gossipId = topicHandler.prepareMessage(encoded, Optional.empty()).getMessageId();
+    final PqMeasurement.Publication publication =
+        PqMeasurement.publication(
+            topicHandler.getTopic(),
+            gossipId,
+            PqGossipTiming.vote(aggregate),
+            new PqMeasurement.Sizes(
+                aggregate.getSchema().getSszSize(aggregate.getBackingNode()),
+                encoded.size(),
+                aggregate.getMessage().getProof().size()));
+    final SafeFuture<Void> gossip = gossipEncoded(encoded);
+    gossip
+        .handle(
+            (__, error) -> {
+              publication.returned(
+                  Optional.ofNullable(error).map(PqAggregateGossipManager::reason));
+              return null;
+            })
+        .finishStackTrace();
+    logGossipResult(aggregate, gossip).finishStackTrace();
+  }
+
+  @Override
+  public void subscribe() {
+    super.subscribe();
+    PqTraffic.topicSubscribed(getTopicHandler().getTopic());
+  }
+
+  @Override
+  public void unsubscribe() {
+    super.unsubscribe();
+    PqTraffic.topicUnsubscribed(getTopicHandler().getTopic());
   }
 }

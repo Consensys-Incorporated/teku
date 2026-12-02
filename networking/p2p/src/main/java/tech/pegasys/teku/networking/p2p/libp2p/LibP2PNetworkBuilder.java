@@ -33,6 +33,7 @@ import io.libp2p.core.mux.StreamMuxerProtocol;
 import io.libp2p.etc.types.ByteArrayExtKt;
 import io.libp2p.protocol.Identify;
 import io.libp2p.protocol.Ping;
+import io.libp2p.pubsub.gossip.GossipRouterEventListener;
 import io.libp2p.security.noise.NoiseXXSecureChannel;
 import io.libp2p.transport.quic.QuicTransport;
 import io.libp2p.transport.tcp.TcpTransport;
@@ -98,6 +99,7 @@ public class LibP2PNetworkBuilder {
   protected List<? extends RpcHandler<?, ?, ?>> rpcHandlers;
   protected PeerManager peerManager;
   protected boolean recordMessageArrival = DEFAULT_RECORD_MESSAGE_ARRIVAL;
+  protected final List<GossipRouterEventListener> gossipRouterEventListeners = new ArrayList<>();
 
   protected LibP2PNetworkBuilder() {}
 
@@ -303,7 +305,9 @@ public class LibP2PNetworkBuilder {
   }
 
   protected LibP2PGossipNetwork createGossipNetwork() {
-    return createLibP2PGossipNetworkBuilder()
+    final LibP2PGossipNetworkBuilder builder = createLibP2PGossipNetworkBuilder();
+    gossipRouterEventListeners.forEach(builder::routerEventListener);
+    return builder
         .metricsSystem(metricsSystem)
         .gossipConfig(config.getGossipConfig())
         .networkingSpecConfig(networkingSpecConfig)
@@ -463,6 +467,13 @@ public class LibP2PNetworkBuilder {
 
   public LibP2PNetworkBuilder timeProvider(final TimeProvider timeProvider) {
     this.timeProvider = timeProvider;
+    return this;
+  }
+
+  /** Adds a listener of the gossip router's events, such as its inbound and outbound RPCs. */
+  public LibP2PNetworkBuilder gossipRouterEventListener(
+      final GossipRouterEventListener gossipRouterEventListener) {
+    this.gossipRouterEventListeners.add(gossipRouterEventListener);
     return this;
   }
 

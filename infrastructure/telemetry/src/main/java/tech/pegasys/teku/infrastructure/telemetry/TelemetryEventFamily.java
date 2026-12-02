@@ -21,22 +21,38 @@ import java.util.Set;
  * A registered family of telemetry events, enabled together by its selector in {@code
  * --telemetry-events}.
  *
- * <p>Every event name is {@code <selector>.<name>}, and each data field of its events is exported
- * as a {@code <selector>.<field>} log attribute. Before the first event of a family is emitted, its
- * context record ({@link #contextEventName()}) must be published: every record carries the id of
- * the context current when it was emitted.
+ * <p>Every event name is {@code <namespace>.<name>}, and each data field of its events is exported
+ * as a {@code <namespace>.<field>} log attribute. The namespace is the selector unless the family
+ * names another, as the {@code cl} family's {@code eth.cl} does. Before the first event of a family
+ * is emitted, its context record ({@link #contextEventName()}) must be published: every record
+ * carries the id of the context current when it was emitted.
  *
- * @param selector the {@code --telemetry-events} selector, also the attribute namespace
+ * @param selector the {@code --telemetry-events} selector
+ * @param namespace the prefix of the family's event names and data attributes
  * @param contextEventName the event carrying the family's immutable context
  * @param eventNames every event name of the family, including the context event
  */
 public record TelemetryEventFamily(
-    String selector, String contextEventName, Set<String> eventNames) {
+    String selector, String namespace, String contextEventName, Set<String> eventNames) {
 
+  private static final String NAME = "[a-z][a-z0-9_]*";
+
+  /** A family whose namespace is its selector. */
   public TelemetryEventFamily(
       final String selector, final String contextEventName, final Set<String> eventNames) {
-    checkArgument(selector.matches("[a-z][a-z0-9_]*"), "Invalid selector %s", selector);
+    this(selector, selector, contextEventName, eventNames);
+  }
+
+  public TelemetryEventFamily(
+      final String selector,
+      final String namespace,
+      final String contextEventName,
+      final Set<String> eventNames) {
+    checkArgument(selector.matches(NAME), "Invalid selector %s", selector);
+    checkArgument(
+        namespace.matches(NAME + "(\\." + NAME + ")*"), "Invalid namespace %s", namespace);
     this.selector = selector;
+    this.namespace = namespace;
     this.contextEventName = contextEventName;
     this.eventNames = Set.copyOf(eventNames);
     checkArgument(
@@ -46,16 +62,16 @@ public record TelemetryEventFamily(
         selector);
     for (final String eventName : this.eventNames) {
       checkArgument(
-          eventName.startsWith(selector + ".")
-              && eventName.matches("[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+"),
+          eventName.startsWith(namespace + ".")
+              && eventName.substring(namespace.length() + 1).matches(NAME),
           "Invalid event name %s for family %s",
           eventName,
           selector);
     }
   }
 
-  /** The {@code <selector>.} prefix of the family's event names and data attributes. */
+  /** The {@code <namespace>.} prefix of the family's event names and data attributes. */
   public String attributePrefix() {
-    return selector + ".";
+    return namespace + ".";
   }
 }

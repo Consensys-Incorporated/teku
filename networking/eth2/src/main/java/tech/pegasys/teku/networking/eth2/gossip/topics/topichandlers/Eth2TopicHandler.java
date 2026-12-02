@@ -46,6 +46,8 @@ import tech.pegasys.teku.networking.p2p.gossip.TopicHandler;
 import tech.pegasys.teku.networking.p2p.libp2p.config.LibP2PParamsFactory;
 import tech.pegasys.teku.service.serviceutils.ServiceCapacityExceededException;
 import tech.pegasys.teku.spec.config.NetworkingSpecConfig;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.pq.timing.PqTiming;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
@@ -66,6 +68,8 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
   private final DecodedPrefixFilter decodedPrefixFilter;
   private final GossipInFlightLimiter inFlightLimiter;
   private final Optional<PqGossipTiming<MessageT>> pqGossipTiming;
+  // the CL object telemetry kind of the messages of this topic, if they're measured
+  private final Optional<ClMeasurement.ObjectKind> clObjectKind;
   final TimeProvider timeProvider;
 
   // every slot of mainnet config
@@ -165,6 +169,7 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
     this.debugDataDumper = debugDataDumper;
     this.timeProvider = recentChainData.getStore();
     this.topic = GossipTopics.getTopic(forkDigest, topicName, gossipEncoding);
+    this.clObjectKind = ClMeasurement.ObjectKind.forTopicName(topicName);
   }
 
   public Eth2TopicHandler(
@@ -196,12 +201,22 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
     // stamped after the seen cache and before decoding, where the other clients stamp receipts
     final PqTiming.Receipt receipt =
         pqGossipTiming.isPresent() ? PqTiming.receipt() : PqTiming.noReceipt();
+    final PqMeasurement.AggregateAttempt attempt =
+        pqGossipTiming.isPresent() && pqGossipTiming.get().isMeasured()
+            ? PqMeasurement.aggregateReceived(getTopic(), message.getMessageId())
+            : PqMeasurement.AggregateAttempt.NOOP;
+    final ClMeasurement.Processing processing =
+        clObjectKind.isPresent() && ClMeasurement.isEnabled()
+            ? ClMeasurement.received(clObjectKind.get(), getTopic(), message.getMessageId())
+            : ClMeasurement.Processing.NOOP;
     // kept from computing the message id, so this doesn't uncompress the payload again
     final Optional<DecodedMessagePrefix> decodedMessagePrefix = message.getDecodedMessagePrefix();
     // a message that can't be uncompressed is still queued, so decoding rejects it
     if (decodedMessagePrefix.isPresent()
         && !decodedPrefixFilter.shouldProcess(decodedMessagePrefix.get().prefix())) {
       LOG.trace("Ignoring message for topic {} before decoding it", this::getTopic);
+      attempt.endedEarly("precheck", "ignored", "early_gate");
+      processing.ended("ignored", "none");
       return SafeFuture.completedFuture(ValidationResult.Ignore);
     }
     final long messageBytes =
@@ -219,38 +234,94 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
                   inFlightLimiter.takeDiscardedSinceLastReport(),
                   getTopic(),
                   inFlightLimiter.getMaxInFlightBytes()));
+      attempt.endedEarly("queue", "dropped", "queue_full");
+      processing.ended("dropped", "queue_full");
       return SafeFuture.completedFuture(ValidationResult.Ignore);
     }
-    return queueForProcessing(message, messageBytes, receipt)
+    return queueForProcessing(message, messageBytes, receipt, attempt, processing)
         .alwaysRun(() -> inFlightLimiter.release(messageBytes));
   }
 
   private SafeFuture<ValidationResult> queueForProcessing(
       final PreparedGossipMessage message,
       final long messageBytes,
-      final PqTiming.Receipt receipt) {
+      final PqTiming.Receipt receipt,
+      final PqMeasurement.AggregateAttempt attempt,
+      final ClMeasurement.Processing processing) {
+    attempt.queued();
+    processing.admitted();
     // SSZ decode on the async runner to avoid blocking the single gossipsub event thread
     return asyncRunner
         .runAsync(
             () -> {
-              final MessageT deserialized = deserialize(message);
+              final MessageT deserialized;
+              processing.decodeStarted();
+              try {
+                deserialized = deserialize(message);
+              } catch (final DecodingException | RuntimeException e) {
+                attempt.endedEarly("decode", "rejected", "decode_error");
+                processing.decodeFailed();
+                throw e;
+              }
+              processing.decoded(deserialized);
               recordReceipt(receipt, deserialized, message, messageBytes);
+              describeMeasuredAggregate(attempt, deserialized, message, messageBytes);
               if (!forkValidator.isValid(deserialized)) {
+                attempt.endedEarly("precheck", "rejected", "early_gate");
+                processing.ended("rejected", "invalid");
                 return SafeFuture.completedFuture(
                     GossipSubValidationUtil.fromInternalValidationResult(
                         InternalValidationResult.reject("Incorrect spec milestone")));
               }
+              processing.validationStarted();
               return processor
                   .process(deserialized, message.getArrivalTimestamp())
                   .thenApply(
                       internalValidation -> {
                         receipt.validated(timingOutcome(internalValidation));
+                        attempt.validated(PqMeasurement.outcome(internalValidation));
+                        processing.validated(internalValidation);
                         processMessage(internalValidation, message);
                         return GossipSubValidationUtil.fromInternalValidationResult(
                             internalValidation);
                       });
             })
-        .exceptionally(error -> handleMessageProcessingError(message, error));
+        .exceptionally(
+            error -> {
+              attempt.failed();
+              if (ExceptionUtil.hasCause(error, RejectedExecutionException.class)) {
+                processing.ended("dropped", "queue_full");
+              } else {
+                processing.ended("error", "other");
+              }
+              return handleMessageProcessingError(message, error);
+            });
+  }
+
+  /**
+   * Describes a decoded aggregate for the PQ measurement export, whatever its validity, whose
+   * validator then records when its expensive phase starts.
+   */
+  private void describeMeasuredAggregate(
+      final PqMeasurement.AggregateAttempt attempt,
+      final MessageT deserialized,
+      final PreparedGossipMessage message,
+      final long messageBytes) {
+    if (!attempt.isRecording() || pqGossipTiming.isEmpty()) {
+      return;
+    }
+    final PqGossipTiming<MessageT> timing = pqGossipTiming.get();
+    timing
+        .measuredVote(deserialized)
+        .ifPresent(
+            vote ->
+                attempt.decoded(
+                    deserialized,
+                    vote,
+                    new PqMeasurement.Sizes(
+                        (int) messageBytes,
+                        message.getOriginalMessage().size(),
+                        timing.measuredProofBytes(deserialized))));
   }
 
   private void recordReceipt(

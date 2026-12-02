@@ -14,10 +14,15 @@
 package tech.pegasys.teku.networking.eth2.gossip;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Throwables;
+import io.libp2p.pubsub.MessageAlreadySeenException;
+import io.libp2p.pubsub.NoPeersForOutboundMessageException;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
@@ -176,21 +181,73 @@ public abstract class AbstractGossipManager<T extends SszData> implements Gossip
    * was succeeded (sent to at least one peer) or failed.
    */
   protected SafeFuture<Void> publishMessageWithFeedback(final T message) {
-    return channel
-        .map(c -> c.gossip(gossipEncoding.encode(message)))
-        .orElse(SafeFuture.failedFuture(new IllegalStateException("Gossip channel not available")))
+    return logGossipResult(message, gossipEncoded(encode(message)));
+  }
+
+  /**
+   * Publishes the message as {@link #publishMessageWithFeedback} does, telling the telemetry when
+   * the gossip library's publish call is invoked and what it returned: empty on success, or why it
+   * failed, see {@link #publicationFailure}, or encode_error.
+   */
+  protected SafeFuture<Void> publishMessageMeasured(
+      final T message, final Runnable invoked, final Consumer<Optional<String>> returned) {
+    final Bytes encoded;
+    try {
+      encoded = encode(message);
+    } catch (final RuntimeException e) {
+      returned.accept(Optional.of("encode_error"));
+      throw e;
+    }
+    invoked.run();
+    final SafeFuture<Void> gossip = gossipEncoded(encoded);
+    gossip
         .handle(
-            (__, err) -> {
-              if (err != null) {
-                gossipFailureLogger.log(err, getSlotForMessage.apply(message));
-              } else {
-                LOG.trace(
-                    "Successfully gossiped message with root {} on {}",
-                    message::hashTreeRoot,
-                    topicHandler::getTopic);
-              }
+            (__, error) -> {
+              returned.accept(
+                  Optional.ofNullable(error).map(AbstractGossipManager::publicationFailure));
               return null;
-            });
+            })
+        .finishStackTrace();
+    return logGossipResult(message, gossip);
+  }
+
+  /** Why a gossip publication failed, as the CL object telemetry contract names it. */
+  static String publicationFailure(final Throwable error) {
+    final Throwable cause = Throwables.getRootCause(error);
+    if (cause instanceof MessageAlreadySeenException) {
+      return "duplicate";
+    }
+    if (cause instanceof NoPeersForOutboundMessageException) {
+      return "no_peers";
+    }
+    return "other";
+  }
+
+  protected Bytes encode(final T message) {
+    return gossipEncoding.encode(message);
+  }
+
+  /** Publishes an encoded message, giving the gossip library's result. */
+  protected SafeFuture<Void> gossipEncoded(final Bytes encoded) {
+    return channel
+        .map(c -> c.gossip(encoded))
+        .orElse(SafeFuture.failedFuture(new IllegalStateException("Gossip channel not available")));
+  }
+
+  /** Logs a publication's result, completing once it is known, never exceptionally. */
+  protected SafeFuture<Void> logGossipResult(final T message, final SafeFuture<Void> gossip) {
+    return gossip.handle(
+        (__, err) -> {
+          if (err != null) {
+            gossipFailureLogger.log(err, getSlotForMessage.apply(message));
+          } else {
+            LOG.trace(
+                "Successfully gossiped message with root {} on {}",
+                message::hashTreeRoot,
+                topicHandler::getTopic);
+          }
+          return null;
+        });
   }
 
   @Override

@@ -40,6 +40,7 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggreg
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.util.SeenAggregatesCache;
 import tech.pegasys.teku.statetransition.validation.AggregateAttestationValidator.DataHashAndCommitteeIndex;
 
@@ -106,11 +107,14 @@ public class AggregateAttestationValidatorPq {
       return completedFuture(ignore("Ignoring duplicate aggregate"));
     }
 
+    // Past the cheap gates: the state checks and cryptography follow
+    PqMeasurement.aggregateValidationStarted(signedAggregate);
     return gossipValidationHelper
         .getStateForAttestationValidation(data)
         .thenCompose(
             maybeState -> {
               if (maybeState.isEmpty()) {
+                PqMeasurement.aggregateStateMissing(signedAggregate);
                 return completedFuture(ignore("No state to validate the aggregate against"));
               }
               final InternalValidationResult pqResult =
@@ -163,6 +167,7 @@ public class AggregateAttestationValidatorPq {
     }
     // [REJECT] The number of aggregation bits matches the committee size
     final IntList committee = spec.getBeaconCommittee(state, data.getSlot(), committeeIndex);
+    PqMeasurement.aggregateCommittee(signedAggregate, committee.size());
     if (aggregate.getAggregationBits().size() != committee.size()) {
       return reject(
           "Aggregation bits length %s does not match committee size %s",
@@ -195,7 +200,9 @@ public class AggregateAttestationValidatorPq {
     }
     // [REJECT] The aggregate stark is valid
     final Bytes proof = aggregateAndProof.getProof();
-    if (!attestationUtil.isValidAggregateProof(state, aggregate, proof).isSuccessful()) {
+    if (!PqMeasurement.timeAggregateProofVerification(
+        signedAggregate,
+        () -> attestationUtil.isValidAggregateProof(state, aggregate, proof).isSuccessful())) {
       return reject("Aggregate proof is invalid");
     }
     attestation.setAggregateProof(proof);

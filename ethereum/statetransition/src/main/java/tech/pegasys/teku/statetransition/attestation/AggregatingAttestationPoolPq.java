@@ -30,7 +30,9 @@ import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes;
@@ -63,6 +65,9 @@ import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.statetransition.attestation.MergedProofCache.Claim;
 import tech.pegasys.teku.statetransition.attestation.MergedProofCache.MergedProof;
+import tech.pegasys.teku.statetransition.pq.measurement.PqDuties;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
+import tech.pegasys.teku.statetransition.pq.measurement.Workload;
 import tech.pegasys.teku.statetransition.pq.timing.PqTiming;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
@@ -191,13 +196,25 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
    * are not kept.
    */
   @Override
-  public synchronized void add(final ValidatableAttestation attestation) {
+  public void add(final ValidatableAttestation attestation) {
+    final int kept = keep(attestation);
+    // Completes the measurement of a received aggregate, now it's usable or not
+    attestation
+        .getPqAggregate()
+        .ifPresent(message -> PqMeasurement.aggregatePooled(message, kept >= 0, kept));
+  }
+
+  /**
+   * Keeps the attestation, giving how many of its attesters and proofs are new to the pool, or -1
+   * when the pool can't keep it.
+   */
+  private synchronized int keep(final ValidatableAttestation attestation) {
     if (!(attestation.getAttestation() instanceof AttestationPq aggregate)) {
-      return;
+      return -1;
     }
     final Optional<Bytes32> shufflingSeed = attestation.getCommitteeShufflingSeed();
     if (shufflingSeed.isEmpty()) {
-      return;
+      return -1;
     }
     final AttestationData data = aggregate.getData();
     final Bytes32 dataRoot = data.hashTreeRoot();
@@ -220,7 +237,7 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
                         data, committeeIndex, bits.size(), shufflingSeed.get()));
     if (bits.size() != committee.committeeSize
         || !committee.shufflingSeed.equals(shufflingSeed.get())) {
-      return;
+      return -1;
     }
     if (attestation.getUnconvertedAttestation() instanceof SingleAttestationPq single) {
       final int position = bits.streamAllSetBits().findFirst().orElseThrow();
@@ -229,12 +246,17 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
               new SingleSignature(single.getAttesterIndex().intValue(), single.getSignature()))
           == null) {
         size++;
+        return 1;
       }
-    } else {
-      attestation
-          .getAggregateProof()
-          .ifPresent(proof -> size += committee.addAggregate(new ProvenAggregate(bits, proof)));
+      return 0;
     }
+    final Optional<Bytes> proof = attestation.getAggregateProof();
+    if (proof.isEmpty()) {
+      return -1;
+    }
+    final int added = committee.addAggregate(new ProvenAggregate(bits, proof.get()));
+    size += added;
+    return added;
   }
 
   @Override
@@ -290,7 +312,33 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
     final MergeResult merged =
         mergesAhead ? mergedAhead(blockSlot, selected) : merge(blockSlot, selected);
     recordProposalSnapshot(blockSlot, merged);
+    noteProposalSelection(stateAtBlockSlot, merged);
     return merged;
+  }
+
+  /** Records what the block's proposal duty selected, for the PQ telemetry. */
+  private void noteProposalSelection(final BeaconState stateAtBlockSlot, final MergeResult merged) {
+    if (!PqMeasurement.isEnabled()) {
+      return;
+    }
+    final SortedMap<UInt64, Long> claimsBySlot = new TreeMap<>();
+    merged
+        .included()
+        .forEach(
+            data ->
+                claimsBySlot.merge(
+                    data.data().getSlot(),
+                    data.committees().stream()
+                        .mapToLong(committee -> committee.claims().size())
+                        .sum(),
+                    Long::sum));
+    PqDuties.proposalSelected(
+        stateAtBlockSlot.getSlot(),
+        // the parent's header, its state root filled in by the slot's processing
+        stateAtBlockSlot.getLatestBlockHeader().hashTreeRoot(),
+        merged.included().size(),
+        claimsBySlot,
+        merged.operationId().stream().toList());
   }
 
   /**
@@ -308,7 +356,12 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
     final Optional<MergedProof> ahead = mergedProofs.findLargestWithin(blockSlot, available);
     if (ahead.isPresent()) {
       return new MergeResult(
-          ahead.get().included(), ahead.get().proof(), 0, ahead.get().round(), 0);
+          ahead.get().included(),
+          ahead.get().proof(),
+          0,
+          ahead.get().round(),
+          0,
+          ahead.get().operationId());
     }
     for (final SelectedData data : selected) {
       for (final SelectedCommittee committee : data.committees()) {
@@ -318,11 +371,12 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
               committee.networkProof().get(),
               0,
               0,
-              0);
+              0,
+              Optional.empty());
         }
       }
     }
-    return new MergeResult(List.of(), Bytes.EMPTY, 0, 0, 0);
+    return new MergeResult(List.of(), Bytes.EMPTY, 0, 0, 0, Optional.empty());
   }
 
   private List<SelectedData> selectForBlock(
@@ -395,16 +449,22 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
     if (starkProver.isIncrementallyMergeable()) {
       return mergeIncrementally(blockSlot, selected, Optional.empty());
     }
+    final PqMeasurement.Plan plan = PqMeasurement.plan(blockSlot);
     final List<ProvenStatements> proofs =
         selected.stream()
             .flatMap(data -> data.committees().stream())
             .map(
-                committee ->
-                    new ProvenStatements(
-                        List.of(committee.statement()), proveForBlock(blockSlot, committee)))
+                committee -> {
+                  final Proof proof = proveForBlock(blockSlot, committee, plan);
+                  proof.ready("intermediate", committee);
+                  return new ProvenStatements(List.of(committee.statement()), proof.bytes());
+                })
             .toList();
-    return new MergeResult(
-        selected, mergeProofs(blockSlot, 1, proofs, selected.size()), proofs.size(), 1, 0);
+    final Set<Claim> claims = new HashSet<>();
+    selected.forEach(data -> data.committees().forEach(c -> claims.addAll(c.claims())));
+    final Merged merged = mergeProofs(blockSlot, 1, proofs, selected, plan, Optional.empty());
+    merged.operation().ready("proposal", Optional.of(claimsOf(proofs, claims, Set.of())), true);
+    return new MergeResult(selected, merged.proof(), proofs.size(), 1, 0, merged.operation().id());
   }
 
   /**
@@ -426,6 +486,7 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
     selected.forEach(data -> data.committees().forEach(c -> available.addAll(c.claims())));
     final Optional<MergedProof> earlier = mergedProofs.findLargestWithin(blockSlot, available);
     final Set<Claim> earlierClaims = earlier.map(MergedProof::claims).orElse(Set.of());
+    final PqMeasurement.Plan plan = PqMeasurement.plan(blockSlot);
     final long overlapping =
         selected.stream()
             .flatMap(data -> data.committees().stream())
@@ -458,13 +519,13 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
           leftOut++;
           continue;
         }
-        final Optional<Bytes> proof = proofFor(blockSlot, committee, provingDeadlineMillis);
+        final Optional<Bytes> proof = proofFor(blockSlot, committee, provingDeadlineMillis, plan);
         if (proof.isEmpty()) {
           if (required) {
             LOG.debug(
                 "Not merging ahead of the block at slot {}: out of time to prove a committee",
                 blockSlot);
-            return new MergeResult(List.of(), Bytes.EMPTY, 0, 0, 0);
+            return new MergeResult(List.of(), Bytes.EMPTY, 0, 0, 0, Optional.empty());
           }
           unproven++;
           continue;
@@ -497,13 +558,23 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
           earlier.map(MergedProof::proof).orElse(Bytes.EMPTY),
           0,
           earlier.map(MergedProof::round).orElse(0),
-          0);
+          0,
+          earlier.flatMap(MergedProof::operationId));
     }
 
     final int round = earlier.map(MergedProof::round).orElse(0) + 1;
-    final Bytes proof = mergeProofs(blockSlot, round, children, included.size());
-    mergedProofs.add(blockSlot, new MergedProof(claims, statements, proof, round, included));
-    return new MergeResult(included, proof, fresh, round, leftOut);
+    final Merged merged =
+        mergeProofs(
+            blockSlot, round, children, included, plan, earlier.flatMap(MergedProof::operationId));
+    mergedProofs.add(
+        blockSlot,
+        new MergedProof(
+            claims, statements, merged.proof(), round, included, merged.operation().id()));
+    merged
+        .operation()
+        .ready("proposal", Optional.of(claimsOf(children, claims, earlierClaims)), true);
+    return new MergeResult(
+        included, merged.proof(), fresh, round, leftOut, merged.operation().id());
   }
 
   /**
@@ -513,7 +584,8 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
   private Optional<Bytes> proofFor(
       final UInt64 blockSlot,
       final SelectedCommittee committee,
-      final Optional<Long> provingDeadlineMillis) {
+      final Optional<Long> provingDeadlineMillis,
+      final PqMeasurement.Plan plan) {
     if (committee.networkProof().isPresent()) {
       return committee.networkProof();
     }
@@ -521,9 +593,10 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
         && timeProvider.getTimeInMillis().longValue() >= provingDeadlineMillis.get()) {
       return Optional.empty();
     }
-    final Bytes proof = proveForBlock(blockSlot, committee);
-    keepProvenAggregate(committee, proof);
-    return Optional.of(proof);
+    final Proof proof = proveForBlock(blockSlot, committee, plan);
+    keepProvenAggregate(committee, proof.bytes());
+    proof.ready("intermediate", committee);
+    return Optional.of(proof.bytes());
   }
 
   /**
@@ -548,26 +621,64 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
     return asyncRunner.isPresent() && starkProver.isIncrementallyMergeable();
   }
 
-  /** Merges the proofs, timed as merge round {@code round} for the block when there are several. */
-  private Bytes mergeProofs(
+  /**
+   * Merges the proofs of the {@code included} attestations, timed as merge round {@code round} for
+   * the block when there are several.
+   *
+   * @param baseline the operation that made the earlier merged proof among the children, if any
+   */
+  private Merged mergeProofs(
       final UInt64 blockSlot,
       final int round,
       final List<ProvenStatements> children,
-      final int records) {
+      final List<SelectedData> included,
+      final PqMeasurement.Plan plan,
+      final Optional<String> baseline) {
     if (children.size() < 2) {
       // a single proof is used as it is, without a backend call
-      return starkProver.mergeProofs(children);
+      return new Merged(starkProver.mergeProofs(children), PqMeasurement.Operation.NOOP);
     }
     final Map<String, Object> fields = new LinkedHashMap<>();
     fields.put("input_proof_count", children.size());
-    fields.put("records", records);
-    fields.put(
-        "claims",
-        children.stream()
-            .mapToInt(c -> c.statements().stream().mapToInt(st -> st.pubkeys().size()).sum())
-            .sum());
-    return PqTiming.job("initial", blockSlot, proposalReferenceSlot(blockSlot), round)
-        .run(fields, () -> starkProver.mergeProofs(children));
+    fields.put("records", included.size());
+    fields.put("claims", claimSum(children));
+    final PqMeasurement.Operation operation =
+        PqMeasurement.operation(
+            () ->
+                Workload.merge(
+                    plan,
+                    included.stream().map(data -> data.data().getSlot()).toList(),
+                    children.size(),
+                    (int)
+                        children.stream()
+                            .flatMap(child -> child.statements().stream())
+                            .map(XmssAggregateStatement::message)
+                            .distinct()
+                            .count(),
+                    baseline));
+    final Bytes proof =
+        PqTiming.job("initial", blockSlot, proposalReferenceSlot(blockSlot), round)
+            .run(fields, () -> operation.run(() -> starkProver.mergeProofs(children)));
+    return new Merged(proof, operation);
+  }
+
+  private static int claimSum(final List<ProvenStatements> children) {
+    return children.stream()
+        .mapToInt(c -> c.statements().stream().mapToInt(st -> st.pubkeys().size()).sum())
+        .sum();
+  }
+
+  /** A merge's claim counts: its output is the union of its children's claims. */
+  private static PqMeasurement.Claims claimsOf(
+      final List<ProvenStatements> children,
+      final Set<Claim> claims,
+      final Set<Claim> baselineClaims) {
+    return new PqMeasurement.Claims(
+        claimSum(children),
+        claims.size(),
+        baselineClaims.size(),
+        claims.size(),
+        claims.size() - baselineClaims.size());
   }
 
   private void recordProposalSnapshot(final UInt64 blockSlot, final MergeResult merged) {
@@ -601,24 +712,46 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
   }
 
   /** A committee's proof for a block: its network proof, or proved now from its signatures. */
-  private Bytes proveForBlock(final UInt64 blockSlot, final SelectedCommittee committee) {
+  private Proof proveForBlock(
+      final UInt64 blockSlot, final SelectedCommittee committee, final PqMeasurement.Plan plan) {
     return prove(
         committee,
         PqTiming.job("fallback", blockSlot, proposalReferenceSlot(blockSlot)),
-        Map.of("signatures", committee.signatures().size()));
+        Map.of("signatures", committee.signatures().size()),
+        Optional.of(plan));
   }
 
-  private Bytes prove(
-      final SelectedCommittee committee, final PqTiming.Job job, final Map<String, Object> fields) {
-    return committee
-        .networkProof()
-        .orElseGet(
+  /**
+   * The committee's network proof, or one proved now from its single attestations, for its
+   * aggregation duty when {@code plan} is empty, or for a block proof.
+   */
+  private Proof prove(
+      final SelectedCommittee committee,
+      final PqTiming.Job job,
+      final Map<String, Object> fields,
+      final Optional<PqMeasurement.Plan> plan) {
+    if (committee.networkProof().isPresent()) {
+      return new Proof(committee.networkProof().get(), PqMeasurement.Operation.NOOP);
+    }
+    final PqMeasurement.Operation operation =
+        PqMeasurement.operation(
             () ->
-                job.run(
-                    fields,
+                Workload.committee(
+                    committee.source().data.getSlot(),
+                    committee.committeeIndex(),
+                    committee.committeesPerSlot(),
+                    committee.committeeSize(),
+                    committee.signatures().size(),
+                    plan));
+    final Bytes proof =
+        job.run(
+            fields,
+            () ->
+                operation.run(
                     () ->
                         starkProver.proveAggregates(
                             List.of(committee.statement()), List.of(committee.signatures()))));
+    return new Proof(proof, operation);
   }
 
   /**
@@ -729,7 +862,7 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
       final List<SelectedData> selected,
       final Optional<Long> provingDeadlineMillis) {
     if (selected.isEmpty()) {
-      return new MergeResult(List.of(), Bytes.EMPTY, 0, 0, 0);
+      return new MergeResult(List.of(), Bytes.EMPTY, 0, 0, 0, Optional.empty());
     }
     final long start = System.currentTimeMillis();
     final MergeResult merged = mergeIncrementally(blockSlot, selected, provingDeadlineMillis);
@@ -792,9 +925,11 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
               fields.put("committee", selected.committeeIndex());
               fields.put("signatures", selected.signatures().size());
               fields.put("committee_size", selected.committeeSize());
-              final Bytes proof = prove(selected, PqTiming.job("committee", slot, slot), fields);
+              final Proof proof =
+                  prove(selected, PqTiming.job("committee", slot, slot), fields, Optional.empty());
+              proof.ready("committee", selected);
               return new MeasuredProof(
-                  List.of(selected.statement()), proof, selected.claims().size(), 1, 0);
+                  List.of(selected.statement()), proof.bytes(), selected.claims().size(), 1, 0);
             });
   }
 
@@ -969,6 +1104,7 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
       final Bytes32 attestationHashTreeRoot, final UInt64 committeeIndex) {
     final Optional<CommitteeCandidate> singles;
     final Optional<PreparedAggregate> prepared;
+    final UInt64 slot;
     synchronized (this) {
       final Optional<CommitteeAttestations> committee =
           findCommittee(attestationHashTreeRoot, Optional.of(committeeIndex));
@@ -979,6 +1115,7 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
             attestationHashTreeRoot);
         return SafeFuture.completedFuture(Optional.empty());
       }
+      slot = committee.get().data.getSlot();
       singles = committee.get().getSinglesCandidate();
       prepared =
           Optional.ofNullable(preparedAggregates.get(committee.get().data.getSlot()))
@@ -993,6 +1130,8 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
             "No aggregate for committee {} at slot {}: no single attestations",
             committeeIndex,
             committee.get().data.getSlot());
+        PqDuties.committeeEnded(
+            committee.get().data.getSlot(), committeeIndex.intValue(), "no_inputs", "no_inputs");
         return SafeFuture.completedFuture(Optional.empty());
       }
       if (committee.get().hasAggregateCovering(attesters.get())) {
@@ -1001,11 +1140,23 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
             committeeIndex,
             committee.get().data.getSlot(),
             attesters.get().cardinality());
+        PqDuties.committeeEnded(
+            committee.get().data.getSlot(),
+            committeeIndex.intValue(),
+            "suppressed",
+            "already_covered");
         return SafeFuture.completedFuture(Optional.empty());
       }
     }
     if (prepared.isEmpty()) {
-      return SafeFuture.of(() -> proveAggregate(singles.orElseThrow()));
+      // collected now, nothing having been prepared at the cutoff for this data
+      final int attesterCount = singles.orElseThrow().attesterCount();
+      PqDuties.committeeCollected(
+          singles.get().committee().data.getSlot(),
+          committeeIndex.intValue(),
+          attesterCount,
+          attesterCount);
+      return proveForDuty(slot, committeeIndex, singles.orElseThrow());
     }
     return prepared
         .get()
@@ -1014,9 +1165,26 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
         .exceptionallyCompose(
             error -> {
               LOG.debug("Proving an aggregate at the collection cutoff failed", error);
-              return singles.isPresent()
-                  ? SafeFuture.of(() -> proveAggregate(singles.get()))
-                  : SafeFuture.completedFuture(Optional.empty());
+              if (singles.isEmpty()) {
+                PqDuties.committeeEnded(slot, committeeIndex.intValue(), "failed", "backend_error");
+                return SafeFuture.completedFuture(Optional.empty());
+              }
+              return proveForDuty(slot, committeeIndex, singles.get());
+            });
+  }
+
+  /**
+   * Proves the candidate's aggregate now, for the committee duty at {@code slot}: failed when there
+   * is no state to prove it with. A proving error fails the returned future.
+   */
+  private SafeFuture<Optional<PqAggregate>> proveForDuty(
+      final UInt64 slot, final UInt64 committeeIndex, final CommitteeCandidate candidate) {
+    return SafeFuture.of(() -> proveAggregate(candidate))
+        .thenPeek(
+            aggregate -> {
+              if (aggregate.isEmpty()) {
+                PqDuties.committeeEnded(slot, committeeIndex.intValue(), "failed", "missing_state");
+              }
             });
   }
 
@@ -1034,9 +1202,13 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
               fields.put("committee", selected.committeeIndex());
               fields.put("signatures", selected.signatures().size());
               fields.put("committee_size", selected.committeeSize());
-              return new PqAggregate(
-                  candidate.toAttestation(getAttestationSchema(candidate)),
-                  prove(selected, PqTiming.job("committee", slot, slot), fields));
+              final Proof proof =
+                  prove(selected, PqTiming.job("committee", slot, slot), fields, Optional.empty());
+              final PqAggregate aggregate =
+                  new PqAggregate(
+                      candidate.toAttestation(getAttestationSchema(candidate)), proof.bytes());
+              proof.ready("committee", selected);
+              return aggregate;
             });
   }
 
@@ -1153,6 +1325,8 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
                             .map(candidate -> Map.entry(dataRoot, candidate))
                             .stream())
                 .max(Comparator.comparingInt(entry -> entry.getValue().attesterCount()));
+        final int attesterCount = best.map(entry -> entry.getValue().attesterCount()).orElse(0);
+        PqDuties.committeeCollected(slot, committeeIndex, attesterCount, attesterCount);
         if (best.isEmpty()
             || best.get().getValue().committee().hasAggregateCovering(best.get().getValue().bits)) {
           continue;
@@ -1293,12 +1467,30 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
       return;
     }
     final AsyncRunner runner = asyncRunner.get();
+    noteProposalDuty(slot.increment());
     if (isPq(slot) && hasLocalAggregationDuties(slot)) {
       scheduleAggregatePreparation(runner, slot);
     }
     if (starkProver.isIncrementallyMergeable()) {
       runner.runAsync(() -> prepareBlockProof(slot.increment())).finishError(LOG);
     }
+  }
+
+  /** Records this node's duty to propose the block at {@code blockSlot}, for the PQ telemetry. */
+  private void noteProposalDuty(final UInt64 blockSlot) {
+    if (!PqMeasurement.isEnabled() || !isPq(blockSlot)) {
+      return;
+    }
+    recentChainData
+        .isBlockProposerConnected(blockSlot)
+        .thenAccept(
+            isProposing -> {
+              if (isProposing) {
+                PqDuties.proposalKnown(
+                    blockSlot, TimeUnit.MILLISECONDS.toNanos(slotStartMillis(blockSlot)));
+              }
+            })
+        .finishError(LOG);
   }
 
   private synchronized boolean hasLocalAggregationDuties(final UInt64 slot) {
@@ -1363,7 +1555,27 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
    *     a later merge can add; 0 when nothing new was merged
    */
   private record MergeResult(
-      List<SelectedData> included, Bytes proof, int merged, int round, int leftOut) {}
+      List<SelectedData> included,
+      Bytes proof,
+      int merged,
+      int round,
+      int leftOut,
+      Optional<String> operationId) {}
+
+  /** A proof and the backend call that made it, a no-op one when there was none. */
+  private record Proof(Bytes bytes, PqMeasurement.Operation operation) {
+
+    /** The proof of {@code committee} is installed for its consumer, {@code readyKind}. */
+    void ready(final String readyKind, final SelectedCommittee committee) {
+      operation.ready(
+          readyKind,
+          Optional.of(PqMeasurement.Claims.outputOnly(committee.claims().size())),
+          false);
+    }
+  }
+
+  /** A merged proof and the backend call that merged it, a no-op one when there was none. */
+  private record Merged(Bytes proof, PqMeasurement.Operation operation) {}
 
   private record PreparedKey(Bytes32 dataRoot, int committeeIndex) {}
 
@@ -1378,6 +1590,7 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
       CommitteeAttestations source,
       int committeeIndex,
       int committeeSize,
+      int committeesPerSlot,
       BitSet bits,
       XmssAggregateStatement statement,
       Set<Claim> claims,
@@ -1443,11 +1656,24 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
           committee,
           committee.committeeIndex,
           committee.committeeSize,
+          PqMeasurement.isEnabled() ? committeesPerSlot(state, committee.data.getSlot()) : 0,
           bits,
           statement,
           Claim.of(statement),
           networkProof,
           signatures);
+    }
+
+    /**
+     * The committees per slot at {@code slot}, for the PQ measurement export; from the state's
+     * epoch when it's too far behind to tell.
+     */
+    private int committeesPerSlot(final BeaconState state, final UInt64 slot) {
+      try {
+        return spec.getCommitteeCountPerSlot(state, spec.computeEpochAtSlot(slot)).intValue();
+      } catch (final IllegalArgumentException e) {
+        return spec.getCommitteeCountPerSlot(state, spec.getCurrentEpoch(state)).intValue();
+      }
     }
 
     /**
