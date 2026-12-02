@@ -310,6 +310,24 @@ public class TekuConfiguration {
         }
       }
 
+      // A database switched to state diff storage by its marker alone is not known here
+      if (syncConfig.isReconstructHistoricStatesEnabled()
+          && storageConfiguration.getStateDiffDagConfig().enabled()) {
+        throw new InvalidConfigurationException(
+            "Cannot reconstruct historic states with state diff storage: the integration is not"
+                + " available yet");
+      }
+
+      // State diff storage keeps every finalized state from the start of its history. The storage
+      // refuses the same at the database's open, also for a database switched by its marker alone
+      if (storageConfiguration.getStateDiffDagConfig().enabled()
+          && storageConfiguration.getDataStorageMode().storesFinalizedStates()
+          && storageConfiguration.getRetainedSlots() > 0) {
+        throw new InvalidConfigurationException(
+            "Cannot keep a limited number of finalized states with state diff storage: remove"
+                + " --Xdata-storage-archive-finalized-states-retained");
+      }
+
       if (storageConfiguration.getRetainedSlots() > 0) {
         if (!storageConfiguration.getDataStorageMode().storesFinalizedStates()) {
           throw new InvalidConfigurationException(

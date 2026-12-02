@@ -28,6 +28,7 @@ import tech.pegasys.teku.config.TekuConfiguration;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.storage.server.DatabaseVersion;
+import tech.pegasys.teku.storage.server.StateDiffDagConfig;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
 
 public class BeaconNodeDataOptionsTest extends AbstractBeaconNodeCommandTest {
@@ -157,6 +158,21 @@ public class BeaconNodeDataOptionsTest extends AbstractBeaconNodeCommandTest {
                     .build())
         .isInstanceOf(InvalidConfigurationException.class)
         .hasMessage("Cannot reconstruct historic states without using ARCHIVE data storage mode");
+  }
+
+  @Test
+  void stateDiffs_expectInvalidReconstructHistoricStatesValue() {
+    assertThatThrownBy(
+            () ->
+                createConfigBuilder()
+                    .eth2NetworkConfig(b -> b.customGenesisState(GENESIS_STATE))
+                    .storageConfiguration(b -> b.dataStorageMode(ARCHIVE).stateDiffsEnabled(true))
+                    .sync(b -> b.reconstructHistoricStatesEnabled(true))
+                    .build())
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessage(
+            "Cannot reconstruct historic states with state diff storage: the integration is not"
+                + " available yet");
   }
 
   @Test
@@ -290,5 +306,53 @@ public class BeaconNodeDataOptionsTest extends AbstractBeaconNodeCommandTest {
   void forceClearDb_shouldUseFallbackValue() {
     final TekuConfiguration tekuConfig = getTekuConfigurationFromArguments("--force-clear-db");
     assertThat(tekuConfig.storageConfiguration().isForceClearDb()).isEqualTo(true);
+  }
+
+  @Test
+  void stateDiffsDefaultOff() {
+    final TekuConfiguration tekuConfig = getTekuConfigurationFromArguments();
+    assertThat(tekuConfig.storageConfiguration().getStateDiffDagConfig().enabled()).isFalse();
+    assertThat(tekuConfig.beaconChain().storeConfig().isStateDiffsEnabled()).isFalse();
+  }
+
+  @Test
+  void stateDiffsFlagEnables() {
+    final TekuConfiguration tekuConfig =
+        getTekuConfigurationFromArguments("--Xdata-storage-state-diffs");
+    assertThat(tekuConfig.storageConfiguration().getStateDiffDagConfig())
+        .isEqualTo(new StateDiffDagConfig(true, 0));
+    assertThat(tekuConfig.beaconChain().storeConfig().isStateDiffsEnabled()).isTrue();
+  }
+
+  @Test
+  void stateDiffsWithRetainedSlotsAreRefused() {
+    final String message =
+        "Cannot keep a limited number of finalized states with state diff storage: remove"
+            + " --Xdata-storage-archive-finalized-states-retained";
+    assertThatThrownBy(
+            () ->
+                createConfigBuilder()
+                    .storageConfiguration(
+                        b -> b.dataStorageMode(ARCHIVE).stateDiffsEnabled(true).retainedSlots(4096))
+                    .build())
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessage(message);
+    // The command line reports the refusal instead of starting the node
+    assertThatThrownBy(
+            () ->
+                getTekuConfigurationFromArguments(
+                    "--data-storage-mode=archive",
+                    "--Xdata-storage-state-diffs=true",
+                    "--Xdata-storage-archive-finalized-states-retained=4096"))
+        .isInstanceOf(AssertionError.class)
+        .hasMessageContaining(message);
+  }
+
+  @Test
+  void stateDiffsFlagAcceptsFalse() {
+    final TekuConfiguration tekuConfig =
+        getTekuConfigurationFromArguments("--Xdata-storage-state-diffs=false");
+    assertThat(tekuConfig.storageConfiguration().getStateDiffDagConfig().enabled()).isFalse();
+    assertThat(tekuConfig.beaconChain().storeConfig().isStateDiffsEnabled()).isFalse();
   }
 }
