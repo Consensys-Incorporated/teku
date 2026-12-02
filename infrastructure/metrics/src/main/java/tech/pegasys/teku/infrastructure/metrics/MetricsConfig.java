@@ -14,6 +14,7 @@
 package tech.pegasys.teku.infrastructure.metrics;
 
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Sets;
 import java.net.URL;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -364,12 +365,22 @@ public class MetricsConfig {
       return this;
     }
 
+    /**
+     * Builds the configuration. Exporting telemetry events always enables their exporter-health
+     * counters ({@link TekuMetricCategory#TELEMETRY_EVENTS}), whatever categories are chosen, since
+     * the telemetry contract requires every emitting process to expose them.
+     */
     public MetricsConfig build() {
+      final boolean telemetryEnabled =
+          !telemetryEventFamilies.isEmpty() || telemetryHeartbeatEnabled;
       return new MetricsConfig(
           metricsEnabled,
           metricsPort,
           metricsInterface,
-          metricsCategories,
+          telemetryEnabled
+              ? Sets.union(metricsCategories, Set.of(TekuMetricCategory.TELEMETRY_EVENTS))
+                  .immutableCopy()
+              : metricsCategories,
           metricsHostAllowlist,
           metricsPublishEndpoint,
           metricsPublishInterval,
