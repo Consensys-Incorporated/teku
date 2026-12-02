@@ -120,6 +120,16 @@ class StorageServiceTest {
         .isEqualTo(StorageConfiguration.DEFAULT_STATE_PRUNING_INTERVAL);
   }
 
+  @Test
+  void shouldNotSetupStatePrunerWhenStateDiffStorageKeepsTheArchiveRetentionWindow() {
+    when(storageConfiguration.getDataStorageMode()).thenReturn(StateStorageMode.ARCHIVE);
+    when(storageConfiguration.getRetainedSlots()).thenReturn(5L);
+    when(storageConfiguration.getStateDiffDagConfig()).thenReturn(new StateDiffDagConfig(true, 5));
+    final SafeFuture<?> future = storageService.doStart();
+    assertThat(future).isCompleted();
+    assertThat(storageService.getStatePruner()).isEmpty();
+  }
+
   @ParameterizedTest
   @EnumSource(
       value = StateStorageMode.class,

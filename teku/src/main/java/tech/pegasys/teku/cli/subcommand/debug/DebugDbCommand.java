@@ -63,6 +63,7 @@ import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.spec.datastructures.util.SlotAndBlockRootAndBlobIndex;
 import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.DatabaseStorageException;
+import tech.pegasys.teku.storage.server.StateDiffPruneReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
 import tech.pegasys.teku.storage.server.VersionedDatabaseFactory;
@@ -491,6 +492,75 @@ public class DebugDbCommand implements Runnable {
         .limit(10)
         .forEach(root -> System.out.printf("  %s%n", root));
     System.out.println(report.hasProblems() ? "Problems found." : "No problems found.");
+  }
+
+  @Command(
+      name = "prune-state-diffs",
+      description =
+          "Delete from the state diff storage of a stopped node the finalized states that prune and"
+              + " minimal storage modes do not keep: every node outside the reconstruction chains"
+              + " of the finalized anchor and of the hot blocks. A database that ran in archive"
+              + " mode starts in prune or minimal mode only after this. Run it again to finish an"
+              + " interrupted run. Exits with 1 when the database cannot be opened, nothing could"
+              + " be deleted or the storage then has a problem, and with 2 when the database does"
+              + " not use state diff storage.",
+      mixinStandardHelpOptions = true,
+      showDefaultValues = true,
+      abbreviateSynopsis = true,
+      versionProvider = PicoCliVersionProvider.class,
+      synopsisHeading = "%n",
+      descriptionHeading = "%nDescription:%n%n",
+      optionListHeading = "%nOptions:%n",
+      footerHeading = "%n",
+      footer = "Teku is licensed under the Apache License 2.0")
+  public int pruneStateDiffs(
+      @Mixin final BeaconNodeDataOptions beaconNodeDataOptions,
+      @Mixin final Eth2NetworkOptions eth2NetworkOptions)
+      throws Exception {
+    final Database database;
+    try {
+      database = createDatabase(beaconNodeDataOptions, eth2NetworkOptions);
+    } catch (final DatabaseStorageException e) {
+      System.err.println("Cannot open the database: " + e.getMessage());
+      // The tools open the database in the mode recorded in data-storage-mode.txt
+      System.err.println(
+          "If it was refused for its storage mode, start the node once with"
+              + " --data-storage-mode=archive, stop it and run this command again.");
+      return 1;
+    }
+    try (database) {
+      if (!database.isStateDiffStorageActive()) {
+        System.err.println("The database does not use state diff storage.");
+        return 2;
+      }
+      final StateDiffPruneReport report;
+      try {
+        report =
+            database.pruneStateDiffs(
+                progress ->
+                    System.out.printf(
+                        "Deleted %d of %d nodes read so far%n",
+                        progress.deletedNodes(), progress.nodes()));
+      } catch (final DatabaseStorageException e) {
+        System.err.println(e.getMessage());
+        return 1;
+      }
+      System.out.printf("Nodes read:                  %d%n", report.nodes());
+      System.out.printf("Nodes deleted:               %d%n", report.deletedNodes());
+      System.out.printf("Node bytes deleted:          %d%n", report.deletedNodeBytes());
+      final StateDiffVerificationReport verification = database.verifyStateDiffs();
+      printStateDiffVerificationReport(verification);
+      if (verification.hasProblems()) {
+        System.err.println(
+            "The database still has the problems reported above: inspect them before starting the"
+                + " node in prune or minimal mode.");
+        return 1;
+      }
+      System.out.println(
+          "The database can now start with --data-storage-mode=prune or minimal. Disk space is"
+              + " reclaimed as the database compacts, or at once with `compact-db`.");
+      return 0;
+    }
   }
 
   @Command(
