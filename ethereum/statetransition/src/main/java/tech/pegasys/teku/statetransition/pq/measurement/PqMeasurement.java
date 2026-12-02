@@ -219,6 +219,8 @@ public final class PqMeasurement {
     final Session current = session;
     session = null;
     if (current != null) {
+      // completed traffic windows are flushed; the unfinished one stays unknown
+      current.traffic().advance(current, current.now().monoNanos());
       current.flushAwaitingPool(true);
     }
   }
@@ -964,6 +966,7 @@ public final class PqMeasurement {
     private final Map<IdentityKey, Awaiting> awaitingPool = new LinkedHashMap<>();
     private final Map<UInt64, AtomicInteger> mergeAttempts = new ConcurrentHashMap<>();
     private final PqDuties.Registry duties;
+    private final PqTraffic.Windows traffic;
 
     private Session(
         final TelemetryEvents events,
@@ -972,6 +975,7 @@ public final class PqMeasurement {
       this.events = events;
       this.metrics = metrics;
       this.duties = new PqDuties.Registry(metrics);
+      this.traffic = new PqTraffic.Windows(metrics, events.now(), PqTraffic.subscribedTopics());
       this.nanoTime = nanoTime;
       this.processId = events.now().processId();
     }
@@ -988,6 +992,27 @@ public final class PqMeasurement {
 
     PqDuties.Registry duties() {
       return duties;
+    }
+
+    PqTraffic.Windows traffic() {
+      return traffic;
+    }
+
+    /** A timing point of this process at the given clock values. */
+    Map<String, Object> point(final long unixNanos, final long monoNanos) {
+      final Map<String, Object> point = new LinkedHashMap<>();
+      point.put("process_id", processId);
+      point.put("unix_ns", Long.toUnsignedString(unixNanos));
+      point.put("mono_ns", Long.toUnsignedString(monoNanos));
+      return point;
+    }
+
+    void emit(final TelemetryEvent event) {
+      try {
+        events.emit(event);
+      } catch (final RuntimeException e) {
+        LOG.debug("Could not emit a PQ measurement event", e);
+      }
     }
 
     /**

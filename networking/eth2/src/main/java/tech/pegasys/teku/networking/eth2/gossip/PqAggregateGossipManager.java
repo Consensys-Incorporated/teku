@@ -34,6 +34,7 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggreg
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
+import tech.pegasys.teku.statetransition.pq.measurement.PqTraffic;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
@@ -130,5 +131,17 @@ public class PqAggregateGossipManager extends AbstractGossipManager<SignedAggreg
             })
         .finishStackTrace();
     logGossipResult(aggregate, gossip).finishStackTrace();
+  }
+
+  @Override
+  public void subscribe() {
+    super.subscribe();
+    PqTraffic.topicSubscribed(getTopicHandler().getTopic());
+  }
+
+  @Override
+  public void unsubscribe() {
+    super.unsubscribe();
+    PqTraffic.topicUnsubscribed(getTopicHandler().getTopic());
   }
 }

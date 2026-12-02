@@ -103,7 +103,12 @@ public class PqMeasurementController implements SlotEventsChannel {
   /** Starts measuring on the first slot the chain's genesis is known. */
   @Override
   public synchronized void onSlot(final UInt64 slot) {
-    if (started || recentChainData.isPreGenesis() || recentChainData.getGenesisData().isEmpty()) {
+    if (started) {
+      // aggregate traffic windows of idle seconds
+      PqTraffic.tick();
+      return;
+    }
+    if (recentChainData.isPreGenesis() || recentChainData.getGenesisData().isEmpty()) {
       return;
     }
     started = true;
