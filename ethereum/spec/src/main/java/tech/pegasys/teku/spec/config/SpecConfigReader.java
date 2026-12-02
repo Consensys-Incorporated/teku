@@ -122,6 +122,7 @@ public class SpecConfigReader {
       ImmutableMap.<String, Function<Object, ?>>builder()
           .put("BLOB_SCHEDULE", this::blobScheduleFromList)
           .put("GAS_LIMIT_SCHEDULE", this::gasLimitScheduleFromList)
+          .put("X_COMMITTEE_COUNTS", this::committeeCountsFromList)
           .build();
 
   final SpecConfigBuilder configBuilder = SpecConfig.builder();
@@ -346,6 +347,31 @@ public class SpecConfigReader {
       }
     }
     return gasLimitSchedule;
+  }
+
+  /**
+   * X_COMMITTEE_COUNTS: a sequence of uint64 values, each a decimal string (from YAML or the config
+   * API's JSON) or an integer. Kept in order; the entries are checked when the config is built.
+   */
+  private Object committeeCountsFromList(final Object o) {
+    if (!(o instanceof List<?> values)) {
+      throw new IllegalArgumentException("X_COMMITTEE_COUNTS must be a sequence");
+    }
+    final List<UInt64> counts = new ArrayList<>();
+    for (final Object value : values) {
+      if (!(value instanceof String) && !(value instanceof Integer) && !(value instanceof Long)) {
+        throw new IllegalArgumentException("X_COMMITTEE_COUNTS entries must be uint64 integers");
+      }
+      final String decimal = value.toString();
+      if (!decimal.matches("[0-9]+")) {
+        throw new IllegalArgumentException(
+            "X_COMMITTEE_COUNTS entries must be decimal uint64 integers, but '"
+                + decimal
+                + "' is not");
+      }
+      counts.add(UInt64.valueOf(new BigInteger(decimal)));
+    }
+    return counts;
   }
 
   private Stream<Method> streamConfigSetters(final Class<?> builderClass) {

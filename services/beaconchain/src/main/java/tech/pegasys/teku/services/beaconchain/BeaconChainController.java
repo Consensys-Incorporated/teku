@@ -2870,6 +2870,9 @@ public class BeaconChainController extends Service implements BeaconChainControl
         anchor -> {
           final UInt64 currentSlot = getCurrentSlot(anchor.getState().getGenesisTime());
           wsInitializer.validateInitialAnchor(anchor, currentSlot, spec, maybeWsCalculator);
+          if (anchor.isGenesis()) {
+            validateCommitteeRotationAtGenesis(anchor.getState());
+          }
         });
 
     if (initialAnchor.isPresent()) {
@@ -2943,6 +2946,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
             .addMockValidators(config.getInteropNumberOfValidators())
             .executionPayloadHeader(executionPayloadHeader)
             .build();
+    validateCommitteeRotationAtGenesis(genesisState);
 
     recentChainData.initializeFromGenesis(genesisState, timeProvider.getTimeInSeconds());
 
@@ -2950,6 +2954,15 @@ public class BeaconChainController extends Service implements BeaconChainControl
         genesisState.hashTreeRoot(),
         recentChainData.getBestBlockRoot().orElseThrow(),
         genesisState.getGenesisTime());
+  }
+
+  /** A PQ network's X_COMMITTEE_COUNTS rotation must fit its genesis validators. */
+  private void validateCommitteeRotationAtGenesis(final BeaconState genesisState) {
+    try {
+      spec.validateCommitteeRotationAtGenesis(genesisState);
+    } catch (final IllegalArgumentException e) {
+      throw new InvalidConfigurationException(e.getMessage(), e);
+    }
   }
 
   protected void onStoreInitialized() {

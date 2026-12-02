@@ -18,8 +18,11 @@ import static com.google.common.base.Preconditions.checkNotNull;
 import static tech.pegasys.teku.spec.constants.PqConstants.AGGREGATORS_PER_COMMITTEE;
 
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigAndParent;
 import tech.pegasys.teku.spec.config.SpecConfigEip8483;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
@@ -50,6 +53,8 @@ public class PqBuilder extends BaseForkBuilder
   // Temporary and only for testing (consensus-specs af898d07); a config without it, as PQ devnet
   // configs written before it are, has the preset's MAX_COMMITTEES_PER_SLOT_PQ
   private Integer xMaxCommitteeCountPerSlot;
+  // Temporary and only for testing (consensus-specs #5879); empty, for no rotation, by default
+  private List<UInt64> xCommitteeCounts = List.of();
 
   PqBuilder() {}
 
@@ -76,7 +81,8 @@ public class PqBuilder extends BaseForkBuilder
             aggregationCutoffBps,
             aggregateDueBpsPq,
             aggregatorDelayBps,
-            xMaxCommitteeCountPerSlot),
+            xMaxCommitteeCountPerSlot,
+            xCommitteeCounts.stream().map(UInt64::intValue).toList()),
         specConfigAndParent);
   }
 
@@ -195,6 +201,12 @@ public class PqBuilder extends BaseForkBuilder
     return this;
   }
 
+  public PqBuilder xCommitteeCounts(final List<UInt64> xCommitteeCounts) {
+    checkNotNull(xCommitteeCounts);
+    this.xCommitteeCounts = List.copyOf(xCommitteeCounts);
+    return this;
+  }
+
   @Override
   public void validate() {
     if (xMaxCommitteeCountPerSlot == null) {
@@ -217,6 +229,38 @@ public class PqBuilder extends BaseForkBuilder
           xMaxCommitteeCountPerSlot >= 1 && xMaxCommitteeCountPerSlot <= maxCommitteesPerSlotPq,
           "X_MAX_COMMITTEE_COUNT_PER_SLOT must be between 1 and MAX_COMMITTEES_PER_SLOT_PQ (%s)",
           maxCommitteesPerSlotPq);
+    }
+    validateXCommitteeCounts();
+  }
+
+  /**
+   * The configuration checks of X_COMMITTEE_COUNTS: distinct positive powers of two, each within
+   * X_MAX_COMMITTEE_COUNT_PER_SLOT, on a network that is PQ from genesis. An invalid list is
+   * rejected, never repaired. The checks that need the genesis validator count are made when the
+   * genesis state is accepted.
+   */
+  private void validateXCommitteeCounts() {
+    if (xCommitteeCounts.isEmpty()) {
+      return;
+    }
+    checkArgument(
+        getForkEpoch().isZero(),
+        "X_COMMITTEE_COUNTS is only supported when PQ_FORK_EPOCH is the genesis epoch, but it is %s",
+        getForkEpoch());
+    final HashSet<UInt64> seen = new HashSet<>();
+    for (final UInt64 count : xCommitteeCounts) {
+      checkArgument(
+          !count.isZero() && (count.longValue() & (count.longValue() - 1)) == 0,
+          "X_COMMITTEE_COUNTS entries must be positive powers of two, but %s is not",
+          count);
+      checkArgument(
+          seen.add(count), "X_COMMITTEE_COUNTS entries must be distinct, but %s repeats", count);
+      checkArgument(
+          count.isLessThanOrEqualTo(xMaxCommitteeCountPerSlot),
+          "X_COMMITTEE_COUNTS entries must be at most X_MAX_COMMITTEE_COUNT_PER_SLOT (%s), but %s"
+              + " is not",
+          xMaxCommitteeCountPerSlot,
+          count);
     }
   }
 
@@ -248,5 +292,9 @@ public class PqBuilder extends BaseForkBuilder
   }
 
   @Override
-  public void addOverridableItemsToRawConfig(final BiConsumer<String, Object> rawConfig) {}
+  public void addOverridableItemsToRawConfig(final BiConsumer<String, Object> rawConfig) {
+    // The config API's form: an array of decimal strings, empty when the config omits it
+    rawConfig.accept(
+        "X_COMMITTEE_COUNTS", xCommitteeCounts.stream().map(UInt64::toString).toList());
+  }
 }

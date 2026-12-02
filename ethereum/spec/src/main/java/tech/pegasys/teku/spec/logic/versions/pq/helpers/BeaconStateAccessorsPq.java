@@ -48,6 +48,9 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 
 public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
 
+  // Each stage of an X_COMMITTEE_COUNTS rotation lasts eight epochs
+  private static final int COMMITTEE_ROTATION_STAGE_EPOCHS = 8;
+
   private final SpecConfigPq configPq;
   private final PredicatesPq predicatesPq;
   private final MiscHelpersPq miscHelpersPq;
@@ -65,7 +68,81 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
     this.schemaDefinitionsPq = schemaDefinitions;
   }
 
-  /** get_committee_count_per_slot, modified in PQ: at most X_MAX_COMMITTEE_COUNT_PER_SLOT. */
+  /**
+   * get_committee_count_per_slot, modified in PQ: the count of the epoch's eight-epoch stage when
+   * X_COMMITTEE_COUNTS rotates committee counts, otherwise at most X_MAX_COMMITTEE_COUNT_PER_SLOT.
+   * Always the queried epoch's, never the state's current epoch's.
+   */
+  @Override
+  public UInt64 getCommitteeCountPerSlot(final BeaconState state, final UInt64 epoch) {
+    final List<Integer> rotation = configPq.getXCommitteeCounts();
+    if (!rotation.isEmpty()) {
+      return UInt64.valueOf(rotation.get(committeeRotationStage(epoch, rotation.size())));
+    }
+    return super.getCommitteeCountPerSlot(state, epoch);
+  }
+
+  /** The stage of X_COMMITTEE_COUNTS in effect at {@code epoch}: each lasts eight epochs. */
+  static int committeeRotationStage(final UInt64 epoch, final int stageCount) {
+    return epoch.dividedBy(COMMITTEE_ROTATION_STAGE_EPOCHS).mod(stageCount).intValue();
+  }
+
+  /**
+   * The checks X_COMMITTEE_COUNTS needs of the genesis state, made once when it is accepted: with
+   * {@code N} active validators, each count is at most {@code max(1,
+   * min(X_MAX_COMMITTEE_COUNT_PER_SLOT, N / SLOTS_PER_EPOCH / TARGET_COMMITTEE_SIZE))}, {@code N}
+   * fills every committee of the largest count with at least one validator, and no count's
+   * committees exceed MAX_VALIDATORS_PER_COMMITTEE.
+   *
+   * @throws IllegalArgumentException if the rotation doesn't fit the genesis validators
+   */
+  public void validateCommitteeRotationAtGenesis(final BeaconState genesisState) {
+    final List<Integer> rotation = configPq.getXCommitteeCounts();
+    if (rotation.isEmpty()) {
+      return;
+    }
+    final long activeValidatorCount =
+        getActiveValidatorIndices(
+                genesisState, miscHelpers.computeEpochAtSlot(genesisState.getSlot()))
+            .size();
+    final long slotsPerEpoch = configPq.getSlotsPerEpoch();
+    final long staticCount =
+        Math.max(
+            1L,
+            Math.min(
+                configPq.getXMaxCommitteeCountPerSlot(),
+                activeValidatorCount / slotsPerEpoch / configPq.getTargetCommitteeSize()));
+    for (final int count : rotation) {
+      checkArgument(
+          count <= staticCount,
+          "X_COMMITTEE_COUNTS entry %s exceeds the %s committees per slot that %s genesis"
+              + " validators allow",
+          count,
+          staticCount,
+          activeValidatorCount);
+      final long committeesPerEpoch = slotsPerEpoch * count;
+      checkArgument(
+          activeValidatorCount >= committeesPerEpoch,
+          "X_COMMITTEE_COUNTS entry %s needs at least %s genesis validators, but there are %s",
+          count,
+          committeesPerEpoch,
+          activeValidatorCount);
+      final long largestCommittee = Math.ceilDiv(activeValidatorCount, committeesPerEpoch);
+      checkArgument(
+          largestCommittee <= configPq.getMaxValidatorsPerCommittee(),
+          "X_COMMITTEE_COUNTS entry %s gives committees of %s of the %s genesis validators, more"
+              + " than MAX_VALIDATORS_PER_COMMITTEE (%s)",
+          count,
+          largestCommittee,
+          activeValidatorCount,
+          configPq.getMaxValidatorsPerCommittee());
+    }
+  }
+
+  /**
+   * get_committee_count_per_slot's static rule, modified in PQ: at most
+   * X_MAX_COMMITTEE_COUNT_PER_SLOT. Ignores any X_COMMITTEE_COUNTS rotation, which needs the epoch.
+   */
   @Override
   public UInt64 getCommitteeCountPerSlot(final long activeValidatorCount) {
     return UInt64.valueOf(
