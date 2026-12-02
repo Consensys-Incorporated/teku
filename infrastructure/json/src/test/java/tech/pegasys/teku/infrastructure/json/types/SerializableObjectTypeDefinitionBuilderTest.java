@@ -200,7 +200,7 @@ class SerializableObjectTypeDefinitionBuilderTest {
 
     @Override
     public int hashCode() {
-      return Objects.hash(value);
+      return Objects.hashCode(value);
     }
 
     @Override

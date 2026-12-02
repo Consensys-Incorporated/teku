@@ -54,7 +54,7 @@ public class WeakSubjectivityState {
 
   @Override
   public int hashCode() {
-    return Objects.hash(checkpoint);
+    return Objects.hashCode(checkpoint);
   }
 
   @Override
