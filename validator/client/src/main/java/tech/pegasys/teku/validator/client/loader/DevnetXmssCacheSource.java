@@ -82,7 +82,10 @@ class DevnetXmssCacheSource {
 
   private static final Logger LOG = LogManager.getLogger();
 
-  static final int KEY_COUNT = 10_000;
+  // The most keys a key set may have: a bound on the key list Teku downloads and holds (64 MiB at
+  // most) and on the records it asks a cache for, well above any devnet's key set (pq-devnet-2 has
+  // 65,536 keys)
+  static final int MAX_KEY_COUNT = 1 << 20;
   static final int RECORD_SIZE =
       XmssSigningKey.CACHE_TOP_TREE_SIZE + 2 * XmssSigningKey.CACHE_BOTTOM_TREE_SIZE;
   // Bottom tree 0 holds the attestation leaves of the first 2^15 epochs, and 24576 the per-slot
@@ -268,7 +271,7 @@ class DevnetXmssCacheSource {
    */
   private Bytes readHttpBlock(final long block) throws IOException {
     final long start = block * BLOCK_RECORDS * RECORD_SIZE;
-    final long maxEnd = (long) KEY_COUNT * RECORD_SIZE - 1;
+    final long maxEnd = (long) MAX_KEY_COUNT * RECORD_SIZE - 1;
     final long requestedEnd = Math.min(start + (long) BLOCK_RECORDS * RECORD_SIZE - 1, maxEnd);
     if (start > maxEnd) {
       throw new IOException("no record at offset " + start);
@@ -313,7 +316,7 @@ class DevnetXmssCacheSource {
 
   private static boolean isValidLength(final long length, final long start) {
     return length >= start + RECORD_SIZE
-        && length <= (long) KEY_COUNT * RECORD_SIZE
+        && length <= (long) MAX_KEY_COUNT * RECORD_SIZE
         && length % RECORD_SIZE == 0;
   }
 
@@ -331,9 +334,15 @@ class DevnetXmssCacheSource {
           "No key list for the leanXMSS tree cache {} at {} ({})", source, keySet, e.getMessage());
       return Optional.empty();
     }
-    if (records.isEmpty()
-        || records.size() % GENESIS_KEY_RECORD_SIZE != 0
-        || records.size() > KEY_COUNT * GENESIS_KEY_RECORD_SIZE) {
+    if (records.size() > MAX_KEY_COUNT * GENESIS_KEY_RECORD_SIZE) {
+      LOG.warn(
+          "Ignoring the key list {} for the leanXMSS tree cache {}: more than {} keys",
+          keySet,
+          source,
+          MAX_KEY_COUNT);
+      return Optional.empty();
+    }
+    if (records.isEmpty() || records.size() % GENESIS_KEY_RECORD_SIZE != 0) {
       LOG.warn(
           "Ignoring the key list {} of {} bytes for the leanXMSS tree cache {}: not whole records",
           keySet,
@@ -369,7 +378,7 @@ class DevnetXmssCacheSource {
   }
 
   private static Bytes readKeySet(final URI keySet) throws IOException {
-    final int maxSize = KEY_COUNT * GENESIS_KEY_RECORD_SIZE;
+    final int maxSize = MAX_KEY_COUNT * GENESIS_KEY_RECORD_SIZE;
     final String scheme = Optional.ofNullable(keySet.getScheme()).orElse("file");
     final InputStream in;
     switch (scheme) {
