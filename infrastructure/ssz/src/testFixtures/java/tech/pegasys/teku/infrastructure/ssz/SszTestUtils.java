@@ -23,6 +23,7 @@ import tech.pegasys.teku.infrastructure.ssz.schema.SszContainerSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszVectorSchema;
 import tech.pegasys.teku.infrastructure.ssz.tree.BranchNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.LeafNode;
+import tech.pegasys.teku.infrastructure.ssz.tree.SszSuperNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 
 public class SszTestUtils {
@@ -40,6 +41,24 @@ public class SszTestUtils {
     List<Boolean> notList = bitlist.stream().map(b -> !b.get()).toList();
     int[] notBitIndices = IntStream.range(0, notList.size()).filter(notList::get).toArray();
     return bitlist.getSchema().ofBits(bitlist.size(), notBitIndices);
+  }
+
+  /**
+   * Whether the tree of {@code node} holds a supernode of depth 0. Such a supernode packs no
+   * elements: it is a value read out of a packed element and kept as it is. The tree of a value
+   * read from its bytes holds none.
+   */
+  @SuppressWarnings({"ReferenceEquality", "ReferenceComparison"})
+  public static boolean hasDepthZeroSupernode(final TreeNode node) {
+    if (node instanceof SszSuperNode superNode) {
+      return !superNode.packsElements();
+    }
+    if (node instanceof BranchNode branch) {
+      // A branch of one shared child is padding or a default, walked once
+      return hasDepthZeroSupernode(branch.left())
+          || (branch.left() != branch.right() && hasDepthZeroSupernode(branch.right()));
+    }
+    return false;
   }
 
   /** Dumps the tree to stdout */
