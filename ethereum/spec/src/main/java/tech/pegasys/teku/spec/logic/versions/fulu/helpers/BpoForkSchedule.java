@@ -71,6 +71,6 @@ public class BpoForkSchedule {
 
   @Override
   public int hashCode() {
-    return Objects.hash(epochToBlobParameters);
+    return Objects.hashCode(epochToBlobParameters);
   }
 }

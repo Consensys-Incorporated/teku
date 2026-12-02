@@ -18,6 +18,7 @@ import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.AsyncRunnerFactory;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvents;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.service.serviceutils.layout.DataDirLayout;
 
@@ -27,6 +28,7 @@ public class ServiceConfig {
   private final TimeProvider timeProvider;
   private final EventChannels eventChannels;
   private final MetricsSystem metricsSystem;
+  private final TelemetryEvents telemetryEvents;
   private final DataDirLayout dataDirLayout;
 
   private final IntSupplier rejectedExecutionsSupplier;
@@ -37,6 +39,7 @@ public class ServiceConfig {
       final TimeProvider timeProvider,
       final EventChannels eventChannels,
       final MetricsSystem metricsSystem,
+      final TelemetryEvents telemetryEvents,
       final DataDirLayout dataDirLayout,
       final IntSupplier rejectedExecutionsSupplier,
       final IntSupplier executorThreads) {
@@ -44,6 +47,7 @@ public class ServiceConfig {
     this.timeProvider = timeProvider;
     this.eventChannels = eventChannels;
     this.metricsSystem = metricsSystem;
+    this.telemetryEvents = telemetryEvents;
     this.dataDirLayout = dataDirLayout;
     this.rejectedExecutionsSupplier = rejectedExecutionsSupplier;
     this.executorThreads = executorThreads;
@@ -59,6 +63,10 @@ public class ServiceConfig {
 
   public MetricsSystem getMetricsSystem() {
     return metricsSystem;
+  }
+
+  public TelemetryEvents getTelemetryEvents() {
+    return telemetryEvents;
   }
 
   public DataDirLayout getDataDirLayout() {

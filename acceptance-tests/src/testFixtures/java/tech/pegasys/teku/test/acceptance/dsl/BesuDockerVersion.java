@@ -14,7 +14,7 @@
 package tech.pegasys.teku.test.acceptance.dsl;
 
 public enum BesuDockerVersion {
-  STABLE("26.9.0"),
+  STABLE("26.11.3"),
   DEVELOP("develop");
 
   private final String version;
