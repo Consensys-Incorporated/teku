@@ -127,6 +127,7 @@ public class KvStoreDatabase implements Database {
   protected final Spec spec;
   protected final boolean storeNonCanonicalBlocks;
   @VisibleForTesting final KvStoreCombinedDao dao;
+  private final HotStateStorage hotStateStorage;
   private final StateStorageMode stateStorageMode;
   private final Map<SlotKeyedColumn, PrunedSlotRangeCompactor> prunedSlotRangeCompactors;
 
@@ -153,6 +154,7 @@ public class KvStoreDatabase implements Database {
       final MetricsSystem metricsSystem,
       final boolean prunedSlotCompactionEnabled) {
     this.dao = dao;
+    this.hotStateStorage = new LegacyHotStateStorage(dao);
     checkNotNull(spec);
     this.stateStorageMode = stateStorageMode;
     this.storeNonCanonicalBlocks = storeNonCanonicalBlocks;
@@ -773,7 +775,7 @@ public class KvStoreDatabase implements Database {
       updater.setJustifiedCheckpoint(anchorCheckpoint);
       updater.setBestJustifiedCheckpoint(anchorCheckpoint);
       updater.setFinalizedCheckpoint(anchorCheckpoint);
-      updater.setLatestFinalizedState(anchorState);
+      hotStateStorage.writeLatestFinalizedState(updater, anchorState);
 
       // We need to store the anchor block in both hot and cold storage so that on restart
       // we're guaranteed to have at least one block / state to load into RecentChainData.
@@ -904,7 +906,7 @@ public class KvStoreDatabase implements Database {
     final Checkpoint justifiedCheckpoint = dao.getJustifiedCheckpoint().orElseThrow();
     final Checkpoint finalizedCheckpoint = dao.getFinalizedCheckpoint().orElseThrow();
     final Checkpoint bestJustifiedCheckpoint = dao.getBestJustifiedCheckpoint().orElseThrow();
-    final BeaconState finalizedState = dao.getLatestFinalizedState().orElseThrow();
+    final BeaconState finalizedState = hotStateStorage.getLatestFinalizedState().orElseThrow();
     final Optional<Bytes32> latestCanonicalBlockRoot = dao.getLatestCanonicalBlockRoot();
     final Optional<UInt64> custodyGroupCount = dao.getCustodyGroupCount();
     final Optional<Bytes32> fastConfirmedRoot = dao.getFastConfirmedRoot();
@@ -1059,7 +1061,7 @@ public class KvStoreDatabase implements Database {
 
   @Override
   public Optional<BeaconState> getLatestAvailableFinalizedState(final UInt64 maxSlot) {
-    return dao.getLatestAvailableFinalizedState(maxSlot);
+    return hotStateStorage.getLatestAvailableFinalizedState(maxSlot);
   }
 
   @Override
@@ -1070,7 +1072,7 @@ public class KvStoreDatabase implements Database {
 
   @Override
   public Optional<BeaconState> getHotState(final Bytes32 root) {
-    return dao.getHotState(root);
+    return hotStateStorage.getHotState(root);
   }
 
   @Override
@@ -2012,11 +2014,13 @@ public class KvStoreDatabase implements Database {
       update.getJustifiedCheckpoint().ifPresent(updater::setJustifiedCheckpoint);
       update.getBestJustifiedCheckpoint().ifPresent(updater::setBestJustifiedCheckpoint);
       latestFinalizedStateUpdateStartTime = System.currentTimeMillis();
-      update.getLatestFinalizedState().ifPresent(updater::setLatestFinalizedState);
+      update
+          .getLatestFinalizedState()
+          .ifPresent(state -> hotStateStorage.writeLatestFinalizedState(updater, state));
       latestFinalizedStateUpdateEndTime = System.currentTimeMillis();
 
       updateHotBlocks(updater, update.getHotBlocks(), update.getDeletedHotBlocks().keySet());
-      updater.addHotStates(update.getHotStates());
+      hotStateStorage.writeHotStates(updater, update);
 
       if (update.getStateRoots().size() > 0) {
         updater.addHotStateRoots(update.getStateRoots());
@@ -2258,7 +2262,7 @@ public class KvStoreDatabase implements Database {
               .or(() -> getHotState(blockRoot))
               .ifPresent(
                   state -> {
-                    updater.addFinalizedState(blockRoot, state);
+                    hotStateStorage.addFinalizedState(updater, blockRoot, state);
                     recorder.acceptNextState(state);
                   });
 
@@ -2435,7 +2439,7 @@ public class KvStoreDatabase implements Database {
 
   private BeaconBlockSummary getLatestFinalizedBlockSummary() {
     final Optional<BeaconBlockSummary> finalizedBlock =
-        dao.getLatestFinalizedState().map(BeaconBlockHeader::fromState);
+        hotStateStorage.getLatestFinalizedState().map(BeaconBlockHeader::fromState);
     return finalizedBlock.orElseThrow(
         () -> new IllegalStateException("Unable to reconstruct latest finalized block summary"));
   }
@@ -2443,7 +2447,7 @@ public class KvStoreDatabase implements Database {
   private void putFinalizedState(
       final FinalizedUpdater updater, final Bytes32 blockRoot, final BeaconState state) {
     if (stateStorageMode.storesFinalizedStates()) {
-      updater.addFinalizedState(blockRoot, state);
+      hotStateStorage.addFinalizedState(updater, blockRoot, state);
       updater.addFinalizedStateRoot(state.hashTreeRoot(), state.getSlot());
     }
   }
