@@ -740,6 +740,19 @@ public class Spec {
     return atState(state).beaconStateAccessors().getCommitteeCountPerSlot(state, epoch);
   }
 
+  /**
+   * Checks a PQ network's X_COMMITTEE_COUNTS rotation fits the validators of {@code genesisState},
+   * as it must be checked once when the genesis is accepted. Does nothing without a rotation.
+   *
+   * @throws IllegalArgumentException if the rotation doesn't fit the genesis validators
+   */
+  public void validateCommitteeRotationAtGenesis(final BeaconState genesisState) {
+    if (atState(genesisState).beaconStateAccessors()
+        instanceof final BeaconStateAccessorsPq accessorsPq) {
+      accessorsPq.validateCommitteeRotationAtGenesis(genesisState);
+    }
+  }
+
   public int getAttestationDueMillis(final UInt64 slot) {
     return atSlot(slot).getForkChoiceUtil().getAttestationDueMillis();
   }

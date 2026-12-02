@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.spec.config;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -37,6 +38,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigEip8483 implements Spe
   private final int aggregateDueBpsPq;
   private final int aggregatorDelayBps;
   private final int xMaxCommitteeCountPerSlot;
+  private final List<Integer> xCommitteeCounts;
 
   public SpecConfigPqImpl(
       final SpecConfigEip8483 specConfig,
@@ -57,7 +59,8 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigEip8483 implements Spe
       final int aggregationCutoffBps,
       final int aggregateDueBpsPq,
       final int aggregatorDelayBps,
-      final int xMaxCommitteeCountPerSlot) {
+      final int xMaxCommitteeCountPerSlot,
+      final List<Integer> xCommitteeCounts) {
     super(specConfig);
     this.maxCommitteesPerSlotPq = maxCommitteesPerSlotPq;
     this.minAttestationInclusionDelayPq = minAttestationInclusionDelayPq;
@@ -78,6 +81,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigEip8483 implements Spe
     this.aggregateDueBpsPq = aggregateDueBpsPq;
     this.aggregatorDelayBps = aggregatorDelayBps;
     this.xMaxCommitteeCountPerSlot = xMaxCommitteeCountPerSlot;
+    this.xCommitteeCounts = List.copyOf(xCommitteeCounts);
   }
 
   @Override
@@ -182,6 +186,11 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigEip8483 implements Spe
   }
 
   @Override
+  public List<Integer> getXCommitteeCounts() {
+    return xCommitteeCounts;
+  }
+
+  @Override
   public Optional<SpecConfigPq> toVersionPq() {
     return Optional.of(this);
   }
@@ -215,7 +224,8 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigEip8483 implements Spe
         && aggregationCutoffBps == that.aggregationCutoffBps
         && aggregateDueBpsPq == that.aggregateDueBpsPq
         && aggregatorDelayBps == that.aggregatorDelayBps
-        && xMaxCommitteeCountPerSlot == that.xMaxCommitteeCountPerSlot;
+        && xMaxCommitteeCountPerSlot == that.xMaxCommitteeCountPerSlot
+        && xCommitteeCounts.equals(that.xCommitteeCounts);
   }
 
   @Override
@@ -239,6 +249,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigEip8483 implements Spe
         aggregationCutoffBps,
         aggregateDueBpsPq,
         aggregatorDelayBps,
-        xMaxCommitteeCountPerSlot);
+        xMaxCommitteeCountPerSlot,
+        xCommitteeCounts);
   }
 }

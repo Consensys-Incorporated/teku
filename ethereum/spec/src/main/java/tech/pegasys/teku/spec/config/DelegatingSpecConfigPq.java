@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.spec.config;
 
+import java.util.List;
 import java.util.Optional;
 
 public class DelegatingSpecConfigPq extends DelegatingSpecConfigEip8483 implements SpecConfigPq {
@@ -111,6 +112,11 @@ public class DelegatingSpecConfigPq extends DelegatingSpecConfigEip8483 implemen
   @Override
   public int getXMaxCommitteeCountPerSlot() {
     return delegate.getXMaxCommitteeCountPerSlot();
+  }
+
+  @Override
+  public List<Integer> getXCommitteeCounts() {
+    return delegate.getXCommitteeCounts();
   }
 
   @Override

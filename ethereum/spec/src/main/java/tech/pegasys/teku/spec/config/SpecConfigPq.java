@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.spec.config;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -72,6 +73,13 @@ public interface SpecConfigPq extends SpecConfigEip8483 {
    * a small devnet. Temporary; at most MAX_COMMITTEES_PER_SLOT_PQ.
    */
   int getXMaxCommitteeCountPerSlot();
+
+  /**
+   * X_COMMITTEE_COUNTS: the committees per slot of each eight-epoch stage of an experimental
+   * rotation from genesis, which wraps to the first stage after the last (consensus-specs #5879).
+   * Empty, as by default, for no rotation. Temporary and only for testing.
+   */
+  List<Integer> getXCommitteeCounts();
 
   @Override
   Optional<SpecConfigPq> toVersionPq();
