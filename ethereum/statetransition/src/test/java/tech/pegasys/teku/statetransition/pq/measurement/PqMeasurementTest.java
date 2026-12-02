@@ -772,6 +772,23 @@ class PqMeasurementTest {
     assertThat((List<Object>) context.get("unavailable")).doesNotContain("proof_parameters");
   }
 
+  @Test
+  void shouldGiveAReceivedAggregatesMessageUntilItIsPooled() {
+    final Object decoded = new Object();
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.decoded(decoded, VOTE, SIZES);
+    attempt.validated("accepted");
+
+    assertThat(PqMeasurement.receivedMessage(decoded))
+        .contains(Map.of("topic", TOPIC, "gossip_id", GOSSIP_ID.toHexString()));
+    // another object, such as a local aggregate, has none
+    assertThat(PqMeasurement.receivedMessage(new Object())).isEmpty();
+
+    PqMeasurement.aggregatePooled(decoded, true, 1);
+    assertThat(PqMeasurement.receivedMessage(decoded)).isEmpty();
+  }
+
   private List<String> eventNames() {
     return records.stream().map(TelemetryEvent::name).toList();
   }
