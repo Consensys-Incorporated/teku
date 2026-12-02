@@ -25,7 +25,9 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.collections.cache.Cache;
+import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
@@ -82,6 +84,32 @@ public class ValidatorIndexCacheTest {
     assertThat(index.get()).isEqualTo(10);
     assertThat(validatorIndexCache.getLastCachedIndex()).isEqualTo(10);
     assertThat(validatorIndexCache.getValidatorIndices().size()).isEqualTo(11);
+  }
+
+  @Test
+  public void shouldFindValidatorsBeyondSmallerStateAfterMissingKeyScan() {
+    final ValidatorIndexCache validatorIndexCache = new ValidatorIndexCache();
+    final SszList<Validator> validators = state.getValidators();
+    final int lastIndex = validators.size() - 1;
+    final BeaconState smallerState =
+        state.updated(
+            mutableState ->
+                mutableState.setValidators(
+                    validators
+                        .getSchema()
+                        .createFromElements(validators.asList().subList(0, lastIndex - 1))));
+
+    // The last validator of the larger state is cached by index, as `getValidatorPubKey` does
+    validatorIndexCache.invalidateWithNewValue(publicKeyAt(lastIndex), lastIndex);
+    assertThat(validatorIndexCache.getValidatorIndex(smallerState, missingPublicKey)).isEmpty();
+
+    // The scan of the smaller state stopped before this validator, so it is still found
+    assertThat(validatorIndexCache.getValidatorIndex(state, publicKeyAt(lastIndex - 1)))
+        .contains(lastIndex - 1);
+  }
+
+  private BLSPublicKey publicKeyAt(final int index) {
+    return BLSPublicKey.fromBytesCompressed(state.getValidators().get(index).getPubkeyBytes());
   }
 
   @Test

@@ -93,7 +93,9 @@ public class ValidatorIndexCache {
       }
     }
     if (initialCacheSize < getCacheSize()) {
-      updateLastIndex(getCacheSize() - 1);
+      // Every index of this state is now cached. The cache size can be larger, because entries
+      // of other states may already be cached, so it does not bound the scanned indices.
+      updateLastIndex(validatorList.size() - 1);
     }
     return Optional.empty();
   }
