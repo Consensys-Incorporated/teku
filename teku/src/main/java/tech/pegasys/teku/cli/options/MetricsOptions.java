@@ -224,7 +224,9 @@ public class MetricsOptions {
       description =
           "Comma-separated telemetry event families to export as OTLP log records"
               + " (eth.telemetry/0.3), configured by the standard OTEL_EXPORTER_OTLP_* and"
-              + " OTEL_RESOURCE_ATTRIBUTES environment variables",
+              + " OTEL_RESOURCE_ATTRIBUTES environment variables. Also enables the"
+              + " TELEMETRY_EVENTS metrics category, whatever --metrics-categories says, for the"
+              + " exporter's health counters",
       arity = "1")
   private String telemetryEvents = null;
 

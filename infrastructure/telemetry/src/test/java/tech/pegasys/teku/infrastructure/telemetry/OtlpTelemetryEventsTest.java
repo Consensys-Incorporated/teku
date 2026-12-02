@@ -40,6 +40,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 import org.assertj.core.data.Offset;
@@ -656,8 +657,21 @@ class OtlpTelemetryEventsTest {
             Offset.offset(TimeUnit.SECONDS.toNanos(5)));
   }
 
+  /**
+   * Flushes the batch processor. The SDK completes a flush before clearing it, so a flush straight
+   * after another can be handed the previous, completed result and return before exporting. Such a
+   * result is complete when returned, whereas a real flush waits on the processor's thread, so a
+   * completed one is retried.
+   */
   private void flush() {
-    events.flush().join(5, TimeUnit.SECONDS);
+    for (int attempt = 0; attempt < 100; attempt++) {
+      final CompletableResultCode result = events.flush();
+      if (!result.isDone()) {
+        result.join(5, TimeUnit.SECONDS);
+        return;
+      }
+      LockSupport.parkNanos(Duration.ofMillis(5).toNanos());
+    }
   }
 
   private long generated(final String event) {
