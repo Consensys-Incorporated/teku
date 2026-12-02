@@ -20,12 +20,15 @@ import java.net.URI;
 import java.net.URL;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.hyperledger.besu.plugin.services.metrics.MetricCategory;
 import picocli.CommandLine.Help.Visibility;
 import picocli.CommandLine.Option;
 import tech.pegasys.teku.config.TekuConfiguration;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.metrics.MetricsConfig;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEventFamilies;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEventFamily;
 
 public class MetricsOptions {
 
@@ -215,6 +218,29 @@ public class MetricsOptions {
   private boolean dataColumnSidecarsStorageCountersEnabled =
       MetricsConfig.DEFAULT_DATA_COLUMN_SIDECARS_STORAGE_COUNTERS_ENABLED;
 
+  @Option(
+      names = {"--telemetry-events"},
+      paramLabel = "<FAMILIES>",
+      description =
+          "Comma-separated telemetry event families to export as OTLP log records"
+              + " (eth.telemetry/0.3), configured by the standard OTEL_EXPORTER_OTLP_* and"
+              + " OTEL_RESOURCE_ATTRIBUTES environment variables",
+      arity = "1")
+  private String telemetryEvents = null;
+
+  @Option(
+      names = {"--Xtelemetry-events-heartbeat-enabled"},
+      hidden = true,
+      showDefaultValue = Visibility.ALWAYS,
+      paramLabel = "<BOOLEAN>",
+      description =
+          "Export a development heartbeat telemetry event every 12 seconds, to check that"
+              + " telemetry export works. Configured by the same OTEL_* environment variables as"
+              + " --telemetry-events",
+      fallbackValue = "true",
+      arity = "0..1")
+  private boolean telemetryHeartbeatEnabled = false;
+
   public void configure(final TekuConfiguration.Builder builder) {
     builder.metrics(
         b ->
@@ -240,7 +266,22 @@ public class MetricsOptions {
                 .blockPublishingPerformanceWarningLocalThreshold(
                     blockPublishingPerformanceWarningLocalThreshold)
                 .blockPublishingPerformanceWarningBuilderThreshold(
-                    blockPublishingPerformanceWarningBuilderThreshold));
+                    blockPublishingPerformanceWarningBuilderThreshold)
+                .telemetryEventFamilies(parseTelemetryEvents())
+                .telemetryHeartbeatEnabled(telemetryHeartbeatEnabled));
+  }
+
+  private Set<String> parseTelemetryEvents() {
+    if (telemetryEvents == null) {
+      return Set.of();
+    }
+    try {
+      return TelemetryEventFamilies.parse(telemetryEvents).stream()
+          .map(TelemetryEventFamily::selector)
+          .collect(Collectors.toUnmodifiableSet());
+    } catch (final IllegalArgumentException e) {
+      throw new InvalidConfigurationException(e.getMessage());
+    }
   }
 
   private URL parseMetricsEndpointUrl() {
