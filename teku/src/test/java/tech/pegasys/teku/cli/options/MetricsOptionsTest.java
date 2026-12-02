@@ -145,6 +145,47 @@ public class MetricsOptionsTest extends AbstractBeaconNodeCommandTest {
         .containsOnly("localhost", "127.0.0.1");
   }
 
+  @Test
+  public void telemetryEvents_shouldBeDisabledByDefault() {
+    assertThat(getTekuConfigurationFromArguments().metricsConfig().getTelemetryEventFamilies())
+        .isEmpty();
+  }
+
+  @Test
+  public void telemetryEvents_shouldRejectFamiliesNotRegistered() {
+    assertThat(beaconNodeCommand.parse(new String[] {"--telemetry-events", "pq"})).isEqualTo(2);
+    assertThat(getCommandLineOutput())
+        .contains("Unknown telemetry event family 'pq'")
+        .contains("registers no telemetry event families");
+  }
+
+  @Test
+  public void telemetryEvents_shouldRejectEmptyValue() {
+    assertThat(beaconNodeCommand.parse(new String[] {"--telemetry-events="})).isEqualTo(2);
+    assertThat(getCommandLineOutput()).contains("--telemetry-events requires");
+  }
+
+  @Test
+  public void telemetryHeartbeat_shouldBeDisabledByDefault() {
+    assertThat(getTekuConfigurationFromArguments().metricsConfig().isTelemetryHeartbeatEnabled())
+        .isFalse();
+  }
+
+  @Test
+  public void telemetryHeartbeat_shouldBeEnabledByFlag() {
+    assertThat(
+            getTekuConfigurationFromArguments("--Xtelemetry-events-heartbeat-enabled")
+                .metricsConfig()
+                .isTelemetryHeartbeatEnabled())
+        .isTrue();
+  }
+
+  @Test
+  public void telemetryEvents_shouldRejectRepeatedOption() {
+    beaconNodeCommand.parse(new String[] {"--telemetry-events", "a", "--telemetry-events", "a"});
+    assertThat(getCommandLineOutput()).contains("--telemetry-events").contains("only once");
+  }
+
   @ParameterizedTest(name = "{0}")
   @MethodSource("provideArgumentsForShouldSetWarningThresholds")
   public void shouldSetWarningThresholds(

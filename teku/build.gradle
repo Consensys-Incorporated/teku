@@ -36,6 +36,7 @@ dependencies {
 	implementation project(':services:powchain')
 	implementation project(':services:zkchain')
 	implementation project(':infrastructure:serviceutils')
+	implementation project(':infrastructure:telemetry')
 	implementation project(':services:timer')
 	implementation project(':storage')
 	implementation project(':storage:api')
