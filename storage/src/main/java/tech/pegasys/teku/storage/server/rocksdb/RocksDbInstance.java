@@ -18,6 +18,9 @@ import com.google.common.collect.ImmutableMap;
 import com.google.errorprone.annotations.MustBeClosed;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -125,6 +128,34 @@ public class RocksDbInstance implements KvStoreAccessor {
     try (final Stream<?> rawStream = streamRaw(column)) {
       return rawStream.count();
     }
+  }
+
+  @Override
+  public <K, V> Map<K, V> getAll(final KvStoreColumn<K, V> column, final Collection<K> keys) {
+    assertOpen();
+    final ColumnFamilyHandle handle = getColumnHandle(column);
+    final Map<K, V> values = new HashMap<>();
+    if (handle == null || keys.isEmpty()) {
+      return values;
+    }
+    final List<K> keyList = new ArrayList<>(keys);
+    final List<byte[]> keyBytes = new ArrayList<>(keyList.size());
+    for (final K key : keyList) {
+      keyBytes.add(column.getKeySerializer().serialize(key));
+    }
+    final List<byte[]> rawValues;
+    try {
+      rawValues = db.multiGetAsList(Collections.nCopies(keyBytes.size(), handle), keyBytes);
+    } catch (RocksDBException e) {
+      throw RocksDbExceptionUtil.wrapException("Failed to get values", e);
+    }
+    for (int i = 0; i < keyList.size(); i++) {
+      final byte[] rawValue = rawValues.get(i);
+      if (rawValue != null) {
+        values.put(keyList.get(i), column.getValueSerializer().deserialize(rawValue));
+      }
+    }
+    return values;
   }
 
   @Override

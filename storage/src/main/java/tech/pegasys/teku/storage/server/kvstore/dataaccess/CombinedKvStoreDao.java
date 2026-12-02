@@ -160,6 +160,59 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
   }
 
   @Override
+  public Optional<Bytes> getStateDiffNode(final Bytes32 blockRoot) {
+    return db.get(schema.getColumnStateDiffNodes(), blockRoot);
+  }
+
+  @Override
+  public Optional<Bytes> getStateSupernode(final Bytes32 hash) {
+    return db.get(schema.getColumnStateSupernodes(), hash);
+  }
+
+  @Override
+  public Map<Bytes32, Bytes> getStateSupernodes(final Collection<Bytes32> hashes) {
+    return db.getAll(schema.getColumnStateSupernodes(), hashes);
+  }
+
+  @Override
+  public Optional<UInt64> getStateSupernodeRefCount(final Bytes32 hash) {
+    return db.get(schema.getColumnStateSupernodeRefCounts(), hash);
+  }
+
+  @Override
+  public Map<Bytes32, UInt64> getStateSupernodeRefCounts(final Collection<Bytes32> hashes) {
+    return db.getAll(schema.getColumnStateSupernodeRefCounts(), hashes);
+  }
+
+  @Override
+  public Optional<Bytes> getStateDiffMode() {
+    return db.get(schema.getVariableStateDiffMode());
+  }
+
+  @Override
+  public Optional<UInt64> getStateDiffWindowStart() {
+    return db.get(schema.getVariableStateDiffWindowStart());
+  }
+
+  @Override
+  @MustBeClosed
+  public Stream<ColumnEntry<Bytes32, Bytes>> streamStateDiffNodes() {
+    return db.stream(schema.getColumnStateDiffNodes());
+  }
+
+  @Override
+  @MustBeClosed
+  public Stream<ColumnEntry<Bytes32, UInt64>> streamStateSupernodeRefCounts() {
+    return db.stream(schema.getColumnStateSupernodeRefCounts());
+  }
+
+  @Override
+  @MustBeClosed
+  public Stream<Bytes32> streamStateSupernodeHashes() {
+    return db.streamKeys(schema.getColumnStateSupernodes());
+  }
+
+  @Override
   public Optional<SignedBlindedExecutionPayloadEnvelope> getBlindedExecutionPayloadEnvelope(
       final Bytes32 root) {
     return db.get(schema.getColumnBlindedExecutionPayloadEnvelopesByRoot(), root);
@@ -643,7 +696,15 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
                       + state.getSlot()
                       + ", root="
                       + state.hashTreeRoot().toHexString()
-                      + "}");
+                      + "}")
+          // With state diff storage the finalized state is the anchor node of the DAG
+          .or(
+              () ->
+                  getStateDiffMode()
+                      .map(
+                          __ ->
+                              "state diff storage active: reconstruct via verify-state-diffs or "
+                                  + "get-latest-finalized-state"));
     } catch (final Exception e) {
       return Optional.of(e.toString());
     }
@@ -970,6 +1031,52 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
     @Override
     public void deleteHotState(final Bytes32 blockRoot) {
       transaction.delete(schema.getColumnHotStatesByRoot(), blockRoot);
+    }
+
+    @Override
+    public void putStateDiffNode(final Bytes32 blockRoot, final Bytes record) {
+      transaction.put(schema.getColumnStateDiffNodes(), blockRoot, record);
+    }
+
+    @Override
+    public void deleteStateDiffNode(final Bytes32 blockRoot) {
+      transaction.delete(schema.getColumnStateDiffNodes(), blockRoot);
+    }
+
+    @Override
+    public void putStateSupernode(final Bytes32 hash, final Bytes ssz) {
+      transaction.put(schema.getColumnStateSupernodes(), hash, ssz);
+    }
+
+    @Override
+    public void setStateSupernodeRefCount(final Bytes32 hash, final UInt64 refCount) {
+      transaction.put(schema.getColumnStateSupernodeRefCounts(), hash, refCount);
+    }
+
+    @Override
+    public void deleteStateSupernode(final Bytes32 hash) {
+      transaction.delete(schema.getColumnStateSupernodes(), hash);
+      transaction.delete(schema.getColumnStateSupernodeRefCounts(), hash);
+    }
+
+    @Override
+    public void setStateDiffMode(final Bytes marker) {
+      transaction.put(schema.getVariableStateDiffMode(), marker);
+    }
+
+    @Override
+    public void setStateDiffWindowStart(final UInt64 epoch) {
+      transaction.put(schema.getVariableStateDiffWindowStart(), epoch);
+    }
+
+    @Override
+    public void deleteStateDiffWindowStart() {
+      transaction.delete(schema.getVariableStateDiffWindowStart());
+    }
+
+    @Override
+    public void deleteLatestFinalizedState() {
+      transaction.delete(schema.getVariableLatestFinalizedState());
     }
 
     @Override
