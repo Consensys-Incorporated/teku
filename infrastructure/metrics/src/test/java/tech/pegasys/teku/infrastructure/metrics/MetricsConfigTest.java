@@ -35,4 +35,38 @@ class MetricsConfigTest {
     assertThat(MetricsConfig.DEFAULT_METRICS_CATEGORIES)
         .containsAll(expectedDefaultMetricCategories);
   }
+
+  @Test
+  public void telemetryEventsEnableTheirHealthCountersWhateverTheCategories() {
+    final MetricsConfig config =
+        MetricsConfig.builder()
+            .metricsCategories(Set.of(TekuMetricCategory.BEACON, StandardMetricCategory.PROCESS))
+            .telemetryEventFamilies(Set.of("pq"))
+            .build();
+
+    assertThat(config.getMetricsCategories())
+        .containsExactlyInAnyOrder(
+            TekuMetricCategory.BEACON,
+            StandardMetricCategory.PROCESS,
+            TekuMetricCategory.TELEMETRY_EVENTS);
+  }
+
+  @Test
+  public void telemetryHeartbeatEnablesTheHealthCounters() {
+    final MetricsConfig config =
+        MetricsConfig.builder()
+            .metricsCategories(Set.of(TekuMetricCategory.BEACON))
+            .telemetryHeartbeatEnabled(true)
+            .build();
+
+    assertThat(config.getMetricsCategories()).contains(TekuMetricCategory.TELEMETRY_EVENTS);
+  }
+
+  @Test
+  public void categoriesAreUnchangedWithoutTelemetry() {
+    final MetricsConfig config =
+        MetricsConfig.builder().metricsCategories(Set.of(TekuMetricCategory.BEACON)).build();
+
+    assertThat(config.getMetricsCategories()).containsExactly(TekuMetricCategory.BEACON);
+  }
 }

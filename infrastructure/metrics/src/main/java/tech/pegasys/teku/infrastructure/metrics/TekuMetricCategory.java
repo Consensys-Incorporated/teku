@@ -32,6 +32,7 @@ public enum TekuMetricCategory implements MetricCategory {
   STORAGE("storage"),
   STORAGE_HOT_DB("storage_hot"),
   STORAGE_FINALIZED_DB("storage_finalized"),
+  TELEMETRY_EVENTS("telemetry_events"),
   VALIDATOR("validator"),
   VALIDATOR_PERFORMANCE("validator_performance"),
   VALIDATOR_DUTY("validator_duty");
@@ -63,6 +64,7 @@ public enum TekuMetricCategory implements MetricCategory {
         STORAGE,
         STORAGE_HOT_DB,
         STORAGE_FINALIZED_DB,
+        TELEMETRY_EVENTS,
         VALIDATOR,
         VALIDATOR_PERFORMANCE,
         VALIDATOR_DUTY);

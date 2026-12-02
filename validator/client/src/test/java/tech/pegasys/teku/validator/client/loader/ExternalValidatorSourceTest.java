@@ -308,6 +308,7 @@ public class ExternalValidatorSourceTest {
         Optional.of(new SimpleDataDirLayout(tempDir)));
   }
 
+  @SuppressWarnings("URLEqualsHashCode")
   static class ValidatorProviderInfo {
     private final BLSPublicKey publicKey;
     private final URL url;

@@ -130,7 +130,7 @@ public class SetFeeRecipient extends RestApiEndpoint {
 
     @Override
     public int hashCode() {
-      return Objects.hash(eth1Address);
+      return Objects.hashCode(eth1Address);
     }
   }
 }

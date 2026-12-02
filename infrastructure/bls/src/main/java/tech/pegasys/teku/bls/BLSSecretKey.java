@@ -95,6 +95,6 @@ public final class BLSSecretKey {
 
   @Override
   public int hashCode() {
-    return Objects.hash(secretKey);
+    return Objects.hashCode(secretKey);
   }
 }
