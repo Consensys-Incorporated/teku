@@ -50,9 +50,10 @@ class Erc8517Test {
 
   @Test
   void mnemonicToSeed_normalizesToNfkd() {
-    // "é" composed (U+00E9) and decomposed (e + U+0301) give the same seed
-    final String composed = "caf\u00e9";
-    final String decomposed = "cafe\u0301";
+    // "é" composed (U+00E9) and decomposed (e + U+0301) give the same seed. The letter stands
+    // alone: codespell flags the letters before an escape as a word.
+    final String composed = "\u00e9";
+    final String decomposed = "e\u0301";
     assertThat(composed).isNotEqualTo(decomposed);
     assertThat(Erc8517.mnemonicToSeed(composed, composed))
         .isEqualTo(Erc8517.mnemonicToSeed(decomposed, decomposed));
