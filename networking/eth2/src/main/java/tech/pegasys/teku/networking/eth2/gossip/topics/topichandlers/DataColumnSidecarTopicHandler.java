@@ -14,6 +14,8 @@
 package tech.pegasys.teku.networking.eth2.gossip.topics.topichandlers;
 
 import java.util.Optional;
+
+import com.google.common.annotations.VisibleForTesting;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
@@ -61,13 +63,14 @@ public class DataColumnSidecarTopicHandler {
         debugDataDumper);
   }
 
-  private static class TopicSubnetIdAwareOperationProcessor
+  @VisibleForTesting
+  public static class TopicSubnetIdAwareOperationProcessor
       implements OperationProcessor<DataColumnSidecar> {
     private final int subnetId;
     private final OperationProcessor<DataColumnSidecar> delegate;
     private final MiscHelpersFulu miscHelpersFulu;
 
-    TopicSubnetIdAwareOperationProcessor(
+    public TopicSubnetIdAwareOperationProcessor(
         final Spec spec, final int subnetId, final OperationProcessor<DataColumnSidecar> delegate) {
       this.subnetId = subnetId;
       this.delegate = delegate;

@@ -22,6 +22,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
@@ -46,12 +47,15 @@ import tech.pegasys.teku.statetransition.forkchoice.TickProcessor;
 import tech.pegasys.teku.statetransition.forkchoice.fastconfirmation.FastConfirmationTracker;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator;
+import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.statetransition.validation.ValidationResultCode;
 import tech.pegasys.teku.storage.api.LateBlockReorgPreparationHandler;
+import tech.pegasys.teku.storage.client.CombinedChainDataClient;
 import tech.pegasys.teku.storage.client.RecentChainData;
 import tech.pegasys.teku.storage.server.StateStorageMode;
 import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
+import tech.pegasys.teku.storage.storageSystem.StorageSystem;
 import tech.pegasys.teku.storage.store.UpdatableStore;
 
 final class GossipTestContext {
@@ -59,6 +63,7 @@ final class GossipTestContext {
   final Spec spec;
   final AnchorPoint anchorPoint;
   final RecentChainData recentChainData;
+  final CombinedChainDataClient combinedChainDataClient;
   final ForkChoice forkChoice;
   final ExecutionLayerChannelStub executionLayer;
   final StubMetricsSystem metricsSystem;
@@ -67,12 +72,14 @@ final class GossipTestContext {
       final Spec spec,
       final AnchorPoint anchorPoint,
       final RecentChainData recentChainData,
+      final CombinedChainDataClient combinedChainDataClient,
       final ForkChoice forkChoice,
       final ExecutionLayerChannelStub executionLayer,
       final StubMetricsSystem metricsSystem) {
     this.spec = spec;
     this.anchorPoint = anchorPoint;
     this.recentChainData = recentChainData;
+    this.combinedChainDataClient = combinedChainDataClient;
     this.forkChoice = forkChoice;
     this.executionLayer = executionLayer;
     this.metricsSystem = metricsSystem;
@@ -81,12 +88,12 @@ final class GossipTestContext {
   static GossipTestContext create(
       final Spec spec, final BeaconState state, final List<SignedBeaconBlock> anchorBlocks) {
     final StubMetricsSystem metricsSystem = new StubMetricsSystem();
-    final RecentChainData recentChainData =
+    final StorageSystem storageSystem =
         InMemoryStorageSystemBuilder.create()
             .specProvider(spec)
             .storageMode(StateStorageMode.ARCHIVE)
-            .build()
-            .recentChainData();
+            .build();
+    final RecentChainData recentChainData = storageSystem.recentChainData();
     final AnchorPoint anchorPoint =
         createAnchorFromStateAndMatchingBlock(spec, state, anchorBlocks);
     recentChainData.initializeFromAnchorPoint(anchorPoint, UInt64.ZERO);
@@ -110,7 +117,13 @@ final class GossipTestContext {
             AsyncBLSSignatureVerifier.wrap(BLSSignatureVerifier.NOOP));
     final ExecutionLayerChannelStub executionLayer = new ExecutionLayerChannelStub(spec, false);
     return new GossipTestContext(
-        spec, anchorPoint, recentChainData, forkChoice, executionLayer, metricsSystem);
+        spec,
+        anchorPoint,
+        recentChainData,
+        storageSystem.combinedChainDataClient(),
+        forkChoice,
+        executionLayer,
+        metricsSystem);
   }
 
   /**
@@ -182,6 +195,48 @@ final class GossipTestContext {
     // Recompute the head so it reflects the newly revealed payload; the full envelope import path
     // does this itself, and without it the chain head keeps the payload status it had before.
     safeJoin(forkChoice.processHead());
+  }
+
+  /**
+   * Creates a {@link GossipValidationHelper} whose clock is the given message time, so a message
+   * can be validated at a time earlier than the store's time (which only moves forward), and whose
+   * finalized checkpoint ancestry rule can use a fixture checkpoint that the store cannot hold.
+   */
+  static GossipValidationHelper createGossipValidationHelper(
+      final Spec spec,
+      final RecentChainData recentChainData,
+      final StubMetricsSystem metricsSystem,
+      final Optional<Checkpoint> finalizedCheckpointOverride,
+      final Supplier<UInt64> validationTimeMs) {
+    return new GossipValidationHelper(spec, recentChainData, metricsSystem) {
+      @Override
+      public UInt64 getCurrentTimeMillis() {
+        return validationTimeMs.get();
+      }
+
+      @Override
+      public boolean currentFinalizedCheckpointIsAncestorOfBlock(
+          final UInt64 blockSlot, final Bytes32 blockParentRoot) {
+        if (finalizedCheckpointOverride.isEmpty()) {
+          return super.currentFinalizedCheckpointIsAncestorOfBlock(blockSlot, blockParentRoot);
+        }
+        // The production helper reads the finalized checkpoint from Store, but ref-test
+        // gives a fake checkpoint that cannot be committed there given that it doesn't
+        // have a block root.
+        // We preserve the production ancestry rule while substituting the fixture's
+        // checkpoint root.
+        final Checkpoint finalizedCheckpoint = finalizedCheckpointOverride.get();
+        if (blockSlot.isLessThanOrEqualTo(finalizedCheckpoint.getEpochStartSlot(spec))) {
+          return false;
+        }
+        return spec.getAncestor(
+                getForkChoiceStrategy(),
+                blockParentRoot,
+                finalizedCheckpoint.getEpochStartSlot(spec))
+            .map(ancestorRoot -> ancestorRoot.equals(finalizedCheckpoint.getRoot()))
+            .orElse(false);
+      }
+    };
   }
 
   static void assertValidationResult(
