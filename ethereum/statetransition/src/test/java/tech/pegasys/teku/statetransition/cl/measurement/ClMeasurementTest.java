@@ -15,6 +15,7 @@ package tech.pegasys.teku.statetransition.cl.measurement;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.lang.ref.WeakReference;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -458,6 +459,57 @@ class ClMeasurementTest {
                 .filter(record -> record.name().equals("eth.cl.object_stage"))
                 .map(record -> record.errorType().orElse("")))
         .containsExactly("", "", "invalid_object", "rpc_error", "");
+  }
+
+  @Test
+  void shouldNotKeepAnImportedBlockReachable() throws InterruptedException {
+    final WeakReference<SignedBeaconBlock> imported = receiveAndImport(block());
+
+    awaitCollected(imported);
+  }
+
+  @Test
+  void shouldNotCountCollectedObjectsAsLostCorrelations() throws InterruptedException {
+    awaitCollected(receiveAndImport(block()));
+    // the collected block's link is the oldest, and makes room without a loss
+    final List<Object> live = new ArrayList<>();
+    for (int i = 0; i < ClMeasurement.MAX_TRACKED; i++) {
+      final Object object = new Object();
+      live.add(object);
+      ClMeasurement.submitted(object, false, "");
+    }
+    assertThat(correlationEvictions()).isZero();
+
+    ClMeasurement.submitted(new Object(), false, "");
+    assertThat(correlationEvictions()).isEqualTo(1);
+    assertThat(live).hasSize(ClMeasurement.MAX_TRACKED);
+  }
+
+  /** Receives, validates and imports {@code block}, keeping no reference to it here. */
+  private WeakReference<SignedBeaconBlock> receiveAndImport(final SignedBeaconBlock block) {
+    final ClMeasurement.Processing processing =
+        ClMeasurement.received(ObjectKind.BEACON_BLOCK, BLOCK_TOPIC, GOSSIP_ID);
+    processing.decoded(block);
+    processing.validated(InternalValidationResult.ACCEPT);
+    ClMeasurement.blockImported(block);
+    assertThat(data(records.getLast())).containsKey("related_receipt");
+    return new WeakReference<>(block);
+  }
+
+  private static void awaitCollected(final WeakReference<?> reference) throws InterruptedException {
+    for (int i = 0; i < 100 && reference.get() != null; i++) {
+      System.gc();
+      Thread.sleep(10);
+    }
+    assertThat(reference.get()).describedAs("still reachable after GC").isNull();
+  }
+
+  private long correlationEvictions() {
+    return metricsSystem.getLabelledCounterValue(
+        TekuMetricCategory.TELEMETRY_EVENTS,
+        "observation_losses_total",
+        "eth.cl.object_stage",
+        "correlation_eviction");
   }
 
   @Test
