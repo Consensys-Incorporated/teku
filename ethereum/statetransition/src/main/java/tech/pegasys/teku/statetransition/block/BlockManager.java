@@ -196,7 +196,16 @@ public class BlockManager extends Service
     validationResult.thenAccept(
         result -> {
           switch (result.code()) {
-            case ACCEPT, SAVE_FOR_FUTURE ->
+            case ACCEPT ->
+                doImportBlock(
+                        block,
+                        blockImportPerformance,
+                        BlockBroadcastValidator.NOOP,
+                        Optional.of(RemoteOrigin.GOSSIP),
+                        result.isSaveForFuture(),
+                        true)
+                    .finish(err -> LOG.error("Failed to process received block.", err));
+            case SAVE_FOR_FUTURE ->
                 doImportBlock(
                         block,
                         blockImportPerformance,
@@ -308,7 +317,7 @@ public class BlockManager extends Service
           .thenAccept(
               result -> {
                 if (result.isIgnoreAlreadySeen()) {
-                  importBlockIgnoringResult(futureBlock.block(), true);
+                  importBlockIgnoringResult(futureBlock.block(), false);
                 } else if (result.isIgnoreEquivocationDetected()) {
                   blockEventsListener.removeAllForBlock(futureBlock.block().getSlotAndBlockRoot());
                 }
