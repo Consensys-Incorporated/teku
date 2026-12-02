@@ -196,6 +196,11 @@ class OtlpLogsSettingsTest {
         "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http://user:pass@collector:4317",
         "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http://collector:4317#fragment",
         "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http://collector:0",
+        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http://collector:65536",
+        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http://collector:",
+        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http://otel_user@otel_collector:4317",
+        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http://:4317",
+        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http:///v1/logs",
         "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http://collector:4317/v1/logs",
         "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http://collector:4317?x=y",
         "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|' http://collector:4317'",
@@ -204,6 +209,45 @@ class OtlpLogsSettingsTest {
       })
   void shouldRejectInvalidSetting(final String name, final String value) {
     assertThatThrownBy(() -> parse(name, value)).isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void shouldAcceptHostnamesWithUnderscores() {
+    final OtlpLogsSettings settings =
+        parse("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "http://otel_collector:4317");
+    assertThat(settings.endpoint()).isEqualTo("http://otel_collector:4317");
+    assertThat(
+            parse(
+                    "OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf",
+                    "OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel_collector:4318")
+                .endpoint())
+        .isEqualTo("http://otel_collector:4318/v1/logs");
+    final LogRecordExporter exporter =
+        settings.createExporter(OtlpAcknowledgements.componentLoader(getClass().getClassLoader()));
+    exporter.shutdown();
+  }
+
+  @Test
+  void shouldAcceptIpv6Endpoints() {
+    assertThat(parse("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "http://[::1]:4317").endpoint())
+        .isEqualTo("http://[::1]:4317");
+  }
+
+  @Test
+  void shouldNotDescribeEndpointQuery() {
+    final OtlpLogsSettings settings =
+        parse(
+            "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL", "http/protobuf",
+            "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "http://collector:4318/v1/logs?token=abc");
+    assertThat(settings.toString())
+        .contains("http://collector:4318/v1/logs?<redacted>")
+        .doesNotContain("abc");
+  }
+
+  @Test
+  void shouldDecodeSupplementaryCharactersAlongsidePercentEncoding() {
+    assertThat(parse("OTEL_RESOURCE_ATTRIBUTES", "eth.node.id=node%20\uD83D\uDE00").nodeId())
+        .isEqualTo("node \uD83D\uDE00");
   }
 
   @Test

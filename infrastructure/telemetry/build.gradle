@@ -11,4 +11,5 @@ dependencies {
 	implementation 'io.opentelemetry:opentelemetry-exporter-otlp'
 
 	testImplementation testFixtures(project(':infrastructure:metrics'))
+	testImplementation 'com.squareup.okhttp3:mockwebserver'
 }

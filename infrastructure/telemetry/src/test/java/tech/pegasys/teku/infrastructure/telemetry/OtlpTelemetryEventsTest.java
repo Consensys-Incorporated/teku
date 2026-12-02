@@ -515,7 +515,7 @@ class OtlpTelemetryEventsTest {
     assertThat(exporter.requests)
         .extracting(request -> request.getFirst().getEventName())
         .containsExactly("test.context", "test.a");
-    assertThat(acknowledged).isDone();
+    assertThat(acknowledged).succeedsWithin(Duration.ofSeconds(5));
     assertThat(exporter.exportsAfterShutdown).hasValue(0);
     assertThat(dropped("test.a", "shutdown")).isZero();
   }
@@ -537,6 +537,67 @@ class OtlpTelemetryEventsTest {
     assertThat(dropped("test.a", "shutdown")).isEqualTo(1);
     assertThat(dropped("test.a", "export_failed")).isZero();
     assertThat(exportErrors()).isZero();
+  }
+
+  @Test
+  void shouldDropRecordsUnsentWhileTheirContextIsNotAcknowledged() {
+    exporter.respond(logs -> Response.failed());
+    events.publishContext(TelemetryEvent.of("test.context", 1L, Map.of()));
+    events.emit(TelemetryEvent.of("test.a", 1L, Map.of()));
+    flush();
+
+    // Only the two context announcements were sent
+    assertThat(exporter.requests)
+        .extracting(request -> request.getFirst().getEventName())
+        .containsExactly("test.context", "test.context");
+    assertThat(dropped("test.a", "export_failed")).isEqualTo(1);
+    assertThat(exportErrors()).isEqualTo(2);
+
+    // Once the context is acknowledged, records follow it
+    exporter.respond(logs -> Response.full());
+    events.emit(TelemetryEvent.of("test.a", 1L, Map.of()));
+    flush();
+    assertThat(exporter.requests)
+        .extracting(request -> request.getFirst().getEventName())
+        .containsExactly("test.context", "test.context", "test.context", "test.a");
+    assertThat(dropped("test.a", "export_failed")).isEqualTo(1);
+  }
+
+  @Test
+  void shouldDropRecordsUnsentWhenTheirContextIsRejected() {
+    exporter.respond(logs -> Response.acknowledged(Acknowledgement.rejected(1, "")));
+    events.publishContext(TelemetryEvent.of("test.context", 1L, Map.of()));
+    events.emit(TelemetryEvent.of("test.a", 1L, Map.of()));
+    flush();
+
+    assertThat(exporter.requests)
+        .extracting(request -> request.getFirst().getEventName())
+        .containsOnly("test.context");
+    assertThat(dropped("test.a", "export_failed")).isEqualTo(1);
+    assertThat(exportErrors()).isZero();
+  }
+
+  @Test
+  void shouldAccountForRecordsExportedAfterTheProcessorStoppedWaiting() {
+    events.publishContext(TelemetryEvent.of("test.context", 1L, Map.of()));
+    final CompletableResultCode slow = new CompletableResultCode();
+    exporter.respond(logs -> new Response(slow, Acknowledgement.FULL));
+    events.emit(TelemetryEvent.of("test.a", 1L, Map.of()));
+    // The processor gives up waiting, and clears its batch
+    flush();
+    slow.fail();
+
+    assertThat(dropped("test.a", "export_failed")).isEqualTo(1);
+    assertThat(exportErrors()).isEqualTo(1);
+  }
+
+  @Test
+  void shouldLabelUnregisteredContextNamesAsUnknown() {
+    events.publishContext(TelemetryEvent.of("test.unregistered", 1L, Map.of()));
+
+    assertThat(generated("unknown")).isEqualTo(1);
+    assertThat(dropped("unknown", "record_invalid")).isEqualTo(1);
+    assertThat(exporter.requests).isEmpty();
   }
 
   @Test

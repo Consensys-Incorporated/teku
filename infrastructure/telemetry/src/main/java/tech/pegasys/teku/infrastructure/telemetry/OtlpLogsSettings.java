@@ -233,13 +233,16 @@ public record OtlpLogsSettings(
     };
   }
 
-  /** Describes the settings without headers or certificates, which may hold secrets. */
+  /**
+   * Describes the settings without headers, certificates or the endpoint's query, which may hold
+   * secrets.
+   */
   @Override
   public String toString() {
     return "OtlpLogsSettings{protocol="
         + protocol
         + ", endpoint="
-        + endpoint
+        + loggableEndpoint()
         + ", gzip="
         + gzip
         + ", timeout="
@@ -258,13 +261,13 @@ public record OtlpLogsSettings(
     } catch (final URISyntaxException e) {
       throw new IllegalArgumentException("Invalid OTLP Logs endpoint URL");
     }
+    // The authority is checked directly: URI only parses a host without underscores, which
+    // container and service names often have
     if (!endpoint.strip().equals(endpoint)
         || uri.getScheme() == null
         || !(uri.getScheme().equals("http") || uri.getScheme().equals("https"))
-        || uri.getHost() == null
-        || uri.getRawUserInfo() != null
-        || uri.getRawFragment() != null
-        || uri.getPort() == 0) {
+        || !isValidAuthority(uri.getRawAuthority())
+        || uri.getRawFragment() != null) {
       throw new IllegalArgumentException(
           "OTLP Logs endpoint requires an http or https URL with a host, no credentials or"
               + " fragment, and a nonzero port");
@@ -275,6 +278,32 @@ public record OtlpLogsSettings(
       throw new IllegalArgumentException("OTLP gRPC endpoints do not accept a path or query");
     }
     return uri;
+  }
+
+  /** Whether an authority is a host with an optional port from 1 to 65535, and no user info. */
+  private static boolean isValidAuthority(final String authority) {
+    if (authority == null || authority.isEmpty() || authority.contains("@")) {
+      return false;
+    }
+    final int colon = authority.lastIndexOf(':');
+    if (colon <= authority.lastIndexOf(']')) {
+      return true;
+    }
+    final String port = authority.substring(colon + 1);
+    if (colon == 0
+        || port.isEmpty()
+        || port.length() > 5
+        || !port.chars().allMatch(Character::isDigit)) {
+      return false;
+    }
+    final int number = Integer.parseInt(port);
+    return number > 0 && number <= 65_535;
+  }
+
+  /** The endpoint without its query, which may carry credentials, for logging. */
+  private String loggableEndpoint() {
+    final int query = endpoint.indexOf('?');
+    return query < 0 ? endpoint : endpoint.substring(0, query) + "?<redacted>";
   }
 
   private static String stripTrailingSlashes(final String path) {
@@ -368,9 +397,10 @@ public record OtlpLogsSettings(
     }
     final ByteArrayOutputStream bytes = new ByteArrayOutputStream(value.length());
     for (int i = 0; i < value.length(); i++) {
-      final char c = value.charAt(i);
+      final int c = value.codePointAt(i);
       if (c != '%') {
-        bytes.writeBytes(String.valueOf(c).getBytes(StandardCharsets.UTF_8));
+        bytes.writeBytes(Character.toString(c).getBytes(StandardCharsets.UTF_8));
+        i += Character.charCount(c) - 1;
         continue;
       }
       if (i + 2 >= value.length()) {

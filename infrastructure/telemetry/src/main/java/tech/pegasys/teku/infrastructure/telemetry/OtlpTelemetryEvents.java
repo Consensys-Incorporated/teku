@@ -18,7 +18,6 @@ import static tech.pegasys.teku.infrastructure.telemetry.TelemetryEventMetrics.U
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.common.AttributesBuilder;
 import io.opentelemetry.api.logs.LogRecordBuilder;
-import io.opentelemetry.api.logs.Logger;
 import io.opentelemetry.api.logs.Severity;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.CompletableResultCode;
@@ -44,8 +43,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.telemetry.OtlpAcknowledgements.Acknowledgement;
@@ -74,7 +75,7 @@ import tech.pegasys.teku.infrastructure.version.VersionProvider;
  */
 public final class OtlpTelemetryEvents implements TelemetryEvents {
 
-  private static final org.apache.logging.log4j.Logger LOG = LogManager.getLogger();
+  private static final Logger LOG = LogManager.getLogger();
 
   static final String SCOPE_NAME = "teku.eth.telemetry";
   static final String SERVICE_VERSION_ATTRIBUTE = "service.version";
@@ -97,10 +98,10 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
   private final TelemetryEventMetrics metrics;
   private final AccountingExporter exporter;
   private final SdkLoggerProvider provider;
-  private final Logger logger;
+  private final Supplier<LogRecordBuilder> records;
   private final ContextCapture contextCapture = new ContextCapture();
   private final SdkLoggerProvider contextProvider;
-  private final Logger contextLogger;
+  private final Supplier<LogRecordBuilder> contextRecords;
   private final AtomicBoolean closed = new AtomicBoolean();
   private final AtomicBoolean warnedOfMissingContext = new AtomicBoolean();
 
@@ -156,14 +157,14 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
                     .setExporterTimeout(processorTimeout)
                     .build())
             .build();
-    logger = scope(provider);
+    records = scope(provider);
     contextProvider =
         SdkLoggerProvider.builder()
             .setResource(resource)
             .setLogLimits(() -> limits)
             .addLogRecordProcessor(contextCapture)
             .build();
-    contextLogger = scope(contextProvider);
+    contextRecords = scope(contextProvider);
   }
 
   /**
@@ -234,11 +235,13 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
     return Resource.create(builder.build());
   }
 
-  private static Logger scope(final SdkLoggerProvider provider) {
+  /** The records of this instrumentation scope, from the given provider. */
+  private static Supplier<LogRecordBuilder> scope(final SdkLoggerProvider provider) {
     return provider
-        .loggerBuilder(SCOPE_NAME)
-        .setInstrumentationVersion(VersionProvider.IMPLEMENTATION_VERSION)
-        .build();
+            .loggerBuilder(SCOPE_NAME)
+            .setInstrumentationVersion(VersionProvider.IMPLEMENTATION_VERSION)
+            .build()
+        ::logRecordBuilder;
   }
 
   @Override
@@ -262,15 +265,17 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
       return;
     }
     final String event = context.name();
-    metrics.generated(event);
+    // Only registered names become metric labels
+    final String label = family.eventNames().contains(event) ? event : UNKNOWN_EVENT;
+    metrics.generated(label);
     final long seq = sequence.getAndIncrement();
     if (closed.get()) {
-      metrics.dropped(event, DropReason.SHUTDOWN, 1);
+      metrics.dropped(label, DropReason.SHUTDOWN, 1);
       return;
     }
     if (!event.equals(family.contextEventName())) {
       LOG.warn("Telemetry event {} is not the context event of {}", event, family.selector());
-      metrics.dropped(event, DropReason.RECORD_INVALID, 1);
+      metrics.dropped(label, DropReason.RECORD_INVALID, 1);
       return;
     }
     final String contextId = family.selector() + "-" + seq;
@@ -278,12 +283,17 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
     try {
       final Attributes attributes = TelemetryRecordAttributes.of(family, contextId, seq, context);
       synchronized (contextCapture) {
-        newRecord(contextLogger, context, attributes).emit();
+        newRecord(contextRecords, context, attributes).emit();
         record = contextCapture.take();
       }
     } catch (final InvalidRecordException e) {
       LOG.warn("Dropping telemetry context {}: {}", event, e.getMessage());
       metrics.dropped(event, e.reason(), 1);
+      return;
+    }
+    if (record == null) {
+      // The context provider was shut down by a concurrent close
+      metrics.dropped(event, DropReason.SHUTDOWN, 1);
       return;
     }
     final RetainedContext retained = new RetainedContext(event, record);
@@ -343,14 +353,16 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
       metrics.dropped(name, DropReason.SHUTDOWN, 1);
       return;
     }
-    newRecord(logger, event, attributes).emit();
+    newRecord(records, event, attributes).emit();
   }
 
   private static LogRecordBuilder newRecord(
-      final Logger logger, final TelemetryEvent event, final Attributes attributes) {
+      final Supplier<LogRecordBuilder> records,
+      final TelemetryEvent event,
+      final Attributes attributes) {
     // The root context keeps events independent of any active span and of trace sampling
-    return logger
-        .logRecordBuilder()
+    return records
+        .get()
         .setContext(Context.root())
         .setEventName(event.name())
         .setTimestamp(event.timestampUnixNanos(), TimeUnit.NANOSECONDS)
@@ -458,12 +470,13 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
      */
     @Override
     public CompletableResultCode export(final Collection<LogRecordData> logs) {
+      // The batch processor clears its batch once this returns, while the records are still
+      // needed to account for the export when it completes
+      final List<LogRecordData> records = List.copyOf(logs);
       final List<CompletableResultCode> announcements = announcePending();
       if (announcements.stream().allMatch(CompletableResultCode::isDone)) {
-        return exportRecords(logs);
+        return exportRecords(records);
       }
-      // The batch processor clears its batch once this returns, so keep a copy to export later
-      final List<LogRecordData> records = List.copyOf(logs);
       final CompletableResultCode result = new CompletableResultCode();
       deferred.add(result);
       result.whenComplete(() -> deferred.remove(result));
@@ -483,7 +496,40 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
       return result;
     }
 
-    private CompletableResultCode exportRecords(final Collection<LogRecordData> logs) {
+    /**
+     * Exports the records whose family context has been acknowledged. Records of a family whose
+     * context never was would reference a context the collector does not have: they are dropped as
+     * {@code export_failed}, unsent.
+     */
+    private CompletableResultCode exportRecords(final List<LogRecordData> records) {
+      final List<LogRecordData> available = new ArrayList<>(records.size());
+      final Map<String, Long> unavailable = new HashMap<>();
+      synchronized (lock) {
+        for (final LogRecordData record : records) {
+          final String event = eventOf(record);
+          final TelemetryEventFamily family = familyOf(event);
+          final RetainedContext context = family == null ? null : contexts.get(family.selector());
+          if (context != null && !context.acknowledged) {
+            unavailable.merge(event, 1L, Long::sum);
+          } else {
+            available.add(record);
+          }
+        }
+        if (!unavailable.isEmpty() && !finalised) {
+          unavailable.forEach(
+              (event, count) -> {
+                release(event, count);
+                metrics.dropped(event, DropReason.EXPORT_FAILED, count);
+              });
+        }
+      }
+      if (available.isEmpty()) {
+        return CompletableResultCode.ofFailure();
+      }
+      return sendRecords(available);
+    }
+
+    private CompletableResultCode sendRecords(final List<LogRecordData> logs) {
       final Capture capture = new Capture();
       final CompletableResultCode result = send(capture, logs);
       if (result == null) {
