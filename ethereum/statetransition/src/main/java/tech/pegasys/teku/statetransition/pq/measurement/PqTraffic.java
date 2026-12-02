@@ -26,7 +26,7 @@ import tech.pegasys.teku.infrastructure.telemetry.TimePoint;
 import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement.Session;
 
 /**
- * The PQ aggregate topic traffic of eth.telemetry/0.3, {@code pq.aggregate_traffic}: for each
+ * The PQ aggregate topic traffic of eth.telemetry/0.4, {@code pq.aggregate_traffic}: for each
  * aggregate topic and each second, the compressed payload copies received and sent in ten 100 ms
  * buckets.
  *

@@ -29,7 +29,7 @@ import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement.Session;
 import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement.Time;
 
 /**
- * The PQ duty events of eth.telemetry/0.3: {@code pq.duty_scheduled} when this node learns of a
+ * The PQ duty events of eth.telemetry/0.4: {@code pq.duty_scheduled} when this node learns of a
  * committee aggregation or block proposal duty, and {@code pq.duty_completed} when one closes.
  *
  * <p>The beacon node tracks the duties, whether its validator client runs in process or not: a
@@ -56,7 +56,7 @@ public final class PqDuties {
    * duty's schedule is if it subscribes as the aggregator.
    *
    * @param collectionUnixNanos when the aggregator's collection closes, by its position
-   * @param broadcastUnixNanos when the aggregator's aggregate is due, by its position
+   * @param scheduledPublishUnixNanos the aggregator's nominal publication target, by its position
    */
   public record AttesterDuty(
       UInt64 slot,
@@ -66,7 +66,7 @@ public final class PqDuties {
       int committeeMembers,
       int committeesPerSlot,
       long collectionUnixNanos,
-      long broadcastUnixNanos) {}
+      long scheduledPublishUnixNanos) {}
 
   /** An aggregator's committee subscription for {@code slot}. */
   public record AggregatorSubscription(UInt64 slot, int committeeIndex, int validatorIndex) {}
@@ -90,8 +90,11 @@ public final class PqDuties {
     }
   }
 
-  /** This node is to propose the block at {@code slot}, due at {@code proposalUnixNanos}. */
-  public static void proposalKnown(final UInt64 slot, final long proposalUnixNanos) {
+  /**
+   * This node is to propose the block at {@code slot}, nominally published at {@code
+   * scheduledPublishUnixNanos}.
+   */
+  public static void proposalKnown(final UInt64 slot, final long scheduledPublishUnixNanos) {
     final Session session = PqMeasurement.currentSession();
     if (session == null) {
       return;
@@ -99,8 +102,8 @@ public final class PqDuties {
     final Map<String, Object> schedule = new LinkedHashMap<>();
     schedule.put("kind", "proposal");
     schedule.put("slot", slot.longValue());
-    schedule.put("proposal_unix_ns", Long.toUnsignedString(proposalUnixNanos));
-    session.duties().schedule(session, Workload.proposalDutyId(slot), schedule, proposalUnixNanos);
+    schedule.put("scheduled_publish_unix_ns", Long.toUnsignedString(scheduledPublishUnixNanos));
+    session.duties().schedule(session, Workload.proposalDutyId(slot), schedule);
   }
 
   /**
@@ -128,9 +131,7 @@ public final class PqDuties {
       final UInt64 slot, final int committeeIndex, final String outcome, final String reason) {
     final Session session = PqMeasurement.currentSession();
     if (session != null) {
-      session
-          .duties()
-          .close(session, committeeDutyId(slot, committeeIndex), outcome, reason, false, null);
+      session.duties().close(session, committeeDutyId(slot, committeeIndex), outcome, reason, null);
     }
   }
 
@@ -237,19 +238,13 @@ public final class PqDuties {
     private final String id;
     private final Map<String, Object> schedule;
     private final int revision;
-    private final long deadlineUnixNanos;
     private final Map<String, Object> details = new LinkedHashMap<>();
     private boolean closed;
 
-    private Duty(
-        final String id,
-        final Map<String, Object> schedule,
-        final int revision,
-        final long deadlineUnixNanos) {
+    private Duty(final String id, final Map<String, Object> schedule, final int revision) {
       this.id = id;
       this.schedule = schedule;
       this.revision = revision;
-      this.deadlineUnixNanos = deadlineUnixNanos;
     }
 
     private boolean isCommittee() {
@@ -315,12 +310,14 @@ public final class PqDuties {
             schedule.put("kind", "committee");
             schedule.put("slot", duty.slot().longValue());
             schedule.put("collection_unix_ns", Long.toUnsignedString(duty.collectionUnixNanos()));
-            schedule.put("broadcast_unix_ns", Long.toUnsignedString(duty.broadcastUnixNanos()));
             schedule.put("aggregator_position", (long) duty.aggregatorPosition());
             schedule.put("committee_index", (long) duty.committeeIndex());
             schedule.put("committee_members", (long) duty.committeeMembers());
             schedule.put("committees_per_slot", (long) duty.committeesPerSlot());
-            schedule(session, dutyId, schedule, duty.broadcastUnixNanos());
+            schedule.put(
+                "scheduled_publish_unix_ns",
+                Long.toUnsignedString(duty.scheduledPublishUnixNanos()));
+            schedule(session, dutyId, schedule);
           });
     }
 
@@ -328,11 +325,7 @@ public final class PqDuties {
      * Schedules the duty, unless it's scheduled already the same way. A changed schedule closes the
      * open revision as superseded, and starts the next.
      */
-    void schedule(
-        final Session session,
-        final String dutyId,
-        final Map<String, Object> schedule,
-        final long deadlineUnixNanos) {
+    void schedule(final Session session, final String dutyId, final Map<String, Object> schedule) {
       final List<Duty> evicted = new ArrayList<>();
       final Duty superseded;
       final Duty scheduled;
@@ -345,9 +338,7 @@ public final class PqDuties {
         if (superseded != null) {
           superseded.closed = true;
         }
-        scheduled =
-            new Duty(
-                dutyId, schedule, existing == null ? 0 : existing.revision + 1, deadlineUnixNanos);
+        scheduled = new Duty(dutyId, schedule, existing == null ? 0 : existing.revision + 1);
         // re-inserted, as the newest
         duties.remove(dutyId);
         duties.put(dutyId, scheduled);
@@ -359,7 +350,7 @@ public final class PqDuties {
       }
       final Time known = session.now();
       if (superseded != null) {
-        emitCompleted(session, superseded, known, "superseded", "reorg", false);
+        emitCompleted(session, superseded, known, "superseded", "reorg");
       }
       final Map<String, Object> data = new LinkedHashMap<>();
       data.put("duty", session.ref(dutyId));
@@ -397,44 +388,31 @@ public final class PqDuties {
       publicationId.ifPresent(id -> details.put("publication", session.ref(id)));
       if (failureReason.isEmpty()) {
         details.put("published_at", session.toData(invoked));
-        close(session, dutyId, "published", "none", true, details, invoked);
+        close(session, dutyId, "published", "none", details);
       } else if (failureReason.get().equals("duplicate_suppressed")) {
-        close(session, dutyId, "suppressed", "duplicate_suppressed", false, details, null);
+        close(session, dutyId, "suppressed", "duplicate_suppressed", details);
       } else {
         close(
             session,
             dutyId,
             "failed",
             failureReason.get().equals("duplicate") ? "duplicate" : "other",
-            false,
-            details,
-            null);
+            details);
       }
     }
 
+    /**
+     * Closes the open duty. Its outcome is never {@code missed_deadline}: neither the beacon node
+     * nor its validator client abandons a committee aggregate or a proposal at a cutoff, so there's
+     * no {@code deadline_unix_ns} to record. A publication's delay is {@code published_at} less the
+     * schedule's {@code scheduled_publish_unix_ns}, left to the analysis.
+     */
     void close(
         final Session session,
         final String dutyId,
         final String outcome,
         final String reason,
-        final boolean published,
         final Map<String, Object> details) {
-      close(session, dutyId, outcome, reason, published, details, null);
-    }
-
-    /**
-     * Closes the open duty: late when it was published after its deadline.
-     *
-     * @param publishedAt the publish call's time, for a published duty
-     */
-    private void close(
-        final Session session,
-        final String dutyId,
-        final String outcome,
-        final String reason,
-        final boolean published,
-        final Map<String, Object> details,
-        final Time publishedAt) {
       final Duty duty;
       synchronized (this) {
         duty = duties.get(dutyId);
@@ -446,11 +424,7 @@ public final class PqDuties {
           duty.details.putAll(details);
         }
       }
-      final boolean late =
-          published
-              && publishedAt != null
-              && Long.compareUnsigned(publishedAt.unixNanos(), duty.deadlineUnixNanos) > 0;
-      emitCompleted(session, duty, session.now(), outcome, reason, late);
+      emitCompleted(session, duty, session.now(), outcome, reason);
     }
 
     private static void emitCompleted(
@@ -458,8 +432,7 @@ public final class PqDuties {
         final Duty duty,
         final Time terminal,
         final String outcome,
-        final String reason,
-        final boolean late) {
+        final String reason) {
       final Map<String, Object> data = new LinkedHashMap<>();
       data.put("duty", session.ref(duty.id));
       data.put("revision", (long) duty.revision);
@@ -468,7 +441,6 @@ public final class PqDuties {
       data.put("terminal", session.toData(terminal));
       data.put("outcome", outcome);
       data.put("reason", reason);
-      data.put("late", late);
       if (duty.isCommittee()) {
         data.put("collection_closed", session.toData(Missing.NOT_REACHED));
       } else {

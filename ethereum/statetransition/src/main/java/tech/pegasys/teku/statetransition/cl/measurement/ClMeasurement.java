@@ -38,7 +38,7 @@ import tech.pegasys.teku.spec.executionlayer.PayloadStatus;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 /**
- * The consensus-object timing events of eth.telemetry/0.3 (registry 0.6.0: CL.md and
+ * The consensus-object timing events of eth.telemetry/0.4 (registry 0.9.0: CL.md and
  * CL_READINESS.md of github.com/ethDreamer/pq-measurement-spec), for signed beacon blocks and
  * signed execution payload envelopes: their gossip publication, gossip receipt and processing, and
  * the import, data availability and execution results that make them useful locally. Exported
@@ -81,7 +81,7 @@ public final class ClMeasurement {
   static final String PROTOCOL_VARIANT = "whole-object-default";
 
   /** The spec revision the records follow. */
-  static final String SPEC_REVISION = "spec-fd88822-registry-0.6.0";
+  static final String SPEC_REVISION = "spec-3b9eb6b-registry-0.9.0";
 
   private static final Set<String> FAILED_PROCESSING =
       Set.of("rejected", "decode_error", "error", "dropped", "expired", "cancelled");

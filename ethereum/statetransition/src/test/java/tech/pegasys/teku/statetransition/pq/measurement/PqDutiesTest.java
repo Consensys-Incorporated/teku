@@ -119,7 +119,7 @@ class PqDutiesTest {
         .containsEntry("committee_members", 128L)
         .containsEntry("committees_per_slot", 16L)
         .containsEntry("collection_unix_ns", Long.toString(collection(1)))
-        .containsEntry("broadcast_unix_ns", Long.toString(broadcast(1)));
+        .containsEntry("scheduled_publish_unix_ns", Long.toString(broadcast(1)));
     assertThat(records.getFirst().timestampUnixNanos()).isEqualTo(START_UNIX + SECOND);
   }
 
@@ -148,7 +148,6 @@ class PqDutiesTest {
         .containsEntry("revision", 0L)
         .containsEntry("outcome", "superseded")
         .containsEntry("reason", "reorg")
-        .containsEntry("late", false)
         .containsEntry("collection_closed", Map.of("missing", "not_reached"));
     assertThat(records.get(1).errorType()).isEmpty();
     assertThat(data(records.get(2)))
@@ -172,8 +171,6 @@ class PqDutiesTest {
         .containsEntry("duty", ref("aggregate-1000-3"))
         .containsEntry("outcome", "published")
         .containsEntry("reason", "none")
-        // published 4.7 s after it was known, before the aggregate is due
-        .containsEntry("late", false)
         .containsEntry("available_signers", 90L)
         .containsEntry("selected_signers", 90L);
     assertThat(map(data.get("collection_closed")).get("mono_ns"))
@@ -197,7 +194,7 @@ class PqDutiesTest {
   }
 
   @Test
-  void shouldMarkACommitteeDutyPublishedAfterItsDueTimeLate() {
+  void shouldLeaveAPublicationAfterItsTargetToTheAnalysis() {
     PqDuties.attesterDutiesServed(
         List.of(
             new PqDuties.AttesterDuty(
@@ -206,9 +203,13 @@ class PqDutiesTest {
     monoNanos.addAndGet(3 * SECOND);
     publish(3, Optional.empty());
 
+    // two seconds after its nominal target: still published, and neither late nor abandoned
     assertThat(data(records.getLast()))
         .containsEntry("outcome", "published")
-        .containsEntry("late", true);
+        .doesNotContainKey("late")
+        .doesNotContainKey("deadline_unix_ns");
+    assertThat(map(data(records.getLast()).get("published_at")).get("unix_ns"))
+        .isEqualTo(Long.toString(START_UNIX + 4 * SECOND));
   }
 
   @Test
@@ -225,7 +226,7 @@ class PqDutiesTest {
     assertThat(data(records.getLast()))
         .containsEntry("outcome", "suppressed")
         .containsEntry("reason", "already_covered")
-        .containsEntry("late", false);
+        .doesNotContainKey("deadline_unix_ns");
     assertThat(records.getLast().errorType()).isEmpty();
   }
 
@@ -281,12 +282,10 @@ class PqDutiesTest {
     assertThat(data(records.getFirst()))
         .containsEntry("duty", ref("proposal-1000"))
         .containsEntry("kind", "proposal")
-        .containsEntry("proposal_unix_ns", Long.toString(proposalTime));
+        .containsEntry("scheduled_publish_unix_ns", Long.toString(proposalTime));
     final Map<String, Object> completed = data(records.getLast());
     assertThat(completed)
         .containsEntry("outcome", "published")
-        // published 0.4 s into its slot, after its proposal time
-        .containsEntry("late", true)
         .containsEntry("parent_root", "0x" + "22".repeat(32))
         .containsEntry("attestation_records", 5L)
         .containsEntry("selected_operations", List.of(ref("op-7")))
@@ -316,7 +315,6 @@ class PqDutiesTest {
     assertThat(data(completed))
         .containsEntry("outcome", "failed")
         .containsEntry("reason", "other")
-        .containsEntry("late", false)
         .containsEntry("selection_time", Map.of("missing", "not_reached"))
         .containsEntry("selected_operations", List.of());
     assertThat(completed.errorType()).contains("other");
