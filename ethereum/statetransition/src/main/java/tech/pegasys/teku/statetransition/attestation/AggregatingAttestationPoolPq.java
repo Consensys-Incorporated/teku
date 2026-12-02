@@ -1104,6 +1104,7 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
       final Bytes32 attestationHashTreeRoot, final UInt64 committeeIndex) {
     final Optional<CommitteeCandidate> singles;
     final Optional<PreparedAggregate> prepared;
+    final UInt64 slot;
     synchronized (this) {
       final Optional<CommitteeAttestations> committee =
           findCommittee(attestationHashTreeRoot, Optional.of(committeeIndex));
@@ -1114,6 +1115,7 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
             attestationHashTreeRoot);
         return SafeFuture.completedFuture(Optional.empty());
       }
+      slot = committee.get().data.getSlot();
       singles = committee.get().getSinglesCandidate();
       prepared =
           Optional.ofNullable(preparedAggregates.get(committee.get().data.getSlot()))
@@ -1154,7 +1156,7 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
           committeeIndex.intValue(),
           attesterCount,
           attesterCount);
-      return SafeFuture.of(() -> proveAggregate(singles.orElseThrow()));
+      return proveForDuty(slot, committeeIndex, singles.orElseThrow());
     }
     return prepared
         .get()
@@ -1163,9 +1165,26 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
         .exceptionallyCompose(
             error -> {
               LOG.debug("Proving an aggregate at the collection cutoff failed", error);
-              return singles.isPresent()
-                  ? SafeFuture.of(() -> proveAggregate(singles.get()))
-                  : SafeFuture.completedFuture(Optional.empty());
+              if (singles.isEmpty()) {
+                PqDuties.committeeEnded(slot, committeeIndex.intValue(), "failed", "backend_error");
+                return SafeFuture.completedFuture(Optional.empty());
+              }
+              return proveForDuty(slot, committeeIndex, singles.get());
+            });
+  }
+
+  /**
+   * Proves the candidate's aggregate now, for the committee duty at {@code slot}: failed when there
+   * is no state to prove it with. A proving error fails the returned future.
+   */
+  private SafeFuture<Optional<PqAggregate>> proveForDuty(
+      final UInt64 slot, final UInt64 committeeIndex, final CommitteeCandidate candidate) {
+    return SafeFuture.of(() -> proveAggregate(candidate))
+        .thenPeek(
+            aggregate -> {
+              if (aggregate.isEmpty()) {
+                PqDuties.committeeEnded(slot, committeeIndex.intValue(), "failed", "missing_state");
+              }
             });
   }
 

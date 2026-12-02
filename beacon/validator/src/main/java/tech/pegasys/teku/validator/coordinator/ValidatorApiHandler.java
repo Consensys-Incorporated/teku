@@ -841,23 +841,25 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
         .whenException(
             error ->
                 PqDuties.committeeEnded(slot, committeeIndex.intValue(), "failed", "backend_error"))
+        .thenApply(
+            maybeAggregate ->
+                maybeAggregate.filter(
+                    aggregate -> aggregate.attestation().getData().getSlot().equals(slot)))
         .thenPeek(
             aggregate -> {
               if (aggregate.isEmpty()) {
-                // the pool closed the duty as suppressed if a received aggregate covers it
+                // unless the pool closed the duty already, e.g. as suppressed or failed
                 PqDuties.committeeEnded(slot, committeeIndex.intValue(), "no_inputs", "no_inputs");
               }
             })
         .thenApply(
             maybeAggregate ->
-                maybeAggregate
-                    .filter(aggregate -> aggregate.attestation().getData().getSlot().equals(slot))
-                    .map(
-                        aggregate ->
-                            SchemaDefinitionsPq.required(spec.atSlot(slot).getSchemaDefinitions())
-                                .getPqAttestationSchemas()
-                                .getAttestationAndProofSchema()
-                                .create(aggregate.attestation(), aggregate.proof())));
+                maybeAggregate.map(
+                    aggregate ->
+                        SchemaDefinitionsPq.required(spec.atSlot(slot).getSchemaDefinitions())
+                            .getPqAttestationSchemas()
+                            .getAttestationAndProofSchema()
+                            .create(aggregate.attestation(), aggregate.proof())));
   }
 
   @Override

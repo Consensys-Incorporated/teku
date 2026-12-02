@@ -40,6 +40,7 @@ dependencies {
 	testImplementation project(':infrastructure:metrics')
 	testImplementation testFixtures(project(':ethereum:spec'))
 	testImplementation testFixtures(project(':ethereum:statetransition'))
+	testImplementation project(':infrastructure:telemetry')
 	testImplementation testFixtures(project(':ethereum:networks'))
 	testImplementation testFixtures(project(':storage'))
 	testImplementation testFixtures(project(':infrastructure:async'))

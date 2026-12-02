@@ -47,6 +47,8 @@ import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidatio
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntList;
 import it.unimi.dsi.fastutil.ints.IntSet;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -92,6 +94,9 @@ import tech.pegasys.teku.infrastructure.async.SafeFutureAssert;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.metrics.Validator.ValidatorDutyMetricUtils;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvent;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvents;
+import tech.pegasys.teku.infrastructure.telemetry.TimePoint;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.subnets.AttestationTopicSubscriber;
@@ -146,6 +151,9 @@ import tech.pegasys.teku.statetransition.executionproofs.ExecutionProofManager;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoiceTrigger;
 import tech.pegasys.teku.statetransition.forkchoice.ProposersDataManager;
 import tech.pegasys.teku.statetransition.payloadattestation.PayloadAttestationPool;
+import tech.pegasys.teku.statetransition.pq.measurement.PqDuties;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurementMetrics;
 import tech.pegasys.teku.statetransition.synccommittee.SyncCommitteeContributionPool;
 import tech.pegasys.teku.statetransition.synccommittee.SyncCommitteeMessagePool;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
@@ -1253,6 +1261,94 @@ class ValidatorApiHandlerTest {
     // An aggregate for another slot is not the one asked for
     assertThat(validatorApiHandler.createPqAggregate(slot.plus(1), dataRoot, ONE))
         .isCompletedWithValue(Optional.empty());
+  }
+
+  @Test
+  public void createPqAggregate_shouldCompleteDutyForAnotherSlotsAggregateAsNoInputs() {
+    setUp(TestSpecFactory.createMinimalPq());
+    final AttestationPq attestation = (AttestationPq) dataStructureUtil.randomAttestation();
+    final Bytes32 dataRoot = attestation.getData().hashTreeRoot();
+    final UInt64 dutySlot = attestation.getData().getSlot().plus(1);
+    final List<TelemetryEvent> records = startPqMeasurementWithCommitteeDuty(dutySlot);
+    try {
+      when(attestationPool.createPqAggregateFor(dataRoot, ONE))
+          .thenReturn(
+              SafeFuture.completedFuture(
+                  Optional.of(new PqAggregate(attestation, dataStructureUtil.randomBytes(64)))));
+
+      assertThat(validatorApiHandler.createPqAggregate(dutySlot, dataRoot, ONE))
+          .isCompletedWithValue(Optional.empty());
+
+      assertThat(records.getLast().name()).isEqualTo("pq.duty_completed");
+      assertThat(records.getLast().data().get("outcome")).isEqualTo("no_inputs");
+      assertThat(records.getLast().data().get("reason")).isEqualTo("no_inputs");
+    } finally {
+      PqMeasurement.stop();
+    }
+  }
+
+  @Test
+  public void createPqAggregate_shouldCompleteDutyAsFailedWhenProvingFails() {
+    setUp(TestSpecFactory.createMinimalPq());
+    final UInt64 dutySlot = UInt64.valueOf(9);
+    final Bytes32 dataRoot = dataStructureUtil.randomBytes32();
+    final List<TelemetryEvent> records = startPqMeasurementWithCommitteeDuty(dutySlot);
+    try {
+      when(attestationPool.createPqAggregateFor(dataRoot, ONE))
+          .thenReturn(SafeFuture.failedFuture(new IllegalStateException("prover failed")));
+
+      assertThat(validatorApiHandler.createPqAggregate(dutySlot, dataRoot, ONE))
+          .isCompletedExceptionally();
+
+      assertThat(records.getLast().data().get("outcome")).isEqualTo("failed");
+      assertThat(records.getLast().data().get("reason")).isEqualTo("backend_error");
+      assertThat(records.getLast().errorType()).contains("backend_error");
+    } finally {
+      PqMeasurement.stop();
+    }
+  }
+
+  /** Starts the PQ measurement events with an aggregation duty for committee 1 at the slot. */
+  private List<TelemetryEvent> startPqMeasurementWithCommitteeDuty(final UInt64 slot) {
+    final List<TelemetryEvent> records = new ArrayList<>();
+    PqMeasurement.start(
+        new PqMeasurement.Context(
+            "pq-devnet",
+            Bytes32.ZERO,
+            UInt64.ZERO,
+            Duration.ofSeconds(12),
+            "test",
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty()),
+        new TelemetryEvents() {
+          @Override
+          public boolean isEnabled(final String family) {
+            return family.equals("pq");
+          }
+
+          @Override
+          public TimePoint now() {
+            return new TimePoint("77777777-7777-4777-8777-777777777777", 1, 1);
+          }
+
+          @Override
+          public void publishContext(final TelemetryEvent context) {}
+
+          @Override
+          public void emit(final TelemetryEvent event) {
+            records.add(event);
+          }
+
+          @Override
+          public void close() {}
+        },
+        PqMeasurementMetrics.NOOP);
+    PqDuties.attesterDutiesServed(
+        List.of(new PqDuties.AttesterDuty(slot, 5, 1, 0, 128, 4, 1_000L, 2_000L)));
+    PqDuties.aggregatorsSubscribed(List.of(new PqDuties.AggregatorSubscription(slot, 1, 5)));
+    assertThat(records).extracting(TelemetryEvent::name).containsExactly("pq.duty_scheduled");
+    return records;
   }
 
   @Test
