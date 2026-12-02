@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.statetransition.cl.measurement;
 
+import java.lang.ref.WeakReference;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -779,17 +780,41 @@ public final class ClMeasurement {
     return point == null ? missing("not_reached") : point.toData();
   }
 
-  /** An object identified by identity, as the same decoded object reaches fork choice. */
-  private record IdentityKey(Object value) {
+  /**
+   * An object identified by identity, as the same decoded object reaches fork choice. The object is
+   * held weakly: a correlation must never keep a block or envelope reachable after the node is done
+   * with it. A key whose object was collected matches nothing, and waits to be evicted as the
+   * oldest.
+   */
+  private static final class IdentityKey {
+    private final WeakReference<Object> value;
+    private final int hash;
+
+    private IdentityKey(final Object value) {
+      this.value = new WeakReference<>(value);
+      this.hash = System.identityHashCode(value);
+    }
+
+    private boolean isCollected() {
+      return value.get() == null;
+    }
+
     @Override
     @SuppressWarnings({"ReferenceEquality", "ReferenceComparison"})
     public boolean equals(final Object other) {
-      return other instanceof IdentityKey key && key.value == value;
+      if (this == other) {
+        return true;
+      }
+      if (!(other instanceof IdentityKey key) || key.hash != hash) {
+        return false;
+      }
+      final Object referent = value.get();
+      return referent != null && referent == key.value.get();
     }
 
     @Override
     public int hashCode() {
-      return System.identityHashCode(value);
+      return hash;
     }
   }
 
@@ -940,11 +965,13 @@ public final class ClMeasurement {
       int evicted = 0;
       synchronized (links) {
         links.put(new IdentityKey(object), link);
-        final Iterator<Link> oldest = links.values().iterator();
+        final Iterator<IdentityKey> oldest = links.keySet().iterator();
         while (links.size() > MAX_TRACKED) {
-          oldest.next();
+          // only a correlation whose object is still around could still be needed
+          if (!oldest.next().isCollected()) {
+            evicted++;
+          }
           oldest.remove();
-          evicted++;
         }
       }
       for (int i = 0; i < evicted; i++) {
