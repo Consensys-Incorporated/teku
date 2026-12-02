@@ -1207,6 +1207,7 @@ public class AggregatingAttestationPoolPq extends AggregatingAttestationPool {
               final PqAggregate aggregate =
                   new PqAggregate(
                       candidate.toAttestation(getAttestationSchema(candidate)), proof.bytes());
+              PqMeasurement.aggregateProved(proof.bytes(), proof.operation());
               proof.ready("committee", selected);
               return aggregate;
             });

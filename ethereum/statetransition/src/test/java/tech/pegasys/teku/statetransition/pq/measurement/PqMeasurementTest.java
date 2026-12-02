@@ -661,6 +661,117 @@ class PqMeasurementTest {
     return Workload.committee(UInt64.valueOf(1000), 3, 4, 256, 128, Optional.empty());
   }
 
+  @Test
+  @SuppressWarnings("unchecked")
+  void shouldReferToTheOperationThatProvedAPublishedAggregateAndItsHandoff() {
+    final PqMeasurement.Operation operation = PqMeasurement.operation(this::committeeWorkload);
+    final Bytes proof = operation.run(() -> Bytes.fromHexString("0x0102030405"));
+    PqMeasurement.aggregateProved(proof, operation);
+    final PqMeasurement.Handoff handoff = PqMeasurement.handoff();
+    monoNanos.addAndGet(3 * MILLI);
+    PqMeasurement.publication(
+            TOPIC,
+            GOSSIP_ID,
+            VOTE,
+            SIZES,
+            handoff,
+            Optional.of(Bytes.fromHexString("0x0102030405")))
+        .returned(Optional.empty());
+
+    final Map<String, Object> published = data(records.getLast());
+    assertThat(records.getLast().name()).isEqualTo("pq.aggregate_published");
+    assertThat(published.get("operation")).isEqualTo(data(records.get(1)).get("operation"));
+    final Map<?, ?> handoffPoint = (Map<String, Object>) published.get("handoff");
+    final Map<?, ?> requested = (Map<String, Object>) published.get("requested");
+    assertThat(Long.parseLong((String) requested.get("mono_ns")))
+        .isEqualTo(Long.parseLong((String) handoffPoint.get("mono_ns")) + 3 * MILLI);
+  }
+
+  @Test
+  void shouldNotReferToAnOperationForAProofItDidNotMake() {
+    PqMeasurement.publication(
+            TOPIC, GOSSIP_ID, VOTE, SIZES, PqMeasurement.handoff(), Optional.of(Bytes.of(9)))
+        .returned(Optional.empty());
+
+    assertThat(data(records.getLast())).doesNotContainKey("operation").containsKey("handoff");
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void shouldRecordTheBackendCallPoolsConcurrency() {
+    final PqMeasurement.Operation first = PqMeasurement.operation(this::committeeWorkload);
+    final PqMeasurement.Operation second = PqMeasurement.operation(this::committeeWorkload);
+    first.run(
+        () -> {
+          // the second runs while the first does
+          second.run(() -> Bytes.of(2));
+          second.ready("committee", Optional.empty(), false);
+          return Bytes.of(1);
+        });
+    first.ready("committee", Optional.empty(), false);
+
+    final List<Map<String, Object>> admitted =
+        records.stream()
+            .filter(record -> record.name().equals("pq.operation_admitted"))
+            .map(PqMeasurementTest::data)
+            .toList();
+    assertThat((Map<String, Object>) admitted.get(0).get("submission_concurrency"))
+        .containsEntry("pool", "teku-pq-backend-calls")
+        .containsEntry("active_jobs_excluding_self", 0L)
+        .containsEntry("queued_jobs_excluding_self", 0L);
+    assertThat((Map<String, Object>) admitted.get(1).get("submission_concurrency"))
+        .containsEntry("active_jobs_excluding_self", 0L)
+        .containsEntry("queued_jobs_excluding_self", 1L);
+    final List<Map<String, Object>> completed =
+        records.stream()
+            .filter(record -> record.name().equals("pq.operation_completed"))
+            .map(PqMeasurementTest::data)
+            .toList();
+    // the second completed first
+    assertThat((Map<String, Object>) completed.get(0).get("concurrency"))
+        .containsEntry("active_jobs_including_self", 2L)
+        .containsEntry("queued_jobs_excluding_self", 0L);
+    assertThat((Map<String, Object>) completed.get(1).get("concurrency"))
+        .containsEntry("active_jobs_including_self", 1L)
+        .containsEntry("queued_jobs_excluding_self", 1L);
+    // admission's snapshot is repeated unchanged on completion
+    assertThat(completed.get(1).get("submission_concurrency"))
+        .isEqualTo(admitted.get(0).get("submission_concurrency"));
+
+    // nothing is left queued or active
+    PqMeasurement.operation(this::committeeWorkload);
+    assertThat((Map<String, Object>) data(records.getLast()).get("submission_concurrency"))
+        .containsEntry("active_jobs_excluding_self", 0L)
+        .containsEntry("queued_jobs_excluding_self", 0L);
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void shouldPublishProofParametersInTheContext() {
+    PqMeasurement.stop();
+    records.clear();
+    PqMeasurement.start(
+        new PqMeasurement.Context(
+            "pq-devnet",
+            Bytes32.ZERO,
+            UInt64.ZERO,
+            Duration.ofSeconds(12),
+            "v26.11.0",
+            Optional.of("lean-pq protocol 1"),
+            Optional.of(8),
+            Optional.empty(),
+            Map.of("backend", "leanvm-in-process", "lean_pq_protocol_version", 1)),
+        events,
+        new PqMeasurementMetrics(metricsSystem),
+        monoNanos::get);
+
+    final Map<String, Object> context = data(records.getFirst());
+    assertThat((Map<String, Object>) context.get("proof_parameters"))
+        .containsEntry("backend", "leanvm-in-process")
+        .containsEntry("lean_pq_protocol_version", 1);
+    assertThat((List<Object>) context.get("unavailable")).doesNotContain("proof_parameters");
+  }
+
   private List<String> eventNames() {
     return records.stream().map(TelemetryEvent::name).toList();
   }

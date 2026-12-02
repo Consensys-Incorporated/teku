@@ -72,6 +72,7 @@ class PqMeasurementControllerTest {
         "test",
         Optional.empty(),
         Optional.empty(),
+        Map.of(),
         PqMeasurementMetrics.NOOP,
         environment::get);
   }

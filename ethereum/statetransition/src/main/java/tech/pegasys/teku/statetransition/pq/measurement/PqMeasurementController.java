@@ -14,6 +14,7 @@
 package tech.pegasys.teku.statetransition.pq.measurement;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 import org.apache.logging.log4j.LogManager;
@@ -46,6 +47,7 @@ public class PqMeasurementController implements SlotEventsChannel {
   private final String version;
   private final Optional<String> proverRevision;
   private final Optional<Integer> proverThreads;
+  private final Map<String, Object> proofParameters;
   private final Optional<String> hardwareRef;
   private final PqMeasurementMetrics metrics;
   private boolean started;
@@ -58,6 +60,7 @@ public class PqMeasurementController implements SlotEventsChannel {
       final String version,
       final Optional<String> proverRevision,
       final Optional<Integer> proverThreads,
+      final Map<String, Object> proofParameters,
       final MetricsSystem metricsSystem) {
     this(
         spec,
@@ -67,6 +70,7 @@ public class PqMeasurementController implements SlotEventsChannel {
         version,
         proverRevision,
         proverThreads,
+        proofParameters,
         new PqMeasurementMetrics(metricsSystem),
         System::getenv);
   }
@@ -79,6 +83,7 @@ public class PqMeasurementController implements SlotEventsChannel {
       final String version,
       final Optional<String> proverRevision,
       final Optional<Integer> proverThreads,
+      final Map<String, Object> proofParameters,
       final PqMeasurementMetrics metrics,
       final Function<String, String> environment) {
     this.spec = spec;
@@ -88,6 +93,7 @@ public class PqMeasurementController implements SlotEventsChannel {
     this.version = version;
     this.proverRevision = proverRevision;
     this.proverThreads = proverThreads;
+    this.proofParameters = proofParameters;
     this.hardwareRef =
         Optional.ofNullable(environment.apply(HARDWARE_REF_ENV))
             .map(String::trim)
@@ -123,7 +129,8 @@ public class PqMeasurementController implements SlotEventsChannel {
               version,
               proverRevision,
               proverThreads,
-              hardwareRef),
+              hardwareRef,
+              proofParameters),
           events,
           metrics);
     } catch (final RuntimeException e) {

@@ -109,6 +109,7 @@ public class PqAggregateGossipManager extends AbstractGossipManager<SignedAggreg
    * export, with the message id its receivers see.
    */
   private void publishMeasured(final SignedAggregateAndProofPq aggregate) {
+    final PqMeasurement.Handoff handoff = PqMeasurement.handoff();
     final Bytes encoded = encode(aggregate);
     final Eth2TopicHandler<SignedAggregateAndProofPq> topicHandler = getTopicHandler();
     final Bytes gossipId = topicHandler.prepareMessage(encoded, Optional.empty()).getMessageId();
@@ -120,7 +121,9 @@ public class PqAggregateGossipManager extends AbstractGossipManager<SignedAggreg
             new PqMeasurement.Sizes(
                 aggregate.getSchema().getSszSize(aggregate.getBackingNode()),
                 encoded.size(),
-                aggregate.getMessage().getProof().size()));
+                aggregate.getMessage().getProof().size()),
+            handoff,
+            Optional.of(aggregate.getMessage().getProof()));
     final SafeFuture<Void> gossip = gossipEncoded(encoded);
     gossip
         .handle(

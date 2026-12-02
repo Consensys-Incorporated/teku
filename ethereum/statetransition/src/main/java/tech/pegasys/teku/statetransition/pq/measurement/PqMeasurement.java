@@ -62,6 +62,13 @@ public final class PqMeasurement {
   static final String AGGREGATE_PROCESSED = "pq.aggregate_processed";
   static final String AGGREGATE_PUBLISHED = "pq.aggregate_published";
   static final String OPERATION_ADMITTED = "pq.operation_admitted";
+
+  /** The scheduling layer the operations' concurrency snapshots count. */
+  static final String OPERATION_POOL = "teku-pq-backend-calls";
+
+  /** The most aggregate proofs remembered for their publication's operation reference. */
+  static final int MAX_AGGREGATE_OPERATIONS = 256;
+
   static final String OPERATION_COMPLETED = "pq.operation_completed";
 
   /** The most aggregation bits a record carries; longer bitlists are marked limit_exceeded. */
@@ -100,7 +107,31 @@ public final class PqMeasurement {
       String clientVersion,
       Optional<String> proverRevision,
       Optional<Integer> proverThreads,
-      Optional<String> hardwareRef) {}
+      Optional<String> hardwareRef,
+      Map<String, Object> proofParameters) {
+
+    /** A context whose prover's proof parameters are unavailable. */
+    public Context(
+        final String network,
+        final Bytes32 genesisValidatorsRoot,
+        final UInt64 genesisTime,
+        final Duration slotDuration,
+        final String clientVersion,
+        final Optional<String> proverRevision,
+        final Optional<Integer> proverThreads,
+        final Optional<String> hardwareRef) {
+      this(
+          network,
+          genesisValidatorsRoot,
+          genesisTime,
+          slotDuration,
+          clientVersion,
+          proverRevision,
+          proverThreads,
+          hardwareRef,
+          Map.of());
+    }
+  }
 
   /**
    * An aggregate's decoded vote: what the message claims, not that it is valid.
@@ -353,11 +384,55 @@ public final class PqMeasurement {
    */
   public static Publication publication(
       final String topic, final Bytes gossipId, final Vote vote, final Sizes sizes) {
+    return publication(topic, gossipId, vote, sizes, Handoff.NOOP, Optional.empty());
+  }
+
+  /**
+   * Records requesting the publication of a local aggregate, immediately before the gossip publish
+   * call, after it was handed to publication at {@code handoff}, and with its {@code proof}, to
+   * refer to the backend call that proved it.
+   */
+  public static Publication publication(
+      final String topic,
+      final Bytes gossipId,
+      final Vote vote,
+      final Sizes sizes,
+      final Handoff handoff,
+      final Optional<Bytes> proof) {
     final Session current = session;
     if (current == null) {
       return Publication.NOOP;
     }
-    return new Publication(current, message(topic, gossipId), vote, sizes, current.nextId("pub"));
+    return new Publication(
+        current,
+        message(topic, gossipId),
+        vote,
+        sizes,
+        current.nextId("pub"),
+        handoff.time(),
+        proof.flatMap(current::aggregateOperation));
+  }
+
+  /** When a local aggregate is handed to publication, before it's encoded. */
+  public record Handoff(Optional<Time> time) {
+    static final Handoff NOOP = new Handoff(Optional.empty());
+  }
+
+  /** Now, as a local aggregate is handed to publication. */
+  public static Handoff handoff() {
+    final Session current = session;
+    return current == null ? Handoff.NOOP : new Handoff(Optional.of(current.now()));
+  }
+
+  /**
+   * The committee aggregate whose proof is {@code proof} was proved by {@code operation}, so its
+   * publication can refer to that backend call.
+   */
+  public static void aggregateProved(final Bytes proof, final Operation operation) {
+    final Session current = session;
+    if (current != null) {
+      operation.id().ifPresent(id -> current.rememberAggregateOperation(proof, id));
+    }
   }
 
   /**
@@ -382,8 +457,10 @@ public final class PqMeasurement {
     if (current == null || PqTiming.isInExperiment()) {
       return Operation.NOOP;
     }
+    final Time queued = current.now();
     final Operation operation =
-        new Operation(current, current.nextId("op"), workload.get(), current.now());
+        new Operation(
+            current, current.nextId("op"), workload.get(), queued, current.admitOperation(queued));
     current.emit(
         OPERATION_ADMITTED,
         operation.queued,
@@ -420,6 +497,9 @@ public final class PqMeasurement {
     context
         .proverThreads()
         .ifPresent(threads -> data.put("effective_prover_threads", (long) threads));
+    if (!context.proofParameters().isEmpty()) {
+      data.put("proof_parameters", new LinkedHashMap<>(context.proofParameters()));
+    }
     data.put(
         "hardware_ref",
         context
@@ -453,7 +533,9 @@ public final class PqMeasurement {
     if (context.proverRevision().isEmpty()) {
       unavailable.add("prover_revision");
     }
-    unavailable.add("proof_parameters");
+    if (context.proofParameters().isEmpty()) {
+      unavailable.add("proof_parameters");
+    }
     data.put("unavailable", unavailable);
     return data;
   }
@@ -504,7 +586,11 @@ public final class PqMeasurement {
     hooks.put(
         "caller_scope",
         "Unavailable: the StarkProver call is synchronous on the calling thread, so there is no"
-            + " separate caller interval.");
+            + " separate caller interval. Concurrency pool "
+            + OPERATION_POOL
+            + ": every PQ backend call this process admits, from whichever thread; queued is"
+            + " admitted but not yet running, active is running, including waits inside the"
+            + " backend.");
     hooks.put(
         "proof_verify_scope",
         "Caller: AttestationUtilPq.isValidAggregateProof in AggregateAttestationValidatorPq, which"
@@ -707,7 +793,8 @@ public final class PqMeasurement {
 
   /** A local aggregate's publication, from the publish call to its result. */
   public static final class Publication {
-    static final Publication NOOP = new Publication(null, Map.of(), null, null, "");
+    static final Publication NOOP =
+        new Publication(null, Map.of(), null, null, "", Optional.empty(), Optional.empty());
 
     private final Session session;
     private final Map<String, Object> message;
@@ -715,18 +802,24 @@ public final class PqMeasurement {
     private final Sizes sizes;
     private final String id;
     private final Time requested;
+    private final Optional<Time> handoff;
+    private final Optional<String> operationId;
 
     private Publication(
         final Session session,
         final Map<String, Object> message,
         final Vote vote,
         final Sizes sizes,
-        final String id) {
+        final String id,
+        final Optional<Time> handoff,
+        final Optional<String> operationId) {
       this.session = session;
       this.message = message;
       this.vote = vote;
       this.sizes = sizes;
       this.id = id;
+      this.handoff = handoff;
+      this.operationId = operationId;
       this.requested = session == null ? new Time(0, 0) : session.now();
     }
 
@@ -748,6 +841,8 @@ public final class PqMeasurement {
       data.put("returned", session.toData(returned));
       data.put("outcome", outcome);
       data.put("reason", reason);
+      operationId.ifPresent(operation -> data.put("operation", session.ref(operation)));
+      handoff.ifPresent(time -> data.put("handoff", session.toData(time)));
       vote.committeeIndex()
           .ifPresent(
               committeeIndex ->
@@ -807,22 +902,30 @@ public final class PqMeasurement {
 
   /** One proving or merging backend call, from admission to its result. */
   public static final class Operation {
-    public static final Operation NOOP = new Operation(null, "", null, new Time(0, 0));
+    public static final Operation NOOP = new Operation(null, "", null, new Time(0, 0), Map.of());
 
     private final Session session;
     private final String id;
     private final Workload workload;
     private final Time queued;
+    private final Map<String, Object> submissionConcurrency;
+    private Map<String, Object> concurrency = Map.of();
+    private boolean waiting = true;
     private Point started = Missing.NOT_REACHED;
     private Point backendFinished = Missing.NOT_REACHED;
     private int outputProofBytes;
 
     private Operation(
-        final Session session, final String id, final Workload workload, final Time queued) {
+        final Session session,
+        final String id,
+        final Workload workload,
+        final Time queued,
+        final Map<String, Object> submissionConcurrency) {
       this.session = session;
       this.id = id;
       this.workload = workload;
       this.queued = queued;
+      this.submissionConcurrency = submissionConcurrency;
     }
 
     /** This operation's id, to refer to its result as a later merge's baseline. */
@@ -839,15 +942,21 @@ public final class PqMeasurement {
         return backend.get();
       }
       started = session.now();
+      synchronized (this) {
+        waiting = false;
+        concurrency = session.startOperation();
+      }
       final Bytes proof;
       try {
         proof = backend.get();
       } catch (final RuntimeException | Error e) {
         backendFinished = session.now();
+        session.finishOperation();
         complete("failed", "backend_error", Missing.NOT_REACHED, Optional.empty(), false);
         throw e;
       }
       backendFinished = session.now();
+      session.finishOperation();
       outputProofBytes = proof.size();
       return proof;
     }
@@ -882,6 +991,13 @@ public final class PqMeasurement {
         final boolean planReady,
         final Optional<Claims> claims) {
       final Time terminal = ready instanceof Time time ? time : session.now();
+      synchronized (this) {
+        if (waiting) {
+          // ended without running
+          waiting = false;
+          session.abandonOperation();
+        }
+      }
       final Map<String, Object> data = identity(new LinkedHashMap<>());
       data.put("started", session.toData(started));
       data.put("backend_finished", session.toData(backendFinished));
@@ -895,6 +1011,11 @@ public final class PqMeasurement {
       }
       claims.ifPresent(c -> data.put("claims", c.toData()));
       readyKind.ifPresent(kind -> data.put("ready_kind", kind));
+      synchronized (this) {
+        if (!concurrency.isEmpty()) {
+          data.put("concurrency", concurrency);
+        }
+      }
       if (planReady) {
         data.put("plan_ready", session.toData(ready));
       }
@@ -910,6 +1031,9 @@ public final class PqMeasurement {
       workload.dutyId().ifPresent(dutyId -> session.dutyRef(dutyId, data));
       data.put("workload", workload.toData(session));
       data.put("queued", session.toData(queued));
+      if (!submissionConcurrency.isEmpty()) {
+        data.put("submission_concurrency", submissionConcurrency);
+      }
       return data;
     }
   }
@@ -967,6 +1091,9 @@ public final class PqMeasurement {
     private final Map<UInt64, AtomicInteger> mergeAttempts = new ConcurrentHashMap<>();
     private final PqDuties.Registry duties;
     private final PqTraffic.Windows traffic;
+    private final AtomicInteger queuedOperations = new AtomicInteger();
+    private final AtomicInteger activeOperations = new AtomicInteger();
+    private final Map<Bytes, String> aggregateOperations = new LinkedHashMap<>();
 
     private Session(
         final TelemetryEvents events,
@@ -992,6 +1119,52 @@ public final class PqMeasurement {
 
     PqDuties.Registry duties() {
       return duties;
+    }
+
+    /** Admits an operation, giving the pool's jobs just before it was admitted. */
+    Map<String, Object> admitOperation(final Time sampled) {
+      final Map<String, Object> snapshot = new LinkedHashMap<>();
+      snapshot.put("sampled", toData(sampled));
+      snapshot.put("pool", OPERATION_POOL);
+      snapshot.put("active_jobs_excluding_self", (long) activeOperations.get());
+      snapshot.put("queued_jobs_excluding_self", (long) queuedOperations.getAndIncrement());
+      return snapshot;
+    }
+
+    /** An admitted operation starts running, giving the pool's jobs including it. */
+    Map<String, Object> startOperation() {
+      final int queued = Math.max(0, queuedOperations.decrementAndGet());
+      final Map<String, Object> snapshot = new LinkedHashMap<>();
+      snapshot.put("active_jobs_including_self", (long) activeOperations.incrementAndGet());
+      snapshot.put("queued_jobs_excluding_self", (long) queued);
+      snapshot.put("pool", OPERATION_POOL);
+      return snapshot;
+    }
+
+    void finishOperation() {
+      activeOperations.decrementAndGet();
+    }
+
+    /** An admitted operation ended without running. */
+    void abandonOperation() {
+      queuedOperations.decrementAndGet();
+    }
+
+    void rememberAggregateOperation(final Bytes proof, final String operationId) {
+      synchronized (aggregateOperations) {
+        aggregateOperations.put(proof, operationId);
+        final Iterator<String> oldest = aggregateOperations.values().iterator();
+        while (aggregateOperations.size() > MAX_AGGREGATE_OPERATIONS) {
+          oldest.next();
+          oldest.remove();
+        }
+      }
+    }
+
+    Optional<String> aggregateOperation(final Bytes proof) {
+      synchronized (aggregateOperations) {
+        return Optional.ofNullable(aggregateOperations.get(proof));
+      }
     }
 
     PqTraffic.Windows traffic() {
