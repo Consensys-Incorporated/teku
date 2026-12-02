@@ -79,11 +79,13 @@ final class MergedProofCache {
    * @param round how many merges built the proof: 1 for a merge of committee proofs, one more for
    *     each merge into an earlier merged proof
    * @param included the attestations the proof proves, which a block takes as they are
+   * @param operationId the PQ measurement operation that merged it, while measuring
    */
   record MergedProof(
       Set<Claim> claims,
       List<XmssAggregateStatement> statements,
       Bytes proof,
       int round,
-      List<AggregatingAttestationPoolPq.SelectedData> included) {}
+      List<AggregatingAttestationPoolPq.SelectedData> included,
+      Optional<String> operationId) {}
 }

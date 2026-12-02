@@ -18,13 +18,22 @@ import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.spec.constants.PqConstants.LEAF_OFFSET_AGGREGATE_AND_PROOF;
 
 import it.unimi.dsi.fastutil.ints.IntList;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvent;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvents;
+import tech.pegasys.teku.infrastructure.telemetry.TimePoint;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -40,6 +49,8 @@ import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.logic.versions.pq.crypto.XmssSignatureVerifier;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurementMetrics;
 import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
 import tech.pegasys.teku.storage.storageSystem.StorageSystem;
 import tech.pegasys.teku.xmss.XmssConstants;
@@ -135,6 +146,103 @@ class AggregateAttestationValidatorPqTest {
     assertThat(safeJoin(validator.validate(signed, validatable(signed))).isAccept()).isTrue();
 
     assertThat(safeJoin(validator.validate(signed, validatable(signed))).isIgnore()).isTrue();
+  }
+
+  @Test
+  void recordsTheValidationStartOnlyPastTheCheapGates() {
+    final List<TelemetryEvent> records = new ArrayList<>();
+    PqMeasurement.start(
+        new PqMeasurement.Context(
+            "minimal",
+            Bytes32.ZERO,
+            UInt64.ZERO,
+            Duration.ofSeconds(6),
+            "test",
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty()),
+        new TelemetryEvents() {
+          @Override
+          public boolean isEnabled(final String family) {
+            return true;
+          }
+
+          @Override
+          public TimePoint now() {
+            return new TimePoint(
+                "11111111-1111-4111-8111-111111111111",
+                System.currentTimeMillis() * 1_000_000L,
+                System.nanoTime());
+          }
+
+          @Override
+          public void publishContext(final TelemetryEvent context) {
+            records.add(context);
+          }
+
+          @Override
+          public void emit(final TelemetryEvent event) {
+            records.add(event);
+          }
+
+          @Override
+          public void close() {}
+        },
+        PqMeasurementMetrics.NOOP);
+    try {
+      final SignedAggregateAndProofPq signed = signedAggregate(aggregator(), aggregatorLeaf());
+      final PqMeasurement.AggregateAttempt first =
+          PqMeasurement.aggregateReceived("topic", Bytes.of(1));
+      first.decoded(signed, vote(signed), new PqMeasurement.Sizes(1, 1, 1));
+      first.validated(
+          safeJoin(validator.validate(signed, validatable(signed))).isAccept()
+              ? "accepted"
+              : "rejected");
+      // The same aggregate again, which the cheap gates ignore as a duplicate
+      final SignedAggregateAndProofPq duplicate = signedAggregate(aggregator(), aggregatorLeaf());
+      final PqMeasurement.AggregateAttempt second =
+          PqMeasurement.aggregateReceived("topic", Bytes.of(2));
+      second.decoded(duplicate, vote(duplicate), new PqMeasurement.Sizes(1, 1, 1));
+      assertThat(safeJoin(validator.validate(duplicate, validatable(duplicate))).isIgnore())
+          .isTrue();
+      second.validated("ignored");
+    } finally {
+      // Gives up on the accepted aggregate's pool insertion, recording it too
+      PqMeasurement.stop();
+    }
+
+    final List<Map<String, Object>> processed =
+        records.stream()
+            .filter(record -> record.name().equals("pq.aggregate_processed"))
+            .map(record -> (Map<String, Object>) new LinkedHashMap<String, Object>(record.data()))
+            .toList();
+    assertThat(processed).hasSize(2);
+    final Map<String, Object> duplicate = processed.get(0);
+    assertThat(duplicate)
+        .containsEntry("started", Map.of("missing", "not_reached"))
+        .containsEntry("terminal_stage", "precheck")
+        .containsEntry("reason", "duplicate");
+    final Map<String, Object> accepted = processed.get(1);
+    assertThat(accepted).containsEntry("validation_outcome", "accepted");
+    assertThat(accepted.get("started").toString()).contains("unix_ns", "mono_ns");
+    assertThat(accepted).containsKey("proof_verify_ns");
+    assertThat(duplicate).doesNotContainKey("proof_verify_ns");
+    // Only validation past the cheap gates reads the committee
+    assertThat(((Map<?, ?>) duplicate.get("vote")).get("committee"))
+        .isEqualTo(Map.of("missing", "not_checked"));
+    // An accepted aggregate's bitlist is as long as its committee
+    final Map<?, ?> acceptedVote = (Map<?, ?>) accepted.get("vote");
+    assertThat(acceptedVote.get("committee"))
+        .isEqualTo(
+            Map.of(
+                "members",
+                ((Map<?, ?>) acceptedVote.get("aggregation_bits")).get("bit_length"),
+                "state_root",
+                Map.of("missing", "not_exposed")));
+  }
+
+  private static PqMeasurement.Vote vote(final SignedAggregateAndProofPq signed) {
+    return PqMeasurement.Vote.of(signed.getMessage().getAggregate());
   }
 
   private SignedAggregateAndProofPq signedAggregate(final int aggregator, final UInt64 leaf) {

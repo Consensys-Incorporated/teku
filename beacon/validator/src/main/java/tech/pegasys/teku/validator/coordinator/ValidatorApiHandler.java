@@ -21,6 +21,7 @@ import static tech.pegasys.teku.infrastructure.metrics.Validator.DutyType.ATTEST
 import static tech.pegasys.teku.infrastructure.metrics.Validator.ValidatorDutyMetricUtils.startTimer;
 import static tech.pegasys.teku.infrastructure.metrics.Validator.ValidatorDutyMetricsSteps.CREATE;
 import static tech.pegasys.teku.spec.config.SpecConfig.GENESIS_SLOT;
+import static tech.pegasys.teku.spec.config.SpecConfigGloas.BUILDER_INDEX_SELF_BUILD;
 import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel.EQUIVOCATION;
 import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel.GOSSIP;
 import static tech.pegasys.teku.spec.schemas.ApiSchemas.BUILDER_PREFERENCES_REQUEST_SCHEMA;
@@ -119,6 +120,7 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.statetransition.attestation.AggregatingAttestationPool;
 import tech.pegasys.teku.statetransition.attestation.AttestationManager;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
 import tech.pegasys.teku.statetransition.datacolumns.DataAvailabilitySampler;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager.RemoteBidOrigin;
@@ -1035,6 +1037,10 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
             maybeBlindedBlockContainer.getSlot());
 
     final boolean isLocallyCreated = isLocallyCreatedBlock(maybeBlindedBlockContainer);
+    ClMeasurement.submitted(
+        maybeBlindedBlockContainer.getSignedBlock(),
+        isLocallyCreated,
+        localProductionReference(maybeBlindedBlockContainer.getSlot()));
 
     LOG.info("starting to publish block at slot {}", maybeBlindedBlockContainer.getSlot());
 
@@ -1276,6 +1282,7 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
   public SafeFuture<PublishSignedExecutionPayloadResult> publishSignedExecutionPayload(
       final SignedExecutionPayloadEnvelope signedExecutionPayload,
       final Optional<BroadcastValidationLevel> broadcastValidationLevel) {
+    noteSubmittedEnvelope(signedExecutionPayload);
     return executionPayloadPublisher
         .publishSignedExecutionPayload(signedExecutionPayload, broadcastValidationLevel)
         .exceptionally(
@@ -1290,6 +1297,8 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
   public SafeFuture<PublishSignedExecutionPayloadResult> publishSignedExecutionPayload(
       final SignedExecutionPayloadEnvelopeContents signedExecutionPayloadEnvelopeContents,
       final Optional<BroadcastValidationLevel> broadcastValidationLevel) {
+    noteSubmittedEnvelope(
+        signedExecutionPayloadEnvelopeContents.getSignedExecutionPayloadEnvelope());
     return executionPayloadPublisher
         .publishSignedExecutionPayload(
             signedExecutionPayloadEnvelopeContents, broadcastValidationLevel)
@@ -1445,6 +1454,30 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
       proposerSlots.add(new ProposerDuty(publicKey, proposerIndex, slot));
     }
     return proposerSlots;
+  }
+
+  /**
+   * Notes for the CL object telemetry whether a submitted envelope is this node's own: self-built
+   * for a slot this node produced the block of.
+   */
+  private void noteSubmittedEnvelope(final SignedExecutionPayloadEnvelope envelope) {
+    if (!ClMeasurement.isEnabled()) {
+      return;
+    }
+    final UInt64 slot = envelope.getSlot();
+    final SafeFuture<Optional<BlockContainerAndMetaData>> localBlockProduction =
+        blockProductionBySlotCache.get(slot);
+    final boolean localDuty =
+        envelope.getMessage().getBuilderIndex().equals(BUILDER_INDEX_SELF_BUILD)
+            && localBlockProduction != null
+            && localBlockProduction.isCompletedNormally()
+            && localBlockProduction.getImmediately().isPresent();
+    ClMeasurement.submitted(envelope, localDuty, localProductionReference(slot));
+  }
+
+  /** Names this node's block production for the slot, as the duty a local publication is for. */
+  private static String localProductionReference(final UInt64 slot) {
+    return "teku-block-production/slot/" + slot;
   }
 
   private boolean isLocallyCreatedBlock(final SignedBlockContainer signedBlockContainer) {

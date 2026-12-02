@@ -214,6 +214,12 @@ public final class PqTiming {
     }
   }
 
+  /** Whether {@link #inExperiment} runs an experiment on this thread. */
+  public static boolean isInExperiment() {
+    final Scope scope = SCOPE.get();
+    return scope != null && scope.experiment() != null;
+  }
+
   /**
    * Runs {@code action} with the jobs it starts on this thread placed in merge round {@code round}.
    */

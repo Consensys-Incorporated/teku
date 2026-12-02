@@ -18,13 +18,32 @@ import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggregateAndProofPq;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.pq.timing.PqTiming;
 
-/** Describes a decoded PQ gossip message for the PQ timing export. */
+/** Describes a decoded PQ gossip message for the PQ timing and measurement exports. */
 @FunctionalInterface
 public interface PqGossipTiming<MessageT> {
 
   void received(PqTiming.Receipt receipt, MessageT message, Bytes messageId, int messageBytes);
+
+  /**
+   * The message's vote and proof size for the PQ measurement export, which covers aggregates only;
+   * empty for other messages.
+   */
+  default Optional<PqMeasurement.Vote> measuredVote(final MessageT message) {
+    return Optional.empty();
+  }
+
+  /** The message's proof size, for the PQ measurement export. */
+  default int measuredProofBytes(final MessageT message) {
+    return 0;
+  }
+
+  /** Whether the PQ measurement export covers the topic's messages. */
+  default boolean isMeasured() {
+    return false;
+  }
 
   /** Single attestations on an attestation subnet. */
   static PqGossipTiming<Attestation> individual(final int subnetId) {
@@ -42,17 +61,45 @@ public interface PqGossipTiming<MessageT> {
 
   /** Committee aggregates on the aggregate topic. */
   static PqGossipTiming<SignedAggregateAndProofPq> aggregate() {
-    return (receipt, signedAggregate, messageId, messageBytes) -> {
-      final AttestationPq aggregate = signedAggregate.getMessage().getAggregate();
-      receipt.received(
-          "aggregate",
-          messageId,
-          aggregate.getData().getSlot(),
-          Optional.of(aggregate.getFirstCommitteeIndex()),
-          Optional.empty(),
-          aggregate.getAggregationBits().getBitCount(),
-          messageBytes,
-          aggregate.getData().hashTreeRoot());
+    return new PqGossipTiming<>() {
+      @Override
+      public void received(
+          final PqTiming.Receipt receipt,
+          final SignedAggregateAndProofPq signedAggregate,
+          final Bytes messageId,
+          final int messageBytes) {
+        final AttestationPq aggregate = signedAggregate.getMessage().getAggregate();
+        receipt.received(
+            "aggregate",
+            messageId,
+            aggregate.getData().getSlot(),
+            Optional.of(aggregate.getFirstCommitteeIndex()),
+            Optional.empty(),
+            aggregate.getAggregationBits().getBitCount(),
+            messageBytes,
+            aggregate.getData().hashTreeRoot());
+      }
+
+      @Override
+      public Optional<PqMeasurement.Vote> measuredVote(
+          final SignedAggregateAndProofPq signedAggregate) {
+        return Optional.of(vote(signedAggregate));
+      }
+
+      @Override
+      public int measuredProofBytes(final SignedAggregateAndProofPq signedAggregate) {
+        return signedAggregate.getMessage().getProof().size();
+      }
+
+      @Override
+      public boolean isMeasured() {
+        return true;
+      }
     };
+  }
+
+  /** An aggregate's vote, as the PQ measurement export records it. */
+  static PqMeasurement.Vote vote(final SignedAggregateAndProofPq signedAggregate) {
+    return PqMeasurement.Vote.of(signedAggregate.getMessage().getAggregate());
   }
 }

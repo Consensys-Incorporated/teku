@@ -90,6 +90,7 @@ import tech.pegasys.teku.infrastructure.io.PortAvailability;
 import tech.pegasys.teku.infrastructure.metrics.SettableGauge;
 import tech.pegasys.teku.infrastructure.metrics.SettableLabelledGauge;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvents;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.infrastructure.version.VersionProvider;
@@ -181,6 +182,8 @@ import tech.pegasys.teku.statetransition.block.BlockManager;
 import tech.pegasys.teku.statetransition.block.FailedExecutionPool;
 import tech.pegasys.teku.statetransition.block.FutureBlockPool;
 import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurementController;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurementMetrics;
 import tech.pegasys.teku.statetransition.datacolumns.BlobKzgCommitmentsProvider;
 import tech.pegasys.teku.statetransition.datacolumns.CanonicalBlockResolver;
 import tech.pegasys.teku.statetransition.datacolumns.CurrentSlotProvider;
@@ -251,6 +254,7 @@ import tech.pegasys.teku.statetransition.lightclient.LightClientUpdateStore;
 import tech.pegasys.teku.statetransition.payloadattestation.AggregatingPayloadAttestationPool;
 import tech.pegasys.teku.statetransition.payloadattestation.PayloadAttestationMessageGossipValidator;
 import tech.pegasys.teku.statetransition.payloadattestation.PayloadAttestationPool;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurementController;
 import tech.pegasys.teku.statetransition.pq.timing.PqTimingController;
 import tech.pegasys.teku.statetransition.synccommittee.SignedContributionAndProofValidator;
 import tech.pegasys.teku.statetransition.synccommittee.SyncCommitteeContributionPool;
@@ -446,6 +450,9 @@ public class BeaconChainController extends Service implements BeaconChainControl
       Optional.empty();
   protected volatile Optional<LeanVmConfig> leanVm = Optional.empty();
   protected volatile Optional<PqTimingController> pqTimingController = Optional.empty();
+  protected volatile Optional<PqMeasurementController> pqMeasurementController = Optional.empty();
+  protected volatile Optional<ClMeasurementController> clMeasurementController = Optional.empty();
+  protected final TelemetryEvents telemetryEvents;
   protected volatile Optional<DataColumnSidecarRetriever> simpleSidecarRetriever = Optional.empty();
   protected volatile AvailabilityCheckerFactory<UInt64> dasSamplerManager;
   protected volatile DasSamplerBasic dasSamplerBasic = DasSamplerBasic.NOOP;
@@ -483,6 +490,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
         slot -> spec.atSlot(slot).getSchemaDefinitions().getBeaconBlockBodySchema();
     this.beaconDataDirectory = dataDirLayout.getBeaconDataDirectory();
     this.asyncRunnerFactory = serviceConfig.getAsyncRunnerFactory();
+    this.telemetryEvents = serviceConfig.getTelemetryEvents();
     this.beaconAsyncRunner =
         serviceConfig.createAsyncRunner(
             "beaconchain",
@@ -661,6 +669,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
                 }))
         .thenRun(forkChoiceExecutor::stop)
         .thenRun(() -> pqTimingController.ifPresent(PqTimingController::stop))
+        .thenRun(() -> pqMeasurementController.ifPresent(PqMeasurementController::stop))
+        .thenRun(() -> clMeasurementController.ifPresent(ClMeasurementController::stop))
         // leanVM's prover has nothing to stop: it runs until the process exits
         .thenRun(() -> leanVm.ifPresent(__ -> StarkBackend.useConcatenation()));
   }
@@ -717,6 +727,49 @@ public class BeaconChainController extends Service implements BeaconChainControl
             () -> syncService == null || !syncService.getCurrentSyncState().isInSync(),
             () -> p2pNetwork == null ? 0 : p2pNetwork.getPeerCount());
     pqTimingController = Optional.of(controller);
+    eventChannels.subscribe(SlotEventsChannel.class, controller);
+  }
+
+  /** Exports the PQ measurement events when --telemetry-events selects pq. */
+  protected void initPqMeasurement() {
+    if (!PqMeasurementController.isSelected(telemetryEvents)) {
+      return;
+    }
+    final PqMeasurementController controller =
+        new PqMeasurementController(
+            spec,
+            recentChainData,
+            telemetryEvents,
+            beaconConfig
+                .eth2NetworkConfig()
+                .getEth2Network()
+                .map(Object::toString)
+                .orElse("custom"),
+            VersionProvider.VERSION,
+            // leanVM is set up before the pool, so its protocol version can be read
+            Optional.of(
+                leanVm.isPresent()
+                    ? "lean-pq protocol " + LeanVmAggregator.protocolVersion()
+                    : "teku concatenation stand-in prover"),
+            leanVm.map(LeanVmConfig::resolvedThreads),
+            metricsSystem);
+    pqMeasurementController = Optional.of(controller);
+    eventChannels.subscribe(SlotEventsChannel.class, controller);
+  }
+
+  /** Exports the CL object telemetry events when --telemetry-events selects cl. */
+  protected void initClMeasurement() {
+    if (!ClMeasurementController.isSelected(telemetryEvents)) {
+      return;
+    }
+    final ClMeasurementController controller =
+        new ClMeasurementController(
+            spec,
+            recentChainData,
+            telemetryEvents,
+            VersionProvider.VERSION,
+            new ClMeasurementMetrics(metricsSystem));
+    clMeasurementController = Optional.of(controller);
     eventChannels.subscribe(SlotEventsChannel.class, controller);
   }
 
@@ -2520,9 +2573,11 @@ public class BeaconChainController extends Service implements BeaconChainControl
           new ForkRoutingAttestationPool(
               spec, recentChainData, blsAttestationPool, pqAttestationPool);
       initPqTiming(pqAttestationPool);
+      initPqMeasurement();
     } else {
       aggregatingAttestationPool = blsAttestationPool;
     }
+    initClMeasurement();
 
     eventChannels.subscribe(SlotEventsChannel.class, aggregatingAttestationPool);
     blockImporter.subscribeToVerifiedBlockAttestations(

@@ -25,7 +25,8 @@ import java.util.Map;
  */
 public record TimePoint(String processId, long unixNanos, long monoNanos) {
 
-  Map<String, Object> toData() {
+  /** The point as a record's nested data: its process id and decimal nanoseconds. */
+  public Map<String, Object> toData() {
     final Map<String, Object> data = new LinkedHashMap<>();
     data.put("process_id", processId);
     data.put("unix_ns", Long.toUnsignedString(unixNanos));
