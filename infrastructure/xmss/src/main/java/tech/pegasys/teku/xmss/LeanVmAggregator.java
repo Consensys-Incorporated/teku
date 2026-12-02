@@ -58,6 +58,11 @@ public final class LeanVmAggregator implements XmssAggregator {
 
   private LeanVmAggregator() {}
 
+  /** The lean-pq protocol version: proofs of another version don't verify. */
+  public static int protocolVersion() {
+    return LeanPq.protocolVersion();
+  }
+
   /**
    * Starts leanVM's prover with {@code threads} proving threads (0: one per core) and builds what
    * verifying needs, so the first proof or verification doesn't pay for it. The prover runs until

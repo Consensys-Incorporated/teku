@@ -26,6 +26,8 @@ import tech.pegasys.teku.networking.p2p.gossip.GossipNetwork;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
+import tech.pegasys.teku.statetransition.pq.measurement.PqDuties;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
@@ -75,6 +77,24 @@ public class BlockGossipManager extends AbstractGossipManager<SignedBeaconBlock>
   }
 
   public SafeFuture<Void> publishBlock(final SignedBeaconBlock message) {
+    final ClMeasurement.Publication publication =
+        ClMeasurement.isEnabled()
+            ? ClMeasurement.publication(
+                ClMeasurement.ObjectKind.BEACON_BLOCK, getTopicHandler().getTopic(), message)
+            : ClMeasurement.Publication.NOOP;
+    final PqDuties.Publication proposal = PqDuties.proposalPublication(message.getSlot());
+    if (publication.isRecording() || proposal.isRecording()) {
+      return publishMessageMeasured(
+          message,
+          () -> {
+            publication.invoked();
+            proposal.invoked();
+          },
+          failure -> {
+            publication.returned(failure);
+            proposal.returned(failure);
+          });
+    }
     return publishMessageWithFeedback(message);
   }
 

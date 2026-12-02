@@ -1,0 +1,834 @@
+/*
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+
+package tech.pegasys.teku.statetransition.pq.measurement;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvent;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvents;
+import tech.pegasys.teku.infrastructure.telemetry.TimePoint;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement.Claims;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement.Operation;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement.Plan;
+import tech.pegasys.teku.statetransition.pq.timing.PqTiming;
+import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
+
+class PqMeasurementTest {
+
+  private static final long SECOND = 1_000_000_000L;
+  private static final long MILLI = 1_000_000L;
+  private static final long START_UNIX = 1_800_000_000L * SECOND;
+  private static final UUID PROCESS_ID = UUID.fromString("11111111-1111-4111-8111-111111111111");
+  private static final String TOPIC = "/eth2/12345678/beacon_aggregate_and_proof/ssz_snappy";
+  private static final Bytes GOSSIP_ID =
+      Bytes.fromHexString("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+  // the contract's example bitlist: 10 bits, signers at positions 0, 3 and 9
+  private static final PqMeasurement.Vote VOTE =
+      new PqMeasurement.Vote(
+          UInt64.valueOf(1000),
+          Optional.of(UInt64.valueOf(3)),
+          Bytes32.ZERO,
+          3,
+          10,
+          Bytes.fromHexString("0x0906"));
+  private static final PqMeasurement.Sizes SIZES =
+      new PqMeasurement.Sizes(180_400, 180_500, 180_000);
+
+  private final AtomicLong monoNanos = new AtomicLong(5 * SECOND);
+  private final StubMetricsSystem metricsSystem = new StubMetricsSystem();
+  private final List<TelemetryEvent> records = new ArrayList<>();
+  private boolean enabled = true;
+
+  private final TelemetryEvents events =
+      new TelemetryEvents() {
+        @Override
+        public boolean isEnabled(final String family) {
+          return enabled && family.equals("pq");
+        }
+
+        @Override
+        public TimePoint now() {
+          final long mono = monoNanos.get() - 5 * SECOND;
+          return new TimePoint(PROCESS_ID.toString(), START_UNIX + mono, mono);
+        }
+
+        @Override
+        public void publishContext(final TelemetryEvent context) {
+          records.add(context);
+        }
+
+        @Override
+        public void emit(final TelemetryEvent event) {
+          records.add(event);
+        }
+
+        @Override
+        public void close() {}
+      };
+
+  @BeforeEach
+  void setUp() {
+    start();
+  }
+
+  private void start() {
+    PqMeasurement.start(
+        new PqMeasurement.Context(
+            "pq-devnet",
+            Bytes32.fromHexString("0x11" + "11".repeat(31)),
+            UInt64.valueOf(1_799_988_000L),
+            Duration.ofSeconds(12),
+            "v26.11.0",
+            Optional.empty(),
+            Optional.of(8),
+            Optional.empty()),
+        events,
+        new PqMeasurementMetrics(metricsSystem),
+        monoNanos::get);
+  }
+
+  @AfterEach
+  void tearDown() {
+    PqMeasurement.stop();
+  }
+
+  @Test
+  void isANoOpUntilStarted() {
+    PqMeasurement.stop();
+    records.clear();
+
+    assertThat(PqMeasurement.isEnabled()).isFalse();
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.queued();
+    attempt.decoded(new Object(), VOTE, SIZES);
+    attempt.validated("accepted");
+    assertThat(attempt.isRecording()).isFalse();
+    assertThat(PqMeasurement.operation(this::committeeWorkload).run(() -> Bytes.of(7)))
+        .isEqualTo(Bytes.of(7));
+    PqMeasurement.publication(TOPIC, GOSSIP_ID, VOTE, SIZES).returned(Optional.empty());
+    assertThat(PqMeasurement.timeAggregateProofVerification(new Object(), () -> Boolean.TRUE))
+        .isTrue();
+
+    assertThat(records).isEmpty();
+  }
+
+  @Test
+  void doesNotStartUnlessThePqFamilyIsSelected() {
+    PqMeasurement.stop();
+    records.clear();
+    enabled = false;
+
+    start();
+
+    assertThat(PqMeasurement.isEnabled()).isFalse();
+    assertThat(records).isEmpty();
+  }
+
+  @Test
+  void publishesTheContextFirst() {
+    final TelemetryEvent context = records.getFirst();
+    assertThat(context.name()).isEqualTo("pq.context");
+    assertThat(context.timestampUnixNanos()).isEqualTo(START_UNIX);
+    assertThat(data(context))
+        .containsEntry("network", "pq-devnet")
+        .containsEntry("genesis_unix_ns", "1799988000000000000")
+        .containsEntry("slot_ns", "12000000000")
+        .containsEntry("effective_prover_threads", 8L)
+        .containsEntry("unavailable", List.of("prover_revision", "proof_parameters"))
+        .containsEntry("metrics_node_ref", "deployment mapping of this process's eth.node.id")
+        .containsEntry("instrumentation_revision", "teku-pq-measurement-0.4-v26.11.0")
+        .containsKeys("hooks", "gossip_id_algorithm")
+        .doesNotContainKey("prover_revision");
+    assertThat(PqMeasurement.HOOKS)
+        .containsEntry("validation_batching", "individual")
+        .containsKey("validation_batch");
+    assertThat((String) data(context).get("hardware_ref")).startsWith("unavailable: ");
+  }
+
+  @Test
+  void recordsAnAcceptedAggregateOnceThePoolKeepsIt() {
+    final Object decoded = new Object();
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    advance(5);
+    attempt.queued();
+    advance(15);
+    attempt.decoded(decoded, VOTE, SIZES);
+    PqMeasurement.aggregateValidationStarted(decoded);
+    advance(20);
+    attempt.validated("accepted");
+    assertThat(eventNames()).containsExactly("pq.context", "pq.aggregate_received");
+
+    advance(5);
+    PqMeasurement.aggregatePooled(decoded, true, 128);
+
+    final Map<String, Object> received = data(records.get(1));
+    assertThat(received.get("message"))
+        .isEqualTo(Map.of("topic", TOPIC, "gossip_id", GOSSIP_ID.toHexString()));
+    assertThat(received.get("received")).isEqualTo(time(0));
+
+    final TelemetryEvent processed = records.get(2);
+    assertThat(processed.name()).isEqualTo("pq.aggregate_processed");
+    assertThat(processed.errorType()).isEmpty();
+    assertThat(processed.timestampUnixNanos()).isEqualTo(START_UNIX + 45 * MILLI);
+    assertThat(data(processed))
+        .containsEntry("attempt", received.get("attempt"))
+        .containsEntry("receipt_attempt", received.get("attempt"))
+        .containsEntry("queued", time(5))
+        .containsEntry("started", time(20))
+        .containsEntry("finished", time(40))
+        .containsEntry("usable", time(45))
+        .containsEntry("validation_outcome", "accepted")
+        .containsEntry("pool_outcome", "inserted")
+        .containsEntry("reason", "none")
+        .containsEntry("terminal_stage", "pool")
+        .containsEntry("metadata_status", "decoded");
+    assertThat(data(processed).get("vote"))
+        .isEqualTo(
+            Map.of(
+                "slot",
+                1000L,
+                "committee_index",
+                3L,
+                "attestation_data_root",
+                Bytes32.ZERO.toHexString(),
+                "signers",
+                3L,
+                "aggregation_bits",
+                Map.of("bit_length", 10L, "ssz", "0x0906"),
+                "committee",
+                Map.of("missing", "not_checked")));
+    assertThat(data(processed).get("sizes"))
+        .isEqualTo(
+            Map.of(
+                "ssz_bytes",
+                180_400L,
+                "compressed_payload_bytes",
+                180_500L,
+                "proof_bytes",
+                180_000L));
+  }
+
+  @Test
+  void takesTheValidatorsDecisionThoughThePoolKeepsTheAggregateFirst() {
+    final Object decoded = new Object();
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.queued();
+    attempt.decoded(decoded, VOTE, SIZES);
+    PqMeasurement.aggregateValidationStarted(decoded);
+    advance(10);
+    PqMeasurement.aggregateValidated(decoded, InternalValidationResult.ACCEPT);
+    advance(2);
+    // the attestation manager pools it before the gossip handler sees the result
+    PqMeasurement.aggregatePooled(decoded, true, 6);
+    advance(1);
+    attempt.validated("accepted");
+
+    assertThat(eventNames())
+        .containsExactly("pq.context", "pq.aggregate_received", "pq.aggregate_processed");
+    assertThat(data(records.getLast()))
+        .containsEntry("validation_outcome", "accepted")
+        .containsEntry("finished", time(10))
+        .containsEntry("usable", time(12))
+        .containsEntry("pool_outcome", "inserted");
+    assertThat(records.getLast().errorType()).isEmpty();
+  }
+
+  @Test
+  void recordsTheCommitteeValidationRead() {
+    final Object decoded = new Object();
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.decoded(decoded, VOTE, SIZES);
+    PqMeasurement.aggregateValidationStarted(decoded);
+    PqMeasurement.aggregateCommittee(decoded, 10);
+    attempt.validated("rejected");
+
+    assertThat(vote(records.getLast()).get("committee"))
+        .isEqualTo(Map.of("members", 10L, "state_root", Map.of("missing", "not_exposed")));
+  }
+
+  @Test
+  void recordsAMissingState() {
+    final Object decoded = new Object();
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.decoded(decoded, VOTE, SIZES);
+    PqMeasurement.aggregateValidationStarted(decoded);
+    PqMeasurement.aggregateStateMissing(decoded);
+    attempt.validated("ignored");
+
+    assertThat(vote(records.getLast()).get("committee"))
+        .isEqualTo(Map.of("missing", "missing_state"));
+    assertThat(data(records.getLast())).containsEntry("reason", "other");
+    assertThat(records.getLast().errorType()).isEmpty();
+  }
+
+  @Test
+  void marksAVoteWithoutASingleCommitteeAndAnOversizedBitlist() {
+    final PqMeasurement.Vote vote =
+        new PqMeasurement.Vote(UInt64.ONE, Optional.empty(), Bytes32.ZERO, 5, 3000, Bytes.EMPTY);
+
+    assertThat(vote.toData(Map.of("missing", "not_checked")))
+        .containsEntry("committee_index", Map.of("missing", "invalid_committee_bits"))
+        .containsEntry(
+            "aggregation_bits", Map.of("bit_length", 3000L, "missing", "limit_exceeded"));
+  }
+
+  @Test
+  void recordsTheAggregateProofVerificationTime() {
+    final Object decoded = new Object();
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.decoded(decoded, VOTE, SIZES);
+    PqMeasurement.aggregateValidationStarted(decoded);
+    assertThat(
+            PqMeasurement.timeAggregateProofVerification(
+                decoded, () -> advanceAndReturn(15, Bytes.EMPTY)))
+        .isEqualTo(Bytes.EMPTY);
+    attempt.validated("rejected");
+
+    assertThat(data(records.getLast()))
+        .containsEntry("proof_verify_ns", Long.toString(15 * MILLI))
+        .containsEntry("proof_verify_scope", "caller");
+  }
+
+  @Test
+  void countsEvictedSummaries() {
+    assertThat(counter("summary_evictions_total", "pq.aggregate_processed")).isZero();
+    for (int i = 0; i <= PqMeasurement.MAX_AWAITING_POOL; i++) {
+      final PqMeasurement.AggregateAttempt attempt =
+          PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+      attempt.decoded(new Object(), VOTE, SIZES);
+    }
+
+    // the oldest is given up on, and recorded as unknown rather than lost
+    assertThat(counter("summary_evictions_total", "pq.aggregate_processed")).isEqualTo(1);
+    assertThat(data(records.getLast()))
+        .containsEntry("usable", Map.of("missing", "not_exposed"))
+        .containsEntry("validation_outcome", "cancelled");
+  }
+
+  @Test
+  void recordsAnAggregateTheKeptOnesAlreadyInclude() {
+    final Object decoded = new Object();
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.decoded(decoded, VOTE, SIZES);
+    PqMeasurement.aggregateValidationStarted(decoded);
+    attempt.validated("accepted");
+    PqMeasurement.aggregatePooled(decoded, true, 0);
+
+    assertThat(data(records.getLast()))
+        .containsEntry("pool_outcome", "already_available")
+        .containsEntry("usable", Map.of("missing", "not_applicable"));
+  }
+
+  @Test
+  void recordsARejectedAggregateWithoutWaitingForThePool() {
+    final Object decoded = new Object();
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.queued();
+    attempt.decoded(decoded, VOTE, SIZES);
+    PqMeasurement.aggregateValidationStarted(decoded);
+    attempt.validated("rejected");
+    // a later insertion of the same object isn't attributed to it
+    PqMeasurement.aggregatePooled(decoded, true, 1);
+
+    assertThat(eventNames())
+        .containsExactly("pq.context", "pq.aggregate_received", "pq.aggregate_processed");
+    assertThat(data(records.getLast()))
+        .containsEntry("validation_outcome", "rejected")
+        .containsEntry("pool_outcome", "not_applicable")
+        .containsEntry("usable", Map.of("missing", "not_reached"))
+        .containsEntry("reason", "invalid")
+        .containsEntry("terminal_stage", "validation");
+    assertThat(records.getLast().errorType()).contains("invalid");
+  }
+
+  @Test
+  void recordsAnAggregateTheCheapGatesStop() {
+    final Object decoded = new Object();
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.queued();
+    attempt.decoded(decoded, VOTE, SIZES);
+    advance(1);
+    // a duplicate is ignored before validation gets the state
+    attempt.validated("ignored");
+
+    assertThat(data(records.getLast()))
+        .containsEntry("started", Map.of("missing", "not_reached"))
+        .containsEntry("finished", time(1))
+        .containsEntry("validation_outcome", "ignored")
+        .containsEntry("reason", "duplicate")
+        .containsEntry("terminal_stage", "precheck")
+        .containsEntry("metadata_status", "decoded");
+    assertThat(records.getLast().errorType()).isEmpty();
+  }
+
+  @Test
+  void recordsAnAggregateStoppedBeforeDecoding() {
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.endedEarly("queue", "dropped", "queue_full");
+
+    assertThat(data(records.getLast()))
+        .containsEntry("metadata_status", "not_decoded")
+        .containsEntry("queued", Map.of("missing", "not_reached"))
+        .containsEntry("terminal_stage", "queue")
+        .doesNotContainKeys("vote", "sizes");
+    assertThat(records.getLast().errorType()).contains("queue_full");
+  }
+
+  @Test
+  void recordsAValidationErrorOfAnUndecodedAggregate() {
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.queued();
+    attempt.failed();
+
+    assertThat(data(records.getLast()))
+        .containsEntry("metadata_status", "not_decoded")
+        .containsEntry("validation_outcome", "error")
+        .containsEntry("finished", Map.of("missing", "not_reached"))
+        .containsEntry("terminal_stage", "decode");
+    assertThat(records.getLast().errorType()).contains("other");
+  }
+
+  @Test
+  void ignoresTheValidationOfAnAggregateNotReceived() {
+    PqMeasurement.aggregateValidationStarted(new Object());
+
+    assertThat(eventNames()).containsExactly("pq.context");
+  }
+
+  @Test
+  void recordsAnAggregateThatCouldNotBeDecoded() {
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.queued();
+    attempt.endedEarly("decode", "rejected", "decode_error");
+
+    assertThat(data(records.getLast()))
+        .containsEntry("started", Map.of("missing", "not_reached"))
+        .containsEntry("finished", Map.of("missing", "not_reached"))
+        .containsEntry("terminal_stage", "decode")
+        .containsEntry("reason", "decode_error")
+        .containsEntry("metadata_status", "malformed")
+        .doesNotContainKeys("vote", "sizes");
+    assertThat(records.getLast().errorType()).contains("decode_error");
+  }
+
+  @Test
+  void givesUpOnAnAcceptedAggregateThePoolNeverKeeps() {
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.decoded(new Object(), VOTE, SIZES);
+    attempt.validated("deferred");
+    monoNanos.addAndGet(PqMeasurement.POOL_WAIT_NANOS);
+
+    // checked when the next aggregate arrives, before recording it
+    PqMeasurement.aggregateReceived(TOPIC, Bytes.fromHexString("0xbb"));
+
+    assertThat(eventNames())
+        .containsExactly(
+            "pq.context",
+            "pq.aggregate_received",
+            "pq.aggregate_processed",
+            "pq.aggregate_received");
+    assertThat(data(records.get(2)))
+        .containsEntry("validation_outcome", "deferred")
+        .containsEntry("pool_outcome", "not_inserted")
+        .containsEntry("usable", Map.of("missing", "not_reached"))
+        .containsEntry("reason", "dependency_timeout");
+  }
+
+  @Test
+  void flushesAggregatesWaitingForThePoolOnStop() {
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.decoded(new Object(), VOTE, SIZES);
+    attempt.validated("accepted");
+
+    PqMeasurement.stop();
+
+    assertThat(PqMeasurement.isEnabled()).isFalse();
+    assertThat(data(records.getLast()))
+        .containsEntry("pool_outcome", "not_applicable")
+        .containsEntry("usable", Map.of("missing", "not_exposed"))
+        .containsEntry("reason", "shutdown");
+  }
+
+  @Test
+  void recordsAPublication() {
+    final PqMeasurement.Publication publication =
+        PqMeasurement.publication(TOPIC, GOSSIP_ID, VOTE, SIZES);
+    advance(1);
+    publication.returned(Optional.empty());
+    PqMeasurement.publication(TOPIC, GOSSIP_ID, VOTE, SIZES)
+        .returned(Optional.of("duplicate_suppressed"));
+
+    final Map<String, Object> accepted = data(records.get(1));
+    assertThat(accepted)
+        .containsEntry("requested", time(0))
+        .containsEntry("returned", time(1))
+        .containsEntry("outcome", "accepted")
+        .containsEntry("reason", "none")
+        .containsEntry("duty", ref("aggregate-1000-3"))
+        .containsEntry("duty_revision", 0L)
+        .containsEntry("metadata_status", "decoded")
+        .containsEntry("sizes", SIZES.toData());
+    assertThat(vote(records.get(1)))
+        .containsEntry("committee", Map.of("missing", "not_exposed"))
+        .containsEntry("aggregation_bits", Map.of("bit_length", 10L, "ssz", "0x0906"));
+    assertThat(records.get(1).errorType()).isEmpty();
+    assertThat(data(records.get(2)))
+        .containsEntry("outcome", "failed")
+        .containsEntry("reason", "duplicate_suppressed");
+    assertThat(records.get(2).errorType()).contains("duplicate_suppressed");
+    assertThat(data(records.get(2)).get("publication")).isNotEqualTo(accepted.get("publication"));
+  }
+
+  @Test
+  void recordsACommitteeProofForItsDuty() {
+    final Operation operation = PqMeasurement.operation(this::committeeWorkload);
+    advance(50);
+    final Bytes proof = operation.run(() -> advanceAndReturn(500, Bytes.random(1000)));
+    advance(50);
+    operation.ready("committee", Optional.of(Claims.outputOnly(128)), false);
+
+    assertThat(proof.size()).isEqualTo(1000);
+    assertThat(eventNames())
+        .containsExactly("pq.context", "pq.operation_admitted", "pq.operation_completed");
+    final Map<String, Object> admitted = data(records.get(1));
+    assertThat(admitted)
+        .containsEntry("duty", ref("aggregate-1000-3"))
+        .containsEntry("duty_revision", 0L)
+        .containsEntry("queued", time(0));
+    assertThat(admitted.get("workload"))
+        .isEqualTo(
+            Map.of(
+                "kind", "committee",
+                "vote_slot", 1000L,
+                "committee_index", 3L,
+                "committees_per_slot", 4L,
+                "committee_members", 256L,
+                "signatures", 128L,
+                "purpose", "committee_duty"));
+    final Map<String, Object> completed = data(records.get(2));
+    assertThat(completed)
+        .containsEntry("operation", admitted.get("operation"))
+        .containsEntry("workload", admitted.get("workload"))
+        .containsEntry("queued", time(0))
+        .containsEntry("started", time(50))
+        .containsEntry("backend_finished", time(550))
+        .containsEntry("ready", time(600))
+        .containsEntry("terminal", time(600))
+        .containsEntry("timing_scope", "backend")
+        .containsEntry("outcome", "success")
+        .containsEntry("reason", "none")
+        .containsEntry("output_proof_bytes", 1000L)
+        .containsEntry("ready_kind", "committee")
+        .containsEntry("claims", Map.of("output_unique", 128L))
+        .doesNotContainKey("plan_ready");
+  }
+
+  @Test
+  void recordsAFailedBackendCall() {
+    final Operation operation = PqMeasurement.operation(this::committeeWorkload);
+
+    assertThatThrownBy(
+            () ->
+                operation.run(
+                    () -> {
+                      throw new IllegalStateException("prover failed");
+                    }))
+        .hasMessage("prover failed");
+
+    assertThat(data(records.getLast()))
+        .containsEntry("outcome", "failed")
+        .containsEntry("reason", "backend_error")
+        .containsEntry("ready", Map.of("missing", "not_reached"))
+        .doesNotContainKeys("output_proof_bytes", "ready_kind");
+    assertThat(records.getLast().errorType()).contains("backend_error");
+  }
+
+  @Test
+  void numbersTheCallsOfAPlanAndTheMergesOfAProposal() {
+    final UInt64 proposalSlot = UInt64.valueOf(1002);
+    final Plan first = PqMeasurement.plan(proposalSlot);
+    final Operation committee =
+        PqMeasurement.operation(
+            () -> Workload.committee(UInt64.valueOf(1000), 1, 4, 256, 100, Optional.of(first)));
+    committee.run(() -> Bytes.of(1));
+    committee.ready("intermediate", Optional.empty(), false);
+    final Operation merge =
+        PqMeasurement.operation(
+            () ->
+                Workload.merge(
+                    first,
+                    List.of(UInt64.valueOf(1001), UInt64.valueOf(1000), UInt64.valueOf(1000)),
+                    2,
+                    2,
+                    Optional.empty()));
+    merge.run(() -> Bytes.of(2));
+    merge.ready("proposal", Optional.of(new Claims(384, 320, 0, 320, 320)), true);
+
+    final Plan second = PqMeasurement.plan(proposalSlot);
+    PqMeasurement.operation(
+        () -> Workload.merge(second, List.of(UInt64.valueOf(1001)), 2, 2, merge.id()));
+
+    final Map<String, Object> committeeWorkload = workload(records.get(1));
+    assertThat(committeeWorkload)
+        .containsEntry("purpose", "proposal_preparation")
+        .containsEntry("proposal_slot", 1002L)
+        .containsEntry("plan_call_index", 1L);
+    assertThat(data(records.get(1))).containsEntry("duty", ref("proposal-1002"));
+
+    final Map<String, Object> mergeWorkload = workload(records.get(3));
+    assertThat(mergeWorkload)
+        .containsEntry("kind", "merge")
+        .containsEntry("vote_slots", List.of(1000L, 1001L))
+        .containsEntry("input_proofs", 2L)
+        .containsEntry("input_messages", 2L)
+        .containsEntry("raw_signatures", 0L)
+        .containsEntry("attempt_index", 1L)
+        .containsEntry("plan", committeeWorkload.get("plan"))
+        .containsEntry("plan_call_index", 2L)
+        .containsEntry("sequence", ref("proposal-sequence-1002"))
+        .doesNotContainKey("baseline");
+    assertThat(data(records.get(4)))
+        .containsEntry("ready_kind", "proposal")
+        .containsEntry("plan_ready", data(records.get(4)).get("ready"));
+
+    final Map<String, Object> improvementWorkload = workload(records.get(5));
+    assertThat(improvementWorkload)
+        .containsEntry("attempt_index", 2L)
+        .containsEntry("plan_call_index", 1L)
+        .containsEntry("baseline", data(records.get(3)).get("operation"));
+    assertThat(improvementWorkload.get("plan")).isNotEqualTo(mergeWorkload.get("plan"));
+  }
+
+  @Test
+  void doesNotRecordAnExperimentsWork() {
+    final Operation operation =
+        PqTiming.inExperiment(
+            Optional.of(
+                new PqTiming.Experiment(UInt64.ONE, "committee", UInt64.ONE, UInt64.ONE, 0)),
+            1,
+            () -> PqMeasurement.operation(this::committeeWorkload));
+
+    assertThat(operation.id()).isEmpty();
+    assertThat(eventNames()).containsExactly("pq.context");
+  }
+
+  private long counter(final String name, final String event) {
+    return metricsSystem.getLabelledCounterValue(TekuMetricCategory.TELEMETRY_EVENTS, name, event);
+  }
+
+  private Workload committeeWorkload() {
+    return Workload.committee(UInt64.valueOf(1000), 3, 4, 256, 128, Optional.empty());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void shouldReferToTheOperationThatProvedAPublishedAggregateAndItsHandoff() {
+    final PqMeasurement.Operation operation = PqMeasurement.operation(this::committeeWorkload);
+    final Bytes proof = operation.run(() -> Bytes.fromHexString("0x0102030405"));
+    PqMeasurement.aggregateProved(proof, operation);
+    final PqMeasurement.Handoff handoff = PqMeasurement.handoff();
+    monoNanos.addAndGet(3 * MILLI);
+    PqMeasurement.publication(
+            TOPIC,
+            GOSSIP_ID,
+            VOTE,
+            SIZES,
+            handoff,
+            Optional.of(Bytes.fromHexString("0x0102030405")))
+        .returned(Optional.empty());
+
+    final Map<String, Object> published = data(records.getLast());
+    assertThat(records.getLast().name()).isEqualTo("pq.aggregate_published");
+    assertThat(published.get("operation")).isEqualTo(data(records.get(1)).get("operation"));
+    final Map<?, ?> handoffPoint = (Map<String, Object>) published.get("handoff");
+    final Map<?, ?> requested = (Map<String, Object>) published.get("requested");
+    assertThat(Long.parseLong((String) requested.get("mono_ns")))
+        .isEqualTo(Long.parseLong((String) handoffPoint.get("mono_ns")) + 3 * MILLI);
+  }
+
+  @Test
+  void shouldNotReferToAnOperationForAProofItDidNotMake() {
+    PqMeasurement.publication(
+            TOPIC, GOSSIP_ID, VOTE, SIZES, PqMeasurement.handoff(), Optional.of(Bytes.of(9)))
+        .returned(Optional.empty());
+
+    assertThat(data(records.getLast())).doesNotContainKey("operation").containsKey("handoff");
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void shouldRecordTheBackendCallPoolsConcurrency() {
+    final PqMeasurement.Operation first = PqMeasurement.operation(this::committeeWorkload);
+    final PqMeasurement.Operation second = PqMeasurement.operation(this::committeeWorkload);
+    first.run(
+        () -> {
+          // the second runs while the first does
+          second.run(() -> Bytes.of(2));
+          second.ready("committee", Optional.empty(), false);
+          return Bytes.of(1);
+        });
+    first.ready("committee", Optional.empty(), false);
+
+    final List<Map<String, Object>> admitted =
+        records.stream()
+            .filter(record -> record.name().equals("pq.operation_admitted"))
+            .map(PqMeasurementTest::data)
+            .toList();
+    assertThat((Map<String, Object>) admitted.get(0).get("submission_concurrency"))
+        .containsEntry("pool", "teku-pq-backend-calls")
+        .containsEntry("active_jobs_excluding_self", 0L)
+        .containsEntry("queued_jobs_excluding_self", 0L);
+    assertThat((Map<String, Object>) admitted.get(1).get("submission_concurrency"))
+        .containsEntry("active_jobs_excluding_self", 0L)
+        .containsEntry("queued_jobs_excluding_self", 1L);
+    final List<Map<String, Object>> completed =
+        records.stream()
+            .filter(record -> record.name().equals("pq.operation_completed"))
+            .map(PqMeasurementTest::data)
+            .toList();
+    // the second completed first
+    assertThat((Map<String, Object>) completed.get(0).get("concurrency"))
+        .containsEntry("active_jobs_including_self", 2L)
+        .containsEntry("queued_jobs_excluding_self", 0L);
+    assertThat((Map<String, Object>) completed.get(1).get("concurrency"))
+        .containsEntry("active_jobs_including_self", 1L)
+        .containsEntry("queued_jobs_excluding_self", 1L);
+    // admission's snapshot is repeated unchanged on completion
+    assertThat(completed.get(1).get("submission_concurrency"))
+        .isEqualTo(admitted.get(0).get("submission_concurrency"));
+
+    // nothing is left queued or active
+    PqMeasurement.operation(this::committeeWorkload);
+    assertThat((Map<String, Object>) data(records.getLast()).get("submission_concurrency"))
+        .containsEntry("active_jobs_excluding_self", 0L)
+        .containsEntry("queued_jobs_excluding_self", 0L);
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void shouldPublishProofParametersInTheContext() {
+    PqMeasurement.stop();
+    records.clear();
+    PqMeasurement.start(
+        new PqMeasurement.Context(
+            "pq-devnet",
+            Bytes32.ZERO,
+            UInt64.ZERO,
+            Duration.ofSeconds(12),
+            "v26.11.0",
+            Optional.of("lean-pq protocol 1"),
+            Optional.of(8),
+            Optional.empty(),
+            Map.of("backend", "leanvm-in-process", "lean_pq_protocol_version", 1)),
+        events,
+        new PqMeasurementMetrics(metricsSystem),
+        monoNanos::get);
+
+    final Map<String, Object> context = data(records.getFirst());
+    assertThat((Map<String, Object>) context.get("proof_parameters"))
+        .containsEntry("backend", "leanvm-in-process")
+        .containsEntry("lean_pq_protocol_version", 1);
+    assertThat((List<Object>) context.get("unavailable")).doesNotContain("proof_parameters");
+  }
+
+  @Test
+  void shouldGiveAReceivedAggregatesMessageUntilItIsPooled() {
+    final Object decoded = new Object();
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.decoded(decoded, VOTE, SIZES);
+    attempt.validated("accepted");
+
+    assertThat(PqMeasurement.receivedMessage(decoded))
+        .contains(Map.of("topic", TOPIC, "gossip_id", GOSSIP_ID.toHexString()));
+    // another object, such as a local aggregate, has none
+    assertThat(PqMeasurement.receivedMessage(new Object())).isEmpty();
+
+    PqMeasurement.aggregatePooled(decoded, true, 1);
+    assertThat(PqMeasurement.receivedMessage(decoded)).isEmpty();
+  }
+
+  private List<String> eventNames() {
+    return records.stream().map(TelemetryEvent::name).toList();
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> workload(final TelemetryEvent record) {
+    return (Map<String, Object>) data(record).get("workload");
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> data(final TelemetryEvent record) {
+    return (Map<String, Object>) record.data();
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> vote(final TelemetryEvent record) {
+    return (Map<String, Object>) data(record).get("vote");
+  }
+
+  private void advance(final long millis) {
+    monoNanos.addAndGet(millis * MILLI);
+  }
+
+  private Bytes advanceAndReturn(final long millis, final Bytes result) {
+    advance(millis);
+    return result;
+  }
+
+  private static Map<String, Object> time(final long millisAfterStart) {
+    final long nanos = millisAfterStart * MILLI;
+    return Map.of(
+        "process_id",
+        PROCESS_ID.toString(),
+        "unix_ns",
+        Long.toString(START_UNIX + nanos),
+        "mono_ns",
+        Long.toString(nanos));
+  }
+
+  private static Map<String, Object> ref(final String id) {
+    return Map.of("process_id", PROCESS_ID.toString(), "id", id);
+  }
+}

@@ -43,6 +43,7 @@ import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannel;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayloadImportResult;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoice;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadGossipValidator;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
@@ -441,6 +442,7 @@ public class DefaultExecutionPayloadManager
       final InternalValidationResult result,
       final SignedExecutionPayloadEnvelope executionPayload) {
     if (result.isAccept()) {
+      ClMeasurement.republishing(executionPayload);
       return executionPayloadPublisher.apply(executionPayload);
     }
     return SafeFuture.COMPLETE;

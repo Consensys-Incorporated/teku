@@ -26,6 +26,7 @@ import tech.pegasys.teku.spec.config.NetworkingSpecConfig;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
@@ -63,6 +64,14 @@ public class ExecutionPayloadGossipManager
   }
 
   public SafeFuture<Void> publish(final SignedExecutionPayloadEnvelope message) {
+    if (ClMeasurement.isEnabled()) {
+      final ClMeasurement.Publication publication =
+          ClMeasurement.publication(
+              ClMeasurement.ObjectKind.EXECUTION_PAYLOAD_ENVELOPE,
+              getTopicHandler().getTopic(),
+              message);
+      return publishMessageMeasured(message, publication::invoked, publication::returned);
+    }
     return publishMessageWithFeedback(message);
   }
 }

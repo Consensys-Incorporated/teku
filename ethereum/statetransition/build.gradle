@@ -21,6 +21,7 @@ dependencies {
 	implementation project(':infrastructure:logging')
 	implementation project(':infrastructure:metrics')
 	implementation project(':infrastructure:subscribers')
+	implementation project(':infrastructure:telemetry')
 	implementation project(':infrastructure:time')
 	implementation project(':infrastructure:serviceutils')
 	implementation project(':storage')

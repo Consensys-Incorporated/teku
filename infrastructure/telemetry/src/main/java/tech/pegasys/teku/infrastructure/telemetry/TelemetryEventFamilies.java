@@ -24,10 +24,48 @@ import java.util.stream.Collectors;
 public final class TelemetryEventFamilies {
 
   /**
-   * Every family registered in this build. A family is added here alongside the code that emits its
-   * events; none are defined on this branch, so {@code --telemetry-events} accepts no value.
+   * The PQ measurement events of eth.telemetry/0.4 (github.com/ethDreamer/pq-measurement-spec):
+   * aggregate dissemination and validation, committee proving, proof merging and duties.
    */
-  public static final List<TelemetryEventFamily> REGISTERED = List.of();
+  public static final TelemetryEventFamily PQ =
+      new TelemetryEventFamily(
+          "pq",
+          "pq.context",
+          Set.of(
+              "pq.context",
+              "pq.aggregate_received",
+              "pq.aggregate_processed",
+              "pq.aggregate_published",
+              "pq.aggregate_traffic",
+              "pq.validation_batch",
+              "pq.operation_admitted",
+              "pq.operation_completed",
+              "pq.duty_scheduled",
+              "pq.duty_completed"));
+
+  /**
+   * The consensus-object timing events of eth.telemetry/0.4 (registry 0.9.0, CL.md and
+   * CL_READINESS.md of github.com/ethDreamer/pq-measurement-spec): publication, gossip receipt,
+   * processing, and import, data availability and execution results of signed beacon blocks and
+   * execution payload envelopes.
+   */
+  public static final TelemetryEventFamily CL =
+      new TelemetryEventFamily(
+          "cl",
+          "eth.cl",
+          "eth.cl.context",
+          Set.of(
+              "eth.cl.context",
+              "eth.cl.object_published",
+              "eth.cl.object_received",
+              "eth.cl.object_processed",
+              "eth.cl.object_stage"));
+
+  /**
+   * Every family registered in this build. A family is added here alongside the code that emits its
+   * events.
+   */
+  public static final List<TelemetryEventFamily> REGISTERED = List.of(PQ, CL);
 
   private TelemetryEventFamilies() {}
 

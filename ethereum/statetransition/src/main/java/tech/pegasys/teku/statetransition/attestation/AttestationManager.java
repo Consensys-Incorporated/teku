@@ -34,6 +34,7 @@ import tech.pegasys.teku.spec.datastructures.util.AttestationProcessingResult;
 import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
 import tech.pegasys.teku.statetransition.execution.ReceivedExecutionPayloadEventsChannel;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoice;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.util.FutureItems;
 import tech.pegasys.teku.statetransition.util.PendingAttestationPool;
 import tech.pegasys.teku.statetransition.validation.AggregateAttestationValidator;
@@ -210,7 +211,15 @@ public class AttestationManager extends Service
             .map(
                 pqAggregate ->
                     pqAggregateValidator
-                        .map(validator -> validator.validate(pqAggregate, attestation))
+                        .map(
+                            validator ->
+                                validator
+                                    .validate(pqAggregate, attestation)
+                                    // Before the result is acted on, which may insert it into the
+                                    // pool
+                                    .thenPeek(
+                                        result ->
+                                            PqMeasurement.aggregateValidated(pqAggregate, result)))
                         .orElseGet(
                             () ->
                                 SafeFuture.completedFuture(

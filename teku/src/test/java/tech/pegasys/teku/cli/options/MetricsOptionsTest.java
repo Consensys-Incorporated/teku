@@ -153,10 +153,28 @@ public class MetricsOptionsTest extends AbstractBeaconNodeCommandTest {
 
   @Test
   public void telemetryEvents_shouldRejectFamiliesNotRegistered() {
-    assertThat(beaconNodeCommand.parse(new String[] {"--telemetry-events", "pq"})).isEqualTo(2);
+    assertThat(beaconNodeCommand.parse(new String[] {"--telemetry-events", "el"})).isEqualTo(2);
     assertThat(getCommandLineOutput())
-        .contains("Unknown telemetry event family 'pq'")
-        .contains("registers no telemetry event families");
+        .contains("Unknown telemetry event family 'el'")
+        .contains("Registered families: pq,cl");
+  }
+
+  @Test
+  public void telemetryEvents_shouldAcceptThePqAndClFamilies() {
+    assertThat(
+            getTekuConfigurationFromArguments("--telemetry-events", "pq,cl")
+                .metricsConfig()
+                .getTelemetryEventFamilies())
+        .hasSize(2);
+  }
+
+  @Test
+  public void telemetryEvents_shouldAcceptThePqFamily() {
+    assertThat(
+            getTekuConfigurationFromArguments("--telemetry-events", "pq")
+                .metricsConfig()
+                .getTelemetryEventFamilies())
+        .isNotEmpty();
   }
 
   @Test

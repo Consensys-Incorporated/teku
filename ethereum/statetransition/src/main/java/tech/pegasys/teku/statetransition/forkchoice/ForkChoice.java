@@ -27,7 +27,9 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
@@ -80,6 +82,7 @@ import tech.pegasys.teku.spec.executionlayer.PayloadStatus;
 import tech.pegasys.teku.spec.logic.common.execution.ExecutionPayloadVerificationException;
 import tech.pegasys.teku.spec.logic.common.execution.ExecutionPayloadVerifier;
 import tech.pegasys.teku.spec.logic.common.statetransition.availability.AvailabilityChecker;
+import tech.pegasys.teku.spec.logic.common.statetransition.availability.AvailabilityValidationResult;
 import tech.pegasys.teku.spec.logic.common.statetransition.availability.DataAndValidationResult;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.StateTransitionException;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
@@ -91,6 +94,7 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.statetransition.attestation.DeferredAttestations;
 import tech.pegasys.teku.statetransition.attestation.VoteUpdates;
 import tech.pegasys.teku.statetransition.block.BlockImportPerformance;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
 import tech.pegasys.teku.statetransition.execution.ReceivedExecutionPayloadEventsChannel;
 import tech.pegasys.teku.statetransition.forkchoice.fastconfirmation.FastConfirmationTracker;
 import tech.pegasys.teku.statetransition.forkchoice.fastconfirmation.ForkChoiceFastConfirmation;
@@ -662,15 +666,18 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
               return payloadValidationFuture.thenCombineAsync(
                   dataAndValidationResultSafeFuture,
                   (payloadResult, dataAndValidationResult) ->
-                      importBlockAndState(
+                      measureBlockImport(
                           block,
-                          blockSlotState.get(),
-                          blockImportPerformance,
-                          forkChoiceUtil,
-                          indexedAttestationCache,
-                          postState,
-                          payloadResult,
-                          dataAndValidationResult),
+                          () ->
+                              importBlockAndState(
+                                  block,
+                                  blockSlotState.get(),
+                                  blockImportPerformance,
+                                  forkChoiceUtil,
+                                  indexedAttestationCache,
+                                  postState,
+                                  payloadResult,
+                                  dataAndValidationResult)),
                   forkChoiceExecutor);
             });
   }
@@ -723,21 +730,103 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
             .getAndLogAvailabilityCheckResult(LOG)
             .thenPeek(
                 dataAndValidationResult -> {
+                  measureDataAvailability(signedEnvelope, dataAndValidationResult);
                   if (dataAndValidationResult.isSuccess()) {
                     // notify the execution payload is available
                     receivedExecutionPayloadEventsChannelPublisher.ifPresent(
                         publisher -> publisher.onExecutionPayloadAvailable(signedEnvelope));
                   }
-                });
+                })
+            .whenException(
+                error ->
+                    ClMeasurement.envelopeDataAvailability(
+                        signedEnvelope,
+                        isCancellation(error) ? "cancelled" : "error",
+                        isCancellation(error) ? "cancelled" : "other"));
 
     return payloadExecutor
         .getExecutionResult()
         .thenCombineAsync(
             dataAndValidationResultFuture,
             (payloadResult, dataAndValidationResult) ->
-                importExecutionPayload(
-                    signedEnvelope, forkChoiceUtil, payloadResult, dataAndValidationResult),
+                measureEnvelopeImport(
+                    signedEnvelope,
+                    () ->
+                        importExecutionPayload(
+                            signedEnvelope,
+                            forkChoiceUtil,
+                            payloadResult,
+                            dataAndValidationResult)),
             forkChoiceExecutor);
+  }
+
+  /**
+   * Imports a block, recording a failed import for the CL object telemetry. A successful one is
+   * recorded where its store transaction commits.
+   */
+  private static BlockImportResult measureBlockImport(
+      final SignedBeaconBlock block, final Supplier<BlockImportResult> importer) {
+    final BlockImportResult result;
+    try {
+      result = importer.get();
+    } catch (final RuntimeException e) {
+      ClMeasurement.blockImportFailed(block, "other");
+      throw e;
+    }
+    if (!result.isSuccessful()) {
+      ClMeasurement.blockImportFailed(
+          block,
+          switch (result.getFailureReason()) {
+            case FAILED_EXECUTION_PAYLOAD_EXECUTION -> "rpc_error";
+            case FAILED_DATA_AVAILABILITY_CHECK_NOT_AVAILABLE -> "timeout";
+            default -> "other";
+          });
+    }
+    return result;
+  }
+
+  /**
+   * Imports an envelope, recording a failed import for the CL object telemetry. A successful one is
+   * recorded where its store transaction commits.
+   */
+  private static ExecutionPayloadImportResult measureEnvelopeImport(
+      final SignedExecutionPayloadEnvelope envelope,
+      final Supplier<ExecutionPayloadImportResult> importer) {
+    final ExecutionPayloadImportResult result;
+    try {
+      result = importer.get();
+    } catch (final RuntimeException e) {
+      ClMeasurement.envelopeImportFailed(envelope, "other");
+      throw e;
+    }
+    if (!result.isSuccessful()) {
+      ClMeasurement.envelopeImportFailed(
+          envelope,
+          switch (result.getFailureReason()) {
+            case FAILED_EXECUTION -> "rpc_error";
+            case FAILED_DATA_AVAILABILITY_CHECK_NOT_AVAILABLE -> "timeout";
+            default -> "other";
+          });
+    }
+    return result;
+  }
+
+  /** Records the envelope's data availability decision for the CL object telemetry. */
+  private static void measureDataAvailability(
+      final SignedExecutionPayloadEnvelope envelope, final DataAndValidationResult<?> result) {
+    if (result.isSuccess()) {
+      ClMeasurement.envelopeDataAvailability(envelope, "success", "none");
+    } else if (result.cause().map(ForkChoice::isCancellation).orElse(false)) {
+      ClMeasurement.envelopeDataAvailability(envelope, "cancelled", "cancelled");
+    } else if (result.validationResult() == AvailabilityValidationResult.NOT_AVAILABLE) {
+      ClMeasurement.envelopeDataAvailability(envelope, "error", "timeout");
+    } else {
+      ClMeasurement.envelopeDataAvailability(envelope, "error", "other");
+    }
+  }
+
+  private static boolean isCancellation(final Throwable error) {
+    return ExceptionUtil.hasCause(error, CancellationException.class);
   }
 
   private BlockImportResult importBlockAndState(
@@ -842,6 +931,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     // Note: not using thenRun here because we want to ensure each step is on the event thread
     transaction.commit().join();
     blockImportPerformance.ifPresent(BlockImportPerformance::transactionCommitted);
+    ClMeasurement.blockImported(block);
     // Invalid payload statuses returned above, so the direct-invalid flag is irrelevant here.
     // Gloas skips this on_block notification entirely.
     if (forkChoiceUtil.shouldNotifyForkChoiceUpdatedOnBlock()) {
@@ -927,6 +1017,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
 
     // Note: not using thenRun here because we want to ensure each step is on the event thread
     transaction.commit().join();
+    ClMeasurement.envelopeImported(signedEnvelope);
 
     final ForkChoiceStrategy forkChoiceStrategy = getForkChoiceStrategy();
 

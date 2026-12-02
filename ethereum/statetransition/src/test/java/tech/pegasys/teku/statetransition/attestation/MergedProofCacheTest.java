@@ -16,6 +16,7 @@ package tech.pegasys.teku.statetransition.attestation;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
@@ -92,6 +93,7 @@ class MergedProofCacheTest {
   }
 
   private static MergedProof proof(final Claim... claims) {
-    return new MergedProof(Set.of(claims), List.of(), Bytes.random(4), 1, List.of());
+    return new MergedProof(
+        Set.of(claims), List.of(), Bytes.random(4), 1, List.of(), Optional.empty());
   }
 }

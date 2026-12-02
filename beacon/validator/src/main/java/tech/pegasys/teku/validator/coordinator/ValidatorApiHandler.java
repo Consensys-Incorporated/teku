@@ -21,6 +21,7 @@ import static tech.pegasys.teku.infrastructure.metrics.Validator.DutyType.ATTEST
 import static tech.pegasys.teku.infrastructure.metrics.Validator.ValidatorDutyMetricUtils.startTimer;
 import static tech.pegasys.teku.infrastructure.metrics.Validator.ValidatorDutyMetricsSteps.CREATE;
 import static tech.pegasys.teku.spec.config.SpecConfig.GENESIS_SLOT;
+import static tech.pegasys.teku.spec.config.SpecConfigGloas.BUILDER_INDEX_SELF_BUILD;
 import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel.EQUIVOCATION;
 import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel.GOSSIP;
 import static tech.pegasys.teku.spec.schemas.ApiSchemas.BUILDER_PREFERENCES_REQUEST_SCHEMA;
@@ -40,6 +41,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -58,6 +60,7 @@ import tech.pegasys.teku.ethereum.events.SlotEventsChannel;
 import tech.pegasys.teku.ethereum.json.types.beacon.StateValidatorData;
 import tech.pegasys.teku.ethereum.json.types.node.PeerCount;
 import tech.pegasys.teku.ethereum.json.types.validator.AttesterDuties;
+import tech.pegasys.teku.ethereum.json.types.validator.AttesterDuty;
 import tech.pegasys.teku.ethereum.json.types.validator.BeaconCommitteeSelectionProof;
 import tech.pegasys.teku.ethereum.json.types.validator.PayloadTimelinessCommitteeDuties;
 import tech.pegasys.teku.ethereum.json.types.validator.ProposerDuties;
@@ -119,6 +122,7 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.statetransition.attestation.AggregatingAttestationPool;
 import tech.pegasys.teku.statetransition.attestation.AttestationManager;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
 import tech.pegasys.teku.statetransition.datacolumns.DataAvailabilitySampler;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager.RemoteBidOrigin;
@@ -128,6 +132,8 @@ import tech.pegasys.teku.statetransition.executionproofs.ExecutionProofManager;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoiceTrigger;
 import tech.pegasys.teku.statetransition.forkchoice.ProposersDataManager;
 import tech.pegasys.teku.statetransition.payloadattestation.PayloadAttestationPool;
+import tech.pegasys.teku.statetransition.pq.measurement.PqDuties;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.synccommittee.SyncCommitteeContributionPool;
 import tech.pegasys.teku.statetransition.synccommittee.SyncCommitteeMessagePool;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
@@ -348,7 +354,42 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
                             state,
                             epoch,
                             validatorIndices,
-                            combinedChainDataClient.isChainHeadOptimistic())));
+                            combinedChainDataClient.isChainHeadOptimistic())))
+        .thenPeek(duties -> duties.ifPresent(this::noteServedAggregationDuties));
+  }
+
+  /**
+   * Remembers the PQ aggregation schedule of each duty served, for the PQ duty events of those
+   * whose validators then subscribe as aggregators.
+   */
+  private void noteServedAggregationDuties(final AttesterDuties duties) {
+    if (!PqMeasurement.isEnabled()) {
+      return;
+    }
+    final UInt64 genesisTimeMillis = combinedChainDataClient.getStore().getGenesisTimeMillis();
+    final List<PqDuties.AttesterDuty> served = new ArrayList<>();
+    for (final AttesterDuty duty : duties.getDuties()) {
+      if (!duty.getIsAggregator().orElse(false) || duty.getAggregatorPosition().isEmpty()) {
+        continue;
+      }
+      final UInt64 slot = duty.getSlot();
+      final int position = duty.getAggregatorPosition().get();
+      final long slotStartMillis =
+          spec.computeTimeMillisAtSlot(slot, genesisTimeMillis).longValue();
+      served.add(
+          new PqDuties.AttesterDuty(
+              slot,
+              duty.getValidatorIndex(),
+              duty.getCommitteeIndex(),
+              position,
+              duty.getCommitteeLength(),
+              duty.getCommitteesAtSlot(),
+              TimeUnit.MILLISECONDS.toNanos(
+                  slotStartMillis + spec.getAggregationCutoffMillis(slot, position)),
+              TimeUnit.MILLISECONDS.toNanos(
+                  slotStartMillis + spec.getAggregateDueMillis(slot, position))));
+    }
+    PqDuties.attesterDutiesServed(served);
   }
 
   @Override
@@ -797,16 +838,28 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
     }
     return attestationPool
         .createPqAggregateFor(attestationHashTreeRoot, committeeIndex)
+        .whenException(
+            error ->
+                PqDuties.committeeEnded(slot, committeeIndex.intValue(), "failed", "backend_error"))
         .thenApply(
             maybeAggregate ->
-                maybeAggregate
-                    .filter(aggregate -> aggregate.attestation().getData().getSlot().equals(slot))
-                    .map(
-                        aggregate ->
-                            SchemaDefinitionsPq.required(spec.atSlot(slot).getSchemaDefinitions())
-                                .getPqAttestationSchemas()
-                                .getAttestationAndProofSchema()
-                                .create(aggregate.attestation(), aggregate.proof())));
+                maybeAggregate.filter(
+                    aggregate -> aggregate.attestation().getData().getSlot().equals(slot)))
+        .thenPeek(
+            aggregate -> {
+              if (aggregate.isEmpty()) {
+                // unless the pool closed the duty already, e.g. as suppressed or failed
+                PqDuties.committeeEnded(slot, committeeIndex.intValue(), "no_inputs", "no_inputs");
+              }
+            })
+        .thenApply(
+            maybeAggregate ->
+                maybeAggregate.map(
+                    aggregate ->
+                        SchemaDefinitionsPq.required(spec.atSlot(slot).getSchemaDefinitions())
+                            .getPqAttestationSchemas()
+                            .getAttestationAndProofSchema()
+                            .create(aggregate.attestation(), aggregate.proof())));
   }
 
   @Override
@@ -879,6 +932,20 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
 
   private void processCommitteeSubscriptionRequests(
       final List<CommitteeSubscriptionRequest> requests) {
+    if (PqMeasurement.isEnabled()) {
+      PqDuties.aggregatorsSubscribed(
+          requests.stream()
+              .filter(
+                  request ->
+                      request.isAggregator() && request.getValidatorIndex() != UNKNOWN_VALIDATOR_ID)
+              .map(
+                  request ->
+                      new PqDuties.AggregatorSubscription(
+                          request.getSlot(),
+                          request.getCommitteeIndex(),
+                          request.getValidatorIndex()))
+              .toList());
+    }
     requests.forEach(
         request -> {
           // The old subscription API can't provide the validator ID so until it can be removed,
@@ -1035,6 +1102,10 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
             maybeBlindedBlockContainer.getSlot());
 
     final boolean isLocallyCreated = isLocallyCreatedBlock(maybeBlindedBlockContainer);
+    ClMeasurement.submitted(
+        maybeBlindedBlockContainer.getSignedBlock(),
+        isLocallyCreated,
+        localProductionReference(maybeBlindedBlockContainer.getSlot()));
 
     LOG.info("starting to publish block at slot {}", maybeBlindedBlockContainer.getSlot());
 
@@ -1276,6 +1347,7 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
   public SafeFuture<PublishSignedExecutionPayloadResult> publishSignedExecutionPayload(
       final SignedExecutionPayloadEnvelope signedExecutionPayload,
       final Optional<BroadcastValidationLevel> broadcastValidationLevel) {
+    noteSubmittedEnvelope(signedExecutionPayload);
     return executionPayloadPublisher
         .publishSignedExecutionPayload(signedExecutionPayload, broadcastValidationLevel)
         .exceptionally(
@@ -1290,6 +1362,8 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
   public SafeFuture<PublishSignedExecutionPayloadResult> publishSignedExecutionPayload(
       final SignedExecutionPayloadEnvelopeContents signedExecutionPayloadEnvelopeContents,
       final Optional<BroadcastValidationLevel> broadcastValidationLevel) {
+    noteSubmittedEnvelope(
+        signedExecutionPayloadEnvelopeContents.getSignedExecutionPayloadEnvelope());
     return executionPayloadPublisher
         .publishSignedExecutionPayload(
             signedExecutionPayloadEnvelopeContents, broadcastValidationLevel)
@@ -1445,6 +1519,30 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
       proposerSlots.add(new ProposerDuty(publicKey, proposerIndex, slot));
     }
     return proposerSlots;
+  }
+
+  /**
+   * Notes for the CL object telemetry whether a submitted envelope is this node's own: self-built
+   * for a slot this node produced the block of.
+   */
+  private void noteSubmittedEnvelope(final SignedExecutionPayloadEnvelope envelope) {
+    if (!ClMeasurement.isEnabled()) {
+      return;
+    }
+    final UInt64 slot = envelope.getSlot();
+    final SafeFuture<Optional<BlockContainerAndMetaData>> localBlockProduction =
+        blockProductionBySlotCache.get(slot);
+    final boolean localDuty =
+        envelope.getMessage().getBuilderIndex().equals(BUILDER_INDEX_SELF_BUILD)
+            && localBlockProduction != null
+            && localBlockProduction.isCompletedNormally()
+            && localBlockProduction.getImmediately().isPresent();
+    ClMeasurement.submitted(envelope, localDuty, localProductionReference(slot));
+  }
+
+  /** Names this node's block production for the slot, as the duty a local publication is for. */
+  private static String localProductionReference(final UInt64 slot) {
+    return "teku-block-production/slot/" + slot;
   }
 
   private boolean isLocallyCreatedBlock(final SignedBlockContainer signedBlockContainer) {
