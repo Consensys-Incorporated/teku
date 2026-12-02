@@ -197,6 +197,7 @@ class OtlpLogsSettingsTest {
         "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http://collector:4317#fragment",
         "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http://collector:0",
         "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http://collector:65536",
+        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http://collector:\uFF14\uFF13\uFF11\uFF17",
         "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http://collector:",
         "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http://otel_user@otel_collector:4317",
         "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT|http://:4317",

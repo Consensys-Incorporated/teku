@@ -293,11 +293,15 @@ public record OtlpLogsSettings(
     if (colon == 0
         || port.isEmpty()
         || port.length() > 5
-        || !port.chars().allMatch(Character::isDigit)) {
+        || !port.chars().allMatch(c -> c >= '0' && c <= '9')) {
       return false;
     }
-    final int number = Integer.parseInt(port);
-    return number > 0 && number <= 65_535;
+    try {
+      final int number = Integer.parseInt(port);
+      return number > 0 && number <= 65_535;
+    } catch (final NumberFormatException e) {
+      return false;
+    }
   }
 
   /** The endpoint without its query, which may carry credentials, for logging. */
