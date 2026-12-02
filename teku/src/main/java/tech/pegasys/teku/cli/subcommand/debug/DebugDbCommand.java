@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -62,6 +63,7 @@ import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.spec.datastructures.util.SlotAndBlockRootAndBlobIndex;
 import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.DatabaseStorageException;
+import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
 import tech.pegasys.teku.storage.server.VersionedDatabaseFactory;
 import tech.pegasys.teku.storage.store.StoreBuilder;
@@ -80,6 +82,7 @@ import tech.pegasys.teku.storage.store.UpdatableStore;
     footerHeading = "%n",
     footer = "Teku is licensed under the Apache License 2.0")
 public class DebugDbCommand implements Runnable {
+
   @Override
   public void run() {
     CommandLine.usage(this, System.out);
@@ -397,6 +400,97 @@ public class DebugDbCommand implements Runnable {
               });
     }
     return 0;
+  }
+
+  @Command(
+      name = "verify-state-diffs",
+      description =
+          "Verify the state diff storage: recount supernode references, check that supernode"
+              + " content hashes to its key, check parent pointers and reconstruct the finalized"
+              + " state. Exits with 1 when a problem is found. Also warns about stored nodes that"
+              + " nothing retains, which is not counted as a problem.",
+      mixinStandardHelpOptions = true,
+      showDefaultValues = true,
+      abbreviateSynopsis = true,
+      versionProvider = PicoCliVersionProvider.class,
+      synopsisHeading = "%n",
+      descriptionHeading = "%nDescription:%n%n",
+      optionListHeading = "%nOptions:%n",
+      footerHeading = "%n",
+      footer = "Teku is licensed under the Apache License 2.0")
+  public int verifyStateDiffs(
+      @Mixin final BeaconNodeDataOptions beaconNodeDataOptions,
+      @Mixin final Eth2NetworkOptions eth2NetworkOptions)
+      throws Exception {
+    final Database database;
+    try {
+      database = createDatabase(beaconNodeDataOptions, eth2NetworkOptions);
+    } catch (final DatabaseStorageException e) {
+      // Such as a database whose state diff storage was written by another build
+      System.err.println("Cannot open the database: " + e.getMessage());
+      return 1;
+    }
+    try (database) {
+      if (!database.isStateDiffStorageActive()) {
+        System.err.println("The database does not use state diff storage.");
+        return 2;
+      }
+      final StateDiffVerificationReport report = database.verifyStateDiffs();
+      printStateDiffVerificationReport(report);
+      return report.hasProblems() ? 1 : 0;
+    }
+  }
+
+  private static void printStateDiffVerificationReport(final StateDiffVerificationReport report) {
+    System.out.printf("Nodes:                       %d%n", report.nodeCount());
+    System.out.printf("Supernodes:                  %d%n", report.supernodeCount());
+    System.out.printf("Reference count mismatches:  %d%n", report.refCountMismatches().size());
+    report
+        .refCountMismatches()
+        .forEach(
+            mismatch ->
+                System.out.printf(
+                    "  %s: referenced by %d nodes, stored count %s%n",
+                    mismatch.hash(),
+                    mismatch.referencingNodes(),
+                    mismatch.storedCount().map(UInt64::toString).orElse("none")));
+    System.out.printf("Missing supernodes:          %d%n", report.missingSupernodes().size());
+    report.missingSupernodes().forEach(hash -> System.out.printf("  %s%n", hash));
+    System.out.printf("Unreferenced supernodes:     %d%n", report.unreferencedSupernodes().size());
+    report.unreferencedSupernodes().forEach(hash -> System.out.printf("  %s%n", hash));
+    System.out.printf("Supernodes hash-checked:     %d%n", report.supernodesHashChecked());
+    System.out.printf("Supernode hash mismatches:   %d%n", report.supernodeHashMismatches().size());
+    report.supernodeHashMismatches().forEach(hash -> System.out.printf("  %s%n", hash));
+    System.out.printf("Nodes with missing parent:   %d%n", report.nodesWithMissingParent().size());
+    report.nodesWithMissingParent().forEach(root -> System.out.printf("  %s%n", root));
+    System.out.printf("Corrupt nodes:               %d%n", report.corruptNodes().size());
+    report
+        .corruptNodes()
+        .forEach(node -> System.out.printf("  %s: %s%n", node.root(), node.reason()));
+    System.out.printf(
+        "Finalized anchor:            %s%n",
+        report.anchorRoot().map(Bytes32::toHexString).orElse("none"));
+    System.out.printf("Anchor chain length:         %d%n", report.anchorChainLength());
+    if (report.anchorReconstructionOk()) {
+      System.out.printf(
+          "Anchor reconstruction:       OK in %d ms%n", report.anchorReconstructionMillis());
+    } else {
+      System.out.printf(
+          "Anchor reconstruction:       FAILED after %d ms: %s%n",
+          report.anchorReconstructionMillis(),
+          report.anchorReconstructionError().orElse("unknown error"));
+    }
+    System.out.printf(
+        "Unretained nodes (warning):  %s%n",
+        report
+            .unretainedNodes()
+            .map(nodes -> String.valueOf(nodes.size()))
+            .orElse("not checked (archive database without a recorded window start)"));
+    report.unretainedNodes().stream()
+        .flatMap(List::stream)
+        .limit(10)
+        .forEach(root -> System.out.printf("  %s%n", root));
+    System.out.println(report.hasProblems() ? "Problems found." : "No problems found.");
   }
 
   @Command(
