@@ -14,7 +14,6 @@
 package tech.pegasys.teku.infrastructure.telemetry;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static tech.pegasys.teku.infrastructure.telemetry.TelemetryRecordAttributes.CONTEXT_ID_KEY;
@@ -41,6 +40,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 import org.assertj.core.data.Offset;
@@ -453,7 +453,6 @@ class OtlpTelemetryEventsTest {
     // The context was announced once, and is not announced again
     events.emit(TelemetryEvent.of("test.a", 1L, Map.of()));
     flush();
-    awaitRequests(3);
     assertThat(exporter.requests).hasSize(3);
   }
 
@@ -480,7 +479,6 @@ class OtlpTelemetryEventsTest {
     // The context is still due: it is announced before the next records
     events.emit(TelemetryEvent.of("test.b", 1L, Map.of()));
     flush();
-    awaitRequests(7);
 
     assertThat(exporter.requests)
         .extracting(request -> request.getFirst().getEventName())
@@ -659,19 +657,21 @@ class OtlpTelemetryEventsTest {
             Offset.offset(TimeUnit.SECONDS.toNanos(5)));
   }
 
-  private void flush() {
-    events.flush().join(5, TimeUnit.SECONDS);
-  }
-
   /**
-   * Waits for the exporter to have received {@code count} requests. A flush straight after another
-   * can return before exporting: the SDK's batch processor completes a flush before clearing it, so
-   * the next one may be handed the completed result.
+   * Flushes the batch processor. The SDK completes a flush before clearing it, so a flush straight
+   * after another can be handed the previous, completed result and return before exporting. Such a
+   * result is complete when returned, whereas a real flush waits on the processor's thread, so a
+   * completed one is retried.
    */
-  private void awaitRequests(final int count) {
-    await()
-        .timeout(Duration.ofSeconds(5))
-        .untilAsserted(() -> assertThat(exporter.requests).hasSizeGreaterThanOrEqualTo(count));
+  private void flush() {
+    for (int attempt = 0; attempt < 100; attempt++) {
+      final CompletableResultCode result = events.flush();
+      if (!result.isDone()) {
+        result.join(5, TimeUnit.SECONDS);
+        return;
+      }
+      LockSupport.parkNanos(Duration.ofMillis(5).toNanos());
+    }
   }
 
   private long generated(final String event) {
