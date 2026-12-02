@@ -670,7 +670,7 @@ class OtlpTelemetryEventsTest {
    */
   private void awaitRequests(final int count) {
     await()
-        .atMost(Duration.ofSeconds(5))
+        .timeout(Duration.ofSeconds(5))
         .untilAsserted(() -> assertThat(exporter.requests).hasSizeGreaterThanOrEqualTo(count));
   }
 
