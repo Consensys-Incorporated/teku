@@ -24,6 +24,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -40,7 +41,9 @@ import tech.pegasys.teku.spec.datastructures.state.AnchorPoint;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.storage.api.FinalizedChainData;
+import tech.pegasys.teku.storage.api.HotState;
 import tech.pegasys.teku.storage.protoarray.ExecutionPayloadUpdate;
+import tech.pegasys.teku.storage.protoarray.ForkChoiceStrategy;
 import tech.pegasys.teku.storage.store.HotStatePersistencePolicy.TransactionView;
 
 class StoreTransactionUpdatesFactory {
@@ -168,7 +171,7 @@ class StoreTransactionUpdatesFactory {
   }
 
   /** The hot states this transaction makes due for persisting, as the store's policy selects. */
-  private Map<Bytes32, BeaconState> getHotStatesToPersist() {
+  private Map<Bytes32, HotState> getHotStatesToPersist() {
     return baseStore
         .getHotStatePersistencePolicy()
         .selectStatesToPersist(
@@ -182,7 +185,40 @@ class StoreTransactionUpdatesFactory {
               public Optional<UInt64> blockSlot(final Bytes32 root) {
                 return StoreTransactionUpdatesFactory.this.blockSlot(root);
               }
+
+              @Override
+              public Optional<SignedBlockAndState> transactionBlock(final Bytes32 root) {
+                return Optional.ofNullable(tx.blockData.get(root));
+              }
+
+              @Override
+              public ForkChoiceStrategy forkChoiceStrategy() {
+                return baseStore.getForkChoiceStrategy();
+              }
+
+              @Override
+              public Bytes32 finalizedRoot() {
+                return baseStore.getLatestFinalized().getRoot();
+              }
+
+              @Override
+              public Optional<BeaconState> blockState(final Bytes32 root) {
+                return getCheckpointBlockState(root);
+              }
             });
+  }
+
+  private Optional<BeaconState> getCheckpointBlockState(final Bytes32 checkpointRoot) {
+    // The epoch states cache, consulted by the store in state diff mode, normally holds it
+    final Optional<BeaconState> state = tx.getBlockStateIfAvailable(checkpointRoot);
+    if (state.isPresent()) {
+      return state;
+    }
+    // The finalized anchor always has a node; only its served epochs may need extending
+    return Stream.of(latestFinalized, baseStore.getLatestFinalized())
+        .filter(anchor -> anchor.getRoot().equals(checkpointRoot))
+        .map(AnchorPoint::getState)
+        .findFirst();
   }
 
   private Optional<UInt64> blockSlot(final Bytes32 root) {

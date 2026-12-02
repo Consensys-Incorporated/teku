@@ -16,17 +16,23 @@ package tech.pegasys.teku.storage.server.kvstore;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.google.errorprone.annotations.MustBeClosed;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -35,7 +41,9 @@ import java.util.NavigableSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
@@ -48,7 +56,11 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 import org.mockito.invocation.InvocationOnMock;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
+import tech.pegasys.teku.infrastructure.statediff.MissingSupernodeException;
+import tech.pegasys.teku.infrastructure.statediff.TreeDiffCodec;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -59,23 +71,38 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedBlindedEx
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientUpdate;
 import tech.pegasys.teku.spec.datastructures.state.AnchorPoint;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.type.SszKZGProof;
 import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.spec.datastructures.util.SlotAndBlockRootAndBlobIndex;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.storage.api.FinalizedChainData;
+import tech.pegasys.teku.storage.api.HotState;
+import tech.pegasys.teku.storage.api.HotStateNodeInfo;
+import tech.pegasys.teku.storage.api.OnDiskStoreData;
 import tech.pegasys.teku.storage.api.StorageUpdate;
 import tech.pegasys.teku.storage.archive.BlobSidecarsArchiver;
 import tech.pegasys.teku.storage.server.Database;
+import tech.pegasys.teku.storage.server.DatabaseStorageException;
+import tech.pegasys.teku.storage.server.ShuttingDownException;
+import tech.pegasys.teku.storage.server.StateDiffDagConfig;
+import tech.pegasys.teku.storage.server.StateDiffPruneReport;
+import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
 import tech.pegasys.teku.storage.server.StateStorageMode;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreAccessor.KvStoreTransaction;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreDatabase.DataColumnSidecarType;
+import tech.pegasys.teku.storage.server.kvstore.dataaccess.CombinedKvStoreDao;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao;
+import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.CombinedUpdater;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.FinalizedUpdater;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.HotUpdater;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.SlotKeyedColumn;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.SlotRangeDataFile;
+import tech.pegasys.teku.storage.server.kvstore.dataaccess.V4FinalizedStateSnapshotStorageLogic;
+import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag;
+import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDagTransaction;
+import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffVerificationException;
 import tech.pegasys.teku.storage.server.kvstore.schema.KvStoreColumn;
 import tech.pegasys.teku.storage.server.kvstore.schema.V6SchemaCombinedSnapshot;
 import tech.pegasys.teku.storage.server.kvstore.serialization.KvStoreDeserializationException;
@@ -915,7 +942,15 @@ class KvStoreDatabaseTest {
         MockKvStoreInstance.createEmpty(schema.getAllColumns(), schema.getAllVariables());
     final Database database =
         KvStoreDatabase.createWithStateSnapshots(
-            db, schema, StateStorageMode.PRUNE, 1, false, spec, new StubMetricsSystem(), false);
+            db,
+            schema,
+            StateStorageMode.PRUNE,
+            1,
+            false,
+            spec,
+            StateDiffDagConfig.disabled(),
+            new StubMetricsSystem(),
+            false);
     final LightClientUpdate update0 = dataStructureUtil.randomLightClientUpdate(UInt64.ZERO);
     final LightClientUpdate update2 = dataStructureUtil.randomLightClientUpdate(UInt64.valueOf(2));
     database.storeBestLightClientUpdate(UInt64.ZERO, update0, Bytes32.ZERO);
@@ -936,6 +971,858 @@ class KvStoreDatabaseTest {
       assertThat(updates.toList())
           .extracting(Map.Entry::getKey, Map.Entry::getValue)
           .containsExactly(tuple(UInt64.ZERO, update0), tuple(UInt64.valueOf(2), update2));
+    }
+  }
+
+  /** State diff storage enabled, keeping all finalized history. */
+  private static final StateDiffDagConfig STATE_DIFFS_ENABLED = new StateDiffDagConfig(true, 0);
+
+  @Test
+  void stateDiffs_bootstrapOfLegacyDatabaseIsOneTransaction() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    final AnchorPoint genesis = fixture.genesis;
+    fixture.open(StateDiffDagConfig.disabled()).storeInitialAnchor(genesis);
+
+    final KvStoreCombinedDao dao = fixture.dao();
+    // The last write of the bootstrap transaction fails
+    final KvStoreDatabase database =
+        new KvStoreDatabase(
+            dao,
+            StateStorageMode.PRUNE,
+            false,
+            fixture.spec,
+            STATE_DIFFS_ENABLED,
+            new StubMetricsSystem(),
+            false) {
+          @Override
+          @MustBeClosed
+          @SuppressWarnings("MustBeClosedChecker") // closing the mock closes the delegate
+          protected HotUpdater hotUpdater() {
+            final HotUpdater updater = mock(HotUpdater.class, delegatesTo(super.hotUpdater()));
+            doThrow(new IllegalStateException("Write failed"))
+                .when(updater)
+                .deleteLatestFinalizedState();
+            return updater;
+          }
+        };
+
+    assertThatThrownBy(database::createMemoryStore).hasMessage("Write failed");
+
+    assertThat(database.isStateDiffStorageActive()).isFalse();
+    assertThat(dao.getStateDiffMode()).isEmpty();
+    assertThat(dao.getStateDiffNodeMeta(genesis.getRoot())).isEmpty();
+    assertThat(dao.getLatestFinalizedState()).contains(genesis.getState());
+  }
+
+  @Test
+  void stateDiffs_corruptAnchorFailsStartupWithActionableError() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    final AnchorPoint genesis = fixture.genesis;
+    fixture.open(STATE_DIFFS_ENABLED).storeInitialAnchor(genesis);
+    final Bytes meta = fixture.dao().getStateDiffNodeMeta(genesis.getRoot()).orElseThrow();
+    final Bytes refs = fixture.dao().getStateDiffNodeRefs(genesis.getRoot()).orElseThrow();
+    try (final HotUpdater updater = fixture.dao().hotUpdater()) {
+      updater.putStateDiffNode(genesis.getRoot(), meta, Bytes.of(2, 2, 3), refs);
+      updater.commit();
+    }
+
+    final Database restarted = fixture.open(STATE_DIFFS_ENABLED);
+
+    assertThatThrownBy(restarted::createMemoryStore)
+        .isInstanceOfSatisfying(
+            DatabaseStorageException.class, e -> assertThat(e.isUnrecoverable()).isTrue())
+        .hasMessageContaining("State diff storage cannot reconstruct the finalized state")
+        .hasMessageContaining(genesis.getRoot().toHexString())
+        .hasMessageContaining("teku debug-tools db verify-state-diffs")
+        .hasMessageContaining("re-syncing from a checkpoint")
+        .hasCauseInstanceOf(StateDiffVerificationException.class);
+  }
+
+  @Test
+  void stateDiffs_databaseOfAnotherFormatFailsAtOpen() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    fixture.open(STATE_DIFFS_ENABLED).storeInitialAnchor(fixture.genesis);
+    assertThat(fixture.dao().getStateDiffMode()).contains(Bytes.of(3));
+
+    // Markers 1 and 2, as earlier experimental builds wrote them, and one no build wrote yet
+    for (final Bytes marker : List.of(Bytes.of(1), Bytes.of(2), Bytes.of(4))) {
+      try (final HotUpdater updater = fixture.dao().hotUpdater()) {
+        updater.setStateDiffMode(marker);
+        updater.commit();
+      }
+      // Opened by the node, and by verify-state-diffs, whatever the configuration
+      for (final StateDiffDagConfig config :
+          List.of(STATE_DIFFS_ENABLED, StateDiffDagConfig.disabled())) {
+        assertThatThrownBy(() -> fixture.open(config))
+            .isInstanceOfSatisfying(
+                DatabaseStorageException.class, e -> assertThat(e.isUnrecoverable()).isTrue())
+            .hasMessageContaining("Unknown state diff storage format " + marker);
+        fixture.assertClosedByRefusedOpen();
+        fixture.reopenAfterRefusedOpen();
+      }
+    }
+  }
+
+  @Test
+  void startWithoutAFormatMarkerUsesTheLegacyStorage() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    fixture.open(StateDiffDagConfig.disabled()).storeInitialAnchor(fixture.genesis);
+    assertThat(fixture.dao().getStateDiffMode()).isEmpty();
+
+    for (final StateStorageMode mode : StateStorageMode.values()) {
+      final Database database = fixture.open(StateDiffDagConfig.disabled(), mode);
+      assertThat(database.isStateDiffStorageActive()).isFalse();
+      assertThat(database.createMemoryStore().orElseThrow().stateDiffStorageActive()).isFalse();
+    }
+    assertThat(fixture.dao().getStateDiffMode()).isEmpty();
+    assertThat(fixture.dao().getLatestFinalizedState()).contains(fixture.genesis.getState());
+  }
+
+  @Test
+  void startWithFormatMarkerThreeUsesStateDiffs() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    fixture.open(STATE_DIFFS_ENABLED).storeInitialAnchor(fixture.genesis);
+    assertThat(fixture.dao().getStateDiffMode()).contains(Bytes.of(3));
+
+    // Whatever the configuration: the marker selects the storage
+    for (final StateDiffDagConfig config :
+        List.of(STATE_DIFFS_ENABLED, StateDiffDagConfig.disabled())) {
+      final Database database = fixture.open(config);
+      assertThat(database.isStateDiffStorageActive()).isTrue();
+      final OnDiskStoreData storeData = database.createMemoryStore().orElseThrow();
+      assertThat(storeData.stateDiffStorageActive()).isTrue();
+      assertThat(storeData.latestFinalized().getState()).isEqualTo(fixture.genesis.getState());
+    }
+  }
+
+  @Test
+  void startWithFormatMarkerTwoIsRefusedAsAnotherBuilds() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    fixture.open(STATE_DIFFS_ENABLED).storeInitialAnchor(fixture.genesis);
+    // As the previous build left it: marker 2 and the anchor's whole record in column 14
+    final Bytes record = Bytes.concatenate(Bytes.of(2), Bytes.random(90), Bytes.of(1, 2, 3));
+    try (final KvStoreTransaction transaction = fixture.db.startTransaction()) {
+      transaction.put(
+          fixture.schema.getColumnStateDiffNodePayloads(), fixture.genesis.getRoot(), record);
+      transaction.commit();
+    }
+    try (final HotUpdater updater = fixture.dao().hotUpdater()) {
+      updater.setStateDiffMode(Bytes.of(2));
+      updater.commit();
+    }
+
+    for (final StateStorageMode mode : StateStorageMode.values()) {
+      for (final StateDiffDagConfig config :
+          List.of(STATE_DIFFS_ENABLED, StateDiffDagConfig.disabled())) {
+        final KvStoreCombinedDao dao = spy(fixture.dao());
+        assertThatThrownBy(
+                () ->
+                    new KvStoreDatabase(
+                        dao, mode, false, fixture.spec, config, new StubMetricsSystem(), false))
+            .isInstanceOfSatisfying(
+                DatabaseStorageException.class, e -> assertThat(e.isUnrecoverable()).isTrue())
+            .hasMessageContaining("Unknown state diff storage format " + Bytes.of(2))
+            .hasMessageContaining("written by another build of Teku");
+        // Nothing of it is read as a node
+        verify(dao, never()).getStateDiffNodePayload(any());
+        verify(dao, never()).getStateDiffNodeMeta(any());
+        verify(dao, never()).streamStateDiffNodePayloads();
+        verify(dao, never()).streamStateDiffNodeMeta();
+
+        // Opened from the store, the refusal closes it
+        assertThatThrownBy(() -> fixture.open(config, mode))
+            .isInstanceOf(DatabaseStorageException.class)
+            .hasMessageContaining("written by another build of Teku");
+        fixture.assertClosedByRefusedOpen();
+        fixture.reopenAfterRefusedOpen();
+      }
+    }
+    assertThat(fixture.dao().getStateDiffNodePayload(fixture.genesis.getRoot())).contains(record);
+  }
+
+  @Test
+  void nodeStartWithTheDrainingMarkerIsRefusedInEveryMode() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    fixture.open(STATE_DIFFS_ENABLED).storeInitialAnchor(fixture.genesis);
+    try (final HotUpdater updater = fixture.dao().hotUpdater()) {
+      updater.setStateDiffDraining();
+      updater.commit();
+    }
+
+    for (final StateStorageMode mode : StateStorageMode.values()) {
+      final Database database = fixture.open(STATE_DIFFS_ENABLED, mode);
+      assertThatThrownBy(database::createMemoryStore)
+          .isInstanceOfSatisfying(
+              DatabaseStorageException.class, e -> assertThat(e.isUnrecoverable()).isTrue())
+          .hasMessage(
+              "State diff storage was left half pruned by an interrupted prune-state-diffs. Stop"
+                  + " the node and run `teku debug-tools db prune-state-diffs --data-path=<data"
+                  + " path> --network=<network>` until it completes, then start again.");
+      // Refused before anything is written: an archive start puts no index entry
+      assertThat(fixture.dao().getEarliestStateDiffFinalizedNode()).isEmpty();
+      assertThat(fixture.dao().isStateDiffDraining()).isTrue();
+    }
+  }
+
+  @Test
+  void offlineToolsOpenADatabaseWithTheDrainingMarker() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    fixture.open(STATE_DIFFS_ENABLED).storeInitialAnchor(fixture.genesis);
+    try (final HotUpdater updater = fixture.dao().hotUpdater()) {
+      updater.setStateDiffDraining();
+      updater.commit();
+    }
+
+    // verify-state-diffs reports the marker
+    final StateDiffVerificationReport report =
+        fixture.open(StateDiffDagConfig.disabled()).verifyStateDiffs();
+    assertThat(report.draining()).isTrue();
+    // prune-state-diffs runs to its end and removes it
+    final Database database = fixture.open(StateDiffDagConfig.disabled());
+    assertThat(database.pruneStateDiffs(__ -> {})).isEqualTo(new StateDiffPruneReport(1, 0, 0));
+    assertThat(fixture.dao().isStateDiffDraining()).isFalse();
+    assertThat(database.verifyStateDiffs().hasProblems()).isFalse();
+    assertThat(fixture.open(STATE_DIFFS_ENABLED).createMemoryStore()).isPresent();
+  }
+
+  @Test
+  void pruneStartOnANonEmptySlotIndexIsRefusedNamingTheCommand() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    fixture.open(STATE_DIFFS_ENABLED, StateStorageMode.ARCHIVE).storeInitialAnchor(fixture.genesis);
+    assertThat(fixture.dao().getEarliestStateDiffFinalizedNode())
+        .map(ColumnEntry::getKey)
+        .contains(UInt64.ZERO);
+
+    for (final StateStorageMode mode : List.of(StateStorageMode.PRUNE, StateStorageMode.MINIMAL)) {
+      // Opened by the node, and by the debug tools, whatever the configuration
+      for (final StateDiffDagConfig config :
+          List.of(STATE_DIFFS_ENABLED, StateDiffDagConfig.disabled())) {
+        assertThatThrownBy(() -> fixture.open(config, mode))
+            .isInstanceOfSatisfying(
+                DatabaseStorageException.class, e -> assertThat(e.isUnrecoverable()).isTrue())
+            .hasMessageContaining("(from slot 0)")
+            .hasMessageContaining(mode + " mode")
+            .hasMessageContaining("debug-tools db prune-state-diffs");
+        fixture.assertClosedByRefusedOpen();
+        fixture.reopenAfterRefusedOpen();
+      }
+    }
+    final Database archive = fixture.open(STATE_DIFFS_ENABLED, StateStorageMode.ARCHIVE);
+
+    // Pruned, the database has an empty slot index and opens in every mode
+    assertThat(archive.pruneStateDiffs(__ -> {})).isEqualTo(new StateDiffPruneReport(1, 0, 1));
+    assertThat(fixture.dao().getEarliestStateDiffFinalizedNode()).isEmpty();
+    for (final StateStorageMode mode : StateStorageMode.values()) {
+      assertThat(fixture.open(STATE_DIFFS_ENABLED, mode).isStateDiffStorageActive()).isTrue();
+    }
+  }
+
+  @Test
+  void archiveStartOnAnEmptySlotIndexPutsTheAnchorsEntryOnly() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    final Database prune = fixture.open(STATE_DIFFS_ENABLED);
+    prune.storeInitialAnchor(fixture.genesis);
+    // A second node, above the anchor
+    final Bytes32 childRoot = Bytes32.fromHexStringLenient("0x01");
+    prune.update(
+        hotStateNodeUpdate(
+            childRoot,
+            stateAtEpoch(fixture, fixture.genesis.getState(), UInt64.ONE),
+            UInt64.ONE,
+            List.of(fixture.genesis.getRoot())));
+    assertThat(fixture.dao().getStateDiffNodeMeta(childRoot)).isPresent();
+
+    final Database archive = fixture.open(STATE_DIFFS_ENABLED, StateStorageMode.ARCHIVE);
+    // Opening writes nothing: the start does
+    assertThat(indexEntries(fixture)).isEmpty();
+    assertThat(archive.createMemoryStore()).isPresent();
+
+    assertThat(indexEntries(fixture))
+        .containsExactly(Map.entry(UInt64.ZERO, fixture.genesis.getRoot()));
+    // A start on a non-empty index puts nothing
+    assertThat(fixture.open(STATE_DIFFS_ENABLED, StateStorageMode.ARCHIVE).createMemoryStore())
+        .isPresent();
+    assertThat(indexEntries(fixture))
+        .containsExactly(Map.entry(UInt64.ZERO, fixture.genesis.getRoot()));
+    assertThat(
+            fixture
+                .open(STATE_DIFFS_ENABLED, StateStorageMode.ARCHIVE)
+                .verifyStateDiffs()
+                .hasProblems())
+        .isFalse();
+  }
+
+  @Test
+  void archiveWithStateDiffsAndRetainedSlotsIsRefused() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    final StateDiffDagConfig retainedEnabled = new StateDiffDagConfig(true, 64);
+    final StateDiffDagConfig retainedDisabled = new StateDiffDagConfig(false, 64);
+
+    // State diffs by the configuration
+    assertRetainedSlotsRefused(fixture, retainedEnabled);
+    // Without state diffs the legacy storage keeps its own retention
+    fixture.open(retainedDisabled, StateStorageMode.ARCHIVE).storeInitialAnchor(fixture.genesis);
+    // Prune and minimal mode store no finalized state
+    fixture.open(retainedEnabled, StateStorageMode.PRUNE).createMemoryStore();
+    assertThat(fixture.dao().getStateDiffMode()).isPresent();
+    // State diffs by the marker
+    assertRetainedSlotsRefused(fixture, retainedDisabled);
+    assertThat(fixture.open(retainedEnabled, StateStorageMode.MINIMAL).isStateDiffStorageActive())
+        .isTrue();
+  }
+
+  private static void assertRetainedSlotsRefused(
+      final StateDiffFixture fixture, final StateDiffDagConfig config) {
+    assertThatThrownBy(() -> fixture.open(config, StateStorageMode.ARCHIVE))
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessage(
+            "Cannot keep a limited number of finalized states with state diff storage: remove"
+                + " --Xdata-storage-archive-finalized-states-retained");
+    fixture.assertClosedByRefusedOpen();
+    fixture.reopenAfterRefusedOpen();
+  }
+
+  @Test
+  void stateDiffs_anchorWithUndecodableMetadataFailsStartupWithActionableError() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    final AnchorPoint genesis = fixture.genesis;
+    fixture.open(STATE_DIFFS_ENABLED).storeInitialAnchor(genesis);
+    final Bytes payload = fixture.dao().getStateDiffNodePayload(genesis.getRoot()).orElseThrow();
+    final Bytes refs = fixture.dao().getStateDiffNodeRefs(genesis.getRoot()).orElseThrow();
+    try (final HotUpdater updater = fixture.dao().hotUpdater()) {
+      updater.putStateDiffNode(genesis.getRoot(), Bytes.of(3), payload, refs);
+      updater.commit();
+    }
+
+    // An archive start on an empty index puts no entry for it, and the load reports it
+    for (final StateStorageMode mode : StateStorageMode.values()) {
+      assertThatThrownBy(fixture.open(STATE_DIFFS_ENABLED, mode)::createMemoryStore)
+          .isInstanceOfSatisfying(
+              DatabaseStorageException.class, e -> assertThat(e.isUnrecoverable()).isTrue())
+          .hasMessageContaining("State diff storage cannot reconstruct the finalized state")
+          .hasMessageContaining(genesis.getRoot().toHexString())
+          .hasMessageContaining("teku debug-tools db verify-state-diffs")
+          .hasCauseInstanceOf(StateDiffVerificationException.class);
+      assertThat(fixture.dao().getEarliestStateDiffFinalizedNode()).isEmpty();
+    }
+  }
+
+  private static List<Map.Entry<UInt64, Bytes32>> indexEntries(final StateDiffFixture fixture) {
+    try (final Stream<ColumnEntry<UInt64, Bytes32>> entries =
+        fixture.dao().streamStateDiffFinalizedNodesBySlot()) {
+      return entries.map(entry -> Map.entry(entry.getKey(), entry.getValue())).toList();
+    }
+  }
+
+  @Test
+  void stateDiffs_minimalModeOpensDatabaseCreatedInPruneMode() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    fixture.open(STATE_DIFFS_ENABLED).storeInitialAnchor(fixture.genesis);
+
+    assertThat(
+            fixture.open(STATE_DIFFS_ENABLED, StateStorageMode.MINIMAL).isStateDiffStorageActive())
+        .isTrue();
+  }
+
+  @Test
+  void stateDiffs_missingSupernodeOfTheAnchorSurfacesAsVerificationFailure() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    fixture.open(STATE_DIFFS_ENABLED).storeInitialAnchor(fixture.genesis);
+    final Bytes32 anchorRoot = fixture.genesis.getRoot();
+    final Bytes32 hash =
+        TreeDiffCodec.supernodeHashes(
+                fixture.dao().getStateDiffNodePayload(anchorRoot).orElseThrow())
+            .getFirst();
+    try (final HotUpdater updater = fixture.dao().hotUpdater()) {
+      updater.deleteStateSupernode(hash);
+      updater.commit();
+    }
+
+    final Database database = fixture.open(STATE_DIFFS_ENABLED);
+
+    // The anchor's node has no fallback: the failure surfaces as the DAG's one exception type
+    assertThatThrownBy(() -> database.getHotState(anchorRoot))
+        .isInstanceOf(StateDiffVerificationException.class)
+        .hasMessageContaining(hash.toHexString())
+        .hasMessageContaining(anchorRoot.toHexString())
+        .hasCauseInstanceOf(MissingSupernodeException.class);
+    assertThatThrownBy(database::createMemoryStore)
+        .isInstanceOfSatisfying(
+            DatabaseStorageException.class, e -> assertThat(e.isUnrecoverable()).isTrue())
+        .hasMessageContaining(hash.toHexString())
+        .hasCauseInstanceOf(StateDiffVerificationException.class);
+  }
+
+  @Test
+  void stateDiffs_finalizedBlockSummaryReusesAnchorStateReconstructedOnLoad() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    final AnchorPoint genesis = fixture.genesis;
+    final SignedBeaconBlock genesisBlock = genesis.getSignedBeaconBlock().orElseThrow();
+    // A checkpoint-synced anchor: its block is not stored, so the summary comes from its state
+    final AnchorPoint anchor =
+        AnchorPoint.create(
+            fixture.spec,
+            new Checkpoint(UInt64.ZERO, genesis.getRoot()),
+            genesis.getState(),
+            Optional.empty());
+    final KvStoreCombinedDao dao = spy(fixture.dao());
+    final KvStoreDatabase database =
+        new KvStoreDatabase(
+            dao,
+            StateStorageMode.PRUNE,
+            false,
+            fixture.spec,
+            STATE_DIFFS_ENABLED,
+            new StubMetricsSystem(),
+            false);
+    database.storeInitialAnchor(anchor);
+    clearInvocations(dao);
+    assertThat(database.createMemoryStore()).isPresent();
+    verify(dao).getStateDiffNodePayload(genesis.getRoot());
+    clearInvocations(dao);
+
+    // Backfilling down from the anchor needs the finalized block summary
+    database.storeFinalizedBlocks(List.of(genesisBlock), Map.of(), Map.of(), Optional.empty());
+
+    verify(dao, never()).getStateDiffNodePayload(any());
+    assertThat(database.getFinalizedBlockAtSlot(UInt64.ZERO)).contains(genesisBlock);
+  }
+
+  @Test
+  void stateDiffs_anchorLoadedWithTheStoreIsTheDiffBaseOfTheNextNode() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    fixture.open(STATE_DIFFS_ENABLED).storeInitialAnchor(fixture.genesis);
+    // As after a restart: nothing is cached until the store is loaded
+    final StubMetricsSystem metricsSystem = new StubMetricsSystem();
+    final StateDiffDag dag =
+        new StateDiffDag(fixture.spec, StateDiffDag.DEFAULT_LEVELS, metricsSystem);
+    final StateDiffHotStateStorage storage =
+        new StateDiffHotStateStorage(fixture.dao(), dag, false);
+    final BeaconState anchorState = storage.loadLatestFinalizedState().orElseThrow();
+    final BeaconState childState =
+        anchorState.updated(
+            state -> state.setSlot(fixture.spec.computeStartSlotAtEpoch(UInt64.ONE)));
+
+    try (final HotUpdater updater = fixture.dao().hotUpdater()) {
+      final StateDiffDagTransaction transaction = dag.begin(fixture.dao(), updater);
+      transaction.writeNode(
+          Bytes32.fromHexStringLenient("0x01"),
+          childState,
+          UInt64.ONE,
+          UInt64.ONE,
+          List.of(fixture.genesis.getRoot()),
+          false);
+      transaction.flushToUpdater();
+      updater.commit();
+      transaction.publishAfterCommit();
+    }
+
+    assertThat(
+            metricsSystem.getLabelledCounterValue(
+                TekuMetricCategory.STORAGE, "state_diff_base_cache_total", "hit"))
+        .isEqualTo(1);
+    assertThat(
+            metricsSystem.getLabelledCounterValue(
+                TekuMetricCategory.STORAGE, "state_diff_base_cache_total", "miss"))
+        .isZero();
+  }
+
+  @Test
+  void stateDiffs_addFinalizedStateWritesNothingAndOnlyOnAnArchiveDatabase() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    final StateDiffDag dag =
+        new StateDiffDag(fixture.spec, StateDiffDag.DEFAULT_LEVELS, new StubMetricsSystem());
+    final FinalizedUpdater updater = mock(FinalizedUpdater.class);
+
+    // The finalized states of an archive database are the DAG's nodes
+    new StateDiffHotStateStorage(fixture.dao(), dag, true)
+        .addFinalizedState(updater, fixture.genesis.getRoot(), fixture.genesis.getState());
+    verifyNoInteractions(updater);
+
+    // Only an archive database stores finalized states, so another mode never asks for it
+    final StateDiffHotStateStorage pruneStorage =
+        new StateDiffHotStateStorage(fixture.dao(), dag, false);
+    assertThatThrownBy(
+            () ->
+                pruneStorage.addFinalizedState(
+                    updater, fixture.genesis.getRoot(), fixture.genesis.getState()))
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  void stateDiffs_legacyStorageWithoutFlagOrMarker() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    final Database database = fixture.open(StateDiffDagConfig.disabled());
+    database.storeInitialAnchor(fixture.genesis);
+
+    assertThat(database.isStateDiffStorageActive()).isFalse();
+    assertThat(database.createMemoryStore().orElseThrow().stateDiffStorageActive()).isFalse();
+    assertThat(fixture.dao().getStateDiffMode()).isEmpty();
+    assertThat(fixture.dao().getLatestFinalizedState()).contains(fixture.genesis.getState());
+    assertThatThrownBy(database::verifyStateDiffs)
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("State diff storage is not active");
+    assertThatThrownBy(() -> database.pruneStateDiffs(__ -> {}))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("State diff storage is not active");
+  }
+
+  @Test
+  void stateDiffs_flagActivatesStateDiffStorageWithTheInitialAnchorOfANewDatabase() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    final Database database = fixture.open(STATE_DIFFS_ENABLED);
+    assertThat(database.isStateDiffStorageActive()).isFalse();
+
+    database.storeInitialAnchor(fixture.genesis);
+
+    assertThat(database.isStateDiffStorageActive()).isTrue();
+    assertThat(fixture.dao().getStateDiffMode()).isPresent();
+    assertThat(fixture.dao().getStateDiffNodeMeta(fixture.genesis.getRoot())).isPresent();
+    assertThat(fixture.dao().getLatestFinalizedState()).isEmpty();
+    assertThat(database.createMemoryStore().orElseThrow().stateDiffStorageActive()).isTrue();
+  }
+
+  @Test
+  void stateDiffs_flagMigratesALegacyDatabaseWhenTheStoreIsLoaded() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    fixture.open(StateDiffDagConfig.disabled()).storeInitialAnchor(fixture.genesis);
+    final Database database = fixture.open(STATE_DIFFS_ENABLED);
+    assertThat(database.isStateDiffStorageActive()).isFalse();
+
+    final OnDiskStoreData storeData = database.createMemoryStore().orElseThrow();
+
+    assertThat(storeData.stateDiffStorageActive()).isTrue();
+    assertThat(storeData.latestFinalized().getState()).isEqualTo(fixture.genesis.getState());
+    assertThat(database.isStateDiffStorageActive()).isTrue();
+    assertThat(fixture.dao().getStateDiffMode()).isPresent();
+    assertThat(fixture.dao().getStateDiffNodeMeta(fixture.genesis.getRoot())).isPresent();
+    assertThat(fixture.dao().getLatestFinalizedState()).isEmpty();
+  }
+
+  @Test
+  void stateDiffs_markerKeepsStateDiffStorageWithoutTheFlag() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    fixture.open(STATE_DIFFS_ENABLED).storeInitialAnchor(fixture.genesis);
+
+    final Database database = fixture.open(StateDiffDagConfig.disabled());
+
+    assertThat(database.isStateDiffStorageActive()).isTrue();
+    final OnDiskStoreData storeData = database.createMemoryStore().orElseThrow();
+    assertThat(storeData.stateDiffStorageActive()).isTrue();
+    assertThat(storeData.latestFinalized().getState()).isEqualTo(fixture.genesis.getState());
+    assertThat(database.verifyStateDiffs().hasProblems()).isFalse();
+  }
+
+  @Test
+  void stateDiffs_hotStateWithoutItsPlaceInTheDagFailsTheUpdate() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    final Database database = fixture.open(STATE_DIFFS_ENABLED);
+    database.storeInitialAnchor(fixture.genesis);
+    final StorageUpdate update =
+        new StorageUpdate(
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty(),
+            Map.of(),
+            Map.of(fixture.genesis.getRoot(), HotState.withoutNodeInfo(fixture.genesis.getState())),
+            Map.of(),
+            Map.of(),
+            Optional.empty(),
+            Map.of(),
+            Map.of(),
+            false,
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty(),
+            false,
+            false,
+            false);
+
+    assertThatThrownBy(() -> database.update(update))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("has no place in the state diff DAG");
+  }
+
+  @Test
+  void stateDiffs_hotUpdateWhoseCommitFailsAfterStagingPublishesNothing() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    fixture.open(STATE_DIFFS_ENABLED).storeInitialAnchor(fixture.genesis);
+    final StubMetricsSystem metricsSystem = new StubMetricsSystem();
+    final AtomicBoolean failNextCommit = new AtomicBoolean();
+    final AtomicReference<HotUpdater> uncommitted = new AtomicReference<>();
+    final KvStoreDatabase database =
+        new KvStoreDatabase(
+            fixture.dao(),
+            StateStorageMode.PRUNE,
+            false,
+            fixture.spec,
+            STATE_DIFFS_ENABLED,
+            metricsSystem,
+            false) {
+          @Override
+          @MustBeClosed
+          @SuppressWarnings("MustBeClosedChecker") // the test commits and closes the delegate
+          protected HotUpdater hotUpdater() {
+            final HotUpdater updater = super.hotUpdater();
+            if (!failNextCommit.getAndSet(false)) {
+              return updater;
+            }
+            // The commit fails once everything is staged; the staged changes are kept unclosed
+            uncommitted.set(updater);
+            final HotUpdater failing = mock(HotUpdater.class, delegatesTo(updater));
+            doThrow(new IllegalStateException("Commit failed")).when(failing).commit();
+            doNothing().when(failing).close();
+            return failing;
+          }
+        };
+    final Bytes32 childRoot = Bytes32.fromHexStringLenient("0x01");
+    final BeaconState childState = stateAtEpoch(fixture, fixture.genesis.getState(), UInt64.ONE);
+
+    failNextCommit.set(true);
+    assertThatThrownBy(
+            () ->
+                database.update(
+                    hotStateNodeUpdate(
+                        childRoot, childState, UInt64.ONE, List.of(fixture.genesis.getRoot()))))
+        .hasMessage("Commit failed");
+
+    // The node was staged, then dropped with the failed commit: nothing written is counted
+    assertThat(uncommitted.get()).isNotNull();
+    assertThat(fixture.dao().getStateDiffNodeMeta(childRoot)).isEmpty();
+    assertThat(stateDiffNodeCount(metricsSystem, "written")).isZero();
+    assertThat(supernodeCount(metricsSystem, "inserted")).isZero();
+    assertThat(supernodeCount(metricsSystem, "incremented")).isZero();
+    // Diffing against the anchor reconstructed it, which a failed commit does not undo
+    assertThat(baseCacheCount(metricsSystem, "miss")).isEqualTo(1);
+
+    // The staged changes are committed out of band, so that the next node, whose parent is the
+    // node the failed update wrote, shows whether that node's state was put in the base cache
+    try (final HotUpdater staged = uncommitted.get()) {
+      staged.commit();
+    }
+    assertThat(fixture.dao().getStateDiffNodeMeta(childRoot)).isPresent();
+    database.update(
+        hotStateNodeUpdate(
+            Bytes32.fromHexStringLenient("0x02"),
+            stateAtEpoch(fixture, childState, UInt64.valueOf(2)),
+            UInt64.valueOf(2),
+            List.of(childRoot, fixture.genesis.getRoot())));
+
+    assertThat(baseCacheCount(metricsSystem, "hit")).isZero();
+    assertThat(baseCacheCount(metricsSystem, "miss")).isEqualTo(2);
+    // Only the node of the update that committed is counted
+    assertThat(stateDiffNodeCount(metricsSystem, "written")).isEqualTo(1);
+  }
+
+  @Test
+  void stateDiffs_initialAnchorIsPublishedOnlyOnceItsCommitSucceeds() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    final StubMetricsSystem metricsSystem = new StubMetricsSystem();
+    final AtomicBoolean failNextCommit = new AtomicBoolean(true);
+    final KvStoreDatabase database =
+        new KvStoreDatabase(
+            fixture.dao(),
+            StateStorageMode.ARCHIVE,
+            false,
+            fixture.spec,
+            STATE_DIFFS_ENABLED,
+            metricsSystem,
+            false) {
+          @Override
+          @MustBeClosed
+          @SuppressWarnings("MustBeClosedChecker") // closing the mock closes the delegate
+          protected CombinedUpdater combinedUpdater() {
+            final CombinedUpdater updater =
+                mock(CombinedUpdater.class, delegatesTo(super.combinedUpdater()));
+            if (failNextCommit.getAndSet(false)) {
+              doThrow(new IllegalStateException("Commit failed")).when(updater).commit();
+            }
+            return updater;
+          }
+        };
+
+    assertThatThrownBy(() -> database.storeInitialAnchor(fixture.genesis))
+        .hasMessage("Commit failed");
+
+    assertThat(database.isStateDiffStorageActive()).isFalse();
+    assertThat(fixture.dao().getStateDiffNodeMeta(fixture.genesis.getRoot())).isEmpty();
+    assertThat(stateDiffNodeCount(metricsSystem, "written")).isZero();
+
+    database.storeInitialAnchor(fixture.genesis);
+
+    assertThat(database.isStateDiffStorageActive()).isTrue();
+    assertThat(stateDiffNodeCount(metricsSystem, "written")).isEqualTo(1);
+    // The anchor's state is cached: the next node diffs against it without reconstructing it
+    database.update(
+        hotStateNodeUpdate(
+            Bytes32.fromHexStringLenient("0x01"),
+            stateAtEpoch(fixture, fixture.genesis.getState(), UInt64.ONE),
+            UInt64.ONE,
+            List.of(fixture.genesis.getRoot())));
+    assertThat(baseCacheCount(metricsSystem, "hit")).isEqualTo(1);
+    assertThat(baseCacheCount(metricsSystem, "miss")).isZero();
+  }
+
+  @Test
+  void stateDiffs_activationIsPublishedOnlyOnceItsCommitSucceeds() {
+    final StateDiffFixture fixture = new StateDiffFixture();
+    fixture.open(StateDiffDagConfig.disabled()).storeInitialAnchor(fixture.genesis);
+    final KvStoreCombinedDao dao = fixture.dao();
+    final StubMetricsSystem metricsSystem = new StubMetricsSystem();
+    final StateDiffDag dag =
+        new StateDiffDag(fixture.spec, StateDiffDag.DEFAULT_LEVELS, metricsSystem);
+    final StateDiffHotStateStorage stateDiffStorage = new StateDiffHotStateStorage(dao, dag, true);
+    final LegacyHotStateStorage legacyStorage =
+        new LegacyHotStateStorage(dao, Optional.of(stateDiffStorage));
+
+    assertThatThrownBy(
+            () ->
+                legacyStorage.prepareForNodeStart(
+                    () -> {
+                      @SuppressWarnings("MustBeClosedChecker") // closing the mock closes it
+                      final HotUpdater updater =
+                          mock(HotUpdater.class, delegatesTo(dao.hotUpdater()));
+                      doThrow(new IllegalStateException("Commit failed")).when(updater).commit();
+                      return updater;
+                    }))
+        .hasMessage("Commit failed");
+
+    assertThat(dao.getStateDiffMode()).isEmpty();
+    assertThat(dao.getLatestFinalizedState()).contains(fixture.genesis.getState());
+    assertThat(stateDiffNodeCount(metricsSystem, "written")).isZero();
+
+    assertThat(legacyStorage.prepareForNodeStart(dao::hotUpdater)).contains(stateDiffStorage);
+
+    assertThat(dao.getStateDiffMode()).isPresent();
+    assertThat(dao.getLatestFinalizedState()).isEmpty();
+    assertThat(stateDiffNodeCount(metricsSystem, "written")).isEqualTo(1);
+    // The anchor's state is cached: the next node diffs against it without reconstructing it
+    try (final HotUpdater updater = dao.hotUpdater()) {
+      final StateDiffDagTransaction transaction = dag.begin(dao, updater);
+      transaction.writeNode(
+          Bytes32.fromHexStringLenient("0x01"),
+          stateAtEpoch(fixture, fixture.genesis.getState(), UInt64.ONE),
+          UInt64.ONE,
+          UInt64.ONE,
+          List.of(fixture.genesis.getRoot()),
+          false);
+      transaction.flushToUpdater();
+      updater.commit();
+      transaction.publishAfterCommit();
+    }
+    assertThat(baseCacheCount(metricsSystem, "hit")).isEqualTo(1);
+    assertThat(baseCacheCount(metricsSystem, "miss")).isZero();
+  }
+
+  /** {@code state} advanced to the start slot of {@code epoch}, without processing the slots. */
+  private static BeaconState stateAtEpoch(
+      final StateDiffFixture fixture, final BeaconState state, final UInt64 epoch) {
+    return state.updated(
+        mutableState -> mutableState.setSlot(fixture.spec.computeStartSlotAtEpoch(epoch)));
+  }
+
+  /**
+   * An update storing only the hot state {@code state} of {@code blockRoot}, as the node serving
+   * {@code epoch}.
+   */
+  private static StorageUpdate hotStateNodeUpdate(
+      final Bytes32 blockRoot,
+      final BeaconState state,
+      final UInt64 epoch,
+      final List<Bytes32> ancestorCheckpointRoots) {
+    return new StorageUpdate(
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Map.of(),
+        Map.of(
+            blockRoot,
+            HotState.withNodeInfo(
+                state, new HotStateNodeInfo(epoch, epoch, ancestorCheckpointRoots))),
+        Map.of(),
+        Map.of(),
+        Optional.empty(),
+        Map.of(),
+        Map.of(),
+        false,
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        false,
+        false,
+        false);
+  }
+
+  private static long stateDiffNodeCount(
+      final StubMetricsSystem metricsSystem, final String state) {
+    return metricsSystem.getLabelledCounterValue(
+        TekuMetricCategory.STORAGE, "state_diff_nodes_total", state);
+  }
+
+  private static long supernodeCount(final StubMetricsSystem metricsSystem, final String op) {
+    return metricsSystem.getLabelledCounterValue(
+        TekuMetricCategory.STORAGE, "state_supernodes_total", op);
+  }
+
+  private static long baseCacheCount(final StubMetricsSystem metricsSystem, final String result) {
+    return metricsSystem.getLabelledCounterValue(
+        TekuMetricCategory.STORAGE, "state_diff_base_cache_total", result);
+  }
+
+  /** An in-memory V6 database holding an Altair genesis, opened with a state diff configuration. */
+  private static class StateDiffFixture {
+    private final Spec spec = TestSpecFactory.createMinimalAltair();
+    private final V6SchemaCombinedSnapshot schema = V6SchemaCombinedSnapshot.createV6(spec);
+    private final AnchorPoint genesis =
+        AnchorPoint.fromGenesisState(spec, ChainBuilder.create(spec).generateGenesis().getState());
+    private MockKvStoreInstance db =
+        MockKvStoreInstance.createEmpty(schema.getAllColumns(), schema.getAllVariables());
+    private KvStoreCombinedDao dao = createDao();
+
+    private KvStoreCombinedDao dao() {
+      return dao;
+    }
+
+    /**
+     * Reopens the store, keeping its data, after an open that was refused closed it, as a node
+     * restarted with another configuration would.
+     */
+    private void reopenAfterRefusedOpen() {
+      db = db.reopen();
+      dao = createDao();
+    }
+
+    /** Checks that an open that was refused closed the store it was given. */
+    private void assertClosedByRefusedOpen() {
+      assertThatThrownBy(() -> db.getRaw(schema.getVariableStateDiffMode()))
+          .isInstanceOf(ShuttingDownException.class);
+    }
+
+    private KvStoreCombinedDao createDao() {
+      return new CombinedKvStoreDao<>(
+          db, schema, new V4FinalizedStateSnapshotStorageLogic<>(1), new StubMetricsSystem());
+    }
+
+    private Database open(final StateDiffDagConfig stateDiffDagConfig) {
+      return open(stateDiffDagConfig, StateStorageMode.PRUNE);
+    }
+
+    private Database open(
+        final StateDiffDagConfig stateDiffDagConfig, final StateStorageMode storageMode) {
+      return KvStoreDatabase.createWithStateSnapshots(
+          db,
+          schema,
+          storageMode,
+          1,
+          false,
+          spec,
+          stateDiffDagConfig,
+          new StubMetricsSystem(),
+          false);
     }
   }
 

@@ -74,6 +74,7 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
   private final boolean prunedSlotCompactionEnabled;
   private final SyncDataAccessor dbSettingFileSyncDataAccessor;
   private final Optional<Eth2Network> maybeNetwork;
+  private final StateDiffDagConfig stateDiffDagConfig;
 
   public VersionedDatabaseFactory(
       final MetricsSystem metricsSystem,
@@ -92,6 +93,7 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
     this.storeNonCanonicalBlocks = config.isStoreNonCanonicalBlocksEnabled();
     this.rocksdbBlobDbEnabled = config.isRocksdbBlobDbEnabled();
     this.prunedSlotCompactionEnabled = config.isPrunedSlotCompactionEnabled();
+    this.stateDiffDagConfig = config.getStateDiffDagConfig();
     this.spec = config.getSpec();
 
     this.dbDirectory = this.dataDirectory.toPath().resolve(DB_PATH).toFile();
@@ -110,6 +112,7 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
     checkEphemeryPeriod();
     validateDataPaths();
     final DatabaseVersion dbVersion = getDatabaseVersion();
+    validateStateDiffSupport(dbVersion);
     createDirectories(dbVersion);
     saveDatabaseVersion(dbVersion);
     saveStorageMode(stateStorageMode);
@@ -188,9 +191,35 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
       }
       default -> throw new UnsupportedOperationException("Unhandled database version " + dbVersion);
     }
+    if (stateStorageMode.storesFinalizedStates()
+        && (stateDiffDagConfig.enabled() || database.isStateDiffStorageActive())) {
+      final DatabaseStorageException failure =
+          DatabaseStorageException.unrecoverable("Archive state diff storage is not supported");
+      try {
+        database.close();
+      } catch (final Exception e) {
+        failure.addSuppressed(e);
+      }
+      throw failure;
+    }
     initDatabaseVersionMetrics(metricsSystem, dbVersion, stateStorageMode);
 
     return database;
+  }
+
+  private void validateStateDiffSupport(final DatabaseVersion dbVersion) {
+    if (!stateDiffDagConfig.enabled()) {
+      return;
+    }
+    switch (dbVersion) {
+      case V4, V5, LEVELDB1 ->
+          throw DatabaseStorageException.unrecoverable(
+              "State diff storage requires a V6 database, but the database version is "
+                  + dbVersion.getValue());
+      default -> {
+        // V6 family (single database) supports state diffs
+      }
+    }
   }
 
   private void warnLevelDbDeprecation() {
@@ -289,7 +318,8 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
           stateStorageMode,
           stateStorageFrequency,
           storeNonCanonicalBlocks,
-          spec);
+          spec,
+          stateDiffDagConfig);
     } catch (final IOException e) {
       throw DatabaseStorageException.unrecoverable("Failed to read metadata", e);
     }
@@ -338,7 +368,8 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
           stateStorageMode,
           stateStorageFrequency,
           storeNonCanonicalBlocks,
-          spec);
+          spec,
+          stateDiffDagConfig);
     } catch (final IOException e) {
       throw DatabaseStorageException.unrecoverable("Failed to read metadata", e);
     }
@@ -357,7 +388,8 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
           stateStorageMode,
           storeNonCanonicalBlocks,
           maxKnownNodeCacheSize,
-          spec);
+          spec,
+          stateDiffDagConfig);
     } catch (final IOException e) {
       throw DatabaseStorageException.unrecoverable("Failed to read metadata", e);
     }
@@ -375,7 +407,8 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
           stateStorageMode,
           storeNonCanonicalBlocks,
           maxKnownNodeCacheSize,
-          spec);
+          spec,
+          stateDiffDagConfig);
     } catch (final IOException e) {
       throw DatabaseStorageException.unrecoverable("Failed to read metadata", e);
     }

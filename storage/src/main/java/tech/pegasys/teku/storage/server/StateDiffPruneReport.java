@@ -14,8 +14,8 @@
 package tech.pegasys.teku.storage.server;
 
 /**
- * What the offline drain of the state diff nodes has done so far, or did in all: the stored nodes
- * its scan saw, those among them it deleted, and the slot index entries it deleted.
+ * What {@link Database#pruneStateDiffs} has done so far, or did in all: the stored nodes its scan
+ * saw, those among them it deleted, and the slot index entries it deleted.
  *
  * @param nodes the stored nodes the scan saw
  * @param deletedNodes the nodes deleted, outside the reconstruction chains of the finalized anchor

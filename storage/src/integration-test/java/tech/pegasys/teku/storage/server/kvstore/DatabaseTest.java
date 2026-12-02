@@ -18,6 +18,7 @@ import static java.util.stream.Collectors.toMap;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
@@ -1359,10 +1360,8 @@ public class DatabaseTest extends AbstractDatabaseTest {
     transaction.setFinalizedCheckpoint(finalizedCheckpoint, false);
     commit(transaction);
 
-    assertThat(database.getLatestAvailableFinalizedState(block2.getSlot()))
-        .contains(block2.getState());
-    assertThat(database.getLatestAvailableFinalizedState(block1.getSlot()))
-        .contains(block1.getState());
+    assertFinalizedStateAvailable(block2.getState());
+    assertFinalizedStateAvailable(block1.getState());
   }
 
   @TestTemplate
@@ -2491,6 +2490,8 @@ public class DatabaseTest extends AbstractDatabaseTest {
 
   @TestTemplate
   public void shouldPersistHotStates_everyEpoch(final DatabaseContext context) throws Exception {
+    // Tests the hot state persistence of the legacy hot state column
+    assumeFalse(context.isStateDiffsEnabled());
     final int storageFrequency = 1;
     final UInt64 latestEpoch = UInt64.valueOf(3);
     final UInt64 targetSlot = spec.computeStartSlotAtEpoch(latestEpoch);
@@ -2512,6 +2513,8 @@ public class DatabaseTest extends AbstractDatabaseTest {
 
   @TestTemplate
   public void shouldPersistHotStates_never(final DatabaseContext context) throws Exception {
+    // Tests the hot state persistence of the legacy hot state column
+    assumeFalse(context.isStateDiffsEnabled());
     final int storageFrequency = 0;
     final UInt64 latestEpoch = UInt64.valueOf(3);
     final UInt64 targetSlot = spec.computeStartSlotAtEpoch(latestEpoch);
@@ -2542,6 +2545,8 @@ public class DatabaseTest extends AbstractDatabaseTest {
   @TestTemplate
   public void shouldPersistHotStates_everyThirdEpoch(final DatabaseContext context)
       throws IOException {
+    // Tests the hot state persistence of the legacy hot state column
+    assumeFalse(context.isStateDiffsEnabled());
     final int storageFrequency = 3;
     final UInt64 latestEpoch = UInt64.valueOf(3 * storageFrequency);
     final UInt64 targetSlot = spec.computeStartSlotAtEpoch(latestEpoch);
@@ -2566,6 +2571,8 @@ public class DatabaseTest extends AbstractDatabaseTest {
 
   @TestTemplate
   public void shouldClearStaleHotStates(final DatabaseContext context) throws IOException {
+    // Tests the hot state persistence of the legacy hot state column
+    assumeFalse(context.isStateDiffsEnabled());
     final int storageFrequency = 1;
     final UInt64 latestEpoch = UInt64.valueOf(3);
     final UInt64 targetSlot = spec.computeStartSlotAtEpoch(latestEpoch);
@@ -2578,6 +2585,28 @@ public class DatabaseTest extends AbstractDatabaseTest {
       final Optional<BeaconState> actual = database.getHotState(blockAndState.getRoot());
       assertThat(actual).isEmpty();
     }
+  }
+
+  @TestTemplate
+  public void legacyBehaviourUnchangedWhenDisabled(final DatabaseContext context)
+      throws IOException {
+    assumeFalse(context.isStateDiffsEnabled());
+    initialize(context, StateStorageMode.PRUNE);
+    generateCheckpoints();
+    addBlocks(
+        chainBuilder
+            .streamBlocksAndStates(1, checkpoint2BlockAndState.getSlot().longValue())
+            .toList());
+    justifyAndFinalizeEpoch(checkpoint1.getEpoch(), checkpoint1BlockAndState);
+
+    assertThat(database.isStateDiffStorageActive()).isFalse();
+    assertThat(dao().getStateDiffMode()).isEmpty();
+    assertThat(dao().getLatestFinalizedState()).contains(checkpoint1BlockAndState.getState());
+    try (final Stream<ColumnEntry<Bytes32, Bytes>> nodes = dao().streamStateDiffNodeMeta()) {
+      assertThat(nodes).isEmpty();
+    }
+    assertThat(database.createMemoryStore().orElseThrow().stateDiffStorageActive()).isFalse();
+    assertThatThrownBy(database::verifyStateDiffs).isInstanceOf(IllegalStateException.class);
   }
 
   @TestTemplate
@@ -4258,6 +4287,21 @@ public class DatabaseTest extends AbstractDatabaseTest {
 
   private void assertFinalizedStatesAvailable(final Map<Bytes32, BeaconState> states) {
     for (BeaconState state : states.values()) {
+      assertFinalizedStateAvailable(state);
+    }
+  }
+
+  /**
+   * Checks that the finalized {@code state} is stored, or with state diff storage, which stores the
+   * states of checkpoint blocks only, that it is regenerated from the stored ones.
+   */
+  private void assertFinalizedStateAvailable(final BeaconState state) {
+    if (database.isStateDiffStorageActive()) {
+      assertThat(
+              safeJoin(storageSystem.chainStorage().getLatestFinalizedStateAtSlot(state.getSlot())))
+          .describedAs("regenerated finalized state at slot %s", state.getSlot())
+          .contains(state);
+    } else {
       assertThat(database.getLatestAvailableFinalizedState(state.getSlot())).contains(state);
     }
   }
@@ -4306,7 +4350,14 @@ public class DatabaseTest extends AbstractDatabaseTest {
 
       // Check hot data was pruned from db
       assertThat(database.getHotBlocks(Set.of(prunedBlock))).isEmpty();
-      assertThat(database.getHotState(prunedBlock)).isEmpty();
+      if (database.isStateDiffStorageActive()) {
+        // Nodes of finalized blocks may remain as bases of the finalized state, fork nodes may not
+        if (dao().getFinalizedBlock(prunedBlock).isEmpty()) {
+          assertThat(dao().getStateDiffNodeMeta(prunedBlock)).isEmpty();
+        }
+      } else {
+        assertThat(database.getHotState(prunedBlock)).isEmpty();
+      }
       index++;
     }
   }
