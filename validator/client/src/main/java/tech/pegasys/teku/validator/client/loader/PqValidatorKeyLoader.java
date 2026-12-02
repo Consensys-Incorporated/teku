@@ -33,6 +33,8 @@ import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.keystore.KeyStoreValidationException;
+import tech.pegasys.teku.bls.keystore.pq.Erc8517;
+import tech.pegasys.teku.bls.keystore.pq.Erc8517Seed;
 import tech.pegasys.teku.bls.keystore.pq.PqKeyStore;
 import tech.pegasys.teku.bls.keystore.pq.PqKeyStoreData;
 import tech.pegasys.teku.bls.keystore.pq.PqKeyStoreSecrets;
@@ -74,6 +76,9 @@ import tech.pegasys.teku.xmss.XmssSigningKey;
  * secret key (see {@link PqKeyStoreSecrets#deriveFromBlsSecretKey}), when {@link
  * PqKeyLoadingConfig#derivedKeysVrfCacheDirectory()} is set. There are no declared public values to
  * check those against; a key that doesn't match the chain's registry simply finds no validator.
+ * When {@link PqKeyLoadingConfig#erc8517Seed()} is set, the keys are instead derived with ERC-8517
+ * from that seed, at the account index of the BLS keystore's EIP-2334 path and the network's {@code
+ * DEPOSIT_CHAIN_ID}.
  */
 public class PqValidatorKeyLoader {
 
@@ -86,6 +91,8 @@ public class PqValidatorKeyLoader {
   private final Spec spec;
   private final XmssLeafProtector leafProtector;
   private final Optional<Path> derivedKeysVrfCacheDirectory;
+  private final Optional<Erc8517Seed> erc8517Seed;
+  private final long chainId;
   private final Optional<URI> vrfStateUrl;
   private final Optional<DevnetXmssCacheSource> xmssCacheSource;
   // Fetched at most once, when the first derived key without a saved VRF tree or state needs it
@@ -132,6 +139,14 @@ public class PqValidatorKeyLoader {
     this.spec = spec;
     this.leafProtector = config.leafProtector();
     this.derivedKeysVrfCacheDirectory = config.derivedKeysVrfCacheDirectory();
+    this.erc8517Seed = config.erc8517Seed();
+    this.chainId = spec.getGenesisSpecConfig().getDepositChainId();
+    if (erc8517Seed.isPresent() && !Erc8517.isValidChainId(chainId)) {
+      throw new InvalidConfigurationException(
+          "PQ keys can't be derived from the mnemonic: ERC-8517 needs a DEPOSIT_CHAIN_ID in [1,"
+              + " 2^31), but the network's is "
+              + chainId);
+    }
     this.vrfStateUrl = config.vrfStateUrl();
     this.fetchedVrfStates =
         Suppliers.memoize(() -> vrfStateUrl.flatMap(PqValidatorKeyLoader::fetchVrfStates));
@@ -176,12 +191,61 @@ public class PqValidatorKeyLoader {
       final String password,
       final BLSPublicKey blsPublicKey,
       final Supplier<Bytes32> blsSecretKey) {
+    return load(blsKeystorePath, password, blsPublicKey, blsSecretKey, Optional.empty());
+  }
+
+  /**
+   * Loads the PQ keys stored next to {@code blsKeystorePath}, like {@link #load(Path, String,
+   * BLSPublicKey)}. If there is no PQ keystore and derived keys are enabled, derives the keys: with
+   * ERC-8517 from the configured seed, at the account index of {@code signingKeyPath} (the BLS
+   * keystore's EIP-2334 path), if a seed is configured; otherwise from the BLS secret key, which
+   * {@code blsSecretKey} supplies only then.
+   *
+   * @throws InvalidConfigurationException if the keys are derived with ERC-8517 and {@code
+   *     signingKeyPath} is not an EIP-2334 validator signing key path
+   */
+  public Optional<XmssSigner> load(
+      final Path blsKeystorePath,
+      final String password,
+      final BLSPublicKey blsPublicKey,
+      final Supplier<Bytes32> blsSecretKey,
+      final Optional<String> signingKeyPath) {
     final Path keystorePath = PqKeyFiles.keystorePath(blsKeystorePath);
     if (Files.exists(keystorePath)) {
       return Optional.of(loadKeyStoreSigner(blsKeystorePath, keystorePath, password, blsPublicKey));
     }
     return derivedKeysVrfCacheDirectory.map(
-        directory -> deriveSigner(blsSecretKey.get(), blsPublicKey, directory));
+        directory ->
+            erc8517Seed
+                .map(
+                    seed ->
+                        deriveErc8517Signer(
+                            seed, blsKeystorePath, signingKeyPath, blsPublicKey, directory))
+                .orElseGet(() -> deriveSigner(blsSecretKey.get(), blsPublicKey, directory)));
+  }
+
+  private XmssSigner deriveErc8517Signer(
+      final Erc8517Seed seed,
+      final Path blsKeystorePath,
+      final Optional<String> signingKeyPath,
+      final BLSPublicKey blsPublicKey,
+      final Path vrfCacheDirectory) {
+    final long account =
+        signingKeyPath
+            .flatMap(Erc8517::accountOfSigningKeyPath)
+            .orElseThrow(
+                () ->
+                    new InvalidConfigurationException(
+                        String.format(
+                            "PQ keys can't be derived from the mnemonic for BLS keystore %s: its"
+                                + " path %s is not an EIP-2334 validator signing key path"
+                                + " (m/12381/3600/<i>/0/0)",
+                            blsKeystorePath, signingKeyPath.orElse("(none)"))));
+    return deriveSigner(
+        seed.validatorSecrets(chainId, account),
+        blsPublicKey,
+        vrfCacheDirectory,
+        String.format("ERC-8517 account %s of chain %s", account, chainId));
   }
 
   /**
@@ -191,7 +255,23 @@ public class PqValidatorKeyLoader {
   @VisibleForTesting
   XmssSigner deriveSigner(
       final Bytes32 blsSecretKey, final BLSPublicKey blsPublicKey, final Path vrfCacheDirectory) {
-    final PqKeyStoreSecrets secrets = PqKeyStoreSecrets.deriveFromBlsSecretKey(blsSecretKey);
+    return deriveSigner(
+        PqKeyStoreSecrets.deriveFromBlsSecretKey(blsSecretKey),
+        blsPublicKey,
+        vrfCacheDirectory,
+        "its BLS secret key");
+  }
+
+  /**
+   * Builds the signer for derived PQ keys of the validator with {@code blsPublicKey}, whose trees
+   * are saved in {@code vrfCacheDirectory} under its BLS public key. Saved trees are checked
+   * against the seeds, so ones saved for keys derived another way are rebuilt.
+   */
+  private XmssSigner deriveSigner(
+      final PqKeyStoreSecrets secrets,
+      final BLSPublicKey blsPublicKey,
+      final Path vrfCacheDirectory,
+      final String derivedFrom) {
     final VrfProver vrfProver =
         loadDerivedVrfProver(secrets.vrfSeed(), blsPublicKey, vrfCacheDirectory);
     final XmssSigningKey signingKey =
@@ -200,8 +280,9 @@ public class PqValidatorKeyLoader {
             derivedXmssCachePath(vrfCacheDirectory, blsPublicKey),
             Optional.empty());
     LOG.info(
-        "Using PQ keys derived from BLS key {}: XMSS public key {}, VRF root {}",
+        "Using PQ keys of BLS key {} derived from {}: XMSS public key {}, VRF root {}",
         blsPublicKey,
+        derivedFrom,
         signingKey.getPublicKey(),
         vrfProver.getRoot());
     return new LocalXmssSigner(spec, signingKey, vrfProver, leafProtector, asyncRunner);

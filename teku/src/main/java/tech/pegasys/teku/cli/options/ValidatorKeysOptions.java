@@ -142,6 +142,19 @@ public class ValidatorKeysOptions {
       arity = "1")
   private String pqXmssCacheUrl = null;
 
+  @CommandLine.Option(
+      names = {"--Xvalidators-pq-mnemonic-file"},
+      paramLabel = "<FILE>",
+      description =
+          "For PQ devnets: a file holding the BIP-39 mnemonic of the validators' keys. A validator"
+              + " keystore with no PQ keystore next to it gets PQ keys derived from the mnemonic"
+              + " with ERC-8517, at the account index of its EIP-2334 path (m/12381/3600/<i>/0/0)"
+              + " and the network's DEPOSIT_CHAIN_ID. The passphrase is empty. Replaces"
+              + " --Xvalidators-pq-keys-derived-from-bls-key.",
+      hidden = true,
+      arity = "1")
+  private String pqMnemonicFile = null;
+
   public void configure(final TekuConfiguration.Builder builder) {
     builder.validator(
         config ->
@@ -160,7 +173,8 @@ public class ValidatorKeysOptions {
                     convertToPath(validatorExternalSignerTruststorePasswordFile))
                 .pqKeysDerivedFromBlsKey(pqKeysDerivedFromBlsKey)
                 .pqVrfStateUrl(parsePqVrfStateUrl())
-                .pqXmssCacheUrl(parseUri(pqXmssCacheUrl, "PQ XMSS cache URL")));
+                .pqXmssCacheUrl(parseUri(pqXmssCacheUrl, "PQ XMSS cache URL"))
+                .pqMnemonicFile(Optional.ofNullable(convertToPath(pqMnemonicFile))));
   }
 
   private Optional<URI> parsePqVrfStateUrl() {

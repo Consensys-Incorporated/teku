@@ -439,11 +439,16 @@ public class ValidatorClientService extends Service {
                     new LocalXmssLeafProtector(
                         SyncDataAccessor.create(slashingProtectionPath), slashingProtectionPath),
                     config.getValidatorConfig().isPqKeysDerivedFromBlsKey()
+                            || config.getValidatorConfig().getPqMnemonicFile().isPresent()
                         ? Optional.of(getDerivedPqKeysVrfCachePath(services.getDataDirLayout()))
                         : Optional.empty(),
                     config.getValidatorConfig().getPqVrfStateUrl(),
                     config.getValidatorConfig().getPqXmssCacheUrl(),
-                    config.getValidatorConfig().getPqGenesisState()))
+                    config.getValidatorConfig().getPqGenesisState(),
+                    config
+                        .getValidatorConfig()
+                        .getPqMnemonicFile()
+                        .map(PqKeyLoadingConfig::readMnemonicFile)))
             : Optional.empty();
     final SlashingProtectionLogger slashingProtectionLogger =
         new SlashingProtectionLogger(
