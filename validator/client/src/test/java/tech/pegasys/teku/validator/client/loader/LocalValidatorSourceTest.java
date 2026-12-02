@@ -312,8 +312,13 @@ class LocalValidatorSourceTest {
     final XmssSigner xmssSigner = mock(XmssSigner.class);
     @SuppressWarnings("unchecked")
     final ArgumentCaptor<Supplier<Bytes32>> blsSecretKey = ArgumentCaptor.forClass(Supplier.class);
+    // The keystore's own path, from which keys derived with ERC-8517 take their account
     when(pqValidatorKeyLoader.load(
-            eq(pbkdf2Keystore), eq(EXPECTED_PASSWORD), eq(PBKDF2_PUBKEY), blsSecretKey.capture()))
+            eq(pbkdf2Keystore),
+            eq(EXPECTED_PASSWORD),
+            eq(PBKDF2_PUBKEY),
+            blsSecretKey.capture(),
+            eq(Optional.of("m/12381/60/0/0"))))
         .thenReturn(Optional.of(xmssSigner));
     final LocalValidatorSource source =
         new LocalValidatorSource(

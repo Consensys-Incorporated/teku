@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.MalformedURLException;
 import java.net.URI;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes32;
@@ -113,6 +114,25 @@ public class ValidatorOptionsTest extends AbstractBeaconNodeCommandTest {
             .validatorClient()
             .getValidatorConfig();
     assertThat(config.getPqXmssCacheUrl()).contains(URI.create(url));
+  }
+
+  @Test
+  void pqMnemonicFile_shouldBeEmptyByDefault() {
+    assertThat(
+            getTekuConfigurationFromArguments()
+                .validatorClient()
+                .getValidatorConfig()
+                .getPqMnemonicFile())
+        .isEmpty();
+  }
+
+  @Test
+  void pqMnemonicFile_shouldBeReadFromFlag() {
+    final ValidatorConfig config =
+        getTekuConfigurationFromArguments("--Xvalidators-pq-mnemonic-file=/keys/mnemonic.txt")
+            .validatorClient()
+            .getValidatorConfig();
+    assertThat(config.getPqMnemonicFile()).contains(Path.of("/keys/mnemonic.txt"));
   }
 
   @Test

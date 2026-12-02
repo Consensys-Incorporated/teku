@@ -37,12 +37,16 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.BLSSecretKey;
 import tech.pegasys.teku.bls.BLSTestUtil;
 import tech.pegasys.teku.bls.keystore.model.Cipher;
 import tech.pegasys.teku.bls.keystore.model.Pbkdf2Param;
 import tech.pegasys.teku.bls.keystore.model.Pbkdf2PseudoRandomFunction;
+import tech.pegasys.teku.bls.keystore.pq.Erc8517Seed;
 import tech.pegasys.teku.bls.keystore.pq.PqKeyStore;
 import tech.pegasys.teku.bls.keystore.pq.PqKeyStoreSecrets;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -93,6 +97,12 @@ class PqValidatorKeyLoaderTest {
               "0xd7792e263b94cf0b7a9f70d8374c6d34a600b4247057d4079f810caff711c632"));
   private static final Bytes32 GENESIS_VALIDATOR_0_VRF_SEED =
       Bytes32.fromHexString("0x543fc5a4d86e79a434e9741770f7ee17c25bdc31be8d61436d7f9836538b03df");
+
+  // The pq-devnet-2 spec's ERC-8517 check values: the same mnemonic, chain ID 3151908
+  private static final String DEVNET_MNEMONIC =
+      "giant issue aisle success illegal bike spike question tent bar rely arctic volcano long"
+          + " crawl hungry vocal artwork sniff fantasy very lucky have athlete";
+  private static final long DEVNET_CHAIN_ID = 3151908;
 
   // Loading a key builds its top tree, so derive the public key once
   private static XmssPublicKey xmssPublicKey;
@@ -571,6 +581,121 @@ class PqValidatorKeyLoaderTest {
   private Path derivedVrfStatePath() {
     return PqValidatorKeyLoader.derivedVrfStatePath(
         derivedVrfCacheDir(), GENESIS_VALIDATOR_0_BLS_PUBLIC_KEY);
+  }
+
+  @ParameterizedTest(name = "account {0}")
+  @CsvSource({
+    "0, 0x7af1834ab2c0d654f5f7a262e1c7d1422a57718cb03a1a437072a22087d08da1,"
+        + " 0x8f08bcd86f555c7254b14cb2f9b35afaea02a09eb79e7c60b59d11ec9f5ca9fa",
+    "1, 0xdbd6d5a5e0ac91de2d96f48d3b0a4811dc549e671386e6854f6d8ca73e912ba4,"
+        + " 0x7982f43ebd688c15a05996ac701abbf8968821a2753ec5d66f30b68971d2292d"
+  })
+  void load_derivesErc8517KeysAtTheKeystoresAccountLikeThePqDevnet2Spec(
+      final int account, final String xmssPublicKey, final String vrfSeed) {
+    final XmssSigner signer =
+        erc8517Loader(TestSpecFactory.createMinimalPq(b -> b.depositChainId(DEVNET_CHAIN_ID)))
+            .load(
+                blsKeystorePath,
+                PASSWORD,
+                blsPublicKey,
+                PqValidatorKeyLoaderTest::noSecretKey,
+                Optional.of("m/12381/3600/" + account + "/0/0"))
+            .orElseThrow();
+
+    // The leanXMSS public key the spec lists for this account
+    assertThat(signer.getPublicKey())
+        .isEqualTo(XmssPublicKey.fromBytes(Bytes32.fromHexString(xmssPublicKey)));
+    final VrfTree expectedVrfTree =
+        VrfTree.derive(Bytes32.fromHexString(vrfSeed), VRF_DEPTH, VRF_CACHED_HEIGHT);
+    final UInt64 slot = UInt64.valueOf(201);
+    assertThat(VrfTree.computeRootFromProof(safeJoin(signer.computeVrfProof(slot)), slot))
+        .isEqualTo(expectedVrfTree.getRoot());
+    // Saved under the BLS public key, like keys derived from it
+    assertThat(PqValidatorKeyLoader.derivedVrfCachePath(derivedVrfCacheDir(), blsPublicKey))
+        .hasBinaryContent(expectedVrfTree.getCachedNodes().toArrayUnsafe());
+    signer.delete();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "m/12381/3600/1/0", "m/12381/3600/1/0/1", "m/12381/60/1/0/0"})
+  void load_erc8517RejectsKeystoreWithoutAnEip2334SigningKeyPath(final String path) {
+    final PqValidatorKeyLoader erc8517Loader = erc8517Loader(spec);
+    final Optional<String> signingKeyPath = Optional.of(path).filter(p -> !p.isEmpty());
+
+    assertThatThrownBy(
+            () ->
+                erc8517Loader.load(
+                    blsKeystorePath,
+                    PASSWORD,
+                    blsPublicKey,
+                    PqValidatorKeyLoaderTest::noSecretKey,
+                    signingKeyPath))
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining(blsKeystorePath.toString())
+        .hasMessageContaining("EIP-2334");
+  }
+
+  @Test
+  void load_prefersPqKeystoreOverErc8517Keys() {
+    writeKeystore(xmssPublicKey.toBytes(), VRF_TREE.getRoot(), Optional.of(blsPublicKey));
+    writeVrfCache(VRF_TREE.getCachedNodes());
+
+    final XmssSigner signer =
+        erc8517Loader(spec)
+            .load(
+                blsKeystorePath,
+                PASSWORD,
+                blsPublicKey,
+                PqValidatorKeyLoaderTest::noSecretKey,
+                Optional.empty())
+            .orElseThrow();
+
+    assertThat(signer.getPublicKey()).isEqualTo(xmssPublicKey);
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {0, 1L << 31})
+  void create_rejectsErc8517SeedOnANetworkWhoseChainIdItCantUse(final long chainId) {
+    final Spec badChainSpec = TestSpecFactory.createMinimalPq(b -> b.depositChainId(chainId));
+
+    assertThatThrownBy(() -> erc8517Loader(badChainSpec))
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining("DEPOSIT_CHAIN_ID")
+        .hasMessageContaining(Long.toString(chainId));
+  }
+
+  @Test
+  void create_acceptsAnyChainIdWithoutErc8517Seed() {
+    final Spec badChainSpec = TestSpecFactory.createMinimalPq(b -> b.depositChainId(0L));
+
+    assertThat(
+            new PqValidatorKeyLoader(
+                badChainSpec,
+                new PqKeyLoadingConfig(
+                    new LocalXmssLeafProtector(
+                        SyncDataAccessor.create(slashingProtectionDir), slashingProtectionDir),
+                    Optional.of(derivedVrfCacheDir()),
+                    Optional.empty()),
+                SYNC_RUNNER,
+                VRF_DEPTH,
+                VRF_CACHED_HEIGHT))
+        .isNotNull();
+  }
+
+  private PqValidatorKeyLoader erc8517Loader(final Spec loaderSpec) {
+    return new PqValidatorKeyLoader(
+        loaderSpec,
+        new PqKeyLoadingConfig(
+            new LocalXmssLeafProtector(
+                SyncDataAccessor.create(slashingProtectionDir), slashingProtectionDir),
+            Optional.of(derivedVrfCacheDir()),
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty(),
+            Optional.of(Erc8517Seed.fromMnemonic(DEVNET_MNEMONIC))),
+        SYNC_RUNNER,
+        VRF_DEPTH,
+        VRF_CACHED_HEIGHT);
   }
 
   private PqValidatorKeyLoader derivingLoader() {

@@ -13,9 +13,15 @@
 
 package tech.pegasys.teku.validator.client.loader;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import java.io.IOException;
 import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
+import tech.pegasys.teku.bls.keystore.pq.Erc8517Seed;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.spec.signatures.xmss.XmssLeafProtector;
 
 /**
@@ -31,13 +37,32 @@ import tech.pegasys.teku.spec.signatures.xmss.XmssLeafProtector;
  *     {@code xmss_cache_url} file) instead of building them on their first start
  * @param genesisState the network's genesis state, whose validators find their records in the XMSS
  *     cache when it has no key list
+ * @param erc8517Seed when present, derived keys come from this ERC-8517 seed (only when {@code
+ *     derivedKeysVrfCacheDirectory} is set too), at each validator's EIP-2334 account index and the
+ *     network's chain ID, instead of from its BLS secret key
  */
 public record PqKeyLoadingConfig(
     XmssLeafProtector leafProtector,
     Optional<Path> derivedKeysVrfCacheDirectory,
     Optional<URI> vrfStateUrl,
     Optional<URI> xmssCacheUrl,
-    Optional<String> genesisState) {
+    Optional<String> genesisState,
+    Optional<Erc8517Seed> erc8517Seed) {
+
+  public PqKeyLoadingConfig(
+      final XmssLeafProtector leafProtector,
+      final Optional<Path> derivedKeysVrfCacheDirectory,
+      final Optional<URI> vrfStateUrl,
+      final Optional<URI> xmssCacheUrl,
+      final Optional<String> genesisState) {
+    this(
+        leafProtector,
+        derivedKeysVrfCacheDirectory,
+        vrfStateUrl,
+        xmssCacheUrl,
+        genesisState,
+        Optional.empty());
+  }
 
   public PqKeyLoadingConfig(
       final XmssLeafProtector leafProtector,
@@ -62,5 +87,26 @@ public record PqKeyLoadingConfig(
   /** Loads only PQ keystores; nothing is derived. */
   public static PqKeyLoadingConfig keystoresOnly(final XmssLeafProtector leafProtector) {
     return new PqKeyLoadingConfig(leafProtector, Optional.empty());
+  }
+
+  /**
+   * The ERC-8517 seed of the BIP-39 mnemonic in {@code mnemonicFile}, with an empty passphrase.
+   *
+   * @throws InvalidConfigurationException if the file can't be read or holds no words
+   */
+  public static Erc8517Seed readMnemonicFile(final Path mnemonicFile) {
+    final String mnemonic;
+    try {
+      mnemonic = Files.readString(mnemonicFile, UTF_8);
+    } catch (final IOException e) {
+      throw new InvalidConfigurationException(
+          "Unable to read the PQ mnemonic file " + mnemonicFile + ": " + e.getMessage(), e);
+    }
+    try {
+      return Erc8517Seed.fromMnemonic(mnemonic);
+    } catch (final IllegalArgumentException e) {
+      throw new InvalidConfigurationException(
+          "Invalid PQ mnemonic file " + mnemonicFile + ": " + e.getMessage(), e);
+    }
   }
 }

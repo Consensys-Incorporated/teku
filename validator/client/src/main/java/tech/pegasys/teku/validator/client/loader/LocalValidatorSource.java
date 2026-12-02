@@ -272,9 +272,16 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
 
     @Override
     public Optional<XmssSigner> createXmssSigner() {
-      // The BLS key is only decrypted again if the PQ keys are to be derived from it
+      // The BLS key is only decrypted again if the PQ keys are to be derived from it. Keys derived
+      // with ERC-8517 take their account index from the keystore's EIP-2334 path.
       return pqValidatorKeyLoader.flatMap(
-          loader -> loader.load(keystoreFile, password, publicKey, this::decryptBLSPrivateKey));
+          loader ->
+              loader.load(
+                  keystoreFile,
+                  password,
+                  publicKey,
+                  this::decryptBLSPrivateKey,
+                  Optional.ofNullable(keyStoreData.getPath())));
     }
 
     private Bytes32 decryptBLSPrivateKey() {
