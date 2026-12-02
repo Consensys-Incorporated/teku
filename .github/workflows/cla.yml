@@ -8,6 +8,7 @@ on:
     types: [opened,closed,synchronize]
 
 permissions:
+  actions: write # re-run the failed PR check once the contributor signs
   contents: write # 'write' = this repo itself, 'read' = remote repository
   pull-requests: write
   statuses: write

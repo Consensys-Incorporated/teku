@@ -14,6 +14,7 @@
 package tech.pegasys.teku.cli.options;
 
 import static tech.pegasys.teku.service.serviceutils.layout.DataConfig.DEFAULT_DEBUG_DATA_DUMPING_ENABLED;
+import static tech.pegasys.teku.storage.server.StorageConfiguration.DEFAULT_PRUNED_SLOT_COMPACTION_ENABLED;
 import static tech.pegasys.teku.storage.server.StorageConfiguration.DEFAULT_ROCKSDB_BLOB_DB_ENABLED;
 import static tech.pegasys.teku.storage.server.StorageConfiguration.DEFAULT_STATE_REBUILD_TIMEOUT_SECONDS;
 
@@ -236,16 +237,29 @@ public class BeaconNodeDataOptions extends ValidatorClientDataOptions {
   private boolean debugDataDumpingEnabled = DEFAULT_DEBUG_DATA_DUMPING_ENABLED;
 
   @CommandLine.Option(
-      names = {"--Xdata-storage-rocksdb-blob-db-enabled"},
-      hidden = true,
+      names = {"--data-storage-rocksdb-blob-db-enabled"},
       paramLabel = "<BOOLEAN>",
       showDefaultValue = Visibility.ALWAYS,
       description =
           "Enable RocksDB BlobDB for column families containing static data. "
-              + "BlobDB separates large values into blob files, which can reduce write amplification.",
+              + "BlobDB separates large values into blob files, which can reduce write amplification. "
+              + "Only applies when creating a new database; existing databases keep the mode they were created with.",
       fallbackValue = "true",
       arity = "0..1")
   private boolean rocksdbBlobDbEnabled = DEFAULT_ROCKSDB_BLOB_DB_ENABLED;
+
+  @CommandLine.Option(
+      names = {"--Xdata-storage-pruned-slot-compaction-enabled"},
+      hidden = true,
+      paramLabel = "<BOOLEAN>",
+      showDefaultValue = Visibility.ALWAYS,
+      description =
+          "Compact the database range freed by finalized block, blob sidecar and data column "
+              + "sidecar pruning once 256 slots have been pruned, dropping the deletion tombstones "
+              + "pruning leaves behind.",
+      fallbackValue = "true",
+      arity = "0..1")
+  private boolean prunedSlotCompactionEnabled = DEFAULT_PRUNED_SLOT_COMPACTION_ENABLED;
 
   @CommandLine.Option(
       names = {"--force-clear-db"},
@@ -289,6 +303,7 @@ public class BeaconNodeDataOptions extends ValidatorClientDataOptions {
                 .statePruningLimit(statePruningLimit)
                 .forceClearDb(forceClearDb)
                 .rocksdbBlobDbEnabled(rocksdbBlobDbEnabled)
+                .prunedSlotCompactionEnabled(prunedSlotCompactionEnabled)
                 .pruningWarnTimeout(Duration.ofSeconds(pruningWarnTimeoutSeconds)));
     builder.sync(
         b ->

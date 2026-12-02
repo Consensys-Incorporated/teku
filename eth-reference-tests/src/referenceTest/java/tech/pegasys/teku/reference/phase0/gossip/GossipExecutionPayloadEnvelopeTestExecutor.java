@@ -77,11 +77,15 @@ public class GossipExecutionPayloadEnvelopeTestExecutor implements TestExecutor 
                 .toList());
 
     final Map<Bytes32, BlockImportResult> invalidBlockRoots = new HashMap<>();
+    final SignedExecutionPayloadEnvelopeSchema schema =
+        SchemaDefinitionsGloas.required(spec.atSlot(state.getSlot()).getSchemaDefinitions())
+            .getSignedExecutionPayloadEnvelopeSchema();
 
     for (final BlockEntryAndBlock blockEntryAndBlock : blocks) {
       final GossipExecutionPayloadEnvelopeMetaData.BlockEntry blockEntry =
           blockEntryAndBlock.blockEntry();
       final SignedBeaconBlock block = blockEntryAndBlock.block();
+      // The anchor is already in the store, but its payload may still need to be revealed below
       if (!block.getRoot().equals(ctx.anchorPoint.getRoot())) {
         ctx.forkChoice.onTick(
             spec.computeTimeMillisAtSlot(
@@ -94,30 +98,18 @@ public class GossipExecutionPayloadEnvelopeTestExecutor implements TestExecutor 
         if (blockEntry.isFailed()) {
           invalidBlockRoots.put(
               block.getRoot(), BlockImportResult.FAILED_DESCENDANT_OF_INVALID_BLOCK);
-          continue;
+        } else {
+          assertThat(importResult.isSuccessful())
+              .describedAs("Expected setup block %s to import successfully", blockEntry.getBlock())
+              .isTrue();
         }
-        assertThat(importResult.isSuccessful())
-            .describedAs(
-                "Expected setup block %s to import successfully but got %s %s",
-                blockEntry.getBlock(),
-                importResult.getFailureReason(),
-                importResult.getFailureCause().map(Throwable::toString).orElse(""))
-            .isTrue();
       }
-      // A setup block whose payload later blocks build on comes with its envelope
-      final Optional<String> maybePayloadName = blockEntry.getPayload();
-      if (maybePayloadName.isPresent()) {
-        final SignedExecutionPayloadEnvelope envelope =
+      // blockEntry.getPayload() names the payload already revealed for this block in the setup
+      // store, which is what makes the fork choice node FULL
+      if (blockEntry.getPayload() != null) {
+        ctx.applyExecutionPayloadToStore(
             loadSsz(
-                testDefinition,
-                maybePayloadName.get() + ".ssz_snappy",
-                SchemaDefinitionsGloas.required(spec.atSlot(block.getSlot()).getSchemaDefinitions())
-                    .getSignedExecutionPayloadEnvelopeSchema());
-        assertThat(
-                safeJoin(ctx.forkChoice.onExecutionPayloadEnvelope(envelope, ctx.executionLayer))
-                    .isSuccessful())
-            .describedAs("Expected setup payload %s to import successfully", maybePayloadName.get())
-            .isTrue();
+                testDefinition, blockEntry.getPayload() + ".ssz_snappy", schema::sszDeserialize));
       }
     }
 
@@ -149,9 +141,6 @@ public class GossipExecutionPayloadEnvelopeTestExecutor implements TestExecutor 
               public void onBlockImported(
                   final SignedBeaconBlock block, final boolean executionOptimistic) {}
             });
-    final SignedExecutionPayloadEnvelopeSchema schema =
-        SchemaDefinitionsGloas.required(spec.atSlot(state.getSlot()).getSchemaDefinitions())
-            .getSignedExecutionPayloadEnvelopeSchema();
     final ExecutionPayloadGossipValidator validator =
         new ExecutionPayloadGossipValidator(
             spec, gossipValidationHelper, blockGossipValidator, invalidBlockRoots);
@@ -214,12 +203,12 @@ public class GossipExecutionPayloadEnvelopeTestExecutor implements TestExecutor 
         return block;
       }
 
-      public Optional<String> getPayload() {
-        return Optional.ofNullable(payload);
-      }
-
       public boolean isFailed() {
         return failed;
+      }
+
+      public String getPayload() {
+        return payload;
       }
     }
 

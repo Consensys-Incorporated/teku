@@ -46,6 +46,7 @@ import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.BlobSidecarsByR
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.BlocksByRangeListenerWrapper;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.DataColumnSidecarsByRangeListenerValidatingProxy;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.DataColumnSidecarsByRootListenerValidatingProxy;
+import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRootListenerValidatingProxy;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.MetadataMessagesFactory;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.StatusMessageFactory;
 import tech.pegasys.teku.networking.eth2.rpc.core.Eth2RpcResponseHandler;
@@ -87,7 +88,6 @@ import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.bodyselector.
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.metadata.MetadataMessage;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.status.StatusMessage;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
-import tech.pegasys.teku.spec.schemas.SchemaDefinitionsDeneb;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsFulu;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.statetransition.datacolumns.BlobKzgCommitmentsProvider;
@@ -177,11 +177,7 @@ class DefaultEth2Peer extends DelegatingPeer implements Eth2Peer {
               return spec.computeStartSlotAtEpoch(denebForkEpoch);
             });
     this.blobSidecarsByRootRequestMessageSchema =
-        Suppliers.memoize(
-            () ->
-                SchemaDefinitionsDeneb.required(
-                        spec.forMilestone(SpecMilestone.DENEB).getSchemaDefinitions())
-                    .getBlobSidecarsByRootRequestMessageSchema());
+        Suppliers.memoize(() -> BeaconChainMethods.getBlobSidecarsByRootRequestMessageSchema(spec));
     this.firstSlotSupportingDataColumnSidecarsByRange =
         Suppliers.memoize(
             () -> {
@@ -381,6 +377,7 @@ class DefaultEth2Peer extends DelegatingPeer implements Eth2Peer {
   public SafeFuture<Void> requestExecutionPayloadEnvelopesByRoot(
       final List<Bytes32> beaconBlockRoots,
       final RpcResponseListener<SignedExecutionPayloadEnvelope> listener) {
+    final List<Bytes32> uniqueBeaconBlockRoots = beaconBlockRoots.stream().distinct().toList();
     return rpcMethods
         .executionPayloadEnvelopesByRoot()
         .map(
@@ -389,8 +386,9 @@ class DefaultEth2Peer extends DelegatingPeer implements Eth2Peer {
                     method,
                     new ExecutionPayloadEnvelopesByRootRequestMessage(
                         executionPayloadEnvelopesByRootRequestMessageSchema.get(),
-                        beaconBlockRoots),
-                    listener))
+                        uniqueBeaconBlockRoots),
+                    new ExecutionPayloadEnvelopesByRootListenerValidatingProxy(
+                        this, listener, uniqueBeaconBlockRoots)))
         .orElse(failWithUnsupportedMethodException("ExecutionPayloadEnvelopesByRoot"));
   }
 
@@ -452,7 +450,10 @@ class DefaultEth2Peer extends DelegatingPeer implements Eth2Peer {
                     method,
                     new ExecutionPayloadEnvelopesByRootRequestMessage(
                         executionPayloadEnvelopesByRootRequestMessageSchema.get(),
-                        List.of(beaconBlockRoot))))
+                        List.of(beaconBlockRoot)),
+                    listener ->
+                        new ExecutionPayloadEnvelopesByRootListenerValidatingProxy(
+                            this, listener, List.of(beaconBlockRoot))))
         .orElse(failWithUnsupportedMethodException("ExecutionPayloadEnvelopesByRoot"));
   }
 

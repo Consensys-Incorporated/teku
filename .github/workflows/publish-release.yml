@@ -63,6 +63,7 @@ jobs:
           ./gradlew --no-daemon --parallel ${{ inputs.debug == true && '--debug' || '--info' }} cloudsmithUpload publishAllPublicationsToCloudsmithRepository
 
       - name: Publish to Maven Central
+        id: maven-central
         if: startsWith(github.ref, 'refs/tags/')
         env:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.JRELEASER_MAVENCENTRAL_USERNAME }}
@@ -72,10 +73,12 @@ jobs:
           zip -r ../../tech.pegasys.teku-${{ inputs.publish_version }}.zip .
           cd ../..
           BEARER=$(echo -n "${MAVEN_CENTRAL_USERNAME}:${MAVEN_CENTRAL_PASSWORD}" | base64 -w 0)
-          curl --fail --location --request POST \
+          DEPLOYMENT_ID=$(curl --silent --show-error --fail --location --request POST \
             --header "Authorization: Bearer ${BEARER}" \
             --form bundle=@tech.pegasys.teku-${{ inputs.publish_version }}.zip \
-            "https://central.sonatype.com/api/v1/publisher/upload?publishingType=AUTOMATIC"
+            "https://central.sonatype.com/api/v1/publisher/upload?publishingType=AUTOMATIC")
+          echo "Maven Central deployment id: ${DEPLOYMENT_ID}"
+          echo "deployment_id=${DEPLOYMENT_ID}" >> "$GITHUB_OUTPUT"
 
       # this next part is only on a release from tag (not snapshots)
       - name: create distributions dir
@@ -129,3 +132,36 @@ jobs:
           draft: true
           prerelease: ${{ steps.determine-prerelease.outputs.prerelease }}
           preserve_order: true      
+
+      # The upload only queues the deployment. Validation and publishing happen asynchronously on
+      # Central and can fail (e.g. invalid signatures, org quota limits), so poll until a final state.
+      # This runs last so a Central failure does not block the GitHub release, but still fails the job.
+      - name: Verify Maven Central deployment
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.JRELEASER_MAVENCENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.JRELEASER_MAVENCENTRAL_PASSWORD }}
+          DEPLOYMENT_ID: ${{ steps.maven-central.outputs.deployment_id }}
+        run: |
+          BEARER=$(echo -n "${MAVEN_CENTRAL_USERNAME}:${MAVEN_CENTRAL_PASSWORD}" | base64 -w 0)
+          STATE=UNKNOWN
+          for attempt in $(seq 1 120); do
+            # Tolerate transient errors on the status endpoint, the deployment itself is unaffected
+            STATUS=$(curl --silent --show-error --fail --location --request POST \
+              --header "Authorization: Bearer ${BEARER}" \
+              "https://central.sonatype.com/api/v1/publisher/status?id=${DEPLOYMENT_ID}") || STATUS='{}'
+            STATE=$(echo "${STATUS}" | jq -r '.deploymentState // "UNKNOWN"')
+            echo "Attempt ${attempt}: deployment ${DEPLOYMENT_ID} state is ${STATE}"
+            case "${STATE}" in
+              PUBLISHED)
+                exit 0
+                ;;
+              FAILED)
+                echo "::error::Maven Central deployment ${DEPLOYMENT_ID} failed: $(echo "${STATUS}" | jq -c '.errors')"
+                exit 1
+                ;;
+            esac
+            sleep 30
+          done
+          echo "::error::Maven Central deployment ${DEPLOYMENT_ID} did not reach PUBLISHED within 60 minutes (last state: ${STATE})"
+          exit 1

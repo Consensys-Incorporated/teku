@@ -89,15 +89,7 @@ public class ReferenceTestFinder {
                       new SszTestFinder("ssz_generic"),
                       new SszTestFinder("ssz_static"),
                       new ShufflingTestFinder(),
-                      new PyspecTestFinder(
-                          List.of(),
-                          List.of(
-                              // TODO-GLOAS: the following tests require equivocation
-                              // see https://github.com/Consensys-Incorporated/teku/issues/10608
-                              "gloas - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_previous_epoch",
-                              "gloas - minimal - fork_choice/reorg - simple_attempted_reorg_without_enough_ffg_votes",
-                              "gloas - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_current_epoch",
-                              "gloas - minimal - fork_choice/reorg - include_votes_another_empty_chain_without_enough_ffg_votes_current_epoch")),
+                      getPyspecTestFinder(),
                       new MerkleProofTestFinder())
                   .flatMap(unchecked(finder -> finder.findTests(fork, spec, testsPath)));
             });
@@ -111,6 +103,22 @@ public class ReferenceTestFinder {
         throw new RuntimeException(t);
       }
     };
+  }
+
+  private static TestFinder getPyspecTestFinder() {
+    return new PyspecTestFinder(
+        List.of(),
+        List.of(
+            // TODO-GLOAS: the following tests require equivocation
+            // see https://github.com/Consensys-Incorporated/teku/issues/10608
+            "gloas - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_previous_epoch",
+            "gloas - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_current_epoch",
+            "gloas - minimal - fork_choice/reorg - include_votes_another_empty_chain_without_enough_ffg_votes_current_epoch",
+            // TODO: https://github.com/Consensys-Incorporated/teku/issues/10608
+            // enable after accepting bids on the parent of a head whose proposer equivocated
+            // (consensus-specs#5803)
+            "gloas - mainnet - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation",
+            "gloas - minimal - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation"));
   }
 
   private static TestFinder getForkChoiceComplianceTestFinder() {

@@ -30,10 +30,9 @@ import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.collections.LimitedSet;
-import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
-import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.config.SpecConfigGloas;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.epbs.BlockRootAndBuilderIndex;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
@@ -41,6 +40,8 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloa
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
+import tech.pegasys.teku.spec.datastructures.execution.Transaction;
+import tech.pegasys.teku.spec.datastructures.execution.versions.capella.ExecutionPayloadCapella;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
@@ -56,9 +57,8 @@ public class ExecutionPayloadGossipValidator {
   private final BlockGossipValidator blockGossipValidator;
   private final SigningRootUtil signingRootUtil;
 
-  // isPayloadSeen iterates while envelope validation may add entries
   private final Set<BlockRootAndBuilderIndex> seenPayloads =
-      LimitedSet.createSynchronizedIterable(VALID_EXECUTION_PAYLOAD_SET_SIZE);
+      LimitedSet.createSynchronizedNatural(VALID_EXECUTION_PAYLOAD_SET_SIZE);
 
   private final Map<Bytes32, BlockImportResult> invalidBlockRoots;
 
@@ -138,13 +138,6 @@ public class ExecutionPayloadGossipValidator {
             });
   }
 
-  public boolean isPayloadSeen(final Bytes32 beaconBlockRoot) {
-    return seenPayloads.stream()
-        .anyMatch(
-            blockRootAndBuilderIndex ->
-                blockRootAndBuilderIndex.blockRoot().equals(beaconBlockRoot));
-  }
-
   private SafeFuture<Optional<InternalValidationResult>> performWithBlockValidation(
       final ExecutionPayloadEnvelope envelope) {
     return gossipValidationHelper
@@ -178,6 +171,20 @@ public class ExecutionPayloadGossipValidator {
               final ExecutionPayloadBid bid = maybeExecutionPayloadBid.get();
 
               /*
+               * [REJECT] The envelope's parent beacon block root matches the block's parent root
+               */
+              if (!envelope.getParentBeaconBlockRoot().equals(beaconBlock.getParentRoot())) {
+                LOG.trace(
+                    "Invalid parent beacon block root. Execution payload envelope had {} but the block had {}. Rejecting the execution payload envelope",
+                    envelope.getParentBeaconBlockRoot(),
+                    beaconBlock.getParentRoot());
+                return Optional.of(
+                    reject(
+                        "Invalid parent beacon block root. Execution payload envelope had %s but the block had %s",
+                        envelope.getParentBeaconBlockRoot(), beaconBlock.getParentRoot()));
+              }
+
+              /*
                * [REJECT] The envelope is from the builder committed to by the bid
                */
               if (!envelope.getBuilderIndex().equals(bid.getBuilderIndex())) {
@@ -191,10 +198,33 @@ public class ExecutionPayloadGossipValidator {
                         envelope.getBuilderIndex(), bid.getBuilderIndex()));
               }
               final ExecutionPayload payload = envelope.getPayload();
-              final Optional<InternalValidationResult> bidResult =
-                  validatePayloadAgainstBid(envelope, beaconBlock, bid);
-              if (bidResult.isPresent()) {
-                return bidResult;
+
+              /*
+               * [REJECT] The payload's previous randao matches the bid's previous randao
+               */
+              if (!payload.getPrevRandao().equals(bid.getPrevRandao())) {
+                LOG.trace(
+                    "Invalid payload prev randao. Envelope had {} but bid had {}. Rejecting the execution payload envelope",
+                    payload.getPrevRandao(),
+                    bid.getPrevRandao());
+                return Optional.of(
+                    reject(
+                        "Invalid payload prev randao. Execution Payload Envelope had %s but ExecutionPayload Bid had %s",
+                        payload.getPrevRandao(), bid.getPrevRandao()));
+              }
+
+              /*
+               * [REJECT] The payload's gas limit matches the bid's gas limit
+               */
+              if (!payload.getGasLimit().equals(bid.getGasLimit())) {
+                LOG.trace(
+                    "Invalid payload gas limit. Envelope had {} but bid had {}. Rejecting the execution payload envelope",
+                    payload.getGasLimit(),
+                    bid.getGasLimit());
+                return Optional.of(
+                    reject(
+                        "Invalid payload gas limit. Execution Payload Envelope had %s but ExecutionPayload Bid had %s",
+                        payload.getGasLimit(), bid.getGasLimit()));
               }
 
               /*
@@ -227,6 +257,29 @@ public class ExecutionPayloadGossipValidator {
                     reject(
                         "Invalid execution requests. Execution Payload Envelope had execution requests root of %s but ExecutionPayload Bid had %s",
                         executionRequestsRoot, bidExecutionRequestsRoot));
+              }
+
+              /*
+               * [REJECT] The number of transactions is within the limit implied by the parent
+               * payload's gas limit
+               */
+              final UInt64 maxGasLimit =
+                  gossipValidationHelper.getMaxPayloadGasLimit(beaconBlock, bid);
+              final UInt64 minTransactionGas =
+                  SpecConfigGloas.required(spec.atSlot(envelope.getSlot()).getConfig())
+                      .getMinTransactionGas();
+              final UInt64 maxPayloadTransactions = maxGasLimit.dividedBy(minTransactionGas);
+              final int transactionsCount = payload.getTransactions().size();
+              if (maxPayloadTransactions.isLessThan(transactionsCount)) {
+                LOG.trace(
+                    "Too many transactions. Execution payload envelope had {} but the maximum is {} for a gas limit of {}. Rejecting the execution payload envelope",
+                    transactionsCount,
+                    maxPayloadTransactions,
+                    maxGasLimit);
+                return Optional.of(
+                    reject(
+                        "Too many transactions. Execution payload envelope had %s but the maximum is %s for a gas limit of %s",
+                        transactionsCount, maxPayloadTransactions, maxGasLimit));
               }
 
               return Optional.empty();
@@ -312,118 +365,121 @@ public class ExecutionPayloadGossipValidator {
                     envelope.getBeaconBlockRoot());
                 return SAVE_FOR_FUTURE;
               }
-              final BeaconState state = maybeState.get();
-              final Optional<InternalValidationResult> payloadResult =
-                  validatePayloadAgainstState(envelope.getMessage(), state);
-              if (payloadResult.isPresent()) {
-                return payloadResult.get();
+              final BeaconState blockState = maybeState.get();
+              final Optional<InternalValidationResult> payloadValidationResult =
+                  validatePayloadAgainstBlockState(envelope.getMessage(), blockState);
+              if (payloadValidationResult.isPresent()) {
+                return payloadValidationResult.get();
               }
               /*
                * [REJECT] The envelope signature is valid
                */
-              if (!isSignatureValid(envelope, state)) {
+              if (!isSignatureValid(envelope, blockState)) {
                 LOG.trace("Invalid signed execution payload envelope signature. Rejecting");
                 return reject("Invalid signed execution payload envelope signature");
               }
-              return ACCEPT;
+              /*
+               * [REJECT] The payload's block hash is computed correctly from its content
+               * (proposed in consensus-specs PR 5770). A forged envelope carrying the bid's block
+               * hash must not be marked as seen, as that would shadow the builder's real envelope.
+               *
+               * The proposal lists this rule before the signature one, both reject and the order
+               * is not normative. It runs last here because its cost grows with the payload,
+               * about 0.6 ms at 170 KB and 6 ms at 2.4 MB against about 1 ms for the signature,
+               * so an envelope with an invalid signature never pays for it.
+               */
+              return validateBlockHashMatchesContent(envelope.getMessage());
             });
   }
 
-  /**
-   * The rules consensus-specs added after v1.7.0-beta.4, which apply from PQ on. Gloas takes them
-   * with its next release.
-   */
-  private boolean hasPayloadConsistencyRules(final UInt64 slot) {
-    return spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ);
-  }
-
-  private Optional<InternalValidationResult> validatePayloadAgainstBid(
-      final ExecutionPayloadEnvelope envelope,
-      final BeaconBlock beaconBlock,
-      final ExecutionPayloadBid bid) {
-    if (!hasPayloadConsistencyRules(envelope.getSlot())) {
-      return Optional.empty();
-    }
+  private Optional<InternalValidationResult> validatePayloadAgainstBlockState(
+      final ExecutionPayloadEnvelope envelope, final BeaconState blockState) {
     final ExecutionPayload payload = envelope.getPayload();
-    /*
-     * [REJECT] The envelope's parent beacon block root matches the block's parent root
-     */
-    if (!envelope.getParentBeaconBlockRoot().equals(beaconBlock.getParentRoot())) {
-      return Optional.of(
-          reject(
-              "Execution payload envelope's parent beacon block root %s does not match the block's parent root %s",
-              envelope.getParentBeaconBlockRoot(), beaconBlock.getParentRoot()));
-    }
-    /*
-     * [REJECT] The payload's previous randao matches the bid's previous randao
-     */
-    if (!payload.getPrevRandao().equals(bid.getPrevRandao())) {
-      return Optional.of(
-          reject(
-              "Payload's previous randao %s does not match the bid's %s",
-              payload.getPrevRandao(), bid.getPrevRandao()));
-    }
-    /*
-     * [REJECT] The payload's gas limit matches the bid's gas limit
-     */
-    if (!payload.getGasLimit().equals(bid.getGasLimit())) {
-      return Optional.of(
-          reject(
-              "Payload's gas limit %s does not match the bid's %s",
-              payload.getGasLimit(), bid.getGasLimit()));
-    }
-    return Optional.empty();
-  }
+    final BeaconStateGloas blockStateGloas = BeaconStateGloas.required(blockState);
 
-  private Optional<InternalValidationResult> validatePayloadAgainstState(
-      final ExecutionPayloadEnvelope envelope, final BeaconState state) {
-    if (!hasPayloadConsistencyRules(envelope.getSlot())) {
-      return Optional.empty();
-    }
-    final ExecutionPayload payload = envelope.getPayload();
-    final BeaconStateGloas stateGloas = BeaconStateGloas.required(state);
     /*
      * [REJECT] The payload builds on the execution head of the block's post-state
      */
-    if (!payload.getParentHash().equals(stateGloas.getLatestBlockHash())) {
+    if (!payload.getParentHash().equals(blockStateGloas.getLatestBlockHash())) {
+      LOG.trace(
+          "Invalid payload parent hash. Envelope had {} but the latest block hash is {}. Rejecting the execution payload envelope",
+          payload.getParentHash(),
+          blockStateGloas.getLatestBlockHash());
       return Optional.of(
           reject(
-              "Payload's parent hash %s does not match the latest block hash %s",
-              payload.getParentHash(), stateGloas.getLatestBlockHash()));
+              "Invalid payload parent hash. Execution Payload Envelope had %s but the latest block hash is %s",
+              payload.getParentHash(), blockStateGloas.getLatestBlockHash()));
     }
+
     /*
      * [REJECT] The payload's timestamp is correct with respect to the slot
      */
-    final UInt64 expectedTimestamp = spec.computeTimeAtSlot(state, envelope.getSlot());
+    final UInt64 expectedTimestamp = spec.computeTimeAtSlot(blockState, envelope.getSlot());
     if (!payload.getTimestamp().equals(expectedTimestamp)) {
+      LOG.trace(
+          "Invalid payload timestamp. Envelope had {} but expected {}. Rejecting the execution payload envelope",
+          payload.getTimestamp(),
+          expectedTimestamp);
       return Optional.of(
           reject(
-              "Payload's timestamp %s does not match the slot's time %s",
+              "Invalid payload timestamp. Execution Payload Envelope had %s but expected %s",
               payload.getTimestamp(), expectedTimestamp));
     }
+
     /*
      * [REJECT] The payload contains no empty transactions
      */
-    if (payload.getTransactions().stream().anyMatch(transaction -> transaction.size() == 0)) {
-      return Optional.of(reject("Payload contains an empty transaction"));
+    if (payload.getTransactions().stream().anyMatch(Transaction::isEmpty)) {
+      LOG.trace(
+          "Execution payload envelope contains an empty transaction. Rejecting the execution payload envelope");
+      return Optional.of(reject("Execution payload envelope contains an empty transaction"));
     }
+
     /*
      * [REJECT] The payload's withdrawals match the withdrawals expected by the block's post-state
      */
-    final Optional<Bytes32> withdrawalsRoot =
-        payload.getOptionalWithdrawals().map(SszList::hashTreeRoot);
-    if (!withdrawalsRoot.equals(
-        Optional.of(stateGloas.getPayloadExpectedWithdrawals().hashTreeRoot()))) {
-      return Optional.of(reject("Payload's withdrawals do not match the expected withdrawals"));
+    final Bytes32 withdrawalsRoot =
+        ExecutionPayloadCapella.required(payload).getWithdrawals().hashTreeRoot();
+    final Bytes32 expectedWithdrawalsRoot =
+        blockStateGloas.getPayloadExpectedWithdrawals().hashTreeRoot();
+    if (!withdrawalsRoot.equals(expectedWithdrawalsRoot)) {
+      LOG.trace(
+          "Invalid payload withdrawals. Envelope had withdrawals root {} but expected {}. Rejecting the execution payload envelope",
+          withdrawalsRoot,
+          expectedWithdrawalsRoot);
+      return Optional.of(
+          reject(
+              "Invalid payload withdrawals. Execution Payload Envelope had withdrawals root %s but expected %s",
+              withdrawalsRoot, expectedWithdrawalsRoot));
     }
+
     return Optional.empty();
   }
 
+  private InternalValidationResult validateBlockHashMatchesContent(
+      final ExecutionPayloadEnvelope envelope) {
+    final Bytes32 declaredBlockHash = envelope.getPayload().getBlockHash();
+    final Bytes32 computedBlockHash =
+        gossipValidationHelper.computeExecutionPayloadBlockHash(envelope);
+    if (!computedBlockHash.equals(declaredBlockHash)) {
+      LOG.debug(
+          "Execution payload envelope for block root {} from builder {} declares block hash {} but its content hashes to {}. Rejecting the execution payload envelope",
+          envelope.getBeaconBlockRoot(),
+          envelope.getBuilderIndex(),
+          declaredBlockHash,
+          computedBlockHash);
+      return reject(
+          "Execution payload envelope block hash %s does not match the block hash %s computed from its content",
+          declaredBlockHash, computedBlockHash);
+    }
+    return ACCEPT;
+  }
+
   private boolean isSignatureValid(
-      final SignedExecutionPayloadEnvelope envelope, final BeaconState postState) {
+      final SignedExecutionPayloadEnvelope envelope, final BeaconState blockState) {
     final Bytes signingRoot =
         signingRootUtil.signingRootForSignExecutionPayloadEnvelope(
-            envelope.getMessage(), postState.getForkInfo());
+            envelope.getMessage(), blockState.getForkInfo());
     if (envelope.isXmssSigned()) {
       // PQ: at the envelope leaf of the block's slot
       return gossipValidationHelper.isXmssSignatureValidWithRespectToBuilderIndex(
@@ -432,10 +488,10 @@ public class ExecutionPayloadGossipValidator {
           gossipValidationHelper.computeXmssLeafIndex(
               envelope.getSlot(), LEAF_OFFSET_EXECUTION_PAYLOAD_ENVELOPE),
           envelope.getXmssSignature(),
-          postState);
+          blockState);
     }
     return gossipValidationHelper.isSignatureValidWithRespectToBuilderIndex(
-        signingRoot, envelope.getMessage().getBuilderIndex(), envelope.getSignature(), postState);
+        signingRoot, envelope.getMessage().getBuilderIndex(), envelope.getSignature(), blockState);
   }
 
   private InternalValidationResult markAsSeen(

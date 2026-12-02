@@ -151,9 +151,10 @@ public class BlobSidecarsByRootMessageHandlerTest {
             .getMaxRequestBlobSidecars();
     when(recentChainData.getCurrentEpoch())
         .thenReturn(Optional.of(dataStructureUtil.randomEpoch()));
-    final BlobSidecarsByRootRequestMessage request =
-        new BlobSidecarsByRootRequestMessage(
-            messageSchema, dataStructureUtil.randomBlobIdentifiers(maxRequestBlobSidecars + 1));
+    // the milestone schema is bounded at that milestone's MAX_REQUEST_BLOB_SIDECARS, so a request
+    // over the limit can't be built from it
+    final BlobSidecarsByRootRequestMessage request = mock(BlobSidecarsByRootRequestMessage.class);
+    when(request.size()).thenReturn(maxRequestBlobSidecars + 1);
 
     final Optional<RpcException> result = handler.validateRequest(protocolId, request);
 
