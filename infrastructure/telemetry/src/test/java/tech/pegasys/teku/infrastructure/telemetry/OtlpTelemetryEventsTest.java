@@ -14,6 +14,7 @@
 package tech.pegasys.teku.infrastructure.telemetry;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static tech.pegasys.teku.infrastructure.telemetry.TelemetryRecordAttributes.CONTEXT_ID_KEY;
@@ -452,6 +453,7 @@ class OtlpTelemetryEventsTest {
     // The context was announced once, and is not announced again
     events.emit(TelemetryEvent.of("test.a", 1L, Map.of()));
     flush();
+    awaitRequests(3);
     assertThat(exporter.requests).hasSize(3);
   }
 
@@ -478,6 +480,7 @@ class OtlpTelemetryEventsTest {
     // The context is still due: it is announced before the next records
     events.emit(TelemetryEvent.of("test.b", 1L, Map.of()));
     flush();
+    awaitRequests(7);
 
     assertThat(exporter.requests)
         .extracting(request -> request.getFirst().getEventName())
@@ -658,6 +661,17 @@ class OtlpTelemetryEventsTest {
 
   private void flush() {
     events.flush().join(5, TimeUnit.SECONDS);
+  }
+
+  /**
+   * Waits for the exporter to have received {@code count} requests. A flush straight after another
+   * can return before exporting: the SDK's batch processor completes a flush before clearing it, so
+   * the next one may be handed the completed result.
+   */
+  private void awaitRequests(final int count) {
+    await()
+        .atMost(Duration.ofSeconds(5))
+        .untilAsserted(() -> assertThat(exporter.requests).hasSizeGreaterThanOrEqualTo(count));
   }
 
   private long generated(final String event) {
