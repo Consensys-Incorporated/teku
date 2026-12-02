@@ -141,6 +141,13 @@ dependencyManagement {
 			entry 'besu-ethereum-core'
 			entry 'besu-config'
 		}
+		// Matches the version besu-metrics-core brings; used for telemetry event export
+		dependencySet(group: 'io.opentelemetry', version: '1.62.0') {
+			entry 'opentelemetry-api'
+			entry 'opentelemetry-sdk-common'
+			entry 'opentelemetry-sdk-logs'
+			entry 'opentelemetry-exporter-otlp'
+		}
 		dependencySet(group: 'org.hyperledger.besu', version: '26.9.0') {
 			entry 'besu-datatypes'
 			entry 'besu-evm'
