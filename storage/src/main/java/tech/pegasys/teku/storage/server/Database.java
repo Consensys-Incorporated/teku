@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
@@ -116,6 +117,37 @@ public interface Database extends AutoCloseable {
   Optional<UInt64> getEarliestBlobSidecarSlot();
 
   Optional<OnDiskStoreData> createMemoryStore();
+
+  /**
+   * Whether hot states and the latest finalized state are stored in the state diff DAG. Once a
+   * database uses state diffs it keeps doing so.
+   */
+  boolean isStateDiffStorageActive();
+
+  /**
+   * Checks the state diff storage: recounts supernode references, checks that the content of every
+   * referenced supernode hashes to its key, checks parent pointers and reconstructs the finalized
+   * anchor state. Reads every node and supernode, so it is meant for offline use.
+   *
+   * @throws IllegalStateException when state diff storage is not active
+   */
+  StateDiffVerificationReport verifyStateDiffs();
+
+  /**
+   * Deletes the state diff nodes that prune and minimal mode do not keep (those outside the
+   * reconstruction chains of the finalized anchor and of the hot nodes), with the supernodes only
+   * they referenced, then removes the window start that makes those modes refuse the database. It
+   * is how a database leaves archive mode. Offline only, on the database of a stopped node: it
+   * reads every node and is not ordered with storage updates, and only {@code debug-tools db
+   * prune-state-diffs} calls it. Running it again finishes an interrupted run.
+   *
+   * @param progress told the running totals as nodes are deleted
+   * @return the totals
+   * @throws IllegalStateException when state diff storage is not active
+   * @throws DatabaseStorageException when the chain of a node to keep cannot be loaded; nothing is
+   *     deleted in that case
+   */
+  StateDiffPruneReport pruneStateDiffs(Consumer<StateDiffPruneReport> progress);
 
   WeakSubjectivityState getWeakSubjectivityState();
 

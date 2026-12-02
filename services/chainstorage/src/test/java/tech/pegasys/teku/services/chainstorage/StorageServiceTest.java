@@ -47,6 +47,7 @@ import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.storage.api.SidecarArchivePrunableChannel;
 import tech.pegasys.teku.storage.server.DatabaseVersion;
+import tech.pegasys.teku.storage.server.StateDiffDagConfig;
 import tech.pegasys.teku.storage.server.StateStorageMode;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
 import tech.pegasys.teku.storage.server.pruner.DataColumnSidecarPruner;
@@ -80,6 +81,7 @@ class StorageServiceTest {
     when(storageConfiguration.getEth1DepositContract()).thenReturn(eth1DepositContract);
     when(storageConfiguration.isStoreNonCanonicalBlocksEnabled()).thenReturn(false);
     when(storageConfiguration.getSpec()).thenReturn(spec);
+    when(storageConfiguration.getStateDiffDagConfig()).thenReturn(StateDiffDagConfig.disabled());
 
     when(eventChannels.subscribe(any(), any())).thenReturn(eventChannels);
     when(serviceConfig.getEventChannels()).thenReturn(eventChannels);

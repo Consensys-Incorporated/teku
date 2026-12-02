@@ -14,8 +14,8 @@
 package tech.pegasys.teku.storage.server;
 
 /**
- * What offline pruning has done so far, or did in all: the state diff nodes it read and those among
- * them it deleted.
+ * What {@link Database#pruneStateDiffs} has done so far, or did in all: the state diff nodes it
+ * read and those among them it deleted.
  *
  * @param nodes the stored nodes read
  * @param deletedNodes the nodes deleted, outside the reconstruction chains of the finalized anchor

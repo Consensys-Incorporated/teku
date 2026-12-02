@@ -25,6 +25,7 @@ import tech.pegasys.teku.spec.datastructures.interop.MockStartValidatorKeyPairFa
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.DatabaseVersion;
+import tech.pegasys.teku.storage.server.StateDiffDagConfig;
 import tech.pegasys.teku.storage.server.StateStorageMode;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreConfiguration;
 import tech.pegasys.teku.storage.server.kvstore.schema.V6SchemaCombinedSnapshot;
@@ -46,6 +47,8 @@ public class FileBackedStorageSystemBuilder {
   private Path archiveDir;
   private long stateStorageFrequency = 1L;
   private boolean storeNonCanonicalBlocks = false;
+  private boolean stateDiffsEnabled = false;
+  private long stateDiffRetainedSlots = 0;
 
   private int stateRebuildTimeoutSeconds = 120;
 
@@ -56,7 +59,8 @@ public class FileBackedStorageSystemBuilder {
   }
 
   public StorageSystem build() {
-    final Database database = buildDatabase();
+    final StubMetricsSystem databaseMetricsSystem = new StubMetricsSystem();
+    final Database database = buildDatabase(databaseMetricsSystem);
 
     validate();
 
@@ -64,23 +68,24 @@ public class FileBackedStorageSystemBuilder {
         new MockStartValidatorKeyPairFactory().generateKeyPairs(0, numberOfValidators);
     return StorageSystem.create(
         database,
+        databaseMetricsSystem,
         createRestartSupplier(),
         storageMode,
-        storeConfig,
+        stateDiffsEnabled ? StorageSystem.requestingStateDiffs(storeConfig) : storeConfig,
         spec,
         ChainBuilder.create(spec, validatorKeys),
         stateRebuildTimeoutSeconds);
   }
 
-  private Database buildDatabase() {
+  private Database buildDatabase(final StubMetricsSystem metricsSystem) {
     return switch (version) {
-      case ROCKSDB_TREE -> createRocksDbTreeDatabase();
-      case LEVELDB_TREE -> createLevelDbTrieDatabase();
-      case LEVELDB2 -> createLevelDb2Database();
-      case LEVELDB1 -> createLevelDb1Database();
-      case V6 -> createV6Database();
-      case V5 -> createV5Database();
-      case V4 -> createV4Database();
+      case ROCKSDB_TREE -> createRocksDbTreeDatabase(metricsSystem);
+      case LEVELDB_TREE -> createLevelDbTrieDatabase(metricsSystem);
+      case LEVELDB2 -> createLevelDb2Database(metricsSystem);
+      case LEVELDB1 -> createLevelDb1Database(metricsSystem);
+      case V6 -> createV6Database(metricsSystem);
+      case V5 -> createV5Database(metricsSystem);
+      case V4 -> createV4Database(metricsSystem);
       default ->
           throw new UnsupportedOperationException("Unsupported database version: " + version);
     };
@@ -94,7 +99,9 @@ public class FileBackedStorageSystemBuilder {
         .storageMode(storageMode)
         .stateStorageFrequency(stateStorageFrequency)
         .storeConfig(storeConfig)
-        .numberOfValidators(numberOfValidators);
+        .numberOfValidators(numberOfValidators)
+        .stateDiffsEnabled(stateDiffsEnabled)
+        .stateDiffRetainedSlots(stateDiffRetainedSlots);
   }
 
   private void validate() {
@@ -111,6 +118,17 @@ public class FileBackedStorageSystemBuilder {
   public FileBackedStorageSystemBuilder storeNonCanonicalBlocks(
       final boolean storeNonCanonicalBlocks) {
     this.storeNonCanonicalBlocks = storeNonCanonicalBlocks;
+    return this;
+  }
+
+  public FileBackedStorageSystemBuilder stateDiffsEnabled(final boolean stateDiffsEnabled) {
+    this.stateDiffsEnabled = stateDiffsEnabled;
+    return this;
+  }
+
+  /** The retention window of an archive database with state diff storage, in slots. */
+  public FileBackedStorageSystemBuilder stateDiffRetainedSlots(final long stateDiffRetainedSlots) {
+    this.stateDiffRetainedSlots = stateDiffRetainedSlots;
     return this;
   }
 
@@ -156,12 +174,17 @@ public class FileBackedStorageSystemBuilder {
   }
 
   private StorageSystem.RestartedStorageSupplier createRestartSupplier() {
-    return (mode) -> copy().storageMode(mode).build();
+    return (mode, stateDiffs, retainedSlots) -> {
+      final FileBackedStorageSystemBuilder copy = copy().storageMode(mode);
+      stateDiffs.ifPresent(copy::stateDiffsEnabled);
+      retainedSlots.ifPresent(copy::stateDiffRetainedSlots);
+      return copy.build();
+    };
   }
 
-  private Database createLevelDb1Database() {
+  private Database createLevelDb1Database(final StubMetricsSystem metricsSystem) {
     return LevelDbDatabaseFactory.createLevelDb(
-        new StubMetricsSystem(),
+        metricsSystem,
         KvStoreConfiguration.v5HotDefaults()
             .withDatabaseDir(hotDir)
             .withPrunedSlotCompactionEnabled(true),
@@ -172,56 +195,60 @@ public class FileBackedStorageSystemBuilder {
         spec);
   }
 
-  private Database createV6Database() {
+  private Database createV6Database(final StubMetricsSystem metricsSystem) {
     KvStoreConfiguration configDefault = KvStoreConfiguration.v6SingleDefaults();
 
     final V6SchemaCombinedSnapshot schema = V6SchemaCombinedSnapshot.createV6(spec);
     return RocksDbDatabaseFactory.createV6(
-        new StubMetricsSystem(),
+        metricsSystem,
         configDefault.withDatabaseDir(hotDir).withPrunedSlotCompactionEnabled(true),
         schema,
         storageMode,
         stateStorageFrequency,
         storeNonCanonicalBlocks,
-        spec);
+        spec,
+        new StateDiffDagConfig(stateDiffsEnabled, stateDiffRetainedSlots));
   }
 
-  private Database createLevelDb2Database() {
+  private Database createLevelDb2Database(final StubMetricsSystem metricsSystem) {
     KvStoreConfiguration configDefault = KvStoreConfiguration.v6SingleDefaults();
     return LevelDbDatabaseFactory.createLevelDbV2(
-        new StubMetricsSystem(),
+        metricsSystem,
         configDefault.withDatabaseDir(hotDir).withPrunedSlotCompactionEnabled(true),
         storageMode,
         stateStorageFrequency,
         storeNonCanonicalBlocks,
-        spec);
+        spec,
+        new StateDiffDagConfig(stateDiffsEnabled, stateDiffRetainedSlots));
   }
 
-  private Database createRocksDbTreeDatabase() {
+  private Database createRocksDbTreeDatabase(final StubMetricsSystem metricsSystem) {
     KvStoreConfiguration configDefault = KvStoreConfiguration.v6SingleDefaults();
     return RocksDbDatabaseFactory.createV6Tree(
-        new StubMetricsSystem(),
+        metricsSystem,
         configDefault.withDatabaseDir(hotDir).withPrunedSlotCompactionEnabled(true),
         storageMode,
         storeNonCanonicalBlocks,
         10_000,
-        spec);
+        spec,
+        new StateDiffDagConfig(stateDiffsEnabled, stateDiffRetainedSlots));
   }
 
-  private Database createLevelDbTrieDatabase() {
+  private Database createLevelDbTrieDatabase(final StubMetricsSystem metricsSystem) {
     KvStoreConfiguration configDefault = KvStoreConfiguration.v6SingleDefaults();
     return LevelDbDatabaseFactory.createLevelDbTree(
-        new StubMetricsSystem(),
+        metricsSystem,
         configDefault.withDatabaseDir(hotDir).withPrunedSlotCompactionEnabled(true),
         storageMode,
         storeNonCanonicalBlocks,
         10_000,
-        spec);
+        spec,
+        new StateDiffDagConfig(stateDiffsEnabled, stateDiffRetainedSlots));
   }
 
-  private Database createV5Database() {
+  private Database createV5Database(final StubMetricsSystem metricsSystem) {
     return RocksDbDatabaseFactory.createV4(
-        new StubMetricsSystem(),
+        metricsSystem,
         KvStoreConfiguration.v5HotDefaults()
             .withDatabaseDir(hotDir)
             .withPrunedSlotCompactionEnabled(true),
@@ -232,9 +259,9 @@ public class FileBackedStorageSystemBuilder {
         spec);
   }
 
-  private Database createV4Database() {
+  private Database createV4Database(final StubMetricsSystem metricsSystem) {
     return RocksDbDatabaseFactory.createV4(
-        new StubMetricsSystem(),
+        metricsSystem,
         KvStoreConfiguration.v4Settings(hotDir).withPrunedSlotCompactionEnabled(true),
         KvStoreConfiguration.v4Settings(archiveDir),
         storageMode,

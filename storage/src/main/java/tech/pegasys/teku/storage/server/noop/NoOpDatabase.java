@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
@@ -51,6 +52,8 @@ import tech.pegasys.teku.storage.api.WeakSubjectivityState;
 import tech.pegasys.teku.storage.api.WeakSubjectivityUpdate;
 import tech.pegasys.teku.storage.archive.BlobSidecarsArchiver;
 import tech.pegasys.teku.storage.server.Database;
+import tech.pegasys.teku.storage.server.StateDiffPruneReport;
+import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
 
 public class NoOpDatabase implements Database {
 
@@ -78,6 +81,21 @@ public class NoOpDatabase implements Database {
   @Override
   public Optional<OnDiskStoreData> createMemoryStore() {
     return Optional.empty();
+  }
+
+  @Override
+  public boolean isStateDiffStorageActive() {
+    return false;
+  }
+
+  @Override
+  public StateDiffVerificationReport verifyStateDiffs() {
+    throw new IllegalStateException("State diff storage is not active");
+  }
+
+  @Override
+  public StateDiffPruneReport pruneStateDiffs(final Consumer<StateDiffPruneReport> progress) {
+    throw new IllegalStateException("State diff storage is not active");
   }
 
   @Override

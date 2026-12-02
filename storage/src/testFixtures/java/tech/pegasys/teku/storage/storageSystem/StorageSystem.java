@@ -16,6 +16,8 @@ package tech.pegasys.teku.storage.storageSystem;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.infrastructure.async.SyncAsyncRunner.SYNC_RUNNER;
 
+import java.util.Optional;
+import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.beacon.pow.api.TrackingEth1EventsChannel;
 import tech.pegasys.teku.dataproviders.lookup.BlindedExecutionPayloadProvider;
 import tech.pegasys.teku.dataproviders.lookup.ExecutionPayloadProvider;
@@ -49,6 +51,7 @@ public class StorageSystem implements AutoCloseable {
 
   private final TrackingChainHeadChannel chainHeadChannel;
   private final StubMetricsSystem metricsSystem;
+  private final StubMetricsSystem databaseMetricsSystem;
   private final RecentChainData recentChainData;
   private final StateStorageMode storageMode;
   private final CombinedChainDataClient combinedChainDataClient;
@@ -60,6 +63,7 @@ public class StorageSystem implements AutoCloseable {
 
   private StorageSystem(
       final StubMetricsSystem metricsSystem,
+      final StubMetricsSystem databaseMetricsSystem,
       final TrackingChainHeadChannel chainHeadChannel,
       final StateStorageMode storageMode,
       final ChainStorage chainStorage,
@@ -71,6 +75,7 @@ public class StorageSystem implements AutoCloseable {
       final BlobSidecarManager blobSidecarManager,
       final Spec spec) {
     this.metricsSystem = metricsSystem;
+    this.databaseMetricsSystem = databaseMetricsSystem;
     this.chainStorage = chainStorage;
     this.recentChainData = recentChainData;
     this.chainHeadChannel = chainHeadChannel;
@@ -86,8 +91,26 @@ public class StorageSystem implements AutoCloseable {
             this.recentChainData, this.chainBuilder, this.blobSidecarManager, spec, chainStorage);
   }
 
+  /**
+   * {@code storeConfig} requesting state diff storage, as the command line flag does: a chain
+   * started from an anchor then persists its hot states as state diff nodes.
+   */
+  static StoreConfig requestingStateDiffs(final StoreConfig storeConfig) {
+    return StoreConfig.builder()
+        .stateCacheSize(storeConfig.getStateCacheSize())
+        .epochStateCacheSize(storeConfig.getEpochStateCacheSize())
+        .blockCacheSize(storeConfig.getBlockCacheSize())
+        .checkpointStateCacheSize(storeConfig.getCheckpointStateCacheSize())
+        .hotStatePersistenceFrequencyInEpochs(storeConfig.getHotStatePersistenceFrequencyInEpochs())
+        .initialCanonicalBlockRoot(
+            storeConfig.getInitialCanonicalBlockRoot().map(Bytes32::toHexString).orElse(null))
+        .stateDiffsEnabled(true)
+        .build();
+  }
+
   static StorageSystem create(
       final Database database,
+      final StubMetricsSystem databaseMetricsSystem,
       final RestartedStorageSupplier restartedSupplier,
       final StateStorageMode storageMode,
       final StoreConfig storeConfig,
@@ -137,6 +160,7 @@ public class StorageSystem implements AutoCloseable {
     // Return storage system
     return new StorageSystem(
         metricsSystem,
+        databaseMetricsSystem,
         chainHeadChannel,
         storageMode,
         chainStorageServer,
@@ -155,6 +179,11 @@ public class StorageSystem implements AutoCloseable {
 
   public StubMetricsSystem getMetricsSystem() {
     return metricsSystem;
+  }
+
+  /** The metrics system {@link #database()} reports to, fresh for each database opened. */
+  public StubMetricsSystem getDatabaseMetricsSystem() {
+    return databaseMetricsSystem;
   }
 
   public RecentChainData recentChainData() {
@@ -190,12 +219,32 @@ public class StorageSystem implements AutoCloseable {
   }
 
   public StorageSystem restarted(final StateStorageMode storageMode) {
+    return restarted(storageMode, Optional.empty(), Optional.empty());
+  }
+
+  /** Restarts with state diff storage requested ({@code true}) or not by the configuration. */
+  public StorageSystem restartedWithStateDiffs(final boolean stateDiffsEnabled) {
+    return restarted(storageMode, Optional.of(stateDiffsEnabled), Optional.empty());
+  }
+
+  /**
+   * Restarts with another retention window for the finalized states of an archive database with
+   * state diff storage, in slots; 0 keeps all finalized history.
+   */
+  public StorageSystem restartedWithStateDiffRetainedSlots(final long stateDiffRetainedSlots) {
+    return restarted(storageMode, Optional.empty(), Optional.of(stateDiffRetainedSlots));
+  }
+
+  private StorageSystem restarted(
+      final StateStorageMode storageMode,
+      final Optional<Boolean> stateDiffsEnabled,
+      final Optional<Long> stateDiffRetainedSlots) {
     try {
       database.close();
     } catch (Exception e) {
       throw new RuntimeException(e);
     }
-    return restartedSupplier.restart(storageMode);
+    return restartedSupplier.restart(storageMode, stateDiffsEnabled, stateDiffRetainedSlots);
   }
 
   public CombinedChainDataClient combinedChainDataClient() {
@@ -216,6 +265,15 @@ public class StorageSystem implements AutoCloseable {
   }
 
   public interface RestartedStorageSupplier {
-    StorageSystem restart(final StateStorageMode storageMode);
+    /**
+     * @param stateDiffsEnabled the state diffs flag of the restarted database, or empty to keep the
+     *     current one
+     * @param stateDiffRetainedSlots the state diff retention window of the restarted database, or
+     *     empty to keep the current one
+     */
+    StorageSystem restart(
+        StateStorageMode storageMode,
+        Optional<Boolean> stateDiffsEnabled,
+        Optional<Long> stateDiffRetainedSlots);
   }
 }

@@ -221,16 +221,36 @@ public abstract class AbstractDatabaseTest {
       final StoreConfig storeConfig,
       final boolean storeNonCanonicalBlocks)
       throws IOException {
+    createStorageSystem(context, storageMode, storeConfig, storeNonCanonicalBlocks, 0);
+  }
+
+  /**
+   * @param stateDiffRetainedSlots the retention window of an archive database with state diff
+   *     storage, in slots; 0 keeps all finalized history
+   */
+  protected void createStorageSystem(
+      final DatabaseContext context,
+      final StateStorageMode storageMode,
+      final StoreConfig storeConfig,
+      final boolean storeNonCanonicalBlocks,
+      final long stateDiffRetainedSlots)
+      throws IOException {
     this.storageMode = storageMode;
     if (context.isInMemoryStorage()) {
       setDefaultStorage(
-          context.createInMemoryStorage(spec, storageMode, storeConfig, storeNonCanonicalBlocks));
+          context.createInMemoryStorage(
+              spec, storageMode, storeConfig, storeNonCanonicalBlocks, stateDiffRetainedSlots));
     } else {
       final Path tmpDir = Files.createTempDirectory("storageTest");
       tmpDirectories.add(tmpDir.toFile());
       setDefaultStorage(
           context.createFileBasedStorage(
-              spec, tmpDir, storageMode, storeConfig, storeNonCanonicalBlocks));
+              spec,
+              tmpDir,
+              storageMode,
+              storeConfig,
+              storeNonCanonicalBlocks,
+              stateDiffRetainedSlots));
     }
   }
 

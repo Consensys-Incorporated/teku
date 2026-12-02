@@ -41,7 +41,7 @@ public class StorageUpdate {
   private final Optional<Checkpoint> bestJustifiedCheckpoint;
   private final Map<Bytes32, SlotAndBlockRoot> stateRoots;
   private final Map<Bytes32, BlockAndCheckpoints> hotBlocks;
-  private final Map<Bytes32, BeaconState> hotStates;
+  private final Map<Bytes32, HotState> hotStates;
   private final Map<Bytes32, SignedBlindedExecutionPayloadEnvelope> blindedExecutionPayloads;
   private final Map<Bytes32, UInt64> deletedHotBlocks;
   private final Map<SlotAndBlockRoot, List<BlobSidecar>> blobSidecars;
@@ -62,7 +62,7 @@ public class StorageUpdate {
       final Optional<Checkpoint> justifiedCheckpoint,
       final Optional<Checkpoint> bestJustifiedCheckpoint,
       final Map<Bytes32, BlockAndCheckpoints> hotBlocks,
-      final Map<Bytes32, BeaconState> hotStates,
+      final Map<Bytes32, HotState> hotStates,
       final Map<Bytes32, SignedBlindedExecutionPayloadEnvelope> blindedExecutionPayloads,
       final Map<SlotAndBlockRoot, List<BlobSidecar>> blobSidecars,
       final Optional<UInt64> maybeEarliestBlobSidecarSlot,
@@ -149,7 +149,8 @@ public class StorageUpdate {
     return maybeEarliestBlobSidecarSlot;
   }
 
-  public Map<Bytes32, BeaconState> getHotStates() {
+  /** The hot states to persist by block root, each with its place in the state diff DAG if any. */
+  public Map<Bytes32, HotState> getHotStates() {
     return hotStates;
   }
 

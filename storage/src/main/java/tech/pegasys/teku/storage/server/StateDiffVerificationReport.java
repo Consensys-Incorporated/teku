@@ -50,8 +50,8 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
  *     reconstruction chain: no read serves them and no retention rule deletes them. Empty when the
  *     retained nodes are not defined: an archive database without a recorded window start. A
  *     warning only, not part of {@link #hasProblems()}: the node a fork child leaves for a
- *     canonical block outside any checkpoint chain stays behind once an archive window passes it by
- *     the hot or finalized chains
+ *     canonical block outside any checkpoint chain stays behind once an archive window passes it
+ *     (decisions log entry 96). {@link Database#pruneStateDiffs} deletes such nodes
  */
 public record StateDiffVerificationReport(
     long nodeCount,
