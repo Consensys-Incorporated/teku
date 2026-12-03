@@ -123,4 +123,25 @@ public class ValidatorIndexCacheTest {
     assertThat(validatorIndexCache.getLastCachedIndex()).isEqualTo(-1);
     assertThat(validatorIndexCache.getValidatorIndices().size()).isEqualTo(1);
   }
+
+  @Test
+  public void shouldAdvanceLastCachedIndexWhenScannedKeysWereAlreadyCached() {
+    final ValidatorIndexCache validatorIndexCache = new ValidatorIndexCache();
+    final SszList<Validator> validators = state.getValidators();
+    for (int i = 0; i < validators.size(); i++) {
+      validatorIndexCache.invalidateWithNewValue(validators.get(i).getPublicKey(), i);
+    }
+
+    assertThat(validatorIndexCache.getValidatorIndex(state, missingPublicKey)).isEmpty();
+    assertThat(validatorIndexCache.getLastCachedIndex()).isEqualTo(validators.size() - 1);
+  }
+
+  @Test
+  public void shouldKeepScanningStateWithNoOpInstance() {
+    final ValidatorIndexCache validatorIndexCache = ValidatorIndexCache.NO_OP_INSTANCE;
+
+    assertThat(validatorIndexCache.getValidatorIndex(state, missingPublicKey)).isEmpty();
+    assertThat(validatorIndexCache.getLastCachedIndex()).isEqualTo(-1);
+    assertThat(validatorIndexCache.getValidatorIndex(state, publicKeyAt(0))).contains(0);
+  }
 }

@@ -92,9 +92,11 @@ public class ValidatorIndexCache {
         return Optional.of(i);
       }
     }
-    if (initialCacheSize < getCacheSize()) {
-      // Every index of this state is now cached. The cache size can be larger, because entries
-      // of other states may already be cached, so it does not bound the scanned indices.
+    // Every index of this state is now cached, even if the scan added no new entries because they
+    // were already cached by index. The cache size can be larger, because entries of other states
+    // may already be cached, so it does not bound the scanned indices. The no-op instance caches
+    // nothing, so it must keep scanning.
+    if (!(validatorIndices instanceof NoOpCache)) {
       updateLastIndex(validatorList.size() - 1);
     }
     return Optional.empty();
