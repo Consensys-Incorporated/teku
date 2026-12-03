@@ -60,6 +60,10 @@ public interface DataColumnSidecarUtil {
   boolean isBlockParentSeen(
       DataColumnSidecar dataColumnSidecar, Function<Bytes32, Boolean> isBlockRootSeen);
 
+  /** Checks the sidecar's own block against the known invalid blocks, where the fork requires. */
+  Optional<DataColumnSidecarValidationError> validateBlock(
+      DataColumnSidecar dataColumnSidecar, Map<Bytes32, BlockImportResult> invalidBlockRoots);
+
   boolean isBlockSeen(
       DataColumnSidecar dataColumnSidecar, Function<Bytes32, Boolean> isBlockRootSeen);
 
