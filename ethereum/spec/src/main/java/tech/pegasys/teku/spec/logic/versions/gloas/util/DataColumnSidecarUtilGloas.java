@@ -60,10 +60,22 @@ public class DataColumnSidecarUtilGloas implements DataColumnSidecarUtil {
     this.miscHelpersGloas = miscHelpersGloas;
   }
 
+  /**
+   * Perform slot timing gossip validation checks. Gossip rule: [IGNORE] The sidecar is not from a
+   * future slot (MAY be queued for processing at the appropriate slot).
+   *
+   * @param dataColumnSidecar the data column sidecar to validate
+   * @param isSlotFromFuture function to check if a slot is from the future
+   * @return validation result, empty if it passes
+   */
   @Override
   public Optional<DataColumnSidecarValidationError> performSlotTimingValidation(
       final DataColumnSidecar dataColumnSidecar, final Predicate<UInt64> isSlotFromFuture) {
-    // Non applicable for Gloas
+    if (isSlotFromFuture.test(dataColumnSidecar.getSlot())) {
+      return Optional.of(
+          DataColumnSidecarValidationError.BadTiming.format(
+              "DataColumnSidecar slot %s is from the future", dataColumnSidecar.getSlot()));
+    }
     return Optional.empty();
   }
 
@@ -81,11 +93,42 @@ public class DataColumnSidecarUtilGloas implements DataColumnSidecarUtil {
     return true;
   }
 
+  @Override
+  public Optional<DataColumnSidecarValidationError> validateParentBlockIsNotInvalid(
+      final DataColumnSidecar dataColumnSidecar,
+      final Map<Bytes32, BlockImportResult> invalidBlockRoots) {
+    // Not applicable to Gloas as sidecars don't contain block headers with parent references.
+    return Optional.empty();
+  }
+
   /**
-   * Check if the referenced block has been seen. Gossip rule: [IGNORE] A valid block for the
-   * sidecar's slot has been seen (via gossip or non-gossip sources). If not yet seen, a client MUST
-   * queue the sidecar for deferred validation and possible processing once the block is received or
-   * retrieved.
+   * Validate that the referenced block is not known to be invalid. Gossip rule: [REJECT] The block
+   * for the sidecar passes validation.
+   *
+   * <p>Invalid blocks are never imported, so this has to be checked before {@link #isBlockSeen}.
+   *
+   * @param dataColumnSidecar the data column sidecar to validate
+   * @param invalidBlockRoots map of invalid block roots
+   * @return validation result, empty if it passes
+   */
+  @Override
+  public Optional<DataColumnSidecarValidationError> validateBlock(
+      final DataColumnSidecar dataColumnSidecar,
+      final Map<Bytes32, BlockImportResult> invalidBlockRoots) {
+    final Bytes32 beaconBlockRoot = dataColumnSidecar.getBeaconBlockRoot();
+    if (invalidBlockRoots.containsKey(beaconBlockRoot)) {
+      return Optional.of(
+          DataColumnSidecarValidationError.Critical.format(
+              "DataColumnSidecar's beacon_block_root %s is an invalid block", beaconBlockRoot));
+    }
+    return Optional.empty();
+  }
+
+  /**
+   * Check if the referenced block has been seen. Gossip rule: [IGNORE] A block for the sidecar has
+   * been seen (via gossip or non-gossip sources). If not yet seen, a client MAY queue the sidecar
+   * until the block is retrieved, and SHOULD queue at least one sidecar per peer per subnet. Teku
+   * does not queue: the sidecar is dropped.
    *
    * @param dataColumnSidecar the data column sidecar to validate
    * @param isBlockRootSeen function to check if a block root has been seen
@@ -114,7 +157,7 @@ public class DataColumnSidecarUtilGloas implements DataColumnSidecarUtil {
     if (blockSlot.isEmpty()) {
       return Optional.of(
           DataColumnSidecarValidationError.BadTiming.format(
-              "DataColumnSidecar's beacon_block_root %s does not correspond to a known block. It will be saved for future processing",
+              "DataColumnSidecar's beacon_block_root %s does not correspond to a known block",
               beaconBlockRoot));
     }
     if (!blockSlot.get().equals(dataColumnSidecar.getSlot())) {
