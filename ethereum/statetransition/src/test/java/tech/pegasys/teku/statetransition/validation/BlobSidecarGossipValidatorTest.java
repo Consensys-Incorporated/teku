@@ -205,6 +205,17 @@ public class BlobSidecarGossipValidatorTest {
   }
 
   @TestTemplate
+  void shouldRejectWhenParentBlockInvalidAndNotImported() {
+    // invalid blocks are never imported, so the parent is not available
+    invalidBlocks.put(blockParentRoot, BlockImportResult.FAILED_INVALID_ANCESTRY);
+    when(gossipValidationHelper.isBlockAvailable(blockParentRoot)).thenReturn(false);
+    when(gossipValidationHelper.getSlotForBlockRoot(blockParentRoot)).thenReturn(Optional.empty());
+
+    SafeFutureAssert.assertThatSafeFuture(blobSidecarValidator.validate(blobSidecar))
+        .isCompletedWithValueMatching(InternalValidationResult::isReject);
+  }
+
+  @TestTemplate
   void shouldRejectWhenParentSlotIsGreater() {
     when(gossipValidationHelper.getSlotForBlockRoot(blockParentRoot))
         .thenReturn(Optional.of(parentSlot.plus(1)));
