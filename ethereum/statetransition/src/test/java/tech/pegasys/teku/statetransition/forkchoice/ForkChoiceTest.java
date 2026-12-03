@@ -1779,6 +1779,22 @@ class ForkChoiceTest {
   }
 
   @Test
+  void prepareForBlockProduction_shouldUseLiveTimeWhenStoreIsOutsideTolerance() {
+    final UInt64 slotStartTimeMillis =
+        spec.computeTimeMillisAtSlot(ONE, recentChainData.getGenesisTimeMillis());
+    storageSystem
+        .chainUpdater()
+        .setTimeMillis(slotStartTimeMillis.minus(BLOCK_CREATION_TOLERANCE_MS + 100));
+    when(timeProvider.getTimeInMillis())
+        .thenReturn(slotStartTimeMillis.minus(BLOCK_CREATION_TOLERANCE_MS));
+
+    assertThat(forkChoice.prepareForBlockProduction(ONE, BlockProductionPerformance.NOOP))
+        .isCompleted();
+    assertThat(recentChainData.getCurrentSlot()).contains(ONE);
+    verify(forkChoiceNotifier).onForkChoiceUpdated(any(), eq(Optional.of(ONE)));
+  }
+
+  @Test
   void prepareForBlockProduction_NotYetInProposalSlotShouldRunOnTickWhenWithinTolerance() {
     final UInt64 newTime =
         spec.computeTimeMillisAtSlot(ONE, recentChainData.getGenesisTimeMillis())
@@ -1844,7 +1860,9 @@ class ForkChoiceTest {
     assertThat(proposerHeadNode.blockRoot()).isEqualTo(proposerHead.getRoot());
 
     final RecentChainData recentChainDataSpy = spy(recentChainData);
-    doReturn(proposerHeadNode).when(recentChainDataSpy).getProposerHead(any(), eq(proposalSlot));
+    doReturn(proposerHeadNode)
+        .when(recentChainDataSpy)
+        .getProposerHead(any(), eq(proposalSlot), any());
     recentChainData = recentChainDataSpy;
 
     final LateBlockReorgPreparationHandler lateBlockReorgPreparationHandler =

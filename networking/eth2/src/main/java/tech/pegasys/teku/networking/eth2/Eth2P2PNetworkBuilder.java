@@ -294,6 +294,7 @@ public class Eth2P2PNetworkBuilder {
           new GossipForkSubscriptionsPhase0(
               forkAndSpecMilestone.getFork(),
               spec,
+              timeProvider,
               asyncRunner,
               metricsSystem,
               network,
@@ -310,6 +311,7 @@ public class Eth2P2PNetworkBuilder {
           new GossipForkSubscriptionsAltair(
               forkAndSpecMilestone.getFork(),
               spec,
+              timeProvider,
               asyncRunner,
               metricsSystem,
               network,
@@ -330,6 +332,7 @@ public class Eth2P2PNetworkBuilder {
           new GossipForkSubscriptionsBellatrix(
               forkAndSpecMilestone.getFork(),
               spec,
+              timeProvider,
               asyncRunner,
               metricsSystem,
               network,
@@ -350,6 +353,7 @@ public class Eth2P2PNetworkBuilder {
           new GossipForkSubscriptionsCapella(
               forkAndSpecMilestone.getFork(),
               spec,
+              timeProvider,
               asyncRunner,
               metricsSystem,
               network,
@@ -371,6 +375,7 @@ public class Eth2P2PNetworkBuilder {
           new GossipForkSubscriptionsDeneb(
               forkAndSpecMilestone.getFork(),
               spec,
+              timeProvider,
               asyncRunner,
               metricsSystem,
               network,
@@ -393,6 +398,7 @@ public class Eth2P2PNetworkBuilder {
           new GossipForkSubscriptionsElectra(
               forkAndSpecMilestone.getFork(),
               spec,
+              timeProvider,
               asyncRunner,
               metricsSystem,
               network,
@@ -417,6 +423,7 @@ public class Eth2P2PNetworkBuilder {
           new GossipForkSubscriptionsFulu(
               forkAndSpecMilestone.getFork(),
               spec,
+              timeProvider,
               asyncRunner,
               metricsSystem,
               network,
@@ -444,6 +451,7 @@ public class Eth2P2PNetworkBuilder {
           new GossipForkSubscriptionsGloas(
               forkAndSpecMilestone.getFork(),
               spec,
+              timeProvider,
               asyncRunner,
               metricsSystem,
               network,
@@ -484,6 +492,7 @@ public class Eth2P2PNetworkBuilder {
           new GossipForkSubscriptionsFuluBpo(
               forkAndSpecMilestone.getFork(),
               spec,
+              timeProvider,
               asyncRunner,
               metricsSystem,
               network,
@@ -512,6 +521,7 @@ public class Eth2P2PNetworkBuilder {
           new GossipForkSubscriptionsGloasBpo(
               forkAndSpecMilestone.getFork(),
               spec,
+              timeProvider,
               asyncRunner,
               metricsSystem,
               network,

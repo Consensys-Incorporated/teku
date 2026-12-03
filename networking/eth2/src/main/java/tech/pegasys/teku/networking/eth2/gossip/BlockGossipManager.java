@@ -18,6 +18,7 @@ import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
+import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.networking.eth2.gossip.encoding.GossipEncoding;
 import tech.pegasys.teku.networking.eth2.gossip.topics.GossipTopicName;
 import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
@@ -41,6 +42,7 @@ public class BlockGossipManager extends AbstractGossipManager<SignedBeaconBlock>
   public BlockGossipManager(
       final RecentChainData recentChainData,
       final Spec spec,
+      final TimeProvider timeProvider,
       final MetricsSystem metricsSystem,
       final AsyncRunner asyncRunner,
       final GossipNetwork gossipNetwork,
@@ -66,7 +68,7 @@ public class BlockGossipManager extends AbstractGossipManager<SignedBeaconBlock>
         spec.getNetworkingConfig(),
         GossipFailureLogger.createNonSuppressing(GossipTopicName.BEACON_BLOCK.toString()),
         debugDataDumper,
-        new FarFutureBlockFilter(spec, recentChainData, metricsSystem),
+        new FarFutureBlockFilter(spec, timeProvider, recentChainData, metricsSystem),
         new GossipInFlightLimiter(
             metricsSystem,
             GossipTopicName.BEACON_BLOCK.toString(),

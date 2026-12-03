@@ -177,7 +177,10 @@ class AggregateAttestationValidatorTest {
                 spec,
                 signatureVerifier,
                 new GossipValidationHelper(
-                    spec, storageSystem.recentChainData(), new StubMetricsSystem()),
+                    spec,
+                    () -> storageSystem.recentChainData().getStore().getTimeInMillis(),
+                    storageSystem.recentChainData(),
+                    new StubMetricsSystem()),
                 Map.of()),
             signatureVerifier);
   }

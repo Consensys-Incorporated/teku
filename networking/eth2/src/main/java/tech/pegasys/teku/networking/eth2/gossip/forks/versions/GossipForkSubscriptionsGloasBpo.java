@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
+import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.encoding.GossipEncoding;
 import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
@@ -52,6 +53,7 @@ public class GossipForkSubscriptionsGloasBpo extends GossipForkSubscriptionsGloa
   public GossipForkSubscriptionsGloasBpo(
       final Fork fork,
       final Spec spec,
+      final TimeProvider timeProvider,
       final AsyncRunner asyncRunner,
       final MetricsSystem metricsSystem,
       final DiscoveryNetwork<?> discoveryNetwork,
@@ -89,6 +91,7 @@ public class GossipForkSubscriptionsGloasBpo extends GossipForkSubscriptionsGloa
     super(
         fork,
         spec,
+        timeProvider,
         asyncRunner,
         metricsSystem,
         discoveryNetwork,

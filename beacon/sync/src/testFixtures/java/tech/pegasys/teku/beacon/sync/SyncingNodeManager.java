@@ -42,7 +42,6 @@ import tech.pegasys.teku.infrastructure.collections.LimitedMap;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
 import tech.pegasys.teku.infrastructure.metrics.SettableLabelledGauge;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
-import tech.pegasys.teku.infrastructure.time.SystemTimeProvider;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.Eth2P2PNetwork;
@@ -134,11 +133,13 @@ public class SyncingNodeManager {
 
     final MetricsSystem metricsSystem = new StubMetricsSystem();
     final PoolFactory poolFactory = new PoolFactory(metricsSystem);
+    // setSlot drives the simulation clock for import, gossip validation and the network prefilter.
+    final TimeProvider timeProvider = () -> recentChainData.getStore().getTimeInMillis();
 
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
-            () -> recentChainData.getStore().getTimeInMillis(),
+            timeProvider,
             new InlineEventThread(),
             recentChainData,
             new NoopForkChoiceNotifier(),
@@ -151,11 +152,10 @@ public class SyncingNodeManager {
     final BlockGossipValidator blockGossipValidator =
         new BlockGossipValidator(
             spec,
-            new GossipValidationHelper(spec, recentChainData, metricsSystem),
+            new GossipValidationHelper(spec, timeProvider, recentChainData, metricsSystem),
             receivedBlockEventsChannelPublisher);
     final BlockValidator blockValidator = new BlockValidator(blockGossipValidator);
 
-    final TimeProvider timeProvider = new SystemTimeProvider();
     final PendingBlockPool pendingBlockPool = poolFactory.createPendingBlockPool(spec);
     final PendingPool<SignedBeaconBlock> pendingBlocks =
         pendingBlockPool.getBlocksWaitingForParent();
@@ -213,6 +213,7 @@ public class SyncingNodeManager {
         networkFactory
             .builder()
             .spec(spec)
+            .timeProvider(timeProvider)
             .eventChannels(eventChannels)
             .recentChainData(recentChainData)
             .gossipedBlockProcessor(blockManager::validateAndImportBlock);

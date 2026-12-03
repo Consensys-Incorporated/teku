@@ -302,7 +302,11 @@ public class ForkChoiceTestExecutor implements TestExecutor {
     final Map<Bytes32, BlockImportResult> invalidBlockRoots = new HashMap<>();
     final Set<Bytes32> blockRootsWithInvalidExecutionPayload = new HashSet<>();
     final GossipValidationHelper gossipValidationHelper =
-        new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem());
+        new GossipValidationHelper(
+            spec,
+            () -> recentChainData.getStore().getTimeInMillis(),
+            recentChainData,
+            storageSystem.getMetricsSystem());
     final Optional<AttestationValidator> maybeAttestationValidator =
         testDefinition.getTestType().equals("fork_choice/on_attestation")
             ? Optional.of(
@@ -857,7 +861,8 @@ public class ForkChoiceTestExecutor implements TestExecutor {
             final ForkChoiceNode proposerHead =
                 recentChainData.getProposerHead(
                     ForkChoiceNode.createBase(expectedProposerHead),
-                    recentChainData.getHeadSlot().increment());
+                    recentChainData.getHeadSlot().increment(),
+                    store.getTimeInMillis());
             assertThat(proposerHead.blockRoot())
                 .describedAs("get_proposer_head")
                 .isEqualTo(expectedProposerHead);

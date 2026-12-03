@@ -537,7 +537,10 @@ class ForkChoiceUtilTest {
     final ReorgTestSetup setup = new ReorgTestSetup();
     when(setup.store.getTimeInMillis()).thenReturn(setup.genesisTimeMillis.plus(millisPerSlot));
 
-    assertThat(setup.baseForkChoiceUtil.isProposingOnTime(setup.store, slot)).isTrue();
+    assertThat(
+            setup.baseForkChoiceUtil.isProposingOnTime(
+                setup.store, slot, setup.store.getTimeInMillis()))
+        .isTrue();
   }
 
   @Test
@@ -546,7 +549,10 @@ class ForkChoiceUtilTest {
     when(setup.store.getTimeInMillis())
         .thenReturn(setup.genesisTimeMillis.plus(millisPerSlot + 1001));
 
-    assertThat(setup.baseForkChoiceUtil.isProposingOnTime(setup.store, slot)).isFalse();
+    assertThat(
+            setup.baseForkChoiceUtil.isProposingOnTime(
+                setup.store, slot, setup.store.getTimeInMillis()))
+        .isFalse();
   }
 
   @Test
@@ -556,7 +562,10 @@ class ForkChoiceUtilTest {
     setup.context.setBlockTimeliness(setup.signedBlockAndState.getRoot(), true);
 
     final ForkChoiceNode head = ForkChoiceNode.createBase(setup.signedBlockAndState.getRoot());
-    assertThat(setup.harness.getProposerHead(setup.context, head, UInt64.ONE)).isEqualTo(head);
+    assertThat(
+            setup.harness.getProposerHead(
+                setup.context, head, UInt64.ONE, setup.store.getTimeInMillis()))
+        .isEqualTo(head);
   }
 
   @Test
@@ -568,7 +577,10 @@ class ForkChoiceUtilTest {
         .thenReturn(Optional.of(dataStructureUtil.randomBytes32()));
 
     final ForkChoiceNode head = ForkChoiceNode.createBase(setup.signedBlockAndState.getRoot());
-    assertThat(setup.harness.getProposerHead(setup.context, head, UInt64.ONE)).isEqualTo(head);
+    assertThat(
+            setup.harness.getProposerHead(
+                setup.context, head, UInt64.ONE, setup.store.getTimeInMillis()))
+        .isEqualTo(head);
   }
 
   @Test
@@ -587,7 +599,9 @@ class ForkChoiceUtilTest {
         ForkChoiceNode.createBase(setup.signedBlockAndState.getParentRoot());
     when(setup.forkChoiceStrategy.getParentBeaconBlockNode(head)).thenReturn(Optional.of(parent));
 
-    assertThat(setup.harness.getProposerHead(setup.context, head, UInt64.valueOf(2)))
+    assertThat(
+            setup.harness.getProposerHead(
+                setup.context, head, UInt64.valueOf(2), setup.store.getTimeInMillis()))
         .isEqualTo(parent);
   }
 
@@ -603,7 +617,9 @@ class ForkChoiceUtilTest {
     setup.harness.parentStrong = false;
 
     final ForkChoiceNode head = ForkChoiceNode.createBase(setup.signedBlockAndState.getRoot());
-    assertThat(setup.harness.getProposerHead(setup.context, head, UInt64.valueOf(2)))
+    assertThat(
+            setup.harness.getProposerHead(
+                setup.context, head, UInt64.valueOf(2), setup.store.getTimeInMillis()))
         .isEqualTo(head);
   }
 
@@ -617,7 +633,8 @@ class ForkChoiceUtilTest {
             setup.harness.shouldOverrideForkChoiceUpdate(
                 setup.context,
                 setup.signedBlockAndState.getRoot(),
-                setup.signedBlockAndState.getSlot()))
+                setup.signedBlockAndState.getSlot(),
+                setup.store.getTimeInMillis()))
         .isFalse();
   }
 
@@ -634,7 +651,8 @@ class ForkChoiceUtilTest {
             setup.harness.shouldOverrideForkChoiceUpdate(
                 setup.context,
                 setup.signedBlockAndState.getRoot(),
-                setup.signedBlockAndState.getSlot()))
+                setup.signedBlockAndState.getSlot(),
+                setup.store.getTimeInMillis()))
         .isFalse();
   }
 
@@ -657,7 +675,8 @@ class ForkChoiceUtilTest {
             setup.harness.shouldOverrideForkChoiceUpdate(
                 setup.context,
                 setup.signedBlockAndState.getRoot(),
-                setup.signedBlockAndState.getSlot()))
+                setup.signedBlockAndState.getSlot(),
+                setup.store.getTimeInMillis()))
         .isTrue();
   }
 

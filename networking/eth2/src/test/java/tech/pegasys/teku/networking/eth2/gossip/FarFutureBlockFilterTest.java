@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.p2p.gossip.PreparedGossipMessage.DecodedMessagePrefix;
 import tech.pegasys.teku.spec.Spec;
@@ -38,6 +39,7 @@ class FarFutureBlockFilterTest {
   private Spec spec;
   private DataStructureUtil dataStructureUtil;
   private StorageSystem storageSystem;
+  private StubTimeProvider timeProvider;
   private FarFutureBlockFilter filter;
 
   @BeforeEach
@@ -47,7 +49,12 @@ class FarFutureBlockFilterTest {
     storageSystem = InMemoryStorageSystemBuilder.buildDefault(spec);
     storageSystem.chainUpdater().initializeGenesis();
     storageSystem.chainUpdater().setCurrentSlot(CURRENT_SLOT);
-    filter = new FarFutureBlockFilter(spec, storageSystem.recentChainData(), metricsSystem);
+    timeProvider =
+        StubTimeProvider.withTimeInMillis(
+            storageSystem.recentChainData().getStore().getTimeInMillis());
+    filter =
+        new FarFutureBlockFilter(
+            spec, timeProvider, storageSystem.recentChainData(), metricsSystem);
   }
 
   @TestTemplate
@@ -94,7 +101,8 @@ class FarFutureBlockFilterTest {
     final UInt64 nextSlotStartMillis =
         spec.computeTimeMillisAtSlot(
             CURRENT_SLOT.plus(1), storageSystem.recentChainData().getGenesisTimeMillis());
-    storageSystem.chainUpdater().setTimeMillis(nextSlotStartMillis.minus(1));
+    timeProvider.advanceTimeByMillis(
+        nextSlotStartMillis.minus(1).minus(timeProvider.getTimeInMillis()));
 
     assertThat(
             filter.shouldProcess(
@@ -110,6 +118,27 @@ class FarFutureBlockFilterTest {
         .isFalse();
     assertThat(filter.shouldProcess(blockPrefix(UInt64.valueOf(1_000_000)))).isFalse();
     assertThat(getIgnoredCount()).isEqualTo(2);
+  }
+
+  @TestTemplate
+  void shouldProcess_shouldUseLiveClockAtToleranceBoundaryWhileStoreTimeIsStale() {
+    final UInt64 storeTimeMillis = storageSystem.recentChainData().getStore().getTimeInMillis();
+    final Bytes block =
+        blockPrefix(CURRENT_SLOT.plus(FutureBlockPool.FUTURE_SLOT_TOLERANCE).increment());
+    final UInt64 earliestAllowedTimeMillis =
+        spec.computeTimeMillisAtSlot(
+                CURRENT_SLOT.increment(), storageSystem.recentChainData().getGenesisTimeMillis())
+            .minus(spec.getNetworkingConfig().getMaximumGossipClockDisparity());
+
+    timeProvider.advanceTimeByMillis(
+        earliestAllowedTimeMillis.decrement().minus(timeProvider.getTimeInMillis()));
+    assertThat(filter.shouldProcess(block)).isFalse();
+
+    timeProvider.advanceTimeByMillis(1);
+    assertThat(filter.shouldProcess(block)).isTrue();
+    assertThat(getIgnoredCount()).isEqualTo(1);
+    assertThat(storageSystem.recentChainData().getStore().getTimeInMillis())
+        .isEqualTo(storeTimeMillis);
   }
 
   @TestTemplate

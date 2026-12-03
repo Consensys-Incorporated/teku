@@ -81,6 +81,7 @@ public class GossipForkSubscriptionsGloasTest {
     return new GossipForkSubscriptionsGloas(
         fork,
         spec,
+        () -> recentChainData.getStore().getTimeInMillis(),
         new StubAsyncRunner(),
         new StubMetricsSystem(),
         discoveryNetwork,

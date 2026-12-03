@@ -198,7 +198,11 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
             .map(checkpoint -> checkpoint.toCheckpoint(testDefinition, spec));
 
     final GossipValidationHelper gossipValidationHelper =
-        new GossipValidationHelper(spec, ctx.recentChainData, ctx.metricsSystem) {
+        new GossipValidationHelper(
+            spec,
+            () -> ctx.recentChainData.getStore().getTimeInMillis(),
+            ctx.recentChainData,
+            ctx.metricsSystem) {
           @Override
           public UInt64 getCurrentTimeMillis() {
             return validationTimeMs[0];

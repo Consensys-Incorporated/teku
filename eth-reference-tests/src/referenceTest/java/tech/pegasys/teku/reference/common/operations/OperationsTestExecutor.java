@@ -32,7 +32,7 @@ import tech.pegasys.teku.infrastructure.ssz.SszData;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
 import tech.pegasys.teku.infrastructure.ssz.sos.SszMaxLengthExceededException;
-import tech.pegasys.teku.infrastructure.time.SystemTimeProvider;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.reference.TestExecutor;
@@ -548,7 +548,8 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
   public void checkBlockInclusionValidation(
       final TestDefinition testDefinition, final BeaconState state, final boolean expectInclusion) {
     final Spec spec = testDefinition.getSpec();
-    final TimeProvider timeProvider = new SystemTimeProvider();
+    final TimeProvider timeProvider =
+        StubTimeProvider.withTimeInSeconds(spec.computeTimeAtSlot(state, state.getSlot()));
     switch (operation) {
       case ATTESTER_SLASHING -> {
         final AttesterSlashing attesterSlashing = loadAttesterSlashing(testDefinition);
@@ -570,7 +571,10 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
                 null,
                 timeProvider,
                 new GossipValidationHelper(
-                    spec, MemoryOnlyRecentChainData.create(spec), new StubMetricsSystem()));
+                    spec,
+                    timeProvider,
+                    MemoryOnlyRecentChainData.create(spec),
+                    new StubMetricsSystem()));
         checkValidationForBlockInclusion(
             voluntaryExitValidator, state, voluntaryExit, expectInclusion);
       }

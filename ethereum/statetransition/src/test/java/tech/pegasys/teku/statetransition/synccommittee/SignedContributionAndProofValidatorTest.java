@@ -69,7 +69,10 @@ class SignedContributionAndProofValidatorTest {
             syncCommitteeStateUtils,
             new SimpleSignatureVerificationService(),
             new GossipValidationHelper(
-                spec, storageSystem.recentChainData(), storageSystem.getMetricsSystem()));
+                spec,
+                () -> storageSystem.recentChainData().getStore().getTimeInMillis(),
+                storageSystem.recentChainData(),
+                storageSystem.getMetricsSystem()));
     return storageSystem.chainUpdater().initializeGenesis();
   }
 

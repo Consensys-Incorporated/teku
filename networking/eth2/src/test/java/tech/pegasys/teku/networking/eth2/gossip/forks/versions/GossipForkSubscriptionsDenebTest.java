@@ -74,6 +74,7 @@ public class GossipForkSubscriptionsDenebTest {
     return new GossipForkSubscriptionsDeneb(
         fork,
         spec,
+        () -> recentChainData.getStore().getTimeInMillis(),
         new StubAsyncRunner(),
         new StubMetricsSystem(),
         discoveryNetwork,

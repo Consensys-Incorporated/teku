@@ -202,7 +202,11 @@ public class GossipBeaconBlockTestExecutor implements TestExecutor {
     final BlockGossipValidator blockGossipValidator =
         new BlockGossipValidator(
             spec,
-            new GossipValidationHelper(spec, ctx.recentChainData, ctx.metricsSystem) {
+            new GossipValidationHelper(
+                spec,
+                () -> ctx.recentChainData.getStore().getTimeInMillis(),
+                ctx.recentChainData,
+                ctx.metricsSystem) {
               @Override
               public UInt64 getCurrentTimeMillis() {
                 return validationTimeMs[0];

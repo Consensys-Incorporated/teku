@@ -1359,7 +1359,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     }
     final UInt64 slotStartTimeMillis =
         spec.computeTimeMillisAtSlot(slot, recentChainData.getGenesisTimeMillis());
-    final UInt64 currentTime = recentChainData.getStore().getTimeInMillis();
+    final UInt64 currentTime = timeProvider.getTimeInMillis();
     // We haven't yet transitioned into this slot but will do very soon, so make it happen now
     if (!currentTime
         .plus(BLOCK_CREATION_TOLERANCE_MS)
@@ -1486,7 +1486,8 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     }
     final Bytes32 canonicalRoot = canonicalHead.getRoot();
     final ForkChoiceNode proposerHead =
-        recentChainData.getProposerHead(canonicalHead.getForkChoiceNode(), slot);
+        recentChainData.getProposerHead(
+            canonicalHead.getForkChoiceNode(), slot, timeProvider.getTimeInMillis());
     if (proposerHead.equals(canonicalHead.getForkChoiceNode())) {
       return Optional.empty();
     }

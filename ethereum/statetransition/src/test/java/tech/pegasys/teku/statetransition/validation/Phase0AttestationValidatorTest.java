@@ -80,7 +80,12 @@ public class Phase0AttestationValidatorTest extends AbstractAttestationValidator
     final StateAndBlockSummary head = storageSystem.getChainHead();
     final Attestation attestation = attestationGenerator.validAttestation(head);
     final GossipValidationHelper gossipValidationHelper =
-        spy(new GossipValidationHelper(spec, recentChainData, new StubMetricsSystem()));
+        spy(
+            new GossipValidationHelper(
+                spec,
+                () -> recentChainData.getStore().getTimeInMillis(),
+                recentChainData,
+                new StubMetricsSystem()));
     doReturn(false)
         .when(gossipValidationHelper)
         .currentFinalizedCheckpointIsAncestorOfAttestationBlock(

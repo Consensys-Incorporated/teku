@@ -36,6 +36,7 @@ import tech.pegasys.teku.bls.BLS;
 import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.bls.BLSTestUtil;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -93,7 +94,11 @@ public class BlockGossipValidatorTest {
     blockGossipValidator =
         new BlockGossipValidator(
             spec,
-            new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem()),
+            new GossipValidationHelper(
+                spec,
+                () -> recentChainData.getStore().getTimeInMillis(),
+                recentChainData,
+                storageSystem.getMetricsSystem()),
             receivedBlockEventsChannelPublisher);
   }
 
@@ -138,6 +143,32 @@ public class BlockGossipValidatorTest {
 
     assertThat(blockGossipValidator.validate(block, true))
         .isCompletedWithValueMatching(InternalValidationResult::isSaveForFuture);
+  }
+
+  @TestTemplate
+  void shouldAcceptFutureBlockWhenLiveClockAdvancesWhileStoreTimeIsStale() {
+    final UInt64 storeTimeMillis = recentChainData.getStore().getTimeInMillis();
+    final UInt64 nextSlot = recentChainData.getHeadSlot().increment();
+    final SignedBeaconBlock block =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    final UInt64 earliestAllowedTimeMillis =
+        spec.computeTimeMillisAtSlot(nextSlot, recentChainData.getGenesisTimeMillis())
+            .minus(spec.getNetworkingConfig().getMaximumGossipClockDisparity());
+    final StubTimeProvider timeProvider =
+        StubTimeProvider.withTimeInMillis(earliestAllowedTimeMillis.decrement());
+    final BlockGossipValidator validator =
+        new BlockGossipValidator(
+            spec,
+            new GossipValidationHelper(
+                spec, timeProvider, recentChainData, storageSystem.getMetricsSystem()),
+            receivedBlockEventsChannelPublisher);
+
+    assertThat(validator.validate(block, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isSaveForFuture);
+
+    timeProvider.advanceTimeByMillis(1);
+    assertResultIsAccept(block, validator.validate(block, true));
+    assertThat(recentChainData.getStore().getTimeInMillis()).isEqualTo(storeTimeMillis);
   }
 
   @TestTemplate
@@ -329,7 +360,12 @@ public class BlockGossipValidatorTest {
    */
   private BlockGossipValidator validatorWithoutFinalizedValidators() {
     final GossipValidationHelper gossipValidationHelper =
-        spy(new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem()));
+        spy(
+            new GossipValidationHelper(
+                spec,
+                () -> recentChainData.getStore().getTimeInMillis(),
+                recentChainData,
+                storageSystem.getMetricsSystem()));
     doReturn(new DataStructureUtil(spec).randomBeaconState(0))
         .when(gossipValidationHelper)
         .getLatestFinalizedState();
@@ -350,6 +386,7 @@ public class BlockGossipValidatorTest {
             forkTransitionSpec,
             new GossipValidationHelper(
                 forkTransitionSpec,
+                () -> forkTransitionStorageSystem.recentChainData().getStore().getTimeInMillis(),
                 forkTransitionStorageSystem.recentChainData(),
                 forkTransitionStorageSystem.getMetricsSystem()),
             mock(ReceivedBlockEventsChannel.class));
@@ -464,7 +501,10 @@ public class BlockGossipValidatorTest {
         new BlockGossipValidator(
             spec,
             new GossipValidationHelper(
-                spec, localRecentChainData, storageSystem.getMetricsSystem()),
+                spec,
+                () -> localRecentChainData.getStore().getTimeInMillis(),
+                localRecentChainData,
+                storageSystem.getMetricsSystem()),
             receivedBlockEventsChannelPublisher);
     chainUpdater.initializeGenesis();
 
@@ -506,7 +546,11 @@ public class BlockGossipValidatorTest {
     blockGossipValidator =
         new BlockGossipValidator(
             spec,
-            new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem()),
+            new GossipValidationHelper(
+                spec,
+                () -> recentChainData.getStore().getTimeInMillis(),
+                recentChainData,
+                storageSystem.getMetricsSystem()),
             receivedBlockEventsChannelPublisher);
 
     final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
@@ -531,7 +575,11 @@ public class BlockGossipValidatorTest {
     blockGossipValidator =
         new BlockGossipValidator(
             spec,
-            new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem()),
+            new GossipValidationHelper(
+                spec,
+                () -> recentChainData.getStore().getTimeInMillis(),
+                recentChainData,
+                storageSystem.getMetricsSystem()),
             receivedBlockEventsChannelPublisher);
 
     final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
@@ -581,7 +629,11 @@ public class BlockGossipValidatorTest {
     blockGossipValidator =
         new BlockGossipValidator(
             spec,
-            new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem()),
+            new GossipValidationHelper(
+                spec,
+                () -> recentChainData.getStore().getTimeInMillis(),
+                recentChainData,
+                storageSystem.getMetricsSystem()),
             receivedBlockEventsChannelPublisher);
 
     final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
@@ -663,6 +715,7 @@ public class BlockGossipValidatorTest {
     final GossipValidationHelper forkTransitionGossipValidationHelper =
         new GossipValidationHelper(
             forkTransitionSpec,
+            () -> forkTransitionStorageSystem.recentChainData().getStore().getTimeInMillis(),
             forkTransitionStorageSystem.recentChainData(),
             forkTransitionStorageSystem.getMetricsSystem());
     final BlockGossipValidator forkTransitionBlockGossipValidator =

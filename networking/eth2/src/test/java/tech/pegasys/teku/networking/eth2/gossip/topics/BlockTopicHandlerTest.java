@@ -42,6 +42,7 @@ public class BlockTopicHandlerTest extends AbstractTopicHandlerTest<SignedBeacon
     return new BlockGossipManager(
             recentChainData,
             spec,
+            () -> recentChainData.getStore().getTimeInMillis(),
             new StubMetricsSystem(),
             asyncRunner,
             gossipNetwork,

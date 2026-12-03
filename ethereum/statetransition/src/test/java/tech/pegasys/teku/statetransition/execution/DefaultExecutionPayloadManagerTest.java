@@ -42,6 +42,7 @@ import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.SafeFutureAssert;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -68,7 +69,8 @@ class DefaultExecutionPayloadManagerTest {
   private final Spec spec = TestSpecFactory.createMinimalGloas();
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
 
-  private final StubAsyncRunner asyncRunner = new StubAsyncRunner();
+  private final StubTimeProvider timeProvider = StubTimeProvider.withTimeInMillis(0);
+  private final StubAsyncRunner asyncRunner = new StubAsyncRunner(timeProvider);
 
   private final ExecutionPayloadGossipValidator executionPayloadGossipValidator =
       mock(ExecutionPayloadGossipValidator.class);
@@ -86,6 +88,7 @@ class DefaultExecutionPayloadManagerTest {
   private final DefaultExecutionPayloadManager executionPayloadManager =
       new DefaultExecutionPayloadManager(
           spec,
+          timeProvider,
           asyncRunner,
           executionPayloadGossipValidator,
           forkChoice,
@@ -191,6 +194,89 @@ class DefaultExecutionPayloadManagerTest {
   }
 
   @Test
+  public void shouldUseLiveClockForGossipPayloadDeadlineWhenStoreClockIsStale() {
+    givenValidationResult(signedExecutionPayload, ACCEPT);
+    givenSuccessfulImport(signedExecutionPayload);
+    timeProvider.advanceTimeByMillis(payloadDueDeadlineMillis(signedExecutionPayload).plus(1));
+
+    final SafeFuture<InternalValidationResult> resultFuture =
+        validateAndImport(signedExecutionPayload);
+    asyncRunner.executeDueActions();
+
+    assertThat(resultFuture).isCompletedWithValue(ACCEPT);
+    assertExecutionPayloadNotSeenBeforeDeadline(signedExecutionPayload);
+  }
+
+  @Test
+  public void shouldUseLiveClockForBroadcastPayloadDeadlineWhenStoreClockIsStale() {
+    givenValidationResult(signedExecutionPayload, ACCEPT);
+    givenSuccessfulImport(signedExecutionPayload);
+    timeProvider.advanceTimeByMillis(payloadDueDeadlineMillis(signedExecutionPayload).plus(1));
+
+    final SafeFuture<ValidateAndImportResult> resultFuture =
+        executionPayloadManager.validateAndImportExecutionPayloadForBroadcast(
+            signedExecutionPayload, Optional.empty());
+    asyncRunner.executeDueActions();
+
+    assertThat(resultFuture)
+        .isCompletedWithValueMatching(result -> result.validationResult().isAccept());
+    assertExecutionPayloadNotSeenBeforeDeadline(signedExecutionPayload);
+  }
+
+  @Test
+  public void shouldCaptureGossipReceiptTimeBeforeAsyncValidation() {
+    final SafeFuture<InternalValidationResult> validationResult = new SafeFuture<>();
+    when(executionPayloadGossipValidator.validate(signedExecutionPayload, Optional.empty()))
+        .thenReturn(validationResult);
+    givenSuccessfulImport(signedExecutionPayload);
+    timeProvider.advanceTimeByMillis(payloadDueDeadlineMillis(signedExecutionPayload).minus(1));
+
+    final SafeFuture<InternalValidationResult> resultFuture =
+        validateAndImport(signedExecutionPayload);
+    timeProvider.advanceTimeByMillis(2);
+    validationResult.complete(ACCEPT);
+    asyncRunner.executeDueActions();
+
+    assertThat(resultFuture).isCompletedWithValue(ACCEPT);
+    assertExecutionPayloadSeenBeforeDeadline(signedExecutionPayload);
+  }
+
+  @Test
+  public void shouldCaptureBroadcastReceiptTimeBeforeAsyncValidation() {
+    final SafeFuture<InternalValidationResult> validationResult = new SafeFuture<>();
+    when(executionPayloadGossipValidator.validate(signedExecutionPayload, Optional.empty()))
+        .thenReturn(validationResult);
+    givenSuccessfulImport(signedExecutionPayload);
+    timeProvider.advanceTimeByMillis(payloadDueDeadlineMillis(signedExecutionPayload).minus(1));
+
+    final SafeFuture<ValidateAndImportResult> resultFuture =
+        executionPayloadManager.validateAndImportExecutionPayloadForBroadcast(
+            signedExecutionPayload, Optional.empty());
+    timeProvider.advanceTimeByMillis(2);
+    validationResult.complete(ACCEPT);
+    asyncRunner.executeDueActions();
+
+    assertThat(resultFuture)
+        .isCompletedWithValueMatching(result -> result.validationResult().isAccept());
+    assertExecutionPayloadSeenBeforeDeadline(signedExecutionPayload);
+  }
+
+  @Test
+  public void shouldPreserveSuppliedArrivalTimestampWhenLiveClockHasPassedDeadline() {
+    givenValidationResult(signedExecutionPayload, ACCEPT);
+    givenSuccessfulImport(signedExecutionPayload);
+    timeProvider.advanceTimeByMillis(payloadDueDeadlineMillis(signedExecutionPayload).plus(1));
+
+    final SafeFuture<InternalValidationResult> resultFuture =
+        validateAndImport(
+            signedExecutionPayload, payloadDueDeadlineMillis(signedExecutionPayload).minus(1));
+    asyncRunner.executeDueActions();
+
+    assertThat(resultFuture).isCompletedWithValue(ACCEPT);
+    assertExecutionPayloadSeenBeforeDeadline(signedExecutionPayload);
+  }
+
+  @Test
   public void shouldNotMarkExecutionPayloadSeenBeforeDeadlineWhenReceivedAfterTheDeadline() {
     givenValidationResult(signedExecutionPayload, ACCEPT);
     givenSuccessfulImport(signedExecutionPayload);
@@ -277,9 +363,10 @@ class DefaultExecutionPayloadManagerTest {
     givenValidationResult(earlyExecutionPayload, SAVE_FOR_FUTURE);
     givenValidationResult(lateExecutionPayload, SAVE_FOR_FUTURE);
 
-    validateAndImportAndJoin(earlyExecutionPayload, UInt64.ZERO);
-    validateAndImportAndJoin(
-        lateExecutionPayload, payloadDueDeadlineMillis(lateExecutionPayload).plus(1));
+    timeProvider.advanceTimeByMillis(payloadDueDeadlineMillis(earlyExecutionPayload).minus(1));
+    assertThat(validateAndImport(earlyExecutionPayload)).isCompletedWithValue(SAVE_FOR_FUTURE);
+    timeProvider.advanceTimeByMillis(2);
+    assertThat(validateAndImport(lateExecutionPayload)).isCompletedWithValue(SAVE_FOR_FUTURE);
 
     givenValidationResult(earlyExecutionPayload, ACCEPT);
     givenSuccessfulImport(earlyExecutionPayload);
@@ -334,15 +421,38 @@ class DefaultExecutionPayloadManagerTest {
         signedExecutionPayloadForBlock(block);
     givenValidationResult(signedExecutionPayload, SAVE_FOR_FUTURE);
 
-    validateAndImportAndJoin(signedExecutionPayload, UInt64.ZERO);
+    timeProvider.advanceTimeByMillis(payloadDueDeadlineMillis(signedExecutionPayload).minus(1));
+    assertThat(validateAndImport(signedExecutionPayload)).isCompletedWithValue(SAVE_FOR_FUTURE);
 
     asyncRunner.executeDueActions();
     verifyNoInteractions(receivedExecutionPayloadEventsChannelPublisher);
 
+    timeProvider.advanceTimeByMillis(2);
     givenValidationResult(signedExecutionPayload, ACCEPT);
     givenSuccessfulImport(signedExecutionPayload);
     executionPayloadManager.onBlockImported(block, false);
 
+    asyncRunner.executeDueActions();
+
+    verify(receivedExecutionPayloadEventsChannelPublisher)
+        .onExecutionPayloadImported(signedExecutionPayload, false);
+    assertThat(publishedExecutionPayload).hasValue(signedExecutionPayload);
+    assertExecutionPayloadSeenBeforeDeadline(signedExecutionPayload);
+  }
+
+  @Test
+  public void shouldPreserveReceiptTimeWhenBlockArrivesDuringValidation() {
+    when(recentChainData.containsBlock(signedExecutionPayload.getBeaconBlockRoot()))
+        .thenReturn(true);
+    when(executionPayloadGossipValidator.validate(signedExecutionPayload, Optional.empty()))
+        .thenReturn(completedFuture(SAVE_FOR_FUTURE))
+        .thenReturn(completedFuture(ACCEPT));
+    givenSuccessfulImport(signedExecutionPayload);
+    timeProvider.advanceTimeByMillis(payloadDueDeadlineMillis(signedExecutionPayload).minus(1));
+
+    assertThat(validateAndImport(signedExecutionPayload)).isCompletedWithValue(SAVE_FOR_FUTURE);
+    timeProvider.advanceTimeByMillis(101);
+    asyncRunner.executeDueActions();
     asyncRunner.executeDueActions();
 
     verify(receivedExecutionPayloadEventsChannelPublisher)
@@ -391,7 +501,8 @@ class DefaultExecutionPayloadManagerTest {
     // a payload which did not arrive over gossip, for example one fetched by root, is recorded
     // when fork choice reports it available, which it only does once it verified the envelope
     final UInt64 beforeDeadline = payloadDueDeadlineMillis(signedExecutionPayload).minus(1);
-    when(store.getTimeInMillis()).thenReturn(beforeDeadline);
+    timeProvider.advanceTimeByMillis(beforeDeadline);
+    when(store.getTimeInMillis()).thenReturn(beforeDeadline.plus(2));
 
     reportAvailableToForkChoicePublisher(signedExecutionPayload);
 
@@ -403,7 +514,7 @@ class DefaultExecutionPayloadManagerTest {
   @Test
   public void shouldNotRecordPayloadReportedAvailableAfterDeadlineAsSeen() {
     final UInt64 afterDeadline = payloadDueDeadlineMillis(signedExecutionPayload).plus(1);
-    when(store.getTimeInMillis()).thenReturn(afterDeadline);
+    timeProvider.advanceTimeByMillis(afterDeadline);
 
     reportAvailableToForkChoicePublisher(signedExecutionPayload);
 
@@ -416,7 +527,7 @@ class DefaultExecutionPayloadManagerTest {
     // deadline, so the time it arrived is what counts
     final UInt64 beforeDeadline = payloadDueDeadlineMillis(signedExecutionPayload).minus(1);
     final UInt64 afterDeadline = payloadDueDeadlineMillis(signedExecutionPayload).plus(1000);
-    when(store.getTimeInMillis()).thenReturn(beforeDeadline);
+    timeProvider.advanceTimeByMillis(beforeDeadline);
 
     reportAvailableToForkChoicePublisher(signedExecutionPayload, Optional.of(afterDeadline));
 
@@ -427,7 +538,7 @@ class DefaultExecutionPayloadManagerTest {
   public void shouldNotRecordPayloadAsSeenBeforeForkChoiceReportsItAvailable() {
     // the envelope has not been verified at this point, so a forged one must not be recorded
     final UInt64 beforeDeadline = payloadDueDeadlineMillis(signedExecutionPayload).minus(1);
-    when(store.getTimeInMillis()).thenReturn(beforeDeadline);
+    timeProvider.advanceTimeByMillis(beforeDeadline);
     when(forkChoice.onExecutionPayloadEnvelope(
             eq(signedExecutionPayload), eq(executionLayer), any()))
         .thenReturn(new SafeFuture<>());
@@ -633,8 +744,7 @@ class DefaultExecutionPayloadManagerTest {
 
   /**
    * Runs the import and hands the publisher fork choice was given the availability report, moving
-   * the clock on in between when a time is supplied, as verification and the data availability
-   * check would.
+   * the live clock on before async processing when a time is supplied.
    */
   private void reportAvailableToForkChoicePublisher(
       final SignedExecutionPayloadEnvelope executionPayload,
@@ -647,10 +757,11 @@ class DefaultExecutionPayloadManagerTest {
 
     final SafeFuture<ExecutionPayloadImportResult> resultFuture =
         executionPayloadManager.importExecutionPayload(executionPayload, false);
+    timeWhenAvailable.ifPresent(
+        time -> timeProvider.advanceTimeByMillis(time.minus(timeProvider.getTimeInMillis())));
     asyncRunner.executeDueActions();
     assertThat(resultFuture).isCompleted();
 
-    timeWhenAvailable.ifPresent(time -> when(store.getTimeInMillis()).thenReturn(time));
     publisherCaptor.getValue().orElseThrow().onExecutionPayloadAvailable(executionPayload);
   }
 

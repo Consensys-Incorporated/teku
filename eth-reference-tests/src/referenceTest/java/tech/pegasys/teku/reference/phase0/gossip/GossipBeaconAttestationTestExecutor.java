@@ -250,7 +250,8 @@ public class GossipBeaconAttestationTestExecutor implements TestExecutor {
       final StubMetricsSystem metricsSystem,
       final Optional<Checkpoint> finalizedCheckpointOverride,
       final Supplier<UInt64> validationTimeMs) {
-    return new GossipValidationHelper(spec, recentChainData, metricsSystem) {
+    return new GossipValidationHelper(
+        spec, () -> recentChainData.getStore().getTimeInMillis(), recentChainData, metricsSystem) {
       @Override
       public UInt64 getCurrentTimeMillis() {
         return validationTimeMs.get();
