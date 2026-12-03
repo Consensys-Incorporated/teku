@@ -262,11 +262,16 @@ public class PqValidatorKeyLoader {
                     + " DEPOSIT_CHAIN_ID is %s",
                 keystorePath, accountPath.get().chainId(), keyStore.getPath(), chainId));
       }
+    } else if (!keyStore.getPath().isBlank()) {
+      // ERC-8519 leaves the path empty only when it is unknown. Any other path must be a valid
+      // ERC-8517 one, or its network and role can't be checked.
+      throw new InvalidConfigurationException(
+          String.format(
+              "ERC-8519 keystore %s has path %s, which is not a valid ERC-8517 path"
+                  + " (m/5326/3600/<chain_id>/<role>/<account>)",
+              keystorePath, keyStore.getPath()));
     } else {
-      LOG.debug(
-          "ERC-8519 keystore {} has no ERC-8517 path ({}); loading it as a validator",
-          keystorePath,
-          keyStore.getPath());
+      LOG.debug("ERC-8519 keystore {} has no path; loading it as a validator", keystorePath);
     }
     final Bytes32 accountSeed;
     try {

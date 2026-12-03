@@ -765,6 +765,25 @@ class PqValidatorKeyLoaderTest {
         .hasMessageContaining(Long.toString(DEVNET_CHAIN_ID));
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        // Builder role on chain 0, which ERC-8517 refuses
+        "m/5326/3600/0/1/0",
+        "m/5326/3600/3151908/2/0",
+        "m/5326/3600/3151908/0/2147483648",
+        "m/12381/3600/0/0/0",
+        "m/5326/3600/3151908/0"
+      })
+  void loadErc8519_rejectsAPathThatIsNotAValidErc8517Path(final String path) {
+    final Path keystorePath = writeErc8519Keystore(DEVNET_ACCOUNT_0_XMSS_PUBLIC_KEY, path);
+
+    assertThatThrownBy(() -> loadErc8519(erc8519Loader(devnetSpec()), keystorePath, PASSWORD))
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining(path)
+        .hasMessageContaining("not a valid ERC-8517 path");
+  }
+
   @Test
   void loadErc8519_rejectsAWrongPassword() {
     final Path keystorePath =

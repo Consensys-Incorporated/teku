@@ -100,7 +100,7 @@ The hidden flag `--Xvalidators-pq-keys-derived-from-bls-key` makes Teku do the s
 
 `LocalValidatorSource` reads a keystore's `version` before anything else, and sends version 5 files to `PqValidatorKeyLoader.loadErc8519`, which:
 
-1. refuses a keystore whose ERC-8517 `path` names a builder (role 1) or another chain than the network's `DEPOSIT_CHAIN_ID`. An empty or non-ERC-8517 path is loaded as a validator;
+1. refuses a keystore whose ERC-8517 `path` names a builder (role 1) or another chain than the network's `DEPOSIT_CHAIN_ID`, or whose `path` is neither empty nor a valid ERC-8517 path. A keystore with an empty path (ERC-8519's "unknown") is loaded as a validator;
 2. decrypts the account seed and expands the leanXMSS and VRF seeds from it (`Erc8517.validatorSecrets`);
 3. builds the signer as for derived keys: the VRF tree from a saved tree, a saved state, `--Xvalidators-pq-vrf-state-url` or a full derivation, and the leanXMSS trees from `--Xvalidators-pq-xmss-cache-url` or a build. Both are saved in `<validator data dir>/pq-derived-vrf-cache/`;
 4. refuses the keystore if the leanXMSS public key is not its `pubkey`.
