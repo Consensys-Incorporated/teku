@@ -20,6 +20,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.cache.IndexedAttestationCache;
@@ -34,6 +35,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadSummary;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsDataCodec;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsSchema;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.operations.IndexedPayloadAttestationLight;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -57,6 +59,7 @@ import tech.pegasys.teku.spec.logic.versions.gloas.helpers.MiscHelpersGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.AttestationUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.withdrawals.WithdrawalsHelpersGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsEip8483;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 
 public class BlockProcessorGloas extends BlockProcessorFulu {
@@ -166,8 +169,8 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
     }
 
     // Parent was FULL -- verify the bid commitment and apply the payload
-    if (!miscHelpersGloas.isExecutionRequestsRootMatchingLatestBid(stateGloas, requests)
-        && !isMatchingPreForkExecutionRequestsRoot(stateGloas, requests)) {
+    if (!computeParentExecutionRequestsRoot(stateGloas, requests)
+        .equals(stateGloas.getLatestExecutionPayloadBid().getExecutionRequestsRoot())) {
       throw new BlockProcessingException(
           "The execution requests root in the latest committed bid does not match the parent execution requests in the block");
     }
@@ -176,34 +179,44 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
   }
 
   /**
-   * [EIP-8483 fork boundary, Teku-defined] EIP-8483 extends ExecutionRequests, which changes its
-   * root even for identical content. A FULL parent from before the EIP-8483 fork committed to the
-   * Gloas-typed root, which the EIP-8483-typed parent requests can never match. The spec leaves
-   * this to the coordinated upgrade (eip8483/fork.md); here such a parent is accepted when the
-   * requests, which must not carry any PQ registrations, match the bid as Gloas-typed requests.
+   * The root the bid of a FULL parent commits its execution requests to.
+   *
+   * <p>[Modified in EIP-8483] EIP-8483 extends ExecutionRequests, which changes its root even for
+   * identical content. The bid of a FULL parent from before the EIP-8483 fork commits to the Gloas
+   * type, so its requests must not carry PQ registrations and are hashed as that type.
    */
-  protected boolean isMatchingPreForkExecutionRequestsRoot(
-      final BeaconStateGloas state, final ExecutionRequests requests) {
-    final UInt64 parentEpoch =
-        miscHelpersGloas.computeEpochAtSlot(state.getLatestBlockHeader().getSlot());
-    if (!parentEpoch.isLessThan(specConfig.getEip8483ForkEpoch())) {
-      return false;
+  protected Bytes32 computeParentExecutionRequestsRoot(
+      final BeaconStateGloas state, final ExecutionRequests requests)
+      throws BlockProcessingException {
+    final Optional<SchemaDefinitionsEip8483> maybeSchemaDefinitionsEip8483 =
+        schemaDefinitionsGloas.toVersionEip8483();
+    if (maybeSchemaDefinitionsEip8483.isPresent()
+        && isParentBidBeforeFork(state, specConfig.getEip8483ForkEpoch())) {
+      return hashTreeRootAs(
+          maybeSchemaDefinitionsEip8483.get().getPreForkExecutionRequestsSchema(), requests);
     }
-    return schemaDefinitionsGloas
-        .toVersionEip8483()
-        .map(
-            schemaDefinitionsEip8483 -> {
-              try {
-                return schemaDefinitionsEip8483
-                    .getPreForkExecutionRequestsSchema()
-                    .convertFrom(requests)
-                    .hashTreeRoot()
-                    .equals(state.getLatestExecutionPayloadBid().getExecutionRequestsRoot());
-              } catch (final IllegalArgumentException e) {
-                return false;
-              }
-            })
-        .orElse(false);
+    return requests.hashTreeRoot();
+  }
+
+  protected boolean isParentBidBeforeFork(final BeaconStateGloas state, final UInt64 forkEpoch) {
+    return miscHelpersGloas
+        .computeEpochAtSlot(state.getLatestExecutionPayloadBid().getSlot())
+        .isLessThan(forkEpoch);
+  }
+
+  /**
+   * Hashes {@code requests} as the earlier fork's requests type of {@code schema}, which requires
+   * them to carry no requests that type lacks.
+   */
+  protected static Bytes32 hashTreeRootAs(
+      final ExecutionRequestsSchema<?> schema, final ExecutionRequests requests)
+      throws BlockProcessingException {
+    try {
+      return schema.convertFrom(requests).hashTreeRoot();
+    } catch (final IllegalArgumentException e) {
+      throw new BlockProcessingException(
+          "Execution requests of a FULL parent from before the fork cannot carry requests added by the fork");
+    }
   }
 
   // apply_parent_execution_payload

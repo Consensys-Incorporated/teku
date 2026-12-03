@@ -13,6 +13,8 @@
 
 package tech.pegasys.teku.spec.logic.versions.eip8483.execution;
 
+import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
+
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -89,12 +91,10 @@ public class ExecutionRequestsProcessorEip8483 extends ExecutionRequestsProcesso
         MutableBeaconStateEip8483.required(state).getValidatorPqRegistrations();
 
     final Set<Bytes32> registeredXmssPubkeys = new HashSet<>();
-    final Set<Bytes32> registeredVrfData = new HashSet<>();
     final Map<UInt64, Integer> registrationPositionByValidator = new HashMap<>();
     for (int i = 0; i < registrations.size(); i++) {
       final ValidatorPqRegistration registration = registrations.get(i);
       registeredXmssPubkeys.add(xmssPubkey(registration.getPqData()));
-      registeredVrfData.add(vrfData(registration.getPqData()));
       registrationPositionByValidator.put(registration.getValidatorIndex(), i);
     }
 
@@ -108,8 +108,13 @@ public class ExecutionRequestsProcessorEip8483 extends ExecutionRequestsProcesso
       final UInt64 validatorIndex = UInt64.valueOf(maybeValidatorIndex.get());
       final Validator validator = state.getValidators().get(maybeValidatorIndex.get());
 
-      // Verify the validator has execution withdrawal credentials
-      if (!predicatesEip8483.hasExecutionWithdrawalCredential(validator)) {
+      // Verify the validator has not initiated an exit
+      if (!validator.getExitEpoch().equals(FAR_FUTURE_EPOCH)) {
+        continue;
+      }
+
+      // Verify the validator has compounding withdrawal credentials
+      if (!predicatesEip8483.hasCompoundingWithdrawalCredential(validator)) {
         continue;
       }
 
@@ -123,13 +128,8 @@ public class ExecutionRequestsProcessorEip8483 extends ExecutionRequestsProcesso
 
       final Bytes pqData = request.getPqData();
       final Bytes32 xmssPubkey = xmssPubkey(pqData);
-      final Bytes32 vrfData = vrfData(pqData);
-      // Verify the XMSS public key is not already registered
+      // Verify the first 32 bytes of the PQ data are not already registered
       if (registeredXmssPubkeys.contains(xmssPubkey)) {
-        continue;
-      }
-      // Verify the VRF data is not already registered
-      if (registeredVrfData.contains(vrfData)) {
         continue;
       }
 
@@ -140,9 +140,7 @@ public class ExecutionRequestsProcessorEip8483 extends ExecutionRequestsProcesso
       final Integer existingPosition = registrationPositionByValidator.get(validatorIndex);
       if (existingPosition != null) {
         // Overwrite an existing registration for this validator
-        final Bytes oldPqData = registrations.get(existingPosition).getPqData();
-        registeredXmssPubkeys.remove(xmssPubkey(oldPqData));
-        registeredVrfData.remove(vrfData(oldPqData));
+        registeredXmssPubkeys.remove(xmssPubkey(registrations.get(existingPosition).getPqData()));
         registrations.set(existingPosition, newRegistration);
       } else {
         // Otherwise append a new registration
@@ -150,7 +148,6 @@ public class ExecutionRequestsProcessorEip8483 extends ExecutionRequestsProcesso
         registrationPositionByValidator.put(validatorIndex, registrations.size() - 1);
       }
       registeredXmssPubkeys.add(xmssPubkey);
-      registeredVrfData.add(vrfData);
     }
   }
 
@@ -183,6 +180,11 @@ public class ExecutionRequestsProcessorEip8483 extends ExecutionRequestsProcesso
       }
       final Builder builder = stateEip8483.getBuilders().get(maybeBuilderIndex.get());
 
+      // Verify the builder has not initiated an exit
+      if (!builder.getWithdrawableEpoch().equals(FAR_FUTURE_EPOCH)) {
+        continue;
+      }
+
       // Verify the request comes from the builder's execution address
       if (!builder
           .getExecutionAddress()
@@ -191,7 +193,7 @@ public class ExecutionRequestsProcessorEip8483 extends ExecutionRequestsProcesso
         continue;
       }
 
-      // Verify the XMSS public key is not already registered
+      // Verify the PQ data is not already registered
       final Bytes32 xmssPubkey = request.getPqData();
       if (registeredXmssPubkeys.contains(xmssPubkey)) {
         continue;
@@ -217,9 +219,5 @@ public class ExecutionRequestsProcessorEip8483 extends ExecutionRequestsProcesso
 
   private static Bytes32 xmssPubkey(final Bytes pqData) {
     return Bytes32.wrap(pqData.slice(0, XMSS_PUBKEY_SIZE));
-  }
-
-  private static Bytes32 vrfData(final Bytes pqData) {
-    return Bytes32.wrap(pqData.slice(XMSS_PUBKEY_SIZE));
   }
 }

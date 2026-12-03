@@ -6975,8 +6975,8 @@
 
 - name: initiate_validator_consolidation#electra
   sources:
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/electra/execution/ExecutionRequestsProcessorElectra.java
-      search: private void processConsolidationRequest(
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/electra/helpers/BeaconStateMutatorsElectra.java
+      search: public void initiateValidatorConsolidation(
   spec: |
     <spec fn="initiate_validator_consolidation" fork="electra" hash="d27e800c">
     def initiate_validator_consolidation(

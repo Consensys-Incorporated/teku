@@ -39,7 +39,7 @@ import tech.pegasys.teku.spec.logic.common.execution.ExecutionRequestsProcessor;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsEip8483;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
-/** Mirrors the EIP-8483 block_processing pyspec tests in ethereum/consensus-specs PR 5809. */
+/** Mirrors the EIP-8483 block_processing pyspec tests in ethereum/consensus-specs 66f143ec. */
 class ExecutionRequestsProcessorEip8483Test {
 
   private static final Bytes20 ADDRESS_11 = address(0x11);
@@ -63,7 +63,7 @@ class ExecutionRequestsProcessorEip8483Test {
 
   @Test
   void validator_success() {
-    setExecutionWithdrawalAddress(0, ADDRESS_11);
+    setCompoundingWithdrawalAddress(0, ADDRESS_11);
     processValidator(validatorRequest(0, repeat(0x22, 64)));
 
     assertThat(state.getValidatorPqRegistrations().asList())
@@ -71,20 +71,17 @@ class ExecutionRequestsProcessorEip8483Test {
   }
 
   @Test
-  void validator_compoundingCredentials() {
+  void validator_executionCredentials() {
+    // 0x01 credentials must switch to 0x02 before registering
     setWithdrawalCredentials(
         0,
-        Bytes.concatenate(Bytes.of(0x02), Bytes.wrap(new byte[11]), ADDRESS_11.getWrappedBytes()));
-    processValidator(validatorRequest(0, repeat(0x22, 64)));
-
-    assertThat(state.getValidatorPqRegistrations().size()).isEqualTo(1);
-    assertThat(state.getValidatorPqRegistrations().get(0).getValidatorIndex())
-        .isEqualTo(UInt64.ZERO);
+        Bytes.concatenate(Bytes.of(0x01), Bytes.wrap(new byte[11]), ADDRESS_11.getWrappedBytes()));
+    assertIgnored(() -> processValidator(validatorRequest(0, repeat(0x22, 64))));
   }
 
   @Test
   void validator_overwritesRegistration() {
-    setExecutionWithdrawalAddress(0, ADDRESS_11);
+    setCompoundingWithdrawalAddress(0, ADDRESS_11);
     processValidator(validatorRequest(0, repeat(0x22, 64)));
     processValidator(validatorRequest(0, repeat(0x33, 64)));
 
@@ -94,8 +91,8 @@ class ExecutionRequestsProcessorEip8483Test {
 
   @Test
   void validator_registrationsForTwoValidators() {
-    setExecutionWithdrawalAddress(0, ADDRESS_11);
-    setExecutionWithdrawalAddress(1, ADDRESS_11);
+    setCompoundingWithdrawalAddress(0, ADDRESS_11);
+    setCompoundingWithdrawalAddress(1, ADDRESS_11);
     processValidator(validatorRequest(1, repeat(0x22, 64)));
     processValidator(validatorRequest(0, repeat(0x33, 64)));
 
@@ -106,7 +103,7 @@ class ExecutionRequestsProcessorEip8483Test {
 
   @Test
   void validator_exitedValidator() {
-    setExecutionWithdrawalAddress(0, ADDRESS_11);
+    setCompoundingWithdrawalAddress(0, ADDRESS_11);
     state =
         BeaconStateEip8483.required(
             state.updated(
@@ -117,9 +114,24 @@ class ExecutionRequestsProcessorEip8483Test {
                             v ->
                                 v.withExitEpoch(UInt64.ONE)
                                     .withWithdrawableEpoch(UInt64.valueOf(2)))));
-    processValidator(validatorRequest(0, repeat(0x22, 64)));
+    assertIgnored(() -> processValidator(validatorRequest(0, repeat(0x22, 64))));
+  }
 
-    assertThat(state.getValidatorPqRegistrations().size()).isEqualTo(1);
+  @Test
+  void validator_exitingValidator() {
+    // An exit initiated for a future epoch already blocks registration
+    setCompoundingWithdrawalAddress(0, ADDRESS_11);
+    state =
+        BeaconStateEip8483.required(
+            state.updated(
+                s ->
+                    s.getValidators()
+                        .update(
+                            0,
+                            v ->
+                                v.withExitEpoch(UInt64.valueOf(1000))
+                                    .withWithdrawableEpoch(UInt64.valueOf(1256)))));
+    assertIgnored(() -> processValidator(validatorRequest(0, repeat(0x22, 64))));
   }
 
   @Test
@@ -153,7 +165,7 @@ class ExecutionRequestsProcessorEip8483Test {
 
   @Test
   void validator_wrongSourceAddress() {
-    setExecutionWithdrawalAddress(0, ADDRESS_11);
+    setCompoundingWithdrawalAddress(0, ADDRESS_11);
     final ValidatorPqRegistrationRequest request =
         schemaDefinitions
             .getValidatorPqRegistrationRequestSchema()
@@ -163,23 +175,23 @@ class ExecutionRequestsProcessorEip8483Test {
 
   @Test
   void validator_pqDataAlreadyRegistered() {
-    setExecutionWithdrawalAddress(0, ADDRESS_11);
-    setExecutionWithdrawalAddress(1, ADDRESS_44);
+    setCompoundingWithdrawalAddress(0, ADDRESS_11);
+    setCompoundingWithdrawalAddress(1, ADDRESS_44);
     processValidator(validatorRequest(0, repeat(0x22, 64)));
     assertIgnored(() -> processValidator(validatorRequest(1, repeat(0x22, 64))));
   }
 
   @Test
   void validator_resubmittedRegistration() {
-    setExecutionWithdrawalAddress(0, ADDRESS_11);
+    setCompoundingWithdrawalAddress(0, ADDRESS_11);
     processValidator(validatorRequest(0, repeat(0x22, 64)));
     assertIgnored(() -> processValidator(validatorRequest(0, repeat(0x22, 64))));
   }
 
   @Test
   void validator_overwrittenPqDataCanBeRegistered() {
-    setExecutionWithdrawalAddress(0, ADDRESS_11);
-    setExecutionWithdrawalAddress(1, ADDRESS_44);
+    setCompoundingWithdrawalAddress(0, ADDRESS_11);
+    setCompoundingWithdrawalAddress(1, ADDRESS_44);
     processValidator(validatorRequest(0, repeat(0x22, 64)));
     processValidator(validatorRequest(0, repeat(0x33, 64)));
     processValidator(validatorRequest(1, repeat(0x22, 64)));
@@ -192,8 +204,8 @@ class ExecutionRequestsProcessorEip8483Test {
   @Test
   void validator_overwrittenPqDataCanBeRegisteredWithinOneBatch() {
     // Same as above, but all three requests arrive in one payload, exercising the batch indexes
-    setExecutionWithdrawalAddress(0, ADDRESS_11);
-    setExecutionWithdrawalAddress(1, ADDRESS_44);
+    setCompoundingWithdrawalAddress(0, ADDRESS_11);
+    setCompoundingWithdrawalAddress(1, ADDRESS_44);
     final List<ValidatorPqRegistrationRequest> requests =
         List.of(
             validatorRequest(0, repeat(0x22, 64)),
@@ -212,8 +224,8 @@ class ExecutionRequestsProcessorEip8483Test {
 
   @Test
   void validator_xmssPubkeyAlreadyRegistered() {
-    setExecutionWithdrawalAddress(0, ADDRESS_11);
-    setExecutionWithdrawalAddress(1, ADDRESS_44);
+    setCompoundingWithdrawalAddress(0, ADDRESS_11);
+    setCompoundingWithdrawalAddress(1, ADDRESS_44);
     processValidator(validatorRequest(0, repeat(0x22, 64)));
     // Same XMSS public key, different VRF data
     assertIgnored(
@@ -223,15 +235,17 @@ class ExecutionRequestsProcessorEip8483Test {
   }
 
   @Test
-  void validator_vrfDataAlreadyRegistered() {
-    setExecutionWithdrawalAddress(0, ADDRESS_11);
-    setExecutionWithdrawalAddress(1, ADDRESS_44);
+  void validator_lastBytesOfPqDataAlreadyRegistered() {
+    // Only the first 32 bytes of the PQ data must be unique
+    setCompoundingWithdrawalAddress(0, ADDRESS_11);
+    setCompoundingWithdrawalAddress(1, ADDRESS_44);
     processValidator(validatorRequest(0, Bytes.concatenate(repeat(0x22, 32), repeat(0x55, 32))));
-    // Different XMSS public key, same VRF data
-    assertIgnored(
-        () ->
-            processValidator(
-                validatorRequest(1, Bytes.concatenate(repeat(0x33, 32), repeat(0x55, 32)))));
+    processValidator(validatorRequest(1, Bytes.concatenate(repeat(0x33, 32), repeat(0x55, 32))));
+
+    assertThat(state.getValidatorPqRegistrations().asList())
+        .containsExactly(
+            validatorRegistration(0, Bytes.concatenate(repeat(0x22, 32), repeat(0x55, 32))),
+            validatorRegistration(1, Bytes.concatenate(repeat(0x33, 32), repeat(0x55, 32))));
   }
 
   @Test
@@ -249,7 +263,7 @@ class ExecutionRequestsProcessorEip8483Test {
 
   @Test
   void validator_xmssPubkeyRegisteredByBuilder() {
-    setExecutionWithdrawalAddress(0, ADDRESS_11);
+    setCompoundingWithdrawalAddress(0, ADDRESS_11);
     appendBuilderRegistration(builderPubkey(0), Bytes32.wrap(repeat(0x22, 32)));
     processValidator(validatorRequest(0, Bytes.concatenate(repeat(0x22, 32), repeat(0x33, 32))));
 
@@ -283,6 +297,21 @@ class ExecutionRequestsProcessorEip8483Test {
     assertThat(state.getBuilderPqRegistrations().asList())
         .extracting(BuilderPqRegistration::getBuilderPubkey)
         .containsExactly(builderPubkey(1), builderPubkey(0));
+  }
+
+  @Test
+  void builder_exitedBuilder() {
+    state =
+        BeaconStateEip8483.required(
+            state.updated(
+                s -> {
+                  final MutableBeaconStateEip8483 mutable = MutableBeaconStateEip8483.required(s);
+                  mutable
+                      .getBuilders()
+                      .set(
+                          0, mutable.getBuilders().get(0).copyWithNewWithdrawableEpoch(UInt64.ONE));
+                }));
+    assertIgnored(() -> processBuilder(builderRequest(0, repeat32(0x22))));
   }
 
   @Test
@@ -420,10 +449,10 @@ class ExecutionRequestsProcessorEip8483Test {
                         .append(builderRegistration(pubkey, pqData))));
   }
 
-  private void setExecutionWithdrawalAddress(final int index, final Bytes20 address) {
+  private void setCompoundingWithdrawalAddress(final int index, final Bytes20 address) {
     setWithdrawalCredentials(
         index,
-        Bytes.concatenate(Bytes.of(0x01), Bytes.wrap(new byte[11]), address.getWrappedBytes()));
+        Bytes.concatenate(Bytes.of(0x02), Bytes.wrap(new byte[11]), address.getWrappedBytes()));
   }
 
   private void setWithdrawalCredentials(final int index, final Bytes credentials) {

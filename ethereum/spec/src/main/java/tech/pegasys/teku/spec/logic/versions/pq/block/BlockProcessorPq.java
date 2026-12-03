@@ -129,32 +129,23 @@ public class BlockProcessorPq extends BlockProcessorGloas {
   }
 
   /**
-   * [PQ fork boundary, Teku-defined] PQ extends ExecutionRequests again, so a FULL parent from
-   * before the PQ fork committed to the root of the previous fork's requests type: EIP-8483's, or
-   * Gloas's when the parent predates EIP-8483 too. As at the EIP-8483 boundary, such a parent is
-   * accepted when the requests, which must then carry no PQ-only requests, match the bid as
-   * requests of that type.
+   * [PQ fork boundary, Teku-defined] PQ extends ExecutionRequests again, so the bid of a FULL
+   * parent from before the PQ fork commits to the previous fork's requests type: EIP-8483's, or
+   * Gloas's when the parent predates EIP-8483 too. As at the EIP-8483 boundary, its requests must
+   * then carry no requests that type lacks and are hashed as that type.
    */
   @Override
-  protected boolean isMatchingPreForkExecutionRequestsRoot(
-      final BeaconStateGloas state, final ExecutionRequests requests) {
-    final UInt64 parentEpoch =
-        miscHelpersPq.computeEpochAtSlot(state.getLatestBlockHeader().getSlot());
-    if (!parentEpoch.isLessThan(specConfigPq.getPqForkEpoch())) {
-      return false;
+  protected Bytes32 computeParentExecutionRequestsRoot(
+      final BeaconStateGloas state, final ExecutionRequests requests)
+      throws BlockProcessingException {
+    if (!isParentBidBeforeFork(state, specConfigPq.getPqForkEpoch())) {
+      return requests.hashTreeRoot();
     }
     final ExecutionRequestsSchema<?> preForkSchema =
-        parentEpoch.isLessThan(specConfigPq.getEip8483ForkEpoch())
+        isParentBidBeforeFork(state, specConfigPq.getEip8483ForkEpoch())
             ? schemaDefinitionsPq.getPreForkExecutionRequestsSchema()
             : schemaDefinitionsPq.getEip8483ExecutionRequestsSchema();
-    try {
-      return preForkSchema
-          .convertFrom(requests)
-          .hashTreeRoot()
-          .equals(state.getLatestExecutionPayloadBid().getExecutionRequestsRoot());
-    } catch (final IllegalArgumentException e) {
-      return false;
-    }
+    return hashTreeRootAs(preForkSchema, requests);
   }
 
   // process_block, modified in PQ: no sync aggregate
