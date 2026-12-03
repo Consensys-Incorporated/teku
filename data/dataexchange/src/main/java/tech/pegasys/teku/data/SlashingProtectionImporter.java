@@ -71,12 +71,11 @@ public class SlashingProtectionImporter {
         return Optional.of(
             "Import data does not appear to have metadata information, and cannot be loaded.");
       }
-      if (!INTERCHANGE_VERSION.equals(UInt64.valueOf(4))
-          && !INTERCHANGE_VERSION.equals(metadata.interchangeFormatVersion())) {
+      if (!INTERCHANGE_VERSION.equals(metadata.interchangeFormatVersion())) {
         return Optional.of(
             String.format(
-                "Import data has unsupported format version  %s. Required version is %s",
-                metadata.interchangeFormat(), INTERCHANGE_VERSION));
+                "Import data has unsupported format version %s. Required version is %s",
+                metadata.interchangeFormatVersion(), INTERCHANGE_VERSION));
       }
 
       importErrors = findImportErrors(interchangeFormat.data());
