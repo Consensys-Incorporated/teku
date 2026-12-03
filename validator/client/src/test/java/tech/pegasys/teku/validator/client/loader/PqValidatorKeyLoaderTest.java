@@ -19,6 +19,7 @@ import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.infrastructure.async.SyncAsyncRunner.SYNC_RUNNER;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -46,7 +47,10 @@ import tech.pegasys.teku.bls.BLSTestUtil;
 import tech.pegasys.teku.bls.keystore.model.Cipher;
 import tech.pegasys.teku.bls.keystore.model.Pbkdf2Param;
 import tech.pegasys.teku.bls.keystore.model.Pbkdf2PseudoRandomFunction;
+import tech.pegasys.teku.bls.keystore.pq.Erc8517;
 import tech.pegasys.teku.bls.keystore.pq.Erc8517Seed;
+import tech.pegasys.teku.bls.keystore.pq.Erc8519KeyStore;
+import tech.pegasys.teku.bls.keystore.pq.Erc8519KeyStoreData;
 import tech.pegasys.teku.bls.keystore.pq.PqKeyStore;
 import tech.pegasys.teku.bls.keystore.pq.PqKeyStoreSecrets;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -103,6 +107,10 @@ class PqValidatorKeyLoaderTest {
       "giant issue aisle success illegal bike spike question tent bar rely arctic volcano long"
           + " crawl hungry vocal artwork sniff fantasy very lucky have athlete";
   private static final long DEVNET_CHAIN_ID = 3151908;
+  private static final Bytes32 DEVNET_ACCOUNT_0_XMSS_PUBLIC_KEY =
+      Bytes32.fromHexString("0x7af1834ab2c0d654f5f7a262e1c7d1422a57718cb03a1a437072a22087d08da1");
+  private static final Bytes32 DEVNET_ACCOUNT_0_VRF_SEED =
+      Bytes32.fromHexString("0x8f08bcd86f555c7254b14cb2f9b35afaea02a09eb79e7c60b59d11ec9f5ca9fa");
 
   // Loading a key builds its top tree, so derive the public key once
   private static XmssPublicKey xmssPublicKey;
@@ -680,6 +688,179 @@ class PqValidatorKeyLoaderTest {
                 VRF_DEPTH,
                 VRF_CACHED_HEIGHT))
         .isNotNull();
+  }
+
+  @Test
+  void loadErc8519_loadsTheKeysOfThePqDevnet2CheckValues() {
+    final Path keystorePath =
+        writeErc8519Keystore(DEVNET_ACCOUNT_0_XMSS_PUBLIC_KEY, "m/5326/3600/3151908/0/0");
+    final BLSPublicKey identity = XmssOnlySigner.standInPublicKey(DEVNET_ACCOUNT_0_XMSS_PUBLIC_KEY);
+
+    final XmssSigner signer =
+        erc8519Loader(devnetSpec())
+            .loadErc8519(
+                keystorePath, Erc8519KeyStore.loadFromFile(keystorePath), PASSWORD, identity);
+
+    assertThat(signer.getPublicKey().toBytes()).isEqualTo(DEVNET_ACCOUNT_0_XMSS_PUBLIC_KEY);
+    final VrfTree expectedVrfTree =
+        VrfTree.derive(DEVNET_ACCOUNT_0_VRF_SEED, VRF_DEPTH, VRF_CACHED_HEIGHT);
+    final UInt64 slot = UInt64.valueOf(201);
+    assertThat(VrfTree.computeRootFromProof(safeJoin(signer.computeVrfProof(slot)), slot))
+        .isEqualTo(expectedVrfTree.getRoot());
+    // Saved under the stand-in identity, like keys derived from a BLS key are under theirs
+    assertThat(PqValidatorKeyLoader.derivedVrfCachePath(erc8519CacheDir(), identity))
+        .hasBinaryContent(expectedVrfTree.getCachedNodes().toArrayUnsafe());
+    signer.delete();
+  }
+
+  @Test
+  void loadErc8519_acceptsAKeystoreWithoutAPath() {
+    final Path keystorePath = writeErc8519Keystore(DEVNET_ACCOUNT_0_XMSS_PUBLIC_KEY, "");
+
+    final XmssSigner signer =
+        erc8519Loader(devnetSpec())
+            .loadErc8519(
+                keystorePath,
+                Erc8519KeyStore.loadFromFile(keystorePath),
+                PASSWORD,
+                XmssOnlySigner.standInPublicKey(DEVNET_ACCOUNT_0_XMSS_PUBLIC_KEY));
+
+    assertThat(signer.getPublicKey().toBytes()).isEqualTo(DEVNET_ACCOUNT_0_XMSS_PUBLIC_KEY);
+    signer.delete();
+  }
+
+  @Test
+  void loadErc8519_rejectsAKeystoreDeclaringAnotherPublicKey() {
+    // Account 0's seed, but account 1's public key
+    final Path keystorePath =
+        writeErc8519Keystore(
+            Bytes32.fromHexString(
+                "0xdbd6d5a5e0ac91de2d96f48d3b0a4811dc549e671386e6854f6d8ca73e912ba4"),
+            "m/5326/3600/3151908/0/0");
+
+    assertThatThrownBy(() -> loadErc8519(erc8519Loader(devnetSpec()), keystorePath, PASSWORD))
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining(keystorePath.toString())
+        .hasMessageContaining(DEVNET_ACCOUNT_0_XMSS_PUBLIC_KEY.toHexString());
+  }
+
+  @Test
+  void loadErc8519_rejectsABuilderKeystore() {
+    final Path keystorePath =
+        writeErc8519Keystore(DEVNET_ACCOUNT_0_XMSS_PUBLIC_KEY, "m/5326/3600/3151908/1/0");
+
+    assertThatThrownBy(() -> loadErc8519(erc8519Loader(devnetSpec()), keystorePath, PASSWORD))
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining("builder");
+  }
+
+  @Test
+  void loadErc8519_rejectsAKeystoreOfAnotherNetwork() {
+    final Path keystorePath =
+        writeErc8519Keystore(DEVNET_ACCOUNT_0_XMSS_PUBLIC_KEY, "m/5326/3600/1/0/0");
+
+    assertThatThrownBy(() -> loadErc8519(erc8519Loader(devnetSpec()), keystorePath, PASSWORD))
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining("chain 1")
+        .hasMessageContaining(Long.toString(DEVNET_CHAIN_ID));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        // Builder role on chain 0, which ERC-8517 refuses
+        "m/5326/3600/0/1/0",
+        "m/5326/3600/3151908/2/0",
+        "m/5326/3600/3151908/0/2147483648",
+        "m/12381/3600/0/0/0",
+        "m/5326/3600/3151908/0"
+      })
+  void loadErc8519_rejectsAPathThatIsNotAValidErc8517Path(final String path) {
+    final Path keystorePath = writeErc8519Keystore(DEVNET_ACCOUNT_0_XMSS_PUBLIC_KEY, path);
+
+    assertThatThrownBy(() -> loadErc8519(erc8519Loader(devnetSpec()), keystorePath, PASSWORD))
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining(path)
+        .hasMessageContaining("not a valid ERC-8517 path");
+  }
+
+  @Test
+  void loadErc8519_rejectsAWrongPassword() {
+    final Path keystorePath =
+        writeErc8519Keystore(DEVNET_ACCOUNT_0_XMSS_PUBLIC_KEY, "m/5326/3600/3151908/0/0");
+
+    assertThatThrownBy(() -> loadErc8519(erc8519Loader(devnetSpec()), keystorePath, "wrong"))
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining("password");
+  }
+
+  @Test
+  void loadErc8519_needsAKeyCacheDirectory() {
+    final Path keystorePath =
+        writeErc8519Keystore(DEVNET_ACCOUNT_0_XMSS_PUBLIC_KEY, "m/5326/3600/3151908/0/0");
+
+    assertThatThrownBy(() -> loadErc8519(loader, keystorePath, PASSWORD))
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining("no PQ key cache");
+  }
+
+  private XmssSigner loadErc8519(
+      final PqValidatorKeyLoader erc8519Loader, final Path keystorePath, final String password) {
+    return erc8519Loader.loadErc8519(
+        keystorePath,
+        Erc8519KeyStore.loadFromFile(keystorePath),
+        password,
+        XmssOnlySigner.standInPublicKey(DEVNET_ACCOUNT_0_XMSS_PUBLIC_KEY));
+  }
+
+  /** Writes an ERC-8519 keystore of the pq-devnet-2 check values' account 0 seed. */
+  private Path writeErc8519Keystore(final Bytes32 declaredPubkey, final String path) {
+    final Path keystorePath = tempDir.resolve("erc8519-" + declaredPubkey.toUnprefixedHexString());
+    final Bytes32 accountSeed =
+        Erc8517.deriveAccountSeed(
+            Erc8517.mnemonicToSeed(DEVNET_MNEMONIC, ""),
+            DEVNET_CHAIN_ID,
+            Erc8517.ROLE_VALIDATOR,
+            0);
+    final Erc8519KeyStoreData keyStore =
+        Erc8519KeyStore.encrypt(
+            accountSeed,
+            declaredPubkey,
+            path,
+            PASSWORD,
+            new Pbkdf2Param(64, 1, Pbkdf2PseudoRandomFunction.HMAC_SHA256, Bytes32.ZERO),
+            Bytes.fromHexString("0x264daa3f303d7259501c93d997d84fe6"));
+    try {
+      Files.writeString(keystorePath, Erc8519KeyStore.toJson(keyStore));
+    } catch (final IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    return keystorePath;
+  }
+
+  private static Spec devnetSpec() {
+    return TestSpecFactory.createMinimalPq(b -> b.depositChainId(DEVNET_CHAIN_ID));
+  }
+
+  private Path erc8519CacheDir() {
+    return tempDir.resolve("pq-erc8519-cache");
+  }
+
+  private PqValidatorKeyLoader erc8519Loader(final Spec loaderSpec) {
+    return new PqValidatorKeyLoader(
+        loaderSpec,
+        new PqKeyLoadingConfig(
+            new LocalXmssLeafProtector(
+                SyncDataAccessor.create(slashingProtectionDir), slashingProtectionDir),
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty(),
+            Optional.of(erc8519CacheDir())),
+        SYNC_RUNNER,
+        VRF_DEPTH,
+        VRF_CACHED_HEIGHT);
   }
 
   private PqValidatorKeyLoader erc8517Loader(final Spec loaderSpec) {

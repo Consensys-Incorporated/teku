@@ -35,6 +35,8 @@ import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.keystore.KeyStoreValidationException;
 import tech.pegasys.teku.bls.keystore.pq.Erc8517;
 import tech.pegasys.teku.bls.keystore.pq.Erc8517Seed;
+import tech.pegasys.teku.bls.keystore.pq.Erc8519KeyStore;
+import tech.pegasys.teku.bls.keystore.pq.Erc8519KeyStoreData;
 import tech.pegasys.teku.bls.keystore.pq.PqKeyStore;
 import tech.pegasys.teku.bls.keystore.pq.PqKeyStoreData;
 import tech.pegasys.teku.bls.keystore.pq.PqKeyStoreSecrets;
@@ -92,6 +94,7 @@ public class PqValidatorKeyLoader {
   private final XmssLeafProtector leafProtector;
   private final Optional<Path> derivedKeysVrfCacheDirectory;
   private final Optional<Erc8517Seed> erc8517Seed;
+  private final Optional<Path> erc8519KeysCacheDirectory;
   private final long chainId;
   private final Optional<URI> vrfStateUrl;
   private final Optional<DevnetXmssCacheSource> xmssCacheSource;
@@ -140,6 +143,7 @@ public class PqValidatorKeyLoader {
     this.leafProtector = config.leafProtector();
     this.derivedKeysVrfCacheDirectory = config.derivedKeysVrfCacheDirectory();
     this.erc8517Seed = config.erc8517Seed();
+    this.erc8519KeysCacheDirectory = config.erc8519KeysCacheDirectory();
     this.chainId = spec.getGenesisSpecConfig().getDepositChainId();
     if (erc8517Seed.isPresent() && !Erc8517.isValidChainId(chainId)) {
       throw new InvalidConfigurationException(
@@ -222,6 +226,78 @@ public class PqValidatorKeyLoader {
                         deriveErc8517Signer(
                             seed, blsKeystorePath, signingKeyPath, blsPublicKey, directory))
                 .orElseGet(() -> deriveSigner(blsSecretKey.get(), blsPublicKey, directory)));
+  }
+
+  /**
+   * Loads the PQ keys of an ERC-8519 keystore: decrypts its ERC-8517 account seed, expands the
+   * leanXMSS and VRF seeds from it, and checks the leanXMSS key against the keystore's {@code
+   * pubkey}. The validator has no BLS key; {@code identity} is the stand-in BLS public key it is
+   * known by ({@link XmssOnlySigner#standInPublicKey}), under which its trees are saved.
+   *
+   * @throws InvalidConfigurationException if the keystore can't be decrypted with {@code password},
+   *     belongs to a builder or to another network, or declares another public key
+   */
+  public XmssSigner loadErc8519(
+      final Path keystorePath,
+      final Erc8519KeyStoreData keyStore,
+      final String password,
+      final BLSPublicKey identity) {
+    final Path cacheDirectory =
+        erc8519KeysCacheDirectory.orElseThrow(
+            () ->
+                new InvalidConfigurationException(
+                    "ERC-8519 keystore " + keystorePath + " can't be loaded: no PQ key cache"));
+    final Optional<Erc8517.AccountPath> accountPath = keyStore.getAccountPath();
+    if (accountPath.isPresent()) {
+      if (accountPath.get().role() != Erc8517.ROLE_VALIDATOR) {
+        throw new InvalidConfigurationException(
+            String.format(
+                "ERC-8519 keystore %s holds the keys of a builder (path %s), not a validator",
+                keystorePath, keyStore.getPath()));
+      }
+      if (accountPath.get().chainId() != chainId) {
+        throw new InvalidConfigurationException(
+            String.format(
+                "ERC-8519 keystore %s holds keys for chain %s (path %s), but the network's"
+                    + " DEPOSIT_CHAIN_ID is %s",
+                keystorePath, accountPath.get().chainId(), keyStore.getPath(), chainId));
+      }
+    } else if (!keyStore.getPath().isBlank()) {
+      // ERC-8519 leaves the path empty only when it is unknown. Any other path must be a valid
+      // ERC-8517 one, or its network and role can't be checked.
+      throw new InvalidConfigurationException(
+          String.format(
+              "ERC-8519 keystore %s has path %s, which is not a valid ERC-8517 path"
+                  + " (m/5326/3600/<chain_id>/<role>/<account>)",
+              keystorePath, keyStore.getPath()));
+    } else {
+      LOG.debug("ERC-8519 keystore {} has no path; loading it as a validator", keystorePath);
+    }
+    final Bytes32 accountSeed;
+    try {
+      accountSeed = Erc8519KeyStore.decrypt(password, keyStore);
+    } catch (final KeyStoreValidationException e) {
+      throw new InvalidConfigurationException(
+          "Failed to decrypt ERC-8519 keystore "
+              + keystorePath
+              + ". Check the password is correct.",
+          e);
+    }
+    final XmssSigner signer =
+        deriveSigner(
+            Erc8517.validatorSecrets(accountSeed),
+            identity,
+            cacheDirectory,
+            "ERC-8519 keystore " + keystorePath);
+    final Bytes32 publicKey = signer.getPublicKey().toBytes();
+    if (!publicKey.equals(keyStore.getPubkey())) {
+      signer.delete();
+      throw new InvalidConfigurationException(
+          String.format(
+              "ERC-8519 keystore %s declares leanXMSS public key %s, but its seed gives %s",
+              keystorePath, keyStore.getPubkey(), publicKey));
+    }
+    return signer;
   }
 
   private XmssSigner deriveErc8517Signer(

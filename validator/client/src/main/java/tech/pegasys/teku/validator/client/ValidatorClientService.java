@@ -448,7 +448,10 @@ public class ValidatorClientService extends Service {
                     config
                         .getValidatorConfig()
                         .getPqMnemonicFile()
-                        .map(PqKeyLoadingConfig::readMnemonicFile)))
+                        .map(PqKeyLoadingConfig::readMnemonicFile),
+                    // ERC-8519 keystores hold only the account seed, so their keys' trees are
+                    // saved with those of derived keys
+                    Optional.of(getDerivedPqKeysVrfCachePath(services.getDataDirLayout()))))
             : Optional.empty();
     final SlashingProtectionLogger slashingProtectionLogger =
         new SlashingProtectionLogger(

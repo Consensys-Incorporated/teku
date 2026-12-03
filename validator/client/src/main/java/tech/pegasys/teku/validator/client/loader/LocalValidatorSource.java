@@ -38,6 +38,8 @@ import tech.pegasys.teku.bls.keystore.KeyStore;
 import tech.pegasys.teku.bls.keystore.KeyStoreLoader;
 import tech.pegasys.teku.bls.keystore.KeyStoreValidationException;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
+import tech.pegasys.teku.bls.keystore.pq.Erc8519KeyStore;
+import tech.pegasys.teku.bls.keystore.pq.Erc8519KeyStoreData;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.io.SecretFiles;
@@ -186,6 +188,9 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
   ValidatorProvider createValidatorProvider(final Pair<Path, Path> keystorePasswordFilePair) {
     final Path keystorePath = keystorePasswordFilePair.getLeft();
     final Path passwordPath = keystorePasswordFilePair.getRight();
+    if (Erc8519KeyStore.isErc8519KeyStore(keystorePath)) {
+      return createErc8519ValidatorProvider(keystorePath, passwordPath);
+    }
     try {
       final KeyStoreData keyStoreData = KeyStoreLoader.loadFromFile(keystorePath.toUri());
       final BLSPublicKey publicKey =
@@ -200,6 +205,92 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
         throw new InvalidConfigurationException(e.getMessage(), e);
       }
       throw new InvalidConfigurationException("Invalid keystore: " + keystorePath, e);
+    }
+  }
+
+  /**
+   * A validator with only PQ keys, from an ERC-8519 keystore. It has no BLS key: it is known by a
+   * stand-in BLS public key ({@link XmssOnlySigner#standInPublicKey}) and all its duties sign with
+   * leanXMSS.
+   */
+  private ValidatorProvider createErc8519ValidatorProvider(
+      final Path keystorePath, final Path passwordPath) {
+    final PqValidatorKeyLoader loader =
+        pqValidatorKeyLoader.orElseThrow(
+            () ->
+                new InvalidConfigurationException(
+                    "ERC-8519 keystore "
+                        + keystorePath
+                        + " holds post-quantum keys, but the network has no PQ fork"));
+    final Erc8519KeyStoreData keyStore;
+    try {
+      keyStore = Erc8519KeyStore.loadFromFile(keystorePath);
+    } catch (final KeyStoreValidationException e) {
+      throw new InvalidConfigurationException("Invalid ERC-8519 keystore: " + keystorePath, e);
+    }
+    final BLSPublicKey identity = XmssOnlySigner.standInPublicKey(keyStore.getPubkey());
+    final String password = loadPassword(passwordPath);
+    localValidatorSourceMap.put(
+        identity, new ActiveLocalValidatorSource(keystorePath, passwordPath));
+    return new Erc8519ValidatorProvider(loader, keyStore, keystorePath, identity, password);
+  }
+
+  private class Erc8519ValidatorProvider implements ValidatorProvider {
+
+    private final PqValidatorKeyLoader loader;
+    private final Erc8519KeyStoreData keyStore;
+    private final Path keystoreFile;
+    private final BLSPublicKey identity;
+    private final String password;
+
+    private Erc8519ValidatorProvider(
+        final PqValidatorKeyLoader loader,
+        final Erc8519KeyStoreData keyStore,
+        final Path keystoreFile,
+        final BLSPublicKey identity,
+        final String password) {
+      this.loader = loader;
+      this.keyStore = keyStore;
+      this.keystoreFile = keystoreFile;
+      this.identity = identity;
+      this.password = password;
+    }
+
+    @Override
+    public BLSPublicKey getPublicKey() {
+      return identity;
+    }
+
+    @Override
+    public boolean isReadOnly() {
+      return readOnly;
+    }
+
+    @Override
+    public Signer createSigner() {
+      if (validatorKeystoreLockingEnabled) {
+        keystoreLocker.lockKeystore(keystoreFile);
+      }
+      return new XmssOnlySigner(keyStore.getPubkey());
+    }
+
+    @Override
+    public Optional<XmssSigner> createXmssSigner() {
+      try {
+        return Optional.of(loader.loadErc8519(keystoreFile, keyStore, password, identity));
+      } catch (final RuntimeException e) {
+        keystoreLocker.unlockKeystore(keystoreFile);
+        throw e;
+      }
+    }
+
+    @Override
+    public String toString() {
+      return MoreObjects.toStringHelper(this)
+          .add("keystoreFile", keystoreFile)
+          .add("xmssPublicKey", keyStore.getPubkey())
+          .add("identity", identity)
+          .toString();
     }
   }
 

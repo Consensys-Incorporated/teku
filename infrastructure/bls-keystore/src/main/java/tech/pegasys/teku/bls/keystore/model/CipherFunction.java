@@ -16,12 +16,25 @@ package tech.pegasys.teku.bls.keystore.model;
 import com.fasterxml.jackson.annotation.JsonValue;
 
 public enum CipherFunction {
-  AES_128_CTR("aes-128-ctr");
+  /** EIP-2335: the key is the first 16 bytes of the decryption key, the checksum the next 16. */
+  AES_128_CTR("aes-128-ctr", 16),
+  /** ERC-8519: the key is the first 32 bytes of the decryption key, the checksum the next 32. */
+  AES_256_CTR("aes-256-ctr", 32);
 
   private final String jsonValue;
+  private final int keySize;
 
-  CipherFunction(final String jsonValue) {
+  CipherFunction(final String jsonValue, final int keySize) {
     this.jsonValue = jsonValue;
+    this.keySize = keySize;
+  }
+
+  /**
+   * The size of the cipher's key in bytes. The decryption key's next {@code keySize} bytes are
+   * hashed into the checksum, so the decryption key must be at least twice as long.
+   */
+  public int getKeySize() {
+    return keySize;
   }
 
   @JsonValue

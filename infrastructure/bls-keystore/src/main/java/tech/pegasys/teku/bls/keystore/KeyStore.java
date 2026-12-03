@@ -26,6 +26,7 @@ import org.apache.tuweni.bytes.Bytes;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import tech.pegasys.teku.bls.keystore.model.Checksum;
 import tech.pegasys.teku.bls.keystore.model.Cipher;
+import tech.pegasys.teku.bls.keystore.model.CipherFunction;
 import tech.pegasys.teku.bls.keystore.model.Crypto;
 import tech.pegasys.teku.bls.keystore.model.Kdf;
 import tech.pegasys.teku.bls.keystore.model.KdfParam;
@@ -75,7 +76,7 @@ public class KeyStore {
    * Encrypts an arbitrary secret into an EIP-2335 {@code crypto} object, for key formats other than
    * the BLS keystore that reuse its encryption.
    *
-   * @param secret The secret to encrypt. AES-128-CTR is a stream cipher, so it may be any length.
+   * @param secret The secret to encrypt. AES-CTR is a stream cipher, so it may be any length.
    * @param password The password to use for encryption
    * @param kdfParam crypto function such as scrypt or PBKDF2 and related parameters
    * @param cipher cipher function and iv parameter to use.
@@ -92,7 +93,8 @@ public class KeyStore {
     final Bytes decryptionKey = kdfParam.generateDecryptionKey(password);
     final Bytes cipherMessage =
         applyCipherFunction(decryptionKey, cipher, true, secret.toArrayUnsafe());
-    final Bytes checksumMessage = calculateSHA256Checksum(decryptionKey, cipherMessage);
+    final Bytes checksumMessage =
+        calculateSHA256Checksum(decryptionKey, cipher.getCipherFunction(), cipherMessage);
     final Checksum checksum = new Checksum(checksumMessage);
     final Cipher encryptedCipher =
         new Cipher(cipher.getCipherFunction(), cipher.getCipherParam(), cipherMessage);
@@ -165,15 +167,31 @@ public class KeyStore {
   }
 
   private static boolean validateChecksum(final Bytes decryptionKey, final Crypto crypto) {
-    final Bytes checksum = calculateSHA256Checksum(decryptionKey, crypto.getCipher().getMessage());
+    final Bytes checksum =
+        calculateSHA256Checksum(
+            decryptionKey, crypto.getCipher().getCipherFunction(), crypto.getCipher().getMessage());
     return Objects.equals(checksum, crypto.getChecksum().getMessage());
   }
 
   private static Bytes calculateSHA256Checksum(
-      final Bytes decryptionKey, final Bytes cipherMessage) {
-    // aes-128-ctr needs first 16 bytes for its key. The 2nd 16 bytes are used to create checksum
-    final Bytes dkSliceSecondHalf = decryptionKey.slice(16, 16);
+      final Bytes decryptionKey, final CipherFunction cipherFunction, final Bytes cipherMessage) {
+    // The cipher's key is the start of the decryption key, and the same number of bytes after it
+    // are hashed into the checksum: [16:32] for aes-128-ctr (EIP-2335), [32:64] for aes-256-ctr
+    // (ERC-8519)
+    final int keySize = cipherFunction.getKeySize();
+    checkDecryptionKeySize(decryptionKey, cipherFunction);
+    final Bytes dkSliceSecondHalf = decryptionKey.slice(keySize, keySize);
     return Hash.sha256(concatenate(dkSliceSecondHalf, cipherMessage));
+  }
+
+  private static void checkDecryptionKeySize(
+      final Bytes decryptionKey, final CipherFunction cipherFunction) {
+    if (decryptionKey.size() < 2 * cipherFunction.getKeySize()) {
+      throw new KeyStoreValidationException(
+          String.format(
+              "Generated key length parameter dklen must be >= %s for %s.",
+              2 * cipherFunction.getKeySize(), cipherFunction.getJsonValue()));
+    }
   }
 
   private static Bytes applyCipherFunction(
@@ -181,9 +199,11 @@ public class KeyStore {
       final Cipher cipher,
       final boolean encryptMode,
       final byte[] inputMessage) {
-    // aes-128-ctr needs first 16 bytes for its key. The 2nd 16 bytes are used to create checksum
+    final CipherFunction cipherFunction = cipher.getCipherFunction();
+    checkDecryptionKeySize(decryptionKey, cipherFunction);
     final SecretKeySpec secretKey =
-        new SecretKeySpec(decryptionKey.slice(0, 16).toArrayUnsafe(), "AES");
+        new SecretKeySpec(
+            decryptionKey.slice(0, cipherFunction.getKeySize()).toArrayUnsafe(), "AES");
     final IvParameterSpec ivParameterSpec =
         new IvParameterSpec(cipher.getCipherParam().getIv().toArrayUnsafe());
     try {

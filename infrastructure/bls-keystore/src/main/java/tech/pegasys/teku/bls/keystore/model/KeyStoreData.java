@@ -80,6 +80,13 @@ public class KeyStoreData {
   public void validate() throws KeyStoreValidationException {
     checkKeyStoreVersion();
     crypto.validate();
+    // EIP-2335 defines only AES-128-CTR. AES-256-CTR belongs to ERC-8519's version 5 keystores.
+    if (crypto.getCipher().getCipherFunction() != CipherFunction.AES_128_CTR) {
+      throw new KeyStoreValidationException(
+          String.format(
+              "Cipher function [%s] is not supported.",
+              crypto.getCipher().getCipherFunction().getJsonValue()));
+    }
   }
 
   private void checkKeyStoreVersion() {

@@ -17,8 +17,10 @@ import static java.nio.file.Files.createTempFile;
 import static java.nio.file.Files.writeString;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.google.common.io.Resources;
@@ -346,5 +348,84 @@ class LocalValidatorSourceTest {
     when(keyStoreFilesLocator.parse()).thenReturn(List.of(Pair.of(pbkdf2Keystore, passwordFile)));
 
     assertThat(validatorSource.getAvailableValidators().getFirst().createXmssSigner()).isEmpty();
+  }
+
+  // The ERC-8519 PBKDF2 test vector (ethereum/ERCs c3874cb5), password "testpassword" instead
+  private static final String ERC8519_KEYSTORE =
+      """
+      {
+        "crypto": {
+          "kdf": {
+            "function": "pbkdf2",
+            "params": {
+              "dklen": 64,
+              "c": 1,
+              "prf": "hmac-sha256",
+              "salt": "d4e56740f876aef8c010b86a40d5f56745a118d0906a34e69aec8c0db1cb8fa3"
+            },
+            "message": ""
+          },
+          "checksum": {"function": "sha256", "params": {}, "message": "00"},
+          "cipher": {
+            "function": "aes-256-ctr",
+            "params": {"iv": "264daa3f303d7259501c93d997d84fe6"},
+            "message": "8e4864769eed6c16d233a8f0a3ae8b273d0369f9acc79a562d171ab1b132e1b8"
+          }
+        },
+        "scheme": "leanxmss",
+        "pubkey": "9023e9124c4c6a0af5f47af8c4d042dcb93c2341654d727c3d8ec48199d05b04",
+        "path": "m/5326/3600/1/0/0",
+        "uuid": "3e1f7a92-6c4d-4b8e-b5a1-9d2c0f6e7b34",
+        "version": 5
+      }
+      """;
+  private static final Bytes32 ERC8519_PUBKEY =
+      Bytes32.fromHexString("0x9023e9124c4c6a0af5f47af8c4d042dcb93c2341654d727c3d8ec48199d05b04");
+
+  @Test
+  void erc8519Keystore_isLoadedAsAValidatorWithOnlyPqKeys(@TempDir final Path tempDir)
+      throws Exception {
+    final Path keystore = tempDir.resolve("pq-keystore.json");
+    writeString(keystore, ERC8519_KEYSTORE);
+    final Path passwordFile = createTempFile(tempDir, "pass", ".txt");
+    writeString(passwordFile, EXPECTED_PASSWORD);
+    when(keyStoreFilesLocator.parse()).thenReturn(List.of(Pair.of(keystore, passwordFile)));
+    final BLSPublicKey identity = XmssOnlySigner.standInPublicKey(ERC8519_PUBKEY);
+    final PqValidatorKeyLoader pqValidatorKeyLoader = mock(PqValidatorKeyLoader.class);
+    final XmssSigner xmssSigner = mock(XmssSigner.class);
+    when(pqValidatorKeyLoader.loadErc8519(eq(keystore), any(), eq(EXPECTED_PASSWORD), eq(identity)))
+        .thenReturn(xmssSigner);
+    final LocalValidatorSource source =
+        new LocalValidatorSource(
+            spec,
+            true,
+            keystoreLocker,
+            keyStoreFilesLocator,
+            asyncRunner,
+            true,
+            Optional.empty(),
+            Optional.of(pqValidatorKeyLoader));
+
+    final ValidatorProvider provider = source.getAvailableValidators().getFirst();
+
+    assertThat(provider.getPublicKey()).isEqualTo(identity);
+    assertThat(provider.createXmssSigner()).contains(xmssSigner);
+    final Signer signer = provider.createSigner();
+    assertThat(signer).isInstanceOf(XmssOnlySigner.class);
+    verify(keystoreLocker).lockKeystore(keystore);
+  }
+
+  @Test
+  void erc8519Keystore_isRefusedOnANetworkWithoutPq(@TempDir final Path tempDir) throws Exception {
+    final Path keystore = tempDir.resolve("pq-keystore.json");
+    writeString(keystore, ERC8519_KEYSTORE);
+    final Path passwordFile = createTempFile(tempDir, "pass", ".txt");
+    writeString(passwordFile, EXPECTED_PASSWORD);
+    when(keyStoreFilesLocator.parse()).thenReturn(List.of(Pair.of(keystore, passwordFile)));
+
+    assertThatThrownBy(validatorSource::getAvailableValidators)
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining(keystore.toString())
+        .hasMessageContaining("no PQ fork");
   }
 }
