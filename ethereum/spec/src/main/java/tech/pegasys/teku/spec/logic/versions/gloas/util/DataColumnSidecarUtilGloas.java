@@ -93,6 +93,14 @@ public class DataColumnSidecarUtilGloas implements DataColumnSidecarUtil {
     return true;
   }
 
+  @Override
+  public Optional<DataColumnSidecarValidationError> validateParentBlockIsNotInvalid(
+      final DataColumnSidecar dataColumnSidecar,
+      final Map<Bytes32, BlockImportResult> invalidBlockRoots) {
+    // Not applicable to Gloas as sidecars don't contain block headers with parent references.
+    return Optional.empty();
+  }
+
   /**
    * Validate that the referenced block is not known to be invalid. Gossip rule: [REJECT] The block
    * for the sidecar passes validation.
