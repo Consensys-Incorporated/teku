@@ -38,6 +38,9 @@ public interface BlockImportResult {
 
   BlockImportResult FAILED_DESCENDANT_OF_INVALID_BLOCK =
       new FailedBlockImportResult(FailureReason.DESCENDANT_OF_INVALID_BLOCK, Optional.empty());
+  BlockImportResult FAILED_DESCENDANT_OF_INVALID_EXECUTION_PAYLOAD =
+      new FailedBlockImportResult(
+          FailureReason.DESCENDANT_OF_INVALID_BLOCK, Optional.empty(), true);
 
   BlockImportResult FAILED_BROADCAST_VALIDATION =
       new FailedBlockImportResult(FailureReason.FAILED_BROADCAST_VALIDATION, Optional.empty());
@@ -59,6 +62,11 @@ public interface BlockImportResult {
 
   static BlockImportResult failedStateTransition(final Exception cause) {
     return new FailedBlockImportResult(FailureReason.FAILED_STATE_TRANSITION, Optional.of(cause));
+  }
+
+  static BlockImportResult failedInvalidExecutionPayload(final Exception cause) {
+    return new FailedBlockImportResult(
+        FailureReason.FAILED_STATE_TRANSITION, Optional.of(cause), true);
   }
 
   static BlockImportResult internalError(final Throwable cause) {
@@ -127,6 +135,14 @@ public interface BlockImportResult {
   }
 
   default boolean isDataNotAvailable() {
+    return false;
+  }
+
+  /**
+   * @return true if the execution client found the execution payload of the block, or of one of its
+   *     ancestors, invalid
+   */
+  default boolean hasInvalidExecutionPayload() {
     return false;
   }
 

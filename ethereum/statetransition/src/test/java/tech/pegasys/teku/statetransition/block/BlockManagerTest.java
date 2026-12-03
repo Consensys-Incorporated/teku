@@ -1030,6 +1030,49 @@ public class BlockManagerTest {
   }
 
   @Test
+  public void onValidateAndImportBlock_shouldEarlyIgnoreDescendantsOfInvalidExecutionPayload() {
+    final int invalidChainDepth = 3;
+    final List<SignedBeaconBlock> invalidBlockDescendants = new ArrayList<>(invalidChainDepth);
+
+    final SignedBeaconBlock invalidPayloadBlock =
+        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
+    Bytes32 parentBlockRoot = invalidPayloadBlock.getMessage().hashTreeRoot();
+    for (int i = 0; i < invalidChainDepth; i++) {
+      final UInt64 nextSlot = incrementSlot();
+      final SignedBeaconBlock block =
+          dataStructureUtil.randomSignedBeaconBlock(nextSlot.longValue(), parentBlockRoot);
+      invalidBlockDescendants.add(block);
+      parentBlockRoot = block.getMessage().hashTreeRoot();
+    }
+
+    // import the block, whose execution payload the execution client finds invalid
+    executionLayer.setPayloadStatus(
+        PayloadStatus.invalid(Optional.empty(), Optional.of("invalid payload")));
+    assertThatBlockImport(invalidPayloadBlock)
+        .isCompletedWithValueMatching(
+            result ->
+                result.getFailureReason().equals(FailureReason.FAILED_STATE_TRANSITION)
+                    && result.hasInvalidExecutionPayload());
+
+    reset(blockEventsListenerRouter);
+
+    // Gossip same block, must ignore with no actual validation
+    assertValidateAndImportBlockIgnoreWithoutValidation(invalidPayloadBlock);
+
+    // Gossip its descendants, must ignore with no actual validation
+    invalidBlockDescendants.forEach(this::assertValidateAndImportBlockIgnoreWithoutValidation);
+
+    // If any descendant is again imported, it should fail as a descendant of an invalid payload
+    invalidBlockDescendants.forEach(
+        invalidBlockDescendant ->
+            assertImportBlockWithResult(
+                invalidBlockDescendant,
+                BlockImportResult.FAILED_DESCENDANT_OF_INVALID_EXECUTION_PAYLOAD));
+
+    assertThat(pendingBlocks.size()).isEqualTo(0);
+  }
+
+  @Test
   void onImportBlock_shouldImportWithBroadcastValidationCompletedWhileStillImporting() {
     final UInt64 nextSlot = GENESIS_SLOT.plus(UInt64.ONE);
     final SignedBeaconBlock nextBlock =
@@ -1454,6 +1497,13 @@ public class BlockManagerTest {
   private void assertValidateAndImportBlockRejectWithoutValidation(final SignedBeaconBlock block) {
     assertThat(blockManager.validateAndImportBlock(block, Optional.empty()))
         .isCompletedWithValueMatching(InternalValidationResult::isReject);
+    verify(blockValidator, never()).validateGossip(eq(block));
+    verify(blockEventsListenerRouter).removeAllForBlock(block.getSlotAndBlockRoot());
+  }
+
+  private void assertValidateAndImportBlockIgnoreWithoutValidation(final SignedBeaconBlock block) {
+    assertThat(blockManager.validateAndImportBlock(block, Optional.empty()))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
     verify(blockValidator, never()).validateGossip(eq(block));
     verify(blockEventsListenerRouter).removeAllForBlock(block.getSlotAndBlockRoot());
   }

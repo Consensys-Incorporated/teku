@@ -12,6 +12,7 @@
 - The light client server is now enabled by default. Use `--Xlight-client-server-enabled=false` to disable it. [#11811](https://github.com/Consensys-Incorporated/teku/pull/11811)
 
 ### Bug Fixes
+- Gossiped blocks whose parent has an execution payload that the execution client found invalid are now ignored instead of rejected, as the Bellatrix p2p spec requires.
 - `DataColumnSidecarsByRange` requests with an empty column list now get an empty response, whatever their count.
 - `BlobSidecarsByRoot` requests longer than the spec limit are now rejected before they are read.
 - `admin weak-subjectivity` subcommands no longer reset the recorded data storage mode of an existing database to `prune`.

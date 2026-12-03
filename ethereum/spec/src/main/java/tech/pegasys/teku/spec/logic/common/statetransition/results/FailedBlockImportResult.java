@@ -20,10 +20,19 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 class FailedBlockImportResult implements BlockImportResult {
   private final FailureReason failureReason;
   private final Optional<Throwable> cause;
+  private final boolean invalidExecutionPayload;
 
   FailedBlockImportResult(final FailureReason failureReason, final Optional<Throwable> cause) {
+    this(failureReason, cause, false);
+  }
+
+  FailedBlockImportResult(
+      final FailureReason failureReason,
+      final Optional<Throwable> cause,
+      final boolean invalidExecutionPayload) {
     this.failureReason = failureReason;
     this.cause = cause;
+    this.invalidExecutionPayload = invalidExecutionPayload;
   }
 
   @Override
@@ -58,10 +67,16 @@ class FailedBlockImportResult implements BlockImportResult {
   }
 
   @Override
+  public boolean hasInvalidExecutionPayload() {
+    return invalidExecutionPayload;
+  }
+
+  @Override
   public String toString() {
     return MoreObjects.toStringHelper(this)
         .add("failureReason", failureReason)
         .add("cause", cause)
+        .add("invalidExecutionPayload", invalidExecutionPayload)
         .toString();
   }
 }

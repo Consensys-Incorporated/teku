@@ -184,8 +184,16 @@ public class BlockManager extends Service
 
     /*
      * [REJECT] The block's parent (defined by block.parent_root) passes validation.
+     * [IGNORE] instead when the execution client found the parent's execution payload invalid
+     * (Bellatrix), so that blocks propagate regardless of the validity of the execution payload.
      */
-    if (propagateInvalidity(block).isPresent()) {
+    final Optional<BlockImportResult> invalidity = propagateInvalidity(block);
+    if (invalidity.isPresent()) {
+      if (invalidity.get().hasInvalidExecutionPayload()) {
+        return SafeFuture.completedFuture(
+            InternalValidationResult.ignore(
+                "Block (or its parent) previously marked as having an invalid execution payload"));
+      }
       return SafeFuture.completedFuture(
           InternalValidationResult.reject("Block (or its parent) previously marked as invalid"));
     }
@@ -334,12 +342,9 @@ public class BlockManager extends Service
     final Optional<BlockImportResult> blockImportResult =
         Optional.ofNullable(invalidBlockRoots.get(block.getRoot()))
             .or(
-                () -> {
-                  if (invalidBlockRoots.containsKey(block.getParentRoot())) {
-                    return Optional.of(BlockImportResult.FAILED_DESCENDANT_OF_INVALID_BLOCK);
-                  }
-                  return Optional.empty();
-                });
+                () ->
+                    Optional.ofNullable(invalidBlockRoots.get(block.getParentRoot()))
+                        .map(BlockManager::descendantOfInvalidBlock));
 
     blockImportResult.ifPresent(result -> dropInvalidBlock(block, result));
 
@@ -536,10 +541,12 @@ public class BlockManager extends Service
   private void dropInvalidBlock(
       final SignedBeaconBlock block, final BlockImportResult blockImportResult) {
     markInvalidBlock(block, blockImportResult);
-    dropDescendantsOfInvalidBlock(block.getRoot());
+    dropDescendantsOfInvalidBlock(block.getRoot(), blockImportResult);
   }
 
-  private void dropDescendantsOfInvalidBlock(final Bytes32 invalidBlockRoot) {
+  private void dropDescendantsOfInvalidBlock(
+      final Bytes32 invalidBlockRoot, final BlockImportResult invalidBlockResult) {
+    final BlockImportResult descendantResult = descendantOfInvalidBlock(invalidBlockResult);
     final List<SignedBeaconBlock> descendants = new ArrayList<>();
     descendants.addAll(pendingBlockPool.removeBlocksWaitingForParent(invalidBlockRoot));
     descendants.addAll(
@@ -547,9 +554,18 @@ public class BlockManager extends Service
 
     descendants.forEach(
         blockToDrop -> {
-          markInvalidBlock(blockToDrop, BlockImportResult.FAILED_DESCENDANT_OF_INVALID_BLOCK);
-          dropDescendantsOfInvalidBlock(blockToDrop.getRoot());
+          markInvalidBlock(blockToDrop, descendantResult);
+          dropDescendantsOfInvalidBlock(blockToDrop.getRoot(), descendantResult);
         });
+  }
+
+  // The descendants of a block with an invalid execution payload have an invalid execution payload
+  // chain too, so they keep that reason
+  private static BlockImportResult descendantOfInvalidBlock(
+      final BlockImportResult invalidAncestorResult) {
+    return invalidAncestorResult.hasInvalidExecutionPayload()
+        ? BlockImportResult.FAILED_DESCENDANT_OF_INVALID_EXECUTION_PAYLOAD
+        : BlockImportResult.FAILED_DESCENDANT_OF_INVALID_BLOCK;
   }
 
   private void markInvalidBlock(
