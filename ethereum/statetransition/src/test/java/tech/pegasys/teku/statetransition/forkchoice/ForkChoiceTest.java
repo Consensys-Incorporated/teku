@@ -41,7 +41,9 @@ import static tech.pegasys.teku.statetransition.forkchoice.ForkChoice.BLOCK_CREA
 import it.unimi.dsi.fastutil.ints.IntList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -55,6 +57,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestTemplate;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
@@ -89,6 +92,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.Bea
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodySchemaGloas;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestation;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationData;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationMessage;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.PowBlock;
@@ -132,10 +136,15 @@ import tech.pegasys.teku.statetransition.forkchoice.ForkChoice.OptimisticHeadSub
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoiceUpdatedResultSubscriber.ForkChoiceUpdatedResultNotification;
 import tech.pegasys.teku.statetransition.forkchoice.fastconfirmation.FastConfirmationEventChannel;
 import tech.pegasys.teku.statetransition.forkchoice.fastconfirmation.FastConfirmationTracker;
+import tech.pegasys.teku.statetransition.payloadattestation.AggregatingPayloadAttestationPool;
+import tech.pegasys.teku.statetransition.payloadattestation.PayloadAttestationMessageGossipValidator;
 import tech.pegasys.teku.statetransition.payloadattestation.ValidatablePayloadAttestationMessage;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
+import tech.pegasys.teku.statetransition.util.PoolFactory;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator.BroadcastValidationResult;
+import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
+import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.storage.api.LateBlockReorgPreparationHandler;
 import tech.pegasys.teku.storage.api.TrackingChainHeadChannel.ReorgEvent;
 import tech.pegasys.teku.storage.client.ChainHead;
@@ -718,6 +727,132 @@ class ForkChoiceTest {
     // When attestations are applied we should switch away from the fork to our better chain
     processHead(blockWithAttestations.getSlot());
     assertThat(recentChainData.getBestBlockRoot()).contains(blockWithAttestations.getRoot());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void onPayloadAttestationMessage_shouldCountCurrentSlotVotes(final boolean fromNetwork) {
+    setupWithSpec(TestSpecFactory.createMinimalGloas());
+    final SignedBlockAndState block = storageSystem.chainUpdater().advanceChain(ONE);
+    final ValidatablePayloadAttestationMessage message =
+        createPayloadAttestationMessage(block, fromNetwork);
+
+    forkChoice.onPayloadAttestationMessage(message, InternalValidationResult.ACCEPT, fromNetwork);
+
+    assertThat(
+            recentChainData
+                .getStore()
+                .getForkChoiceStrategy()
+                .getPayloadAttesterCount(block.getRoot()))
+        .isEqualTo(
+            UInt64.valueOf(message.getPayloadTimelinessCommitteePositions().orElseThrow().size()));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"true, 0", "true, 120", "true, 500", "false, 0", "false, 120", "false, 500"})
+  void onPayloadAttestationMessage_shouldNotCountPreviousSlotVotes(
+      final boolean fromNetwork, final int millisIntoNextSlot) {
+    setupWithSpec(TestSpecFactory.createMinimalGloas());
+    final SignedBlockAndState block = storageSystem.chainUpdater().advanceChain(ONE);
+    final ValidatablePayloadAttestationMessage message =
+        createPayloadAttestationMessage(block, fromNetwork);
+    storageSystem.chainUpdater().advanceCurrentSlotToAtLeast(UInt64.valueOf(2));
+    storageSystem
+        .chainUpdater()
+        .setTimeMillis(recentChainData.getStore().getTimeInMillis().plus(millisIntoNextSlot));
+
+    forkChoice.onPayloadAttestationMessage(message, InternalValidationResult.ACCEPT, fromNetwork);
+
+    assertThat(
+            recentChainData
+                .getStore()
+                .getForkChoiceStrategy()
+                .getPayloadAttesterCount(block.getRoot()))
+        .isEqualTo(ZERO);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void onPayloadAttestationMessage_shouldNotCountFutureSlotVotes(final boolean fromNetwork) {
+    setupWithSpec(TestSpecFactory.createMinimalGloas());
+    final SignedBlockAndState block = storageSystem.chainUpdater().advanceChain(ONE);
+    final ValidatablePayloadAttestationMessage message =
+        createPayloadAttestationMessage(block, fromNetwork);
+    doReturn(ZERO).when(spec).getCurrentSlot(recentChainData.getStore());
+
+    forkChoice.onPayloadAttestationMessage(message, InternalValidationResult.ACCEPT, fromNetwork);
+
+    assertThat(
+            recentChainData
+                .getStore()
+                .getForkChoiceStrategy()
+                .getPayloadAttesterCount(block.getRoot()))
+        .isEqualTo(ZERO);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void onPayloadAttestationMessage_shouldKeepLateVotesForGossipAndBlockInclusion(
+      final boolean fromNetwork) {
+    setupWithSpec(TestSpecFactory.createMinimalGloas());
+    final SignedBlockAndState block = storageSystem.chainUpdater().advanceChain(ONE);
+    final PayloadAttestationMessage message =
+        createPayloadAttestationMessage(block, fromNetwork).getMessage();
+    final AggregatingPayloadAttestationPool pool =
+        new AggregatingPayloadAttestationPool(
+            spec,
+            new PayloadAttestationMessageGossipValidator(
+                spec,
+                new GossipValidationHelper(spec, recentChainData, metricsSystem),
+                AsyncBLSSignatureVerifier.wrap(BLSSignatureVerifier.NOOP),
+                Map.of()),
+            new PoolFactory(metricsSystem).createPendingPoolForPayloadAttestations(spec, 10_000),
+            metricsSystem);
+    pool.subscribeValidatedOperationAdded(forkChoice::onPayloadAttestationMessage);
+    final List<PayloadAttestationMessage> relayedMessages = new ArrayList<>();
+    pool.subscribeOperationAdded(
+        (addedMessage, result, remote) -> relayedMessages.add(addedMessage));
+    final BeaconState nextSlotState = chainBuilder.generateNextBlock().getState();
+    storageSystem.chainUpdater().setCurrentSlot(nextSlotState.getSlot());
+    storageSystem
+        .chainUpdater()
+        .setTimeMillis(recentChainData.getStore().getTimeInMillis().plus(120));
+
+    final InternalValidationResult result =
+        safeJoin(fromNetwork ? pool.addRemote(message, Optional.empty()) : pool.addLocal(message));
+
+    assertThat(result).isEqualTo(InternalValidationResult.ACCEPT);
+    assertThat(relayedMessages).containsExactly(message);
+    assertThat(pool.getPayloadAttestationsForBlock(nextSlotState, block.getRoot()))
+        .singleElement()
+        .satisfies(attestation -> assertThat(attestation.getData()).isEqualTo(message.getData()));
+    assertThat(
+            recentChainData
+                .getStore()
+                .getForkChoiceStrategy()
+                .getPayloadAttesterCount(block.getRoot()))
+        .isEqualTo(ZERO);
+  }
+
+  private ValidatablePayloadAttestationMessage createPayloadAttestationMessage(
+      final SignedBlockAndState block, final boolean fromNetwork) {
+    final SchemaDefinitionsGloas schemas =
+        SchemaDefinitionsGloas.required(spec.atSlot(block.getSlot()).getSchemaDefinitions());
+    final PayloadAttestationMessage message =
+        schemas
+            .getPayloadAttestationMessageSchema()
+            .create(
+                UInt64.valueOf(spec.getPtc(block.getState(), block.getSlot()).getInt(0)),
+                schemas
+                    .getPayloadAttestationDataSchema()
+                    .create(block.getRoot(), block.getSlot(), true, true),
+                dataStructureUtil.randomSignature());
+    final ValidatablePayloadAttestationMessage validatableMessage =
+        fromNetwork
+            ? ValidatablePayloadAttestationMessage.fromNetwork(message)
+            : ValidatablePayloadAttestationMessage.fromValidator(message);
+    validatableMessage.calculatePayloadTimelinessCommitteePositions(spec, block.getState());
+    return validatableMessage;
   }
 
   @Test

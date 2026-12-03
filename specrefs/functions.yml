@@ -9219,6 +9219,8 @@
 
 - name: on_payload_attestation_message#gloas
   sources:
+    - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/forkchoice/ForkChoice.java
+      search: public void onPayloadAttestationMessage(
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ForkChoiceModelGloas.java
       search: public void onPtcVote(
   spec: |
