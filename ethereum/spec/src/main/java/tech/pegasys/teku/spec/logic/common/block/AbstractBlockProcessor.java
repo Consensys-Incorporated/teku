@@ -70,6 +70,7 @@ import tech.pegasys.teku.spec.logic.common.operations.validation.OperationValida
 import tech.pegasys.teku.spec.logic.common.statetransition.blockvalidator.BatchSignatureVerifier;
 import tech.pegasys.teku.spec.logic.common.statetransition.blockvalidator.BlockValidationResult;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.BlockProcessingException;
+import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.InvalidProposerSignatureException;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.StateTransitionException;
 import tech.pegasys.teku.spec.logic.common.util.AttestationUtil;
 import tech.pegasys.teku.spec.logic.common.util.BeaconStateUtil;
@@ -143,10 +144,28 @@ public abstract class AbstractBlockProcessor implements BlockProcessor {
             signatureVerifier,
             payloadExecutor);
     if (!signatureVerifier.batchVerify()) {
+      // The batch doesn't tell which signature failed. The block root doesn't commit to the
+      // proposer signature, so if that one is invalid, other copies of the block may still be valid
+      if (!isProposerSignatureValid(blockSlotState, signedBlock)) {
+        throw new InvalidProposerSignatureException(
+            "Invalid block signature: " + signedBlock.toLogString());
+      }
       throw new StateTransitionException(
           "Batch signature verification failed for block " + signedBlock.toLogString());
     }
     return result;
+  }
+
+  private boolean isProposerSignatureValid(
+      final BeaconState blockSlotState, final SignedBeaconBlock signedBlock) {
+    final BatchSignatureVerifier signatureVerifier = specConfig.createBatchSignatureVerifier();
+    // With a batch verifier this only adds the signature to the batch, so it fails only when the
+    // proposer public key is missing. That can't happen here, as it would have failed the block
+    // before the batch was verified
+    if (!verifyBlockSignature(blockSlotState, signedBlock, signatureVerifier).isValid()) {
+      return false;
+    }
+    return signatureVerifier.batchVerify();
   }
 
   @Override

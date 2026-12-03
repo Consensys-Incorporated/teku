@@ -98,6 +98,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannelStub;
 import tech.pegasys.teku.spec.executionlayer.PayloadStatus;
@@ -106,6 +107,7 @@ import tech.pegasys.teku.spec.generator.ChainBuilder.BlockOptions;
 import tech.pegasys.teku.spec.logic.common.statetransition.availability.AvailabilityChecker;
 import tech.pegasys.teku.spec.logic.common.statetransition.availability.DataAndValidationResult;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.BlockProcessingException;
+import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.InvalidProposerSignatureException;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.StateTransitionException;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult.FailureReason;
@@ -843,10 +845,7 @@ public class BlockManagerTest {
     final List<SignedBeaconBlock> invalidBlockDescendants = new ArrayList<>(invalidChainDepth);
 
     final SignedBeaconBlock invalidBlock =
-        localChain
-            .chainBuilder()
-            .generateBlockAtSlot(incrementSlot(), BlockOptions.create().setWrongProposer(true))
-            .getBlock();
+        generateBlockWithInvalidAttestationSignatureAtSlot(incrementSlot());
     Bytes32 parentBlockRoot = invalidBlock.getMessage().hashTreeRoot();
     for (int i = 0; i < invalidChainDepth; i++) {
       final UInt64 nextSlot = incrementSlot();
@@ -887,10 +886,7 @@ public class BlockManagerTest {
     final List<SignedBeaconBlock> invalidBlockDescendants = new ArrayList<>(invalidChainDepth);
 
     final SignedBeaconBlock invalidBlock =
-        localChain
-            .chainBuilder()
-            .generateBlockAtSlot(incrementSlot(), BlockOptions.create().setWrongProposer(true))
-            .getBlock();
+        generateBlockWithInvalidAttestationSignatureAtSlot(incrementSlot());
     Bytes32 parentBlockRoot = invalidBlock.getMessage().hashTreeRoot();
     for (int i = 0; i < invalidChainDepth; i++) {
       final UInt64 nextSlot = incrementSlot();
@@ -924,6 +920,68 @@ public class BlockManagerTest {
         invalidBlockDescendants.get(invalidChainDepth - 1),
         BlockImportResult.FAILED_DESCENDANT_OF_INVALID_BLOCK);
     assertThat(pendingBlocks.size()).isEqualTo(0);
+  }
+
+  @Test
+  public void onBlockImportFailure_withInvalidProposerSignature_shouldNotMarkBlockAsInvalid() {
+    final SignedBeaconBlock block =
+        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
+    final SignedBeaconBlock child =
+        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
+    final SignedBeaconBlock wronglySignedBlock = withInvalidProposerSignature(block);
+    assertThat(wronglySignedBlock.getRoot()).isEqualTo(block.getRoot());
+
+    assertImportBlockWithResult(child, BlockImportResult.FAILED_UNKNOWN_PARENT);
+
+    assertThatBlockImport(wronglySignedBlock)
+        .isCompletedWithValueMatching(
+            result ->
+                result.getFailureReason() == FailureReason.FAILED_STATE_TRANSITION
+                    && result.getFailureCause().orElseThrow()
+                        instanceof InvalidProposerSignatureException);
+    assertThat(invalidBlockRoots).isEmpty();
+    // the child keeps waiting for a correctly signed parent
+    assertThat(pendingBlocks.contains(child)).isTrue();
+    // the wrongly signed copy is dropped
+    verify(blockEventsListenerRouter).removeAllForBlock(block.getSlotAndBlockRoot());
+  }
+
+  @Test
+  public void onBlockImportFailure_withInvalidProposerSignature_shouldImportCorrectlySignedCopy() {
+    final SignedBeaconBlock block =
+        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
+    final SignedBeaconBlock child =
+        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
+
+    assertImportBlockWithResult(child, BlockImportResult.FAILED_UNKNOWN_PARENT);
+    assertImportBlockWithResult(
+        withInvalidProposerSignature(block), FailureReason.FAILED_STATE_TRANSITION);
+
+    // the correctly signed copy reaches gossip validation and is imported, along with its child
+    when(blockValidator.validateGossip(block))
+        .thenReturn(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
+    assertThatSafeFuture(blockManager.validateAndImportBlock(block, Optional.empty()))
+        .isCompletedWithValue(InternalValidationResult.ACCEPT);
+
+    verify(blockValidator).validateGossip(block);
+    assertThat(localRecentChainData.containsBlock(block.getRoot())).isTrue();
+    assertThat(localRecentChainData.containsBlock(child.getRoot())).isTrue();
+    assertThat(pendingBlocks.size()).isZero();
+  }
+
+  @Test
+  public void onBlockImportFailure_withInvalidBodySignature_shouldMarkBlockAsInvalid() {
+    // correctly signed by its proposer, but the block root commits to the invalid signature
+    final SignedBeaconBlock invalidBlock =
+        generateBlockWithInvalidAttestationSignatureAtSlot(incrementSlot());
+
+    assertThatBlockImport(invalidBlock)
+        .isCompletedWithValueMatching(
+            result ->
+                result.getFailureReason() == FailureReason.FAILED_STATE_TRANSITION
+                    && !(result.getFailureCause().orElseThrow()
+                        instanceof InvalidProposerSignatureException));
+    assertThat(invalidBlockRoots).containsOnlyKeys(invalidBlock.getRoot());
   }
 
   @Test
@@ -996,10 +1054,7 @@ public class BlockManagerTest {
     final List<SignedBeaconBlock> invalidBlockDescendants = new ArrayList<>(invalidChainDepth);
 
     final SignedBeaconBlock invalidBlock =
-        localChain
-            .chainBuilder()
-            .generateBlockAtSlot(incrementSlot(), BlockOptions.create().setWrongProposer(true))
-            .getBlock();
+        generateBlockWithInvalidAttestationSignatureAtSlot(incrementSlot());
     Bytes32 parentBlockRoot = invalidBlock.getMessage().hashTreeRoot();
     for (int i = 0; i < invalidChainDepth; i++) {
       final UInt64 nextSlot = incrementSlot();
@@ -1456,6 +1511,36 @@ public class BlockManagerTest {
         .isCompletedWithValueMatching(InternalValidationResult::isReject);
     verify(blockValidator, never()).validateGossip(eq(block));
     verify(blockEventsListenerRouter).removeAllForBlock(block.getSlotAndBlockRoot());
+  }
+
+  /**
+   * The block is correctly signed by its proposer, but includes an attestation with an invalid
+   * signature, which makes the block itself invalid.
+   */
+  private SignedBeaconBlock generateBlockWithInvalidAttestationSignatureAtSlot(final UInt64 slot) {
+    final Attestation attestation =
+        localChain
+            .chainBuilder()
+            .streamValidAttestationsForBlockAtSlot(slot)
+            .findFirst()
+            .orElseThrow();
+    final Attestation attestationWithInvalidSignature =
+        attestation
+            .getSchema()
+            .create(
+                attestation.getAggregationBits(),
+                attestation.getData(),
+                dataStructureUtil.randomSignature(),
+                () -> attestation.getCommitteeBits().orElse(null));
+    return localChain
+        .chainBuilder()
+        .generateBlockAtSlot(
+            slot, BlockOptions.create().addAttestation(attestationWithInvalidSignature))
+        .getBlock();
+  }
+
+  private SignedBeaconBlock withInvalidProposerSignature(final SignedBeaconBlock block) {
+    return SignedBeaconBlock.create(spec, block.getMessage(), dataStructureUtil.randomSignature());
   }
 
   private void assertImportBlockSuccessfully(final SignedBeaconBlock block) {

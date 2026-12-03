@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.Bytes48;
@@ -29,8 +30,13 @@ import tech.pegasys.teku.infrastructure.ssz.collections.SszBytes32Vector;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.cache.IndexedAttestationCache;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
+import tech.pegasys.teku.spec.datastructures.interop.MockStartValidatorKeyPairFactory;
+import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.Deposit;
 import tech.pegasys.teku.spec.datastructures.operations.DepositData;
 import tech.pegasys.teku.spec.datastructures.operations.DepositMessage;
@@ -38,8 +44,12 @@ import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.util.MerkleTree;
+import tech.pegasys.teku.spec.generator.ChainBuilder;
+import tech.pegasys.teku.spec.generator.ChainBuilder.BlockOptions;
 import tech.pegasys.teku.spec.logic.common.ProcessorTestHelper;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.BlockProcessingException;
+import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.InvalidProposerSignatureException;
+import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.StateTransitionException;
 
 public abstract class BlockProcessorTest extends ProcessorTestHelper {
   private final BlockProcessor blockProcessor = genesisSpec.getBlockProcessor();
@@ -66,6 +76,93 @@ public abstract class BlockProcessorTest extends ProcessorTestHelper {
         dataStructureUtil.randomBeaconBlockHeader(UInt64.valueOf(1024), UInt64.valueOf(1));
     assertThatThrownBy(() -> blockProcessor.processBlockHeader(mutablePreState, header))
         .hasRootCauseInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void processAndValidateBlock_shouldAcceptCorrectlySignedBlock() throws Exception {
+    final ChainBuilder chain = createChainAtGenesis();
+    final SignedBlockAndState blockAndState = chain.generateBlockAtSlot(1);
+
+    final BeaconState postState = processAndValidateBlock(chain, blockAndState.getBlock());
+
+    assertThat(postState.hashTreeRoot()).isEqualTo(blockAndState.getState().hashTreeRoot());
+  }
+
+  @Test
+  void processAndValidateBlock_shouldReportInvalidProposerSignature() throws Exception {
+    final ChainBuilder chain = createChainAtGenesis();
+    final SignedBeaconBlock block = chain.generateBlockAtSlot(1).getBlock();
+
+    assertThatThrownBy(() -> processAndValidateBlock(chain, withInvalidProposerSignature(block)))
+        .isInstanceOf(InvalidProposerSignatureException.class);
+  }
+
+  @Test
+  void processAndValidateBlock_shouldNotReportInvalidBodySignatureAsInvalidProposerSignature()
+      throws Exception {
+    final ChainBuilder chain = createChainAtGenesis();
+    final SignedBeaconBlock block = generateBlockWithInvalidAttestationSignature(chain);
+
+    assertThatThrownBy(() -> processAndValidateBlock(chain, block))
+        .isInstanceOf(StateTransitionException.class)
+        .isNotInstanceOf(InvalidProposerSignatureException.class);
+  }
+
+  @Test
+  void processAndValidateBlock_shouldReportInvalidProposerSignatureWhenBodySignatureIsAlsoInvalid()
+      throws Exception {
+    final ChainBuilder chain = createChainAtGenesis();
+    final SignedBeaconBlock block = generateBlockWithInvalidAttestationSignature(chain);
+
+    // the proposer signature can't be ruled out as the cause of the failure
+    assertThatThrownBy(() -> processAndValidateBlock(chain, withInvalidProposerSignature(block)))
+        .isInstanceOf(InvalidProposerSignatureException.class);
+  }
+
+  private ChainBuilder createChainAtGenesis() {
+    // at least one validator per slot, so there are attestations for the genesis slot
+    final ChainBuilder chain =
+        ChainBuilder.create(
+            spec,
+            new MockStartValidatorKeyPairFactory()
+                .generateKeyPairs(0, specConfig.getSlotsPerEpoch()));
+    chain.generateGenesis();
+    return chain;
+  }
+
+  /** Uses batch signature verification, as block import does. */
+  private BeaconState processAndValidateBlock(
+      final ChainBuilder chain, final SignedBeaconBlock block) throws Exception {
+    final BeaconState blockSlotState =
+        spec.processSlots(chain.getGenesis().getState(), block.getSlot());
+    return spec.getBlockProcessor(block.getSlot())
+        .processAndValidateBlock(
+            block, blockSlotState, IndexedAttestationCache.NOOP, Optional.empty());
+  }
+
+  private SignedBeaconBlock withInvalidProposerSignature(final SignedBeaconBlock block) {
+    return SignedBeaconBlock.create(spec, block.getMessage(), dataStructureUtil.randomSignature());
+  }
+
+  /**
+   * The block is correctly signed by its proposer, but includes an attestation with an invalid
+   * signature, which makes the block itself invalid.
+   */
+  private SignedBeaconBlock generateBlockWithInvalidAttestationSignature(final ChainBuilder chain) {
+    final Attestation attestation =
+        chain.streamValidAttestationsForBlockAtSlot(1).findFirst().orElseThrow();
+    final Attestation attestationWithInvalidSignature =
+        attestation
+            .getSchema()
+            .create(
+                attestation.getAggregationBits(),
+                attestation.getData(),
+                dataStructureUtil.randomSignature(),
+                () -> attestation.getCommitteeBits().orElse(null));
+    return chain
+        .generateBlockAtSlot(
+            1, BlockOptions.create().addAttestation(attestationWithInvalidSignature))
+        .getBlock();
   }
 
   @Test

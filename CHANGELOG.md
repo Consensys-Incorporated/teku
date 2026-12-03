@@ -18,3 +18,4 @@
 - Deleting a key through the key manager API (`DELETE /eth/v1/keystores` or `DELETE /eth/v1/remotekeys`) while its import is still waiting for doppelganger detection now cancels the import and reports the key as `deleted`. Previously the delete reported `not_active` or `not_found`, and the key was activated when detection finished. Importing a key that is already waiting for doppelganger detection now reports `duplicate`.
 - Gloas data column sidecars received over gossip are now rejected when their block is known to be invalid, and ignored when they are from a future slot.
 - Slashing protection import errors for an unsupported interchange format version now show the file's version instead of the `interchange_format` field.
+- A block received with an invalid proposer signature no longer marks its block root as invalid. Previously a correctly signed copy of the same block, and its descendants, were rejected while the root stayed in the invalid blocks cache.

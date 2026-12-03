@@ -44,6 +44,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadSummary;
 import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.BlockProcessingException;
+import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.InvalidProposerSignatureException;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.StateTransitionException;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult.FailureReason;
@@ -431,9 +432,20 @@ public class BlockManager extends Service
                           "Unable to import block {} due to failed broadcast validation",
                           block.toLogString());
 
+                  case FAILED_STATE_TRANSITION -> {
+                    logFailedBlockImport(block, result.getFailureReason());
+                    if (isCausedByInvalidProposerSignature(result)) {
+                      // The block root doesn't commit to the proposer signature, so a correctly
+                      // signed copy of this block shares its root: only drop this copy, without
+                      // marking the root (and its descendants) as invalid
+                      blockEventsListener.removeAllForBlock(block.getSlotAndBlockRoot());
+                    } else {
+                      dropInvalidBlock(block, result);
+                    }
+                  }
+
                   // let's avoid default: so we don't forget to explicitly handle new cases
                   case DOES_NOT_DESCEND_FROM_LATEST_FINALIZED,
-                      FAILED_STATE_TRANSITION,
                       FAILED_WEAK_SUBJECTIVITY_CHECKS,
                       DESCENDANT_OF_INVALID_BLOCK -> {
                     logFailedBlockImport(block, result.getFailureReason());
@@ -511,6 +523,13 @@ public class BlockManager extends Service
   private List<SignedBeaconBlock> removeBlocksPendingParentExecutionPayloadDependingOnParentBlock(
       final Bytes32 parentRoot) {
     return pendingBlockPool.removeBlocksWaitingForParentExecutionPayload(parentRoot);
+  }
+
+  private static boolean isCausedByInvalidProposerSignature(final BlockImportResult result) {
+    return result
+        .getFailureCause()
+        .map(cause -> ExceptionUtil.hasCause(cause, InvalidProposerSignatureException.class))
+        .orElse(false);
   }
 
   private static boolean internalErrorToBeConsiderAsInvalidBlock(final Throwable internalError) {
