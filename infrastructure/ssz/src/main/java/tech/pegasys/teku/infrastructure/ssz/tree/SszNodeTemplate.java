@@ -129,6 +129,33 @@ public class SszNodeTemplate {
     return gIdxToLoc.get(SELF_G_INDEX).getLength();
   }
 
+  /** The nodes at {@code generalizedIndex} of a value whose bytes are all zero. */
+  TreeNode getDefaultSubtree(final long generalizedIndex) {
+    return defaultTree.get(generalizedIndex);
+  }
+
+  /**
+   * The ordinary nodes, a leaf or branches down to leaves, of the value serialized as {@code ssz}.
+   * Padding has no bytes: its nodes are those of the default tree.
+   */
+  TreeNode createTree(final Bytes ssz) {
+    return createTree(SELF_G_INDEX, defaultTree, ssz);
+  }
+
+  private TreeNode createTree(final long gIndex, final TreeNode defaultNode, final Bytes ssz) {
+    final Location location = gIdxToLoc.get(gIndex);
+    if (location.getLength() == 0) {
+      return defaultNode;
+    }
+    if (location.isLeaf()) {
+      return LeafNode.create(ssz.slice(location.getOffset(), location.getLength()));
+    }
+    final BranchNode branch = (BranchNode) defaultNode;
+    return BranchNode.create(
+        createTree(gIdxLeftGIndex(gIndex), branch.left(), ssz),
+        createTree(gIdxRightGIndex(gIndex), branch.right(), ssz));
+  }
+
   public SszNodeTemplate getSubTemplate(final long generalizedIndex) {
     return subTemplatesCache.computeIfAbsent(generalizedIndex, this::calcSubTemplate);
   }

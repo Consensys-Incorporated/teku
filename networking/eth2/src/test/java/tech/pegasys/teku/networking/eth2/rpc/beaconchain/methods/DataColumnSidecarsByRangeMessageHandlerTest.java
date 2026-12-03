@@ -443,6 +443,24 @@ public class DataColumnSidecarsByRangeMessageHandlerTest {
   }
 
   @TestTemplate
+  public void shouldCompleteSuccessfullyWhenNoColumnsRequestedWithLargeCount() {
+    final DataColumnSidecarsByRangeRequestMessage request =
+        dataColumnSidecarsByRangeRequestMessageSchema.create(
+            startSlot, UInt64.valueOf(1L << 31), List.of());
+
+    assertThat(handler.validateRequest(protocolId, request)).isEmpty();
+
+    handler.onIncomingMessage(protocolId, peer, request, listener);
+
+    verify(peer).approveRequest();
+    verify(peer, never()).approveDataColumnSidecarsRequest(any(), anyLong());
+    verify(combinedChainDataClient, never()).getAncestorRoots(any(), any(), any());
+    verify(listener, never()).respond(any());
+    verify(listener, never()).completeWithUnexpectedError(any());
+    verify(listener).completeSuccessfully();
+  }
+
+  @TestTemplate
   public void shouldIgnoreRequestWhenCountIsZeroAndHotSlotRequested() {
     // not finalized
     final UInt64 hotStartSlot = startSlot.plus(7);
