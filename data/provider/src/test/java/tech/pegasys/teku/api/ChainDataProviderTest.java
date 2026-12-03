@@ -48,6 +48,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.ArgumentCaptor;
 import tech.pegasys.teku.api.blockselector.BlockSelector;
 import tech.pegasys.teku.api.exceptions.BadRequestException;
 import tech.pegasys.teku.api.exceptions.ServiceUnavailableException;
@@ -618,7 +619,7 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
   public void getBlockRewardsFromBlockId_shouldCheckStateAndBlockAreHandled()
       throws ExecutionException, InterruptedException {
     final ChainDataProvider provider = setupBySpec(spec, data, 16);
-    when(mockCombinedChainDataClient.getStateAtSlotExact(any()))
+    when(mockCombinedChainDataClient.getStateAtSlotExact(any(), any()))
         .thenReturn(SafeFuture.completedFuture(Optional.empty()));
 
     final SafeFuture<Optional<ObjectAndMetaData<BlockRewardData>>> future =
@@ -627,7 +628,9 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
     final Optional<BlockAndMetaData> blockAndMetadata = provider.getBlockAndMetaData("head").get();
     assertThat(blockAndMetadata).isNotEmpty();
     verify(mockCombinedChainDataClient, times(1))
-        .getStateAtSlotExact(blockAndMetadata.get().getData().getSlot().decrement());
+        .getStateAtSlotExact(
+            blockAndMetadata.get().getData().getSlot().decrement(),
+            blockAndMetadata.get().getData().getParentRoot());
     SafeFutureAssert.assertThatSafeFuture(future).isCompletedWithEmptyOptional();
     verifyNoMoreInteractions(rewardCalculatorMock);
   }
@@ -636,7 +639,7 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
   public void getBlockRewardsFromBlockId_shouldCallThrough()
       throws ExecutionException, InterruptedException {
     final ChainDataProvider provider = setupBySpec(spec, data, 16);
-    when(mockCombinedChainDataClient.getStateAtSlotExact(any()))
+    when(mockCombinedChainDataClient.getStateAtSlotExact(any(), any()))
         .thenReturn(SafeFuture.completedFuture(Optional.of(beaconStateInternal)));
 
     final SafeFuture<Optional<ObjectAndMetaData<BlockRewardData>>> future =
@@ -645,10 +648,44 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
     final Optional<BlockAndMetaData> blockAndMetadata = provider.getBlockAndMetaData("head").get();
     assertThat(blockAndMetadata).isNotEmpty();
     verify(mockCombinedChainDataClient, times(1))
-        .getStateAtSlotExact(blockAndMetadata.get().getData().getSlot().decrement());
+        .getStateAtSlotExact(
+            blockAndMetadata.get().getData().getSlot().decrement(),
+            blockAndMetadata.get().getData().getParentRoot());
     verify(rewardCalculatorMock, times(1))
         .getBlockRewardDataAndMetaData(eq(blockAndMetadata.get()), any());
     assertThat(future).isCompleted();
+  }
+
+  @Test
+  public void getBlockRewardsFromBlockId_shouldUseParentStateOfNonCanonicalBlock() {
+    final ChainDataProvider provider =
+        new ChainDataProvider(
+            spec,
+            recentChainData,
+            combinedChainDataClient,
+            rewardCalculatorMock,
+            mockBlobSidecarReconstructionProvider,
+            mockBlobReconstructionProvider,
+            new LightClientUpdateStore(spec));
+    final UInt64 headSlot = recentChainData.getHeadSlot();
+    final SignedBlockAndState parent = storageSystem.chainUpdater().advanceChain(headSlot.plus(1));
+    final ChainBuilder fork = storageSystem.chainBuilder().fork();
+    // The canonical chain has a block at the slot just before the non-canonical block
+    final SignedBlockAndState canonical =
+        storageSystem.chainUpdater().advanceChain(headSlot.plus(2));
+    storageSystem.chainUpdater().updateBestBlock(canonical);
+    final SignedBlockAndState nonCanonical = fork.generateBlockAtSlot(headSlot.plus(3));
+    storageSystem.chainUpdater().saveBlock(nonCanonical);
+
+    final SafeFuture<Optional<ObjectAndMetaData<BlockRewardData>>> future =
+        provider.getBlockRewardsFromBlockId(nonCanonical.getRoot().toHexString());
+
+    assertThat(future).isCompleted();
+    final ArgumentCaptor<BeaconState> preState = ArgumentCaptor.forClass(BeaconState.class);
+    verify(rewardCalculatorMock).getBlockRewardDataAndMetaData(any(), preState.capture());
+    assertThat(preState.getValue().getSlot()).isEqualTo(headSlot.plus(2));
+    assertThat(preState.getValue().getLatestBlockHeader().hashTreeRoot())
+        .isEqualTo(parent.getRoot());
   }
 
   @Test

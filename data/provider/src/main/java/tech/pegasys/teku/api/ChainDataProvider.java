@@ -913,8 +913,10 @@ public class ChainDataProvider {
               final BlockAndMetaData blockAndMetaData = maybeBlockAndMetadata.get();
               final BeaconBlock block = blockAndMetaData.getData().getBeaconBlock().get();
 
+              // The pre-state of the block is its parent's post-state, not the state of the
+              // canonical chain, which differs when the block is not canonical.
               return combinedChainDataClient
-                  .getStateAtSlotExact(block.getSlot().decrement())
+                  .getStateAtSlotExact(block.getSlot().decrement(), block.getParentRoot())
                   .thenApply(
                       maybeState ->
                           maybeState.map(
