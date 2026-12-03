@@ -25,8 +25,12 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.collections.cache.Cache;
+import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
+import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 public class BuilderIndexCacheTest {
@@ -109,5 +113,51 @@ public class BuilderIndexCacheTest {
     // invalidate the mapping (simulates builder reassignment)
     builderIndexCache.invalidate(existingKey);
     assertThat(builderIndexCache.getBuilderIndices().getCached(existingKey)).isEmpty();
+  }
+
+  @Test
+  public void shouldFindBuildersBeyondSmallerStateAfterMissingKeyScan() {
+    final BuilderIndexCache builderIndexCache = new BuilderIndexCache();
+    final SszList<Builder> builders = state.getBuilders();
+    final int lastIndex = builders.size() - 1;
+    final BeaconState smallerState =
+        state.updated(
+            mutableState ->
+                MutableBeaconStateGloas.required(mutableState)
+                    .setBuilders(
+                        builders
+                            .getSchema()
+                            .createFromElements(builders.asList().subList(0, lastIndex - 1))));
+
+    // The last builder of the larger state is cached by index, as `getBuilderPubKey` does
+    builderIndexCache.invalidateWithNewValue(builders.get(lastIndex).getPublicKey(), lastIndex);
+    assertThat(builderIndexCache.getBuilderIndex(smallerState, missingPublicKey)).isEmpty();
+    assertThat(builderIndexCache.getLastCachedIndex()).isEqualTo(lastIndex - 2);
+
+    // The scan of the smaller state stopped before this builder, so it is still found
+    assertThat(builderIndexCache.getBuilderIndex(state, builders.get(lastIndex - 1).getPublicKey()))
+        .contains(lastIndex - 1);
+  }
+
+  @Test
+  public void shouldAdvanceLastCachedIndexWhenScannedKeysWereAlreadyCached() {
+    final BuilderIndexCache builderIndexCache = new BuilderIndexCache();
+    final SszList<Builder> builders = state.getBuilders();
+    for (int i = 0; i < builders.size(); i++) {
+      builderIndexCache.invalidateWithNewValue(builders.get(i).getPublicKey(), i);
+    }
+
+    assertThat(builderIndexCache.getBuilderIndex(state, missingPublicKey)).isEmpty();
+    assertThat(builderIndexCache.getLastCachedIndex()).isEqualTo(builders.size() - 1);
+  }
+
+  @Test
+  public void shouldKeepScanningStateWithNoOpInstance() {
+    final BuilderIndexCache builderIndexCache = BuilderIndexCache.NO_OP_INSTANCE;
+
+    assertThat(builderIndexCache.getBuilderIndex(state, missingPublicKey)).isEmpty();
+    assertThat(builderIndexCache.getLastCachedIndex()).isEqualTo(-1);
+    assertThat(builderIndexCache.getBuilderIndex(state, state.getBuilders().get(0).getPublicKey()))
+        .contains(0);
   }
 }
