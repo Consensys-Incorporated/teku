@@ -96,6 +96,7 @@ final class GossipTestContext {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
+            recentChainData.getStore(),
             eventThread,
             recentChainData,
             new NoopForkChoiceNotifier(),

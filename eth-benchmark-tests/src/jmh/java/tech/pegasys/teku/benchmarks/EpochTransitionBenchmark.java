@@ -122,6 +122,7 @@ public class EpochTransitionBenchmark {
     ForkChoice forkChoice =
         new ForkChoice(
             spec,
+            () -> recentChainData.getStore().getTimeInMillis(),
             new InlineEventThread(),
             recentChainData,
             new NoopForkChoiceNotifier(),

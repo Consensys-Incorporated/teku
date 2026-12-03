@@ -44,7 +44,11 @@ public class GossipVoluntaryExitTestExecutor implements TestExecutor {
     final GossipTestContext ctx = GossipTestContext.create(spec, state, blocks);
     final UInt64[] validationTimeMs = {UInt64.ZERO};
     final GossipValidationHelper gossipValidationHelper =
-        new GossipValidationHelper(spec, ctx.recentChainData, ctx.metricsSystem) {
+        new GossipValidationHelper(
+            spec,
+            () -> ctx.recentChainData.getStore().getTimeInMillis(),
+            ctx.recentChainData,
+            ctx.metricsSystem) {
           @Override
           public UInt64 getCurrentTimeMillis() {
             return validationTimeMs[0];

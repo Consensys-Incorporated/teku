@@ -62,7 +62,11 @@ public class GossipSyncCommitteeContributionAndProofTestExecutor implements Test
             recentChainData,
             syncCommitteeStateUtils,
             AsyncBLSSignatureVerifier.wrap(blsVerifier),
-            new GossipValidationHelper(spec, recentChainData, ctx.metricsSystem));
+            new GossipValidationHelper(
+                spec,
+                () -> recentChainData.getStore().getTimeInMillis(),
+                recentChainData,
+                ctx.metricsSystem));
 
     for (final GossipSyncCommitteeContributionAndProofMetaData.Message message :
         metaData.getMessages()) {

@@ -117,7 +117,11 @@ public class StubDataColumnSidecarManager implements AvailabilityCheckerFactory<
                 DataColumnSidecarGossipValidator.create(
                     spec,
                     new ConcurrentHashMap<>(),
-                    new GossipValidationHelper(spec, recentChainData, metricsSystem),
+                    new GossipValidationHelper(
+                        spec,
+                        () -> recentChainData.getStore().getTimeInMillis(),
+                        recentChainData,
+                        metricsSystem),
                     new BlobKzgCommitmentsProvider(spec, combinedChainDataClient, 128),
                     metricsSystem,
                     recentChainData.getStore());

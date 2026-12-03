@@ -62,7 +62,11 @@ public class GossipSyncCommitteeMessageTestExecutor implements TestExecutor {
             recentChainData,
             syncCommitteeStateUtils,
             AsyncBLSSignatureVerifier.wrap(blsVerifier),
-            new GossipValidationHelper(spec, recentChainData, ctx.metricsSystem));
+            new GossipValidationHelper(
+                spec,
+                () -> recentChainData.getStore().getTimeInMillis(),
+                recentChainData,
+                ctx.metricsSystem));
 
     for (final GossipSyncCommitteeMessageMetaData.Message message : metaData.getMessages()) {
       final UInt64 messageTimeMs = UInt64.valueOf(message.getCurrentTimeMs());

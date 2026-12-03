@@ -93,6 +93,7 @@ class AttestationManagerIntegrationTest {
   private final ForkChoice forkChoice =
       new ForkChoice(
           spec,
+          () -> recentChainData.getStore().getTimeInMillis(),
           new InlineEventThread(),
           recentChainData,
           new NoopForkChoiceNotifier(),
@@ -106,7 +107,11 @@ class AttestationManagerIntegrationTest {
   private final SignatureVerificationService signatureVerificationService =
       new SimpleSignatureVerificationService();
   private final GossipValidationHelper gossipValidationHelper =
-      new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem());
+      new GossipValidationHelper(
+          spec,
+          () -> recentChainData.getStore().getTimeInMillis(),
+          recentChainData,
+          storageSystem.getMetricsSystem());
   private final AttestationValidator attestationValidator =
       new AttestationValidator(
           spec,

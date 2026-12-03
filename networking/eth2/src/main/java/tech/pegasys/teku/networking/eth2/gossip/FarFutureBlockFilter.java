@@ -21,12 +21,12 @@ import org.apache.tuweni.bytes.Bytes;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.hyperledger.besu.plugin.services.metrics.Counter;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
+import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.topics.topichandlers.DecodedPrefixFilter;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.statetransition.block.FutureBlockPool;
 import tech.pegasys.teku.storage.client.RecentChainData;
-import tech.pegasys.teku.storage.store.UpdatableStore;
 
 /**
  * Ignores gossiped blocks that are too far in the future to be queued for later import, before they
@@ -45,12 +45,17 @@ class FarFutureBlockFilter implements DecodedPrefixFilter {
   private static final int SLOT_SIZE = 8;
 
   private final Spec spec;
+  private final TimeProvider timeProvider;
   private final RecentChainData recentChainData;
   private final Counter ignoredCounter;
 
   FarFutureBlockFilter(
-      final Spec spec, final RecentChainData recentChainData, final MetricsSystem metricsSystem) {
+      final Spec spec,
+      final TimeProvider timeProvider,
+      final RecentChainData recentChainData,
+      final MetricsSystem metricsSystem) {
     this.spec = spec;
+    this.timeProvider = timeProvider;
     this.recentChainData = recentChainData;
     this.ignoredCounter =
         metricsSystem.createCounter(
@@ -63,14 +68,15 @@ class FarFutureBlockFilter implements DecodedPrefixFilter {
   @Override
   public boolean shouldProcess(final Bytes decodedPrefix) {
     final Optional<UInt64> maybeSlot = getSlot(decodedPrefix);
-    final UpdatableStore store = recentChainData.getStore();
-    if (maybeSlot.isEmpty() || store == null) {
+    if (maybeSlot.isEmpty() || recentChainData.getStore() == null) {
       // leave anything malformed to the decoder
       return true;
     }
     // same clock disparity allowance as the gossip validation's future slot check
     final UInt64 maxTimeMillis =
-        store.getTimeInMillis().plus(spec.getNetworkingConfig().getMaximumGossipClockDisparity());
+        timeProvider
+            .getTimeInMillis()
+            .plus(spec.getNetworkingConfig().getMaximumGossipClockDisparity());
     final UInt64 maxCurrentSlot =
         spec.getCurrentSlotFromTimeMillis(maxTimeMillis, recentChainData.getGenesisTimeMillis());
     final UInt64 slot = maybeSlot.get();

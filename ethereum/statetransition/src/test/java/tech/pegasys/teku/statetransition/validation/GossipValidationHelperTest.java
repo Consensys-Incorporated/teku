@@ -40,6 +40,7 @@ import tech.pegasys.teku.infrastructure.ssz.SszMutableContainer;
 import tech.pegasys.teku.infrastructure.ssz.SszMutableList;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszUInt64VectorSchema;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -91,7 +92,11 @@ public class GossipValidationHelperTest {
     recentChainData = storageSystem.recentChainData();
 
     gossipValidationHelper =
-        new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem());
+        new GossipValidationHelper(
+            spec,
+            () -> recentChainData.getStore().getTimeInMillis(),
+            recentChainData,
+            storageSystem.getMetricsSystem());
   }
 
   @TestTemplate
@@ -148,6 +153,69 @@ public class GossipValidationHelperTest {
         slot2TimeMillis.minusMinZero(gossipValidationHelper.getMaxOffsetTimeInMillis());
     storageSystem.chainUpdater().setTimeMillis(insideTolerance);
     assertThat(gossipValidationHelper.isSlotFromFuture(slot2)).isFalse();
+  }
+
+  @TestTemplate
+  void isSlotFromFuture_shouldUseLiveClockAtDisparityBoundaryWhileStoreTimeIsStale() {
+    final UInt64 storeTimeMillis = recentChainData.getStore().getTimeInMillis();
+    final UInt64 slot = UInt64.valueOf(2);
+    final UInt64 earliestAllowedTimeMillis =
+        spec.computeTimeMillisAtSlot(slot, recentChainData.getGenesisTimeMillis())
+            .minus(gossipValidationHelper.getMaxOffsetTimeInMillis());
+    final StubTimeProvider timeProvider =
+        StubTimeProvider.withTimeInMillis(earliestAllowedTimeMillis.decrement());
+    final GossipValidationHelper helper =
+        new GossipValidationHelper(
+            spec, timeProvider, recentChainData, storageSystem.getMetricsSystem());
+
+    assertThat(helper.isSlotFromFuture(slot)).isTrue();
+
+    timeProvider.advanceTimeByMillis(1);
+    assertThat(helper.isSlotFromFuture(slot)).isFalse();
+    assertThat(helper.getMaxCurrentSlot()).isEqualTo(slot);
+    assertThat(recentChainData.getStore().getTimeInMillis()).isEqualTo(storeTimeMillis);
+  }
+
+  @TestTemplate
+  void hasSlotStarted_shouldUseLiveClockWithStrictDisparityBoundaryWhileStoreTimeIsStale() {
+    final UInt64 storeTimeMillis = recentChainData.getStore().getTimeInMillis();
+    final UInt64 slot = UInt64.valueOf(2);
+    final UInt64 slotStartedBoundary =
+        spec.computeTimeMillisAtSlot(slot, recentChainData.getGenesisTimeMillis())
+            .plus(gossipValidationHelper.getMaxOffsetTimeInMillis());
+    final StubTimeProvider timeProvider =
+        StubTimeProvider.withTimeInMillis(slotStartedBoundary.decrement());
+    final GossipValidationHelper helper =
+        new GossipValidationHelper(
+            spec, timeProvider, recentChainData, storageSystem.getMetricsSystem());
+
+    assertThat(helper.hasSlotStarted(slot)).isFalse();
+    timeProvider.advanceTimeByMillis(1);
+    assertThat(helper.hasSlotStarted(slot)).isFalse();
+    timeProvider.advanceTimeByMillis(1);
+    assertThat(helper.hasSlotStarted(slot)).isTrue();
+    assertThat(recentChainData.getStore().getTimeInMillis()).isEqualTo(storeTimeMillis);
+  }
+
+  @TestTemplate
+  void isSlotCurrent_shouldUseLiveClockWithInclusiveEndBoundaryWhileStoreTimeIsStale() {
+    final UInt64 storeTimeMillis = recentChainData.getStore().getTimeInMillis();
+    final UInt64 slot = UInt64.valueOf(2);
+    final UInt64 latestAllowedTimeMillis =
+        spec.computeTimeMillisAtSlot(slot.increment(), recentChainData.getGenesisTimeMillis())
+            .plus(gossipValidationHelper.getMaxOffsetTimeInMillis());
+    final StubTimeProvider timeProvider =
+        StubTimeProvider.withTimeInMillis(latestAllowedTimeMillis.decrement());
+    final GossipValidationHelper helper =
+        new GossipValidationHelper(
+            spec, timeProvider, recentChainData, storageSystem.getMetricsSystem());
+
+    assertThat(helper.isSlotCurrent(slot)).isTrue();
+    timeProvider.advanceTimeByMillis(1);
+    assertThat(helper.isSlotCurrent(slot)).isTrue();
+    timeProvider.advanceTimeByMillis(1);
+    assertThat(helper.isSlotCurrent(slot)).isFalse();
+    assertThat(recentChainData.getStore().getTimeInMillis()).isEqualTo(storeTimeMillis);
   }
 
   @TestTemplate
@@ -429,7 +497,11 @@ public class GossipValidationHelperTest {
         .thenReturn(Optional.of(gasLimit));
 
     final GossipValidationHelper helper =
-        new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem());
+        new GossipValidationHelper(
+            spec,
+            () -> recentChainData.getStore().getTimeInMillis(),
+            recentChainData,
+            storageSystem.getMetricsSystem());
     assertThat(helper.getGasLimitForExecutionPayload(blockRoot, blockHash)).contains(gasLimit);
   }
 
@@ -445,7 +517,11 @@ public class GossipValidationHelperTest {
         .thenReturn(Optional.empty());
 
     final GossipValidationHelper helper =
-        new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem());
+        new GossipValidationHelper(
+            spec,
+            () -> recentChainData.getStore().getTimeInMillis(),
+            recentChainData,
+            storageSystem.getMetricsSystem());
     assertThat(helper.getGasLimitForExecutionPayload(blockRoot, blockHash)).isEmpty();
   }
 
@@ -457,7 +533,11 @@ public class GossipValidationHelperTest {
     final BeaconBlock block = dataStructureUtil.randomBeaconBlock();
     final ExecutionPayloadBid bid = dataStructureUtil.randomExecutionPayloadBid();
     final GossipValidationHelper helper =
-        new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem());
+        new GossipValidationHelper(
+            spec,
+            () -> recentChainData.getStore().getTimeInMillis(),
+            recentChainData,
+            storageSystem.getMetricsSystem());
 
     when(recentChainData.getExecutionGasLimitForBlockRootAndHash(
             block.getParentRoot(), bid.getParentBlockHash()))
@@ -479,7 +559,11 @@ public class GossipValidationHelperTest {
     final BeaconBlock block = dataStructureUtil.randomBeaconBlock();
     final ExecutionPayloadBid bid = dataStructureUtil.randomExecutionPayloadBid();
     final GossipValidationHelper helper =
-        new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem());
+        new GossipValidationHelper(
+            spec,
+            () -> recentChainData.getStore().getTimeInMillis(),
+            recentChainData,
+            storageSystem.getMetricsSystem());
 
     when(recentChainData.getExecutionGasLimitForBlockRootAndHash(
             block.getParentRoot(), bid.getParentBlockHash()))
@@ -648,7 +732,10 @@ public class GossipValidationHelperTest {
     when(store.getBlockIfAvailable(preGloasHead.getRoot())).thenReturn(Optional.of(preGloasHead));
     final GossipValidationHelper helper =
         new GossipValidationHelper(
-            forkTransitionSpec, recentChainData, storageSystem.getMetricsSystem());
+            forkTransitionSpec,
+            () -> recentChainData.getStore().getTimeInMillis(),
+            recentChainData,
+            storageSystem.getMetricsSystem());
 
     assertThat(helper.isBidCompatibleWithHead(compatibleBid)).isTrue();
     assertThat(helper.isBidCompatibleWithHead(incompatibleBid)).isFalse();
@@ -705,7 +792,11 @@ public class GossipValidationHelperTest {
     final ChainUpdater chainUpdater = new ChainUpdater(localRecentChainData, chainBuilder, spec);
 
     final GossipValidationHelper gossipValidationHelper =
-        new GossipValidationHelper(spec, localRecentChainData, storageSystem.getMetricsSystem());
+        new GossipValidationHelper(
+            spec,
+            () -> localRecentChainData.getStore().getTimeInMillis(),
+            localRecentChainData,
+            storageSystem.getMetricsSystem());
     chainUpdater.initializeGenesis();
 
     chainUpdater.updateBestBlock(chainUpdater.advanceChainUntil(1));
@@ -913,7 +1004,11 @@ public class GossipValidationHelperTest {
     when(forkChoiceStrategy.getAncestor(parentBlockRoot, dependentSlot))
         .thenReturn(Optional.of(dependentRoot));
     final GossipValidationHelper helper =
-        new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem());
+        new GossipValidationHelper(
+            spec,
+            () -> recentChainData.getStore().getTimeInMillis(),
+            recentChainData,
+            storageSystem.getMetricsSystem());
 
     assertThat(helper.getShufflingDependentRoot(parentBlockRoot, proposalSlot))
         .contains(dependentRoot);
@@ -932,7 +1027,11 @@ public class GossipValidationHelperTest {
     when(forkChoiceStrategy.getAncestor(parentBlockRoot, ZERO))
         .thenReturn(Optional.of(genesisRoot));
     final GossipValidationHelper helper =
-        new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem());
+        new GossipValidationHelper(
+            spec,
+            () -> recentChainData.getStore().getTimeInMillis(),
+            recentChainData,
+            storageSystem.getMetricsSystem());
 
     assertThat(helper.getShufflingDependentRoot(parentBlockRoot, proposalSlot))
         .contains(genesisRoot);
@@ -1202,7 +1301,11 @@ public class GossipValidationHelperTest {
     when(protoNodeDataMock.isOptimistic()).thenReturn(payloadOptimistic);
 
     final GossipValidationHelper helper =
-        new GossipValidationHelper(spec, recentChainDataMock, storageSystem.getMetricsSystem());
+        new GossipValidationHelper(
+            spec,
+            () -> recentChainDataMock.getStore().getTimeInMillis(),
+            recentChainDataMock,
+            storageSystem.getMetricsSystem());
     return new PayloadStatusFixture(helper, attestationData);
   }
 
@@ -1219,7 +1322,11 @@ public class GossipValidationHelperTest {
     when(recentChainDataMock.getGenesisTimeMillis())
         .thenReturn(recentChainData.getGenesisTimeMillis());
     final GossipValidationHelper gossipValidationHelperMocked =
-        new GossipValidationHelper(spec, recentChainDataMock, storageSystem.getMetricsSystem());
+        new GossipValidationHelper(
+            spec,
+            () -> recentChainDataMock.getStore().getTimeInMillis(),
+            recentChainDataMock,
+            storageSystem.getMetricsSystem());
     assertThat(gossipValidationHelperMocked.isSlotCurrent(slot)).isEqualTo(expectedResult);
   }
 
@@ -1270,7 +1377,11 @@ public class GossipValidationHelperTest {
     when(recentChainData.getForkChoiceStrategy()).thenReturn(Optional.of(strategy));
     when(store.getBlockIfAvailable(headBlock.getRoot())).thenReturn(Optional.of(headBlock));
     final GossipValidationHelper helper =
-        new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem());
+        new GossipValidationHelper(
+            spec,
+            () -> recentChainData.getStore().getTimeInMillis(),
+            recentChainData,
+            storageSystem.getMetricsSystem());
     return new BidCompatibility(
         helper, recentChainData, store, strategy, headNode, headBlock, headBid);
   }

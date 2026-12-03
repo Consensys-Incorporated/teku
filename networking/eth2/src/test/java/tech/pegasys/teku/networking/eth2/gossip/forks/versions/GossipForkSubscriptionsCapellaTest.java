@@ -69,6 +69,7 @@ class GossipForkSubscriptionsCapellaTest {
     return new GossipForkSubscriptionsCapella(
         fork,
         spec,
+        () -> recentChainData.getStore().getTimeInMillis(),
         new StubAsyncRunner(),
         new StubMetricsSystem(),
         discoveryNetwork,

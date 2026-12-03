@@ -121,7 +121,11 @@ public class GossipExecutionPayloadEnvelopeTestExecutor implements TestExecutor 
         Optional.ofNullable(metaData.getFinalizedCheckpoint())
             .map(checkpoint -> checkpoint.toCheckpoint(testDefinition, spec));
     final GossipValidationHelper gossipValidationHelper =
-        new GossipValidationHelper(spec, ctx.recentChainData, ctx.metricsSystem) {
+        new GossipValidationHelper(
+            spec,
+            () -> ctx.recentChainData.getStore().getTimeInMillis(),
+            ctx.recentChainData,
+            ctx.metricsSystem) {
           @Override
           public boolean isBeforeFinalizedSlot(final UInt64 slot) {
             return declaredFinalizedCheckpoint

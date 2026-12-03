@@ -211,6 +211,7 @@ public class BlockManagerTest {
     this.forkChoice =
         new ForkChoice(
             spec,
+            () -> localRecentChainData.getStore().getTimeInMillis(),
             new InlineEventThread(),
             localRecentChainData,
             forkChoiceNotifier,

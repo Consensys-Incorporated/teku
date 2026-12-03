@@ -69,6 +69,7 @@ public class BlockGossipManagerTest {
         new BlockGossipManager(
             storageSystem.recentChainData(),
             spec,
+            () -> storageSystem.recentChainData().getStore().getTimeInMillis(),
             new StubMetricsSystem(),
             asyncRunner,
             gossipNetwork,

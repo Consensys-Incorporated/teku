@@ -124,7 +124,11 @@ public class GossipPayloadAttestationMessageTestExecutor implements TestExecutor
     // but messages are validated at a time before the slot starts.
     final UInt64[] validationTimeMs = {UInt64.ZERO};
     final GossipValidationHelper gossipValidationHelper =
-        new GossipValidationHelper(spec, ctx.recentChainData, ctx.metricsSystem) {
+        new GossipValidationHelper(
+            spec,
+            () -> ctx.recentChainData.getStore().getTimeInMillis(),
+            ctx.recentChainData,
+            ctx.metricsSystem) {
           @Override
           public UInt64 getCurrentTimeMillis() {
             return validationTimeMs[0];

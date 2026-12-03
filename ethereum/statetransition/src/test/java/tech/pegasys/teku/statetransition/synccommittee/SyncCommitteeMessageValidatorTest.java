@@ -76,7 +76,12 @@ class SyncCommitteeMessageValidatorTest {
     chainBuilder = storageSystem.chainBuilder();
     recentChainData = storageSystem.recentChainData();
     metricsSystem = storageSystem.getMetricsSystem();
-    gossipValidationHelper = new GossipValidationHelper(spec, recentChainData, metricsSystem);
+    gossipValidationHelper =
+        new GossipValidationHelper(
+            spec,
+            () -> recentChainData.getStore().getTimeInMillis(),
+            recentChainData,
+            metricsSystem);
 
     validator =
         new SyncCommitteeMessageValidator(

@@ -20,11 +20,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
+import tech.pegasys.teku.spec.logic.common.util.ForkChoiceUtil.BlockTimeliness;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 class BlockTimelinessTrackerTest {
@@ -52,6 +54,46 @@ class BlockTimelinessTrackerTest {
         .isPresent()
         .hasValueSatisfying(timeliness -> assertThat(timeliness.isTimelyAttestation()).isTrue());
     assertThat(tracker.isBlockLate(signedBlockAndState.getRoot())).isFalse();
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {500, 1, 0})
+  void shouldTreatEarlyObservationAsSlotStart(final int millisBeforeSlot) {
+    tracker.setBlockTimelinessAtImport(
+        signedBlockAndState.getBlock(), computeTime(slot, 0).minus(millisBeforeSlot));
+
+    assertThat(tracker.getBlockTimeliness(signedBlockAndState.getRoot()))
+        .contains(new BlockTimeliness(true, false));
+    assertThat(tracker.isBlockLate(signedBlockAndState.getRoot())).isFalse();
+  }
+
+  @Test
+  void shouldKeepEarlyObservationWhenImportedAgainAfterDeadline() {
+    final int deadline = spec.atSlot(slot).getForkChoiceUtil().getAttestationDueMillis();
+    tracker.setBlockTimelinessAtImport(
+        signedBlockAndState.getBlock(), computeTime(slot, 0).minus(1));
+    tracker.setBlockTimelinessAtImport(
+        signedBlockAndState.getBlock(), computeTime(slot, deadline + 1));
+
+    assertThat(tracker.getBlockTimeliness(signedBlockAndState.getRoot()))
+        .contains(new BlockTimeliness(true, false));
+  }
+
+  @Test
+  void shouldUseBlockForkWhenObservedBeforeGloasFork() {
+    final Spec forkSpec = TestSpecFactory.createMinimalWithGloasForkEpoch(UInt64.ONE);
+    final UInt64 forkSlot = forkSpec.computeStartSlotAtEpoch(UInt64.ONE);
+    final SignedBlockAndState block =
+        new DataStructureUtil(forkSpec).randomSignedBlockAndState(forkSlot);
+    final UInt64 genesisMillis = block.getState().getGenesisTime().times(1000);
+    final BlockTimelinessTracker forkTracker =
+        new BlockTimelinessTracker(forkSpec, () -> genesisMillis, new HashMap<>());
+    final UInt64 earlyTime = forkSpec.computeTimeMillisAtSlot(forkSlot, genesisMillis).minus(1);
+
+    forkTracker.setBlockTimelinessAtImport(block.getBlock(), earlyTime);
+
+    assertThat(forkTracker.getBlockTimeliness(block.getRoot()))
+        .contains(new BlockTimeliness(true, true));
   }
 
   @Test

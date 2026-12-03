@@ -213,12 +213,12 @@ public class ForkChoiceUtil {
         specConfig.getReorgMaxEpochsSinceFinalization());
   }
 
-  /** Spec reference: is_proposing_on_time. */
-  public boolean isProposingOnTime(final ReadOnlyStore store, final UInt64 slot) {
+  /** Spec reference: is_proposing_on_time. Uses live time without advancing the logical store. */
+  public boolean isProposingOnTime(
+      final ReadOnlyStore store, final UInt64 slot, final UInt64 currentTimeMillis) {
     final UInt64 slotStartTimeMillis =
         miscHelpers.computeTimeMillisAtSlot(store.getGenesisTimeMillis(), slot);
     final int timelinessLimit = getProposerReorgCutoffMillis();
-    final UInt64 currentTimeMillis = store.getTimeInMillis();
     final boolean isTimely =
         currentTimeMillis.minusMinZero(slotStartTimeMillis).isLessThanOrEqualTo(timelinessLimit);
     LOG.debug(
@@ -233,13 +233,16 @@ public class ForkChoiceUtil {
 
   /** Spec reference: get_proposer_head. */
   public ForkChoiceNode getProposerHead(
-      final ForkChoiceReorgContext context, final ForkChoiceNode headNode, final UInt64 slot) {
+      final ForkChoiceReorgContext context,
+      final ForkChoiceNode headNode,
+      final UInt64 slot,
+      final UInt64 currentTimeMillis) {
     LOG.debug("start getProposerHead");
     final ReadOnlyStore store = context.getStore();
     final boolean isProposerBoostActive = isProposerBoostActive(store, headNode.blockRoot());
     final boolean isProposerStable = isProposerStable(slot);
     final boolean isFinalizationOk = isFinalizationOk(store, slot);
-    final boolean isProposingOnTime = isProposingOnTime(store, slot);
+    final boolean isProposingOnTime = isProposingOnTime(store, slot, currentTimeMillis);
     final boolean isHeadLate = isHeadLate(context.getBlockTimeliness(headNode.blockRoot()));
     final Optional<SignedBeaconBlock> maybeHead = store.getBlockIfAvailable(headNode.blockRoot());
     if (!isHeadLate
@@ -293,7 +296,10 @@ public class ForkChoiceUtil {
 
   /** Spec reference: should_override_forkchoice_update. */
   public boolean shouldOverrideForkChoiceUpdate(
-      final ForkChoiceReorgContext context, final Bytes32 headRoot, final UInt64 headSlot) {
+      final ForkChoiceReorgContext context,
+      final Bytes32 headRoot,
+      final UInt64 headSlot,
+      final UInt64 currentTimeMillis) {
     final ReadOnlyStore store = context.getStore();
     final Optional<SignedBeaconBlock> maybeHead = store.getBlockIfAvailable(headRoot);
     if (maybeHead.isEmpty()) {
@@ -306,7 +312,9 @@ public class ForkChoiceUtil {
     }
 
     final SignedBeaconBlock head = maybeHead.orElseThrow();
-    final UInt64 currentSlot = getCurrentSlot(store);
+    // The store may still be in the head slot after the live proposal deadline has passed.
+    final UInt64 currentSlot =
+        miscHelpers.computeSlotAtTimeMillis(store.getGenesisTimeMillis(), currentTimeMillis);
     final UInt64 proposalSlot = headSlot.increment();
     // Unlike getProposerHead, this Teku-only optimization keeps the shuffling stability check at
     // every milestone: preparing a payload on the parent is only a latency win, so it stays
@@ -326,7 +334,8 @@ public class ForkChoiceUtil {
       return false;
     }
 
-    if (!shouldOverrideFcuCheckWeights(context, head, headRoot, proposalSlot, currentSlot)) {
+    if (!shouldOverrideFcuCheckWeights(
+        context, head, headRoot, proposalSlot, currentSlot, currentTimeMillis)) {
       return false;
     }
 
@@ -338,9 +347,10 @@ public class ForkChoiceUtil {
       final SignedBeaconBlock head,
       final Bytes32 headRoot,
       final UInt64 proposalSlot,
-      final UInt64 currentSlot) {
+      final UInt64 currentSlot,
+      final UInt64 currentTimeMillis) {
     final ReadOnlyStore store = context.getStore();
-    final boolean isProposingOnTime = isProposingOnTime(store, proposalSlot);
+    final boolean isProposingOnTime = isProposingOnTime(store, proposalSlot, currentTimeMillis);
     final boolean isCurrentTimeOk =
         head.getSlot().equals(currentSlot)
             || (currentSlot.equals(proposalSlot) && isProposingOnTime);

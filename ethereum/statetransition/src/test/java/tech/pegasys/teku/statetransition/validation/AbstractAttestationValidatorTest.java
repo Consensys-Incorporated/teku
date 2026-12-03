@@ -103,7 +103,11 @@ abstract class AbstractAttestationValidatorTest {
   protected final AsyncBLSSignatureVerifier signatureVerifier =
       AsyncBLSSignatureVerifier.wrap(BLSSignatureVerifier.SIMPLE);
   protected final GossipValidationHelper gossipValidationHelper =
-      new GossipValidationHelper(spec, recentChainData, new StubMetricsSystem());
+      new GossipValidationHelper(
+          spec,
+          () -> recentChainData.getStore().getTimeInMillis(),
+          recentChainData,
+          new StubMetricsSystem());
   protected final Map<Bytes32, BlockImportResult> invalidBlockRoots = new ConcurrentHashMap<>();
   protected final AttestationValidator validator =
       new AttestationValidator(spec, signatureVerifier, gossipValidationHelper, invalidBlockRoots);
