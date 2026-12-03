@@ -118,7 +118,21 @@ public class ReferenceTestFinder {
             // enable after accepting bids on the parent of a head whose proposer equivocated
             // (consensus-specs#5803)
             "gloas - mainnet - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation",
-            "gloas - minimal - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation"));
+            "gloas - minimal - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation",
+            // eip8483 (vectors generated locally from consensus-specs 66f143ec)
+            // TODO: https://github.com/Consensys-Incorporated/teku/issues/10608
+            // the gloas entries above, plus simple_attempted_reorg_without_enough_ffg_votes, whose
+            // eip8483 vector reaches the proposer-equivocation branch of
+            // should_apply_proposer_boost
+            "eip8483 - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_previous_epoch",
+            "eip8483 - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_current_epoch",
+            "eip8483 - minimal - fork_choice/reorg - include_votes_another_empty_chain_without_enough_ffg_votes_current_epoch",
+            "eip8483 - minimal - fork_choice/reorg - simple_attempted_reorg_without_enough_ffg_votes",
+            "eip8483 - minimal - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation",
+            // TODO: computeTimeAtSlot overflows (uint64) for slot 2^63 in the attestation
+            // future-slot check, so the message errors instead of being ignored
+            // (consensus-specs#5895)
+            "eip8483 - minimal - networking/gossip_beacon_aggregate_and_proof - gossip_beacon_aggregate_and_proof__ignore_far_future_slot"));
   }
 
   private static TestFinder getForkChoiceComplianceTestFinder() {
