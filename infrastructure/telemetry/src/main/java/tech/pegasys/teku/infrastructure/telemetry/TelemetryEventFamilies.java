@@ -24,7 +24,7 @@ import java.util.stream.Collectors;
 public final class TelemetryEventFamilies {
 
   /**
-   * The PQ measurement events of eth.telemetry/0.4 (github.com/ethDreamer/pq-measurement-spec):
+   * The PQ measurement events of eth.telemetry/0.5 (github.com/ethDreamer/pq-measurement-spec):
    * aggregate dissemination and validation, committee proving, proof merging and duties.
    */
   public static final TelemetryEventFamily PQ =
@@ -35,7 +35,7 @@ public final class TelemetryEventFamilies {
               "pq.context",
               "pq.aggregate_received",
               "pq.aggregate_processed",
-              "pq.aggregate_published",
+              "pq.aggregate_publication",
               "pq.aggregate_traffic",
               "pq.validation_batch",
               "pq.operation_admitted",
@@ -44,8 +44,8 @@ public final class TelemetryEventFamilies {
               "pq.duty_completed"));
 
   /**
-   * The consensus-object timing events of eth.telemetry/0.4 (registry 0.9.0, CL.md and
-   * CL_READINESS.md of github.com/ethDreamer/pq-measurement-spec): publication, gossip receipt,
+   * The consensus-object timing events of eth.telemetry/0.5 (registry 0.10.0, spec/cl.md and
+   * spec/cl-stages.md of github.com/ethDreamer/pq-measurement-spec): publication, gossip receipt,
    * processing, and import, data availability and execution results of signed beacon blocks and
    * execution payload envelopes.
    */
@@ -56,7 +56,7 @@ public final class TelemetryEventFamilies {
           "eth.cl.context",
           Set.of(
               "eth.cl.context",
-              "eth.cl.object_published",
+              "eth.cl.object_publication",
               "eth.cl.object_received",
               "eth.cl.object_processed",
               "eth.cl.object_stage"));

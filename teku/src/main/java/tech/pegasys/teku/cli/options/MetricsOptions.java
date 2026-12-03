@@ -223,7 +223,7 @@ public class MetricsOptions {
       paramLabel = "<FAMILIES>",
       description =
           "Comma-separated telemetry event families to export as OTLP log records"
-              + " (eth.telemetry/0.4), configured by the standard OTEL_EXPORTER_OTLP_* and"
+              + " (eth.telemetry/0.5), configured by the standard OTEL_EXPORTER_OTLP_* and"
               + " OTEL_RESOURCE_ATTRIBUTES environment variables. Also enables the"
               + " TELEMETRY_EVENTS metrics category, whatever --metrics-categories says, for the"
               + " exporter's health counters",

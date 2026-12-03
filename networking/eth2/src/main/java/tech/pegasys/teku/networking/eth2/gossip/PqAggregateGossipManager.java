@@ -13,8 +13,6 @@
 
 package tech.pegasys.teku.networking.eth2.gossip;
 
-import com.google.common.base.Throwables;
-import io.libp2p.pubsub.MessageAlreadySeenException;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
@@ -97,13 +95,6 @@ public class PqAggregateGossipManager extends AbstractGossipManager<SignedAggreg
             });
   }
 
-  /** Why publishing failed, as the PQ measurement contract names it. */
-  private static String reason(final Throwable error) {
-    return Throwables.getRootCause(error) instanceof MessageAlreadySeenException
-        ? "duplicate_suppressed"
-        : "other";
-  }
-
   /**
    * Publishes the aggregate, recording the publish call and its result for the PQ measurement
    * export, with the message id its receivers see.
@@ -129,7 +120,7 @@ public class PqAggregateGossipManager extends AbstractGossipManager<SignedAggreg
         .handle(
             (__, error) -> {
               publication.returned(
-                  Optional.ofNullable(error).map(PqAggregateGossipManager::reason));
+                  Optional.ofNullable(error).map(AbstractGossipManager::publicationFailure));
               return null;
             })
         .finishStackTrace();

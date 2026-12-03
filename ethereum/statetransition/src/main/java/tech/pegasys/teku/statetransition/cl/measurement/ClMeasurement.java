@@ -36,11 +36,13 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.executionlayer.ExecutionPayloadStatus;
 import tech.pegasys.teku.spec.executionlayer.PayloadStatus;
+import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
+import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayloadImportResult;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 /**
- * The consensus-object timing events of eth.telemetry/0.4 (registry 0.9.0: CL.md and
- * CL_READINESS.md of github.com/ethDreamer/pq-measurement-spec), for signed beacon blocks and
+ * The consensus-object timing events of eth.telemetry/0.5 (registry 0.10.0: spec/cl.md and
+ * spec/cl-stages.md of github.com/ethDreamer/pq-measurement-spec), for signed beacon blocks and
  * signed execution payload envelopes: their gossip publication, gossip receipt and processing, and
  * the import, data availability and execution results that make them useful locally. Exported
  * through {@link TelemetryEvents} when {@code --telemetry-events=cl} is given.
@@ -56,7 +58,7 @@ public final class ClMeasurement {
   public static final String FAMILY = TelemetryEventFamilies.CL.selector();
 
   static final String CONTEXT = "eth.cl.context";
-  static final String OBJECT_PUBLISHED = "eth.cl.object_published";
+  static final String OBJECT_PUBLICATION = "eth.cl.object_publication";
   static final String OBJECT_RECEIVED = "eth.cl.object_received";
   static final String OBJECT_PROCESSED = "eth.cl.object_processed";
   static final String OBJECT_STAGE = "eth.cl.object_stage";
@@ -82,12 +84,14 @@ public final class ClMeasurement {
   static final String PROTOCOL_VARIANT = "whole-object-default";
 
   /** The spec revision the records follow. */
-  static final String SPEC_REVISION = "spec-3b9eb6b-registry-0.9.0";
+  static final String SPEC_REVISION = "spec-efdd060-registry-0.10.0";
 
+  /** The processing outcomes that carry error.type. */
   private static final Set<String> FAILED_PROCESSING =
-      Set.of("rejected", "decode_error", "error", "dropped", "expired", "cancelled");
+      Set.of("rejected", "decode_error", "error", "dropped");
 
-  private static final Set<String> FAILED_STAGE = Set.of("invalid", "error", "cancelled");
+  /** The stage outcomes that carry error.type. */
+  private static final Set<String> FAILED_STAGE = Set.of("invalid", "error");
 
   private static volatile Session session;
 
@@ -188,8 +192,7 @@ public final class ClMeasurement {
         return Processing.NOOP;
       }
       final Map<String, Object> message = message(topic, gossipId);
-      final Processing processing =
-          new Processing(current, kind, message, current.nextId("rx"), received);
+      final Processing processing = new Processing(current, kind, message, current.nextId("rx"));
       final Map<String, Object> data = new LinkedHashMap<>();
       data.put("receipt", current.ref(processing.receiptId));
       data.put("object_kind", kind.value());
@@ -319,6 +322,32 @@ public final class ClMeasurement {
       }
     }
     stage(ObjectKind.EXECUTION_PAYLOAD_ENVELOPE, envelope, "execution", outcome, reason);
+  }
+
+  /** The reason of a failed block import: invalid input, an execution failure or missing data. */
+  public static String importFailureReason(final BlockImportResult.FailureReason failure) {
+    return switch (failure) {
+      case FAILED_STATE_TRANSITION,
+          DESCENDANT_OF_INVALID_BLOCK,
+          FAILED_DATA_AVAILABILITY_CHECK_INVALID ->
+          "invalid_object";
+      case FAILED_EXECUTION_PAYLOAD_EXECUTION -> "rpc_error";
+      case FAILED_DATA_AVAILABILITY_CHECK_NOT_AVAILABLE -> "timeout";
+      default -> "other";
+    };
+  }
+
+  /**
+   * The reason of a failed envelope import: invalid input, an execution failure or missing data.
+   */
+  public static String importFailureReason(
+      final ExecutionPayloadImportResult.FailureReason failure) {
+    return switch (failure) {
+      case FAILED_VERIFICATION, FAILED_DATA_AVAILABILITY_CHECK_INVALID -> "invalid_object";
+      case FAILED_EXECUTION -> "rpc_error";
+      case FAILED_DATA_AVAILABILITY_CHECK_NOT_AVAILABLE -> "timeout";
+      default -> "other";
+    };
   }
 
   /** The processing outcome and reason of a gossip validation result. */
@@ -499,19 +528,23 @@ public final class ClMeasurement {
   }
 
   /**
-   * One processing attempt of a received gossip message: admission to the p2p queue, decoding and
-   * gossip validation. Closes with the validation result, or when it expires.
+   * One processing attempt of a received gossip message: submission to the queue that decodes and
+   * validates it, decoding and gossip validation. Closes with the application decision, the queue's
+   * refusal, or when it expires.
    */
   public static final class Processing implements Lifecycle {
 
-    public static final Processing NOOP = new Processing(null, null, Map.of(), "", null);
+    public static final Processing NOOP = new Processing(null, null, Map.of(), "");
 
     private final Session session;
     private final ObjectKind kind;
     private final Map<String, Object> message;
     private final String receiptId;
     private final String attemptId;
-    private TimePoint admitted;
+    private TimePoint submitted;
+    // not_reached, pending (submitted, not yet running), accepted or rejected
+    private String admission = "not_reached";
+    private TimePoint admissionRefused;
     private TimePoint decodeStarted;
     private TimePoint decodeFinished;
     private TimePoint validationStarted;
@@ -523,30 +556,53 @@ public final class ClMeasurement {
         final Session session,
         final ObjectKind kind,
         final Map<String, Object> message,
-        final String receiptId,
-        final TimePoint received) {
+        final String receiptId) {
       this.session = session;
       this.kind = kind;
       this.message = message;
       this.receiptId = receiptId;
       this.attemptId = session == null ? "" : session.nextId("attempt");
-      this.admitted = received;
     }
 
     public boolean isRecording() {
       return session != null;
     }
 
-    /** The attempt is submitted to the queue that decodes and validates it. */
-    public synchronized void admitted() {
+    /**
+     * The attempt is presented to the queue that decodes and validates it: the topic's in-flight
+     * limit ahead of the p2p async runner.
+     */
+    public synchronized void submitted() {
       if (session != null && !finished) {
-        admitted = session.events.now();
+        submitted = session.events.now();
+        admission = "pending";
       }
     }
 
+    /**
+     * The queue refused the attempt, being full. Once its worker has started, a refusal further on
+     * drops the attempt instead.
+     */
+    public synchronized void refused() {
+      if (session == null || finished) {
+        return;
+      }
+      if (admission.equals("pending")) {
+        admission = "rejected";
+        admissionRefused = session.events.now();
+        finish("not_reached", "none", "resolved");
+      } else {
+        finish("dropped", "queue_full", "resolved");
+      }
+    }
+
+    /** The queue's worker starts decoding the message, so the queue accepted it. */
     public synchronized void decodeStarted() {
       if (session != null && !finished) {
         decodeStarted = session.events.now();
+        if (admission.equals("pending")) {
+          admission = "accepted";
+        }
       }
     }
 
@@ -570,7 +626,7 @@ public final class ClMeasurement {
       if (session != null && !finished && decodeStarted != null) {
         decodeFinished = session.events.now();
       }
-      finish("decode_error", "decode_error");
+      finish("decode_error", "decode_error", "resolved");
     }
 
     public synchronized void validationStarted() {
@@ -585,17 +641,18 @@ public final class ClMeasurement {
         validationFinished = session.events.now();
       }
       final Outcome outcome = outcome(result);
-      finish(outcome.outcome(), outcome.reason());
+      finish(outcome.outcome(), outcome.reason(), "resolved");
     }
 
     /** The attempt ended without its gossip validation result, as {@code outcome}. */
     public synchronized void ended(final String outcome, final String reason) {
-      finish(outcome, reason);
+      finish(outcome, reason, "resolved");
     }
 
+    /** Still decoding or validating when observation ended. */
     @Override
     public synchronized void expire(final TimePoint now) {
-      finish("expired", "timeout");
+      finish("pending", "none", "expired");
     }
 
     @Override
@@ -603,14 +660,14 @@ public final class ClMeasurement {
       finished = true;
     }
 
-    private void finish(final String outcome, final String reason) {
+    private void finish(final String outcome, final String reason, final String cause) {
       if (session == null || finished) {
         return;
       }
       finished = true;
       session.untrack(this);
       try {
-        final TimePoint terminal = session.events.now();
+        final TimePoint closed = session.events.now();
         final boolean wasDecoded = decoded != null;
         final Map<String, Object> data = new LinkedHashMap<>();
         data.put("attempt", session.ref(attemptId));
@@ -623,42 +680,47 @@ public final class ClMeasurement {
                 ? objectData(kind, decoded, outcome.equals("accepted"))
                 : missing("not_decoded"));
         data.put("message", message);
+        data.put("submitted", point(submitted));
+        data.put("admission", admissionData());
         data.put("decode_started", point(decodeStarted));
         data.put("decode_finished", point(decodeFinished));
         data.put("validation_started", point(validationStarted));
         data.put("validation_finished", point(validationFinished));
-        data.put("terminal", terminal.toData());
         data.put("outcome", outcome);
         data.put("reason", reason);
-        data.put("readiness", readiness(kind));
-        data.put("admitted", admitted.toData());
+        data.put("closed", closed(closed, cause));
+        if (kind == ObjectKind.BEACON_BLOCK) {
+          // import, data availability and execution are eth.cl.object_stage results
+          final Map<String, Object> gaps = new LinkedHashMap<>();
+          gaps.put("data_availability", "not_applicable");
+          gaps.put("execution", "not_applicable");
+          data.put("readiness_gaps", gaps);
+        }
         session.emit(
             OBJECT_PROCESSED,
-            terminal,
+            closed,
             data,
-            FAILED_PROCESSING.contains(outcome) ? Optional.of(reason) : Optional.empty());
+            FAILED_PROCESSING.contains(outcome)
+                ? Optional.of(reason.equals("none") ? outcome : reason)
+                : admission.equals("rejected") ? Optional.of("queue_full") : Optional.empty());
       } catch (final RuntimeException e) {
         LOG.debug("Could not record a CL object processing attempt", e);
       }
     }
 
-    /**
-     * The summary's readiness snapshot. Import, availability and execution are recorded as {@code
-     * eth.cl.object_stage} results instead, so the snapshot doesn't capture them.
-     */
-    private static Map<String, Object> readiness(final ObjectKind kind) {
-      final Map<String, Object> readiness = new LinkedHashMap<>();
-      readiness.put("imported", missing("not_exposed"));
-      if (kind == ObjectKind.BEACON_BLOCK) {
-        readiness.put("payload_available", missing("not_applicable"));
-        readiness.put("execution_validated", missing("not_applicable"));
-        readiness.put("execution_status", "not_applicable");
-      } else {
-        readiness.put("payload_available", missing("not_exposed"));
-        readiness.put("execution_validated", missing("not_exposed"));
-        readiness.put("execution_status", "not_observed");
+    private Map<String, Object> admissionData() {
+      final Map<String, Object> data = new LinkedHashMap<>();
+      data.put("outcome", admission);
+      switch (admission) {
+        // Only the worker starting is seen, not when the runner queued the attempt
+        case "accepted" -> data.put("at", missing("not_exposed"));
+        case "rejected" -> {
+          data.put("at", admissionRefused.toData());
+          data.put("reason", "queue_full");
+        }
+        default -> {}
       }
-      return readiness;
+      return data;
     }
   }
 
@@ -711,25 +773,35 @@ public final class ClMeasurement {
 
     /**
      * The publish call's result: success, or the contract's reason it failed ({@code duplicate},
-     * {@code no_peers}, {@code encode_error} or {@code other}).
+     * {@code no_peers} or {@code other}), or {@code encode_error} when encoding failed before the
+     * call.
      */
     public synchronized void returned(final Optional<String> failureReason) {
       if (session == null || finished) {
         return;
       }
-      final Object returned = invoked == null ? missing("not_reached") : session.events.now();
+      final TimePoint at = session.events.now();
+      final Map<String, Object> result = new LinkedHashMap<>();
       if (failureReason.isEmpty()) {
-        finish("accepted", "none", returned);
+        result.put("outcome", "accepted");
       } else if (failureReason.get().equals("duplicate")) {
-        finish("duplicate_suppressed", "duplicate", returned);
+        result.put("outcome", "duplicate_suppressed");
       } else {
-        finish("failed", failureReason.get(), returned);
+        result.put("outcome", "failed");
       }
+      // a failure before the call, such as encoding, is local
+      result.put("stage", invoked == null ? "local" : "network");
+      result.put("at", at.toData());
+      failureReason.ifPresent(reason -> result.put("reason", reason));
+      finish(result, at, "resolved");
     }
 
+    /** The publish call hadn't returned when observation ended. */
     @Override
     public synchronized void expire(final TimePoint now) {
-      finish("not_observed", "timeout", missing("not_exposed"));
+      final Map<String, Object> result = new LinkedHashMap<>();
+      result.put("outcome", "pending");
+      finish(result, now, "expired");
     }
 
     @Override
@@ -737,15 +809,14 @@ public final class ClMeasurement {
       finished = true;
     }
 
-    private void finish(final String outcome, final String reason, final Object returned) {
+    private void finish(
+        final Map<String, Object> result, final TimePoint closed, final String cause) {
       if (session == null || finished) {
         return;
       }
       finished = true;
       session.untrack(this);
       try {
-        final TimePoint terminal =
-            returned instanceof TimePoint returnedPoint ? returnedPoint : session.events.now();
         final Map<String, Object> data = new LinkedHashMap<>();
         data.put("publication", session.ref(publicationId));
         data.put("object_kind", kind.value());
@@ -757,18 +828,14 @@ public final class ClMeasurement {
         data.put("origin", role.origin());
         data.put("handoff", handoff.toData());
         data.put("invoked", invoked == null ? missing("not_reached") : invoked.toData());
-        data.put(
-            "returned",
-            returned instanceof TimePoint returnedPoint ? returnedPoint.toData() : returned);
-        data.put("terminal", terminal.toData());
-        data.put("outcome", outcome);
-        data.put("reason", reason);
+        data.put("result", result);
+        data.put("closed", closed(closed, cause));
         session.emit(
-            OBJECT_PUBLISHED,
-            terminal,
+            OBJECT_PUBLICATION,
+            closed,
             data,
-            outcome.equals("failed") || outcome.equals("not_observed")
-                ? Optional.of(reason)
+            result.get("outcome").equals("failed")
+                ? Optional.of((String) result.get("reason"))
                 : Optional.empty());
       } catch (final RuntimeException e) {
         LOG.debug("Could not record a CL object publication of {}", topic, e);
@@ -778,6 +845,14 @@ public final class ClMeasurement {
 
   private static Object point(final TimePoint point) {
     return point == null ? missing("not_reached") : point.toData();
+  }
+
+  /** When and why a summary closed. */
+  private static Map<String, Object> closed(final TimePoint at, final String cause) {
+    final Map<String, Object> closed = new LinkedHashMap<>();
+    closed.put("at", at.toData());
+    closed.put("cause", cause);
+    return closed;
   }
 
   /**
@@ -958,7 +1033,7 @@ public final class ClMeasurement {
     }
 
     private static String eventOf(final Lifecycle lifecycle) {
-      return lifecycle instanceof Publication ? OBJECT_PUBLISHED : OBJECT_PROCESSED;
+      return lifecycle instanceof Publication ? OBJECT_PUBLICATION : OBJECT_PROCESSED;
     }
 
     void linkObject(final Object object, final Link link) {

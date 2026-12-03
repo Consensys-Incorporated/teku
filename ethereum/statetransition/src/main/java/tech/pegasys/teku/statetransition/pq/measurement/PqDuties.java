@@ -29,7 +29,7 @@ import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement.Session;
 import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement.Time;
 
 /**
- * The PQ duty events of eth.telemetry/0.4: {@code pq.duty_scheduled} when this node learns of a
+ * The PQ duty events of eth.telemetry/0.5: {@code pq.duty_scheduled} when this node learns of a
  * committee aggregation or block proposal duty, and {@code pq.duty_completed} when one closes.
  *
  * <p>The beacon node tracks the duties, whether its validator client runs in process or not: a

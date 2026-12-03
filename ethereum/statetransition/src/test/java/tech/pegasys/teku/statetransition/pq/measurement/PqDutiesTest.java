@@ -184,7 +184,7 @@ class PqDutiesTest {
     final Map<String, Object> published =
         data(
             records.stream()
-                .filter(record -> record.name().equals("pq.aggregate_published"))
+                .filter(record -> record.name().equals("pq.aggregate_publication"))
                 .findFirst()
                 .orElseThrow());
     assertThat(published)
@@ -235,7 +235,7 @@ class PqDutiesTest {
     PqDuties.attesterDutiesServed(List.of(attesterDuty(7, 3, 0), attesterDuty(8, 4, 0)));
     subscribe(7, 3);
     subscribe(8, 4);
-    publish(3, Optional.of("duplicate_suppressed"));
+    publish(3, Optional.of("duplicate"));
     publish(4, Optional.of("other"));
 
     final List<Map<String, Object>> completed =
