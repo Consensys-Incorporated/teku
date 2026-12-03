@@ -43,7 +43,7 @@ public class ClMeasurementMetrics {
     // Visible zeros, as the exporter-health contract requires
     losses.labels(ClMeasurement.OBJECT_RECEIVED, "dedup_eviction").inc(0);
     losses.labels(ClMeasurement.OBJECT_PROCESSED, "summary_eviction").inc(0);
-    losses.labels(ClMeasurement.OBJECT_PUBLISHED, "summary_eviction").inc(0);
+    losses.labels(ClMeasurement.OBJECT_PUBLICATION, "summary_eviction").inc(0);
     losses.labels(ClMeasurement.OBJECT_STAGE, "correlation_eviction").inc(0);
   }
 

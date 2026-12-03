@@ -25,10 +25,12 @@ final class ClMeasurementCoverage {
 
   private static final String NETWORK_RESULT =
       "invoked: before LibP2PTopicChannel.gossip, the jvm-libp2p 1.4 publish call, after Teku's"
-          + " SSZ and snappy encoding. returned: when that call's future completes, which jvm-libp2p"
-          + " does after the first peer write; MessageAlreadySeenException is duplicate_suppressed,"
-          + " NoPeersForOutboundMessageException no_peers, other failures other. A publication's"
-          + " gossip message id is not_exposed: jvm-libp2p computes it but doesn't return it.";
+          + " SSZ and snappy encoding; an encoding failure is a local failed result, encode_error."
+          + " result: when that call's future completes, which jvm-libp2p does after the first"
+          + " peer write: accepted, MessageAlreadySeenException duplicate_suppressed,"
+          + " NoPeersForOutboundMessageException failed no_peers, other failures failed other."
+          + " jvm-libp2p doesn't report recipients. A publication's gossip message id is"
+          + " not_exposed: jvm-libp2p computes it but doesn't return it.";
 
   private static final String RECEIPT =
       "Eth2TopicHandler.handleMessage on the %s topic, on the libp2p event thread: after"
@@ -38,7 +40,10 @@ final class ClMeasurementCoverage {
 
   private static final String DECODE =
       "Eth2TopicHandler.deserialize on the p2p async runner: snappy decompression and SSZ decoding"
-          + " of the %s. admitted is when the attempt is submitted to that runner.";
+          + " of the %s. submitted is when the attempt is presented to the topic's in-flight byte"
+          + " limit ahead of that runner. Admission is rejected (queue_full) when the limit or the"
+          + " runner refuses it, and accepted when the runner starts decoding; the instant the"
+          + " runner queued it is not exposed.";
 
   private static final String NOT_APPLICABLE_TO_BLOCKS =
       "Not applicable: in this split-envelope profile a block carries no execution payload; data"
@@ -77,10 +82,11 @@ final class ClMeasurementCoverage {
             "available",
             "eth.cl.object_stage import: ForkChoice.importBlockAndState on the fork choice"
                 + " thread, success right after the store transaction commits, or error for the"
-                + " result it returns otherwise (execution failure, data unavailable, invalid"
-                + " payload or ancestry). Covers blocks from every source; failures before that"
+                + " result it returns otherwise: invalid_object for an invalid block, descendant"
+                + " of an invalid block or invalid data, rpc_error for an execution failure,"
+                + " timeout for unavailable data. Covers blocks from every source; failures before that"
                 + " step (state transition, unknown parent) are validation and emit no result."
-                + " Optimistic import is import. The readiness snapshot doesn't capture it."));
+                + " Optimistic import is import."));
     hooks.put("payload_available", hook("not_applicable", NOT_APPLICABLE_TO_BLOCKS));
     hooks.put("execution_validation", hook("not_applicable", NOT_APPLICABLE_TO_BLOCKS));
     return coverage("beacon_block", hooks, List.of("originator", "api_submission", "unknown"));
@@ -115,9 +121,9 @@ final class ClMeasurementCoverage {
             "available",
             "eth.cl.object_stage import: ForkChoice.importExecutionPayload on the fork choice"
                 + " thread, success right after the store transaction commits, or error for the"
-                + " result it returns otherwise (execution failure, invalid payload, data"
-                + " unavailable or invalid). Covers envelopes from every source. The readiness"
-                + " snapshot doesn't capture it."));
+                + " result it returns otherwise: invalid_object for a failed verification or"
+                + " invalid data, rpc_error for an execution failure, timeout for unavailable data."
+                + " Covers envelopes from every source."));
     hooks.put(
         "payload_available",
         hook(
@@ -129,9 +135,9 @@ final class ClMeasurementCoverage {
                 + " issued engine_newPayload, so it runs alongside the execution layer and isn't"
                 + " gated by it. It resolves when the sampled custody columns are verified,"
                 + " whether they arrive before or after the envelope (gossip, RPC, EL fetch or"
-                + " reconstruction), or fails after its timeout (error, timeout). No blob"
-                + " commitments resolve at once as success. The readiness snapshot doesn't"
-                + " capture it."));
+                + " reconstruction), or fails after its timeout (error, timeout) or on invalid data (error,"
+                + " invalid_object). No blob"
+                + " commitments resolve at once as success."));
     hooks.put(
         "execution_validation",
         hook(
@@ -139,7 +145,7 @@ final class ClMeasurementCoverage {
             "eth.cl.object_stage execution: ForkChoicePayloadExecutorGloas, when the"
                 + " engine_newPayload future for the envelope's payload completes, before fork"
                 + " choice maps the status to optimistic or verified. A failed call is error,"
-                + " rpc_error. The readiness snapshot doesn't capture it."));
+                + " rpc_error."));
     return coverage(
         "execution_payload_envelope",
         hooks,

@@ -127,9 +127,11 @@ class PqMeasurementTest {
     assertThat(PqMeasurement.isEnabled()).isFalse();
     final PqMeasurement.AggregateAttempt attempt =
         PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
-    attempt.queued();
+    attempt.submitted();
+    attempt.dispatched();
     attempt.decoded(new Object(), VOTE, SIZES);
     attempt.validated("accepted");
+    attempt.refused();
     assertThat(attempt.isRecording()).isFalse();
     assertThat(PqMeasurement.operation(this::committeeWorkload).run(() -> Bytes.of(7)))
         .isEqualTo(Bytes.of(7));
@@ -164,7 +166,7 @@ class PqMeasurementTest {
         .containsEntry("effective_prover_threads", 8L)
         .containsEntry("unavailable", List.of("prover_revision", "proof_parameters"))
         .containsEntry("metrics_node_ref", "deployment mapping of this process's eth.node.id")
-        .containsEntry("instrumentation_revision", "teku-pq-measurement-0.4-v26.11.0")
+        .containsEntry("instrumentation_revision", "teku-pq-measurement-0.5-v26.11.0")
         .containsKeys("hooks", "gossip_id_algorithm")
         .doesNotContainKey("prover_revision");
     assertThat(PqMeasurement.HOOKS)
@@ -179,8 +181,9 @@ class PqMeasurementTest {
     final PqMeasurement.AggregateAttempt attempt =
         PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
     advance(5);
-    attempt.queued();
+    attempt.submitted();
     advance(15);
+    attempt.dispatched();
     attempt.decoded(decoded, VOTE, SIZES);
     PqMeasurement.aggregateValidationStarted(decoded);
     advance(20);
@@ -202,15 +205,18 @@ class PqMeasurementTest {
     assertThat(data(processed))
         .containsEntry("attempt", received.get("attempt"))
         .containsEntry("receipt_attempt", received.get("attempt"))
-        .containsEntry("queued", time(5))
+        .containsEntry("submitted", time(5))
+        .containsEntry("admission", ACCEPTED)
         .containsEntry("started", time(20))
         .containsEntry("finished", time(40))
         .containsEntry("usable", time(45))
-        .containsEntry("validation_outcome", "accepted")
+        .containsEntry("outcome", "accepted")
+        .containsEntry("decision_stage", "validation")
         .containsEntry("pool_outcome", "inserted")
         .containsEntry("reason", "none")
-        .containsEntry("terminal_stage", "pool")
-        .containsEntry("metadata_status", "decoded");
+        .containsEntry("closed", closed(45, "resolved"))
+        .containsEntry("metadata_status", "decoded")
+        .doesNotContainKey("pool_reason");
     assertThat(data(processed).get("vote"))
         .isEqualTo(
             Map.of(
@@ -242,7 +248,8 @@ class PqMeasurementTest {
     final Object decoded = new Object();
     final PqMeasurement.AggregateAttempt attempt =
         PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
-    attempt.queued();
+    attempt.submitted();
+    attempt.dispatched();
     attempt.decoded(decoded, VOTE, SIZES);
     PqMeasurement.aggregateValidationStarted(decoded);
     advance(10);
@@ -256,7 +263,7 @@ class PqMeasurementTest {
     assertThat(eventNames())
         .containsExactly("pq.context", "pq.aggregate_received", "pq.aggregate_processed");
     assertThat(data(records.getLast()))
-        .containsEntry("validation_outcome", "accepted")
+        .containsEntry("outcome", "accepted")
         .containsEntry("finished", time(10))
         .containsEntry("usable", time(12))
         .containsEntry("pool_outcome", "inserted");
@@ -331,11 +338,16 @@ class PqMeasurementTest {
       attempt.decoded(new Object(), VOTE, SIZES);
     }
 
-    // the oldest is given up on, and recorded as unknown rather than lost
+    // the oldest is given up on, and recorded as interrupted rather than lost
     assertThat(counter("summary_evictions_total", "pq.aggregate_processed")).isEqualTo(1);
     assertThat(data(records.getLast()))
         .containsEntry("usable", Map.of("missing", "not_exposed"))
-        .containsEntry("validation_outcome", "cancelled");
+        .containsEntry("outcome", "pending")
+        .containsEntry("reason", "none")
+        .containsEntry("pool_outcome", "unknown")
+        .containsEntry("closed", closed(0, "interrupted"))
+        .doesNotContainKey("decision_stage");
+    assertThat(records.getLast().errorType()).isEmpty();
   }
 
   @Test
@@ -358,7 +370,8 @@ class PqMeasurementTest {
     final Object decoded = new Object();
     final PqMeasurement.AggregateAttempt attempt =
         PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
-    attempt.queued();
+    attempt.submitted();
+    attempt.dispatched();
     attempt.decoded(decoded, VOTE, SIZES);
     PqMeasurement.aggregateValidationStarted(decoded);
     attempt.validated("rejected");
@@ -368,11 +381,12 @@ class PqMeasurementTest {
     assertThat(eventNames())
         .containsExactly("pq.context", "pq.aggregate_received", "pq.aggregate_processed");
     assertThat(data(records.getLast()))
-        .containsEntry("validation_outcome", "rejected")
+        .containsEntry("outcome", "rejected")
         .containsEntry("pool_outcome", "not_applicable")
         .containsEntry("usable", Map.of("missing", "not_reached"))
         .containsEntry("reason", "invalid")
-        .containsEntry("terminal_stage", "validation");
+        .containsEntry("decision_stage", "validation")
+        .containsEntry("closed", closed(0, "resolved"));
     assertThat(records.getLast().errorType()).contains("invalid");
   }
 
@@ -381,7 +395,8 @@ class PqMeasurementTest {
     final Object decoded = new Object();
     final PqMeasurement.AggregateAttempt attempt =
         PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
-    attempt.queued();
+    attempt.submitted();
+    attempt.dispatched();
     attempt.decoded(decoded, VOTE, SIZES);
     advance(1);
     // a duplicate is ignored before validation gets the state
@@ -390,39 +405,82 @@ class PqMeasurementTest {
     assertThat(data(records.getLast()))
         .containsEntry("started", Map.of("missing", "not_reached"))
         .containsEntry("finished", time(1))
-        .containsEntry("validation_outcome", "ignored")
+        .containsEntry("outcome", "ignored")
         .containsEntry("reason", "duplicate")
-        .containsEntry("terminal_stage", "precheck")
+        .containsEntry("decision_stage", "precheck")
         .containsEntry("metadata_status", "decoded");
     assertThat(records.getLast().errorType()).isEmpty();
   }
 
   @Test
-  void recordsAnAggregateStoppedBeforeDecoding() {
+  void recordsAnAggregateTheQueueRefuses() {
     final PqMeasurement.AggregateAttempt attempt =
         PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
-    attempt.endedEarly("queue", "dropped", "queue_full");
+    advance(1);
+    attempt.submitted();
+    advance(1);
+    attempt.refused();
 
     assertThat(data(records.getLast()))
         .containsEntry("metadata_status", "not_decoded")
-        .containsEntry("queued", Map.of("missing", "not_reached"))
-        .containsEntry("terminal_stage", "queue")
-        .doesNotContainKeys("vote", "sizes");
+        .containsEntry("submitted", time(1))
+        .containsEntry(
+            "admission", Map.of("outcome", "rejected", "at", time(2), "reason", "queue_full"))
+        .containsEntry("outcome", "not_reached")
+        .containsEntry("reason", "none")
+        .containsEntry("started", Map.of("missing", "not_reached"))
+        .containsEntry("pool_outcome", "not_applicable")
+        .containsEntry("closed", closed(2, "resolved"))
+        .doesNotContainKeys("vote", "sizes", "decision_stage");
     assertThat(records.getLast().errorType()).contains("queue_full");
+  }
+
+  @Test
+  void dropsAnAggregateRefusedOnceItsWorkerStarted() {
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.submitted();
+    attempt.dispatched();
+    attempt.decoded(new Object(), VOTE, SIZES);
+    attempt.refused();
+
+    assertThat(data(records.getLast()))
+        .containsEntry("admission", ACCEPTED)
+        .containsEntry("outcome", "dropped")
+        .containsEntry("reason", "queue_full")
+        .containsEntry("decision_stage", "validation");
+    assertThat(records.getLast().errorType()).contains("queue_full");
+  }
+
+  @Test
+  void recordsAnAggregateTheGateStopsBeforeSubmission() {
+    final PqMeasurement.AggregateAttempt attempt =
+        PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
+    attempt.endedEarly("precheck", "ignored", "early_gate");
+
+    assertThat(data(records.getLast()))
+        .containsEntry("metadata_status", "not_decoded")
+        .containsEntry("submitted", Map.of("missing", "not_reached"))
+        .containsEntry("admission", Map.of("outcome", "not_reached"))
+        .containsEntry("outcome", "ignored")
+        .containsEntry("decision_stage", "precheck")
+        .containsEntry("reason", "early_gate");
+    assertThat(records.getLast().errorType()).isEmpty();
   }
 
   @Test
   void recordsAValidationErrorOfAnUndecodedAggregate() {
     final PqMeasurement.AggregateAttempt attempt =
         PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
-    attempt.queued();
+    attempt.submitted();
+    attempt.dispatched();
     attempt.failed();
 
     assertThat(data(records.getLast()))
         .containsEntry("metadata_status", "not_decoded")
-        .containsEntry("validation_outcome", "error")
+        .containsEntry("outcome", "error")
         .containsEntry("finished", Map.of("missing", "not_reached"))
-        .containsEntry("terminal_stage", "decode");
+        .containsEntry("decision_stage", "decode");
     assertThat(records.getLast().errorType()).contains("other");
   }
 
@@ -437,14 +495,16 @@ class PqMeasurementTest {
   void recordsAnAggregateThatCouldNotBeDecoded() {
     final PqMeasurement.AggregateAttempt attempt =
         PqMeasurement.aggregateReceived(TOPIC, GOSSIP_ID);
-    attempt.queued();
+    attempt.submitted();
+    attempt.dispatched();
     attempt.endedEarly("decode", "rejected", "decode_error");
 
     assertThat(data(records.getLast()))
         .containsEntry("started", Map.of("missing", "not_reached"))
         .containsEntry("finished", Map.of("missing", "not_reached"))
-        .containsEntry("terminal_stage", "decode")
+        .containsEntry("decision_stage", "decode")
         .containsEntry("reason", "decode_error")
+        .containsEntry("admission", ACCEPTED)
         .containsEntry("metadata_status", "malformed")
         .doesNotContainKeys("vote", "sizes");
     assertThat(records.getLast().errorType()).contains("decode_error");
@@ -467,11 +527,14 @@ class PqMeasurementTest {
             "pq.aggregate_received",
             "pq.aggregate_processed",
             "pq.aggregate_received");
+    // whether the pool kept it is unknown
     assertThat(data(records.get(2)))
-        .containsEntry("validation_outcome", "deferred")
-        .containsEntry("pool_outcome", "not_inserted")
-        .containsEntry("usable", Map.of("missing", "not_reached"))
-        .containsEntry("reason", "dependency_timeout");
+        .containsEntry("outcome", "deferred")
+        .containsEntry("pool_outcome", "unknown")
+        .containsEntry("usable", Map.of("missing", "not_exposed"))
+        .containsEntry("reason", "none")
+        .containsEntry("closed", closed(PqMeasurement.POOL_WAIT_NANOS / MILLI, "expired"));
+    assertThat(records.get(2).errorType()).isEmpty();
   }
 
   @Test
@@ -485,9 +548,11 @@ class PqMeasurementTest {
 
     assertThat(PqMeasurement.isEnabled()).isFalse();
     assertThat(data(records.getLast()))
-        .containsEntry("pool_outcome", "not_applicable")
+        .containsEntry("outcome", "accepted")
+        .containsEntry("pool_outcome", "unknown")
         .containsEntry("usable", Map.of("missing", "not_exposed"))
-        .containsEntry("reason", "shutdown");
+        .containsEntry("reason", "none")
+        .containsEntry("closed", closed(0, "interrupted"));
   }
 
   @Test
@@ -496,15 +561,15 @@ class PqMeasurementTest {
         PqMeasurement.publication(TOPIC, GOSSIP_ID, VOTE, SIZES);
     advance(1);
     publication.returned(Optional.empty());
-    PqMeasurement.publication(TOPIC, GOSSIP_ID, VOTE, SIZES)
-        .returned(Optional.of("duplicate_suppressed"));
+    PqMeasurement.publication(TOPIC, GOSSIP_ID, VOTE, SIZES).returned(Optional.of("duplicate"));
+    PqMeasurement.publication(TOPIC, GOSSIP_ID, VOTE, SIZES).returned(Optional.of("no_peers"));
 
     final Map<String, Object> accepted = data(records.get(1));
+    assertThat(records.get(1).name()).isEqualTo("pq.aggregate_publication");
     assertThat(accepted)
-        .containsEntry("requested", time(0))
-        .containsEntry("returned", time(1))
-        .containsEntry("outcome", "accepted")
-        .containsEntry("reason", "none")
+        .containsEntry("invoked", time(0))
+        .containsEntry("result", Map.of("outcome", "accepted", "stage", "network", "at", time(1)))
+        .containsEntry("closed", closed(1, "resolved"))
         .containsEntry("duty", ref("aggregate-1000-3"))
         .containsEntry("duty_revision", 0L)
         .containsEntry("metadata_status", "decoded")
@@ -514,10 +579,45 @@ class PqMeasurementTest {
         .containsEntry("aggregation_bits", Map.of("bit_length", 10L, "ssz", "0x0906"));
     assertThat(records.get(1).errorType()).isEmpty();
     assertThat(data(records.get(2)))
-        .containsEntry("outcome", "failed")
-        .containsEntry("reason", "duplicate_suppressed");
-    assertThat(records.get(2).errorType()).contains("duplicate_suppressed");
+        .containsEntry(
+            "result",
+            Map.of(
+                "outcome",
+                "duplicate_suppressed",
+                "stage",
+                "network",
+                "at",
+                time(1),
+                "reason",
+                "duplicate"));
+    assertThat(records.get(2).errorType()).isEmpty();
+    assertThat(data(records.get(3)))
+        .containsEntry(
+            "result",
+            Map.of("outcome", "failed", "stage", "network", "at", time(1), "reason", "no_peers"));
+    assertThat(records.get(3).errorType()).contains("no_peers");
     assertThat(data(records.get(2)).get("publication")).isNotEqualTo(accepted.get("publication"));
+  }
+
+  @Test
+  void recordsAPublicationThatFailsToEncodeAsALocalFailure() {
+    final PqMeasurement.Handoff handoff = PqMeasurement.handoff();
+    advance(2);
+    PqMeasurement.encodeFailed(TOPIC, VOTE, handoff, Optional.empty());
+
+    // The publish call was never made, so the duty isn't completed
+    assertThat(eventNames()).containsExactly("pq.context", "pq.aggregate_publication");
+    final Map<String, Object> data = data(records.get(1));
+    assertThat(data)
+        .containsEntry("message", Map.of("topic", TOPIC, "missing", "not_created"))
+        .containsEntry("handoff", time(0))
+        .containsEntry("invoked", Map.of("missing", "not_reached"))
+        .containsEntry(
+            "result",
+            Map.of("outcome", "failed", "stage", "local", "at", time(2), "reason", "encode_error"))
+        .containsEntry("closed", closed(2, "resolved"))
+        .doesNotContainKey("sizes");
+    assertThat(records.get(1).errorType()).contains("encode_error");
   }
 
   @Test
@@ -679,11 +779,11 @@ class PqMeasurementTest {
         .returned(Optional.empty());
 
     final Map<String, Object> published = data(records.getLast());
-    assertThat(records.getLast().name()).isEqualTo("pq.aggregate_published");
+    assertThat(records.getLast().name()).isEqualTo("pq.aggregate_publication");
     assertThat(published.get("operation")).isEqualTo(data(records.get(1)).get("operation"));
     final Map<?, ?> handoffPoint = (Map<String, Object>) published.get("handoff");
-    final Map<?, ?> requested = (Map<String, Object>) published.get("requested");
-    assertThat(Long.parseLong((String) requested.get("mono_ns")))
+    final Map<?, ?> invoked = (Map<String, Object>) published.get("invoked");
+    assertThat(Long.parseLong((String) invoked.get("mono_ns")))
         .isEqualTo(Long.parseLong((String) handoffPoint.get("mono_ns")) + 3 * MILLI);
   }
 
@@ -826,6 +926,13 @@ class PqMeasurementTest {
         Long.toString(START_UNIX + nanos),
         "mono_ns",
         Long.toString(nanos));
+  }
+
+  private static final Map<String, Object> ACCEPTED =
+      Map.of("outcome", "accepted", "at", Map.of("missing", "not_exposed"));
+
+  private static Map<String, Object> closed(final long millisAfterStart, final String cause) {
+    return Map.of("at", time(millisAfterStart), "cause", cause);
   }
 
   private static Map<String, Object> ref(final String id) {

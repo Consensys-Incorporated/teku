@@ -193,6 +193,8 @@ class AggregateAttestationValidatorPqTest {
       final SignedAggregateAndProofPq signed = signedAggregate(aggregator(), aggregatorLeaf());
       final PqMeasurement.AggregateAttempt first =
           PqMeasurement.aggregateReceived("topic", Bytes.of(1));
+      first.submitted();
+      first.dispatched();
       first.decoded(signed, vote(signed), new PqMeasurement.Sizes(1, 1, 1));
       first.validated(
           safeJoin(validator.validate(signed, validatable(signed))).isAccept()
@@ -202,6 +204,8 @@ class AggregateAttestationValidatorPqTest {
       final SignedAggregateAndProofPq duplicate = signedAggregate(aggregator(), aggregatorLeaf());
       final PqMeasurement.AggregateAttempt second =
           PqMeasurement.aggregateReceived("topic", Bytes.of(2));
+      second.submitted();
+      second.dispatched();
       second.decoded(duplicate, vote(duplicate), new PqMeasurement.Sizes(1, 1, 1));
       assertThat(safeJoin(validator.validate(duplicate, validatable(duplicate))).isIgnore())
           .isTrue();
@@ -220,10 +224,15 @@ class AggregateAttestationValidatorPqTest {
     final Map<String, Object> duplicate = processed.get(0);
     assertThat(duplicate)
         .containsEntry("started", Map.of("missing", "not_reached"))
-        .containsEntry("terminal_stage", "precheck")
+        .containsEntry("decision_stage", "precheck")
         .containsEntry("reason", "duplicate");
     final Map<String, Object> accepted = processed.get(1);
-    assertThat(accepted).containsEntry("validation_outcome", "accepted");
+    assertThat(accepted)
+        .containsEntry("outcome", "accepted")
+        .containsEntry("decision_stage", "validation")
+        .containsEntry("pool_outcome", "unknown")
+        .containsEntry("usable", Map.of("missing", "not_exposed"));
+    assertThat(((Map<?, ?>) accepted.get("closed")).get("cause")).isEqualTo("interrupted");
     assertThat(accepted.get("started").toString()).contains("unix_ns", "mono_ns");
     assertThat(accepted).containsKey("proof_verify_ns");
     assertThat(duplicate).doesNotContainKey("proof_verify_ns");
