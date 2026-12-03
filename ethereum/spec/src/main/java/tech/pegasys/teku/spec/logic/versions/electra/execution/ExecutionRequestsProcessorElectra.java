@@ -39,7 +39,6 @@ import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.electra.MutableBeaconStateElectra;
-import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingConsolidation;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 import tech.pegasys.teku.spec.datastructures.type.SszSignature;
@@ -411,31 +410,8 @@ public class ExecutionRequestsProcessorElectra implements ExecutionRequestsProce
     }
 
     // Initiate source validator exit and append pending consolidation
-    final UInt64 exitEpoch =
-        beaconStateMutators.computeConsolidationEpochAndUpdateChurn(
-            state, sourceValidator.getEffectiveBalance());
-    final UInt64 withdrawableEpoch =
-        exitEpoch.plus(specConfig.getMinValidatorWithdrawabilityDelay());
-
-    state
-        .getValidators()
-        .update(
-            sourceValidatorIndex,
-            v -> v.withExitEpoch(exitEpoch).withWithdrawableEpoch(withdrawableEpoch));
-    LOG.debug(
-        "process_consolidation_request: updated validator {} with exit_epoch = {}, withdrawable_epoch = {}",
-        sourceValidatorIndex,
-        exitEpoch,
-        withdrawableEpoch);
-
-    final PendingConsolidation pendingConsolidation =
-        new PendingConsolidation(
-            schemaDefinitions.getPendingConsolidationSchema(),
-            SszUInt64.of(UInt64.valueOf(sourceValidatorIndex)),
-            SszUInt64.of(UInt64.valueOf(targetValidatorIndex)));
-    state.getPendingConsolidations().append(pendingConsolidation);
-
-    LOG.debug("process_consolidation_request: created {}", pendingConsolidation);
+    beaconStateMutators.initiateValidatorConsolidation(
+        state, sourceValidatorIndex, targetValidatorIndex);
   }
 
   /**
