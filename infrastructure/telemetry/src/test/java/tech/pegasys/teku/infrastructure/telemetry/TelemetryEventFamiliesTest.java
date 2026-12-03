@@ -85,5 +85,24 @@ class TelemetryEventFamiliesTest {
     assertThatThrownBy(
             () -> new TelemetryEventFamily("pq", "pq.context", Set.of("pq.context", "pq.")))
         .isInstanceOf(IllegalArgumentException.class);
+    // events must be in the family's namespace, which must be dot-separated names
+    assertThatThrownBy(
+            () -> new TelemetryEventFamily("cl", "eth.cl", "cl.context", Set.of("cl.context")))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(
+            () -> new TelemetryEventFamily("cl", "eth..cl", "eth..cl.a", Set.of("eth..cl.a")))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void shouldNameEventsAndAttributesByTheFamilysNamespace() {
+    final TelemetryEventFamily namespaced =
+        new TelemetryEventFamily(
+            "cl", "eth.cl", "eth.cl.context", Set.of("eth.cl.context", "eth.cl.object_stage"));
+    assertThat(namespaced.selector()).isEqualTo("cl");
+    assertThat(namespaced.attributePrefix()).isEqualTo("eth.cl.");
+    // by default the namespace is the selector
+    assertThat(new TelemetryEventFamily("pq", "pq.context", Set.of("pq.context")).namespace())
+        .isEqualTo("pq");
   }
 }
