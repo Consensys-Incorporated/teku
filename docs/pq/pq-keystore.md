@@ -94,9 +94,25 @@ The hidden flag `--Xvalidators-pq-keys-derived-from-bls-key` makes Teku do the s
 - **Precomputed VRF states** (`--Xvalidators-pq-vrf-state-url`, ethereum-package's `vrf_state_url`) save that derivation. The file holds 1028 bytes per genesis validator index: the VRF root, a 4-byte slot (0), then the 31 siblings of leaf 0 from height 0 up. Teku fetches the whole file once (10 MB for the package's 10,000 keys) when a derived key has neither a saved tree nor a saved state, picks each key's entry by checking that the entry's siblings open the key's own leaf 0 to the entry's root, and saves it as `<bls pubkey>.vrf-state` next to the trees. `VrfLeafZeroState` then builds a slot's proof from the stored siblings, the path of leaf 0, and the subtrees right of leaf 0 below the slot's top bit: about `slot` hashes at most, which stays cheap on a young devnet but grows with the slot. If the file can't be fetched or holds no entry for a key, that key's tree is derived as before. A key without the flag still reads a saved state.
 - Checked against a real genesis: for the generator's test mnemonic, the derived XMSS public key of validator 0 is the one its genesis registered, and the VRF seed is the one its VRF test pins (`PqValidatorKeyLoaderTest`, `PqKeyStoreSecretsTest`, `VrfTreeTest`).
 
+## ERC-8519 keystores (pq-devnet-2)
+
+[ERC-8519](https://github.com/ethereum/ERCs/blob/c3874cb53668850bddb0409aa4e27bfcfa0670e9/ERCS/erc-8519.md) is the cross-client keystore for PQ keys derived with ERC-8517. It is an EIP-2335 keystore with `version` 5, `scheme` `leanxmss`, the 32-byte leanXMSS public key as `pubkey`, and the ERC-8517 account seed as its secret, encrypted with `aes-256-ctr` under a 64-byte decryption key (`dklen` 64; the cipher key is bytes 0-32, the checksum covers bytes 32-64). There is no BLS key. ethereum-package (`pq` branch, 85627e652) gives every client these keystores on PQ networks, in the usual `--validator-keys` keys and secrets directories.
+
+`LocalValidatorSource` reads a keystore's `version` before anything else, and sends version 5 files to `PqValidatorKeyLoader.loadErc8519`, which:
+
+1. refuses a keystore whose ERC-8517 `path` names a builder (role 1) or another chain than the network's `DEPOSIT_CHAIN_ID`. An empty or non-ERC-8517 path is loaded as a validator;
+2. decrypts the account seed and expands the leanXMSS and VRF seeds from it (`Erc8517.validatorSecrets`);
+3. builds the signer as for derived keys: the VRF tree from a saved tree, a saved state, `--Xvalidators-pq-vrf-state-url` or a full derivation, and the leanXMSS trees from `--Xvalidators-pq-xmss-cache-url` or a build. Both are saved in `<validator data dir>/pq-derived-vrf-cache/`;
+4. refuses the keystore if the leanXMSS public key is not its `pubkey`.
+
+The validator client still names validators by BLS public key. A validator from an ERC-8519 keystore gets a stand-in, `XmssOnlySigner.standInPublicKey`: the public key of `sha256("teku-xmss-only-validator-identity" ‖ xmss_pubkey ‖ counter)` for the first counter that is a valid secret key. It names the validator in logs, slashing protection and the keymanager API, and its trees are saved under it. Its index is found by its leanXMSS key, as for any PQ validator. Anyone can compute the stand-in's secret key, so it never signs: the validator's BLS signer, `XmssOnlySigner`, fails every BLS signature. Its PQ duties sign with leanXMSS; duties that still need a BLS signature (a builder registration, a voluntary exit through the BLS CLI) fail for it.
+
+On a network without a PQ fork, a version 5 keystore stops validator loading with an error.
+
 ## Not covered yet
 
 - Checking `vrf_root` and `xmss_pubkey` against the validator's registration in the beacon state (`validator_pq_registrations`, or the PQ `Validator` after the fork). That belongs with the duties work (9c) and the pre-fork registration warning.
 - Importing, listing or deleting PQ keys through the keymanager API, and deleting the PQ files when a keymanager-managed BLS keystore is deleted.
 - Moving the leaf record with the key (no interchange format).
 - External signers.
+- Importing ERC-8519 keystores through the keymanager API, and voluntary exits of validators with only PQ keys.

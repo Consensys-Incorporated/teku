@@ -40,6 +40,8 @@ import tech.pegasys.teku.spec.signatures.xmss.XmssLeafProtector;
  * @param erc8517Seed when present, derived keys come from this ERC-8517 seed (only when {@code
  *     derivedKeysVrfCacheDirectory} is set too), at each validator's EIP-2334 account index and the
  *     network's chain ID, instead of from its BLS secret key
+ * @param erc8519KeysCacheDirectory where the VRF trees (or VRF states) and leanXMSS trees of keys
+ *     loaded from ERC-8519 keystores are saved; when empty, ERC-8519 keystores can't be loaded
  */
 public record PqKeyLoadingConfig(
     XmssLeafProtector leafProtector,
@@ -47,7 +49,25 @@ public record PqKeyLoadingConfig(
     Optional<URI> vrfStateUrl,
     Optional<URI> xmssCacheUrl,
     Optional<String> genesisState,
-    Optional<Erc8517Seed> erc8517Seed) {
+    Optional<Erc8517Seed> erc8517Seed,
+    Optional<Path> erc8519KeysCacheDirectory) {
+
+  public PqKeyLoadingConfig(
+      final XmssLeafProtector leafProtector,
+      final Optional<Path> derivedKeysVrfCacheDirectory,
+      final Optional<URI> vrfStateUrl,
+      final Optional<URI> xmssCacheUrl,
+      final Optional<String> genesisState,
+      final Optional<Erc8517Seed> erc8517Seed) {
+    this(
+        leafProtector,
+        derivedKeysVrfCacheDirectory,
+        vrfStateUrl,
+        xmssCacheUrl,
+        genesisState,
+        erc8517Seed,
+        Optional.empty());
+  }
 
   public PqKeyLoadingConfig(
       final XmssLeafProtector leafProtector,

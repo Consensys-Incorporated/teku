@@ -61,7 +61,42 @@ public final class Erc8517 {
   private static final Pattern EIP2334_SIGNING_KEY_PATH =
       Pattern.compile("m/12381/3600/(\\d+)/0/0");
 
+  // An ERC-8517 account path, m/5326/3600/<chain_id>/<role>/<account>
+  private static final Pattern ACCOUNT_PATH =
+      Pattern.compile("m/5326/3600/(\\d{1,10})/(\\d{1,10})/(\\d{1,10})");
+
   private Erc8517() {}
+
+  /** Where an account seed sits in the ERC-8517 tree: its network, role and account index. */
+  public record AccountPath(long chainId, int role, long account) {
+    @Override
+    public String toString() {
+      return String.format("m/%s/%s/%s/%s/%s", PQ_PURPOSE, COIN_TYPE, chainId, role, account);
+    }
+  }
+
+  /**
+   * Parses an ERC-8517 account path {@code m/5326/3600/<chain_id>/<role>/<account>}. Empty for any
+   * other path, or one whose chain ID, role or account ERC-8517 refuses.
+   */
+  public static Optional<AccountPath> parseAccountPath(final String path) {
+    if (path == null) {
+      return Optional.empty();
+    }
+    final Matcher matcher = ACCOUNT_PATH.matcher(path.trim());
+    if (!matcher.matches()) {
+      return Optional.empty();
+    }
+    final long chainId = Long.parseLong(matcher.group(1));
+    final long role = Long.parseLong(matcher.group(2));
+    final long account = Long.parseLong(matcher.group(3));
+    if (!isValidChainId(chainId)
+        || (role != ROLE_VALIDATOR && role != ROLE_BUILDER)
+        || account >= HARDENED_OFFSET) {
+      return Optional.empty();
+    }
+    return Optional.of(new AccountPath(chainId, (int) role, account));
+  }
 
   /**
    * The BIP-39 seed of {@code mnemonic} and {@code passphrase}: PBKDF2 with HMAC-SHA512 and 2048
