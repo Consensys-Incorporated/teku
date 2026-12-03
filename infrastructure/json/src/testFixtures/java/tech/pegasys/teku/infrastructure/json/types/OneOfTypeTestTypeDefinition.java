@@ -79,7 +79,7 @@ public class OneOfTypeTestTypeDefinition {
 
     @Override
     public int hashCode() {
-      return Objects.hash(name);
+      return Objects.hashCode(name);
     }
 
     static final Predicate<TestType> IS_INSTANCE = testType -> testType instanceof TestObjA;

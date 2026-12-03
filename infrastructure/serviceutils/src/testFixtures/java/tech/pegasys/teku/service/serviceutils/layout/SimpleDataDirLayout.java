@@ -11,10 +11,9 @@
  * specific language governing permissions and limitations under the License.
  */
 
-package tech.pegasys.techu.service.serviceutils.layout;
+package tech.pegasys.teku.service.serviceutils.layout;
 
 import java.nio.file.Path;
-import tech.pegasys.teku.service.serviceutils.layout.DataDirLayout;
 
 public class SimpleDataDirLayout implements DataDirLayout {
   private final Path path;
