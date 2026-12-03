@@ -216,6 +216,14 @@ public abstract class BeaconStateAccessors {
     return getCommitteeCountPerSlot(activeValidatorIndices.size());
   }
 
+  /**
+   * The number of committees in each slot of {@code epoch} with {@code activeValidatorCount} active
+   * validators, without a state. Only forks whose count depends on the epoch itself override it.
+   */
+  public UInt64 getCommitteeCountPerSlot(final long activeValidatorCount, final UInt64 epoch) {
+    return getCommitteeCountPerSlot(activeValidatorCount);
+  }
+
   public UInt64 getCommitteeCountPerSlot(final long activeValidatorCount) {
     return UInt64.valueOf(
         Math.max(

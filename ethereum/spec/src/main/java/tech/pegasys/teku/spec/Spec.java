@@ -741,6 +741,17 @@ public class Spec {
   }
 
   /**
+   * The committee count of each slot of {@code epoch} for {@code activeValidatorCount} active
+   * validators, without a state: an estimate where the count depends on the state, but the PQ
+   * X_COMMITTEE_COUNTS stage where committee counts rotate.
+   */
+  public UInt64 getCommitteeCountPerSlot(final long activeValidatorCount, final UInt64 epoch) {
+    return atEpoch(epoch)
+        .beaconStateAccessors()
+        .getCommitteeCountPerSlot(activeValidatorCount, epoch);
+  }
+
+  /**
    * Checks a PQ network's X_COMMITTEE_COUNTS rotation fits the validators of {@code genesisState},
    * as it must be checked once when the genesis is accepted. Does nothing without a rotation.
    *

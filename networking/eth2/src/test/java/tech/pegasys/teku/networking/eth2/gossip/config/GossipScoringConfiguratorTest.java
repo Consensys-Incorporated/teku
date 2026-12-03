@@ -136,6 +136,45 @@ public class GossipScoringConfiguratorTest {
         .isGreaterThan(preForkSubnet.getFirstMessageDeliveriesCap());
   }
 
+  @Test
+  public void configureDynamicTopics_pqAggregateRateFollowsTheCommitteeRotation() {
+    // Epochs 0-7 have 1 committee per slot and epochs 8-15 have 4: 4 and 16 aggregators per slot
+    final GossipScoringConfigurator rotating =
+        new GossipScoringConfigurator(ScoringConfigTest.rotatingSpec(1, 4));
+
+    final double quiet = aggregateDeliveriesThreshold(rotating, slot(4, 0));
+    final double busy = aggregateDeliveriesThreshold(rotating, slot(12, 0));
+    assertThat(quiet).isPositive();
+    assertThat(busy).isCloseTo(quiet * 4, within(TOLERANCE));
+
+    // Early in a busier stage, counters still hold the quieter stage's deliveries
+    assertThat(aggregateDeliveriesThreshold(rotating, slot(9, 0)))
+        .isCloseTo(quiet, within(TOLERANCE));
+    // Late in a busier stage, the update is still in force when the quieter one starts
+    assertThat(aggregateDeliveriesThreshold(rotating, slot(15, 7)))
+        .isCloseTo(quiet, within(TOLERANCE));
+  }
+
+  private double aggregateDeliveriesThreshold(
+      final GossipScoringConfigurator configurator, final UInt64 currentSlot) {
+    final GossipTopicsScoringConfig.Builder builder = GossipTopicsScoringConfig.builder();
+    configurator.configureDynamicTopics(
+        builder,
+        Eth2Context.builder()
+            .activeValidatorCount(10_000)
+            .gossipEncoding(gossipEncoding)
+            .forkDigest(forkDigest)
+            .currentSlot(currentSlot)
+            .build());
+    return getAggregateTopicScoring(builder.build().getTopicConfigs())
+        .getMeshMessageDeliveriesThreshold();
+  }
+
+  /** A slot of the minimal preset's eight-slot epochs. */
+  private static UInt64 slot(final int epoch, final int slotInEpoch) {
+    return UInt64.valueOf(epoch * 8L + slotInEpoch);
+  }
+
   private Map<String, GossipTopicScoringConfig> attestationSubnetTopics(
       final GossipScoringConfigurator configurator,
       final int activeValidators,

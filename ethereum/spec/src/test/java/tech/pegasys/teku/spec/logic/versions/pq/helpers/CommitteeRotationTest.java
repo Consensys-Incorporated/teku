@@ -46,6 +46,18 @@ class CommitteeRotationTest {
 
     assertThat(rotating.getCommitteeCountPerSlot(state, UInt64.valueOf(epoch)))
         .isEqualTo(UInt64.valueOf(count));
+    // Without a state too, as gossip scoring estimates message rates
+    assertThat(rotating.getCommitteeCountPerSlot(16, UInt64.valueOf(epoch)))
+        .isEqualTo(UInt64.valueOf(count));
+  }
+
+  @Test
+  void withoutARotationTheStateFreeCountIsTheStaticRule() {
+    // 128 validators fill 4 committees of 4 per slot, 64 fill only 2
+    assertThat(staticSpec.getCommitteeCountPerSlot(128, UInt64.valueOf(9)))
+        .isEqualTo(UInt64.valueOf(4));
+    assertThat(staticSpec.getCommitteeCountPerSlot(64, UInt64.valueOf(9)))
+        .isEqualTo(UInt64.valueOf(2));
   }
 
   @Test

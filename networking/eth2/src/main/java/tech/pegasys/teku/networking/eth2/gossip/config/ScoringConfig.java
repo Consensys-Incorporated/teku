@@ -13,11 +13,17 @@
 
 package tech.pegasys.teku.networking.eth2.gossip.config;
 
+import static tech.pegasys.teku.spec.constants.PqConstants.AGGREGATORS_PER_COMMITTEE;
+
 import com.google.common.base.Suppliers;
+import com.google.common.math.LongMath;
+import java.math.RoundingMode;
 import java.time.Duration;
+import java.util.function.IntUnaryOperator;
 import java.util.function.Supplier;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.config.SpecConfig;
 
@@ -44,7 +50,6 @@ class ScoringConfig {
 
   private final Spec spec;
   private final SpecConfig genesisConfig;
-  private final SpecVersion genesisSpec;
   private final Duration slotDuration;
   private final Duration epochDuration;
 
@@ -56,7 +61,6 @@ class ScoringConfig {
   private ScoringConfig(final Spec spec, final int d) {
     this.spec = spec;
     this.genesisConfig = spec.getGenesisSpecConfig();
-    this.genesisSpec = spec.getGenesisSpec();
     this.d = d;
 
     this.slotDuration = Duration.ofSeconds(this.genesisConfig.getSecondsPerSlot());
@@ -141,13 +145,36 @@ class ScoringConfig {
     return epochDuration;
   }
 
-  public double getAggregatorsPerSlot(final int activeValidatorCount) {
+  /**
+   * The aggregates expected in each slot from {@code fromEpoch} to {@code toEpoch}: the fewest of
+   * any of those epochs. A scoring update holds for every epoch its counters can cover, and the
+   * committee count can change between them when PQ's X_COMMITTEE_COUNTS rotates it, so peers are
+   * never expected to deliver more than the quietest of those epochs carries.
+   */
+  public double getAggregatorsPerSlot(
+      final int activeValidatorCount, final UInt64 fromEpoch, final UInt64 toEpoch) {
+    return UInt64.rangeClosed(fromEpoch, toEpoch)
+        .mapToDouble(epoch -> getAggregatorsPerSlot(activeValidatorCount, epoch))
+        .min()
+        .orElseThrow();
+  }
+
+  /**
+   * The aggregates expected in each slot of {@code epoch}. From PQ each committee has an
+   * aggregation committee of up to AGGREGATORS_PER_COMMITTEE members instead of aggregators chosen
+   * by selection proof.
+   */
+  double getAggregatorsPerSlot(final int activeValidatorCount, final UInt64 epoch) {
+    final SpecVersion specVersion = spec.atEpoch(epoch);
     final int committeesPerEpoch =
-        spec.getGenesisSpec()
-            .beaconStateAccessors()
-            .getCommitteeCountPerSlot(activeValidatorCount)
+        spec.getCommitteeCountPerSlot(activeValidatorCount, epoch)
             .times(genesisConfig.getSlotsPerEpoch())
             .intValue();
+    final IntUnaryOperator aggregatorsPerCommittee =
+        specVersion.getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)
+            ? committeeSize -> Math.min(AGGREGATORS_PER_COMMITTEE, committeeSize)
+            : committeeSize ->
+                committeeSize / specVersion.getValidatorsUtil().getAggregatorModulo(committeeSize);
 
     // Committees can vary in size by one - calculate aggregators per slot accounting for this
     // variance
@@ -158,24 +185,44 @@ class ScoringConfig {
     final int smallCommitteesPerEpoch = committeesPerEpoch - largeCommitteesPerEpoch;
 
     // Calculate aggregators per epoch
-    final int smallAggregatorModulo =
-        genesisSpec.getValidatorsUtil().getAggregatorModulo(smallCommitteeSize);
-    final int largeAggregatorModulo =
-        genesisSpec.getValidatorsUtil().getAggregatorModulo(largeCommitteeSize);
     final int smallCommitteeAggregatorPerEpoch =
-        smallCommitteeSize / smallAggregatorModulo * smallCommitteesPerEpoch;
+        aggregatorsPerCommittee.applyAsInt(smallCommitteeSize) * smallCommitteesPerEpoch;
     final int largeCommitteeAggregatorPerEpoch =
-        largeCommitteeSize / largeAggregatorModulo * largeCommitteesPerEpoch;
+        aggregatorsPerCommittee.applyAsInt(largeCommitteeSize) * largeCommitteesPerEpoch;
 
     return ((double) smallCommitteeAggregatorPerEpoch + largeCommitteeAggregatorPerEpoch)
         / genesisConfig.getSlotsPerEpoch();
   }
 
-  public int getCommitteesPerSlot(final int activeValidatorCount) {
-    return spec.getGenesisSpec()
-        .beaconStateAccessors()
-        .getCommitteeCountPerSlot(activeValidatorCount)
-        .intValue();
+  /**
+   * The fewest committees in a slot of any epoch from {@code fromEpoch} to {@code toEpoch}, which
+   * differ when PQ's X_COMMITTEE_COUNTS rotates the committee count.
+   */
+  public int getCommitteesPerSlot(
+      final int activeValidatorCount, final UInt64 fromEpoch, final UInt64 toEpoch) {
+    return UInt64.rangeClosed(fromEpoch, toEpoch)
+        .mapToInt(epoch -> spec.getCommitteeCountPerSlot(activeValidatorCount, epoch).intValue())
+        .min()
+        .orElseThrow();
+  }
+
+  /**
+   * The epochs a topic's scoring counters can cover while an update made at {@code currentSlot} is
+   * in force: back to {@code decaySlots} before it, when older deliveries have decayed away, and on
+   * until the next update.
+   */
+  public UInt64 getScoringWindowStartEpoch(final UInt64 currentSlot, final int decaySlots) {
+    return spec.computeEpochAtSlot(currentSlot.minusMinZero(decaySlots));
+  }
+
+  /** The last epoch an update made at {@code currentSlot} is in force for. */
+  public UInt64 getScoringWindowEndEpoch(final UInt64 currentSlot) {
+    final long slotsUntilNextUpdate =
+        LongMath.divide(
+            GossipConfigurator.DYNAMIC_TOPIC_UPDATE_INTERVAL.toMillis(),
+            slotDuration.toMillis(),
+            RoundingMode.CEILING);
+    return spec.computeEpochAtSlot(currentSlot.plus(slotsUntilNextUpdate));
   }
 
   /**

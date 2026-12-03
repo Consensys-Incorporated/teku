@@ -80,6 +80,20 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
     return super.getCommitteeCountPerSlot(state, epoch);
   }
 
+  /**
+   * The committee count of each slot of {@code epoch} for {@code activeValidatorCount} active
+   * validators: the X_COMMITTEE_COUNTS stage's when committee counts rotate, otherwise the static
+   * rule's.
+   */
+  @Override
+  public UInt64 getCommitteeCountPerSlot(final long activeValidatorCount, final UInt64 epoch) {
+    final List<Integer> rotation = configPq.getXCommitteeCounts();
+    if (!rotation.isEmpty()) {
+      return UInt64.valueOf(rotation.get(committeeRotationStage(epoch, rotation.size())));
+    }
+    return getCommitteeCountPerSlot(activeValidatorCount);
+  }
+
   /** The stage of X_COMMITTEE_COUNTS in effect at {@code epoch}: each lasts eight epochs. */
   static int committeeRotationStage(final UInt64 epoch, final int stageCount) {
     return epoch.dividedBy(COMMITTEE_ROTATION_STAGE_EPOCHS).mod(stageCount).intValue();

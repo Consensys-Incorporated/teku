@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.networking.eth2.gossip.config;
 
+import java.time.Duration;
 import tech.pegasys.teku.networking.p2p.gossip.config.GossipConfig;
 import tech.pegasys.teku.networking.p2p.gossip.config.GossipTopicsScoringConfig;
 import tech.pegasys.teku.spec.Spec;
@@ -34,6 +35,9 @@ public interface GossipConfigurator {
             final GossipTopicsScoringConfig.Builder topicsConfigBuilder,
             final Eth2Context eth2Context) {}
       };
+
+  /** How often the scoring of dynamic topics is recomputed. */
+  Duration DYNAMIC_TOPIC_UPDATE_INTERVAL = Duration.ofMinutes(1);
 
   static GossipConfigurator scoringEnabled(final Spec spec) {
     return new GossipScoringConfigurator(spec);
