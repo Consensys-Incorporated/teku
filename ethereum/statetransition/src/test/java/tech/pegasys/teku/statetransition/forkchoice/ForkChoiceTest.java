@@ -1276,7 +1276,7 @@ class ForkChoiceTest {
     }
 
     @TestTemplate
-    void onBlock_shouldNotBoostBeforeLiveSlotStartsWhenStoreAlreadyAdvanced() {
+    void onBlock_shouldBoostEarlyBlockWhenStoreAlreadyAdvanced() {
       final SignedBlockAndState block = chainBuilder.generateNextBlock();
       storageSystem.chainUpdater().setCurrentSlot(block.getSlot());
       final UInt64 storeTime = recentChainData.getStore().getTimeInMillis();
@@ -1288,8 +1288,10 @@ class ForkChoiceTest {
           false);
 
       assertThat(recentChainData.getBlockTimeliness(block.getRoot()))
-          .contains(new BlockTimeliness(false, false));
-      assertThat(recentChainData.getStore().getProposerBoostRoot()).isEmpty();
+          .contains(
+              new BlockTimeliness(
+                  true, spec.atSlot(block.getSlot()).getMilestone() == SpecMilestone.GLOAS));
+      assertThat(recentChainData.getStore().getProposerBoostRoot()).contains(block.getRoot());
       assertThat(recentChainData.getStore().getTimeInMillis()).isEqualTo(storeTime);
     }
 
@@ -1414,6 +1416,46 @@ class ForkChoiceTest {
     assertThat(recentChainData.getBlockTimeliness(block.getRoot()))
         .contains(new BlockTimeliness(false, false));
     assertThat(recentChainData.getStore().getProposerBoostRoot()).isEmpty();
+    assertThat(recentChainData.getStore().getTimeInMillis()).isEqualTo(storeTime);
+  }
+
+  @Test
+  void onBlock_shouldKeepEarlyFuluDataAvailabilityTimelyWhenImportCompletesAfterDeadline() {
+    assertEarlyFuluDataAvailabilityTimeliness(false);
+  }
+
+  @Test
+  void onBlock_shouldNotBoostEarlyFuluDataAvailabilityWhenImportCompletesInNextLiveSlot() {
+    assertEarlyFuluDataAvailabilityTimeliness(true);
+  }
+
+  private void assertEarlyFuluDataAvailabilityTimeliness(final boolean importInNextSlot) {
+    setupWithSpec(TestSpecFactory.createMinimalFulu());
+    final SignedBlockAndState block = chainBuilder.generateNextBlock();
+    storageSystem.chainUpdater().setCurrentSlot(block.getSlot());
+    final UInt64 storeTime = recentChainData.getStore().getTimeInMillis();
+    final StubTimeProvider liveTime = StubTimeProvider.withTimeInMillis(storeTime.minus(1));
+    when(timeProvider.getTimeInMillis()).thenAnswer(__ -> liveTime.getTimeInMillis());
+    final SafeFuture<BroadcastValidationResult> validationResult = new SafeFuture<>();
+    when(blockBroadcastValidator.getResult()).thenReturn(validationResult);
+
+    final SafeFuture<BlockImportResult> importResult =
+        forkChoice.onBlock(
+            block.getBlock(), Optional.empty(), blockBroadcastValidator, executionLayer);
+    assertThatSafeFuture(importResult).isNotDone();
+
+    final int importOffset =
+        importInNextSlot
+            ? spec.getSlotDurationMillis(block.getSlot())
+            : spec.atSlot(block.getSlot()).getForkChoiceUtil().getAttestationDueMillis() + 1;
+    liveTime.advanceTimeByMillis(importOffset + 1);
+    validationResult.complete(BroadcastValidationResult.SUCCESS);
+
+    assertBlockImportedSuccessfully(importResult, false);
+    assertThat(recentChainData.getBlockTimeliness(block.getRoot()))
+        .contains(new BlockTimeliness(true, false));
+    assertThat(recentChainData.getStore().getProposerBoostRoot())
+        .isEqualTo(importInNextSlot ? Optional.empty() : Optional.of(block.getRoot()));
     assertThat(recentChainData.getStore().getTimeInMillis()).isEqualTo(storeTime);
   }
 

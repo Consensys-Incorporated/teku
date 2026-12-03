@@ -961,8 +961,9 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     final UInt64 currentSlot = spec.getCurrentSlot(transaction);
     final UInt64 liveCurrentSlot =
         spec.getCurrentSlotFromTimeMillis(importTimeMillis, transaction.getGenesisTimeMillis());
-    // Fulu's timely DA result may predate import; neither clock may be in another slot.
-    if (!block.getSlot().equals(currentSlot) || !block.getSlot().equals(liveCurrentSlot)) {
+    // The store may lead live time after an early production tick, but must not boost a block
+    // whose slot live time has already passed, even if Fulu recorded timely DA earlier.
+    if (!block.getSlot().equals(currentSlot) || liveCurrentSlot.isGreaterThan(block.getSlot())) {
       return false;
     }
     // is_timely
