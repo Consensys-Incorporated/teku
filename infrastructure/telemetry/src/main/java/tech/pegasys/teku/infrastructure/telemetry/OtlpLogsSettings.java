@@ -38,7 +38,7 @@ import java.util.function.Function;
 
 /**
  * OTLP Logs export settings, read from the standard {@code OTEL_*} environment variables as the
- * {@code eth.telemetry/0.3} contract requires.
+ * {@code eth.telemetry/0.4} contract requires.
  *
  * <p>Signal-specific {@code OTEL_EXPORTER_OTLP_LOGS_*} variables take precedence over the general
  * {@code OTEL_EXPORTER_OTLP_*} ones, and an empty variable counts as unset. The protocol defaults
