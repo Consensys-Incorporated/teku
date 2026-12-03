@@ -175,7 +175,7 @@ class OkHttpRestClientTest {
         .succeedsWithin(Duration.ofSeconds(1))
         .satisfies(
             response ->
-                assertThat(response.errorMessage()).isEqualTo(errorBody.substring(0, 1024)));
+                assertThat(response.errorMessage()).isEqualTo(errorBody.substring(0, 1024) + "…"));
   }
 
   @Test
