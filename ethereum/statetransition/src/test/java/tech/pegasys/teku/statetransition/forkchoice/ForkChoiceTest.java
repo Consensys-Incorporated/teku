@@ -1229,9 +1229,9 @@ class ForkChoiceTest {
           spec.atSlot(block.getSlot()).getForkChoiceUtil().getAttestationDueMillis();
       final UInt64 storeTime = slotStartTime.plus(deadline - 250);
       storageSystem.chainUpdater().setTimeMillis(storeTime);
-      final StubTimeProvider liveTime =
+      final StubTimeProvider liveClock =
           StubTimeProvider.withTimeInMillis(slotStartTime.plus(deadline + offsetMillis));
-      when(timeProvider.getTimeInMillis()).thenAnswer(__ -> liveTime.getTimeInMillis());
+      when(timeProvider.getTimeInMillis()).thenAnswer(__ -> liveClock.getTimeInMillis());
 
       assertBlockImportedSuccessfully(
           forkChoice.onBlock(
@@ -1253,8 +1253,8 @@ class ForkChoiceTest {
       final SignedBlockAndState block = chainBuilder.generateNextBlock();
       storageSystem.chainUpdater().setCurrentSlot(block.getSlot());
       final UInt64 storeTime = recentChainData.getStore().getTimeInMillis();
-      final StubTimeProvider liveTime = StubTimeProvider.withTimeInMillis(storeTime);
-      when(timeProvider.getTimeInMillis()).thenAnswer(__ -> liveTime.getTimeInMillis());
+      final StubTimeProvider liveClock = StubTimeProvider.withTimeInMillis(storeTime);
+      when(timeProvider.getTimeInMillis()).thenAnswer(__ -> liveClock.getTimeInMillis());
       final SafeFuture<BroadcastValidationResult> validationResult = new SafeFuture<>();
       when(blockBroadcastValidator.getResult()).thenReturn(validationResult);
 
@@ -1263,7 +1263,7 @@ class ForkChoiceTest {
               block.getBlock(), Optional.empty(), blockBroadcastValidator, executionLayer);
       assertThatSafeFuture(importResult).isNotDone();
 
-      liveTime.advanceTimeByMillis(spec.getSlotDurationMillis(block.getSlot()));
+      liveClock.advanceTimeByMillis(spec.getSlotDurationMillis(block.getSlot()));
       validationResult.complete(BroadcastValidationResult.SUCCESS);
 
       assertBlockImportedSuccessfully(importResult, false);
@@ -1329,8 +1329,8 @@ class ForkChoiceTest {
     final SignedBlockAndState block = chainBuilder.generateNextBlock();
     storageSystem.chainUpdater().setCurrentSlot(block.getSlot());
     final UInt64 storeTime = recentChainData.getStore().getTimeInMillis();
-    final StubTimeProvider liveTime = StubTimeProvider.withTimeInMillis(storeTime);
-    when(timeProvider.getTimeInMillis()).thenAnswer(__ -> liveTime.getTimeInMillis());
+    final StubTimeProvider liveClock = StubTimeProvider.withTimeInMillis(storeTime);
+    when(timeProvider.getTimeInMillis()).thenAnswer(__ -> liveClock.getTimeInMillis());
     final SafeFuture<BroadcastValidationResult> validationResult = new SafeFuture<>();
     when(blockBroadcastValidator.getResult()).thenReturn(validationResult);
 
@@ -1339,7 +1339,7 @@ class ForkChoiceTest {
             block.getBlock(), Optional.empty(), blockBroadcastValidator, executionLayer);
     assertThatSafeFuture(importResult).isNotDone();
 
-    liveTime.advanceTimeByMillis(
+    liveClock.advanceTimeByMillis(
         spec.atSlot(block.getSlot()).getForkChoiceUtil().getAttestationDueMillis());
     validationResult.complete(BroadcastValidationResult.SUCCESS);
 
@@ -1399,8 +1399,8 @@ class ForkChoiceTest {
     final SignedBlockAndState block = chainBuilder.generateNextBlock();
     storageSystem.chainUpdater().setCurrentSlot(block.getSlot());
     final UInt64 storeTime = recentChainData.getStore().getTimeInMillis();
-    final StubTimeProvider liveTime = StubTimeProvider.withTimeInMillis(storeTime);
-    when(timeProvider.getTimeInMillis()).thenAnswer(__ -> liveTime.getTimeInMillis());
+    final StubTimeProvider liveClock = StubTimeProvider.withTimeInMillis(storeTime);
+    when(timeProvider.getTimeInMillis()).thenAnswer(__ -> liveClock.getTimeInMillis());
 
     final SafeFuture<BlockImportResult> importResult =
         forkChoice.onBlock(
@@ -1408,7 +1408,7 @@ class ForkChoiceTest {
     assertThatSafeFuture(importResult).isNotDone();
     assertThat(recentChainData.getBlockTimeliness(block.getRoot())).isEmpty();
 
-    liveTime.advanceTimeByMillis(
+    liveClock.advanceTimeByMillis(
         spec.atSlot(block.getSlot()).getForkChoiceUtil().getAttestationDueMillis());
     availabilityResult.complete(DataAndValidationResult.validResult(List.of()));
 
@@ -1434,8 +1434,8 @@ class ForkChoiceTest {
     final SignedBlockAndState block = chainBuilder.generateNextBlock();
     storageSystem.chainUpdater().setCurrentSlot(block.getSlot());
     final UInt64 storeTime = recentChainData.getStore().getTimeInMillis();
-    final StubTimeProvider liveTime = StubTimeProvider.withTimeInMillis(storeTime.minus(1));
-    when(timeProvider.getTimeInMillis()).thenAnswer(__ -> liveTime.getTimeInMillis());
+    final StubTimeProvider liveClock = StubTimeProvider.withTimeInMillis(storeTime.minus(1));
+    when(timeProvider.getTimeInMillis()).thenAnswer(__ -> liveClock.getTimeInMillis());
     final SafeFuture<BroadcastValidationResult> validationResult = new SafeFuture<>();
     when(blockBroadcastValidator.getResult()).thenReturn(validationResult);
 
@@ -1448,7 +1448,7 @@ class ForkChoiceTest {
         importInNextSlot
             ? spec.getSlotDurationMillis(block.getSlot())
             : spec.atSlot(block.getSlot()).getForkChoiceUtil().getAttestationDueMillis() + 1;
-    liveTime.advanceTimeByMillis(importOffset + 1);
+    liveClock.advanceTimeByMillis(importOffset + 1);
     validationResult.complete(BroadcastValidationResult.SUCCESS);
 
     assertBlockImportedSuccessfully(importResult, false);
