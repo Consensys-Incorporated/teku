@@ -17,6 +17,7 @@ import static tech.pegasys.teku.spec.config.Constants.BUILDER_CALL_TIMEOUT;
 
 import java.util.concurrent.TimeUnit;
 import okhttp3.ConnectionPool;
+import okhttp3.Dispatcher;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import tech.pegasys.teku.infrastructure.collections.cache.LRUCache;
@@ -51,9 +52,21 @@ public class OkHttpStakedBuilderClientProvider implements StakedBuilderClientPro
             .connectionPool(
                 new ConnectionPool(
                     (int) BuilderConfigSchema.MAX_BUILDER_ENTRIES, 10, TimeUnit.MINUTES))
-            .callTimeout(BUILDER_CALL_TIMEOUT);
+            .callTimeout(BUILDER_CALL_TIMEOUT)
+            .dispatcher(createDispatcher());
     ResponseSizeLimitInterceptor.addTo(builder, MAX_RESPONSE_SIZE_MEGABYTES, "Builder API");
     return builder.build();
+  }
+
+  private static Dispatcher createDispatcher() {
+    // Bids are requested from every builder at once and time out a fixed time after being queued.
+    // The default limit of 5 requests per host would queue the requests to builders that share a
+    // host, so they would time out before being sent.
+    final Dispatcher dispatcher = new Dispatcher();
+    dispatcher.setMaxRequests(
+        Math.max(dispatcher.getMaxRequests(), (int) BuilderConfigSchema.MAX_BUILDER_ENTRIES));
+    dispatcher.setMaxRequestsPerHost((int) BuilderConfigSchema.MAX_BUILDER_ENTRIES);
+    return dispatcher;
   }
 
   @Override

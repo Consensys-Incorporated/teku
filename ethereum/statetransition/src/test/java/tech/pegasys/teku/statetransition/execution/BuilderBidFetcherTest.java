@@ -35,6 +35,8 @@ import tech.pegasys.teku.builder.rest.StakedBuilderClientProvider;
 import tech.pegasys.teku.ethereum.performance.trackers.BlockProductionPerformance;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.SafeFutureAssert;
+import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -57,8 +59,11 @@ public class BuilderBidFetcherTest {
   private final BlockProductionPerformance blockProductionPerformance =
       mock(BlockProductionPerformance.class);
 
+  private final StubTimeProvider timeProvider = StubTimeProvider.withTimeInMillis(0);
+  private final StubAsyncRunner asyncRunner = new StubAsyncRunner(timeProvider);
+
   private final BuilderBidFetcher fetcher =
-      new BuilderBidFetcher(spec, stakedBuilderClientProvider, bidValidator);
+      new BuilderBidFetcher(spec, asyncRunner, stakedBuilderClientProvider, bidValidator);
 
   @BeforeEach
   void setUp() {
@@ -136,9 +141,13 @@ public class BuilderBidFetcherTest {
             dataStructureUtil.randomBytes32(),
             blockProductionPerformance);
 
-    assertThat(result)
-        .succeedsWithin(BUILDER_PROPOSAL_DELAY_TOLERANCE.multipliedBy(5))
-        .satisfies(bids -> assertThat(bids).map(RemoteBid::bid).containsExactly(bid));
+    timeProvider.advanceTimeBy(BUILDER_PROPOSAL_DELAY_TOLERANCE.minusMillis(1));
+    asyncRunner.executeDueActions();
+    assertThat(result).isNotDone();
+
+    timeProvider.advanceTimeByMillis(1);
+    asyncRunner.executeDueActions();
+    assertThat(SafeFutureAssert.safeJoin(result)).map(RemoteBid::bid).containsExactly(bid);
   }
 
   @ParameterizedTest

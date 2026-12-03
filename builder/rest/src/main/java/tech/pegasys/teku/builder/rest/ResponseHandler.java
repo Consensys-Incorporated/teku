@@ -30,15 +30,16 @@ import java.util.Optional;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
-import okio.BufferedSource;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import tech.pegasys.teku.infrastructure.http.ResponseBodyPrefix;
 import tech.pegasys.teku.infrastructure.json.JsonUtil;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 
 public class ResponseHandler<T> {
 
   private static final Logger LOG = LogManager.getLogger();
+  private static final long MAX_ERROR_MESSAGE_BYTES = 1024;
 
   private final Optional<DeserializableTypeDefinition<T>> maybeTypeDefinition;
   private final Int2ObjectMap<Handler<T>> handlers = new Int2ObjectOpenHashMap<>();
@@ -121,10 +122,7 @@ public class ResponseHandler<T> {
       if (body == null) {
         return response.message();
       }
-      final BufferedSource source = body.source();
-      source.request(1024); // 1 KB limit
-      final long bytesToRead = Math.min(1024, source.getBuffer().size());
-      final String content = source.readUtf8(bytesToRead);
+      final String content = ResponseBodyPrefix.readUtf8(body.source(), MAX_ERROR_MESSAGE_BYTES);
       return content.isEmpty() ? response.message() : content;
     } catch (IOException ex) {
       return response.message();
