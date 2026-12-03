@@ -23,6 +23,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.collections.LimitedSet;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.common.operations.validation.OperationInvalidReason;
@@ -33,13 +34,20 @@ public class AttesterSlashingValidator implements OperationValidator<AttesterSla
   private static final Logger LOG = LogManager.getLogger();
 
   private final RecentChainData recentChainData;
-  private final Set<UInt64> seenIndices =
-      LimitedSet.createSynchronizedLRU(VALID_VALIDATOR_INDEX_SET_SIZE);
+  private final Set<UInt64> seenIndices;
   private final Spec spec;
 
   public AttesterSlashingValidator(final RecentChainData recentChainData, final Spec spec) {
     this.recentChainData = recentChainData;
     this.spec = spec;
+    // Hold every index of the largest possible slashing, so that accepting it does not evict its
+    // own indices
+    final SpecConfig specConfig = spec.getGenesisSpecConfig();
+    final long maxSlashingIndices =
+        (long) specConfig.getMaxValidatorsPerCommittee() * specConfig.getMaxCommitteesPerSlot();
+    this.seenIndices =
+        LimitedSet.createSynchronizedLRU(
+            (int) Math.max(VALID_VALIDATOR_INDEX_SET_SIZE, maxSlashingIndices));
   }
 
   @Override
