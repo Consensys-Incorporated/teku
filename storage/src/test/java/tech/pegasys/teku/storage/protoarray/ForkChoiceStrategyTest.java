@@ -326,11 +326,22 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
     final Checkpoint genesisCheckpoint = new Checkpoint(ZERO, genesis.getRoot());
 
     // One validator voted for the sibling in the sibling's own slot, before the fork
-    strategy.processAttestation(store, ZERO, sibling.getRoot(), ZERO);
+    strategy.processAttestation(
+        store,
+        ZERO,
+        sibling.getRoot(),
+        ZERO,
+        lastPreGloasSlot,
+        false,
+        forkSpec.atSlot(lastPreGloasSlot).getForkChoiceUtil());
     // The first Gloas slot is missed, so two validators vote for the pre-Gloas block from it
     strategy.processAttestation(store, ONE, block.getRoot(), ONE);
     strategy.processAttestation(store, UInt64.valueOf(2), block.getRoot(), ONE);
 
+    final List<UInt64> balances =
+        forkSpec
+            .getBeaconStateUtil(genesisState.getSlot())
+            .getEffectiveActiveUnslashedBalances(genesisState);
     final SlotAndForkChoiceNode head =
         strategy.applyPendingVotes(
             store,
@@ -339,15 +350,14 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
             ONE,
             genesisCheckpoint,
             genesisCheckpoint,
-            forkSpec
-                .getBeaconStateUtil(genesisState.getSlot())
-                .getEffectiveActiveUnslashedBalances(genesisState),
+            balances,
             ZERO);
 
     // The block has two votes against the sibling's one, so it must be the head
     assertThat(head.node()).isEqualTo(ForkChoiceNode.createBase(block.getRoot()));
-    assertThat(strategy.getWeight(block.getRoot()))
-        .isEqualTo(strategy.getWeight(sibling.getRoot()).map(weight -> weight.times(2)));
+    assertThat(balances.get(0)).isGreaterThan(ZERO);
+    assertThat(strategy.getWeight(sibling.getRoot())).contains(balances.get(0));
+    assertThat(strategy.getWeight(block.getRoot())).contains(balances.get(1).plus(balances.get(2)));
   }
 
   @Test
