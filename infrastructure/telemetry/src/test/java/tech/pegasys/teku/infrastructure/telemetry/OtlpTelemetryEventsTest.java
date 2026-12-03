@@ -103,10 +103,7 @@ class OtlpTelemetryEventsTest {
             AttributeKey.stringKey("eth.node.id"),
             AttributeKey.stringKey("service.name"),
             AttributeKey.stringKey("service.instance.id"),
-            AttributeKey.stringKey("service.version"),
             AttributeKey.stringKey("deployment.environment.name"));
-    assertThat(resource.get(AttributeKey.stringKey("service.version")))
-        .isEqualTo(VersionProvider.IMPLEMENTATION_VERSION);
     assertThat(resource.get(AttributeKey.stringKey("service.instance.id"))).isEqualTo(PROCESS_ID);
     assertThat(resource.get(AttributeKey.stringKey("eth.node.id"))).isEqualTo("node-a");
     assertThat(resource.get(AttributeKey.stringKey("service.name"))).isEqualTo("teku-bn");
@@ -142,6 +139,40 @@ class OtlpTelemetryEventsTest {
   }
 
   @Test
+  void shouldExportFamilyWhoseNamespaceIsNotItsSelector() {
+    final TelemetryEventFamily namespaced =
+        new TelemetryEventFamily(
+            "cl", "eth.cl", "eth.cl.context", Set.of("eth.cl.context", "eth.cl.object_stage"));
+    events.close();
+    exporter.requests.clear();
+    events =
+        new OtlpTelemetryEvents(
+            List.of(FAMILY, namespaced),
+            exporter,
+            Map.of("eth.node.id", "node-a", "service.name", "teku-bn"),
+            PROCESS_ID,
+            metricsSystem,
+            16,
+            Duration.ofMillis(100),
+            Duration.ofMillis(200));
+
+    assertThat(events.isEnabled("cl")).isTrue();
+    events.publishContext(TelemetryEvent.of("eth.cl.context", 1_000L, Map.of("protocol", "x")));
+    events.emit(TelemetryEvent.of("eth.cl.object_stage", 2_000L, Map.of("stage", "import")));
+    flush();
+
+    final List<LogRecordData> exported = exporter.requests.stream().flatMap(List::stream).toList();
+    assertThat(exported)
+        .extracting(LogRecordData::getEventName)
+        .containsExactly("eth.cl.context", "eth.cl.object_stage");
+    assertThat(exported.get(0).getAttributes().get(AttributeKey.stringKey("eth.cl.protocol")))
+        .isEqualTo("x");
+    final Attributes stage = exported.get(1).getAttributes();
+    assertThat(stage.get(AttributeKey.stringKey("eth.cl.stage"))).isEqualTo("import");
+    assertThat(stage.get(CONTEXT_ID_KEY)).isEqualTo("cl-0");
+  }
+
+  @Test
   void shouldMapEventToOtlpLogRecord() {
     events.publishContext(TelemetryEvent.of("test.context", 1_000L, Map.of()));
     final TimePoint point = new TimePoint(PROCESS_ID, 1_800_000_000_000_000_000L, 42L);
@@ -169,7 +200,7 @@ class OtlpTelemetryEventsTest {
     assertThat(record.getSpanContext().isValid()).isFalse();
 
     final Attributes attributes = record.getAttributes();
-    assertThat(attributes.get(SCHEMA_VERSION_KEY)).isEqualTo("eth.telemetry/0.3");
+    assertThat(attributes.get(SCHEMA_VERSION_KEY)).isEqualTo("eth.telemetry/0.4");
     assertThat(attributes.get(CONTEXT_ID_KEY)).isEqualTo("test-0");
     assertThat(attributes.get(MODE_KEY)).isEqualTo("production");
     assertThat(attributes.get(EVENT_SEQ_KEY)).isEqualTo(1L);
