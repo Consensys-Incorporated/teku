@@ -43,7 +43,7 @@ public class ProcessedAggregateEvent {
 
   @Override
   public int hashCode() {
-    return Objects.hash(attestation);
+    return Objects.hashCode(attestation);
   }
 
   @Override

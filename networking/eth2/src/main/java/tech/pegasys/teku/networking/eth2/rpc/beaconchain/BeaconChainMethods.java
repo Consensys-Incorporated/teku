@@ -21,6 +21,7 @@ import static tech.pegasys.teku.spec.config.Constants.MAXIMUM_QUEUED_EXECUTION_P
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
@@ -520,9 +521,7 @@ public class BeaconChainMethods {
     final BlobSidecarsByRootMessageHandler blobSidecarsByRootHandler =
         new BlobSidecarsByRootMessageHandler(spec, metricsSystem, combinedChainDataClient);
     final BlobSidecarsByRootRequestMessageSchema blobSidecarsByRootRequestMessageSchema =
-        SchemaDefinitionsDeneb.required(
-                spec.forMilestone(SpecMilestone.DENEB).getSchemaDefinitions())
-            .getBlobSidecarsByRootRequestMessageSchema();
+        getBlobSidecarsByRootRequestMessageSchema(spec);
 
     return Optional.of(
         new SingleProtocolEth2RpcMethod<>(
@@ -535,6 +534,25 @@ public class BeaconChainMethods {
             forkDigestContextCodec,
             blobSidecarsByRootHandler,
             peerLookup));
+  }
+
+  /**
+   * BlobSidecarsByRoot is a single v1 protocol whose request limit differs per fork, so requests
+   * are encoded and decoded with the schema of the supported milestone that has the largest limit.
+   * The limit of the current fork is enforced by {@link
+   * BlobSidecarsByRootMessageHandler#validateRequest}.
+   */
+  public static BlobSidecarsByRootRequestMessageSchema getBlobSidecarsByRootRequestMessageSchema(
+      final Spec spec) {
+    return spec.getForkSchedule().getSupportedMilestones().stream()
+        .filter(milestone -> milestone.isGreaterThanOrEqualTo(SpecMilestone.DENEB))
+        .map(
+            milestone ->
+                SchemaDefinitionsDeneb.required(spec.forMilestone(milestone).getSchemaDefinitions())
+                    .getBlobSidecarsByRootRequestMessageSchema())
+        .max(Comparator.comparingLong(BlobSidecarsByRootRequestMessageSchema::getMaxLength))
+        .orElseThrow(
+            () -> new IllegalStateException("BlobSidecarsByRoot requires Deneb to be supported"));
   }
 
   private static Optional<Eth2RpcMethod<BlobSidecarsByRangeRequestMessage, BlobSidecar>>

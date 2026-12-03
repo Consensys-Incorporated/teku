@@ -170,6 +170,24 @@ class Eth2NetworkOptionsTest extends AbstractBeaconNodeCommandTest {
         .isEqualTo(Boolean.valueOf(value));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"true", "false"})
+  void shouldSetLightClientServerEnabled(final String value) {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments("--Xlight-client-server-enabled", value);
+    assertThat(config.eth2NetworkConfiguration().isLightClientServerEnabled())
+        .isEqualTo(Boolean.valueOf(value));
+  }
+
+  @Test
+  void shouldEnableLightClientServerByDefault() {
+    assertThat(
+            getTekuConfigurationFromArguments()
+                .eth2NetworkConfiguration()
+                .isLightClientServerEnabled())
+        .isTrue();
+  }
+
   @Test
   void shouldUseSpecFastConfirmationByzantineThresholdByDefault() {
     final TekuConfiguration config = getTekuConfigurationFromArguments();
