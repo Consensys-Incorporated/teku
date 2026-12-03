@@ -20,6 +20,7 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -206,6 +207,46 @@ class XmssTreeCacheTest {
 
     // a key list of the wrong size isn't used, so key 0 is looked for at index 0
     Files.write(tempDir.resolve("other-set.bin"), keyList(1).slice(1).toArrayUnsafe());
+    assertThat(new DevnetXmssCacheSource(cacheFile.toUri()).load(DEVNET_KEY_0, Optional.empty()))
+        .isEmpty();
+  }
+
+  @Test
+  void devnetSourceFindsKeysInAKeySetAsLargeAsPqDevnet2s() throws IOException {
+    // pq-devnet-2 has 65,536 keys; devnet key 0 is the last. The cache file is sparse.
+    final int keyCount = 65_536;
+    final Path cacheFile = tempDir.resolve("devnet-2.xmss");
+    try (RandomAccessFile file = new RandomAccessFile(cacheFile.toFile(), "rw")) {
+      file.setLength((long) keyCount * DevnetXmssCacheSource.RECORD_SIZE);
+      file.seek((long) (keyCount - 1) * DevnetXmssCacheSource.RECORD_SIZE);
+      file.write(devnetRecord0.toArrayUnsafe());
+    }
+    Files.write(tempDir.resolve("devnet-2.bin"), keyList(keyCount - 1).toArrayUnsafe());
+
+    try (XmssSigningKey key =
+        new DevnetXmssCacheSource(cacheFile.toUri())
+            .load(DEVNET_KEY_0, Optional.empty())
+            .orElseThrow()) {
+      assertThat(key.getPublicKey()).isEqualTo(DEVNET_KEY_0_PUBLIC_KEY);
+    }
+  }
+
+  @Test
+  void devnetSourceIgnoresAKeyListOfMoreThanTheMostKeys() throws IOException {
+    final Path cacheFile = tempDir.resolve("other-set.xmss");
+    Files.write(
+        cacheFile,
+        Bytes.concatenate(Bytes.random(devnetRecord0.size()), devnetRecord0).toArrayUnsafe());
+    // Devnet key 0 second, then zeros to one key more than the most
+    try (RandomAccessFile file =
+        new RandomAccessFile(tempDir.resolve("other-set.bin").toFile(), "rw")) {
+      file.write(keyList(1).toArrayUnsafe());
+      file.setLength(
+          (long) (DevnetXmssCacheSource.MAX_KEY_COUNT + 1)
+              * DevnetXmssCacheSource.GENESIS_KEY_RECORD_SIZE);
+    }
+
+    // The list isn't used, so key 0 is looked for at index 0 (by PQ devnet-0's keys)
     assertThat(new DevnetXmssCacheSource(cacheFile.toUri()).load(DEVNET_KEY_0, Optional.empty()))
         .isEmpty();
   }
@@ -431,7 +472,7 @@ class XmssTreeCacheTest {
       assertThatThrownBy(
               () ->
                   source.readRecord(
-                      DevnetXmssCacheSource.KEY_COUNT + DevnetXmssCacheSource.BLOCK_RECORDS))
+                      DevnetXmssCacheSource.MAX_KEY_COUNT + DevnetXmssCacheSource.BLOCK_RECORDS))
           .isInstanceOf(IOException.class)
           .hasMessageContaining("no record at offset");
     } finally {
