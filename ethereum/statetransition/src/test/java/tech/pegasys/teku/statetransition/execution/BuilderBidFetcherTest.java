@@ -26,10 +26,12 @@ import static tech.pegasys.teku.spec.schemas.ApiSchemas.BUILDER_ENTRY_SCHEMA;
 
 import java.util.List;
 import java.util.Optional;
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.builder.rest.StakedBuilderClient;
 import tech.pegasys.teku.builder.rest.StakedBuilderClientProvider;
 import tech.pegasys.teku.ethereum.performance.trackers.BlockProductionPerformance;
@@ -132,22 +134,32 @@ public class BuilderBidFetcherTest {
         .thenReturn(SafeFuture.completedFuture(Optional.of(bid)))
         .thenReturn(new SafeFuture<>());
 
-    final SafeFuture<List<RemoteBid>> result =
-        fetcher.getBuilderBids(
-            state,
-            state.getSlot(),
-            builderConfig,
-            dataStructureUtil.randomBytes32(),
-            dataStructureUtil.randomBytes32(),
-            blockProductionPerformance);
+    try (final LogCaptor logCaptor = LogCaptor.forClass(BuilderBidFetcher.class, Level.WARN)) {
+      final SafeFuture<List<RemoteBid>> result =
+          fetcher.getBuilderBids(
+              state,
+              state.getSlot(),
+              builderConfig,
+              dataStructureUtil.randomBytes32(),
+              dataStructureUtil.randomBytes32(),
+              blockProductionPerformance);
 
-    timeProvider.advanceTimeBy(BUILDER_PROPOSAL_DELAY_TOLERANCE.minusMillis(1));
-    asyncRunner.executeDueActions();
-    assertThat(result).isNotDone();
+      timeProvider.advanceTimeBy(BUILDER_PROPOSAL_DELAY_TOLERANCE.minusMillis(1));
+      asyncRunner.executeDueActions();
+      assertThat(result).isNotDone();
 
-    timeProvider.advanceTimeByMillis(1);
-    asyncRunner.executeDueActions();
-    assertThat(SafeFutureAssert.safeJoin(result)).map(RemoteBid::bid).containsExactly(bid);
+      timeProvider.advanceTimeByMillis(1);
+      asyncRunner.executeDueActions();
+      assertThat(SafeFutureAssert.safeJoin(result)).map(RemoteBid::bid).containsExactly(bid);
+
+      // A builder that is too slow is expected, so it is a warning without a stack trace
+      assertThat(logCaptor.getErrorLogs()).isEmpty();
+      assertThat(logCaptor.getWarnLogs())
+          .anySatisfy(
+              log ->
+                  assertThat(log)
+                      .contains("within " + BUILDER_PROPOSAL_DELAY_TOLERANCE.toMillis() + " ms"));
+    }
   }
 
   @ParameterizedTest

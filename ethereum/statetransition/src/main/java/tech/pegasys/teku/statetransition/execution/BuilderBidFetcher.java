@@ -30,6 +30,7 @@ import tech.pegasys.teku.builder.rest.StakedBuilderClientProvider;
 import tech.pegasys.teku.ethereum.performance.trackers.BlockProductionPerformance;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.exceptions.ExceptionUtil;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -119,7 +120,10 @@ public class BuilderBidFetcher {
                                     .map(bid -> createRemoteBid(bid, builderEntry)))
                         .whenComplete(
                             (maybeBid, exception) -> {
-                              if (exception instanceof TimeoutException) {
+                              // Stages after orTimeout wrap the TimeoutException in a
+                              // CompletionException
+                              if (exception != null
+                                  && ExceptionUtil.hasCause(exception, TimeoutException.class)) {
                                 LOG.warn(
                                     "No bid from {} within {} ms for block at slot {}",
                                     builderEntry.getUrl(),
