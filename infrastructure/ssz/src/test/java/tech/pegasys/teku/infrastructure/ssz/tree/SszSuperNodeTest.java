@@ -87,6 +87,42 @@ class SszSuperNodeTest {
   }
 
   @Test
+  void rejectsReadAboveTheElements() {
+    // The left half of the four element positions: two elements, not a node of either
+    assertThatThrownBy(() -> superNode.get(GIndexUtil.LEFT_CHILD_G_INDEX))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("above the elements");
+    assertThatThrownBy(
+            () ->
+                new SszSuperNode(2, FIVE_FIELDS_TEMPLATE, Bytes.random(elementsSize(3)))
+                    .get(GIndexUtil.RIGHT_CHILD_G_INDEX))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("above the elements");
+  }
+
+  @Test
+  void rejectsUpdateAboveTheElements() {
+    final TreeUpdates aboveElements =
+        new TreeUpdates(List.of(GIndexUtil.LEFT_CHILD_G_INDEX), List.of(LeafNode.EMPTY_LEAF));
+
+    assertThatThrownBy(() -> superNode.updated(aboveElements))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("above the elements");
+  }
+
+  @Test
+  void readsAndUpdatesAtTheElements() {
+    final long secondElement = GIndexUtil.gIdxChildGIndex(GIndexUtil.SELF_G_INDEX, 1, 2);
+    final LeafNode newValue = LeafNode.create(Bytes.random(Long.BYTES));
+
+    final TreeNode updated = superNode.updated(secondElement, newValue);
+
+    assertThat(((LeafNode) superNode.get(secondElement)).getData())
+        .isEqualTo(superNode.getData().slice(Long.BYTES, Long.BYTES));
+    assertThat(((LeafNode) updated.get(secondElement)).getData()).isEqualTo(newValue.getData());
+  }
+
+  @Test
   void knownRootIsReturnedWithoutHashing() {
     final Bytes32 seeded = Bytes32.fromHexString("0x01");
 
@@ -193,5 +229,9 @@ class SszSuperNodeTest {
   @Test
   void doesNotUnpackANodeThatPacksElements() {
     assertThatThrownBy(superNode::unpacked).isInstanceOf(IllegalStateException.class);
+  }
+
+  private static int elementsSize(final int count) {
+    return count * FIVE_FIELDS_TEMPLATE.getSszLength();
   }
 }

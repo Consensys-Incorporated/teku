@@ -43,7 +43,12 @@ public interface SszCollectionSchema<
 
   /**
    * The template of one element as packed into the {@link SszSuperNode}s of this collection's tree.
-   * The collection schema implementations memoize it; this default builds a new one per call.
+   * It describes a single element of fixed size and does not say that the collection uses
+   * supernodes, which is what {@link #getSuperNodeLayout()} tells: a collection without a layout,
+   * such as one of basic values packed into chunks, has a template all the same. The collection
+   * schema implementations memoize it; this default builds a new one per call.
+   *
+   * @throws IllegalArgumentException if the elements are not of fixed size
    */
   default SszNodeTemplate getSupernodeElementTemplate() {
     return SszNodeTemplate.createFromType(getElementSchema());

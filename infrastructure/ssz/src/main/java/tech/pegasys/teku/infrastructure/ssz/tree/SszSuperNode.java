@@ -24,6 +24,7 @@ import org.apache.tuweni.bytes.MutableBytes;
 import org.jetbrains.annotations.NotNull;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.crypto.Sha256;
+import tech.pegasys.teku.infrastructure.ssz.schema.SszSuperNodeLayout;
 import tech.pegasys.teku.infrastructure.ssz.tree.GIndexUtil.NodeRelation;
 import tech.pegasys.teku.infrastructure.ssz.tree.SszNodeTemplate.Location;
 
@@ -89,8 +90,9 @@ public class SszSuperNode implements TreeNode, LeafDataNode {
    *
    * <p>A node of depth 0 packs nothing. It is one value held as bytes, and is what {@link #get}
    * returns for an element and for a part of one that takes more than a chunk. A collection never
-   * has one among its own packed nodes, as no supernode layout has a depth of 0, but it stays in a
-   * tree when the value read is put there as it is rather than made anew from its bytes.
+   * has one among its own packed nodes: a group whose {@link SszSuperNodeLayout#superNodeDepth} is
+   * 0 holds its elements as ordinary nodes, not as supernodes of depth 0. Such a node still stays
+   * in a tree when the value read is put there as it is rather than made anew from its bytes.
    */
   public boolean packsElements() {
     return depth > 0;
@@ -165,6 +167,7 @@ public class SszSuperNode implements TreeNode, LeafDataNode {
     if (GIndexUtil.gIdxIsSelf(generalizedIndex)) {
       return this;
     }
+    checkNotAboveElements(generalizedIndex);
     int childIndex = GIndexUtil.gIdxGetChildIndex(generalizedIndex, depth);
     int childOffset = childIndex * elementTemplate.getSszLength();
     checkArgument(childOffset < ssz.size(), "Invalid index");
@@ -207,6 +210,8 @@ public class SszSuperNode implements TreeNode, LeafDataNode {
       return newNodes.getNode(0);
     }
     long leftmostUpdateIndex = newNodes.getRelativeGIndex(newNodes.size() - 1);
+    // The updates of a set are all at one depth, so this covers each of them
+    checkNotAboveElements(leftmostUpdateIndex);
     int leftmostChildIndex = GIndexUtil.gIdxGetChildIndex(leftmostUpdateIndex, depth);
     int newSszSize = (leftmostChildIndex + 1) * elementTemplate.getSszLength();
     Bytes updatedSizeSsz =
@@ -224,6 +229,19 @@ public class SszSuperNode implements TreeNode, LeafDataNode {
       elementTemplate.update(childGIndex, newNodes.getNode(i), childMutableSlice);
     }
     return new SszSuperNode(depth, elementTemplate, mutableCopy);
+  }
+
+  /**
+   * Rejects a generalized index that addresses a node between this node and its elements. Such a
+   * node holds several elements and has no node of its own here: without this check the index is
+   * read as one into the first element.
+   */
+  private void checkNotAboveElements(final long generalizedIndex) {
+    checkArgument(
+        GIndexUtil.gIdxGetDepth(generalizedIndex) >= depth,
+        "Generalized index %s is above the elements of a supernode of depth %s",
+        generalizedIndex,
+        depth);
   }
 
   @Override
