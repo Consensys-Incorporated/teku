@@ -9,7 +9,14 @@
 ### Breaking Changes
 
 ### Additions and Improvements
+- The light client server is now enabled by default. Use `--Xlight-client-server-enabled=false` to disable it. [#11811](https://github.com/Consensys-Incorporated/teku/pull/11811)
 
 ### Bug Fixes
  - Attestations waiting for a block or execution payload are now applied to fork choice in batches once it is imported, instead of one fork choice task each. Since 26.11.0 these attestations are already verified when they arrive, so a late block released thousands of them at once, overflowing the fork choice queue (`executor_rejected_execution_total{name="forkchoice"}`). Those attestations were then dropped from fork choice, from the aggregation pool, and from validator liveness tracking. [#11752](https://github.com/Consensys-Incorporated/teku/issues/11752)
+- `DataColumnSidecarsByRange` requests with an empty column list now get an empty response, whatever their count.
 - `BlobSidecarsByRoot` requests longer than the spec limit are now rejected before they are read.
+- `admin weak-subjectivity` subcommands no longer reset the recorded data storage mode of an existing database to `prune`.
+- Deleting a key through the key manager API (`DELETE /eth/v1/keystores` or `DELETE /eth/v1/remotekeys`) while its import is still waiting for doppelganger detection now cancels the import and reports the key as `deleted`. Previously the delete reported `not_active` or `not_found`, and the key was activated when detection finished. Importing a key that is already waiting for doppelganger detection now reports `duplicate`.
+- Gloas data column sidecars received over gossip are now rejected when their block is known to be invalid, and ignored when they are from a future slot.
+- Blob and Fulu data column sidecars received over gossip are now rejected when their block's parent is known to be invalid. Previously they were ignored, because an invalid parent is never imported and was treated as not yet seen.
+- Slashing protection import errors for an unsupported interchange format version now show the file's version instead of the `interchange_format` field.

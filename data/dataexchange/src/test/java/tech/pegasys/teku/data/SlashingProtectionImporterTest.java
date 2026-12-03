@@ -37,6 +37,8 @@ import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.Bytes48;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.data.slashinginterchange.Metadata;
 import tech.pegasys.teku.ethereum.signingrecord.ValidatorSigningRecord;
@@ -68,12 +70,18 @@ public class SlashingProtectionImporterTest {
     assertThat(errorString).startsWith("Json does not appear valid");
   }
 
-  @Test
-  public void shouldFailWithVersionCheckFailure(@TempDir final Path tempDir)
+  @ParameterizedTest
+  @CsvSource({"oldMetadata.json, 3", "v4Metadata.json, 4", "futureMetadata.json, 6"})
+  public void shouldFailWithVersionCheckFailure(
+      final String resourceFile, final String fileVersion, @TempDir final Path tempDir)
       throws URISyntaxException, IOException {
-    final String errorString = loadAndGetErrorText("oldMetadata.json", tempDir);
+    final String errorString = loadAndGetErrorText(resourceFile, tempDir);
     assertThat(errorString)
-        .contains("Required version is " + Metadata.INTERCHANGE_VERSION.toString());
+        .isEqualTo(
+            "Import data has unsupported format version "
+                + fileVersion
+                + ". Required version is "
+                + Metadata.INTERCHANGE_VERSION);
   }
 
   @Test

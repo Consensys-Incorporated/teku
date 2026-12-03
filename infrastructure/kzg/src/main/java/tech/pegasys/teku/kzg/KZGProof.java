@@ -88,6 +88,6 @@ public final class KZGProof {
 
   @Override
   public int hashCode() {
-    return Objects.hash(getBytesCompressed());
+    return Objects.hashCode(getBytesCompressed());
   }
 }
