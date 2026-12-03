@@ -132,6 +132,35 @@ public class DataColumnSidecarUtilFulu implements DataColumnSidecarUtil {
     return isBlockRootSeen.apply(header.getParentRoot());
   }
 
+  /**
+   * Validate that the sidecar's block's parent is not known to be invalid. Gossip rule: [REJECT]
+   * The sidecar's block's parent (defined by block_header.parent_root) passes validation.
+   *
+   * <p>Invalid blocks are never imported, so this has to be checked before {@link
+   * #isBlockParentSeen}.
+   *
+   * @param dataColumnSidecar the data column sidecar to validate
+   * @param invalidBlockRoots map of invalid block roots
+   * @return validation result, empty if it passes
+   */
+  @Override
+  public Optional<DataColumnSidecarValidationError> validateParentBlockIsNotInvalid(
+      final DataColumnSidecar dataColumnSidecar,
+      final Map<Bytes32, BlockImportResult> invalidBlockRoots) {
+    final Bytes32 parentRoot =
+        DataColumnSidecarFulu.required(dataColumnSidecar)
+            .getSignedBlockHeader()
+            .getMessage()
+            .getParentRoot();
+    if (invalidBlockRoots.containsKey(parentRoot)) {
+      return Optional.of(
+          DataColumnSidecarValidationError.Critical.format(
+              "DataColumnSidecar block header parent with root %s is an invalid block",
+              parentRoot));
+    }
+    return Optional.empty();
+  }
+
   @Override
   public Optional<DataColumnSidecarValidationError> validateBlock(
       final DataColumnSidecar dataColumnSidecar,
