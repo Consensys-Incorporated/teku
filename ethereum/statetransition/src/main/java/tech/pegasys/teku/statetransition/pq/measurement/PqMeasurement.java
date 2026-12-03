@@ -422,10 +422,37 @@ public final class PqMeasurement {
         current,
         message(topic, gossipId),
         vote,
-        sizes,
+        Optional.of(sizes),
         current.nextId("pub"),
+        Optional.of(current.now()),
         handoff.time(),
         proof.flatMap(current::aggregateOperation));
+  }
+
+  /**
+   * Records a local aggregate's publication failing before the publish call because it couldn't be
+   * encoded, so no gossip message was created.
+   */
+  public static void encodeFailed(
+      final String topic, final Vote vote, final Handoff handoff, final Optional<Bytes> proof) {
+    final Session current = session;
+    if (current == null) {
+      return;
+    }
+    final Map<String, Object> message = new LinkedHashMap<>();
+    message.put("topic", topic);
+    message.put("missing", "not_created");
+    new Publication(
+            current,
+            message,
+            vote,
+            Optional.empty(),
+            current.nextId("pub"),
+            Optional.empty(),
+            // a local failure needs its handoff, which predates measuring if it isn't known
+            Optional.of(handoff.time().orElseGet(current::now)),
+            proof.flatMap(current::aggregateOperation))
+        .returned(Optional.of("encode_error"));
   }
 
   /** When a local aggregate is handed to publication, before it's encoded. */
@@ -887,14 +914,23 @@ public final class PqMeasurement {
   /** A local aggregate's publication, from the publish call to its result. */
   public static final class Publication {
     static final Publication NOOP =
-        new Publication(null, Map.of(), null, null, "", Optional.empty(), Optional.empty());
+        new Publication(
+            null,
+            Map.of(),
+            null,
+            Optional.empty(),
+            "",
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty());
 
     private final Session session;
     private final Map<String, Object> message;
     private final Vote vote;
-    private final Sizes sizes;
+    private final Optional<Sizes> sizes;
     private final String id;
-    private final Time invoked;
+    // empty when the publication failed locally, before the publish call
+    private final Optional<Time> invoked;
     private final Optional<Time> handoff;
     private final Optional<String> operationId;
 
@@ -902,8 +938,9 @@ public final class PqMeasurement {
         final Session session,
         final Map<String, Object> message,
         final Vote vote,
-        final Sizes sizes,
+        final Optional<Sizes> sizes,
         final String id,
+        final Optional<Time> invoked,
         final Optional<Time> handoff,
         final Optional<String> operationId) {
       this.session = session;
@@ -911,14 +948,15 @@ public final class PqMeasurement {
       this.vote = vote;
       this.sizes = sizes;
       this.id = id;
+      this.invoked = invoked;
       this.handoff = handoff;
       this.operationId = operationId;
-      this.invoked = session == null ? new Time(0, 0) : session.now();
     }
 
     /**
      * The publish call's future completed: successfully when {@code failureReason} is empty, or
      * else failed for that reason: duplicate (the message was already seen), no_peers or other.
+     * Without a publish call, it failed locally with encode_error.
      */
     public void returned(final Optional<String> failureReason) {
       if (session == null) {
@@ -931,13 +969,13 @@ public final class PqMeasurement {
               ? "accepted"
               : failureReason.get().equals("duplicate") ? "duplicate_suppressed" : "failed";
       result.put("outcome", outcome);
-      result.put("stage", "network");
+      result.put("stage", invoked.isPresent() ? "network" : "local");
       result.put("at", session.toData(returned));
       failureReason.ifPresent(reason -> result.put("reason", reason));
       final Map<String, Object> data = new LinkedHashMap<>();
       data.put("message", message);
       data.put("publication", session.ref(id));
-      data.put("invoked", session.toData(invoked));
+      data.put("invoked", session.toData(invoked.<Point>map(t -> t).orElse(Missing.NOT_REACHED)));
       operationId.ifPresent(operation -> data.put("operation", session.ref(operation)));
       handoff.ifPresent(time -> data.put("handoff", session.toData(time)));
       vote.committeeIndex()
@@ -947,7 +985,7 @@ public final class PqMeasurement {
       data.put("metadata_status", "decoded");
       // The validator client chose the committee; this path doesn't see it
       data.put("vote", vote.toData(missing("not_exposed")));
-      data.put("sizes", sizes.toData());
+      sizes.ifPresent(s -> data.put("sizes", s.toData()));
       data.put("result", result);
       data.put("closed", session.closed(returned, "resolved"));
       session.emit(
@@ -955,14 +993,20 @@ public final class PqMeasurement {
           returned,
           data,
           outcome.equals("failed") ? failureReason : Optional.empty());
-      vote.committeeIndex()
-          .ifPresent(
-              committeeIndex ->
-                  PqDuties.committeePublication(session, vote.slot(), committeeIndex, id, invoked)
-                      .returned(
-                          failureReason.map(
-                              reason ->
-                                  reason.equals("duplicate") ? "duplicate_suppressed" : reason)));
+      // Without a publish call, the duty's aggregate wasn't published
+      invoked.ifPresent(
+          invokedAt ->
+              vote.committeeIndex()
+                  .ifPresent(
+                      committeeIndex ->
+                          PqDuties.committeePublication(
+                                  session, vote.slot(), committeeIndex, id, invokedAt)
+                              .returned(
+                                  failureReason.map(
+                                      reason ->
+                                          reason.equals("duplicate")
+                                              ? "duplicate_suppressed"
+                                              : reason))));
     }
   }
 

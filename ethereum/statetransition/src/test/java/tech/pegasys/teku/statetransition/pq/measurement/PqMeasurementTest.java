@@ -600,6 +600,27 @@ class PqMeasurementTest {
   }
 
   @Test
+  void recordsAPublicationThatFailsToEncodeAsALocalFailure() {
+    final PqMeasurement.Handoff handoff = PqMeasurement.handoff();
+    advance(2);
+    PqMeasurement.encodeFailed(TOPIC, VOTE, handoff, Optional.empty());
+
+    // The publish call was never made, so the duty isn't completed
+    assertThat(eventNames()).containsExactly("pq.context", "pq.aggregate_publication");
+    final Map<String, Object> data = data(records.get(1));
+    assertThat(data)
+        .containsEntry("message", Map.of("topic", TOPIC, "missing", "not_created"))
+        .containsEntry("handoff", time(0))
+        .containsEntry("invoked", Map.of("missing", "not_reached"))
+        .containsEntry(
+            "result",
+            Map.of("outcome", "failed", "stage", "local", "at", time(2), "reason", "encode_error"))
+        .containsEntry("closed", closed(2, "resolved"))
+        .doesNotContainKey("sizes");
+    assertThat(records.get(1).errorType()).contains("encode_error");
+  }
+
+  @Test
   void recordsACommitteeProofForItsDuty() {
     final Operation operation = PqMeasurement.operation(this::committeeWorkload);
     advance(50);

@@ -101,8 +101,18 @@ public class PqAggregateGossipManager extends AbstractGossipManager<SignedAggreg
    */
   private void publishMeasured(final SignedAggregateAndProofPq aggregate) {
     final PqMeasurement.Handoff handoff = PqMeasurement.handoff();
-    final Bytes encoded = encode(aggregate);
     final Eth2TopicHandler<SignedAggregateAndProofPq> topicHandler = getTopicHandler();
+    final Bytes encoded;
+    try {
+      encoded = encode(aggregate);
+    } catch (final RuntimeException e) {
+      PqMeasurement.encodeFailed(
+          topicHandler.getTopic(),
+          PqGossipTiming.vote(aggregate),
+          handoff,
+          Optional.of(aggregate.getMessage().getProof()));
+      throw e;
+    }
     final Bytes gossipId = topicHandler.prepareMessage(encoded, Optional.empty()).getMessageId();
     final PqMeasurement.Publication publication =
         PqMeasurement.publication(
