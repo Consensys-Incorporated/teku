@@ -13,8 +13,6 @@
 
 package tech.pegasys.teku.networking.eth2.gossip;
 
-import com.google.common.base.Throwables;
-import io.libp2p.pubsub.MessageAlreadySeenException;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
@@ -97,21 +95,24 @@ public class PqAggregateGossipManager extends AbstractGossipManager<SignedAggreg
             });
   }
 
-  /** Why publishing failed, as the PQ measurement contract names it. */
-  private static String reason(final Throwable error) {
-    return Throwables.getRootCause(error) instanceof MessageAlreadySeenException
-        ? "duplicate_suppressed"
-        : "other";
-  }
-
   /**
    * Publishes the aggregate, recording the publish call and its result for the PQ measurement
    * export, with the message id its receivers see.
    */
   private void publishMeasured(final SignedAggregateAndProofPq aggregate) {
     final PqMeasurement.Handoff handoff = PqMeasurement.handoff();
-    final Bytes encoded = encode(aggregate);
     final Eth2TopicHandler<SignedAggregateAndProofPq> topicHandler = getTopicHandler();
+    final Bytes encoded;
+    try {
+      encoded = encode(aggregate);
+    } catch (final RuntimeException e) {
+      PqMeasurement.encodeFailed(
+          topicHandler.getTopic(),
+          PqGossipTiming.vote(aggregate),
+          handoff,
+          Optional.of(aggregate.getMessage().getProof()));
+      throw e;
+    }
     final Bytes gossipId = topicHandler.prepareMessage(encoded, Optional.empty()).getMessageId();
     final PqMeasurement.Publication publication =
         PqMeasurement.publication(
@@ -129,7 +130,7 @@ public class PqAggregateGossipManager extends AbstractGossipManager<SignedAggreg
         .handle(
             (__, error) -> {
               publication.returned(
-                  Optional.ofNullable(error).map(PqAggregateGossipManager::reason));
+                  Optional.ofNullable(error).map(AbstractGossipManager::publicationFailure));
               return null;
             })
         .finishStackTrace();

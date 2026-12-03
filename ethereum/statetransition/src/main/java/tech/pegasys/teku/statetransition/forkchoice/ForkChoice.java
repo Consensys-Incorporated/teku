@@ -776,12 +776,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     }
     if (!result.isSuccessful()) {
       ClMeasurement.blockImportFailed(
-          block,
-          switch (result.getFailureReason()) {
-            case FAILED_EXECUTION_PAYLOAD_EXECUTION -> "rpc_error";
-            case FAILED_DATA_AVAILABILITY_CHECK_NOT_AVAILABLE -> "timeout";
-            default -> "other";
-          });
+          block, ClMeasurement.importFailureReason(result.getFailureReason()));
     }
     return result;
   }
@@ -802,12 +797,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     }
     if (!result.isSuccessful()) {
       ClMeasurement.envelopeImportFailed(
-          envelope,
-          switch (result.getFailureReason()) {
-            case FAILED_EXECUTION -> "rpc_error";
-            case FAILED_DATA_AVAILABILITY_CHECK_NOT_AVAILABLE -> "timeout";
-            default -> "other";
-          });
+          envelope, ClMeasurement.importFailureReason(result.getFailureReason()));
     }
     return result;
   }
@@ -821,6 +811,8 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
       ClMeasurement.envelopeDataAvailability(envelope, "cancelled", "cancelled");
     } else if (result.validationResult() == AvailabilityValidationResult.NOT_AVAILABLE) {
       ClMeasurement.envelopeDataAvailability(envelope, "error", "timeout");
+    } else if (result.validationResult() == AvailabilityValidationResult.INVALID) {
+      ClMeasurement.envelopeDataAvailability(envelope, "error", "invalid_object");
     } else {
       ClMeasurement.envelopeDataAvailability(envelope, "error", "other");
     }

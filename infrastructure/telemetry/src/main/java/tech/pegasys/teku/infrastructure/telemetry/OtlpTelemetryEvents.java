@@ -56,7 +56,7 @@ import tech.pegasys.teku.infrastructure.telemetry.TelemetryRecordAttributes.Inva
 import tech.pegasys.teku.infrastructure.version.VersionProvider;
 
 /**
- * Exports telemetry events as OTLP log records, mapped as the {@code eth.telemetry/0.4} contract
+ * Exports telemetry events as OTLP log records, mapped as the {@code eth.telemetry/0.5} contract
  * requires.
  *
  * <ul>

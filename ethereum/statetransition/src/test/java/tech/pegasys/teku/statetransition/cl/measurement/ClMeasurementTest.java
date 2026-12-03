@@ -40,6 +40,8 @@ import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.executionlayer.PayloadStatus;
+import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
+import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayloadImportResult;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement.ObjectKind;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
@@ -163,7 +165,7 @@ class ClMeasurementTest {
     final ClMeasurement.Processing processing =
         ClMeasurement.received(ObjectKind.BEACON_BLOCK, BLOCK_TOPIC, GOSSIP_ID);
     advance(MILLI);
-    processing.admitted();
+    processing.submitted();
     advance(MILLI);
     processing.decodeStarted();
     advance(2 * MILLI);
@@ -200,18 +202,24 @@ class ClMeasurementTest {
         .containsEntry("slot", 1000L)
         .containsEntry("beacon_block_root", block.getRoot().toHexString())
         .containsEntry("proposer_index", block.getProposerIndex().longValue());
-    assertThat(mono(processed.get("admitted"))).isEqualTo(SECOND + MILLI);
+    assertThat(mono(processed.get("submitted"))).isEqualTo(SECOND + MILLI);
+    // only the worker starting is seen, not when the runner queued it
+    assertThat(processed)
+        .containsEntry("admission", Map.of("outcome", "accepted", "at", NOT_EXPOSED));
     assertThat(mono(processed.get("decode_started"))).isEqualTo(SECOND + 2 * MILLI);
     assertThat(mono(processed.get("decode_finished"))).isEqualTo(SECOND + 4 * MILLI);
     assertThat(mono(processed.get("validation_started"))).isEqualTo(SECOND + 5 * MILLI);
     assertThat(mono(processed.get("validation_finished"))).isEqualTo(SECOND + 15 * MILLI);
-    assertThat(mono(processed.get("terminal"))).isEqualTo(SECOND + 15 * MILLI);
+    assertThat(mono(map(processed.get("closed")).get("at"))).isEqualTo(SECOND + 15 * MILLI);
+    assertThat(map(processed.get("closed"))).containsEntry("cause", "resolved");
     assertThat(processedRecord.timestampUnixNanos()).isEqualTo(START_UNIX + SECOND + 15 * MILLI);
     assertThat(processedRecord.errorType()).isEmpty();
-    assertThat(map(processed.get("readiness")))
-        .containsEntry("imported", Map.of("missing", "not_exposed"))
-        .containsEntry("payload_available", Map.of("missing", "not_applicable"))
-        .containsEntry("execution_status", "not_applicable");
+    // import is an object_stage result; a block has no data availability or execution
+    assertThat(processed)
+        .containsEntry(
+            "readiness_gaps",
+            Map.of("data_availability", "not_applicable", "execution", "not_applicable"))
+        .doesNotContainKeys("readiness", "admitted", "terminal");
 
     final Map<String, Object> stage = data(records.get(3));
     assertThat(stage)
@@ -258,9 +266,12 @@ class ClMeasurementTest {
         .containsEntry("reason", "unknown_parent");
     assertThat(records.get(2).errorType()).isEmpty();
     final Map<String, Object> early = data(records.get(4));
+    // stopped by a gate before it was submitted
     assertThat(early)
         .containsEntry("outcome", "ignored")
         .containsEntry("object", Map.of("missing", "not_decoded"))
+        .containsEntry("submitted", Map.of("missing", "not_reached"))
+        .containsEntry("admission", Map.of("outcome", "not_reached"))
         .containsEntry("decode_started", Map.of("missing", "not_reached"));
     assertThat(records.get(4).errorType()).isEmpty();
   }
@@ -284,6 +295,97 @@ class ClMeasurementTest {
         .containsEntry("validation_started", Map.of("missing", "not_reached"));
     assertThat(mono(processed.get("decode_finished"))).isEqualTo(SECOND + 3 * MILLI);
     assertThat(records.get(2).errorType()).contains("decode_error");
+  }
+
+  @Test
+  void shouldRecordAnAttemptTheQueueRefuses() {
+    final ClMeasurement.Processing processing =
+        ClMeasurement.received(ObjectKind.BEACON_BLOCK, BLOCK_TOPIC, GOSSIP_ID);
+    advance(MILLI);
+    processing.submitted();
+    advance(MILLI);
+    processing.refused();
+
+    final Map<String, Object> processed = data(records.get(2));
+    assertThat(processed)
+        .containsEntry("outcome", "not_reached")
+        .containsEntry("reason", "none")
+        .containsEntry("decode_started", Map.of("missing", "not_reached"))
+        .containsEntry("validation_started", Map.of("missing", "not_reached"));
+    assertThat(mono(processed.get("submitted"))).isEqualTo(SECOND + MILLI);
+    final Map<String, Object> admission = map(processed.get("admission"));
+    assertThat(admission)
+        .containsEntry("outcome", "rejected")
+        .containsEntry("reason", "queue_full");
+    assertThat(mono(admission.get("at"))).isEqualTo(SECOND + 2 * MILLI);
+    assertThat(map(processed.get("closed"))).containsEntry("cause", "resolved");
+    assertThat(records.get(2).errorType()).contains("queue_full");
+  }
+
+  @Test
+  void shouldDropAnAttemptRefusedAfterItsWorkerStarted() {
+    final ClMeasurement.Processing processing =
+        ClMeasurement.received(ObjectKind.BEACON_BLOCK, BLOCK_TOPIC, GOSSIP_ID);
+    processing.submitted();
+    processing.decodeStarted();
+    processing.refused();
+
+    assertThat(data(records.get(2)))
+        .containsEntry("outcome", "dropped")
+        .containsEntry("reason", "queue_full")
+        .containsEntry("admission", Map.of("outcome", "accepted", "at", NOT_EXPOSED));
+    assertThat(records.get(2).errorType()).contains("queue_full");
+  }
+
+  @Test
+  void shouldGiveInvalidInputAsTheReasonOfAFailedImport() {
+    assertThat(
+            ClMeasurement.importFailureReason(
+                BlockImportResult.FailureReason.FAILED_STATE_TRANSITION))
+        .isEqualTo("invalid_object");
+    assertThat(
+            ClMeasurement.importFailureReason(
+                BlockImportResult.FailureReason.DESCENDANT_OF_INVALID_BLOCK))
+        .isEqualTo("invalid_object");
+    assertThat(
+            ClMeasurement.importFailureReason(
+                BlockImportResult.FailureReason.FAILED_EXECUTION_PAYLOAD_EXECUTION))
+        .isEqualTo("rpc_error");
+    assertThat(
+            ClMeasurement.importFailureReason(
+                BlockImportResult.FailureReason.FAILED_DATA_AVAILABILITY_CHECK_NOT_AVAILABLE))
+        .isEqualTo("timeout");
+    assertThat(ClMeasurement.importFailureReason(BlockImportResult.FailureReason.INTERNAL_ERROR))
+        .isEqualTo("other");
+    assertThat(
+            ClMeasurement.importFailureReason(
+                ExecutionPayloadImportResult.FailureReason.FAILED_VERIFICATION))
+        .isEqualTo("invalid_object");
+    assertThat(
+            ClMeasurement.importFailureReason(
+                ExecutionPayloadImportResult.FailureReason.FAILED_DATA_AVAILABILITY_CHECK_INVALID))
+        .isEqualTo("invalid_object");
+    assertThat(
+            ClMeasurement.importFailureReason(
+                ExecutionPayloadImportResult.FailureReason.FAILED_EXECUTION))
+        .isEqualTo("rpc_error");
+  }
+
+  @Test
+  void shouldRecordAnInvalidImportWithItsErrorTypeButNotACancellation() {
+    final SignedExecutionPayloadEnvelope envelope =
+        dataStructureUtil.randomSignedExecutionPayloadEnvelope(1000);
+    ClMeasurement.envelopeImportFailed(envelope, "invalid_object");
+    ClMeasurement.envelopeDataAvailability(envelope, "cancelled", "cancelled");
+
+    assertThat(data(records.get(1)))
+        .containsEntry("stage", "import")
+        .containsEntry("outcome", "error")
+        .containsEntry("reason", "invalid_object");
+    assertThat(records.get(1).errorType()).contains("invalid_object");
+    // cancellation isn't a failure in 0.5
+    assertThat(data(records.get(2))).containsEntry("outcome", "cancelled");
+    assertThat(records.get(2).errorType()).isEmpty();
   }
 
   @Test
@@ -318,10 +420,11 @@ class ClMeasurementTest {
     ClMeasurement.expire();
     final TelemetryEvent expired = records.get(2);
     assertThat(data(expired))
-        .containsEntry("outcome", "expired")
-        .containsEntry("reason", "timeout")
+        .containsEntry("outcome", "pending")
+        .containsEntry("reason", "none")
         .containsEntry("validation_finished", Map.of("missing", "not_reached"));
-    assertThat(expired.errorType()).contains("timeout");
+    assertThat(map(data(expired).get("closed"))).containsEntry("cause", "expired");
+    assertThat(expired.errorType()).isEmpty();
 
     // the late result doesn't change the closed summary
     processing.validated(InternalValidationResult.ACCEPT);
@@ -340,20 +443,25 @@ class ClMeasurementTest {
     publication.returned(Optional.empty());
 
     final TelemetryEvent published = records.get(1);
-    assertThat(published.name()).isEqualTo("eth.cl.object_published");
+    assertThat(published.name()).isEqualTo("eth.cl.object_publication");
     final Map<String, Object> data = data(published);
     assertThat(data)
         .containsEntry("role", "originator")
         .containsEntry(
             "origin", Map.of("basis", "local_duty", "reference", "teku-block-production/slot/1000"))
+        .containsEntry("message", Map.of("missing", "not_exposed"))
+        .doesNotContainKeys("outcome", "reason", "returned", "terminal");
+    assertThat(map(data.get("result")))
         .containsEntry("outcome", "accepted")
-        .containsEntry("reason", "none")
-        .containsEntry("message", Map.of("missing", "not_exposed"));
+        .containsEntry("stage", "network")
+        .doesNotContainKey("reason");
+    assertThat(mono(map(data.get("result")).get("at"))).isEqualTo(SECOND + 10 * MILLI);
+    assertThat(map(data.get("closed"))).containsEntry("cause", "resolved");
     assertThat(map(data.get("object")))
         .containsEntry("beacon_block_root", block.getRoot().toHexString());
     assertThat(mono(data.get("handoff"))).isEqualTo(SECOND);
     assertThat(mono(data.get("invoked"))).isEqualTo(SECOND + 4 * MILLI);
-    assertThat(mono(data.get("returned"))).isEqualTo(SECOND + 10 * MILLI);
+    assertThat(mono(map(data.get("closed")).get("at"))).isEqualTo(SECOND + 10 * MILLI);
     assertThat(published.timestampUnixNanos()).isEqualTo(START_UNIX + SECOND + 10 * MILLI);
     assertThat(published.errorType()).isEmpty();
   }
@@ -378,20 +486,27 @@ class ClMeasurementTest {
 
     assertThat(data(records.get(1)))
         .containsEntry("role", "api_submission")
-        .containsEntry("origin", Map.of("basis", "unknown"))
+        .containsEntry("origin", Map.of("basis", "unknown"));
+    assertThat(result(records.get(1)))
         .containsEntry("outcome", "duplicate_suppressed")
+        .containsEntry("stage", "network")
         .containsEntry("reason", "duplicate");
     assertThat(records.get(1).errorType()).isEmpty();
-    assertThat(data(records.get(2)))
-        .containsEntry("role", "republication")
+    assertThat(data(records.get(2))).containsEntry("role", "republication");
+    assertThat(result(records.get(2)))
         .containsEntry("outcome", "failed")
+        .containsEntry("stage", "network")
         .containsEntry("reason", "no_peers");
     assertThat(records.get(2).errorType()).contains("no_peers");
+    // encoding failed before the publish call
     assertThat(data(records.get(3)))
         .containsEntry("role", "unknown")
+        .containsEntry("invoked", Map.of("missing", "not_reached"));
+    assertThat(result(records.get(3)))
         .containsEntry("outcome", "failed")
-        .containsEntry("invoked", Map.of("missing", "not_reached"))
-        .containsEntry("returned", Map.of("missing", "not_reached"));
+        .containsEntry("stage", "local")
+        .containsEntry("reason", "encode_error");
+    assertThat(records.get(3).errorType()).contains("encode_error");
     final Map<String, Object> object = map(data(records.get(1)).get("object"));
     assertThat(object)
         .containsEntry("kind", "execution_payload_envelope")
@@ -411,11 +526,10 @@ class ClMeasurementTest {
     advance(2 * SLOT.toNanos());
     ClMeasurement.expire();
 
-    assertThat(data(records.get(1)))
-        .containsEntry("outcome", "not_observed")
-        .containsEntry("reason", "timeout")
-        .containsEntry("returned", Map.of("missing", "not_exposed"));
-    assertThat(records.get(1).errorType()).contains("timeout");
+    // the publish call is still outstanding
+    assertThat(data(records.get(1))).containsEntry("result", Map.of("outcome", "pending"));
+    assertThat(map(data(records.get(1)).get("closed"))).containsEntry("cause", "expired");
+    assertThat(records.get(1).errorType()).isEmpty();
   }
 
   @Test
@@ -557,7 +671,7 @@ class ClMeasurementTest {
             metricsSystem.getLabelledCounterValue(
                 TekuMetricCategory.TELEMETRY_EVENTS,
                 "observation_losses_total",
-                "eth.cl.object_published",
+                "eth.cl.object_publication",
                 "shutdown"))
         .isEqualTo(1);
   }
@@ -592,6 +706,12 @@ class ClMeasurementTest {
   @SuppressWarnings("unchecked")
   static Map<String, Object> data(final TelemetryEvent event) {
     return (Map<String, Object>) event.data();
+  }
+
+  private static final Map<String, Object> NOT_EXPOSED = Map.of("missing", "not_exposed");
+
+  private static Map<String, Object> result(final TelemetryEvent event) {
+    return map(data(event).get("result"));
   }
 
   @SuppressWarnings("unchecked")

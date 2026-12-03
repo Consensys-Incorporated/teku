@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -115,9 +116,12 @@ public class BlockGossipManagerTest {
 
     safeJoin(blockGossipManager.publishBlock(block));
 
-    assertThat(records).extracting(TelemetryEvent::name).contains("eth.cl.object_published");
+    assertThat(records).extracting(TelemetryEvent::name).contains("eth.cl.object_publication");
     final Map<String, ?> published = records.getLast().data();
-    assertThat(published.get("outcome")).isEqualTo("accepted");
+    assertThat(published.get("result"))
+        .asInstanceOf(InstanceOfAssertFactories.MAP)
+        .containsEntry("outcome", "accepted")
+        .containsEntry("stage", "network");
     assertThat(published.get("object_kind")).isEqualTo("beacon_block");
     assertThat(published.get("invoked")).isInstanceOf(Map.class);
   }
@@ -132,8 +136,10 @@ public class BlockGossipManagerTest {
     safeJoin(blockGossipManager.publishBlock(dataStructureUtil.randomSignedBeaconBlock(1)));
 
     final TelemetryEvent published = records.getLast();
-    assertThat(published.data().get("outcome")).isEqualTo("failed");
-    assertThat(published.data().get("reason")).isEqualTo("no_peers");
+    assertThat(published.data().get("result"))
+        .asInstanceOf(InstanceOfAssertFactories.MAP)
+        .containsEntry("outcome", "failed")
+        .containsEntry("reason", "no_peers");
     assertThat(published.errorType()).contains("no_peers");
   }
 
@@ -163,6 +169,12 @@ public class BlockGossipManagerTest {
         .containsExactly("eth.cl.context", "eth.cl.object_received", "eth.cl.object_processed");
     final Map<String, ?> processed = records.getLast().data();
     assertThat(processed.get("outcome")).isEqualTo("accepted");
+    // submitted to the in-flight limit, and accepted once the runner started decoding it
+    assertThat(processed.get("submitted"))
+        .asInstanceOf(InstanceOfAssertFactories.MAP)
+        .containsKey("unix_ns");
+    assertThat(processed.get("admission"))
+        .isEqualTo(Map.of("outcome", "accepted", "at", Map.of("missing", "not_exposed")));
     assertThat(processed.get("message"))
         .isEqualTo(
             Map.of(

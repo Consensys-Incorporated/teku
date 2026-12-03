@@ -200,7 +200,7 @@ class OtlpTelemetryEventsTest {
     assertThat(record.getSpanContext().isValid()).isFalse();
 
     final Attributes attributes = record.getAttributes();
-    assertThat(attributes.get(SCHEMA_VERSION_KEY)).isEqualTo("eth.telemetry/0.4");
+    assertThat(attributes.get(SCHEMA_VERSION_KEY)).isEqualTo("eth.telemetry/0.5");
     assertThat(attributes.get(CONTEXT_ID_KEY)).isEqualTo("test-0");
     assertThat(attributes.get(MODE_KEY)).isEqualTo("production");
     assertThat(attributes.get(EVENT_SEQ_KEY)).isEqualTo(1L);

@@ -43,7 +43,7 @@ import tech.pegasys.teku.statetransition.pq.timing.PqTiming;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 /**
- * The PQ measurement events of eth.telemetry/0.4 (github.com/ethDreamer/pq-measurement-spec):
+ * The PQ measurement events of eth.telemetry/0.5 (github.com/ethDreamer/pq-measurement-spec):
  * aggregate receipt, validation, pool insertion and publication, and committee proving and proof
  * merging. Exported through {@link TelemetryEvents} when {@code --telemetry-events=pq} is given.
  *
@@ -60,7 +60,7 @@ public final class PqMeasurement {
   static final String CONTEXT = "pq.context";
   static final String AGGREGATE_RECEIVED = "pq.aggregate_received";
   static final String AGGREGATE_PROCESSED = "pq.aggregate_processed";
-  static final String AGGREGATE_PUBLISHED = "pq.aggregate_published";
+  static final String AGGREGATE_PUBLICATION = "pq.aggregate_publication";
   static final String OPERATION_ADMITTED = "pq.operation_admitted";
 
   /** The scheduling layer the operations' concurrency snapshots count. */
@@ -83,8 +83,9 @@ public final class PqMeasurement {
   /** Proposal sequences more than this many slots old are forgotten. */
   private static final int SEQUENCE_SLOTS = 64;
 
-  private static final Set<String> FAILED_VALIDATION =
-      Set.of("rejected", "error", "dropped", "expired", "cancelled");
+  /** The processing outcomes that carry error.type. */
+  private static final Set<String> PROCESSING_FAILURES =
+      Set.of("rejected", "error", "dropped", "decode_error");
 
   /** What the hooks measure, as the context record describes them. */
   static final Map<String, Object> HOOKS = hooks();
@@ -374,7 +375,7 @@ public final class PqMeasurement {
       current.pooled(
           message,
           !insertable ? "not_inserted" : kept > 0 ? "inserted" : "already_available",
-          insertable ? "none" : "other");
+          insertable ? Optional.empty() : Optional.of("other"));
     }
   }
 
@@ -421,10 +422,37 @@ public final class PqMeasurement {
         current,
         message(topic, gossipId),
         vote,
-        sizes,
+        Optional.of(sizes),
         current.nextId("pub"),
+        Optional.of(current.now()),
         handoff.time(),
         proof.flatMap(current::aggregateOperation));
+  }
+
+  /**
+   * Records a local aggregate's publication failing before the publish call because it couldn't be
+   * encoded, so no gossip message was created.
+   */
+  public static void encodeFailed(
+      final String topic, final Vote vote, final Handoff handoff, final Optional<Bytes> proof) {
+    final Session current = session;
+    if (current == null) {
+      return;
+    }
+    final Map<String, Object> message = new LinkedHashMap<>();
+    message.put("topic", topic);
+    message.put("missing", "not_created");
+    new Publication(
+            current,
+            message,
+            vote,
+            Optional.empty(),
+            current.nextId("pub"),
+            Optional.empty(),
+            // a local failure needs its handoff, which predates measuring if it isn't known
+            Optional.of(handoff.time().orElseGet(current::now)),
+            proof.flatMap(current::aggregateOperation))
+        .returned(Optional.of("encode_error"));
   }
 
   /** When a local aggregate is handed to publication, before it's encoded. */
@@ -538,7 +566,7 @@ public final class PqMeasurement {
         "gossip_id_algorithm",
         "consensus-specs altair message-id: SHA256(MESSAGE_DOMAIN_VALID_SNAPPY + topic length"
             + " + topic + uncompressed payload)[:20]");
-    data.put("instrumentation_revision", "teku-pq-measurement-0.4-" + context.clientVersion());
+    data.put("instrumentation_revision", "teku-pq-measurement-0.5-" + context.clientVersion());
     data.put("hooks", HOOKS);
     final List<Object> unavailable = new ArrayList<>();
     if (context.proverThreads().isEmpty()) {
@@ -572,7 +600,11 @@ public final class PqMeasurement {
             + " before the fork check; the committee is the one validation reads from that state,"
             + " whose state_root is not exposed because the state's root isn't kept and hashing"
             + " the state only for this isn't allowed. Published aggregates' committees are not"
-            + " exposed.");
+            + " exposed. Submission is in Eth2TopicHandler.handleMessage: submitted when the"
+            + " aggregate is presented to the topic's in-flight byte limit ahead of the p2p async"
+            + " runner, which decodes and then validates it. Admission is rejected (queue_full) when"
+            + " the limit or the runner refuses it, and accepted when the runner starts the work;"
+            + " the instant the runner queued it is not exposed.");
     hooks.put(
         "validation_finish",
         "AttestationManager.addAggregate, when AggregateAttestationValidatorPq's result future"
@@ -585,8 +617,11 @@ public final class PqMeasurement {
             + " block proofs are merged from");
     hooks.put(
         "publish",
-        "PqAggregateGossipManager: requested immediately before TopicChannel.gossip with the"
-            + " Snappy-encoded payload; returned when jvm-libp2p's publish future completes");
+        "PqAggregateGossipManager: handoff before Snappy encoding; invoked immediately before"
+            + " TopicChannel.gossip with the encoded payload; result when jvm-libp2p's publish"
+            + " future completes: accepted, duplicate_suppressed (MessageAlreadySeenException),"
+            + " failed no_peers (NoPeersForOutboundMessageException) or failed other. jvm-libp2p"
+            + " doesn't report recipients, and acceptance isn't evidence of transmission.");
     hooks.put(
         "backend_start",
         "AggregatingAttestationPoolPq, immediately before StarkProver.proveAggregates or"
@@ -627,13 +662,19 @@ public final class PqMeasurement {
     private final Map<String, Object> message;
     private final String id;
     private final Time received;
-    private Point queued = Missing.NOT_REACHED;
+    private Point submitted = Missing.NOT_REACHED;
+    // not_reached, pending (submitted, not yet running), accepted or rejected
+    private String admission = "not_reached";
+    private Time admissionRefused;
     private Point started = Missing.NOT_REACHED;
     private Point finished = Missing.NOT_REACHED;
     private Optional<Vote> vote = Optional.empty();
     private Optional<Sizes> sizes = Optional.empty();
     private Map<String, Object> committee = missing("not_checked");
-    private volatile String validationOutcome = "";
+    // the application decision, empty until it is made
+    private volatile String outcome = "";
+    private String reason = "none";
+    private Optional<String> decisionStage = Optional.empty();
     private long proofVerifyNanos = -1;
     private Object decoded;
     private boolean emitted;
@@ -651,11 +692,43 @@ public final class PqMeasurement {
       return session != null;
     }
 
-    /** The aggregate became eligible for validation work. */
-    public synchronized void queued() {
-      if (session != null) {
-        queued = session.now();
+    /**
+     * The aggregate is presented to the queue that decodes and validates it: the topic's in-flight
+     * limit ahead of the p2p async runner.
+     */
+    public synchronized void submitted() {
+      if (session != null && !emitted) {
+        submitted = session.now();
+        admission = "pending";
       }
+    }
+
+    /** The queue's worker started on the aggregate, so the queue accepted it. */
+    public synchronized void dispatched() {
+      if (session != null && !emitted && admission.equals("pending")) {
+        admission = "accepted";
+      }
+    }
+
+    /**
+     * The queue refused the aggregate, being full. Once its worker has started, a refusal further
+     * on drops the aggregate instead.
+     */
+    public void refused() {
+      synchronized (this) {
+        if (session == null || emitted) {
+          return;
+        }
+        if (admission.equals("pending")) {
+          admission = "rejected";
+          admissionRefused = session.now();
+          outcome = "not_reached";
+        } else {
+          decide("dropped", "queue_full", vote.isPresent() ? "validation" : "queue");
+        }
+      }
+      session.forgetAwaitingPool(this);
+      finish("not_applicable", Missing.NOT_REACHED, Optional.empty(), "resolved");
     }
 
     /**
@@ -693,6 +766,12 @@ public final class PqMeasurement {
       }
     }
 
+    private void decide(final String outcome, final String reason, final String stage) {
+      this.outcome = outcome;
+      this.reason = reason;
+      this.decisionStage = Optional.of(stage);
+    }
+
     /**
      * Validation returned {@code outcome}: accepted, rejected, ignored or deferred. An accepted or
      * deferred aggregate's record waits for the pool to keep it. Only the first report counts: the
@@ -700,122 +779,158 @@ public final class PqMeasurement {
      */
     public void validated(final String outcome) {
       final boolean awaitsPool;
-      final boolean precheck;
       synchronized (this) {
-        if (session == null || emitted || !validationOutcome.isEmpty()) {
+        if (session == null || emitted || !this.outcome.isEmpty()) {
           return;
         }
         finished = session.now();
-        validationOutcome = outcome;
-        awaitsPool = outcome.equals("accepted") || outcome.equals("deferred");
-        precheck = started instanceof Missing;
-      }
-      if (!awaitsPool) {
-        session.forgetAwaitingPool(this);
         // The cheap gates reject malformed committee bits and ignore duplicates
-        finish(
-            "not_applicable",
-            Missing.NOT_REACHED,
+        final boolean precheck = started instanceof Missing;
+        decide(
+            outcome,
             switch (outcome) {
               case "rejected" -> "invalid";
               case "ignored" -> precheck ? "duplicate" : "other";
               default -> "none";
             },
             precheck ? "precheck" : "validation");
+        awaitsPool = outcome.equals("accepted") || outcome.equals("deferred");
+      }
+      if (!awaitsPool) {
+        session.forgetAwaitingPool(this);
+        finish("not_applicable", Missing.NOT_REACHED, Optional.empty(), "resolved");
+      }
+    }
+
+    /** The pool kept or refused the aggregate, which it only does for accepted ones. */
+    private synchronized void pooled() {
+      if (outcome.isEmpty()) {
+        // The validator's verdict wasn't seen, but the pool only takes accepted aggregates
+        decide("accepted", "none", "validation");
       }
     }
 
     /**
-     * The attempt ended before validation: {@code stage} is decode, precheck or queue, and {@code
-     * outcome} the validation outcome.
+     * The attempt ended before validation: {@code stage} is decode or precheck, and {@code outcome}
+     * the application decision.
      */
     public void endedEarly(final String stage, final String outcome, final String reason) {
       synchronized (this) {
         if (session == null || emitted) {
           return;
         }
-        validationOutcome = outcome;
+        decide(outcome, reason, stage);
       }
       session.forgetAwaitingPool(this);
-      finish("not_applicable", Missing.NOT_REACHED, reason, stage);
+      finish("not_applicable", Missing.NOT_REACHED, Optional.empty(), "resolved");
     }
 
     /** Validation threw instead of returning a result. */
     public void failed() {
-      final boolean wasDecoded;
       synchronized (this) {
         if (session == null || emitted) {
           return;
         }
-        wasDecoded = vote.isPresent();
+        final boolean wasDecoded = vote.isPresent();
         if (wasDecoded) {
           finished = session.now();
         }
-        validationOutcome = "error";
+        decide("error", "other", wasDecoded ? "validation" : "decode");
       }
       session.forgetAwaitingPool(this);
-      finish("not_applicable", Missing.NOT_REACHED, "other", wasDecoded ? "validation" : "decode");
+      finish("not_applicable", Missing.NOT_REACHED, Optional.empty(), "resolved");
     }
 
+    /**
+     * Closes the record with the pool's result.
+     *
+     * @param cause resolved, or expired or interrupted when observation ended first
+     */
     void finish(
-        final String poolOutcome, final Point usable, final String reason, final String stage) {
+        final String poolOutcome,
+        final Point usable,
+        final Optional<String> poolReason,
+        final String cause) {
       final Map<String, Object> data = new LinkedHashMap<>();
-      final Time end;
+      final Time closed;
       final Optional<String> errorType;
       synchronized (this) {
         if (emitted) {
           return;
         }
         emitted = true;
-        // Given up on before validation returned
-        final String outcome = validationOutcome.isEmpty() ? "cancelled" : validationOutcome;
-        final String metadataStatus =
-            vote.isPresent()
-                ? "decoded"
-                : stage.equals("decode") && reason.equals("decode_error")
-                    ? "malformed"
-                    : "not_decoded";
+        // Still validating when observation ended
+        final String processingOutcome = outcome.isEmpty() ? "pending" : outcome;
         final boolean isDecoded = vote.isPresent();
+        final String metadataStatus =
+            isDecoded ? "decoded" : reason.equals("decode_error") ? "malformed" : "not_decoded";
         data.put("message", message);
         data.put("attempt", session.ref(id));
         data.put("receipt_attempt", session.ref(id));
         data.put("metadata_status", metadataStatus);
         vote.ifPresent(v -> data.put("vote", v.toData(committee)));
         sizes.ifPresent(s -> data.put("sizes", s.toData()));
-        data.put("queued", session.toData(queued));
+        data.put("submitted", session.toData(submitted));
+        data.put("admission", admissionData());
         // Without a decoded aggregate, validation never started
         data.put("started", session.toData(isDecoded ? started : Missing.NOT_REACHED));
         data.put("finished", session.toData(isDecoded ? finished : Missing.NOT_REACHED));
         data.put("usable", session.toData(isDecoded ? usable : Missing.NOT_REACHED));
-        data.put("validation_outcome", outcome);
-        data.put("pool_outcome", poolOutcome);
+        data.put("outcome", processingOutcome);
+        decisionStage.ifPresent(stage -> data.put("decision_stage", stage));
         data.put("reason", reason);
-        data.put("terminal_stage", stage);
+        data.put("pool_outcome", poolOutcome);
+        poolReason.ifPresent(r -> data.put("pool_reason", r));
         if (proofVerifyNanos >= 0) {
           data.put("proof_verify_ns", Long.toString(proofVerifyNanos));
           data.put("proof_verify_scope", "caller");
         }
-        end = usable instanceof Time time ? time : session.now();
+        closed = usable instanceof Time time ? time : session.now();
+        data.put("closed", session.closed(closed, cause));
         errorType =
-            FAILED_VALIDATION.contains(outcome)
-                ? errorType(true, reason, outcome)
-                : errorType(poolOutcome.equals("error"), reason, "pool_error");
+            PROCESSING_FAILURES.contains(processingOutcome)
+                ? errorType(true, reason, processingOutcome)
+                : admission.equals("rejected") ? Optional.of("queue_full") : Optional.empty();
       }
-      session.emit(AGGREGATE_PROCESSED, end, data, errorType);
+      session.emit(AGGREGATE_PROCESSED, closed, data, errorType);
+    }
+
+    private Map<String, Object> admissionData() {
+      final Map<String, Object> data = new LinkedHashMap<>();
+      data.put("outcome", admission);
+      switch (admission) {
+        // Only the worker starting is seen, not when the runner queued the aggregate
+        case "accepted" -> data.put("at", missing("not_exposed"));
+        case "rejected" -> {
+          data.put("at", session.toData(admissionRefused));
+          data.put("reason", "queue_full");
+        }
+        default -> {}
+      }
+      return data;
     }
   }
 
   /** A local aggregate's publication, from the publish call to its result. */
   public static final class Publication {
     static final Publication NOOP =
-        new Publication(null, Map.of(), null, null, "", Optional.empty(), Optional.empty());
+        new Publication(
+            null,
+            Map.of(),
+            null,
+            Optional.empty(),
+            "",
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty());
 
     private final Session session;
     private final Map<String, Object> message;
     private final Vote vote;
-    private final Sizes sizes;
+    private final Optional<Sizes> sizes;
     private final String id;
-    private final Time requested;
+    // empty when the publication failed locally, before the publish call
+    private final Optional<Time> invoked;
     private final Optional<Time> handoff;
     private final Optional<String> operationId;
 
@@ -823,8 +938,9 @@ public final class PqMeasurement {
         final Session session,
         final Map<String, Object> message,
         final Vote vote,
-        final Sizes sizes,
+        final Optional<Sizes> sizes,
         final String id,
+        final Optional<Time> invoked,
         final Optional<Time> handoff,
         final Optional<String> operationId) {
       this.session = session;
@@ -832,29 +948,34 @@ public final class PqMeasurement {
       this.vote = vote;
       this.sizes = sizes;
       this.id = id;
+      this.invoked = invoked;
       this.handoff = handoff;
       this.operationId = operationId;
-      this.requested = session == null ? new Time(0, 0) : session.now();
     }
 
     /**
      * The publish call's future completed: successfully when {@code failureReason} is empty, or
-     * else failed for that reason, e.g. duplicate_suppressed or other.
+     * else failed for that reason: duplicate (the message was already seen), no_peers or other.
+     * Without a publish call, it failed locally with encode_error.
      */
     public void returned(final Optional<String> failureReason) {
       if (session == null) {
         return;
       }
       final Time returned = session.now();
-      final String outcome = failureReason.isEmpty() ? "accepted" : "failed";
-      final String reason = failureReason.orElse("none");
+      final Map<String, Object> result = new LinkedHashMap<>();
+      final String outcome =
+          failureReason.isEmpty()
+              ? "accepted"
+              : failureReason.get().equals("duplicate") ? "duplicate_suppressed" : "failed";
+      result.put("outcome", outcome);
+      result.put("stage", invoked.isPresent() ? "network" : "local");
+      result.put("at", session.toData(returned));
+      failureReason.ifPresent(reason -> result.put("reason", reason));
       final Map<String, Object> data = new LinkedHashMap<>();
       data.put("message", message);
       data.put("publication", session.ref(id));
-      data.put("requested", session.toData(requested));
-      data.put("returned", session.toData(returned));
-      data.put("outcome", outcome);
-      data.put("reason", reason);
+      data.put("invoked", session.toData(invoked.<Point>map(t -> t).orElse(Missing.NOT_REACHED)));
       operationId.ifPresent(operation -> data.put("operation", session.ref(operation)));
       handoff.ifPresent(time -> data.put("handoff", session.toData(time)));
       vote.committeeIndex()
@@ -864,17 +985,28 @@ public final class PqMeasurement {
       data.put("metadata_status", "decoded");
       // The validator client chose the committee; this path doesn't see it
       data.put("vote", vote.toData(missing("not_exposed")));
-      data.put("sizes", sizes.toData());
+      sizes.ifPresent(s -> data.put("sizes", s.toData()));
+      data.put("result", result);
+      data.put("closed", session.closed(returned, "resolved"));
       session.emit(
-          AGGREGATE_PUBLISHED,
+          AGGREGATE_PUBLICATION,
           returned,
           data,
-          errorType(outcome.equals("failed"), reason, outcome));
-      vote.committeeIndex()
-          .ifPresent(
-              committeeIndex ->
-                  PqDuties.committeePublication(session, vote.slot(), committeeIndex, id, requested)
-                      .returned(failureReason));
+          outcome.equals("failed") ? failureReason : Optional.empty());
+      // Without a publish call, the duty's aggregate wasn't published
+      invoked.ifPresent(
+          invokedAt ->
+              vote.committeeIndex()
+                  .ifPresent(
+                      committeeIndex ->
+                          PqDuties.committeePublication(
+                                  session, vote.slot(), committeeIndex, id, invokedAt)
+                              .returned(
+                                  failureReason.map(
+                                      reason ->
+                                          reason.equals("duplicate")
+                                              ? "duplicate_suppressed"
+                                              : reason))));
     }
   }
 
@@ -1265,7 +1397,8 @@ public final class PqMeasurement {
       evicted.forEach(
           evictedAttempt -> {
             metrics.summaryEvicted(AGGREGATE_PROCESSED);
-            evictedAttempt.finish("not_applicable", Missing.NOT_EXPOSED, "other", "pool");
+            // Its pool result, and perhaps its verdict, can no longer be observed
+            evictedAttempt.finish("unknown", Missing.NOT_EXPOSED, Optional.empty(), "interrupted");
           });
     }
 
@@ -1298,25 +1431,31 @@ public final class PqMeasurement {
       }
     }
 
-    void pooled(final Object decoded, final String poolOutcome, final String reason) {
+    void pooled(final Object decoded, final String poolOutcome, final Optional<String> poolReason) {
       final Awaiting awaiting;
       synchronized (awaitingPool) {
         awaiting = awaitingPool.remove(new IdentityKey(decoded));
       }
       if (awaiting != null) {
+        awaiting.attempt().pooled();
         awaiting
             .attempt()
             .finish(
                 poolOutcome,
-                poolOutcome.equals("inserted") ? now() : Missing.NOT_APPLICABLE,
-                reason,
-                "pool");
+                switch (poolOutcome) {
+                  case "inserted" -> now();
+                  case "already_available" -> Missing.NOT_APPLICABLE;
+                  default -> Missing.NOT_REACHED;
+                },
+                poolReason,
+                "resolved");
       }
     }
 
     /**
-     * Completes the records of accepted aggregates the pool hasn't kept in {@link
-     * #POOL_WAIT_NANOS}, or of all of them on shutdown, when it is unknown whether it would have.
+     * Closes the records of accepted aggregates the pool hasn't kept in {@link #POOL_WAIT_NANOS},
+     * as expired, or of all of them on shutdown, as interrupted. Whether the pool kept them is
+     * unknown.
      */
     void flushAwaitingPool(final boolean shutdown) {
       final long now = nanoTime.getAsLong();
@@ -1329,7 +1468,7 @@ public final class PqMeasurement {
             break;
           }
           // Not yet validated: validation completes the record itself
-          if (!awaiting.attempt().validationOutcome.isEmpty() || shutdown) {
+          if (!awaiting.attempt().outcome.isEmpty() || shutdown) {
             expired.add(awaiting.attempt());
             oldest.remove();
           }
@@ -1338,10 +1477,18 @@ public final class PqMeasurement {
       expired.forEach(
           attempt ->
               attempt.finish(
-                  shutdown ? "not_applicable" : "not_inserted",
-                  shutdown ? Missing.NOT_EXPOSED : Missing.NOT_REACHED,
-                  shutdown ? "shutdown" : "dependency_timeout",
-                  "pool"));
+                  "unknown",
+                  Missing.NOT_EXPOSED,
+                  Optional.empty(),
+                  shutdown ? "interrupted" : "expired"));
+    }
+
+    /** When and why a summary closed. */
+    Map<String, Object> closed(final Time at, final String cause) {
+      final Map<String, Object> closed = new LinkedHashMap<>();
+      closed.put("at", toData(at));
+      closed.put("cause", cause);
+      return closed;
     }
   }
 }

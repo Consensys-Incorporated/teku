@@ -223,6 +223,9 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
         decodedMessagePrefix
             .map(DecodedMessagePrefix::decodedSize)
             .orElseGet(() -> message.getOriginalMessage().size());
+    // presented to the in-flight limit ahead of the runner that decodes and validates it
+    attempt.submitted();
+    processing.submitted();
     if (!inFlightLimiter.tryAcquire(messageBytes)) {
       loggerThrottler.invoke(
           timeProvider.getTimeInSeconds(),
@@ -234,8 +237,8 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
                   inFlightLimiter.takeDiscardedSinceLastReport(),
                   getTopic(),
                   inFlightLimiter.getMaxInFlightBytes()));
-      attempt.endedEarly("queue", "dropped", "queue_full");
-      processing.ended("dropped", "queue_full");
+      attempt.refused();
+      processing.refused();
       return SafeFuture.completedFuture(ValidationResult.Ignore);
     }
     return queueForProcessing(message, messageBytes, receipt, attempt, processing)
@@ -248,13 +251,12 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
       final PqTiming.Receipt receipt,
       final PqMeasurement.AggregateAttempt attempt,
       final ClMeasurement.Processing processing) {
-    attempt.queued();
-    processing.admitted();
     // SSZ decode on the async runner to avoid blocking the single gossipsub event thread
     return asyncRunner
         .runAsync(
             () -> {
               final MessageT deserialized;
+              attempt.dispatched();
               processing.decodeStarted();
               try {
                 deserialized = deserialize(message);
@@ -288,10 +290,11 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
             })
         .exceptionally(
             error -> {
-              attempt.failed();
               if (ExceptionUtil.hasCause(error, RejectedExecutionException.class)) {
-                processing.ended("dropped", "queue_full");
+                attempt.refused();
+                processing.refused();
               } else {
+                attempt.failed();
                 processing.ended("error", "other");
               }
               return handleMessageProcessingError(message, error);
