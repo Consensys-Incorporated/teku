@@ -17,62 +17,48 @@ import static tech.pegasys.teku.infrastructure.async.SafeFuture.completedFuture;
 import static tech.pegasys.teku.infrastructure.logging.Converter.gweiToEth;
 import static tech.pegasys.teku.spec.config.Constants.HIGHEST_BID_SET_SIZE;
 import static tech.pegasys.teku.spec.config.Constants.MAX_SLOTS_TO_TRACK_BUILDERS_BIDS;
-import static tech.pegasys.teku.spec.config.SpecConfigGloas.PAYLOAD_BUILDER_VERSION;
+import static tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidValidator.formatBidContext;
+import static tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidValidator.ignoreBid;
+import static tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidValidator.saveBidForFuture;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ACCEPT;
-import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ignore;
-import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.reject;
-import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.saveForFuture;
 
-import com.google.errorprone.annotations.FormatMethod;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.collections.LimitedMap;
-import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
-import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
-import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
-import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
-import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
-import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.statetransition.execution.ProposerPreferencesManager;
 
 public class ExecutionPayloadBidGossipValidator {
-
   private static final Logger LOG = LogManager.getLogger();
 
-  private final Spec spec;
   private final GossipValidationHelper gossipValidationHelper;
-  private final SigningRootUtil signingRootUtil;
+  private final ProposerPreferencesManager proposerPreferencesManager;
+  private final ExecutionPayloadBidValidator bidValidator;
   private final int minBidIncrementPercentage;
   private final Map<UInt64, Map<BuilderAndParent, UInt64>> executionPayloadBidCounts =
       LimitedMap.createSynchronizedLRU(MAX_SLOTS_TO_TRACK_BUILDERS_BIDS);
   private final Map<BidParent, UInt64> highestBids =
       LimitedMap.createSynchronizedLRU(HIGHEST_BID_SET_SIZE);
 
-  private final ProposerPreferencesManager proposerPreferencesManager;
-
   public ExecutionPayloadBidGossipValidator(
-      final Spec spec,
       final GossipValidationHelper gossipValidationHelper,
       final ProposerPreferencesManager proposerPreferencesManager,
+      final ExecutionPayloadBidValidator bidValidator,
       final int minBidIncrementPercentage) {
-    this.spec = spec;
     this.gossipValidationHelper = gossipValidationHelper;
     this.proposerPreferencesManager = proposerPreferencesManager;
+    this.bidValidator = bidValidator;
     this.minBidIncrementPercentage = minBidIncrementPercentage;
-    signingRootUtil = new SigningRootUtil(spec);
   }
 
   /**
@@ -80,269 +66,106 @@ public class ExecutionPayloadBidGossipValidator {
    *     too early, so a bid is not judged by the time validation happens to run.
    */
   public SafeFuture<InternalValidationResult> validate(
-      final SignedExecutionPayloadBid signedExecutionPayloadBid, final UInt64 receivedAtMillis) {
-    final ExecutionPayloadBid bid = signedExecutionPayloadBid.getMessage();
+      final SignedExecutionPayloadBid signedBid, final UInt64 receivedAtMillis) {
+    return validateForGossip(signedBid, receivedAtMillis)
+        .thenApply(ValidationResult::gossipValidationResult);
+  }
 
-    /*
-     * [IGNORE] This is the highest value bid seen for the slot and parent
-     */
-    final BidParent bidValueKey =
+  public SafeFuture<ValidationResult> validateForGossip(
+      final SignedExecutionPayloadBid signedBid, final UInt64 receivedAtMillis) {
+    final ExecutionPayloadBid bid = signedBid.getMessage();
+    final BidParent bidParent =
         new BidParent(bid.getSlot(), bid.getParentBlockHash(), bid.getParentBlockRoot());
-    final UInt64 existingBidValue = highestBids.get(bidValueKey);
-    if (existingBidValue != null) {
-      final UInt64 minRequiredBid = calculateMinimumRequiredBid(existingBidValue);
 
-      if (bid.getValue().isLessThan(minRequiredBid)) {
-        return completedFuture(
-            ignoreBid(
-                bid,
-                "does not meet minimum increment threshold (%s%%); current highest is %s ETH and minimum required is %s ETH",
-                minBidIncrementPercentage,
-                gweiToEth(existingBidValue),
-                gweiToEth(minRequiredBid)));
-      }
+    // [IGNORE] This is the highest value bid seen for the slot and parent.
+    final UInt64 existingBidValue = highestBids.get(bidParent);
+    if (existingBidValue != null && bid.getValue().isLessThanOrEqualTo(existingBidValue)) {
+      return completedFuture(notHigherBid(bid, existingBidValue));
     }
 
-    /*
-     * [IGNORE] The bid's slot is the current slot or the next slot
-     */
-    if (!gossipValidationHelper.isSlotCurrentOrNext(bid.getSlot())) {
-      return completedFuture(
-          ignoreBid(bid, "must be for current or next slot but was for slot %s", bid.getSlot()));
+    final InternalValidationResult fieldsResult =
+        bidValidator.validateBidFields(bid, receivedAtMillis);
+    if (!fieldsResult.isAccept()) {
+      return completedFuture(result(bid, fieldsResult));
     }
 
-    /*
-     * [IGNORE] The bid is received after the payload attestation deadline of the previous slot
-     */
-    if (!gossipValidationHelper.isPreviousSlotPayloadAttestationDeadlineReached(
-        bid.getSlot(), receivedAtMillis)) {
-      return completedFuture(
-          ignoreBid(bid, "received before the payload attestation deadline of the previous slot"));
-    }
-
-    /*
-     * [REJECT] The bid's execution payment is zero
-     */
-    final UInt64 executionPayment = bid.getExecutionPayment();
-    if (!executionPayment.isZero()) {
-      return completedFuture(
-          rejectBid(bid, "execution payment should be 0 but was %s", executionPayment));
-    }
-
-    /*
-     * [REJECT] The bid's block hash is not equal to its parent block hash
-     */
-
-    if (bid.getBlockHash().equals(bid.getParentBlockHash())) {
-      return completedFuture(rejectBid(bid, "block hash and parent block hash are the same"));
-    }
-
-    /*
-     * [REJECT] The bid's blob KZG commitment count is within the per-epoch limit
-     */
-    final Optional<Integer> maybeMaxBlobsPerBlock = spec.getMaxBlobsPerBlockAtSlot(bid.getSlot());
-    if (maybeMaxBlobsPerBlock.isPresent()) {
-      final int maxBlobsPerBlock = maybeMaxBlobsPerBlock.get();
-      final int blobKzgCommitmentsCount = bid.getBlobKzgCommitments().size();
-      if (blobKzgCommitmentsCount > maxBlobsPerBlock) {
-        return completedFuture(
-            rejectBid(
-                bid,
-                "has %s blob kzg commitments which exceeds the maximum of %s for the slot",
-                blobKzgCommitmentsCount,
-                maxBlobsPerBlock));
-      }
-    }
-
-    /*
-     * [IGNORE] The bid's parent block root is a known beacon block
-     * (MAY be queued until parent is imported)
-     */
-    final Optional<UInt64> maybeParentBlockSlot =
+    // [IGNORE] The parent block root is known (may be queued until imported).
+    final Optional<UInt64> maybeParentSlot =
         gossipValidationHelper.getSlotForBlockRoot(bid.getParentBlockRoot());
-    if (maybeParentBlockSlot.isEmpty()) {
-      return completedFuture(
-          saveBidForFuture(
-              bid,
-              "parent block with root %s is unknown; saving for future processing",
-              bid.getParentBlockRoot()));
+    if (maybeParentSlot.isEmpty()) {
+      return completedFuture(result(bid, ExecutionPayloadBidValidator.unknownParent(bid)));
     }
-    final UInt64 parentBlockSlot = maybeParentBlockSlot.get();
-
-    /*
-     * [REJECT] The bid is for a higher slot than its parent block
-     */
-    if (!bid.getSlot().isGreaterThan(parentBlockSlot)) {
-      return completedFuture(
-          rejectBid(
-              bid,
-              "slot %s is not greater than parent block slot %s",
-              bid.getSlot(),
-              parentBlockSlot));
+    final UInt64 parentSlot = maybeParentSlot.get();
+    final InternalValidationResult parentResult = bidValidator.validateParentSlot(bid, parentSlot);
+    if (!parentResult.isAccept()) {
+      return completedFuture(result(bid, parentResult));
     }
 
-    /*
-     * [IGNORE] The bid's slot is within the parent's proposer lookahead
-     */
-    if (!gossipValidationHelper.isWithinParentProposerLookahead(bid.getSlot(), parentBlockSlot)) {
-      return completedFuture(ignoreBid(bid, "bid's slot is past the parent's proposer lookahead"));
-    }
-
-    /*
-     * [IGNORE] The matching proposer preferences have been seen
-     */
-    final Optional<Bytes32> maybeDependentRoot =
+    // [IGNORE] Matching proposer preferences have been seen.
+    final Optional<Bytes32> dependentRoot =
         gossipValidationHelper.getShufflingDependentRoot(bid.getParentBlockRoot(), bid.getSlot());
-    if (maybeDependentRoot.isEmpty()) {
+    if (dependentRoot.isEmpty()) {
       return completedFuture(
-          saveBidForFuture(
-              bid, "shuffling dependent root is unavailable; saving for future processing"));
-    }
-    final Optional<ProposerPreferences> proposerPreferences =
-        proposerPreferencesManager.getProposerPreferences(bid.getSlot(), maybeDependentRoot.get());
-    if (proposerPreferences.isEmpty()) {
-      return completedFuture(
-          saveBidForFuture(bid, "no proposer preferences available; saving for future processing"));
-    }
-
-    /*
-     * [IGNORE] The bid's fee recipient matches the proposer's preference
-     */
-    if (!bid.getFeeRecipient().equals(proposerPreferences.get().getFeeRecipient())) {
-      return completedFuture(
-          ignoreBid(
+          result(
               bid,
-              "fee recipient %s does not match proposer preferences fee recipient %s",
-              bid.getFeeRecipient(),
-              proposerPreferences.get().getFeeRecipient()));
+              saveBidForFuture(
+                  bid, "shuffling dependent root is unavailable; saving for future processing")));
+    }
+    final Optional<ProposerPreferences> preferences =
+        proposerPreferencesManager.getProposerPreferences(bid.getSlot(), dependentRoot.get());
+    if (preferences.isEmpty()) {
+      return completedFuture(result(bid, ExecutionPayloadBidValidator.missingPreferences(bid)));
     }
 
-    /*
-     * [IGNORE] The bid's parent block hash is the hash of a known execution payload
-     */
-    final Optional<UInt64> maybeParentGasLimit =
+    // Gossip requires the configured minimum increment, not just a higher value.
+    if (existingBidValue != null
+        && bid.getValue().isLessThan(calculateMinimumRequiredBid(existingBidValue))) {
+      return completedFuture(belowMinimumIncrement(bid, existingBidValue));
+    }
+
+    final InternalValidationResult feeRecipientResult =
+        bidValidator.validateFeeRecipient(bid, preferences.get());
+    if (!feeRecipientResult.isAccept()) {
+      return completedFuture(result(bid, feeRecipientResult));
+    }
+    final Optional<UInt64> parentGasLimit =
         gossipValidationHelper.getGasLimitForExecutionPayload(
             bid.getParentBlockRoot(), bid.getParentBlockHash());
-    if (maybeParentGasLimit.isEmpty()) {
-      return completedFuture(
-          saveBidForFuture(
-              bid,
-              "parent execution payload gas limit is unavailable for parent block hash %s; saving for future processing",
-              bid.getParentBlockHash()));
+    if (parentGasLimit.isEmpty()) {
+      return completedFuture(result(bid, ExecutionPayloadBidValidator.unknownParentGasLimit(bid)));
     }
-
-    /*
-     * [IGNORE] The bid's gas limit is compatible with the proposer's target gas limit
-     */
-    final UInt64 parentGasLimit = maybeParentGasLimit.get();
-    final UInt64 targetGasLimit = proposerPreferences.get().getTargetGasLimit();
-    if (!isGasLimitTargetCompatible(parentGasLimit, bid.getGasLimit(), targetGasLimit)) {
-      return completedFuture(
-          ignoreBid(
-              bid,
-              "gas limit %s is not compatible with parent gas limit %s and proposer preferences target gas limit %s",
-              bid.getGasLimit(),
-              parentGasLimit,
-              targetGasLimit));
+    final InternalValidationResult gasLimitResult =
+        bidValidator.validateGasLimit(bid, preferences.get(), parentGasLimit.get());
+    if (!gasLimitResult.isAccept()) {
+      return completedFuture(result(bid, gasLimitResult));
     }
-
-    /*
-     * [IGNORE] The bid is compatible with the current head branch
-     */
-    if (!gossipValidationHelper.isBidCompatibleWithHead(bid)) {
-      return completedFuture(
-          ignoreBid(
-              bid,
-              "is not compatible with the current head branch (parent block hash %s, parent block root %s)",
-              bid.getParentBlockHash(),
-              bid.getParentBlockRoot()));
+    final InternalValidationResult headResult = bidValidator.validateHead(bid);
+    if (!headResult.isAccept()) {
+      return completedFuture(result(bid, headResult));
     }
 
     return gossipValidationHelper
-        .getParentStateInBlockEpoch(parentBlockSlot, bid.getParentBlockRoot(), bid.getSlot())
+        .getParentStateInBlockEpoch(parentSlot, bid.getParentBlockRoot(), bid.getSlot())
         .thenApply(
             maybeState -> {
-              /*
-               * [IGNORE] The bid's parent block has been imported
-               * (MAY be queued until parent is imported)
-               */
               if (maybeState.isEmpty()) {
-                return saveBidForFuture(
-                    bid,
-                    "state for parent block root %s at slot %s is unavailable; saving for future processing",
-                    bid.getParentBlockRoot(),
-                    parentBlockSlot);
+                return result(
+                    bid, ExecutionPayloadBidValidator.unknownParentState(bid, parentSlot));
               }
               final BeaconState state = maybeState.get();
 
-              /*
-               * Check again because the head may have changed while retrieving the state
-               *
-               * [IGNORE] The bid is compatible with the current head branch
-               */
-              if (!gossipValidationHelper.isBidCompatibleWithHead(bid)) {
-                return ignoreBid(
-                    bid,
-                    "is not compatible with the current head branch (parent block hash %s, parent block root %s)",
-                    bid.getParentBlockHash(),
-                    bid.getParentBlockRoot());
+              // The head may have changed while retrieving the state.
+              final InternalValidationResult updatedHeadResult = bidValidator.validateHead(bid);
+              if (!updatedHeadResult.isAccept()) {
+                return result(bid, updatedHeadResult);
+              }
+              final InternalValidationResult builderResult =
+                  bidValidator.validateBuilder(bid, state);
+              if (!builderResult.isAccept()) {
+                return result(bid, builderResult);
               }
 
-              /*
-               * [REJECT] The bid's previous randao is correct
-               */
-              final Bytes32 expectedRandaoMix =
-                  gossipValidationHelper.getRandaoMixForCurrentEpoch(state, bid.getSlot());
-              if (!bid.getPrevRandao().equals(expectedRandaoMix)) {
-                return rejectBid(
-                    bid,
-                    "prev randao %s does not match expected RANDAO mix %s",
-                    bid.getPrevRandao(),
-                    expectedRandaoMix);
-              }
-
-              final SszList<Builder> builders = BeaconStateGloas.required(state).getBuilders();
-
-              /*
-               * [REJECT] The builder index is valid
-               */
-              if (bid.getBuilderIndex().isGreaterThanOrEqualTo(builders.size())) {
-                return rejectBid(
-                    bid,
-                    "builder index %s is out of range for the %s builders in the state",
-                    bid.getBuilderIndex(),
-                    builders.size());
-              }
-
-              /*
-               * [REJECT] The builder is active
-               */
-
-              if (!gossipValidationHelper.isActiveBuilder(
-                  bid.getBuilderIndex(), state, bid.getSlot())) {
-                return rejectBid(
-                    bid,
-                    "builder index %s is not valid, active, and non-slashed",
-                    bid.getBuilderIndex());
-              }
-
-              /*
-               * [REJECT] The builder is a payload builder
-               */
-              final Builder builder = builders.get(bid.getBuilderIndex().intValue());
-              final int builderVersion = builder.getVersion();
-              if (builderVersion != PAYLOAD_BUILDER_VERSION) {
-                return rejectBid(
-                    bid,
-                    "builder index %s has version %s but only payload builder version %s may bid",
-                    bid.getBuilderIndex(),
-                    builderVersion,
-                    PAYLOAD_BUILDER_VERSION);
-              }
-
-              /*
-               * [IGNORE] The builder has not reached its bid limit for this slot and parent
-               */
+              // [IGNORE] The builder has not reached its bid limit for this slot and parent.
               final BuilderAndParent builderAndParent =
                   new BuilderAndParent(
                       bid.getBuilderIndex(), bid.getParentBlockHash(), bid.getParentBlockRoot());
@@ -350,96 +173,59 @@ public class ExecutionPayloadBidGossipValidator {
                   gossipValidationHelper.getBuilderBidLimit(
                       bid.getBuilderIndex(), state, bid.getSlot());
               if (getBidCount(bid.getSlot(), builderAndParent).isGreaterThanOrEqualTo(bidLimit)) {
-                return ignoreBidLimitReached(bid, bidLimit);
+                return bidLimitReached(bid, bidLimit);
               }
 
-              /*
-               * [IGNORE] The builder can cover the bid
-               */
-              if (!gossipValidationHelper.builderHasEnoughBalanceForBid(
-                  bid.getValue(), bid.getBuilderIndex(), state, bid.getSlot())) {
-                return ignoreBid(bid, "value exceeds the builder's excess balance");
+              final InternalValidationResult balanceResult =
+                  bidValidator.validateBuilderBalance(bid, state);
+              if (!balanceResult.isAccept()) {
+                return result(bid, balanceResult);
+              }
+              final InternalValidationResult parentPayloadResult =
+                  bidValidator.validateParentPayload(bid, state, parentSlot);
+              if (!parentPayloadResult.isAccept()) {
+                return result(bid, parentPayloadResult);
+              }
+              final InternalValidationResult signatureResult =
+                  bidValidator.validateSignature(signedBid, state);
+              if (!signatureResult.isAccept()) {
+                return result(bid, signatureResult);
               }
 
-              /*
-               * [IGNORE] The parent's payload does not try to exit the builder
-               */
-              if (bid.getParentBlockHash()
-                  .equals(
-                      BeaconStateGloas.required(state)
-                          .getLatestExecutionPayloadBid()
-                          .getBlockHash())) {
-                if (spec.isExecutionPayloadEnvelopeAvailableAtSlot(parentBlockSlot)) {
-                  final Optional<SignedExecutionPayloadEnvelope> maybeParentPayload =
-                      gossipValidationHelper.getRecentlyImportedExecutionPayload(
-                          bid.getParentBlockRoot());
-                  if (maybeParentPayload.isEmpty()) {
-                    return saveBidForFuture(
-                        bid,
-                        "parent execution payload is unavailable. Saving for future processing");
-                  }
-                  final boolean parentPayloadMayExitBuilder =
-                      ExecutionRequestsGloas.required(
-                              maybeParentPayload.get().getMessage().getExecutionRequests())
-                          .getBuilderExits()
-                          .stream()
-                          .anyMatch(
-                              request ->
-                                  request.getPubkey().equals(builder.getPublicKey())
-                                      && request
-                                          .getSourceAddress()
-                                          .getWrappedBytes()
-                                          .equals(builder.getExecutionAddress().getWrappedBytes()));
-                  if (parentPayloadMayExitBuilder) {
-                    return ignoreBid(
-                        bid, "parent payload may exit builder %s", bid.getBuilderIndex());
-                  }
-                }
-              }
-
-              /*
-               * [REJECT] The bid signature is valid
-               */
-              if (!isSignatureValid(signedExecutionPayloadBid, state)) {
-                return rejectBid(bid, "invalid execution payload bid signature");
-              }
-
-              final UInt64 bidValue = bid.getValue();
-              final AtomicReference<InternalValidationResult> ignoreResult =
-                  new AtomicReference<>();
+              final AtomicReference<ValidationResult> ignored = new AtomicReference<>();
               highestBids.compute(
-                  bidValueKey,
+                  bidParent,
                   (key, existingValue) -> {
-                    // Bid counts for this slot and parent are only updated within this compute,
-                    // so the bid limit check and the count update below are atomic
-                    if (getBidCount(bid.getSlot(), builderAndParent)
-                        .isGreaterThanOrEqualTo(bidLimit)) {
-                      ignoreResult.set(ignoreBidLimitReached(bid, bidLimit));
+                    // Limit checks and seen-state updates are atomic for this slot and parent.
+                    if (existingValue != null
+                        && bid.getValue().isLessThanOrEqualTo(existingValue)) {
+                      ignored.set(notHigherBid(bid, existingValue));
                       return existingValue;
                     }
-
-                    if (existingValue != null) {
-                      final UInt64 minimum = calculateMinimumRequiredBid(existingValue);
-                      if (bidValue.isLessThan(minimum)) {
-                        ignoreResult.set(
-                            ignoreBid(
-                                bid,
-                                "does not meet minimum increment threshold (%s%%) after a concurrent update; current highest is %s ETH and minimum required is %s ETH",
-                                minBidIncrementPercentage,
-                                gweiToEth(existingValue),
-                                gweiToEth(minimum)));
-                        return existingValue;
-                      }
+                    if (getBidCount(bid.getSlot(), builderAndParent)
+                        .isGreaterThanOrEqualTo(bidLimit)) {
+                      ignored.set(bidLimitReached(bid, bidLimit));
+                      return existingValue;
                     }
-
+                    if (existingValue != null
+                        && bid.getValue().isLessThan(calculateMinimumRequiredBid(existingValue))) {
+                      ignored.set(belowMinimumIncrement(bid, existingValue));
+                      return existingValue;
+                    }
                     executionPayloadBidCounts
                         .computeIfAbsent(bid.getSlot(), __ -> new ConcurrentHashMap<>())
                         .merge(builderAndParent, UInt64.ONE, UInt64::plus);
-                    return bidValue;
+                    return bid.getValue();
                   });
-
-              return Optional.ofNullable(ignoreResult.get()).orElseGet(() -> acceptBid(bid));
+              return Optional.ofNullable(ignored.get()).orElseGet(() -> result(bid, ACCEPT));
             });
+  }
+
+  public boolean isHigherThanHighestBid(final ExecutionPayloadBid bid) {
+    final UInt64 highest =
+        highestBids.get(
+            new BidParent(bid.getSlot(), bid.getParentBlockHash(), bid.getParentBlockRoot()));
+    return highest == null || bid.getValue().isGreaterThan(highest);
   }
 
   private UInt64 getBidCount(final UInt64 slot, final BuilderAndParent builderAndParent) {
@@ -448,100 +234,74 @@ public class ExecutionPayloadBidGossipValidator {
         .getOrDefault(builderAndParent, UInt64.ZERO);
   }
 
-  private InternalValidationResult ignoreBidLimitReached(
-      final ExecutionPayloadBid bid, final UInt64 bidLimit) {
-    return ignoreBid(
+  private ValidationResult notHigherBid(final ExecutionPayloadBid bid, final UInt64 highest) {
+    return result(
         bid,
-        "builder has reached its bid limit of %s for slot %s, parent block hash %s and parent block root %s",
-        bidLimit,
-        bid.getSlot(),
-        bid.getParentBlockHash(),
-        bid.getParentBlockRoot());
+        ignoreBid(bid, "value is not higher than current highest of %s ETH", gweiToEth(highest)));
   }
 
-  private InternalValidationResult acceptBid(final ExecutionPayloadBid bid) {
-    LOG.trace(
-        "ExecutionPayloadBid Gossip Validation Result: ACCEPT, context: {}", formatBidContext(bid));
-    return ACCEPT;
+  private ValidationResult belowMinimumIncrement(
+      final ExecutionPayloadBid bid, final UInt64 highest) {
+    return result(
+        bid,
+        ignoreBid(
+            bid,
+            "does not meet minimum increment threshold (%s%%); current highest is %s ETH and minimum required is %s ETH",
+            minBidIncrementPercentage,
+            gweiToEth(highest),
+            gweiToEth(calculateMinimumRequiredBid(highest))),
+        true);
   }
 
-  @FormatMethod
-  private InternalValidationResult rejectBid(
-      final ExecutionPayloadBid bid, final String descriptionTemplate, final Object... args) {
-    final String message = formatBidMessage(bid, descriptionTemplate, args);
-    LOG.trace("ExecutionPayloadBid Gossip Validation Result: REJECT, reason: {}", message);
-    return reject("%s", message);
+  private ValidationResult bidLimitReached(final ExecutionPayloadBid bid, final UInt64 bidLimit) {
+    return result(
+        bid,
+        ignoreBid(
+            bid,
+            "builder has reached its bid limit of %s for slot %s, parent block hash %s and parent block root %s",
+            bidLimit,
+            bid.getSlot(),
+            bid.getParentBlockHash(),
+            bid.getParentBlockRoot()),
+        true);
   }
 
-  @FormatMethod
-  private InternalValidationResult ignoreBid(
-      final ExecutionPayloadBid bid, final String descriptionTemplate, final Object... args) {
-    final String message = formatBidMessage(bid, descriptionTemplate, args);
-    LOG.trace("ExecutionPayloadBid Gossip Validation Result: IGNORE, reason: {}", message);
-    return ignore("%s", message);
+  private ValidationResult result(
+      final ExecutionPayloadBid bid, final InternalValidationResult gossipResult) {
+    return result(bid, gossipResult, false);
   }
 
-  @FormatMethod
-  private InternalValidationResult saveBidForFuture(
-      final ExecutionPayloadBid bid, final String descriptionTemplate, final Object... args) {
-    final String message = formatBidMessage(bid, descriptionTemplate, args);
-    LOG.trace("ExecutionPayloadBid Gossip Validation Result: SAVE_FOR_FUTURE, reason: {}", message);
-    return saveForFuture("%s", message);
+  private ValidationResult result(
+      final ExecutionPayloadBid bid,
+      final InternalValidationResult gossipResult,
+      final boolean requiresLocalValidation) {
+    if (gossipResult.isAccept()) {
+      LOG.trace(
+          "ExecutionPayloadBid Gossip Validation Result: ACCEPT, context: {}",
+          formatBidContext(bid));
+    } else {
+      LOG.trace(
+          "ExecutionPayloadBid Gossip Validation Result: {}, reason: {}",
+          gossipResult.code(),
+          gossipResult.getDescription().orElse(""));
+    }
+    return new ValidationResult(gossipResult, requiresLocalValidation);
   }
 
-  @FormatMethod
-  private String formatBidMessage(
-      final ExecutionPayloadBid bid, final String descriptionTemplate, final Object... args) {
-    return String.format("%s: %s", formatBidContext(bid), String.format(descriptionTemplate, args));
-  }
-
-  private String formatBidContext(final ExecutionPayloadBid bid) {
-    return String.format(
-        "Execution payload bid (builder index %s, slot %s, value %s ETH)",
-        bid.getBuilderIndex(), bid.getSlot(), gweiToEth(bid.getValue()));
-  }
-
-  /**
-   * Calculates the minimum required bid value based on the current highest bid and the configured
-   * minimum increment percentage. The bid must always be strictly higher than the current highest
-   * bid, even when the percentage increment rounds down to zero.
-   *
-   * @param currentHighestBid the current highest bid value
-   * @return the minimum bid value required to exceed the threshold
-   */
   private UInt64 calculateMinimumRequiredBid(final UInt64 currentHighestBid) {
-    final UInt64 minIncrement = currentHighestBid.times(minBidIncrementPercentage).dividedBy(100);
-    return currentHighestBid.plus(minIncrement.max(UInt64.ONE));
-  }
-
-  private boolean isSignatureValid(
-      final SignedExecutionPayloadBid signedExecutionPayloadBid, final BeaconState state) {
-    final Bytes signingRoot =
-        signingRootUtil.signingRootForSignExecutionPayloadBid(
-            signedExecutionPayloadBid.getMessage(), state.getForkInfo());
-    return gossipValidationHelper.isSignatureValidWithRespectToBuilderIndex(
-        signingRoot,
-        signedExecutionPayloadBid.getMessage().getBuilderIndex(),
-        signedExecutionPayloadBid.getSignature(),
-        state);
+    final UInt64 increment = currentHighestBid.times(minBidIncrementPercentage).dividedBy(100);
+    return currentHighestBid.plus(increment.max(UInt64.ONE));
   }
 
   public static boolean isGasLimitTargetCompatible(
       final UInt64 parentGasLimit, final UInt64 gasLimit, final UInt64 targetGasLimit) {
-    final UInt64 maxGasLimitDifference =
-        parentGasLimit.dividedBy(1024).max(UInt64.ONE).minus(UInt64.ONE);
-    final UInt64 minGasLimit = parentGasLimit.minus(maxGasLimitDifference);
-    final UInt64 maxGasLimit = parentGasLimit.plus(maxGasLimitDifference);
-
-    if (targetGasLimit.isGreaterThanOrEqualTo(minGasLimit)
-        && targetGasLimit.isLessThanOrEqualTo(maxGasLimit)) {
-      return gasLimit.equals(targetGasLimit);
-    }
-    if (targetGasLimit.isGreaterThan(maxGasLimit)) {
-      return gasLimit.equals(maxGasLimit);
-    }
-    return gasLimit.equals(minGasLimit);
+    return ExecutionPayloadBidValidator.isGasLimitTargetCompatible(
+        parentGasLimit, gasLimit, targetGasLimit);
   }
+
+  /** Only quota/increment ignores may proceed to a separate local validation. */
+  public record ValidationResult(
+      InternalValidationResult gossipValidationResult, boolean requiresLocalValidation) {}
 
   record BuilderAndParent(UInt64 builderIndex, Bytes32 parentBlockHash, Bytes32 parentBlockRoot) {}
 

@@ -21,4 +21,12 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 public record PendingExecutionPayloadBid(
     SignedExecutionPayloadBid signedBid,
     Optional<Bytes32> dependentRoot,
-    UInt64 receivedAtMillis) {}
+    UInt64 receivedAtMillis,
+    boolean localOnly) {
+  public PendingExecutionPayloadBid(
+      final SignedExecutionPayloadBid signedBid,
+      final Optional<Bytes32> dependentRoot,
+      final UInt64 receivedAtMillis) {
+    this(signedBid, dependentRoot, receivedAtMillis, false);
+  }
+}

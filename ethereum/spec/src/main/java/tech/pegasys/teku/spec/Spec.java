@@ -997,6 +997,13 @@ public class Spec {
         .validateVoluntaryExitForGossip(state.getFork(), state, signedExit);
   }
 
+  public Optional<OperationInvalidReason> validateVoluntaryExitIgnoreConditionsForGossip(
+      final BeaconState state, final SignedVoluntaryExit signedExit) {
+    return atState(state)
+        .getOperationValidator()
+        .validateVoluntaryExitIgnoreConditionsForGossip(state.getFork(), state, signedExit);
+  }
+
   public Optional<OperationInvalidReason> validateBlsToExecutionChange(
       final BeaconState state,
       final UInt64 currentTime,
@@ -1604,7 +1611,7 @@ public class Spec {
 
   @Override
   public int hashCode() {
-    return Objects.hash(forkSchedule);
+    return Objects.hashCode(forkSchedule);
   }
 
   public Optional<Integer> getMaxBlobsPerBlockAtSlot(final UInt64 slot) {

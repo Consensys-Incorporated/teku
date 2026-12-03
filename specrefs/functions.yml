@@ -15962,6 +15962,8 @@
 - name: validate_execution_payload_bid_gossip#gloas
   sources:
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/ExecutionPayloadBidGossipValidator.java
+      search: public SafeFuture<ValidationResult> validateForGossip(
+    - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/ExecutionPayloadBidValidator.java
       search: public SafeFuture<InternalValidationResult> validate(
   spec: |
     <spec fn="validate_execution_payload_bid_gossip" fork="gloas" hash="c466743e">
@@ -17384,7 +17386,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/VoluntaryExitValidator.java
       search: validateForGossip(final SignedVoluntaryExit exit)
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/electra/operations/validation/VoluntaryExitValidatorElectra.java
-      search: public Optional<OperationInvalidReason> validateForGossip(
+      search: public Optional<OperationInvalidReason> validateIgnoreConditionsForGossip(
   spec: |
     <spec fn="validate_voluntary_exit_gossip" fork="electra" hash="3b9eb335">
     def validate_voluntary_exit_gossip(
