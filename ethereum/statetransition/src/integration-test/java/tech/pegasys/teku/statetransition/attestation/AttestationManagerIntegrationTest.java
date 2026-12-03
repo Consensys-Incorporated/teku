@@ -93,6 +93,7 @@ class AttestationManagerIntegrationTest {
   private final ForkChoice forkChoice =
       new ForkChoice(
           spec,
+          () -> recentChainData.getStore().getTimeInMillis(),
           new InlineEventThread(),
           recentChainData,
           new NoopForkChoiceNotifier(),

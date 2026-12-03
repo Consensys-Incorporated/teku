@@ -1787,6 +1787,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
     forkChoice =
         new ForkChoice(
             spec,
+            timeProvider,
             forkChoiceExecutor,
             recentChainData,
             forkChoiceNotifier,

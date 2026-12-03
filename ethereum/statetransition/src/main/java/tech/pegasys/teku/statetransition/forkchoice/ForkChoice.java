@@ -45,6 +45,7 @@ import tech.pegasys.teku.infrastructure.exceptions.ExceptionUtil;
 import tech.pegasys.teku.infrastructure.exceptions.FatalServiceFailureException;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.subscribers.Subscribers;
+import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.cache.CapturingIndexedAttestationCache;
@@ -114,6 +115,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
   private static final Logger LOG = LogManager.getLogger();
 
   private final Spec spec;
+  private final TimeProvider timeProvider;
   private final EventThread forkChoiceExecutor;
   private final ForkChoiceStateProvider forkChoiceStateProvider;
   private final RecentChainData recentChainData;
@@ -140,6 +142,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
 
   public ForkChoice(
       final Spec spec,
+      final TimeProvider timeProvider,
       final EventThread forkChoiceExecutor,
       final RecentChainData recentChainData,
       final ForkChoiceNotifier forkChoiceNotifier,
@@ -153,6 +156,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
       final MetricsSystem metricsSystem,
       final AsyncBLSSignatureVerifier signatureVerifier) {
     this.spec = spec;
+    this.timeProvider = timeProvider;
     this.forkChoiceExecutor = forkChoiceExecutor;
     this.forkChoiceStateProvider = forkChoiceStateProvider;
     this.recentChainData = recentChainData;
@@ -183,6 +187,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
   @VisibleForTesting
   public ForkChoice(
       final Spec spec,
+      final TimeProvider timeProvider,
       final EventThread forkChoiceExecutor,
       final RecentChainData recentChainData,
       final ForkChoiceNotifier forkChoiceNotifier,
@@ -190,6 +195,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
       final MetricsSystem metricsSystem) {
     this(
         spec,
+        timeProvider,
         forkChoiceExecutor,
         recentChainData,
         forkChoiceNotifier,
@@ -638,7 +644,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
                     // For Fulu, record timeliness at DA completion rather than block body arrival
                     if (forkChoiceUtil.isDataAvailabilityRequiredForTimeliness()) {
                       recentChainData.setBlockTimelinessAfterDataAvailability(
-                          block, recentChainData.getStore().getTimeInMillis());
+                          block, timeProvider.getTimeInMillis());
                     }
                   }
                 });
@@ -825,14 +831,15 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
         blobSidecars,
         earliestBlobSidecarsSlot);
 
-    // Record only successful imports using the same store time as the boost decision
-    recentChainData.setBlockTimelinessAtImport(block, transaction.getTimeInMillis());
+    // Use live import time for deadlines without advancing the fork-choice store.
+    final UInt64 importTimeMillis = timeProvider.getTimeInMillis();
+    recentChainData.setBlockTimelinessAtImport(block, importTimeMillis);
     final boolean shouldUpdateProposerBoostRoot =
         preImportHead
             .filter(
                 forkChoiceNode ->
                     shouldUpdateProposerBoostRoot(
-                        block, forkChoiceNode, forkChoiceStrategy, transaction))
+                        block, forkChoiceNode, forkChoiceStrategy, transaction, importTimeMillis))
             .isPresent();
     if (shouldUpdateProposerBoostRoot) {
       transaction.setProposerBoostRoot(block.getRoot());
@@ -944,14 +951,18 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
       final SignedBeaconBlock block,
       final ForkChoiceNode preImportHead,
       final ForkChoiceStrategy forkChoiceStrategy,
-      final StoreTransaction transaction) {
+      final StoreTransaction transaction,
+      final UInt64 importTimeMillis) {
     // is_first_block
     if (transaction.getProposerBoostRoot().isPresent()) {
       return false;
     }
     // is_current_slot
     final UInt64 currentSlot = spec.getCurrentSlot(transaction);
-    if (!block.getSlot().equals(currentSlot)) {
+    final UInt64 liveCurrentSlot =
+        spec.getCurrentSlotFromTimeMillis(importTimeMillis, transaction.getGenesisTimeMillis());
+    // Fulu's timely DA result may predate import; neither clock may be in another slot.
+    if (!block.getSlot().equals(currentSlot) || !block.getSlot().equals(liveCurrentSlot)) {
       return false;
     }
     // is_timely

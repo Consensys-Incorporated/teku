@@ -101,6 +101,7 @@ public class ProfilingRun {
       ForkChoice forkChoice =
           new ForkChoice(
               spec,
+              () -> recentChainData.getStore().getTimeInMillis(),
               new InlineEventThread(),
               recentChainData,
               new NoopForkChoiceNotifier(),
@@ -184,6 +185,7 @@ public class ProfilingRun {
       ForkChoice forkChoice =
           new ForkChoice(
               spec,
+              () -> recentChainData.getStore().getTimeInMillis(),
               new InlineEventThread(),
               recentChainData,
               new NoopForkChoiceNotifier(),

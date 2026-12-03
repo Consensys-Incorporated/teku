@@ -138,6 +138,7 @@ public class SyncingNodeManager {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
+            () -> recentChainData.getStore().getTimeInMillis(),
             new InlineEventThread(),
             recentChainData,
             new NoopForkChoiceNotifier(),

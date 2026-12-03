@@ -95,6 +95,7 @@ public class BlockImporterTest {
   private final ForkChoice forkChoice =
       new ForkChoice(
           spec,
+          () -> recentChainData.getStore().getTimeInMillis(),
           new InlineEventThread(),
           recentChainData,
           forkChoiceNotifier,
@@ -379,6 +380,7 @@ public class BlockImporterTest {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
+            () -> storageSystem.recentChainData().getStore().getTimeInMillis(),
             new InlineEventThread(),
             storageSystem.recentChainData(),
             forkChoiceNotifier,
@@ -424,6 +426,7 @@ public class BlockImporterTest {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
+            () -> storageSystem.recentChainData().getStore().getTimeInMillis(),
             new InlineEventThread(),
             storageSystem.recentChainData(),
             forkChoiceNotifier,
@@ -477,6 +480,7 @@ public class BlockImporterTest {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
+            () -> storageSystem.recentChainData().getStore().getTimeInMillis(),
             new InlineEventThread(),
             storageSystem.recentChainData(),
             forkChoiceNotifier,
@@ -522,6 +526,7 @@ public class BlockImporterTest {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
+            () -> storageSystem.recentChainData().getStore().getTimeInMillis(),
             new InlineEventThread(),
             storageSystem.recentChainData(),
             forkChoiceNotifier,
@@ -555,6 +560,7 @@ public class BlockImporterTest {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
+            () -> storageSystem.recentChainData().getStore().getTimeInMillis(),
             new InlineEventThread(),
             storageSystem.recentChainData(),
             forkChoiceNotifier,
@@ -609,6 +615,7 @@ public class BlockImporterTest {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
+            () -> storageSystem.recentChainData().getStore().getTimeInMillis(),
             new InlineEventThread(),
             storageSystem.recentChainData(),
             forkChoiceNotifier,

@@ -264,6 +264,7 @@ public abstract class AbstractDataBackedRestAPIIntegrationTest {
             ? mock(ForkChoice.class)
             : new ForkChoice(
                 spec,
+                () -> recentChainData.getStore().getTimeInMillis(),
                 new InlineEventThread(),
                 recentChainData,
                 new NoopForkChoiceNotifier(),

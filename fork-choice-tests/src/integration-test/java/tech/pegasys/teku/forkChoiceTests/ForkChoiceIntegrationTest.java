@@ -174,6 +174,7 @@ public class ForkChoiceIntegrationTest {
     ForkChoice forkChoice =
         new ForkChoice(
             SPEC,
+            () -> storageClient.getStore().getTimeInMillis(),
             forkChoiceExecutor,
             storageClient,
             new NoopForkChoiceNotifier(),
