@@ -74,8 +74,7 @@ public class DataColumnSidecarUtilGloas implements DataColumnSidecarUtil {
     if (isSlotFromFuture.test(dataColumnSidecar.getSlot())) {
       return Optional.of(
           DataColumnSidecarValidationError.BadTiming.format(
-              "DataColumnSidecar slot %s is from the future",
-              dataColumnSidecar.getSlot()));
+              "DataColumnSidecar slot %s is from the future", dataColumnSidecar.getSlot()));
     }
     return Optional.empty();
   }
