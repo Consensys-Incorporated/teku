@@ -13,9 +13,8 @@
 
 package tech.pegasys.teku.networking.eth2.gossip.topics.topichandlers;
 
-import java.util.Optional;
-
 import com.google.common.annotations.VisibleForTesting;
+import java.util.Optional;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;

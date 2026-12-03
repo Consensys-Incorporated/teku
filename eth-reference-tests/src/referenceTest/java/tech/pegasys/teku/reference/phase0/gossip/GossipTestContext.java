@@ -200,7 +200,7 @@ final class GossipTestContext {
   /**
    * Creates a {@link GossipValidationHelper} whose clock is the given message time, so a message
    * can be validated at a time earlier than the store's time (which only moves forward), and whose
-   * finalized checkpoint ancestry rule can use a fixture checkpoint that the store cannot hold.
+   * finalized checkpoint rules can use a fixture checkpoint that the store cannot hold.
    */
   static GossipValidationHelper createGossipValidationHelper(
       final Spec spec,
@@ -212,6 +212,22 @@ final class GossipTestContext {
       @Override
       public UInt64 getCurrentTimeMillis() {
         return validationTimeMs.get();
+      }
+
+      // A fixture checkpoint that the store cannot hold has to drive the finalized slot rules too,
+      // otherwise they would still read the store's (genesis) checkpoint.
+      @Override
+      public boolean isSlotFinalized(final UInt64 slot) {
+        return finalizedCheckpointOverride
+            .map(checkpoint -> slot.isLessThanOrEqualTo(checkpoint.getEpochStartSlot(spec)))
+            .orElseGet(() -> super.isSlotFinalized(slot));
+      }
+
+      @Override
+      public boolean isBeforeFinalizedSlot(final UInt64 slot) {
+        return finalizedCheckpointOverride
+            .map(checkpoint -> slot.isLessThan(checkpoint.getEpochStartSlot(spec)))
+            .orElseGet(() -> super.isBeforeFinalizedSlot(slot));
       }
 
       @Override

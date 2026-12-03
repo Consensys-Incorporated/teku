@@ -27,7 +27,6 @@ import java.util.Map;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
-import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.time.SystemTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
@@ -155,7 +154,7 @@ public class GossipDataColumnSidecarTestExecutor implements TestExecutor {
             gossipValidationHelper,
             new BlobKzgCommitmentsProvider(
                 spec, ctx.combinedChainDataClient, BLOB_KZG_COMMITMENTS_CACHE_SIZE),
-            new StubMetricsSystem(),
+            ctx.metricsSystem,
             new SystemTimeProvider());
     // The validator does not own the subnet rule: in production it is enforced per gossip topic by
     // DataColumnSidecarTopicHandler.TopicSubnetIdAwareOperationProcessor, so the same component is
@@ -247,7 +246,7 @@ public class GossipDataColumnSidecarTestExecutor implements TestExecutor {
       @JsonProperty(value = "subnet_id", required = false)
       private Integer subnetId;
 
-      @JsonProperty(value = "current_time_ms")
+      @JsonProperty(value = "current_time_ms", required = true)
       private long currentTimeMs;
 
       @JsonProperty(value = "message", required = true)
