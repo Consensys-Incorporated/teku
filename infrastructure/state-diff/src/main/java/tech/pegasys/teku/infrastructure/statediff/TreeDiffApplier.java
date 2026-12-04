@@ -89,9 +89,18 @@ public final class TreeDiffApplier {
   static final int PARALLEL_HASH_THRESHOLD = 64;
 
   /**
+   * The chunks the rebuilt supernodes are hashed in: half the threads the common pool gives a
+   * parallel stream, the calling thread among them, and at least two. On a common pool of one
+   * worker the two are the caller and that worker, which is the whole of it. The size of the common
+   * pool is read once: it is set when the JVM starts and nothing here changes it afterwards.
+   */
+  private static final int PARALLEL_HASH_CHUNKS =
+      Math.max(2, (ForkJoinPool.getCommonPoolParallelism() + 1) / 2);
+
+  /**
    * Held by the one chain that is hashing its supernodes in parallel. A chain finished meanwhile
-   * leaves its own to whoever first asks the root of its result, so that no more than half the
-   * common pool hashes supernodes however many chains are applied at a time.
+   * leaves its own to whoever first asks the root of its result, so that no more than {@link
+   * #PARALLEL_HASH_CHUNKS} threads do this hashing however many chains are applied at a time.
    */
   static final Semaphore PARALLEL_HASH_PERMIT = new Semaphore(1);
 
@@ -504,19 +513,17 @@ public final class TreeDiffApplier {
     }
 
     /**
-     * Hashes the rebuilt supernodes in as many chunks as half the threads the common pool gives a
-     * parallel stream, the calling thread among them, and at least two. One chunk is one task, so
-     * no more threads than chunks hash at a time and the rest of the pool is left to its other
-     * users. One chain does this at a time, see {@link #PARALLEL_HASH_PERMIT}.
+     * Hashes the rebuilt supernodes in {@link #PARALLEL_HASH_CHUNKS} chunks. One chunk is one task,
+     * so no more threads than chunks hash at a time and the rest of the common pool is left to its
+     * other users. One chain does this at a time, see {@link #PARALLEL_HASH_PERMIT}.
      */
     private void hashRebuiltSupernodes() {
       if (rebuiltSupernodes.size() >= PARALLEL_HASH_THRESHOLD
           && PARALLEL_HASH_PERMIT.tryAcquire()) {
         try {
           final List<SszSuperNode> nodes = List.copyOf(rebuiltSupernodes.values());
-          final int chunkCount = Math.max(2, (ForkJoinPool.getCommonPoolParallelism() + 1) / 2);
-          final int chunkSize = (nodes.size() + chunkCount - 1) / chunkCount;
-          IntStream.range(0, chunkCount)
+          final int chunkSize = (nodes.size() + PARALLEL_HASH_CHUNKS - 1) / PARALLEL_HASH_CHUNKS;
+          IntStream.range(0, PARALLEL_HASH_CHUNKS)
               .parallel()
               .forEach(
                   chunk ->
