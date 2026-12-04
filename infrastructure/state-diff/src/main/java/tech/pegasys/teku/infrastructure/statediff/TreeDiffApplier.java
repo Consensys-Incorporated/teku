@@ -13,7 +13,6 @@
 
 package tech.pegasys.teku.infrastructure.statediff;
 
-import com.google.common.collect.Lists;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -25,6 +24,8 @@ import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -32,8 +33,6 @@ import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.concurrent.ForkJoinPool;
-import java.util.concurrent.Semaphore;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.MutableBytes;
@@ -81,28 +80,6 @@ import tech.pegasys.teku.infrastructure.statediff.TreeDiff.ZeroedEntry;
  * any number of sources.
  */
 public final class TreeDiffApplier {
-
-  /**
-   * The rebuilt supernodes from which a chain hashes them in parallel when it is finished; fewer
-   * are left to whoever first asks the root of the result.
-   */
-  static final int PARALLEL_HASH_THRESHOLD = 64;
-
-  /**
-   * The chunks the rebuilt supernodes are hashed in: half the threads the common pool gives a
-   * parallel stream, the calling thread among them, and at least two. On a common pool of one
-   * worker the two are the caller and that worker, which is the whole of it. The size of the common
-   * pool is read once: it is set when the JVM starts and nothing here changes it afterwards.
-   */
-  private static final int PARALLEL_HASH_CHUNKS =
-      Math.max(2, (ForkJoinPool.getCommonPoolParallelism() + 1) / 2);
-
-  /**
-   * Held by the one chain that is hashing its supernodes in parallel. A chain finished meanwhile
-   * leaves its own to whoever first asks the root of its result, so that no more than {@link
-   * #PARALLEL_HASH_CHUNKS} threads do this hashing however many chains are applied at a time.
-   */
-  static final Semaphore PARALLEL_HASH_PERMIT = new Semaphore(1);
 
   /** The elements of a collection have {@code int} indices, so it holds no more than this. */
   private static final long MAX_ELEMENT_COUNT = 1L << 31;
@@ -459,8 +436,7 @@ public final class TreeDiffApplier {
 
     /**
      * The supernodes this chain built, by gIndex, so that one a later diff rebuilds replaces the
-     * earlier, which is no longer in the tree. One whose place a later diff zeroes or copies over
-     * stays here and is hashed for nothing: no walk of the result looks for those.
+     * earlier, which is no longer in the tree.
      */
     private final Long2ObjectMap<SszSuperNode> rebuiltSupernodes = new Long2ObjectOpenHashMap<>();
 
@@ -498,39 +474,26 @@ public final class TreeDiffApplier {
       tree = applySectionsExceptDeltas(tree, diff, source, rebuiltSupernodes);
     }
 
-    /**
-     * Writes the folded delta fields and returns the tree of the last diff applied. The roots of
-     * the supernodes the chain rebuilt are computed here, on part of the common pool, when there
-     * are many and no other chain is doing the same: they are most of the hashing a root check of
-     * the result takes.
-     */
+    /** Writes the folded delta fields and returns the tree of the last diff applied. */
     public TreeNode finish() {
       checkNotFinished();
       finished = true;
       writePending();
-      hashRebuiltSupernodes();
       return tree;
     }
 
     /**
-     * Prehashes in at most {@link #PARALLEL_HASH_CHUNKS} chunks if the shared permit is free. One
-     * chunk is one task, so no more threads than chunks hash at a time.
+     * The supernodes the diffs applied so far built, each in the tree unless a later diff zeroed or
+     * copied over its place: no walk of the tree looks for those. A view of what this chain tracks,
+     * not a copy: it follows the diffs applied after the call and is final once the chain is
+     * finished.
+     *
+     * <p>Their roots are not computed, and they are most of the hashing the root of the result
+     * takes. A caller that wants that root finishes the chain, has these hashed, see {@link
+     * ParallelSupernodeHasher}, and then asks the root.
      */
-    private void hashRebuiltSupernodes() {
-      if (rebuiltSupernodes.size() >= PARALLEL_HASH_THRESHOLD
-          && PARALLEL_HASH_PERMIT.tryAcquire()) {
-        try {
-          final List<SszSuperNode> nodes = List.copyOf(rebuiltSupernodes.values());
-          final int chunkSize = Math.ceilDiv(nodes.size(), PARALLEL_HASH_CHUNKS);
-          // A lambda, not a method reference: resolving the reference needs the Sha256 overload's
-          // parameter type, which this module does not depend on
-          Lists.partition(nodes, chunkSize).parallelStream()
-              .forEach(chunk -> chunk.forEach(node -> node.hashTreeRoot()));
-        } finally {
-          PARALLEL_HASH_PERMIT.release();
-        }
-      }
-      rebuiltSupernodes.clear();
+    public Collection<SszSuperNode> rebuiltSupernodes() {
+      return Collections.unmodifiableCollection(rebuiltSupernodes.values());
     }
 
     /**
