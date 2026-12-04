@@ -14,6 +14,7 @@
 ### Bug Fixes
 - An attester slashing gossiped again after a slashing of more than 10,000 validators was accepted is now ignored. The set of seen attester slashing indices could not hold all indices of such a slashing.
 - `DataColumnSidecarsByRange` requests with an empty column list now get an empty response, whatever their count.
+- `GET /eth/v1/beacon/headers` now applies the `parent_root` filter. It returned an empty list whenever `parent_root` was given.
 - `BlobSidecarsByRoot` requests longer than the spec limit are now rejected before they are read.
 - `admin weak-subjectivity` subcommands no longer reset the recorded data storage mode of an existing database to `prune`.
 - Deleting a key through the key manager API (`DELETE /eth/v1/keystores` or `DELETE /eth/v1/remotekeys`) while its import is still waiting for doppelganger detection now cancels the import and reports the key as `deleted`. Previously the delete reported `not_active` or `not_found`, and the key was activated when detection finished. Importing a key that is already waiting for doppelganger detection now reports `duplicate`.

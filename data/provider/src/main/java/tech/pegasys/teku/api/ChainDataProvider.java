@@ -105,6 +105,7 @@ import tech.pegasys.teku.statetransition.lightclient.NewerLightClientUpdateFilte
 import tech.pegasys.teku.storage.client.BlobReconstructionProvider;
 import tech.pegasys.teku.storage.client.BlobSidecarReconstructionProvider;
 import tech.pegasys.teku.storage.client.ChainDataUnavailableException;
+import tech.pegasys.teku.storage.client.ChainHead;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
@@ -557,7 +558,28 @@ public class ChainDataProvider {
       throw new ChainDataUnavailableException();
     }
     if (parentRoot.isPresent()) {
-      return SafeFuture.completedFuture(new BlockHeadersResponse(false, false, emptyList()));
+      final Optional<ChainHead> maybeChainHead = combinedChainDataClient.getChainHead();
+      if (maybeChainHead.isEmpty()) {
+        return SafeFuture.completedFuture(new BlockHeadersResponse(false, false, emptyList()));
+      }
+      return combinedChainDataClient
+          .getBlocksByParentRoot(parentRoot.get(), maybeChainHead.get())
+          .thenApply(
+              children -> {
+                // When both filters are given, a header must match both
+                final List<BlockAndMetaData> matching =
+                    children.stream()
+                        .filter(
+                            child ->
+                                slot.map(requested -> child.getData().getSlot().equals(requested))
+                                    .orElse(true))
+                        .toList();
+                return new BlockHeadersResponse(
+                    matching.stream().anyMatch(BlockAndMetaData::isExecutionOptimistic),
+                    !matching.isEmpty()
+                        && matching.stream().allMatch(BlockAndMetaData::isFinalized),
+                    matching);
+              });
     }
 
     final UInt64 actualSlot = slot.orElse(combinedChainDataClient.getHeadSlot());
