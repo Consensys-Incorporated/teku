@@ -546,6 +546,16 @@ class TreeDiffCodecTest {
     }
   }
 
+  @Test
+  void rejectsNegativePrefixLength() {
+    assertThatThrownBy(() -> TreeDiffCodec.encode(sampleDiff(), -1))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Negative prefix length -1");
+    assertThatThrownBy(() -> TreeDiffCodec.encode(TestTreeDiffs.EMPTY, Integer.MIN_VALUE))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Negative prefix length " + Integer.MIN_VALUE);
+  }
+
   private static TreeDiff sampleDiff() {
     return new TreeDiff(
         List.of(new LeafEntry(5, Bytes.of(1, 2, 3))),

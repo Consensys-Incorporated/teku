@@ -122,8 +122,14 @@ public final class TreeDiffCodec {
    * reserved bytes, compressing each delta entry straight into it, and copies the result once to
    * its exact size. A caller storing the payload behind a header of its own writes the header into
    * the reserved bytes rather than copying the payload again.
+   *
+   * @throws IllegalArgumentException when {@code prefixLength} is negative or the encoded diff may
+   *     not fit in an array
    */
   public static Encoded encode(final TreeDiff diff, final int prefixLength) {
+    if (prefixLength < 0) {
+      throw new IllegalArgumentException("Negative prefix length " + prefixLength);
+    }
     final long capacity = prefixLength + maxEncodedSize(diff);
     if (capacity > VarInts.MAX_ARRAY_LENGTH) {
       throw new IllegalArgumentException(
