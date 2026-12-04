@@ -434,6 +434,11 @@ public interface KvStoreCombinedDao extends AutoCloseable {
       throw stateDiffStorageUnsupported();
     }
 
+    /**
+     * Deletes the stored latest finalized state. Only state diff storage does: it serves that state
+     * from the node of the finalized anchor, while every other state storage needs the stored one
+     * to start, which is why the V4 adapter refuses.
+     */
     default void deleteLatestFinalizedState() {
       throw stateDiffStorageUnsupported();
     }

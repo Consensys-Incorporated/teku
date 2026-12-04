@@ -761,7 +761,7 @@ class StateDiffDagTest {
   }
 
   @Test
-  void anchorWhoseChainCannotBeLoadedIsRewrittenAsSnapshotAndDropsReadablePreviousChain() {
+  void anchorWhoseChainCannotBeLoadedIsRewrittenAsSnapshotAndDeletesNothing() {
     buildChain(10);
     writeEpochs(0, 9);
     retain(Optional.empty(), 5);
@@ -790,13 +790,29 @@ class StateDiffDagTest {
     assertThat(repaired.firstEpoch()).isEqualTo(epoch(7));
     assertThat(repaired.lastEpoch()).isEqualTo(epoch(7));
     assertThat(snapshots("forced")).isEqualTo(1);
-    // The readable part of the previous anchor's chain and the newly finalized nodes are gone; the
-    // nodes below the lost one cannot be found from the previous anchor any more
-    assertStoredEpochs(Set.of(0, 1, 2, 7, 8, 9));
+    // Nothing is deleted: without the anchor's chain, the previous anchor's chain and the newly
+    // finalized nodes cannot be told from the diff bases of the nodes above the anchor
+    assertStoredEpochs(Set.of(0, 1, 2, 4, 5, 6, 7, 8, 9));
     assertReconstructs(7);
     // Nodes above the anchor that diff against it work again
     assertReconstructs(8);
     assertReconstructs(9);
+  }
+
+  @Test
+  void reconstructsAndCachesANodeWhoseLevelIsPastTheConfiguredLevels() {
+    buildChain(2);
+    writeEpochs(0, 1);
+    assertThat(record(roots.get(1)).level()).isEqualTo(3);
+    // The same database opened with fewer levels than it was written with
+    final StateDiffDag fewerLevels =
+        new StateDiffDag(spec, DiffLevels.of(List.of(1L)), new StubMetricsSystem());
+
+    final BeaconState reconstructed =
+        fewerLevels.reconstructAndCache(dao, roots.get(1)).orElseThrow();
+
+    assertThat(reconstructed).isEqualTo(states.get(1));
+    assertThat(fewerLevels.baseCache().find(roots.get(1))).isPresent();
   }
 
   @Test
@@ -915,6 +931,40 @@ class StateDiffDagTest {
   }
 
   @Test
+  void repairedAnchorKeepsTheDiffBasesOfTheNodesAboveIt() {
+    buildChain(34);
+    writeEpochs(0, 33);
+    retain(Optional.empty(), 16);
+    // Node 17 is lost: the chain of node 18 is broken, that of node 32, which diffs against node
+    // 16, is not
+    updateDao(updater -> updater.deleteStateDiffNode(roots.get(17)));
+    assertThat(record(roots.get(32)).parentNodeRoot()).isEqualTo(roots.get(16));
+
+    updateLoggingOneError(
+        roots.get(18),
+        "its chain or the previous anchor's cannot be loaded",
+        tx ->
+            tx.onAnchorFinalized(
+                Optional.of(roots.get(16)),
+                roots.get(18),
+                states.get(18),
+                epoch(18),
+                List.of(roots.get(17), roots.get(16)),
+                List.of(roots.get(17), roots.get(18)),
+                FinalizedRetention.anchorChain()));
+
+    assertThat(record(roots.get(18)).snapshot()).isTrue();
+    assertReconstructs(19);
+    // Nodes 16 and 0 are still there: node 32 loads through them, and node 33 through node 32
+    assertReconstructs(32);
+    assertReconstructs(33);
+
+    // Later finalizations delete as usual
+    retain(Optional.of(roots.get(18)), 32);
+    assertStoredEpochs(Set.of(0, 16, 32, 33));
+  }
+
+  @Test
   void anchorWrittenAndRepairedInOneTransactionIsRecordedOnce() {
     buildChain(3);
     writeEpochs(0, 1);
@@ -974,8 +1024,8 @@ class StateDiffDagTest {
     assertThat(repaired.snapshot()).isTrue();
     assertThat(repaired.firstEpoch()).isEqualTo(epoch(2));
     assertThat(repaired.lastEpoch()).isEqualTo(epoch(2));
-    // The readable prefix of the previous anchor's chain is dropped
-    assertStoredEpochs(Set.of(2));
+    // The repair deletes nothing: the readable part of the previous anchor's chain stays
+    assertStoredEpochs(Set.of(1, 2));
     assertReconstructs(2);
   }
 

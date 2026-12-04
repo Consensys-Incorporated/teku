@@ -67,7 +67,7 @@ class FinalizedChainMaintenance {
         transaction.recordAnchorCreatedLate();
       }
       failure = RETAIN_FAILURE;
-      retainFinalizedChain(previousAnchorRoot, anchorRoot, newlyFinalizedRoots, retention, false);
+      retainFinalizedChain(previousAnchorRoot, anchorRoot, newlyFinalizedRoots, retention);
     } catch (final StateDiffVerificationException e) {
       LOG.error(
           "Repairing the state diff node of the finalized anchor {} at epoch {} (previous anchor"
@@ -78,25 +78,27 @@ class FinalizedChainMaintenance {
           failure,
           e);
       transaction.recordAnchorRepaired();
-      repairAnchor(
-          previousAnchorRoot, anchorRoot, anchorState, anchorEpoch, newlyFinalizedRoots, retention);
+      repairAnchor(anchorRoot, anchorState, anchorEpoch, retention);
     }
   }
 
   /**
-   * Rewrites the node of the finalized anchor {@code anchorRoot} as a snapshot of {@code state},
-   * then deletes the finalized-chain nodes the anchor no longer needs, as {@link
-   * #retainFinalizedChain} does reading only the part of the previous anchor's chain that can still
-   * be read. Undecodable records are deleted without releasing their supernode references.
+   * Rewrites the node of the finalized anchor {@code anchorRoot} as a snapshot of {@code state}.
+   *
+   * <p>Retaining the anchor chain, a repair deletes no finalized-chain node. The chain the anchor
+   * had before the repair is what told the diff bases of the nodes above the anchor from garbage,
+   * and it can no longer be read: deleting the previous anchor's chain and the newly finalized
+   * nodes, none of which the snapshot needs, would break the nodes above the anchor that diff
+   * against one of them. The nodes kept here are deleted by a later finalization once they are in a
+   * later anchor's chain and then leave it. An archive window is retained as usual: it reads no
+   * anchor chain.
    *
    * @param anchorEpoch the epoch served by the anchor node when it has no readable node
    */
   private void repairAnchor(
-      final Optional<Bytes32> previousAnchorRoot,
       final Bytes32 anchorRoot,
       final BeaconState state,
       final UInt64 anchorEpoch,
-      final Collection<Bytes32> newlyFinalizedRoots,
       final FinalizedRetention retention) {
     UInt64 firstEpoch = anchorEpoch;
     UInt64 lastEpoch = anchorEpoch;
@@ -110,7 +112,9 @@ class FinalizedChainMaintenance {
       LOG.debug("Anchor node {} is unreadable, rewriting it for epoch {}", anchorRoot, anchorEpoch);
     }
     transaction.replaceNodeWithSnapshot(anchorRoot, state, firstEpoch, lastEpoch);
-    retainFinalizedChain(previousAnchorRoot, anchorRoot, newlyFinalizedRoots, retention, true);
+    if (retention instanceof FinalizedRetention.Window window) {
+      retainWindow(window);
+    }
   }
 
   /**
@@ -168,23 +172,18 @@ class FinalizedChainMaintenance {
    * @param newlyFinalizedRoots the roots of the blocks finalized by this anchor move; roots without
    *     a node are ignored
    * @param retention which finalized nodes to keep
-   * @param previousChainPrefixOnly retaining the anchor chain, read only the part of the previous
-   *     anchor's chain that can be read, as a repair does; a window always reads its previous
-   *     oldest node's chain that way
    * @throws StateDiffVerificationException when, retaining the anchor chain, the chain of the new
-   *     anchor, or without {@code previousChainPrefixOnly} that of the previous one, cannot be
-   *     loaded; nothing is deleted in that case
+   *     anchor or that of the previous one cannot be loaded; nothing is deleted in that case
    */
   void retainFinalizedChain(
       final Optional<Bytes32> previousAnchorRoot,
       final Bytes32 newAnchorRoot,
       final Collection<Bytes32> newlyFinalizedRoots,
-      final FinalizedRetention retention,
-      final boolean previousChainPrefixOnly) {
+      final FinalizedRetention retention) {
     switch (retention) {
       case FinalizedRetention.AnchorChain.INSTANCE ->
           deleteFinalizedNodesOutsideChain(
-              previousAnchorRoot, newAnchorRoot, newlyFinalizedRoots, previousChainPrefixOnly);
+              previousAnchorRoot, newAnchorRoot, newlyFinalizedRoots, false);
       case FinalizedRetention.All.INSTANCE -> {}
       case FinalizedRetention.Window window -> retainWindow(window);
     }
