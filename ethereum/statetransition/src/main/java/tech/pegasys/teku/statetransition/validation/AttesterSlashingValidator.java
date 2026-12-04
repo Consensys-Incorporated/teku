@@ -41,7 +41,12 @@ public class AttesterSlashingValidator implements OperationValidator<AttesterSla
     this.recentChainData = recentChainData;
     this.spec = spec;
     // Hold every index of the largest possible slashing, so that accepting it does not evict its
-    // own indices
+    // own indices. This bound (131,072 on mainnet) is not a realistic slashing size: even 10,000
+    // intersecting indices would need a large share of the network double voting in the same
+    // slot. It is still safe to use because the backing map only grows as entries are added, so
+    // the extra memory is only used if we ever see such a mass slashing event. Peers can't fill it
+    // either: indices are only added once the slashing is fully validated, which needs real
+    // conflicting signatures from every intersecting validator.
     final SpecConfig specConfig = spec.getGenesisSpecConfig();
     final long maxSlashingIndices =
         (long) specConfig.getMaxValidatorsPerCommittee() * specConfig.getMaxCommitteesPerSlot();
