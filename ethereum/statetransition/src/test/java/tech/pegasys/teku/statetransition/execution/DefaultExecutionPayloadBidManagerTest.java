@@ -64,6 +64,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPrefere
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.GetPayloadResponse;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -137,7 +138,7 @@ public class DefaultExecutionPayloadBidManagerTest {
   public void setup() {
     when(forkChoiceStrategySupplier.get()).thenReturn(Optional.empty());
     when(executionPayloadBidCircuitBreaker.isEngaged(any(), any())).thenReturn(false);
-    when(builderBidFetcher.getBuilderBids(any(), any(), any(), any(), any(), any()))
+    when(builderBidFetcher.getBuilderBids(any(), any(), any(), any(), any(), any(), any()))
         .thenReturn(SafeFuture.completedFuture(Collections.emptyList()));
     executionPayloadBidManager.subscribeOperationAdded(operationAddedSubscriber);
   }
@@ -209,6 +210,7 @@ public class DefaultExecutionPayloadBidManagerTest {
             executionPayloadBidManager.getBidForBlock(
                 parentRoot,
                 parentBlockHash,
+                emptyParentExecutionRequests(),
                 state,
                 SafeFuture.completedFuture(randomGetPayloadResponse(slot, parentBlockHash)),
                 BuilderConfig.NO_OP,
@@ -248,6 +250,7 @@ public class DefaultExecutionPayloadBidManagerTest {
             executionPayloadBidManager.getBidForBlock(
                 parentRoot,
                 parentBlockHash,
+                emptyParentExecutionRequests(),
                 state,
                 SafeFuture.completedFuture(
                     randomGetPayloadResponse(state.getSlot(), parentBlockHash)),
@@ -287,6 +290,7 @@ public class DefaultExecutionPayloadBidManagerTest {
             executionPayloadBidManager.getBidForBlock(
                 parentRoot,
                 parentBlockHash,
+                emptyParentExecutionRequests(),
                 state,
                 SafeFuture.completedFuture(
                     randomGetPayloadResponse(state.getSlot(), parentBlockHash)),
@@ -309,7 +313,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     final BidForBlock builderBidForBlock =
         new BidForBlock(builderBidRaw, UInt256.ONE, Optional.empty());
 
-    when(builderBidFetcher.getBuilderBids(any(), any(), any(), any(), any(), any()))
+    when(builderBidFetcher.getBuilderBids(any(), any(), any(), any(), any(), any(), any()))
         .thenReturn(SafeFuture.completedFuture(builderBids));
     when(bidSelector.selectBestRemoteBid(any(), eq(builderBids), any(), any(), any(), any()))
         .thenReturn(Optional.of(builderBid));
@@ -321,6 +325,7 @@ public class DefaultExecutionPayloadBidManagerTest {
             executionPayloadBidManager.getBidForBlock(
                 parentRoot,
                 parentBlockHash,
+                emptyParentExecutionRequests(),
                 state,
                 SafeFuture.completedFuture(randomGetPayloadResponse(slot, parentBlockHash)),
                 BuilderConfig.NO_OP,
@@ -382,7 +387,7 @@ public class DefaultExecutionPayloadBidManagerTest {
     final List<RemoteBid> builderBids = List.of(builderBid);
     final BidForBlock builderBidForBlock =
         new BidForBlock(builderBidRaw, UInt256.ONE, Optional.empty());
-    when(builderBidFetcher.getBuilderBids(any(), any(), any(), any(), any(), any()))
+    when(builderBidFetcher.getBuilderBids(any(), any(), any(), any(), any(), any(), any()))
         .thenReturn(SafeFuture.completedFuture(builderBids));
     when(bidSelector.selectBestRemoteBid(any(), eq(builderBids), any(), any(), any(), any()))
         .thenReturn(Optional.of(builderBid));
@@ -394,6 +399,7 @@ public class DefaultExecutionPayloadBidManagerTest {
             executionPayloadBidManager.getBidForBlock(
                 parentRoot,
                 parentBlockHash,
+                emptyParentExecutionRequests(),
                 state,
                 SafeFuture.completedFuture(randomGetPayloadResponse(slot, parentBlockHash)),
                 BuilderConfig.NO_OP,
@@ -434,6 +440,7 @@ public class DefaultExecutionPayloadBidManagerTest {
             executionPayloadBidManager.getBidForBlock(
                 parentRoot,
                 parentBlockHash,
+                emptyParentExecutionRequests(),
                 stateAtSlot(slot),
                 SafeFuture.completedFuture(
                     randomGetPayloadResponse(slot, dataStructureUtil.randomBytes32())),
@@ -472,6 +479,7 @@ public class DefaultExecutionPayloadBidManagerTest {
             executionPayloadBidManager.getBidForBlock(
                 parentRoot,
                 parentBlockHash,
+                emptyParentExecutionRequests(),
                 stateAtSlot(slot),
                 SafeFuture.failedFuture(new RuntimeException("engine unavailable")),
                 BuilderConfig.NO_OP,
@@ -1361,6 +1369,7 @@ public class DefaultExecutionPayloadBidManagerTest {
               manager.getBidForBlock(
                   parentRoot,
                   parentHash,
+                  emptyParentExecutionRequests(),
                   stateAtSlot(slot),
                   SafeFuture.completedFuture(randomGetPayloadResponse(slot, parentHash)),
                   BuilderConfig.NO_OP,
@@ -1725,5 +1734,11 @@ public class DefaultExecutionPayloadBidManagerTest {
   private BeaconStateGloas stateAtSlot(final UInt64 slot) {
     return BeaconStateGloas.required(
         dataStructureUtil.randomBeaconState().updated(state -> state.setSlot(slot)));
+  }
+
+  private ExecutionRequests emptyParentExecutionRequests() {
+    return SchemaDefinitionsGloas.required(spec.getGenesisSchemaDefinitions())
+        .getExecutionRequestsSchema()
+        .getDefault();
   }
 }

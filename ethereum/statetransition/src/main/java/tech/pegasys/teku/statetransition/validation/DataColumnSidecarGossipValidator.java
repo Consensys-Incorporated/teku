@@ -280,6 +280,17 @@ public class DataColumnSidecarGossipValidator {
     }
 
     /*
+     * [REJECT] The sidecar's block's parent (defined by block_header.parent_root) passes validation.
+     * Checked before the parent-seen rule because invalid blocks are never imported, so they would
+     * otherwise be indistinguishable from unseen blocks.
+     */
+    final Optional<DataColumnSidecarValidationError> maybeInvalidParentError =
+        dataColumnSidecarUtil.validateParentBlockIsNotInvalid(dataColumnSidecar, invalidBlockRoots);
+    if (maybeInvalidParentError.isPresent()) {
+      return completedFuture(toInternalValidationResult(maybeInvalidParentError.get()));
+    }
+
+    /*
      * [IGNORE] The sidecar's block's parent (defined by block_header.parent_root) has been seen (via gossip or non-gossip sources)
      * (a client MAY queue sidecars for processing once the parent block is retrieved).
      */

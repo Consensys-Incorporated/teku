@@ -86,6 +86,8 @@ public class RandomSszDataGenerator {
         return (Stream<T>) Stream.generate(bitSupplier);
       } else if (schema.equals(SszPrimitiveSchemas.BYTE_SCHEMA)) {
         return (Stream<T>) Stream.generate(byteSupplier);
+      } else if (schema.equals(SszPrimitiveSchemas.UINT8_SCHEMA)) {
+        return (Stream<T>) Stream.generate(() -> SszByte.asUInt8(random.nextInt(256)));
       } else if (schema.equals(SszPrimitiveSchemas.BOOLEAN_SCHEMA)) {
         return (Stream<T>) Stream.generate(booleanSupplier);
       } else if (schema.equals(SszPrimitiveSchemas.UINT64_SCHEMA)) {

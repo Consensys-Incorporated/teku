@@ -25,10 +25,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.Supplier;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
-import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.kzg.KZG;
 import tech.pegasys.teku.networking.eth2.gossip.BlobSidecarGossipManager.TopicSubnetIdAwareOperationProcessor;
@@ -50,7 +48,6 @@ import tech.pegasys.teku.statetransition.validation.BlobSidecarGossipValidator;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
-import tech.pegasys.teku.storage.client.RecentChainData;
 import tech.pegasys.teku.storage.store.UpdatableStore;
 
 public class GossipBlobSidecarTestExecutor implements TestExecutor {
@@ -139,7 +136,7 @@ public class GossipBlobSidecarTestExecutor implements TestExecutor {
     // starts, and the spec does not require message times to be monotonic.
     final UInt64[] validationTimeMs = {UInt64.ZERO};
     final GossipValidationHelper gossipValidationHelper =
-        createGossipValidationHelper(
+        GossipTestContext.createGossipValidationHelper(
             spec,
             ctx.recentChainData,
             ctx.metricsSystem,
@@ -185,43 +182,6 @@ public class GossipBlobSidecarTestExecutor implements TestExecutor {
       GossipTestContext.assertValidationResult(
           "blob sidecar " + message.getMessage(), message.getExpected(), result);
     }
-  }
-
-  private static GossipValidationHelper createGossipValidationHelper(
-      final Spec spec,
-      final RecentChainData recentChainData,
-      final StubMetricsSystem metricsSystem,
-      final Optional<Checkpoint> finalizedCheckpointOverride,
-      final Supplier<UInt64> validationTimeMs) {
-    return new GossipValidationHelper(spec, recentChainData, metricsSystem) {
-      @Override
-      public UInt64 getCurrentTimeMillis() {
-        return validationTimeMs.get();
-      }
-
-      @Override
-      public boolean currentFinalizedCheckpointIsAncestorOfBlock(
-          final UInt64 blockSlot, final Bytes32 blockParentRoot) {
-        if (finalizedCheckpointOverride.isEmpty()) {
-          return super.currentFinalizedCheckpointIsAncestorOfBlock(blockSlot, blockParentRoot);
-        }
-        // The production helper reads the finalized checkpoint from Store, but ref-test
-        // gives a fake checkpoint that cannot be committed there given that it doesn't
-        // have a block root.
-        // We preserve the production ancestry rule while substituting the fixture's
-        // checkpoint root.
-        final Checkpoint finalizedCheckpoint = finalizedCheckpointOverride.get();
-        if (blockSlot.isLessThanOrEqualTo(finalizedCheckpoint.getEpochStartSlot(spec))) {
-          return false;
-        }
-        return spec.getAncestor(
-                getForkChoiceStrategy(),
-                blockParentRoot,
-                finalizedCheckpoint.getEpochStartSlot(spec))
-            .map(ancestorRoot -> ancestorRoot.equals(finalizedCheckpoint.getRoot()))
-            .orElse(false);
-      }
-    };
   }
 
   @SuppressWarnings("unused")
