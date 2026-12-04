@@ -70,6 +70,9 @@ import tech.pegasys.teku.infrastructure.statediff.TreeDiff.ZeroedEntry;
  */
 public final class TreeDiffApplier {
 
+  /** The elements of a collection have {@code int} indices, so it holds no more than this. */
+  private static final long MAX_ELEMENT_COUNT = 1L << 31;
+
   private final SszContainerSchema<?> schema;
 
   public TreeDiffApplier(final SszContainerSchema<?> schema) {
@@ -233,50 +236,81 @@ public final class TreeDiffApplier {
    * The supernode {@code entry} references, holding {@code ssz}. Its root is computed from its
    * content when first needed, never taken from the entry.
    *
-   * @throws IllegalArgumentException when the field of the entry packs no supernodes of the entry's
-   *     depth, or {@code ssz} is not a whole number of elements or more than such a supernode holds
+   * <p>The field of the entry must pack a supernode of the entry's depth at the entry's gIndex: the
+   * supernode of elements the field can hold, in a group of its layout that has supernodes of that
+   * depth. A supernode anywhere else, or of another depth there, is not part of a tree of the
+   * schema. Hashing a supernode also takes time that doubles with each level of its depth, whatever
+   * it holds, so a depth the field does not pack must not reach one.
+   *
+   * @throws IllegalArgumentException when the field of the entry packs no supernode of the entry's
+   *     depth at the entry's gIndex, or {@code ssz} is not a whole number of elements or more than
+   *     such a supernode holds
    */
   private SszSuperNode referencedSupernode(final SupernodeEntry entry, final Bytes ssz) {
-    checkSupernodeDepth(entry);
-    return new SszSuperNode(entry.depth(), supernodeTemplate(entry.fieldIndex()), ssz);
-  }
-
-  /**
-   * Checks that the field of {@code entry} packs supernodes of the entry's depth. Hashing a
-   * supernode takes time that doubles with each level of its depth, whatever it holds, so a depth
-   * no supernode of the field has must not reach one.
-   */
-  private void checkSupernodeDepth(final SupernodeEntry entry) {
     final int fieldIndex = checkFieldIndex(entry.fieldIndex());
-    final Optional<SszSuperNodeLayout> layout =
-        schema.getChildSchema(fieldIndex) instanceof SszCollectionSchema<?, ?> collectionSchema
-            ? collectionSchema.getSuperNodeLayout()
-            : Optional.empty();
-    if (layout.isEmpty() || !packsSupernodesOfDepth(layout.get(), entry.depth())) {
+    if (!(schema.getChildSchema(fieldIndex) instanceof SszCollectionSchema<?, ?> collectionSchema)
+        || !packsSupernodeAt(
+            collectionSchema,
+            schema.getChildGeneralizedIndex(fieldIndex),
+            entry.gIndex(),
+            entry.depth())) {
       throw new IllegalArgumentException(
           "Field "
               + fieldIndex
-              + " packs no supernodes of depth "
+              + " has no supernode of depth "
               + entry.depth()
-              + ", referenced at gIndex "
+              + " at gIndex "
               + entry.gIndex());
     }
+    return new SszSuperNode(entry.depth(), collectionSchema.getSupernodeElementTemplate(), ssz);
   }
 
-  /** Whether a group of {@code layout} has supernodes of {@code depth}. */
-  private static boolean packsSupernodesOfDepth(final SszSuperNodeLayout layout, final int depth) {
-    if (depth <= 0) {
+  /**
+   * Whether {@code collectionSchema}, the schema of the field at {@code fieldGIndex}, packs a
+   * supernode of {@code depth} at {@code gIndex}.
+   */
+  private static boolean packsSupernodeAt(
+      final SszCollectionSchema<?, ?> collectionSchema,
+      final long fieldGIndex,
+      final long gIndex,
+      final int depth) {
+    final Optional<SszSuperNodeLayout> maybeLayout = collectionSchema.getSuperNodeLayout();
+    final long elementLimit = Math.min(collectionSchema.getMaxLength(), MAX_ELEMENT_COUNT);
+    if (maybeLayout.isEmpty() || elementLimit <= 0 || depth <= 0) {
       // The elements of a group of depth 0 have nodes of their own
       return false;
     }
-    // The groups are those of the elements: the last is the group of the last element there can be
-    final int lastGroup = layout.groupOf(Integer.MAX_VALUE);
+    final SszSuperNodeLayout layout = maybeLayout.get();
+    final int lastGroup = layout.groupOf((int) (elementLimit - 1));
     for (int group = 0; group <= lastGroup; group++) {
-      if (layout.superNodeDepth(group) == depth) {
+      if (layout.superNodeDepth(group) != depth) {
+        continue;
+      }
+      final long groupStart = layout.groupStart(group);
+      final long groupEnd = group < lastGroup ? layout.groupStart(group + 1) : elementLimit;
+      // The supernodes of a group are side by side at one level of the tree: the group has one at
+      // every gIndex from that of its first element to that of the last it can hold
+      final long first = supernodeGIndex(collectionSchema, fieldGIndex, groupStart, depth);
+      final long last = supernodeGIndex(collectionSchema, fieldGIndex, groupEnd - 1, depth);
+      if (Long.compareUnsigned(gIndex, first) >= 0 && Long.compareUnsigned(gIndex, last) <= 0) {
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * The gIndex of the supernode of {@code depth} holding the element {@code elementIndex} of the
+   * field at {@code fieldGIndex}: the node {@code depth} levels above the element.
+   */
+  private static long supernodeGIndex(
+      final SszCollectionSchema<?, ?> collectionSchema,
+      final long fieldGIndex,
+      final long elementIndex,
+      final int depth) {
+    return GIndexUtil.gIdxCompose(
+            fieldGIndex, collectionSchema.getChildGeneralizedIndex(elementIndex))
+        >>> depth;
   }
 
   private static Map<Bytes32, Bytes> loadSupernodes(
