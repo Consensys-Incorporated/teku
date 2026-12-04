@@ -568,10 +568,11 @@ public class ChainDataProvider {
             blockAndMetadataList -> {
               final boolean executionOptimistic =
                   blockAndMetadataList.stream().anyMatch(BlockAndMetaData::isExecutionOptimistic);
-              return new BlockHeadersResponse(
-                  executionOptimistic,
-                  combinedChainDataClient.isFinalized(actualSlot),
-                  blockAndMetadataList);
+              final boolean finalized =
+                  blockAndMetadataList.isEmpty()
+                      ? combinedChainDataClient.isFinalized(actualSlot)
+                      : blockAndMetadataList.stream().allMatch(BlockAndMetaData::isFinalized);
+              return new BlockHeadersResponse(executionOptimistic, finalized, blockAndMetadataList);
             });
   }
 

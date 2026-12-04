@@ -18,6 +18,7 @@ import static java.util.Collections.emptySet;
 import static java.util.stream.Collectors.toList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -71,6 +72,8 @@ import tech.pegasys.teku.spec.logic.common.util.BlockRewardCalculatorUtil;
 import tech.pegasys.teku.statetransition.lightclient.LightClientUpdateStore;
 import tech.pegasys.teku.storage.client.ChainDataUnavailableException;
 import tech.pegasys.teku.storage.client.RecentChainData;
+import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
+import tech.pegasys.teku.storage.storageSystem.StorageSystem;
 
 public class ChainDataProviderTestPhase0 extends AbstractChainDataProviderTest {
 
@@ -265,6 +268,49 @@ public class ChainDataProviderTestPhase0 extends AbstractChainDataProviderTest {
     BlockHeadersResponse results =
         safeJoin(provider.getBlockHeaders(Optional.empty(), Optional.of(slot)));
     assertThat(results.getData().get(0).getData().getSlot()).isEqualTo(slot);
+  }
+
+  @Test
+  void getBlockHeaders_shouldNotBeFinalizedWhenResponseIncludesNonCanonicalBlock() {
+    final StorageSystem storageWithForks =
+        InMemoryStorageSystemBuilder.create()
+            .specProvider(spec)
+            .storeNonCanonicalBlocks(true)
+            .build();
+    storageWithForks.chainUpdater().initializeGenesis();
+    final UInt64 slot = UInt64.valueOf(2);
+    final SignedBlockAndState forkBlock =
+        storageWithForks.chainBuilder().fork().generateBlockAtSlot(slot);
+    storageWithForks.chainUpdater().advanceChain(ONE);
+    final SignedBlockAndState canonicalBlock = storageWithForks.chainUpdater().advanceChain(slot);
+    storageWithForks.chainUpdater().saveBlock(forkBlock);
+    final UInt64 checkpointSlot = spec.computeStartSlotAtEpoch(ONE);
+    storageWithForks
+        .chainUpdater()
+        .updateBestBlock(storageWithForks.chainUpdater().advanceChain(checkpointSlot));
+    storageWithForks.chainUpdater().finalizeEpoch(ONE);
+    final ChainDataProvider provider =
+        new ChainDataProvider(
+            spec,
+            storageWithForks.recentChainData(),
+            storageWithForks.combinedChainDataClient(),
+            rewardCalculatorMock,
+            mockBlobSidecarReconstructionProvider,
+            mockBlobReconstructionProvider,
+            new LightClientUpdateStore(spec));
+
+    final BlockHeadersResponse result =
+        safeJoin(provider.getBlockHeaders(Optional.empty(), Optional.of(slot)));
+
+    assertThat(result.getData())
+        .extracting(header -> header.getData().getRoot(), BlockAndMetaData::isFinalized)
+        .containsExactlyInAnyOrder(
+            tuple(canonicalBlock.getRoot(), true), tuple(forkBlock.getRoot(), false));
+    assertThat(result.isFinalized()).isFalse();
+    assertThat(
+            safeJoin(provider.getBlockHeaders(Optional.empty(), Optional.of(checkpointSlot)))
+                .isFinalized())
+        .isTrue();
   }
 
   @Test
