@@ -894,6 +894,79 @@ public class CombinedChainDataClient {
     return getBlocksByRoots(recentChainData.getAllBlockRootsAtSlot(slot), chainHead);
   }
 
+  /**
+   * Returns the blocks whose parent is <code>parentRoot</code>. The children known to fork choice
+   * are returned whether canonical or not. A parent older than fork choice can only have its
+   * canonical child returned, since non-canonical blocks before finalization are not indexed by
+   * parent.
+   *
+   * @param parentRoot the block root of the parent
+   * @param chainHead the head of the chain used to decide which blocks are canonical
+   * @return the children of the parent, empty if it has none or is unknown
+   */
+  public SafeFuture<List<BlockAndMetaData>> getBlocksByParentRoot(
+      final Bytes32 parentRoot, final ChainHead chainHead) {
+    final List<Bytes32> recentChildren =
+        recentChainData
+            .getForkChoiceStrategy()
+            .map(
+                forkChoice ->
+                    forkChoice.getBlockData().stream()
+                        .filter(node -> node.getParentRoot().equals(parentRoot))
+                        .map(ProtoNodeData::getRoot)
+                        // Gloas tracks several fork choice nodes for one block
+                        .distinct()
+                        .toList())
+            .orElse(List.of());
+    if (!recentChildren.isEmpty() || recentChainData.containsBlock(parentRoot)) {
+      return getBlocksByRoots(recentChildren, chainHead);
+    }
+    final Optional<UInt64> finalizedBlockSlot = getFinalizedBlockSlot();
+    if (finalizedBlockSlot.isEmpty()) {
+      return completedFuture(List.of());
+    }
+    // The parent is not in fork choice, so its canonical child is finalized
+    return historicalChainData
+        .getFinalizedSlotByBlockRoot(parentRoot)
+        .thenCompose(
+            maybeParentSlot ->
+                maybeParentSlot
+                    .filter(parentSlot -> parentSlot.isLessThan(finalizedBlockSlot.get()))
+                    .map(
+                        parentSlot ->
+                            getFirstFinalizedBlockAfter(
+                                parentSlot, parentSlot.increment(), finalizedBlockSlot.get()))
+                    .orElse(completedFuture(Optional.empty())))
+        .thenApply(
+            maybeChild ->
+                maybeChild.stream()
+                    .filter(child -> child.getParentRoot().equals(parentRoot))
+                    .map(child -> toBlockAndMetaData(child, chainHead, true, true))
+                    .toList());
+  }
+
+  /**
+   * Returns the first finalized block after <code>parentSlot</code>, searching the slots from
+   * <code>fromSlot</code> to <code>toSlot</code>. The finalized block in effect at <code>toSlot
+   * </code> must be after <code>parentSlot</code>.
+   */
+  private SafeFuture<Optional<SignedBeaconBlock>> getFirstFinalizedBlockAfter(
+      final UInt64 parentSlot, final UInt64 fromSlot, final UInt64 toSlot) {
+    if (fromSlot.equals(toSlot)) {
+      return historicalChainData.getLatestFinalizedBlockAtSlot(toSlot);
+    }
+    final UInt64 midSlot = fromSlot.plus(toSlot.minus(fromSlot).dividedBy(2));
+    return historicalChainData
+        .getLatestFinalizedBlockAtSlot(midSlot)
+        .thenCompose(
+            maybeBlock -> {
+              if (maybeBlock.isPresent() && maybeBlock.get().getSlot().isGreaterThan(parentSlot)) {
+                return getFirstFinalizedBlockAfter(parentSlot, fromSlot, midSlot);
+              }
+              return getFirstFinalizedBlockAfter(parentSlot, midSlot.increment(), toSlot);
+            });
+  }
+
   public boolean isCanonicalBlock(
       final UInt64 slot, final Bytes32 blockRoot, final Bytes32 chainHeadRoot) {
     if (isFinalized(slot)) {

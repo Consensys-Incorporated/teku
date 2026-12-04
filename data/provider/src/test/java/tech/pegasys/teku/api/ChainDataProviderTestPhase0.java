@@ -18,6 +18,7 @@ import static java.util.Collections.emptySet;
 import static java.util.stream.Collectors.toList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -286,6 +287,99 @@ public class ChainDataProviderTestPhase0 extends AbstractChainDataProviderTest {
         provider.getBlockHeaders(Optional.empty(), Optional.empty());
     final BlockAndMetaData header = safeJoin(future).getData().get(0);
     assertThat(header.getData().getSlot()).isEqualTo(headSlot);
+  }
+
+  @Test
+  public void getBlockHeaders_shouldGetCanonicalAndNonCanonicalChildrenOfParentRoot() {
+    final ChainDataProvider provider = createChainDataProvider();
+    final ChainBuilder fork = storageSystem.chainBuilder().fork();
+    final SignedBlockAndState canonicalChild =
+        storageSystem.chainUpdater().advanceChain(bestBlock.getSlot().plus(1));
+    final SignedBlockAndState forkChild = fork.generateBlockAtSlot(bestBlock.getSlot().plus(2));
+    storageSystem.chainUpdater().saveBlock(forkChild);
+    storageSystem.chainUpdater().updateBestBlock(canonicalChild);
+
+    final BlockHeadersResponse results =
+        safeJoin(provider.getBlockHeaders(Optional.of(bestBlock.getRoot()), Optional.empty()));
+
+    assertThat(results.getData())
+        .extracting(header -> header.getData().getRoot(), BlockAndMetaData::isCanonical)
+        .containsExactlyInAnyOrder(
+            tuple(canonicalChild.getRoot(), true), tuple(forkChild.getRoot(), false));
+  }
+
+  @Test
+  public void getBlockHeaders_shouldFilterChildrenOfParentRootBySlot() {
+    final ChainDataProvider provider = createChainDataProvider();
+    final ChainBuilder fork = storageSystem.chainBuilder().fork();
+    final SignedBlockAndState canonicalChild =
+        storageSystem.chainUpdater().advanceChain(bestBlock.getSlot().plus(1));
+    final SignedBlockAndState forkChild = fork.generateBlockAtSlot(bestBlock.getSlot().plus(2));
+    storageSystem.chainUpdater().saveBlock(forkChild);
+    storageSystem.chainUpdater().updateBestBlock(canonicalChild);
+
+    final BlockHeadersResponse atForkSlot =
+        safeJoin(
+            provider.getBlockHeaders(
+                Optional.of(bestBlock.getRoot()), Optional.of(forkChild.getSlot())));
+    final BlockHeadersResponse atEmptySlot =
+        safeJoin(
+            provider.getBlockHeaders(
+                Optional.of(bestBlock.getRoot()), Optional.of(forkChild.getSlot().plus(1))));
+
+    assertThat(atForkSlot.getData())
+        .extracting(header -> header.getData().getRoot())
+        .containsExactly(forkChild.getRoot());
+    assertThat(atEmptySlot.getData()).isEmpty();
+  }
+
+  @Test
+  public void getBlockHeaders_shouldReturnNoChildrenOfHeadOrUnknownParentRoot() {
+    final ChainDataProvider provider = createChainDataProvider();
+
+    assertThat(
+            safeJoin(provider.getBlockHeaders(Optional.of(bestBlock.getRoot()), Optional.empty()))
+                .getData())
+        .isEmpty();
+    assertThat(
+            safeJoin(provider.getBlockHeaders(Optional.of(data.randomBytes32()), Optional.empty()))
+                .getData())
+        .isEmpty();
+  }
+
+  @Test
+  public void getBlockHeaders_shouldGetFinalizedChildOfParentRootPrunedFromForkChoice() {
+    final ChainDataProvider provider = createChainDataProvider();
+    // Genesis at slot 0, then blocks at slots 24, 25 and 40: finalizing 40 prunes the older ones
+    // from fork choice, so the child at 24 is found after the 23 empty slots in finalized storage
+    final SignedBlockAndState genesis = storageSystem.chainBuilder().getBlockAndStateAtSlot(0);
+    final SignedBlockAndState child = storageSystem.chainBuilder().getBlockAndStateAtSlot(24);
+    storageSystem.chainUpdater().advanceChain(25);
+    final SignedBlockAndState newFinalized = storageSystem.chainUpdater().advanceChain(40);
+    storageSystem.chainUpdater().updateBestBlock(newFinalized);
+    recentChainData.getUpdatableForkChoiceStrategy().orElseThrow().setPruneThreshold(0);
+    storageSystem.chainUpdater().finalizeEpoch(25);
+    assertThat(recentChainData.containsBlock(genesis.getRoot())).isFalse();
+    assertThat(recentChainData.containsBlock(child.getRoot())).isFalse();
+
+    final BlockHeadersResponse results =
+        safeJoin(provider.getBlockHeaders(Optional.of(genesis.getRoot()), Optional.empty()));
+
+    assertThat(results.getData())
+        .extracting(header -> header.getData().getRoot(), BlockAndMetaData::isCanonical)
+        .containsExactly(tuple(child.getRoot(), true));
+    assertThat(results.isFinalized()).isTrue();
+  }
+
+  private ChainDataProvider createChainDataProvider() {
+    return new ChainDataProvider(
+        spec,
+        recentChainData,
+        combinedChainDataClient,
+        rewardCalculatorMock,
+        mockBlobSidecarReconstructionProvider,
+        mockBlobReconstructionProvider,
+        new LightClientUpdateStore(spec));
   }
 
   @Test
