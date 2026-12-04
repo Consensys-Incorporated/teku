@@ -13,8 +13,6 @@
 
 package tech.pegasys.teku.statetransition.block;
 
-import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ACCEPT;
-
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -155,7 +153,7 @@ public class BlockManager extends Service
         blockValidator.initiateBroadcastValidation(block, broadcastValidationLevel);
 
     final SafeFuture<BlockImportResult> importResult =
-        doImportBlock(block, Optional.empty(), blockBroadcastValidator, origin, false);
+        doImportBlock(block, Optional.empty(), blockBroadcastValidator, origin, false, false);
 
     // we want to intercept any early import exceptions happening before the consensus validation is
     // completed
@@ -195,13 +193,23 @@ public class BlockManager extends Service
     validationResult.thenAccept(
         result -> {
           switch (result.code()) {
-            case ACCEPT, SAVE_FOR_FUTURE ->
+            case ACCEPT ->
                 doImportBlock(
                         block,
                         blockImportPerformance,
                         BlockBroadcastValidator.NOOP,
                         Optional.of(RemoteOrigin.GOSSIP),
-                        result.isSaveForFuture())
+                        result.isSaveForFuture(),
+                        true)
+                    .finish(err -> LOG.error("Failed to process received block.", err));
+            case SAVE_FOR_FUTURE ->
+                doImportBlock(
+                        block,
+                        blockImportPerformance,
+                        BlockBroadcastValidator.NOOP,
+                        Optional.of(RemoteOrigin.GOSSIP),
+                        result.isSaveForFuture(),
+                        false)
                     .finish(err -> LOG.error("Failed to process received block.", err));
 
             // block failed gossip validation, let's drop it from the pool, so it won't be served
@@ -244,7 +252,7 @@ public class BlockManager extends Service
     // Check if any pending blocks can now be imported
     final List<SignedBeaconBlock> children =
         pendingBlockPool.removeBlocksWaitingForParent(block.getRoot());
-    children.forEach(this::importBlockIgnoringResult);
+    children.forEach((b) -> importBlockIgnoringResult(b, false));
   }
 
   @Override
@@ -276,12 +284,19 @@ public class BlockManager extends Service
           parentExecutionPayloadDependency::parentExecutionBlockHash,
           parentExecutionPayloadDependency::parentBeaconBlockRoot);
     }
-    blocksToRetry.forEach(this::importBlockIgnoringResult);
+    blocksToRetry.forEach((b) -> importBlockIgnoringResult(b, false));
   }
 
-  private void importBlockIgnoringResult(final SignedBeaconBlock block) {
+  private void importBlockIgnoringResult(
+      final SignedBeaconBlock block, final boolean isBlockProposerAndSignatureVerified) {
     // we don't care about origin here because flow calls this function for retries only
-    doImportBlock(block, Optional.empty(), BlockBroadcastValidator.NOOP, Optional.empty(), false)
+    doImportBlock(
+            block,
+            Optional.empty(),
+            BlockBroadcastValidator.NOOP,
+            Optional.empty(),
+            false,
+            isBlockProposerAndSignatureVerified)
         .finishStackTrace();
   }
 
@@ -299,14 +314,14 @@ public class BlockManager extends Service
           .thenAccept(
               result -> {
                 if (result.isIgnoreAlreadySeen()) {
-                  importBlockIgnoringResult(futureBlock.block());
+                  importBlockIgnoringResult(futureBlock.block(), false);
                 } else if (result.isIgnoreEquivocationDetected()) {
                   blockEventsListener.removeAllForBlock(futureBlock.block().getSlotAndBlockRoot());
                 }
               })
           .finishError(LOG);
     } else {
-      importBlockIgnoringResult(futureBlock.block());
+      importBlockIgnoringResult(futureBlock.block(), false);
     }
   }
 
@@ -315,7 +330,8 @@ public class BlockManager extends Service
       final Optional<BlockImportPerformance> blockImportPerformance,
       final BlockBroadcastValidator blockBroadcastValidator,
       final Optional<RemoteOrigin> origin,
-      final boolean needsGossipValidationOnRetry) {
+      final boolean needsGossipValidationOnRetry,
+      final boolean isBlockProposerAndSignatureVerified) {
     return handleInvalidBlock(block)
         .or(() -> handleKnownBlock(block))
         .orElseGet(
@@ -325,7 +341,8 @@ public class BlockManager extends Service
                         blockImportPerformance,
                         blockBroadcastValidator,
                         origin,
-                        needsGossipValidationOnRetry)
+                        needsGossipValidationOnRetry,
+                        isBlockProposerAndSignatureVerified)
                     .thenPeek(
                         result -> lateBlockImportCheck(blockImportPerformance, block, result)));
   }
@@ -368,9 +385,11 @@ public class BlockManager extends Service
       final Optional<BlockImportPerformance> blockImportPerformance,
       final BlockBroadcastValidator blockBroadcastValidator,
       final Optional<RemoteOrigin> origin,
-      final boolean needsGossipValidationOnRetry) {
+      final boolean needsGossipValidationOnRetry,
+      final boolean isBlockProposerAndSignatureVerified) {
     blockEventsListener.onNewBlock(block, origin);
-    preImportBlockSubscribers.deliver(l -> l.onNewBlock(block, origin));
+    preImportBlockSubscribers.deliver(
+        l -> l.onNewBlock(block, origin, isBlockProposerAndSignatureVerified));
 
     return blockImporter
         .importBlock(block, blockImportPerformance, blockBroadcastValidator)
@@ -390,7 +409,7 @@ public class BlockManager extends Service
                     // conditions between performing the check and the parent importing.
                     if (recentChainData.containsBlock(block.getParentRoot())) {
                       pendingBlockPool.remove(block);
-                      importBlockIgnoringResult(block);
+                      importBlockIgnoringResult(block, false);
                     }
                   }
                   case UNKNOWN_PARENT_EXECUTION_PAYLOAD -> {
@@ -475,7 +494,7 @@ public class BlockManager extends Service
     }
 
     if (isParentExecutionPayloadAvailable(parentExecutionPayloadDependency)) {
-      pendingBlockPool.remove(block).ifPresent(this::importBlockIgnoringResult);
+      pendingBlockPool.remove(block).ifPresent((b) -> importBlockIgnoringResult(b, false));
     } else if (added) {
       requiredParentExecutionPayloadSubscribers.deliver(
           RequiredParentExecutionPayloadSubscriber::onRequiredParentExecutionPayload,
@@ -573,7 +592,10 @@ public class BlockManager extends Service
   }
 
   public interface PreImportBlockListener {
-    void onNewBlock(SignedBeaconBlock block, Optional<RemoteOrigin> remoteOrigin);
+    void onNewBlock(
+        SignedBeaconBlock block,
+        Optional<RemoteOrigin> remoteOrigin,
+        boolean isBlockProposerAndSignatureVerified);
   }
 
   public interface RequiredParentExecutionPayloadSubscriber {
