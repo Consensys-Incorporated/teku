@@ -12,6 +12,7 @@
 - The light client server is now enabled by default. Use `--Xlight-client-server-enabled=false` to disable it. [#11811](https://github.com/Consensys-Incorporated/teku/pull/11811)
 
 ### Bug Fixes
+- An attester slashing gossiped again after a slashing of more than 10,000 validators was accepted is now ignored. The set of seen attester slashing indices could not hold all indices of such a slashing.
 - `DataColumnSidecarsByRange` requests with an empty column list now get an empty response, whatever their count.
 - `BlobSidecarsByRoot` requests longer than the spec limit are now rejected before they are read.
 - `admin weak-subjectivity` subcommands no longer reset the recorded data storage mode of an existing database to `prune`.
