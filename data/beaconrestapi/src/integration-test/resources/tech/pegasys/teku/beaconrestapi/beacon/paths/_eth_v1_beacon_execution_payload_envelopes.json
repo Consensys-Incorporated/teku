@@ -73,6 +73,18 @@
               },
               {
                 "$ref": "#/components/schemas/SignedExecutionPayloadEnvelope"
+              },
+              {
+                "$ref": "#/components/schemas/SignedExecutionPayloadEnvelopeContentsEip8483"
+              },
+              {
+                "$ref": "#/components/schemas/SignedExecutionPayloadEnvelopeEip8483"
+              },
+              {
+                "$ref": "#/components/schemas/SignedExecutionPayloadEnvelopeContentsPq"
+              },
+              {
+                "$ref": "#/components/schemas/SignedExecutionPayloadEnvelopePq"
               }
             ]
           }
