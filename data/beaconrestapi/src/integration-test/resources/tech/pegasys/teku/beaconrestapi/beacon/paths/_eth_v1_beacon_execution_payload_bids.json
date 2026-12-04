@@ -6,6 +6,7 @@
     "description" : "Instructs the beacon node to broadcast a signed execution payload bid to the beacon network. The beacon node performs gossip validation before broadcasting.",
     "parameters" : [ {
       "name" : "Eth-Consensus-Version",
+      "required" : true,
       "in" : "header",
       "schema" : {
         "type" : "string",
@@ -27,6 +28,8 @@
             "type" : "object",
             "oneOf" : [ {
               "$ref" : "#/components/schemas/SignedExecutionPayloadBid"
+            }, {
+              "$ref" : "#/components/schemas/SignedExecutionPayloadBidPq"
             } ]
           }
         }

@@ -14,24 +14,30 @@
 package tech.pegasys.teku.beaconrestapi.handlers.v1.beacon;
 
 import static tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.ETH_CONSENSUS_VERSION_TYPE;
-import static tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.MilestoneDependentTypesUtil.getSchemaDefinitionForAllSupportedMilestones;
+import static tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.MilestoneDependentTypesUtil.getMultipleSchemaDefinitionFromMilestone;
 import static tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.MilestoneDependentTypesUtil.headerBasedSelector;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_BAD_REQUEST;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
+import static tech.pegasys.teku.infrastructure.http.RestApiConstants.HEADER_CONSENSUS_VERSION;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.TAG_BEACON;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletionException;
 import tech.pegasys.teku.api.DataProvider;
 import tech.pegasys.teku.api.ValidatorDataProvider;
+import tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.MilestoneDependentTypesUtil.ConditionalSchemaGetter;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.AsyncApiResponse;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.EndpointMetadata;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiEndpoint;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiRequest;
+import tech.pegasys.teku.infrastructure.restapi.openapi.request.HeaderBasedOctetStreamRequestContentTypeDefinition;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBidSchema;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionCache;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 
 public class PostPublishExecutionPayloadBid extends RestApiEndpoint {
@@ -81,33 +87,43 @@ public class PostPublishExecutionPayloadBid extends RestApiEndpoint {
                 + "network. The beacon node performs gossip validation before broadcasting.")
         .tags(TAG_BEACON)
         .requestBodyType(
-            getSchemaDefinitionForAllSupportedMilestones(
+            // The bid's type changes in later milestones (PQ's is XMSS-signed), so every
+            // Gloas-and-later type is listed and the consensus version selects one of them
+            getMultipleSchemaDefinitionFromMilestone(
                 schemaDefinitionCache,
                 "SignedExecutionPayloadBid",
-                __ ->
-                    SchemaDefinitionsGloas.required(
-                            schemaDefinitionCache.getSchemaDefinition(SpecMilestone.GLOAS))
-                        .getSignedExecutionPayloadBidSchema(),
-                (bid, milestone) -> milestone.isGreaterThanOrEqualTo(SpecMilestone.GLOAS)),
+                List.of(
+                    new ConditionalSchemaGetter<SignedExecutionPayloadBid>(
+                        (bid, milestone) ->
+                            schemaDefinitionCache
+                                .milestoneAtSlot(bid.getMessage().getSlot())
+                                .equals(milestone),
+                        SpecMilestone.GLOAS,
+                        PostPublishExecutionPayloadBid::getBidSchema))),
             context ->
                 headerBasedSelector(
                     context.getHeaders(),
                     schemaDefinitionCache,
-                    __ ->
-                        SchemaDefinitionsGloas.required(
-                                schemaDefinitionCache.getSchemaDefinition(SpecMilestone.GLOAS))
-                            .getSignedExecutionPayloadBidSchema()),
-            bytes ->
-                SchemaDefinitionsGloas.required(
-                        schemaDefinitionCache.getSchemaDefinition(SpecMilestone.GLOAS))
-                    .getSignedExecutionPayloadBidSchema()
-                    .sszDeserialize(bytes))
-        .header(
+                    PostPublishExecutionPayloadBid::getBidSchema),
+            HeaderBasedOctetStreamRequestContentTypeDefinition.parseBytes(
+                // Selected first, so a malformed body isn't reported as a bad header
+                (bytes, headers) ->
+                    headerBasedSelector(
+                            schemaDefinitionCache,
+                            Optional.ofNullable(headers.get(HEADER_CONSENSUS_VERSION)),
+                            (__, schemaDefinitions) -> getBidSchema(schemaDefinitions))
+                        .sszDeserialize(bytes)))
+        .headerRequired(
             ETH_CONSENSUS_VERSION_TYPE.withDescription(
                 "Version of the signed execution payload bid being submitted."))
         .response(
             SC_OK, "Signed execution payload bid has been successfully validated and broadcast.")
         .withBadRequestResponse(Optional.of("Invalid execution payload bid."))
         .build();
+  }
+
+  private static SignedExecutionPayloadBidSchema getBidSchema(
+      final SchemaDefinitions schemaDefinitions) {
+    return SchemaDefinitionsGloas.required(schemaDefinitions).getSignedExecutionPayloadBidSchema();
   }
 }
