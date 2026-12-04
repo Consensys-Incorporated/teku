@@ -416,7 +416,7 @@ class TreeDifferTest {
   }
 
   @Test
-  void appliedSupernodeTakesItsRootFromTheEntryInsteadOfHashingItsContent() {
+  void appliedSupernodeIsHashedFromItsContentNotGivenTheRootOfItsEntry() {
     final TreeNode target =
         SyntheticState.appendValidators(BASE, new Random(2), 1 << SUPERNODE_DEPTH);
     final TreeDiff diff = diff(BASE, target);
@@ -433,11 +433,47 @@ class TreeDifferTest {
             diff,
             hashes -> hashes.stream().collect(Collectors.toMap(hash -> hash, hash -> tampered)));
 
-    // The content is trusted to match its store key, so tampering goes unnoticed by the root
+    // The content is not trusted to match its store key: the roots computed over it show that it
+    // does not
     assertThat(applied.get(entry.gIndex())).isInstanceOf(SszSuperNode.class);
     assertThat(((SszSuperNode) applied.get(entry.gIndex())).getData()).isEqualTo(tampered);
-    assertThat(applied.get(entry.gIndex()).hashTreeRoot()).isEqualTo(entry.hash());
-    assertThat(applied.hashTreeRoot()).isEqualTo(target.hashTreeRoot());
+    assertThat(applied.get(entry.gIndex()).hashTreeRoot()).isNotEqualTo(entry.hash());
+    assertThat(applied.hashTreeRoot()).isNotEqualTo(target.hashTreeRoot());
+  }
+
+  @Test
+  void applyRejectsASupernodeOfADepthItsFieldDoesNotPack() {
+    final TreeNode defaultTree = SCHEMA.getDefaultTree();
+    final SupernodeEntry entry = diff(defaultTree, BASE).supernodes().getFirst();
+    assertThat(entry.depth()).isEqualTo(SUPERNODE_DEPTH);
+
+    // Hashing a supernode takes time that doubles with each level of its depth, whatever it holds
+    for (final int depth : new int[] {-1, 0, SUPERNODE_DEPTH - 1, SUPERNODE_DEPTH + 1, 40}) {
+      final TreeDiff corrupt =
+          onlySupernodes(
+              new SupernodeEntry(entry.fieldIndex(), entry.gIndex(), depth, entry.hash()));
+
+      assertThatThrownBy(() -> TestTreeDiffs.apply(applier, defaultTree, corrupt, source))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("depth " + depth);
+    }
+  }
+
+  @Test
+  void applyRejectsASupernodeOfAFieldThatPacksNone() {
+    final TreeNode defaultTree = SCHEMA.getDefaultTree();
+    final SupernodeEntry entry = diff(defaultTree, BASE).supernodes().getFirst();
+    final TreeDiff corrupt =
+        onlySupernodes(
+            new SupernodeEntry(BALANCES, fieldGIndex(BALANCES), entry.depth(), entry.hash()));
+
+    assertThatThrownBy(() -> TestTreeDiffs.apply(applier, defaultTree, corrupt, source))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Field " + BALANCES);
+  }
+
+  private static TreeDiff onlySupernodes(final SupernodeEntry... supernodes) {
+    return new TreeDiff(List.of(), List.of(supernodes), List.of(), List.of(), List.of(), List.of());
   }
 
   @Test

@@ -32,6 +32,7 @@ import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.MutableBytes;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszCollectionSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszContainerSchema;
+import tech.pegasys.teku.infrastructure.ssz.schema.SszSuperNodeLayout;
 import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszUInt64ListSchema;
 import tech.pegasys.teku.infrastructure.ssz.tree.BranchNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.GIndexUtil;
@@ -61,8 +62,11 @@ import tech.pegasys.teku.infrastructure.statediff.TreeDiff.ZeroedEntry;
  *
  * <p>The supernodes a diff references are loaded from the {@link SupernodeSource} passed with each
  * application, all those of one diff in one {@link SupernodeSource#loadAll} call. A supernode is
- * stored under its hash tree root, so it is rebuilt with that root instead of rehashing its
- * content. An applier holds no per-application state and can be shared by any number of sources.
+ * stored under its hash tree root, but a rebuilt supernode is not given that root: like every other
+ * node it has none until one is computed over the tree, from its content. A caller that checks the
+ * root of the result against the root it expects therefore checks the content of every supernode
+ * too, at the cost of hashing it. An applier holds no per-application state and can be shared by
+ * any number of sources.
  */
 public final class TreeDiffApplier {
 
@@ -128,10 +132,7 @@ public final class TreeDiffApplier {
       if (ssz == null) {
         throw new MissingSupernodeException(entry.hash());
       }
-      superNodes.put(
-          entry.gIndex(),
-          SszSuperNode.createWithKnownRoot(
-              entry.depth(), supernodeTemplate(entry.fieldIndex()), ssz, entry.hash()));
+      superNodes.put(entry.gIndex(), referencedSupernode(entry, ssz));
     }
     for (final PatchEntry entry : diff.patches()) {
       superNodes.put(entry.gIndex(), patchedSupernode(base, entry));
@@ -146,8 +147,8 @@ public final class TreeDiffApplier {
   }
 
   /**
-   * The supernode {@code entry} makes of the supernode at its gIndex in {@code base}. Its root is
-   * computed from its content when first needed, so the state root check covers it.
+   * The supernode {@code entry} makes of the supernode at its gIndex in {@code base}. Like that of
+   * a referenced supernode, its root is computed from its content when first needed.
    *
    * @throws IllegalArgumentException when {@code base} holds no supernode of the entry's depth
    *     there, the entry would shrink it or its elements do not have the field's element size
@@ -225,8 +226,57 @@ public final class TreeDiffApplier {
    * @throws IllegalArgumentException when {@code ssz} cannot be the content of such a supernode
    */
   public Bytes32 computeSupernodeRoot(final SupernodeEntry entry, final Bytes ssz) {
-    return new SszSuperNode(entry.depth(), supernodeTemplate(entry.fieldIndex()), ssz)
-        .hashTreeRoot();
+    return referencedSupernode(entry, ssz).hashTreeRoot();
+  }
+
+  /**
+   * The supernode {@code entry} references, holding {@code ssz}. Its root is computed from its
+   * content when first needed, never taken from the entry.
+   *
+   * @throws IllegalArgumentException when the field of the entry packs no supernodes of the entry's
+   *     depth, or {@code ssz} is not a whole number of elements or more than such a supernode holds
+   */
+  private SszSuperNode referencedSupernode(final SupernodeEntry entry, final Bytes ssz) {
+    checkSupernodeDepth(entry);
+    return new SszSuperNode(entry.depth(), supernodeTemplate(entry.fieldIndex()), ssz);
+  }
+
+  /**
+   * Checks that the field of {@code entry} packs supernodes of the entry's depth. Hashing a
+   * supernode takes time that doubles with each level of its depth, whatever it holds, so a depth
+   * no supernode of the field has must not reach one.
+   */
+  private void checkSupernodeDepth(final SupernodeEntry entry) {
+    final int fieldIndex = checkFieldIndex(entry.fieldIndex());
+    final Optional<SszSuperNodeLayout> layout =
+        schema.getChildSchema(fieldIndex) instanceof SszCollectionSchema<?, ?> collectionSchema
+            ? collectionSchema.getSuperNodeLayout()
+            : Optional.empty();
+    if (layout.isEmpty() || !packsSupernodesOfDepth(layout.get(), entry.depth())) {
+      throw new IllegalArgumentException(
+          "Field "
+              + fieldIndex
+              + " packs no supernodes of depth "
+              + entry.depth()
+              + ", referenced at gIndex "
+              + entry.gIndex());
+    }
+  }
+
+  /** Whether a group of {@code layout} has supernodes of {@code depth}. */
+  private static boolean packsSupernodesOfDepth(final SszSuperNodeLayout layout, final int depth) {
+    if (depth <= 0) {
+      // The elements of a group of depth 0 have nodes of their own
+      return false;
+    }
+    // The groups are those of the elements: the last is the group of the last element there can be
+    final int lastGroup = layout.groupOf(Integer.MAX_VALUE);
+    for (int group = 0; group <= lastGroup; group++) {
+      if (layout.superNodeDepth(group) == depth) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static Map<Bytes32, Bytes> loadSupernodes(

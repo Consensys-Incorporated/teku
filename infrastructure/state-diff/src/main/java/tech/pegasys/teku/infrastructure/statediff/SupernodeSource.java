@@ -20,7 +20,10 @@ import org.apache.tuweni.bytes.Bytes32;
 
 /**
  * Loads the content of the supernodes referenced by hash from a {@link TreeDiff}. The hash is the
- * supernode's hash tree root, and {@link TreeDiffApplier} trusts the loaded content to match it.
+ * supernode's hash tree root. {@link TreeDiffApplier} does not trust the loaded content to match
+ * it: the root of the tree it builds is computed from that content, so it is the caller's check of
+ * that root that tells content apart from what was stored under the hash. A source need not check
+ * it.
  */
 @FunctionalInterface
 public interface SupernodeSource {
