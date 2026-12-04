@@ -413,6 +413,10 @@ public class StateDiffDagTransaction {
    * transaction: a pruned node is garbage either way, and throwing would fail every retry of the
    * storage update that prunes it. Its supernodes keep a reference too many: a leak, never a
    * missing supernode.
+   *
+   * <p>A node this transaction wrote can be deleted too: its put is followed by a delete of the
+   * same key, which every store resolves as deleted, and the references it added are released, so a
+   * supernode only it referenced is never stored.
    */
   public void deleteNodes(final Collection<Bytes32> blockRoots) {
     checkOpen();
@@ -482,8 +486,9 @@ public class StateDiffDagTransaction {
       final UInt64 lastEpoch) {
     if (reader.getEncodedNode(blockRoot).isPresent()) {
       releaseReferencesTolerantly(blockRoot);
-      // Forgotten rather than deleted, since it is put again below: a delete and a put of one key
-      // in one batch is not ordered by every store
+      // Forgotten rather than deleted, since it is put again below: a delete followed by a put of
+      // one key in one batch loses the put in the in-memory store, which applies its deletes last
+      // (RocksDB and LevelDB apply a batch in order)
       setNode(blockRoot, Optional.empty());
     }
     writeNode(

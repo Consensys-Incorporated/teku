@@ -470,6 +470,61 @@ class StateDiffDagTest {
   }
 
   @Test
+  void deleteNodesCancelsNodesWrittenInTheSameTransaction() {
+    buildChain(1);
+    final Bytes32 retained = dataStructureUtil.randomBytes32();
+    final Bytes32 sharing = dataStructureUtil.randomBytes32();
+    final Bytes32 alone = dataStructureUtil.randomBytes32();
+    final Set<Bytes32> sharedHashes = new HashSet<>();
+    final Set<Bytes32> unsharedHashes = new HashSet<>();
+
+    update(
+        tx -> {
+          tx.writeNode(retained, states.get(0), epoch(0), epoch(0), List.of(), false);
+          // A second snapshot of the same state references the supernodes of the first
+          tx.writeNode(sharing, states.get(0), epoch(0), epoch(0), List.of(retained), true);
+          // A snapshot of a state with another validator references a supernode of its own
+          tx.writeNode(
+              alone,
+              withChangedValidator(states.get(0)),
+              epoch(0),
+              epoch(0),
+              List.of(retained),
+              true);
+          sharedHashes.addAll(supernodeHashes(tx, sharing));
+          unsharedHashes.addAll(supernodeHashes(tx, alone));
+          unsharedHashes.removeAll(sharedHashes);
+
+          tx.deleteNodes(List.of(sharing, alone));
+
+          assertThat(tx.hasNode(sharing)).isFalse();
+          assertThat(tx.hasNode(alone)).isFalse();
+        });
+
+    assertThat(dao.getStateDiffNode(sharing)).isEmpty();
+    assertThat(dao.getStateDiffNode(alone)).isEmpty();
+    assertThat(dag.baseCache().find(sharing)).isEmpty();
+    assertThat(dag.baseCache().find(alone)).isEmpty();
+    // The retained node keeps the one reference to each supernode it shared
+    assertThat(sharedHashes).isNotEmpty().isEqualTo(supernodeHashes(retained));
+    for (final Bytes32 hash : sharedHashes) {
+      assertThat(dao.getStateSupernodeRefCount(hash)).contains(UInt64.ONE);
+      assertThat(dao.getStateSupernode(hash)).isPresent();
+    }
+    // A supernode only a cancelled node referenced is never stored
+    assertThat(unsharedHashes).isNotEmpty();
+    for (final Bytes32 hash : unsharedHashes) {
+      assertThat(dao.getStateSupernodeRefCount(hash)).isEmpty();
+      assertThat(dao.getStateSupernode(hash)).isEmpty();
+    }
+    assertThat(nodeCount("deleted")).isEqualTo(2);
+    assertThat(supernodeOps("inserted")).isEqualTo(sharedHashes.size());
+    assertThat(supernodeOps("deleted")).isZero();
+    assertReconstructs(retained, states.get(0));
+    assertDagConsistent();
+  }
+
+  @Test
   void retainFinalizedChainKeepsOnlyAnchorChain() {
     buildChain(40);
     writeEpochs(0, 39);
@@ -1752,9 +1807,9 @@ class StateDiffDagTest {
   }
 
   @Test
-  void windowWhoseOldestChainCannotBeLoadedKeepsEverythingAndItsStart() {
-    buildChain(21);
-    writeEpochs(0, 20);
+  void windowWhoseOldestChainCannotBeLoadedKeepsEverythingUntilALaterOldestChainLoads() {
+    buildChain(33);
+    writeEpochs(0, 32);
     retainWindow(Optional.empty(), 5);
     // Node 17 is lost: node 20's chain cannot be loaded
     updateDao(updater -> updater.deleteStateDiffNode(roots.get(17)));
@@ -1774,8 +1829,63 @@ class StateDiffDagTest {
           .asString()
           .contains("oldest retained state diff node " + roots.get(20));
     }
-    assertStoredEpochs(union(range(0, 16), range(18, 20)));
+    assertStoredEpochs(union(range(0, 16), range(18, 32)));
     assertThat(dao.getStateDiffWindowStart()).contains(epoch(5));
+
+    // A later finalization moves the window to epoch 32, whose chain 32 -> 16 -> 0 does not lead
+    // through the lost node: everything the failed move kept is deleted now
+    update(
+        tx ->
+            tx.retainFinalizedChain(
+                Optional.empty(),
+                roots.get(32),
+                List.of(),
+                FinalizedRetention.window(
+                    epoch(32), Optional.of(roots.get(5)), roots.subList(5, 33))));
+
+    assertThat(dag.reconstructionChain(dao, roots.get(32)))
+        .containsExactly(roots.get(32), roots.get(16), roots.get(0));
+    assertStoredEpochs(Set.of(0, 16, 32));
+    assertThat(dao.getStateDiffWindowStart()).contains(epoch(32));
+    assertThat(dag.verify(dao, NOT_CHECKED).nodesWithMissingParent()).isEmpty();
+    assertReconstructs(32);
+  }
+
+  @Test
+  void windowWhoseOldestNodeCannotBeDecodedDeletesItOnceALaterOldestChainLoads() {
+    buildChain(33);
+    writeEpochs(0, 32);
+    retainWindow(Optional.empty(), 5);
+    corruptHeader(roots.get(20));
+
+    // The oldest retained node itself cannot be decoded, then the node of a chain through it
+    for (final int start : List.of(20, 21)) {
+      update(
+          tx ->
+              tx.retainFinalizedChain(
+                  Optional.empty(),
+                  roots.get(start),
+                  List.of(),
+                  FinalizedRetention.window(
+                      epoch(start), Optional.of(roots.get(5)), roots.subList(5, start + 1))));
+
+      assertStoredEpochs(range(0, 32));
+      assertThat(dao.getStateDiffWindowStart()).contains(epoch(5));
+    }
+
+    update(
+        tx ->
+            tx.retainFinalizedChain(
+                Optional.empty(),
+                roots.get(32),
+                List.of(),
+                FinalizedRetention.window(
+                    epoch(32), Optional.of(roots.get(5)), roots.subList(5, 33))));
+
+    assertStoredEpochs(Set.of(0, 16, 32));
+    assertThat(dao.getStateDiffWindowStart()).contains(epoch(32));
+    assertThat(nodeCount("deleted_corrupt")).isEqualTo(1);
+    assertReconstructs(32);
   }
 
   @Test
