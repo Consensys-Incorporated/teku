@@ -468,6 +468,14 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
   }
 
   @Override
+  public void removeBlock(final SignedBeaconBlock block) {
+    final DataColumnSamplingTracker tracker = recentlySampledColumnsByRoot.get(block.getRoot());
+    if (tracker != null) {
+      tracker.removeBlock(block);
+    }
+  }
+
+  @Override
   public void enableBlockImportOnCompletion(final SignedBeaconBlock block) {
     final DataColumnSamplingTracker tracker = recentlySampledColumnsByRoot.get(block.getRoot());
     if (tracker == null) {

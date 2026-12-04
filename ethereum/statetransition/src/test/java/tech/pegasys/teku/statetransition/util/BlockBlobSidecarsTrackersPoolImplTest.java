@@ -360,6 +360,33 @@ public class BlockBlobSidecarsTrackersPoolImplTest {
   }
 
   @Test
+  public void removeBlock_shouldKeepBlobSidecarsForCorrectlySignedCopy() {
+    final SignedBeaconBlock block =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(currentSlot, 2);
+    final SignedBeaconBlock wronglySignedBlock =
+        SignedBeaconBlock.create(spec, block.getMessage(), dataStructureUtil.randomSignature());
+    final List<BlobSidecar> blobSidecars = dataStructureUtil.randomBlobSidecarsForBlock(block);
+    blobSidecars.forEach(
+        blobSidecar ->
+            blockBlobSidecarsTrackersPool.onNewBlobSidecar(blobSidecar, RemoteOrigin.GOSSIP));
+    blockBlobSidecarsTrackersPool.onNewBlock(wronglySignedBlock, Optional.of(RemoteOrigin.RPC));
+
+    blockBlobSidecarsTrackersPool.removeBlock(wronglySignedBlock);
+
+    // the correctly signed copy is not considered known, so it can be fetched
+    assertThat(blockBlobSidecarsTrackersPool.containsBlock(block.getRoot())).isFalse();
+    assertBlobSidecarsCount(2);
+
+    // and it's available without its blob sidecars being supplied again
+    blockBlobSidecarsTrackersPool.onNewBlock(block, Optional.of(RemoteOrigin.RPC));
+    final BlockBlobSidecarsTracker tracker =
+        blockBlobSidecarsTrackersPool.getOrCreateBlockBlobSidecarsTracker(block);
+    assertThat(tracker.getBlock()).contains(block);
+    assertThat(tracker.getCompletionFuture()).isCompleted();
+    assertThat(tracker.getBlobSidecars().values()).containsExactlyElementsOf(blobSidecars);
+  }
+
+  @Test
   public void twoOnNewBlobSidecar_addTrackerWithBothBlobSidecars() {
     final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(currentSlot);
 

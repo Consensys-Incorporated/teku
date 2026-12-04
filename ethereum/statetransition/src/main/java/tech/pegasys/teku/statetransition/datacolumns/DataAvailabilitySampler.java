@@ -72,6 +72,9 @@ public interface DataAvailabilitySampler
         public void removeAllForBlock(final SlotAndBlockRoot slotAndBlockRoot) {}
 
         @Override
+        public void removeBlock(final SignedBeaconBlock block) {}
+
+        @Override
         public void onExecutionPayloadImported(final SlotAndBlockRoot slotAndBlockRoot) {}
 
         @Override

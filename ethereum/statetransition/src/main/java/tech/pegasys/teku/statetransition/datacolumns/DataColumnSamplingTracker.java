@@ -83,6 +83,11 @@ record DataColumnSamplingTracker(
     return true;
   }
 
+  /** Removes the block, if it's this signed block, keeping what's collected for its root. */
+  public void removeBlock(final SignedBeaconBlock block) {
+    this.block.updateAndGet(current -> current.filter(tracked -> !tracked.equals(block)));
+  }
+
   boolean enableBlockImportOnCompletion() {
     return blockImportOnCompletionEnabled.compareAndSet(false, true);
   }

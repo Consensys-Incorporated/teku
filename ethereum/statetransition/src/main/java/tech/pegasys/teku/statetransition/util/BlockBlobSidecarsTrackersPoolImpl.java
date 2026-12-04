@@ -366,6 +366,14 @@ public class BlockBlobSidecarsTrackersPoolImpl extends AbstractIgnoringFutureHis
     }
   }
 
+  @Override
+  public synchronized void removeBlock(final SignedBeaconBlock block) {
+    final BlockBlobSidecarsTracker tracker = blockBlobSidecarsTrackers.get(block.getRoot());
+    if (tracker != null) {
+      tracker.removeBlock(block);
+    }
+  }
+
   @VisibleForTesting
   BlockBlobSidecarsTracker getBlobSidecarsTracker(final SlotAndBlockRoot slotAndBlockRoot) {
     return blockBlobSidecarsTrackers.get(slotAndBlockRoot.getBlockRoot());

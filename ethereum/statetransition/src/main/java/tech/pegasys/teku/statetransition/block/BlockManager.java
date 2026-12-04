@@ -437,8 +437,9 @@ public class BlockManager extends Service
                     if (isCausedByInvalidProposerSignature(result)) {
                       // The block root doesn't commit to the proposer signature, so a correctly
                       // signed copy of this block shares its root: only drop this copy, without
-                      // marking the root (and its descendants) as invalid
-                      blockEventsListener.removeAllForBlock(block.getSlotAndBlockRoot());
+                      // marking the root (and its descendants) as invalid or dropping what's
+                      // tracked for it, such as sidecars
+                      blockEventsListener.removeBlock(block);
                     } else {
                       dropInvalidBlock(block, result);
                     }

@@ -463,6 +463,37 @@ public class DasSamplerBasicTest {
   }
 
   @Test
+  void removeBlock_shouldNotCancelSamplingForCorrectlySignedCopy() {
+    final SignedBeaconBlock block =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1);
+    final SignedBeaconBlock wronglySignedBlock =
+        SignedBeaconBlock.create(SPEC, block.getMessage(), dataStructureUtil.randomSignature());
+    when(retriever.retrieve(any())).thenReturn(new SafeFuture<>());
+
+    sampler.onNewBlock(wronglySignedBlock, Optional.of(RemoteOrigin.RPC));
+    final SafeFuture<List<UInt64>> completionFuture =
+        sampler.checkDataAvailability(block.getSlot(), block.getRoot());
+
+    sampler.removeBlock(wronglySignedBlock);
+
+    // the correctly signed copy is not considered known, so it can be fetched
+    assertThat(sampler.containsBlock(block.getRoot())).isFalse();
+    assertThat(completionFuture).isNotDone();
+
+    // and its import waits for the sampling already in flight
+    sampler.onNewBlock(block, Optional.of(RemoteOrigin.RPC));
+    assertThat(sampler.getBlock(block.getRoot())).contains(block);
+    assertThat(sampler.checkDataAvailability(block.getSlot(), block.getRoot()))
+        .isSameAs(completionFuture);
+    SAMPLING_INDICES.forEach(
+        index ->
+            sampler.onNewValidatedDataColumnSidecar(
+                new DataColumnSlotAndIdentifier(block.getSlot(), block.getRoot(), index),
+                RemoteOrigin.GOSSIP));
+    assertThat(completionFuture).isCompleted();
+  }
+
+  @Test
   void onSlot_shouldPruneTrackers() {
     final UInt64 finalizedEpoch = UInt64.valueOf(1);
     final Bytes32 importedBlockRoot = dataStructureUtil.randomBytes32();

@@ -108,6 +108,32 @@ public class BlockBlobSidecarsTrackerTest {
   }
 
   @Test
+  void removeBlock_shouldRemoveSameSignedBlockAndKeepBlobSidecars() {
+    final BlockBlobSidecarsTracker blockBlobSidecarsTracker =
+        new BlockBlobSidecarsTracker(slotAndBlockRoot);
+    final BlobSidecar blobSidecar = blobSidecarsForBlock.getFirst();
+    blockBlobSidecarsTracker.setBlock(block);
+    blockBlobSidecarsTracker.add(blobSidecar);
+
+    blockBlobSidecarsTracker.removeBlock(block);
+
+    assertThat(blockBlobSidecarsTracker.getBlock()).isEmpty();
+    assertThat(blockBlobSidecarsTracker.getBlobSidecars().values()).containsExactly(blobSidecar);
+  }
+
+  @Test
+  void removeBlock_shouldKeepOtherSignedCopyOfBlock() {
+    final BlockBlobSidecarsTracker blockBlobSidecarsTracker =
+        new BlockBlobSidecarsTracker(slotAndBlockRoot);
+    blockBlobSidecarsTracker.setBlock(block);
+
+    blockBlobSidecarsTracker.removeBlock(
+        SignedBeaconBlock.create(spec, block.getMessage(), dataStructureUtil.randomSignature()));
+
+    assertThat(blockBlobSidecarsTracker.getBlock()).contains(block);
+  }
+
+  @Test
   void setBlock_immediatelyCompletesWithBlockWithoutBlobs() {
     final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlockWithEmptyCommitments();
     final SlotAndBlockRoot slotAndBlockRoot = block.getSlotAndBlockRoot();

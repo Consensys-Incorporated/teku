@@ -923,7 +923,7 @@ public class BlockManagerTest {
   }
 
   @Test
-  public void onBlockImportFailure_withInvalidProposerSignature_shouldNotMarkBlockAsInvalid() {
+  public void onBlockImportFailure_withInvalidProposerSignature_shouldImportCorrectlySignedCopy() {
     final SignedBeaconBlock block =
         localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
     final SignedBeaconBlock child =
@@ -942,20 +942,9 @@ public class BlockManagerTest {
     assertThat(invalidBlockRoots).isEmpty();
     // the child keeps waiting for a correctly signed parent
     assertThat(pendingBlocks.contains(child)).isTrue();
-    // the wrongly signed copy is dropped
-    verify(blockEventsListenerRouter).removeAllForBlock(block.getSlotAndBlockRoot());
-  }
-
-  @Test
-  public void onBlockImportFailure_withInvalidProposerSignature_shouldImportCorrectlySignedCopy() {
-    final SignedBeaconBlock block =
-        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
-    final SignedBeaconBlock child =
-        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
-
-    assertImportBlockWithResult(child, BlockImportResult.FAILED_UNKNOWN_PARENT);
-    assertImportBlockWithResult(
-        withInvalidProposerSignature(block), FailureReason.FAILED_STATE_TRANSITION);
+    // only the wrongly signed copy is dropped, not everything tracked for its root
+    verify(blockEventsListenerRouter).removeBlock(wronglySignedBlock);
+    verify(blockEventsListenerRouter, never()).removeAllForBlock(block.getSlotAndBlockRoot());
 
     // the correctly signed copy reaches gossip validation and is imported, along with its child
     when(blockValidator.validateGossip(block))

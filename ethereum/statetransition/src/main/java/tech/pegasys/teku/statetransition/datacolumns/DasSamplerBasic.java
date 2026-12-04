@@ -79,6 +79,9 @@ public interface DasSamplerBasic extends DataAvailabilitySampler, SlotEventsChan
         public void removeAllForBlock(final SlotAndBlockRoot slotAndBlockRoot) {}
 
         @Override
+        public void removeBlock(final SignedBeaconBlock block) {}
+
+        @Override
         public void enableBlockImportOnCompletion(final SignedBeaconBlock block) {}
       };
 

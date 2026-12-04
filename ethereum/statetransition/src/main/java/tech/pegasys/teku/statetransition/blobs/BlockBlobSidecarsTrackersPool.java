@@ -48,6 +48,9 @@ public interface BlockBlobSidecarsTrackersPool extends BlockEventsListener, Slot
         public void removeAllForBlock(final SlotAndBlockRoot slotAndBlockRoot) {}
 
         @Override
+        public void removeBlock(final SignedBeaconBlock block) {}
+
+        @Override
         public boolean containsBlobSidecar(final BlobIdentifier blobIdentifier) {
           return false;
         }

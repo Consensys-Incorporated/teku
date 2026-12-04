@@ -174,6 +174,11 @@ public class BlockBlobSidecarsTracker {
     return true;
   }
 
+  /** Removes the block, if it's this signed block, keeping what's collected for its root. */
+  public void removeBlock(final SignedBeaconBlock block) {
+    this.block.updateAndGet(current -> current.filter(tracked -> !tracked.equals(block)));
+  }
+
   public void enableBlockImportOnCompletion(final BlockImportChannel blockImportChannel) {
     final boolean alreadyEnabled = blockImportOnCompletionEnabled.getAndSet(true);
     if (alreadyEnabled) {

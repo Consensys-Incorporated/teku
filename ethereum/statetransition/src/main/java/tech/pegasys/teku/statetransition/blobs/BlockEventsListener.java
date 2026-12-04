@@ -28,12 +28,22 @@ public interface BlockEventsListener {
         public void removeAllForBlock(final SlotAndBlockRoot slotAndBlockRoot) {}
 
         @Override
+        public void removeBlock(final SignedBeaconBlock block) {}
+
+        @Override
         public void enableBlockImportOnCompletion(final SignedBeaconBlock block) {}
       };
 
   void onNewBlock(SignedBeaconBlock block, Optional<RemoteOrigin> remoteOrigin);
 
   void removeAllForBlock(SlotAndBlockRoot slotAndBlockRoot);
+
+  /**
+   * Stops tracking this signed block, if it's the one tracked for its root, and keeps everything
+   * else tracked for the root. Other signed copies of the block share the root: a correctly signed
+   * copy can still be fetched and use what was already collected for it.
+   */
+  void removeBlock(SignedBeaconBlock block);
 
   default void onBlockImported(final SignedBeaconBlock block) {
     removeAllForBlock(block.getSlotAndBlockRoot());

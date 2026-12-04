@@ -108,6 +108,22 @@ public class BlockEventsListenerRouterTest {
   }
 
   @Test
+  public void removeBlock_shouldHandleDenebBlocks() {
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(denebSlot);
+    blockEventsListenerRouter.removeBlock(block);
+    verify(blockBlobSidecarsTrackersPool).removeBlock(block);
+    verifyNoInteractions(recentChainData, prunedDataAvailabilitySampler);
+  }
+
+  @Test
+  public void removeBlock_shouldHandleFuluBlocks() {
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(fuluSlot);
+    blockEventsListenerRouter.removeBlock(block);
+    verify(prunedDataAvailabilitySampler).removeBlock(block);
+    verifyNoInteractions(recentChainData, blockBlobSidecarsTrackersPool);
+  }
+
+  @Test
   public void enableBlockImportOnCompletion_shouldHandleDenebBlocks() {
     final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(denebSlot);
     blockEventsListenerRouter.enableBlockImportOnCompletion(block);

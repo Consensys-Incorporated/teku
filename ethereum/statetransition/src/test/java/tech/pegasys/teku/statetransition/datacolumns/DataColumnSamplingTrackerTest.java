@@ -27,7 +27,11 @@ import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
+import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
 
 class DataColumnSamplingTrackerTest {
@@ -54,6 +58,26 @@ class DataColumnSamplingTrackerTest {
     tracker =
         DataColumnSamplingTracker.create(
             SLOT, BLOCK_ROOT, custodyGroupCountManager, Optional.of(HALF_COLUMN_COUNT));
+  }
+
+  @Test
+  void removeBlock_shouldRemoveOnlySameSignedBlock() {
+    final Spec spec = TestSpecFactory.createMinimalFulu();
+    final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock();
+    final DataColumnSamplingTracker blockTracker =
+        DataColumnSamplingTracker.create(
+            block.getSlot(), block.getRoot(), custodyGroupCountManager, Optional.empty());
+    blockTracker.setBlock(block);
+
+    blockTracker.removeBlock(
+        SignedBeaconBlock.create(spec, block.getMessage(), dataStructureUtil.randomSignature()));
+    assertThat(blockTracker.getBlock()).contains(block);
+
+    blockTracker.removeBlock(block);
+    assertThat(blockTracker.getBlock()).isEmpty();
+    // sampling for the block root goes on
+    assertThat(blockTracker.completionFuture()).isNotDone();
   }
 
   @Test

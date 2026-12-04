@@ -65,6 +65,11 @@ public class BlockEventsListenerRouter implements BlockEventsListener {
   }
 
   @Override
+  public void removeBlock(final SignedBeaconBlock block) {
+    lookupBlockEventsListener(block.getSlot()).removeBlock(block);
+  }
+
+  @Override
   public void onBlockImported(final SignedBeaconBlock block) {
     lookupBlockEventsListener(block.getSlot()).onBlockImported(block);
   }
