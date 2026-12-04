@@ -46,9 +46,11 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.peers.StubSyncSource;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.BlocksByRangeResponseInvalidResponseException;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.BlocksByRangeResponseInvalidResponseException.InvalidResponseType;
+import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException;
 import tech.pegasys.teku.networking.eth2.rpc.core.RpcException;
 import tech.pegasys.teku.networking.eth2.rpc.core.RpcException.DeserializationFailedException;
 import tech.pegasys.teku.networking.eth2.rpc.core.RpcException.PayloadTruncatedException;
+import tech.pegasys.teku.networking.p2p.peer.Peer;
 import tech.pegasys.teku.networking.p2p.peer.PeerDisconnectedException;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -563,6 +565,95 @@ public class SyncSourceBatchTest {
   }
 
   @Test
+  void shouldBeInvalidWhenInvalidExecutionPayloadEnvelopesResponseReceived() {
+    final Runnable callback = mock(Runnable.class);
+    final Batch batch = createBatch(gloasSlot, 5);
+    batch.requestMoreBlocks(callback);
+
+    requestError(
+        batch,
+        new ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException(
+            mock(Peer.class),
+            ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException.InvalidResponseType
+                .ENVELOPE_SLOT_NOT_IN_RANGE));
+
+    verify(conflictResolutionStrategy).reportInvalidBatch(batch, getSyncSource(batch));
+    verify(callback).run();
+    assertThatBatch(batch).isEmpty();
+    assertThatBatch(batch).isNotComplete();
+  }
+
+  @Test
+  void shouldDropExecutionPayloadsAndMarkInconsistentWhenNoBlocksWereReturned() {
+    final int batchCount = 5;
+    final Batch batch = createBatch(gloasSlot, batchCount);
+    batch.requestMoreBlocks(() -> {});
+
+    receiveExecutionPayloads(batch, unexpectedExecutionPayloads(gloasSlot, batchCount));
+    receiveBlocks(batch);
+
+    assertThat(batch.isComplete()).isTrue();
+    assertThat(batch.isEmpty()).isTrue();
+    assertThat(batch.getExecutionPayloadsByBlockRoot()).isEmpty();
+    verify(conflictResolutionStrategy).reportInconsistentBatch(batch, getSyncSource(batch));
+    verify(conflictResolutionStrategy, never()).reportInvalidBatch(any(), any());
+  }
+
+  @Test
+  void shouldDropExecutionPayloadsWhoseRootsMatchNoReturnedBlock() {
+    final int batchCount = 5;
+    final Batch batch = createBatch(gloasSlot, batchCount);
+    batch.requestMoreBlocks(() -> {});
+    generateRealisticChain(gloasSlot, batch.getLastSlot().longValue());
+
+    receiveBlocksFromChainBuilder(batch, gloasSlot, batch.getLastSlot().longValue());
+    final List<SignedExecutionPayloadEnvelope> executionPayloads =
+        new ArrayList<>(
+            chainBuilder
+                .streamExecutionPayloads(gloasSlot, batch.getLastSlot().longValue())
+                .toList());
+    executionPayloads.addAll(List.of(unexpectedExecutionPayloads(gloasSlot, 3)));
+    receiveExecutionPayloads(
+        batch, executionPayloads.toArray(SignedExecutionPayloadEnvelope[]::new));
+
+    assertThat(batch.isComplete()).isTrue();
+    assertThat(batch.getExecutionPayloadsByBlockRoot())
+        .containsOnlyKeys(batch.getBlocks().stream().map(SignedBeaconBlock::getRoot).toList());
+    verify(conflictResolutionStrategy).reportInconsistentBatch(batch, getSyncSource(batch));
+    verify(conflictResolutionStrategy, never()).reportInvalidBatch(any(), any());
+  }
+
+  @Test
+  void shouldNotAccumulateUnexpectedExecutionPayloadsAcrossFollowUpRequests() {
+    final int batchCount = 5;
+    final Batch batch = createBatch(gloasSlot, batchCount);
+    generateRealisticChain(gloasSlot, batch.getLastSlot().longValue());
+
+    // every response holds a single block and its envelope, padded with unrelated envelopes up to
+    // the number requested, so the batch issues one follow-up request per slot to the same source
+    for (long slot = gloasSlot; slot <= batch.getLastSlot().longValue(); slot++) {
+      final int remainingSlots = (int) (batch.getLastSlot().longValue() - slot + 1);
+      batch.requestMoreBlocks(() -> {});
+      getSyncSource(batch).assertRequestedExecutionPayloadEnvelopes(slot, remainingSlots);
+
+      final List<SignedExecutionPayloadEnvelope> executionPayloads = new ArrayList<>();
+      executionPayloads.add(
+          chainBuilder.getExecutionPayloadAtSlot(UInt64.valueOf(slot)).orElseThrow());
+      executionPayloads.addAll(List.of(unexpectedExecutionPayloads(slot, remainingSlots - 1)));
+      receiveExecutionPayloads(
+          batch, executionPayloads.toArray(SignedExecutionPayloadEnvelope[]::new));
+      receiveBlocks(batch, chainBuilder.getBlockAtSlot(slot));
+    }
+
+    assertThat(syncSources.get(batch)).hasSize(1);
+    assertThat(batch.isComplete()).isTrue();
+    assertThat(batch.getBlocks()).hasSize(batchCount);
+    assertThat(batch.getExecutionPayloadsByBlockRoot())
+        .containsOnlyKeys(batch.getBlocks().stream().map(SignedBeaconBlock::getRoot).toList());
+    verify(conflictResolutionStrategy, never()).reportInvalidBatch(any(), any());
+  }
+
+  @Test
   void dropExecutionPayload_shouldKeepEnvelopeAsideUntilRestored() {
     eventThread.markAsOnEventThread();
     final int batchCount = 3;
@@ -685,6 +776,14 @@ public class SyncSourceBatchTest {
                 .streamExecutionPayloads(fromSlot, toSlot)
                 .filter(executionPayloadsFilter)
                 .toArray(SignedExecutionPayloadEnvelope[]::new));
+  }
+
+  /** Envelopes in the requested slots whose beacon block roots match no block of the chain. */
+  private SignedExecutionPayloadEnvelope[] unexpectedExecutionPayloads(
+      final long fromSlot, final int count) {
+    return IntStream.range(0, count)
+        .mapToObj(i -> dataStructureUtil.randomSignedExecutionPayloadEnvelope(fromSlot + i))
+        .toArray(SignedExecutionPayloadEnvelope[]::new);
   }
 
   protected void requestError(final Batch batch, final Throwable error) {

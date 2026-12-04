@@ -46,6 +46,7 @@ import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.BlobSidecarsByR
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.BlocksByRangeListenerWrapper;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.DataColumnSidecarsByRangeListenerValidatingProxy;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.DataColumnSidecarsByRootListenerValidatingProxy;
+import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRangeListenerValidatingProxy;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRootListenerValidatingProxy;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.MetadataMessagesFactory;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.StatusMessageFactory;
@@ -595,7 +596,11 @@ class DefaultEth2Peer extends DelegatingPeer implements Eth2Peer {
               } else {
                 request = new ExecutionPayloadEnvelopesByRangeRequestMessage(startSlot, count);
               }
-              return requestStream(method, request, listener);
+              return requestStream(
+                  method,
+                  request,
+                  new ExecutionPayloadEnvelopesByRangeListenerValidatingProxy(
+                      this, listener, request.getStartSlot(), request.getCount()));
             })
         .orElse(failWithUnsupportedMethodException("ExecutionPayloadEnvelopesByRange"));
   }

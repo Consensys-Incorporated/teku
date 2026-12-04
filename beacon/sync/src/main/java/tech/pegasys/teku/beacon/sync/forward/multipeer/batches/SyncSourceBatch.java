@@ -39,6 +39,7 @@ import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.peers.SyncSource;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.BlocksByRangeResponseInvalidResponseException;
+import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException;
 import tech.pegasys.teku.networking.eth2.rpc.core.RpcException.MalformedDataException;
 import tech.pegasys.teku.networking.p2p.peer.PeerDisconnectedException;
 import tech.pegasys.teku.networking.p2p.rpc.RpcResponseListener;
@@ -333,6 +334,12 @@ public class SyncSourceBatch implements Batch {
     } else if (rootCause instanceof BlocksByRangeResponseInvalidResponseException) {
       LOG.debug("Inconsistent blocks returned from blocks by range request", error);
       markAsInvalid();
+    } else if (rootCause
+        instanceof ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException) {
+      LOG.debug(
+          "Invalid execution payload envelopes returned from execution payload envelopes by range request",
+          error);
+      markAsInvalid();
     } else if (rootCause instanceof MalformedDataException malformed
         && malformed.shouldApplyPenalization()) {
       LOG.debug("Malformed response received while requesting batch data", error);
@@ -501,7 +508,8 @@ public class SyncSourceBatch implements Batch {
    * Peers are expected not to send them, but older peers may still do so, so they are dropped
    * rather than invalidating the batch. The last block of the batch is resolved by {@link
    * #dropExecutionPayload(Bytes32)} and {@link #restoreExecutionPayload(Bytes32)} once the first
-   * block of the next batch is known.
+   * block of the next batch is known. Envelopes for roots that are not among the new blocks are
+   * dropped as well, see {@link #pruneUnexpectedExecutionPayloads(List, Map)}.
    */
   private boolean validateAndPruneNewExecutionPayloads(
       final List<SignedBeaconBlock> newBlocks,
@@ -521,7 +529,33 @@ public class SyncSourceBatch implements Batch {
         return false;
       }
     }
+    pruneUnexpectedExecutionPayloads(newBlocks, newExecutionPayloadsByBlockRoot);
     return true;
+  }
+
+  /**
+   * Drops envelopes whose beacon block root is not one of the blocks returned by the same request,
+   * so the batch never holds more envelopes than blocks, however many requests it takes to fill it.
+   * They would never be imported, as import looks envelopes up by block root. An honest peer can
+   * send one when its head changes between serving the blocks and the envelopes, so the batch is
+   * only marked inconsistent rather than invalid, as for unexpected blob sidecars.
+   */
+  private void pruneUnexpectedExecutionPayloads(
+      final List<SignedBeaconBlock> newBlocks,
+      final Map<Bytes32, SignedExecutionPayloadEnvelope> newExecutionPayloadsByBlockRoot) {
+    final Set<Bytes32> newBlockRoots = new HashSet<>(newBlocks.size());
+    newBlocks.forEach(block -> newBlockRoots.add(block.getRoot()));
+    final SetView<Bytes32> unexpectedExecutionPayloadsBlockRoots =
+        Sets.difference(newExecutionPayloadsByBlockRoot.keySet(), newBlockRoots);
+    if (!unexpectedExecutionPayloadsBlockRoots.isEmpty()) {
+      LOG.debug(
+          "Marking batch inconsistent because unexpected execution payload envelopes with roots {} were received",
+          unexpectedExecutionPayloadsBlockRoots);
+      markAsInconsistent();
+      unexpectedExecutionPayloadsBlockRoots
+          .immutableCopy()
+          .forEach(newExecutionPayloadsByBlockRoot::remove);
+    }
   }
 
   private boolean validateAndPruneExecutionPayload(
