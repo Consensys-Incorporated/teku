@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.infrastructure.statediff;
 
+import com.google.common.collect.Lists;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -33,7 +34,6 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Semaphore;
-import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.MutableBytes;
@@ -513,27 +513,19 @@ public final class TreeDiffApplier {
     }
 
     /**
-     * Hashes the rebuilt supernodes in {@link #PARALLEL_HASH_CHUNKS} chunks. One chunk is one task,
-     * so no more threads than chunks hash at a time and the rest of the common pool is left to its
-     * other users. One chain does this at a time, see {@link #PARALLEL_HASH_PERMIT}.
+     * Prehashes in at most {@link #PARALLEL_HASH_CHUNKS} chunks if the shared permit is free. One
+     * chunk is one task, so no more threads than chunks hash at a time.
      */
     private void hashRebuiltSupernodes() {
       if (rebuiltSupernodes.size() >= PARALLEL_HASH_THRESHOLD
           && PARALLEL_HASH_PERMIT.tryAcquire()) {
         try {
           final List<SszSuperNode> nodes = List.copyOf(rebuiltSupernodes.values());
-          final int chunkSize = (nodes.size() + PARALLEL_HASH_CHUNKS - 1) / PARALLEL_HASH_CHUNKS;
-          IntStream.range(0, PARALLEL_HASH_CHUNKS)
-              .parallel()
-              .forEach(
-                  chunk ->
-                      nodes
-                          .subList(
-                              Math.min(chunk * chunkSize, nodes.size()),
-                              Math.min((chunk + 1) * chunkSize, nodes.size()))
-                          // A lambda, not a method reference: resolving the reference needs the
-                          // Sha256 overload's parameter type, which this module does not depend on
-                          .forEach(node -> node.hashTreeRoot()));
+          final int chunkSize = Math.ceilDiv(nodes.size(), PARALLEL_HASH_CHUNKS);
+          // A lambda, not a method reference: resolving the reference needs the Sha256 overload's
+          // parameter type, which this module does not depend on
+          Lists.partition(nodes, chunkSize).parallelStream()
+              .forEach(chunk -> chunk.forEach(node -> node.hashTreeRoot()));
         } finally {
           PARALLEL_HASH_PERMIT.release();
         }
