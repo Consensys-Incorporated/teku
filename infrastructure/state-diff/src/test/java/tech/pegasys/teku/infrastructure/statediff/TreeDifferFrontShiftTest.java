@@ -174,11 +174,14 @@ class TreeDifferFrontShiftTest {
                         5),
                     // Every element left equals the base element at its position: nothing to copy
                     Arguments.of(
+                        fixture, "one of equal elements popped", ids(7, 7, 7, 7), ids(7, 7, 7), 0),
+                    // The shifts before the right one fail only where the equal elements end
+                    Arguments.of(
                         fixture,
-                        "one of equal elements popped",
-                        ids(7, 7, 7, 7),
-                        ids(7, 7, 7),
-                        0)));
+                        "popped off a run of equal elements, appended",
+                        ids(7, 7, 7, 7, 5, 6),
+                        ids(7, 7, 5, 6, 8, 9),
+                        2)));
   }
 
   @ParameterizedTest(name = "{0}: {1}")
@@ -214,6 +217,40 @@ class TreeDifferFrontShiftTest {
       assertThat(TestTreeDiffs.serialize(diff).size())
           .isLessThan(TestTreeDiffs.serialize(plain).size());
     }
+    final TreeNode applied = fixture.apply(base, diff);
+    assertThat(applied.hashTreeRoot()).isEqualTo(target.hashTreeRoot());
+    assertThat(fixture.ssz(applied)).isEqualTo(fixture.ssz(target));
+  }
+
+  @ParameterizedTest
+  @MethodSource("fixtures")
+  void findsAShiftAcrossARunOfEqualElementsWithinItsComparisons(final Fixture fixture) {
+    // 20 shifts fail before the right one, each 40 comparisons in, where the equal elements end
+    final TreeNode base = fixture.state(runThenOne(59).toArray());
+    final TreeNode target = fixture.state(LongStream.concat(runThenOne(39), newIds(20)).toArray());
+
+    final TreeDiff diff = fixture.diff(IntSet.of(FIELD), base, target);
+
+    // Only the element after the run moved to a position that held another
+    assertThat(diff.copied())
+        .containsExactly(new CopiedEntry(elementGIndex(fixture, 39), elementGIndex(fixture, 59)));
+    final TreeNode applied = fixture.apply(base, diff);
+    assertThat(applied.hashTreeRoot()).isEqualTo(target.hashTreeRoot());
+    assertThat(fixture.ssz(applied)).isEqualTo(fixture.ssz(target));
+  }
+
+  @ParameterizedTest
+  @MethodSource("fixtures")
+  void givesUpAShiftThatTakesTooManyComparisonsToFind(final Fixture fixture) {
+    // 200 shifts fail before the right one, each 400 comparisons in, where the equal elements end
+    final TreeNode base = fixture.state(runThenOne(599).toArray());
+    final TreeNode target =
+        fixture.state(LongStream.concat(runThenOne(399), newIds(200)).toArray());
+
+    final TreeDiff diff = fixture.diff(IntSet.of(FIELD), base, target);
+
+    // Exactly the diff of a field not declared: larger, and it applies to the same tree
+    assertThat(diff).isEqualTo(fixture.diff(IntSet.of(), base, target));
     final TreeNode applied = fixture.apply(base, diff);
     assertThat(applied.hashTreeRoot()).isEqualTo(target.hashTreeRoot());
     assertThat(fixture.ssz(applied)).isEqualTo(fixture.ssz(target));
@@ -334,6 +371,16 @@ class TreeDifferFrontShiftTest {
   private static long elementGIndex(final Fixture fixture, final int index) {
     return GIndexUtil.gIdxCompose(
         fixture.fieldGIndex(), fixture.listSchema().getChildGeneralizedIndex(index));
+  }
+
+  /** {@code runLength} equal ids, then another. */
+  private static LongStream runThenOne(final int runLength) {
+    return LongStream.concat(LongStream.generate(() -> 7).limit(runLength), LongStream.of(5));
+  }
+
+  /** {@code count} ids no run holds. */
+  private static LongStream newIds(final int count) {
+    return LongStream.rangeClosed(1001, 1000 + count);
   }
 
   /** The ids {@code first} to {@code last} when two are given, else the ids given. */

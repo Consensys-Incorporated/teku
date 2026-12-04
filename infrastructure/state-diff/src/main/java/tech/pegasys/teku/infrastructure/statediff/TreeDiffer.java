@@ -100,8 +100,9 @@ import tech.pegasys.teku.infrastructure.statediff.TreeDiff.ZeroedEntry;
  * TreeDiffApplier.ChainApplication}). Between two diffs of a chain a field may thus become a delta
  * field but may not stop being one. A front shift field is a hint: it is written with the entries
  * of any other field, a copy only for an element found equal to one of the base, and exactly as a
- * field that is not declared when no shift is found. An applier knows nothing of it, and diffs made
- * with and without it apply in one chain.
+ * field that is not declared when no shift is found, which includes a shift the differ gives up
+ * looking for (see {@link #FRONT_SHIFT_COMPARISONS_PER_ELEMENT}). An applier knows nothing of it,
+ * and diffs made with and without it apply in one chain.
  *
  * <p>A changed supernode whose base is a non-empty supernode of the same depth, and which has at
  * least as many elements, is compared element by element and emitted as a patch of the changed and
@@ -120,6 +121,15 @@ import tech.pegasys.teku.infrastructure.statediff.TreeDiff.ZeroedEntry;
  * target's exact leaf data rather than just its root.
  */
 public final class TreeDiffer {
+
+  /**
+   * The element comparisons spent looking for the shift of a front shift field, per element of the
+   * base. A base of distinct elements takes at most two each: one for each shift that fails at its
+   * first element, and one for each element left. Equal elements in a row take more, as a shift
+   * between two of them fails only where they end, and without a limit as many as the square of
+   * their number.
+   */
+  private static final int FRONT_SHIFT_COMPARISONS_PER_ELEMENT = 16;
 
   private final SszContainerSchema<?> schema;
   private final IntSet deltaFieldIndices;
@@ -249,15 +259,23 @@ public final class TreeDiffer {
    * By how many positions the elements of {@code baseElements} moved towards the front to make
    * {@code targetElements}: the fewest first elements to drop for which the target starts with all
    * the base elements after them, compared by root and leaf data; 0 when nothing moved or none of
-   * the base is left.
+   * the base is left. Also 0 when the search takes more than {@link
+   * #FRONT_SHIFT_COMPARISONS_PER_ELEMENT} comparisons per base element: the field is then diffed as
+   * one that is not declared, which costs bytes but is as correct.
    */
   private static int shiftedBy(
       final List<TreeNode> baseElements, final List<TreeNode> targetElements) {
     final int baseCount = baseElements.size();
+    long comparisonsLeft = (long) FRONT_SHIFT_COMPARISONS_PER_ELEMENT * baseCount;
     for (int shift = Math.max(0, baseCount - targetElements.size()); shift < baseCount; shift++) {
       int kept = 0;
-      while (shift + kept < baseCount
-          && sameElement(baseElements.get(shift + kept), targetElements.get(kept))) {
+      while (shift + kept < baseCount) {
+        if (comparisonsLeft-- == 0) {
+          return 0;
+        }
+        if (!sameElement(baseElements.get(shift + kept), targetElements.get(kept))) {
+          break;
+        }
         kept++;
       }
       if (shift + kept == baseCount) {
