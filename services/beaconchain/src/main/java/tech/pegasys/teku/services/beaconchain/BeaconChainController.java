@@ -1051,7 +1051,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
           new BuilderBidValidator(
               spec, proposerPreferencesManager, recentChainData, gossipValidationHelper);
       final BuilderBidFetcher builderBidFetcher =
-          new BuilderBidFetcher(spec, stakedBuilderClientProvider, bidValidator);
+          new BuilderBidFetcher(spec, beaconAsyncRunner, stakedBuilderClientProvider, bidValidator);
       final ExecutionPayloadBidSelector executionPayloadBidSelector =
           new ExecutionPayloadBidSelector(
               beaconConfig.executionLayerConfig().getUseShouldOverrideBuilderFlag(),

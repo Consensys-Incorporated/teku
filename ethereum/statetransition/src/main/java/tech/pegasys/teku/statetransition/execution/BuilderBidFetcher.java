@@ -14,10 +14,12 @@
 package tech.pegasys.teku.statetransition.execution;
 
 import static tech.pegasys.teku.infrastructure.logging.Converter.gweiToEth;
+import static tech.pegasys.teku.spec.config.Constants.BUILDER_PROPOSAL_DELAY_TOLERANCE;
 
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
@@ -26,7 +28,9 @@ import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.builder.rest.StakedBuilderClientProvider;
 import tech.pegasys.teku.ethereum.performance.trackers.BlockProductionPerformance;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.exceptions.ExceptionUtil;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -51,14 +55,21 @@ public class BuilderBidFetcher {
   private static final Logger LOG = LogManager.getLogger();
 
   private final Spec spec;
+  private final AsyncRunner asyncRunner;
   private final StakedBuilderClientProvider stakedBuilderClientProvider;
   private final BuilderBidValidator bidValidator;
 
+  /**
+   * @param asyncRunner times out the bids, so what follows a timeout (bid validation and, for the
+   *     last bid, block production) doesn't run on the JDK's shared timeout thread
+   */
   public BuilderBidFetcher(
       final Spec spec,
+      final AsyncRunner asyncRunner,
       final StakedBuilderClientProvider stakedBuilderClientProvider,
       final BuilderBidValidator bidValidator) {
     this.spec = spec;
+    this.asyncRunner = asyncRunner;
     this.stakedBuilderClientProvider = stakedBuilderClientProvider;
     this.bidValidator = bidValidator;
   }
@@ -118,6 +129,17 @@ public class BuilderBidFetcher {
                                     .map(bid -> createRemoteBid(bid, builderEntry)))
                         .whenComplete(
                             (maybeBid, exception) -> {
+                              // Stages after orTimeout wrap the TimeoutException in a
+                              // CompletionException
+                              if (exception != null
+                                  && ExceptionUtil.hasCause(exception, TimeoutException.class)) {
+                                LOG.warn(
+                                    "No bid from {} within {} ms for block at slot {}",
+                                    builderEntry.getUrl(),
+                                    BUILDER_PROPOSAL_DELAY_TOLERANCE.toMillis(),
+                                    slot);
+                                return;
+                              }
                               if (exception != null) {
                                 LOG.error(
                                     "Error while retrieving an execution payload bid from {}",
@@ -155,12 +177,17 @@ public class BuilderBidFetcher {
       final Bytes32 parentRoot,
       final BLSPublicKey proposerPubkey,
       final BuilderEntry builderEntry) {
+    // The HTTP call has the same timeout, but it does not always stop the response from being read:
+    // with HTTP/2, OkHttp keeps delivering the bytes already received after cancelling the call. So
+    // also time out the bid itself, otherwise a builder could hold up block production, which waits
+    // for every bid before falling back to the local one.
     return SafeFuture.of(
-        () ->
-            stakedBuilderClientProvider
-                .getClient(builderEntry.getUrl())
-                .getExecutionPayloadBid(
-                    slot, parentHash, parentRoot, proposerPubkey, builderEntry.getAuth()));
+            () ->
+                stakedBuilderClientProvider
+                    .getClient(builderEntry.getUrl())
+                    .getExecutionPayloadBid(
+                        slot, parentHash, parentRoot, proposerPubkey, builderEntry.getAuth()))
+        .orTimeout(asyncRunner, BUILDER_PROPOSAL_DELAY_TOLERANCE);
   }
 
   private boolean validateBid(

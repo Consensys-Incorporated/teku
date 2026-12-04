@@ -20,20 +20,25 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.spec.config.Constants.BUILDER_PROPOSAL_DELAY_TOLERANCE;
 import static tech.pegasys.teku.spec.schemas.ApiSchemas.BUILDER_CONFIG_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.ApiSchemas.BUILDER_ENTRY_SCHEMA;
 
 import java.util.List;
 import java.util.Optional;
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.builder.rest.StakedBuilderClient;
 import tech.pegasys.teku.builder.rest.StakedBuilderClientProvider;
 import tech.pegasys.teku.ethereum.performance.trackers.BlockProductionPerformance;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.SafeFutureAssert;
+import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -58,8 +63,11 @@ public class BuilderBidFetcherTest {
   private final BlockProductionPerformance blockProductionPerformance =
       mock(BlockProductionPerformance.class);
 
+  private final StubTimeProvider timeProvider = StubTimeProvider.withTimeInMillis(0);
+  private final StubAsyncRunner asyncRunner = new StubAsyncRunner(timeProvider);
+
   private final BuilderBidFetcher fetcher =
-      new BuilderBidFetcher(spec, stakedBuilderClientProvider, bidValidator);
+      new BuilderBidFetcher(spec, asyncRunner, stakedBuilderClientProvider, bidValidator);
 
   @BeforeEach
   void setUp() {
@@ -117,6 +125,45 @@ public class BuilderBidFetcherTest {
         .containsExactly(
             Optional.of(builderConfig.getBuilders().get(0)),
             Optional.of(builderConfig.getBuilders().get(1)));
+  }
+
+  @Test
+  void dropsBidThatDoesNotCompleteInTime() {
+    final BeaconState state = dataStructureUtil.randomBeaconState();
+    final SignedExecutionPayloadBid bid = dataStructureUtil.randomSignedExecutionPayloadBid();
+    final BuilderConfig builderConfig = dataStructureUtil.randomBuilderConfig(2);
+    when(stakedBuilderClientProvider.getClient(any())).thenReturn(builderClient);
+    // The second builder never answers, e.g. its response is still being read
+    when(builderClient.getExecutionPayloadBid(any(), any(), any(), any(), any()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(bid)))
+        .thenReturn(new SafeFuture<>());
+
+    try (final LogCaptor logCaptor = LogCaptor.forClass(BuilderBidFetcher.class, Level.WARN)) {
+      final SafeFuture<List<RemoteBid>> result =
+          fetcher.getBuilderBids(
+              state,
+              state.getSlot(),
+              builderConfig,
+              dataStructureUtil.randomBytes32(),
+              dataStructureUtil.randomBytes32(),
+              blockProductionPerformance);
+
+      timeProvider.advanceTimeBy(BUILDER_PROPOSAL_DELAY_TOLERANCE.minusMillis(1));
+      asyncRunner.executeDueActions();
+      assertThat(result).isNotDone();
+
+      timeProvider.advanceTimeByMillis(1);
+      asyncRunner.executeDueActions();
+      assertThat(SafeFutureAssert.safeJoin(result)).map(RemoteBid::bid).containsExactly(bid);
+
+      // A builder that is too slow is expected, so it is a warning without a stack trace
+      assertThat(logCaptor.getErrorLogs()).isEmpty();
+      assertThat(logCaptor.getWarnLogs())
+          .anySatisfy(
+              log ->
+                  assertThat(log)
+                      .contains("within " + BUILDER_PROPOSAL_DELAY_TOLERANCE.toMillis() + " ms"));
+    }
   }
 
   @ParameterizedTest
