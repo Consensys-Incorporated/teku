@@ -14,6 +14,7 @@
 package tech.pegasys.teku.infrastructure.json.types;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import java.util.LinkedHashMap;
@@ -61,6 +62,51 @@ public class DeserializableConfigTypeDefinitionTest {
     assertThat(z.get("key")).isInstanceOf(List.class);
     final List<Map<String, String>> list = (List<Map<String, String>>) z.get("key");
     assertThat(list).containsExactly(Map.of("a", "b"), Map.of("c", "d"));
+  }
+
+  @Test
+  void shouldSerializeListOfScalars() throws JsonProcessingException {
+    // e.g. PQ's X_COMMITTEE_COUNTS, which used to fail with a ClassCastException
+    final Map<String, Object> objectMap = Map.of("X_COMMITTEE_COUNTS", List.of("4", "2", "1"));
+    final String output = JsonUtil.serialize(objectMap, typeDefinition);
+    assertThat(output).isEqualTo("{\"X_COMMITTEE_COUNTS\":[\"4\",\"2\",\"1\"]}");
+  }
+
+  @Test
+  void shouldSerializeNonStringScalarsAsStrings() throws JsonProcessingException {
+    final Map<String, Object> objectMap = new LinkedHashMap<>();
+    objectMap.put("list", List.of(4, 2L));
+    objectMap.put("value", 7);
+    final String output = JsonUtil.serialize(objectMap, typeDefinition);
+    assertThat(output).isEqualTo("{\"list\":[\"4\",\"2\"],\"value\":\"7\"}");
+  }
+
+  @Test
+  void shouldDeserializeListOfScalars() throws JsonProcessingException {
+    final Map<String, Object> z =
+        JsonUtil.parse("{\"key\":[\"4\",2,\"1\"],\"after\":\"x\"}", typeDefinition);
+    assertThat(z.get("key")).isEqualTo(List.of("4", "2", "1"));
+    assertThat(z.get("after")).isEqualTo("x");
+  }
+
+  @Test
+  void shouldRoundTripMixedConfig() throws JsonProcessingException {
+    final Map<String, Object> objectMap = new LinkedHashMap<>();
+    objectMap.put("BLOB_SCHEDULE", List.of(Map.of("EPOCH", "0", "MAX_BLOBS_PER_BLOCK", "21")));
+    objectMap.put("EMPTY", List.of());
+    objectMap.put("SLOTS_PER_EPOCH", "8");
+    objectMap.put("X_COMMITTEE_COUNTS", List.of("4", "2", "1"));
+
+    final Map<String, Object> z =
+        JsonUtil.parse(JsonUtil.serialize(objectMap, typeDefinition), typeDefinition);
+
+    assertThat(z).isEqualTo(objectMap);
+  }
+
+  @Test
+  void shouldRejectNestedArrayInList() {
+    assertThatThrownBy(() -> JsonUtil.parse("{\"key\":[[\"1\"]]}", typeDefinition))
+        .isInstanceOf(JsonProcessingException.class);
   }
 
   @Test

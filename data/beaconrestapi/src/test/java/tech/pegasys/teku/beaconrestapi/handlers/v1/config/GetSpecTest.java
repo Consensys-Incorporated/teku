@@ -15,6 +15,7 @@ package tech.pegasys.teku.beaconrestapi.handlers.v1.config;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static tech.pegasys.teku.ethereum.json.types.config.SpecConfigDataMapBuilder.GET_SPEC_RESPONSE_TYPE;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_BAD_REQUEST;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_INTERNAL_SERVER_ERROR;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
@@ -24,12 +25,17 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.io.Resources;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.api.ConfigProvider;
 import tech.pegasys.teku.api.SpecConfigData;
 import tech.pegasys.teku.beaconrestapi.AbstractMigratedBeaconHandlerTest;
+import tech.pegasys.teku.infrastructure.json.JsonUtil;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.SpecFactory;
+import tech.pegasys.teku.spec.TestSpecFactory;
 
 class GetSpecTest extends AbstractMigratedBeaconHandlerTest {
   private final ConfigProvider configProvider = new ConfigProvider(spec);
@@ -82,5 +88,30 @@ class GetSpecTest extends AbstractMigratedBeaconHandlerTest {
                 mapper.writerWithDefaultPrettyPrinter().writeValueAsString(referenceNode),
                 mapper.writerWithDefaultPrettyPrinter().writeValueAsString(resultNode)))
         .isEqualTo(referenceNode);
+  }
+
+  @Test
+  void shouldServeXCommitteeCountsAsArrayOfStrings() throws Exception {
+    // A list of scalars used to fail serialization with a ClassCastException (HTTP 500)
+    final ConfigProvider pqConfigProvider =
+        new ConfigProvider(
+            TestSpecFactory.createMinimalPq(
+                builder ->
+                    builder.pqBuilder(
+                        pq ->
+                            pq.xCommitteeCounts(
+                                List.of(UInt64.valueOf(4), UInt64.valueOf(2), UInt64.ONE)))));
+    setHandler(new GetSpec(pqConfigProvider));
+    handler.handleRequest(request);
+    assertThat(request.getResponseCode()).isEqualTo(SC_OK);
+
+    final String json = request.getResponseBodyAsJson(handler);
+
+    final JsonNode counts = new ObjectMapper().readTree(json).get("data").get("X_COMMITTEE_COUNTS");
+    assertThat(counts.isArray()).isTrue();
+    assertThat(counts.toString()).isEqualTo("[\"4\",\"2\",\"1\"]");
+    // And a validator client reads it back as it was served
+    final Map<String, Object> remoteConfig = JsonUtil.parse(json, GET_SPEC_RESPONSE_TYPE);
+    assertThat(remoteConfig).containsEntry("X_COMMITTEE_COUNTS", List.of("4", "2", "1"));
   }
 }

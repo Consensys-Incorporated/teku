@@ -18,7 +18,9 @@ import static tech.pegasys.teku.infrastructure.json.types.CoreTypes.STRING_TYPE;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.databind.exc.MismatchedInputException;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,8 +29,10 @@ import java.util.function.Supplier;
 // Configuration is Extended in fulu with BPO to also have a list of objects potentially
 // This class allows a Map, where entries are
 // - String -> String
-// - String -> List<Map<String,String>>
+// - String -> List<Map<String,String>> (e.g. BLOB_SCHEDULE)
+// - String -> List<String> (e.g. PQ's X_COMMITTEE_COUNTS, a list of uint64s as decimal strings)
 //
+// A list may mix the two kinds of element; each scalar element is written as a string.
 // Before Fulu, Config was simply a Map<String,String>.
 class DeserializableConfigTypeDefinition
     implements SerializableTypeDefinition<Map<String, Object>>,
@@ -36,9 +40,8 @@ class DeserializableConfigTypeDefinition
   private final Optional<String> name;
   private final Optional<String> title;
   private final Optional<String> description;
-  private final DeserializableTypeDefinition<List<Map<String, String>>>
-      listDeserializableTypeDefinition =
-          DeserializableTypeDefinition.listOf(DeserializableTypeDefinition.mapOfStrings());
+  private static final DeserializableTypeDefinition<Map<String, String>> MAP_OF_STRINGS =
+      DeserializableTypeDefinition.mapOfStrings();
   private final Supplier<Map<String, Object>> mapConstructor;
 
   public DeserializableConfigTypeDefinition(
@@ -53,17 +56,15 @@ class DeserializableConfigTypeDefinition
   }
 
   @Override
-  @SuppressWarnings("unchecked")
   public void serialize(final Map<String, Object> value, final JsonGenerator gen)
       throws IOException {
     gen.writeStartObject();
     for (Map.Entry<String, Object> entry : value.entrySet()) {
       gen.writeFieldName(STRING_TYPE.serializeToString(entry.getKey()));
-      if (entry.getValue() instanceof String) {
-        STRING_TYPE.serialize((String) entry.getValue(), gen);
+      if (entry.getValue() instanceof List<?> list) {
+        serializeList(list, gen);
       } else {
-        listDeserializableTypeDefinition.serialize(
-            (List<Map<String, String>>) entry.getValue(), gen);
+        STRING_TYPE.serialize(entry.getValue().toString(), gen);
       }
     }
     gen.writeEndObject();
@@ -85,7 +86,40 @@ class DeserializableConfigTypeDefinition
       if (p.getCurrentToken() == JsonToken.VALUE_STRING) {
         result.put(fieldName, p.getValueAsString());
       } else if (p.getCurrentToken() == JsonToken.START_ARRAY) {
-        result.put(fieldName, listDeserializableTypeDefinition.deserialize(p));
+        result.put(fieldName, deserializeList(p));
+      }
+    }
+    return result;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void serializeList(final List<?> list, final JsonGenerator gen)
+      throws IOException {
+    gen.writeStartArray();
+    for (final Object element : list) {
+      if (element instanceof Map<?, ?> map) {
+        MAP_OF_STRINGS.serialize((Map<String, String>) map, gen);
+      } else {
+        STRING_TYPE.serialize(element.toString(), gen);
+      }
+    }
+    gen.writeEndArray();
+  }
+
+  /** Reads an array of objects of strings, of scalars (each read as a string), or of both. */
+  private static List<Object> deserializeList(final JsonParser p) throws IOException {
+    final List<Object> result = new ArrayList<>();
+    for (JsonToken t = p.nextToken(); t != JsonToken.END_ARRAY; t = p.nextToken()) {
+      if (t == null) {
+        throw MismatchedInputException.from(
+            p, List.class, "Unexpected end of input in a config list");
+      }
+      if (t == JsonToken.START_OBJECT) {
+        result.add(MAP_OF_STRINGS.deserialize(p));
+      } else if (t.isScalarValue()) {
+        result.add(p.getValueAsString());
+      } else {
+        throw MismatchedInputException.from(p, List.class, "Unexpected " + t + " in a config list");
       }
     }
     return result;
