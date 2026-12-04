@@ -75,8 +75,15 @@ class LevelBaseCache {
     return Optional.empty();
   }
 
+  /**
+   * Caches the state of the node of {@code root} in the slot of {@code level} and in every finer
+   * one. A level past the finest slot, as stored by a database written with more levels than this
+   * cache has, is cached in the finest slot: the slots only decide what is evicted, a cached tree
+   * being found by its root whatever slot holds it.
+   */
   synchronized void put(final int level, final Bytes32 root, final BeaconState state) {
     final TreeNode tree = state.getBackingNode();
-    slots.subList(level, slots.size()).forEach(slot -> slot.put(root, tree));
+    final int coarsestSlot = Math.min(level, slots.size() - 1);
+    slots.subList(coarsestSlot, slots.size()).forEach(slot -> slot.put(root, tree));
   }
 }
