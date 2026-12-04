@@ -39,7 +39,9 @@ import tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchemas;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveListSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszSchemaHints;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszVectorSchema;
+import tech.pegasys.teku.infrastructure.ssz.schema.impl.AbstractSszContainerSchema.NamedSchema;
 import tech.pegasys.teku.infrastructure.ssz.tree.GIndexUtil;
+import tech.pegasys.teku.infrastructure.ssz.tree.ProgressiveTreeUtil;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiff.SupernodeEntry;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -97,6 +99,27 @@ class TreeDiffApplierSupernodePositionTest {
         .containsExactlyInAnyOrder(2, SUPERNODE_DEPTH);
     assertThat(packed.snapshot.supernodes().stream().filter(entry -> entry.depth() == 2))
         .hasSize(1);
+  }
+
+  @Test
+  void validatesASupernodeWhoseElementsAreTooDeepForAnAbsoluteGIndex() {
+    final boolean[] active = new boolean[86];
+    active[85] = true;
+    final var list = SszProgressiveListSchema.create(ELEMENT_SCHEMA, HINTS);
+    final var schema =
+        SszContainerSchema.createProgressive(
+            "DeepField", active, List.of(NamedSchema.of("packed", list)));
+    final TreeDiffApplier applier = new TreeDiffApplier(schema);
+    // Group 16 has 32 levels below its root. Its elements are at depth 64 in this container,
+    // but its first packed supernode is only at depth 60.
+    final long dataRoot = GIndexUtil.gIdxLeftGIndex(schema.getChildGeneralizedIndex(0));
+    final long groupRoot = GIndexUtil.gIdxCompose(dataRoot, ProgressiveTreeUtil.spineGIndex(16));
+    final long first = groupRoot << (32 - SUPERNODE_DEPTH);
+    final SupernodeEntry entry = new SupernodeEntry(0, first, SUPERNODE_DEPTH, Bytes32.ZERO);
+    final Bytes content = ELEMENT_SCHEMA.getDefault().sszSerialize();
+    assertThatCode(() -> applier.computeSupernodeRoot(entry, content)).doesNotThrowAnyException();
+    assertThatThrownBy(() -> applier.computeSupernodeRoot(withGIndex(entry, first - 1), content))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test

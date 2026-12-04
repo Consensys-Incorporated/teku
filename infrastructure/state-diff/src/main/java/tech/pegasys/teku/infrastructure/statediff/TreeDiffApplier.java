@@ -327,9 +327,10 @@ public final class TreeDiffApplier {
       final long fieldGIndex,
       final long elementIndex,
       final int depth) {
-    return GIndexUtil.gIdxCompose(
-            fieldGIndex, collectionSchema.getChildGeneralizedIndex(elementIndex))
-        >>> depth;
+    // The absolute supernode index can fit even when the absolute element index does not.
+    final long relativeSupernode =
+        collectionSchema.getChildGeneralizedIndex(elementIndex) >>> depth;
+    return GIndexUtil.gIdxCompose(fieldGIndex, relativeSupernode);
   }
 
   private static Map<Bytes32, Bytes> loadSupernodes(
