@@ -17,11 +17,15 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -125,10 +129,14 @@ public final class TreeDiffApplier {
 
   /**
    * Applies the sections of {@code diff} other than its deltas to {@code base}, leaving the delta
-   * fields of {@code base} as they are for the chain application folding them.
+   * fields of {@code base} as they are for the chain application folding them. Every supernode it
+   * builds is put in {@code rebuilt}, by gIndex.
    */
   private TreeNode applySectionsExceptDeltas(
-      final TreeNode base, final TreeDiff diff, final SupernodeSource source) {
+      final TreeNode base,
+      final TreeDiff diff,
+      final SupernodeSource source,
+      final Long2ObjectMap<SszSuperNode> rebuilt) {
     TreeNode tree = base;
 
     final UpdatesByDepth copied = new UpdatesByDepth();
@@ -154,10 +162,14 @@ public final class TreeDiffApplier {
       if (ssz == null) {
         throw new MissingSupernodeException(entry.hash());
       }
-      superNodes.put(entry.gIndex(), referencedSupernode(entry, ssz));
+      final SszSuperNode node = referencedSupernode(entry, ssz);
+      superNodes.put(entry.gIndex(), node);
+      rebuilt.put(entry.gIndex(), node);
     }
     for (final PatchEntry entry : diff.patches()) {
-      superNodes.put(entry.gIndex(), patchedSupernode(base, entry));
+      final SszSuperNode node = patchedSupernode(base, entry);
+      superNodes.put(entry.gIndex(), node);
+      rebuilt.put(entry.gIndex(), node);
     }
     tree = superNodes.applyTo(tree);
 
@@ -421,6 +433,13 @@ public final class TreeDiffApplier {
   public final class ChainApplication {
     private final Int2ObjectMap<long[]> pending = new Int2ObjectLinkedOpenHashMap<>();
     private final SupernodeSource source;
+
+    /**
+     * The supernodes this chain built, by gIndex, so that one a later diff rebuilds replaces the
+     * earlier, which is no longer in the tree.
+     */
+    private final Long2ObjectMap<SszSuperNode> rebuiltSupernodes = new Long2ObjectOpenHashMap<>();
+
     private TreeNode tree;
     private int listBuilds;
     private boolean finished;
@@ -452,7 +471,7 @@ public final class TreeDiffApplier {
                 current != null ? current : readDeltaValues(tree, fieldIndex),
                 entry.encodedDeltas()));
       }
-      tree = applySectionsExceptDeltas(tree, diff, source);
+      tree = applySectionsExceptDeltas(tree, diff, source, rebuiltSupernodes);
     }
 
     /** Writes the folded delta fields and returns the tree of the last diff applied. */
@@ -461,6 +480,20 @@ public final class TreeDiffApplier {
       finished = true;
       writePending();
       return tree;
+    }
+
+    /**
+     * The supernodes the diffs applied so far built, each in the tree unless a later diff zeroed or
+     * copied over its place: no walk of the tree looks for those. A view of what this chain tracks,
+     * not a copy: it follows the diffs applied after the call and is final once the chain is
+     * finished.
+     *
+     * <p>Their roots are not computed, and they are most of the hashing the root of the result
+     * takes. A caller that wants that root finishes the chain, has these hashed, see {@link
+     * ParallelSupernodeHasher}, and then asks the root.
+     */
+    public Collection<SszSuperNode> rebuiltSupernodes() {
+      return Collections.unmodifiableCollection(rebuiltSupernodes.values());
     }
 
     /**
