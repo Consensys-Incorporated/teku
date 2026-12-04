@@ -52,11 +52,25 @@ public class SignedExecutionPayloadEnvelopeContentsSchema
       final SpecConfigFulu specConfig,
       final SchemaRegistry schemaRegistry,
       final String containerName) {
+    this(
+        specConfig,
+        schemaRegistry,
+        containerName,
+        schemaRegistry.get(SIGNED_EXECUTION_PAYLOAD_ENVELOPE_SCHEMA));
+  }
+
+  /**
+   * With a signed envelope schema that isn't the registry's, as PQ's XMSS-signed envelope (built
+   * outside the registry) is.
+   */
+  public SignedExecutionPayloadEnvelopeContentsSchema(
+      final SpecConfigFulu specConfig,
+      final SchemaRegistry schemaRegistry,
+      final String containerName,
+      final SignedExecutionPayloadEnvelopeSchema signedExecutionPayloadEnvelopeSchema) {
     super(
         containerName,
-        namedSchema(
-            "signed_execution_payload_envelope",
-            schemaRegistry.get(SIGNED_EXECUTION_PAYLOAD_ENVELOPE_SCHEMA)),
+        namedSchema("signed_execution_payload_envelope", signedExecutionPayloadEnvelopeSchema),
         namedSchema(
             FIELD_KZG_PROOFS,
             SszListSchema.create(

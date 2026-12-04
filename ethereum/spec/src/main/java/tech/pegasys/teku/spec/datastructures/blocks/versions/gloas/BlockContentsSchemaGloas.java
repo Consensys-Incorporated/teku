@@ -28,6 +28,7 @@ import tech.pegasys.teku.kzg.KZGProof;
 import tech.pegasys.teku.spec.config.SpecConfigGloas;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.Blob;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
+import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockSchema;
 import tech.pegasys.teku.spec.datastructures.blocks.BlockContentsSchema;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.type.SszKZGProof;
@@ -47,9 +48,21 @@ public class BlockContentsSchemaGloas
       final String containerName,
       final SpecConfigGloas specConfig,
       final SchemaRegistry schemaRegistry) {
+    this(containerName, specConfig, schemaRegistry, schemaRegistry.get(BEACON_BLOCK_SCHEMA));
+  }
+
+  /**
+   * With a block schema that isn't the registry's, as PQ's XMSS-signed block (built outside the
+   * registry) is.
+   */
+  public BlockContentsSchemaGloas(
+      final String containerName,
+      final SpecConfigGloas specConfig,
+      final SchemaRegistry schemaRegistry,
+      final BeaconBlockSchema beaconBlockSchema) {
     super(
         containerName,
-        namedSchema(FIELD_BLOCK, schemaRegistry.get(BEACON_BLOCK_SCHEMA)),
+        namedSchema(FIELD_BLOCK, beaconBlockSchema),
         namedSchema(
             FIELD_EXECUTION_PAYLOAD_ENVELOPE,
             schemaRegistry.get(EXECUTION_PAYLOAD_ENVELOPE_SCHEMA)),
