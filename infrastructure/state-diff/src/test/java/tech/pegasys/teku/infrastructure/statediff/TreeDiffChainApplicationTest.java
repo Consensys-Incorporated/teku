@@ -15,6 +15,8 @@ package tech.pegasys.teku.infrastructure.statediff;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.spy;
 import static tech.pegasys.teku.infrastructure.statediff.SyntheticState.BALANCES;
 import static tech.pegasys.teku.infrastructure.statediff.SyntheticState.PREV;
 import static tech.pegasys.teku.infrastructure.statediff.SyntheticState.SCHEMA;
@@ -30,10 +32,14 @@ import java.util.Random;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.infrastructure.crypto.Hash;
+import tech.pegasys.teku.infrastructure.crypto.Sha256;
+import tech.pegasys.teku.infrastructure.ssz.tree.SszSuperNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiff.CopiedEntry;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiff.DeltaEntry;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiff.LeafEntry;
+import tech.pegasys.teku.infrastructure.statediff.TreeDiff.SupernodeEntry;
 
 class TreeDiffChainApplicationTest {
 
@@ -188,19 +194,11 @@ class TreeDiffChainApplicationTest {
   }
 
   @Test
-  void finishHashesEachSupernodeOfAChainThatRebuildsMany() {
-    // Two more supernodes than the threshold, the last one partly filled
-    final int supernodeCount = TreeDiffApplier.PARALLEL_HASH_THRESHOLD + 2;
-    final int validatorCount = supernodeCount * (1 << SyntheticState.SUPERNODE_DEPTH) - 100;
-    final TreeNode s0 = SyntheticState.create(random, validatorCount);
-    // Rebuilds the first and the last supernode a second time
-    TreeNode s1 =
-        SyntheticState.setRandomValidatorField(s0, random, 3, VALIDATOR_EFFECTIVE_BALANCE);
-    s1 =
-        SyntheticState.setRandomValidatorField(
-            s1, random, validatorCount - 1, VALIDATOR_EFFECTIVE_BALANCE);
-    final List<TreeDiff> diffs = chainDiffs(List.of(s0, s1));
-    assertThat(diffs.get(0).supernodes()).hasSize(supernodeCount);
+  void finishHashesTheSupernodesOfAChainThatRebuildsMany() {
+    final List<TreeNode> states = statesRebuildingManySupernodes();
+    final List<TreeDiff> diffs = chainDiffs(states);
+    assertThat(diffs.get(0).supernodes())
+        .hasSizeGreaterThan(TreeDiffApplier.PARALLEL_HASH_THRESHOLD);
     assertThat(diffs.get(1).supernodes().size() + diffs.get(1).patches().size()).isEqualTo(2);
 
     final TreeDiffApplier.ChainApplication chain =
@@ -208,10 +206,32 @@ class TreeDiffChainApplicationTest {
     diffs.forEach(chain::apply);
     final TreeNode folded = chain.finish();
 
-    // Each supernode of the result once: not the two the second diff replaced
-    assertThat(chain.supernodesHashed()).isEqualTo(supernodeCount);
-    assertThat(folded.hashTreeRoot()).isEqualTo(s1.hashTreeRoot());
-    assertThat(SyntheticState.serialize(folded)).isEqualTo(SyntheticState.serialize(s1));
+    // Asked before any root of the result is: the supernodes in the result have their roots, the
+    // two the second diff rebuilt included
+    assertThat(digestsLeftToHashSupernodes(folded, diffs.get(0).supernodes())).isZero();
+    assertThat(folded.hashTreeRoot()).isEqualTo(states.getLast().hashTreeRoot());
+    assertThat(SyntheticState.serialize(folded))
+        .isEqualTo(SyntheticState.serialize(states.getLast()));
+  }
+
+  @Test
+  void finishLeavesTheSupernodesToTheRootCheckWhileAnotherChainHashesIts() {
+    final List<TreeNode> states = statesRebuildingManySupernodes();
+    final List<TreeDiff> diffs = chainDiffs(states);
+    final TreeDiffApplier.ChainApplication chain =
+        applier.startChain(SCHEMA.getDefaultTree(), source);
+    diffs.forEach(chain::apply);
+
+    final TreeNode folded;
+    assertThat(TreeDiffApplier.PARALLEL_HASH_PERMIT.tryAcquire()).isTrue();
+    try {
+      folded = chain.finish();
+    } finally {
+      TreeDiffApplier.PARALLEL_HASH_PERMIT.release();
+    }
+
+    assertThat(digestsLeftToHashSupernodes(folded, diffs.get(0).supernodes())).isPositive();
+    assertThat(folded.hashTreeRoot()).isEqualTo(states.getLast().hashTreeRoot());
   }
 
   @Test
@@ -227,7 +247,7 @@ class TreeDiffChainApplicationTest {
     diffs.forEach(chain::apply);
     final TreeNode folded = chain.finish();
 
-    assertThat(chain.supernodesHashed()).isZero();
+    assertThat(digestsLeftToHashSupernodes(folded, diffs.get(0).supernodes())).isPositive();
     assertThat(folded.hashTreeRoot()).isEqualTo(s0.hashTreeRoot());
   }
 
@@ -261,6 +281,38 @@ class TreeDiffChainApplicationTest {
       next = SyntheticState.rotateFlags(next);
     }
     return next;
+  }
+
+  /**
+   * Two states: one of two more supernodes than the threshold, the last partly filled, and one that
+   * changes a validator in its first and in its last supernode.
+   */
+  private List<TreeNode> statesRebuildingManySupernodes() {
+    final int supernodeCount = TreeDiffApplier.PARALLEL_HASH_THRESHOLD + 2;
+    final int validatorCount = supernodeCount * (1 << SyntheticState.SUPERNODE_DEPTH) - 100;
+    final TreeNode s0 = SyntheticState.create(random, validatorCount);
+    final TreeNode s1 =
+        SyntheticState.setRandomValidatorField(
+            SyntheticState.setRandomValidatorField(s0, random, 3, VALIDATOR_EFFECTIVE_BALANCE),
+            random,
+            validatorCount - 1,
+            VALIDATOR_EFFECTIVE_BALANCE);
+    return List.of(s0, s1);
+  }
+
+  /**
+   * The digests it takes to get the roots of the supernodes of {@code tree} at the places of {@code
+   * entries}: none when every one has its root already.
+   */
+  private static int digestsLeftToHashSupernodes(
+      final TreeNode tree, final List<SupernodeEntry> entries) {
+    final Sha256 sha256 = spy(Hash.getSha256Instance());
+    for (final SupernodeEntry entry : entries) {
+      final TreeNode node = tree.get(entry.gIndex());
+      assertThat(node).isInstanceOf(SszSuperNode.class);
+      node.hashTreeRoot(sha256);
+    }
+    return mockingDetails(sha256).getInvocations().size();
   }
 
   private List<TreeDiff> chainDiffs(final List<TreeNode> states) {

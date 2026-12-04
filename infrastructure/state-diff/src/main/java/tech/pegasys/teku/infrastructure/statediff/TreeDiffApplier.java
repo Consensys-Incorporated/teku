@@ -32,6 +32,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.Semaphore;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
@@ -86,6 +87,13 @@ public final class TreeDiffApplier {
    * are left to whoever first asks the root of the result.
    */
   static final int PARALLEL_HASH_THRESHOLD = 64;
+
+  /**
+   * Held by the one chain that is hashing its supernodes in parallel. A chain finished meanwhile
+   * leaves its own to whoever first asks the root of its result, so that no more than half the
+   * common pool hashes supernodes however many chains are applied at a time.
+   */
+  static final Semaphore PARALLEL_HASH_PERMIT = new Semaphore(1);
 
   /** The elements of a collection have {@code int} indices, so it holds no more than this. */
   private static final long MAX_ELEMENT_COUNT = 1L << 31;
@@ -441,14 +449,14 @@ public final class TreeDiffApplier {
     private final SupernodeSource source;
 
     /**
-     * The supernodes this chain built, by gIndex: one a later diff rebuilds replaces the earlier,
-     * which is no longer in the tree.
+     * The supernodes this chain built, by gIndex, so that one a later diff rebuilds replaces the
+     * earlier, which is no longer in the tree. One whose place a later diff zeroes or copies over
+     * stays here and is hashed for nothing: no walk of the result looks for those.
      */
     private final Long2ObjectMap<SszSuperNode> rebuiltSupernodes = new Long2ObjectOpenHashMap<>();
 
     private TreeNode tree;
     private int listBuilds;
-    private int supernodesHashed;
     private boolean finished;
 
     private ChainApplication(final TreeNode base, final SupernodeSource source) {
@@ -484,7 +492,8 @@ public final class TreeDiffApplier {
     /**
      * Writes the folded delta fields and returns the tree of the last diff applied. The roots of
      * the supernodes the chain rebuilt are computed here, on part of the common pool, when there
-     * are many: they are most of the hashing a root check of the result takes.
+     * are many and no other chain is doing the same: they are most of the hashing a root check of
+     * the result takes.
      */
     public TreeNode finish() {
       checkNotFinished();
@@ -498,38 +507,31 @@ public final class TreeDiffApplier {
      * Hashes the rebuilt supernodes in as many chunks as half the threads the common pool gives a
      * parallel stream, the calling thread among them, and at least two. One chunk is one task, so
      * no more threads than chunks hash at a time and the rest of the pool is left to its other
-     * users.
+     * users. One chain does this at a time, see {@link #PARALLEL_HASH_PERMIT}.
      */
     private void hashRebuiltSupernodes() {
-      if (rebuiltSupernodes.size() >= PARALLEL_HASH_THRESHOLD) {
-        final List<SszSuperNode> nodes = List.copyOf(rebuiltSupernodes.values());
-        final int chunkCount = Math.max(2, (ForkJoinPool.getCommonPoolParallelism() + 1) / 2);
-        final int chunkSize = (nodes.size() + chunkCount - 1) / chunkCount;
-        supernodesHashed =
-            IntStream.range(0, chunkCount)
-                .parallel()
-                .map(
-                    chunk -> {
-                      final List<SszSuperNode> chunkNodes =
-                          nodes.subList(
+      if (rebuiltSupernodes.size() >= PARALLEL_HASH_THRESHOLD
+          && PARALLEL_HASH_PERMIT.tryAcquire()) {
+        try {
+          final List<SszSuperNode> nodes = List.copyOf(rebuiltSupernodes.values());
+          final int chunkCount = Math.max(2, (ForkJoinPool.getCommonPoolParallelism() + 1) / 2);
+          final int chunkSize = (nodes.size() + chunkCount - 1) / chunkCount;
+          IntStream.range(0, chunkCount)
+              .parallel()
+              .forEach(
+                  chunk ->
+                      nodes
+                          .subList(
                               Math.min(chunk * chunkSize, nodes.size()),
-                              Math.min((chunk + 1) * chunkSize, nodes.size()));
-                      // A lambda, not a method reference: resolving the reference needs the
-                      // Sha256 overload's parameter type, which this module does not depend on
-                      chunkNodes.forEach(node -> node.hashTreeRoot());
-                      return chunkNodes.size();
-                    })
-                .sum();
+                              Math.min((chunk + 1) * chunkSize, nodes.size()))
+                          // A lambda, not a method reference: resolving the reference needs the
+                          // Sha256 overload's parameter type, which this module does not depend on
+                          .forEach(node -> node.hashTreeRoot()));
+        } finally {
+          PARALLEL_HASH_PERMIT.release();
+        }
       }
       rebuiltSupernodes.clear();
-    }
-
-    /**
-     * The supernodes whose roots {@link #finish()} computed: none for a chain that rebuilt fewer
-     * than {@link #PARALLEL_HASH_THRESHOLD}. Read by tests.
-     */
-    int supernodesHashed() {
-      return supernodesHashed;
     }
 
     /**
