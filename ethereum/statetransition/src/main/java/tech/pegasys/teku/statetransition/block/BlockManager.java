@@ -371,12 +371,16 @@ public class BlockManager extends Service
     return blockValidator.validateProposerSignature(block);
   }
 
+  /**
+   * If the signature is invalid or cannot be verified from local state, drop this delivery without
+   * marking the block root invalid. It can't be verified only if we don't know the proposer, which
+   * for a valid block means our head is over 4 epochs behind and range sync imports it instead.
+   */
   private BlockImportResult dropBlockWithInvalidProposerSignature(
       final SignedBeaconBlock block, final InternalValidationResult signatureValidationResult) {
     final String failureReason =
         signatureValidationResult.getDescription().orElse("Block signature is invalid");
     LOG.debug("Unable to import block {}: {}", block.toLogString(), failureReason);
-    // the block root isn't marked as invalid, so a correctly signed copy can still be imported
     return BlockImportResult.failedStateTransition(new StateTransitionException(failureReason));
   }
 
