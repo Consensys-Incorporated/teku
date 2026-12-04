@@ -19,6 +19,8 @@ import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -60,6 +62,11 @@ import tech.pegasys.teku.infrastructure.statediff.TreeDiff.ZeroedEntry;
  * are grouped by tree depth, since {@link TreeUpdates} rejects mixed depths, and applied deepest
  * first. Delta sections are folded per field and written when the chain is finished.
  *
+ * <p>An entry is applied only at the gIndex of a field of the schema or below one, and a supernode
+ * only where its field packs one of its depth; a diff with an entry anywhere else is rejected. The
+ * positions below a field are otherwise not checked against what the field holds: an entry
+ * misplaced there is left for a caller's check of the root of the result to find.
+ *
  * <p>The supernodes a diff references are loaded from the {@link SupernodeSource} passed with each
  * application, all those of one diff in one {@link SupernodeSource#loadAll} call. A supernode is
  * stored under its hash tree root, but a rebuilt supernode is not given that root: like every other
@@ -75,8 +82,20 @@ public final class TreeDiffApplier {
 
   private final SszContainerSchema<?> schema;
 
+  /** The gIndexes of the fields of the schema, and the depths they are at, each once. */
+  private final LongSet fieldGIndices = new LongOpenHashSet();
+
+  private final int[] fieldDepths;
+
   public TreeDiffApplier(final SszContainerSchema<?> schema) {
     this.schema = schema;
+    final IntSet depths = new IntOpenHashSet();
+    for (int fieldIndex = 0; fieldIndex < schema.getFieldsCount(); fieldIndex++) {
+      final long fieldGIndex = schema.getChildGeneralizedIndex(fieldIndex);
+      fieldGIndices.add(fieldGIndex);
+      depths.add(GIndexUtil.gIdxGetDepth(fieldGIndex));
+    }
+    this.fieldDepths = depths.toIntArray();
   }
 
   /** Replaces the uint64 list field {@code fieldIndex} of {@code tree} by {@code values}. */
@@ -340,6 +359,47 @@ public final class TreeDiffApplier {
         : Optional.empty();
   }
 
+  /**
+   * Checks that every entry of {@code diff} other than its supernodes and deltas is at the gIndex
+   * of a field or below one, a copied entry at both its gIndexes. A supernode entry is checked
+   * against the layout of its field when it is applied, and a delta entry names its field.
+   */
+  private void checkEntryPositions(final TreeDiff diff) {
+    for (final CopiedEntry entry : diff.copied()) {
+      checkAtOrBelowField(entry.targetGIndex());
+      checkAtOrBelowField(entry.sourceGIndex());
+    }
+    for (final ZeroedEntry entry : diff.zeroed()) {
+      checkAtOrBelowField(entry.gIndex());
+    }
+    for (final PatchEntry entry : diff.patches()) {
+      checkAtOrBelowField(entry.gIndex());
+    }
+    for (final LeafEntry entry : diff.leaves()) {
+      checkAtOrBelowField(entry.gIndex());
+    }
+  }
+
+  /**
+   * Checks that {@code gIndex} is that of a field of the schema or of a node below one, the only
+   * positions an entry of a diff addresses: the nodes above the fields are made of them, and any
+   * other is no node of a tree of the schema. An entry elsewhere would otherwise be applied, to be
+   * found only by a caller that checks the root of the result. What a field holds below its gIndex
+   * is not checked here.
+   */
+  private void checkAtOrBelowField(final long gIndex) {
+    if (gIndex >= 1) {
+      final int depth = GIndexUtil.gIdxGetDepth(gIndex);
+      for (final int fieldDepth : fieldDepths) {
+        if (fieldDepth <= depth && fieldGIndices.contains(gIndex >>> (depth - fieldDepth))) {
+          return;
+        }
+      }
+    }
+    throw new IllegalArgumentException(
+        "Diff entry at gIndex " + gIndex + " is not at or below a field");
+  }
+
   private int checkFieldIndex(final int fieldIndex) {
     if (fieldIndex < 0 || fieldIndex >= schema.getFieldsCount()) {
       throw new IllegalArgumentException("Invalid field index " + fieldIndex);
@@ -372,6 +432,7 @@ public final class TreeDiffApplier {
     /** Applies the next diff of the chain. */
     public void apply(final TreeDiff diff) {
       checkNotFinished();
+      checkEntryPositions(diff);
       final IntSet fields = new IntOpenHashSet();
       for (final DeltaEntry entry : diff.deltas()) {
         if (!fields.add(entry.fieldIndex())) {

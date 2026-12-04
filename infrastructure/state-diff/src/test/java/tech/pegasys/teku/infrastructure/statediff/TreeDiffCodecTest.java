@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import it.unimi.dsi.fastutil.ints.IntList;
 import java.util.List;
 import java.util.Random;
+import java.util.function.LongFunction;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.MutableBytes;
@@ -406,6 +407,143 @@ class TreeDiffCodecTest {
             List.of());
 
     assertThat(TreeDiffCodec.deserialize(TestTreeDiffs.serialize(diff))).isEqualTo(diff);
+  }
+
+  @Test
+  void roundTripsTheSmallestAndTheLargestGIndex() {
+    // 1 is the root, which is the only field of a container of one
+    final long smallest = 1;
+    final long largest = Long.MAX_VALUE;
+    final TreeDiff diff =
+        new TreeDiff(
+            List.of(new LeafEntry(smallest, Bytes.of(1)), new LeafEntry(largest, Bytes.of(2))),
+            List.of(
+                new SupernodeEntry(4, smallest, 3, HASH_A),
+                new SupernodeEntry(4, largest, 3, HASH_B)),
+            List.of(
+                patch(4, smallest, 3, 8, 2, IntList.of(5)),
+                patch(4, largest, 3, 8, 2, IntList.of(5))),
+            List.of(new ZeroedEntry(smallest, HASH_A), new ZeroedEntry(largest, HASH_B)),
+            List.of(new CopiedEntry(smallest, largest), new CopiedEntry(largest, smallest)),
+            List.of());
+
+    assertThat(TreeDiffCodec.deserialize(TestTreeDiffs.serialize(diff))).isEqualTo(diff);
+  }
+
+  @Test
+  void rejectsAGIndexDeltaThatOverflows() {
+    // The encoder writes the gIndexes of a section in ascending order, each as its distance from
+    // the one before. A distance of 2^64 - 1 after gIndex 5 would wrap around to gIndex 4
+    final List<LongFunction<TreeDiff>> sections =
+        List.of(
+            second ->
+                new TreeDiff(
+                    List.of(new LeafEntry(5, Bytes.of(1)), new LeafEntry(second, Bytes.of(2))),
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    List.of()),
+            second ->
+                new TreeDiff(
+                    List.of(),
+                    List.of(
+                        new SupernodeEntry(4, 5, 3, HASH_A),
+                        new SupernodeEntry(4, second, 3, HASH_B)),
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    List.of()),
+            second ->
+                TestTreeDiffs.onlyPatches(
+                    patch(4, 5, 3, 8, 2, IntList.of(5)), patch(4, second, 3, 8, 2, IntList.of(5))),
+            second ->
+                new TreeDiff(
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    List.of(new ZeroedEntry(5, HASH_A), new ZeroedEntry(second, HASH_B)),
+                    List.of(),
+                    List.of()));
+    final byte[] overflowingDelta = new byte[VarInts.MAX_VARINT_BYTES];
+    assertThat(VarInts.writeUnsigned(overflowingDelta, 0, -1L)).isEqualTo(overflowingDelta.length);
+    for (final LongFunction<TreeDiff> section : sections) {
+      // The distance to the second gIndex is the first byte that differs with that gIndex
+      final Bytes valid = TestTreeDiffs.serialize(section.apply(6));
+      final Bytes other = TestTreeDiffs.serialize(section.apply(7));
+      final int deltaOffset = valid.commonPrefixLength(other);
+      assertThat(valid.get(deltaOffset)).isEqualTo((byte) 1);
+      final Bytes serialized =
+          Bytes.concatenate(
+              valid.slice(0, deltaOffset),
+              Bytes.wrap(overflowingDelta),
+              valid.slice(deltaOffset + 1));
+
+      assertThatThrownBy(() -> TreeDiffCodec.deserialize(serialized))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("gIndex delta 18446744073709551615 after gIndex 5 overflows");
+      assertThatThrownBy(() -> TreeDiffCodec.supernodeEntries(serialized))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("gIndex delta 18446744073709551615 after gIndex 5 overflows");
+    }
+  }
+
+  @Test
+  void rejectsGIndexesOfNoTreeNode() {
+    // The encoder writes the entries it is given, so it makes the payloads a decoder must reject
+    for (final long gIndex : List.of(0L, -1L, Long.MIN_VALUE, Long.MIN_VALUE + 5)) {
+      final List<TreeDiff> diffs =
+          List.of(
+              new TreeDiff(
+                  List.of(new LeafEntry(gIndex, Bytes.of(1)), new LeafEntry(5, Bytes.of(2))),
+                  List.of(),
+                  List.of(),
+                  List.of(),
+                  List.of(),
+                  List.of()),
+              new TreeDiff(
+                  List.of(),
+                  List.of(
+                      new SupernodeEntry(4, gIndex, 3, HASH_A),
+                      new SupernodeEntry(4, 5, 3, HASH_B)),
+                  List.of(),
+                  List.of(),
+                  List.of(),
+                  List.of()),
+              TestTreeDiffs.onlyPatches(
+                  patch(4, gIndex, 3, 8, 2, IntList.of(5)), patch(4, 5, 3, 8, 2, IntList.of(5))),
+              new TreeDiff(
+                  List.of(),
+                  List.of(),
+                  List.of(),
+                  List.of(new ZeroedEntry(gIndex, HASH_A), new ZeroedEntry(5, HASH_B)),
+                  List.of(),
+                  List.of()),
+              new TreeDiff(
+                  List.of(),
+                  List.of(),
+                  List.of(),
+                  List.of(),
+                  List.of(new CopiedEntry(gIndex, 5)),
+                  List.of()),
+              new TreeDiff(
+                  List.of(),
+                  List.of(),
+                  List.of(),
+                  List.of(),
+                  List.of(new CopiedEntry(5, gIndex)),
+                  List.of()));
+      for (final TreeDiff diff : diffs) {
+        final Bytes serialized = TestTreeDiffs.serialize(diff);
+
+        assertThatThrownBy(() -> TreeDiffCodec.deserialize(serialized))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("Invalid gIndex " + gIndex);
+        assertThatThrownBy(() -> TreeDiffCodec.supernodeEntries(serialized))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("Invalid gIndex " + gIndex);
+      }
+    }
   }
 
   private static TreeDiff sampleDiff() {

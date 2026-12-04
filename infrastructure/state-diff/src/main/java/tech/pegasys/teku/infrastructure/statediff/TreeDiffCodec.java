@@ -352,12 +352,45 @@ public final class TreeDiffCodec {
     return in;
   }
 
+  /**
+   * Reads the gIndex after {@code previous} in a section that writes its gIndexes in ascending
+   * order, each as its unsigned distance from the one before and the first as its distance from 0.
+   * A distance that takes the sum past the last value of an unsigned {@code long} is one no encoder
+   * writes: the sum would wrap around to a gIndex before {@code previous}.
+   */
+  private static long readNextGIndex(final ByteBuffer in, final long previous) {
+    final long delta = VarInts.readUnsigned(in);
+    final long gIndex = previous + delta;
+    if (Long.compareUnsigned(gIndex, previous) < 0) {
+      throw new IllegalArgumentException(
+          "gIndex delta "
+              + Long.toUnsignedString(delta)
+              + " after gIndex "
+              + previous
+              + " overflows");
+    }
+    return checkGIndex(gIndex);
+  }
+
+  /**
+   * Checks a gIndex read from a payload: 1 is the root of a tree and its nodes have greater ones. A
+   * {@code long} that is 0 or negative is the gIndex of no node that a tree is read or updated at,
+   * so no diff holds one. Whether a tree of a schema has a node at a gIndex is for {@link
+   * TreeDiffApplier}, which knows the schema.
+   */
+  private static long checkGIndex(final long gIndex) {
+    if (gIndex < 1) {
+      throw new IllegalArgumentException("Invalid gIndex " + gIndex);
+    }
+    return gIndex;
+  }
+
   private static List<LeafEntry> readLeaves(final ByteBuffer in) {
     final int count = readCount(in);
     final List<LeafEntry> leaves = new ArrayList<>(count);
     long gIndex = 0;
     for (int i = 0; i < count; i++) {
-      gIndex += VarInts.readUnsigned(in);
+      gIndex = readNextGIndex(in, gIndex);
       // A view: tree leaf nodes copy their data
       leaves.add(new LeafEntry(gIndex, view(in, readInt(in))));
     }
@@ -376,7 +409,7 @@ public final class TreeDiffCodec {
       final int count = readCount(in);
       long gIndex = 0;
       for (int i = 0; i < count; i++) {
-        gIndex += VarInts.readUnsigned(in);
+        gIndex = readNextGIndex(in, gIndex);
         final int depth = readInt(in);
         final Bytes32 hash = Bytes32.wrap(readBytes(in, Bytes32.SIZE));
         supernodes.add(new SupernodeEntry(fieldIndex, gIndex, depth, hash));
@@ -397,7 +430,7 @@ public final class TreeDiffCodec {
       final int count = readCount(in);
       long gIndex = 0;
       for (int i = 0; i < count; i++) {
-        gIndex += VarInts.readUnsigned(in);
+        gIndex = readNextGIndex(in, gIndex);
         final int depth = readInt(in);
         final int elementSize = readInt(in);
         final int elementCount = readInt(in);
@@ -426,7 +459,7 @@ public final class TreeDiffCodec {
     final List<ZeroedEntry> zeroed = new ArrayList<>(count);
     long gIndex = 0;
     for (int i = 0; i < count; i++) {
-      gIndex += VarInts.readUnsigned(in);
+      gIndex = readNextGIndex(in, gIndex);
       zeroed.add(new ZeroedEntry(gIndex, Bytes32.wrap(readBytes(in, Bytes32.SIZE))));
     }
     return zeroed;
@@ -436,8 +469,8 @@ public final class TreeDiffCodec {
     final int count = readCount(in);
     final List<CopiedEntry> copied = new ArrayList<>(count);
     for (int i = 0; i < count; i++) {
-      final long targetGIndex = VarInts.readUnsigned(in);
-      final long sourceGIndex = VarInts.readUnsigned(in);
+      final long targetGIndex = checkGIndex(VarInts.readUnsigned(in));
+      final long sourceGIndex = checkGIndex(VarInts.readUnsigned(in));
       copied.add(new CopiedEntry(targetGIndex, sourceGIndex));
     }
     return copied;
