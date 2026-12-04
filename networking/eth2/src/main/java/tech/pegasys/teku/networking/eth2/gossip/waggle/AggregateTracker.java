@@ -92,8 +92,11 @@ public class AggregateTracker {
   /** Peers each valid chunk is pushed to, if as many are not known to have it. */
   static final int PUSH_PEERS = 2;
 
-  /** How long after the first chunk of an aggregate became valid its chunks are pushed. */
-  static final long PUSH_PHASE_MILLIS = 250;
+  /**
+   * How long after the first chunk of an aggregate became valid its chunks are pushed. Zero, as the
+   * note recommends: only the aggregator pushes, every other node announces and serves.
+   */
+  static final long PUSH_PHASE_MILLIS = 0;
 
   /**
    * Lighthouse's limit on what one peer gets of our pushes of an aggregate, in multiples of an even
@@ -102,8 +105,11 @@ public class AggregateTracker {
    */
   static final int MAX_PUSH_SHARE = 2;
 
-  /** How long after we start tracking an aggregate we wait before requesting its chunks. */
-  static final long REQUEST_DELAY_MILLIS = 100;
+  /**
+   * How long after we start tracking an aggregate we wait before requesting its chunks. Zero, as
+   * the note recommends: a chunk is requested as soon as a peer announced it.
+   */
+  static final long REQUEST_DELAY_MILLIS = 0;
 
   /** What the PQ measurement export says of how this node disseminates aggregates. */
   public static final PqMeasurement.WagglePolicy MEASURED_POLICY =

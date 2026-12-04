@@ -16,6 +16,7 @@ package tech.pegasys.teku.networking.eth2.gossip.waggle;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.ANNOUNCE_INTERVAL_MILLIS;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.PUSH_PEERS;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.allChunks;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.bits;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.AGGREGATOR;
@@ -560,24 +561,37 @@ class AggregateTrackerTest {
   // ---- Pushing ----------------------------------------------------------------------------------
 
   @Test
-  void aValidChunkIsPushedToPushPeersPeersNotKnownToHoldIt() {
+  void aPublishedChunkIsPushedToPushPeersPeersNotKnownToHoldIt() {
     final NodeId peer4 = addPeer(4);
     announce(peer2, bits(0), 0);
 
-    sendPiece(peer1, aggregate, 0, true);
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
 
-    assertThat(chunksTo(peer1)).isEmpty();
+    assertThat(Stream.of(peer1, peer3, peer4).filter(peer -> wasSentChunk(peer, 0)))
+        .hasSize(PUSH_PEERS);
+    assertThat(wasSentChunk(peer2, 0)).isFalse();
+  }
+
+  @Test
+  void aChunkAPeerSentIsNotPushed() {
+    sendPiece(peer1, aggregate, 0, true);
+    sendPiece(peer1, aggregate, 1, false);
+
     assertThat(chunksTo(peer2)).isEmpty();
-    assertThat(chunksTo(peer3)).containsExactly(chunk(0, true));
-    assertThat(chunksTo(peer4)).containsExactly(chunk(0, true));
+    assertThat(chunksTo(peer3)).isEmpty();
   }
 
   @Test
   void theHeaderGoesWithAChunkOnlyToPeersNotKnownToHoldIt() {
-    announce(peer2, bits(5), 0);
-
     sendPiece(peer1, aggregate, 0, true);
     sendPiece(peer1, aggregate, 1, false);
+
+    // Peer 2 holds a chunk, and so the header; peer 3 holds nothing until we send it one
+    announce(peer2, bits(5), bits(0));
+    announce(peer2, bits(5), bits(1));
+    announce(peer3, 0, bits(0));
+    announce(peer3, bits(0), bits(1));
 
     assertThat(chunksTo(peer2)).containsExactly(chunk(0, false), chunk(1, false));
     assertThat(chunksTo(peer3)).containsExactly(chunk(0, true), chunk(1, false));
@@ -592,23 +606,20 @@ class AggregateTrackerTest {
     network.hub.stall(peer3);
     network.hub.stall(peer4);
     final TestAggregate other = network.util.aggregate(SLOT, AGGREGATOR.plus(1), PROOF_SIZE, 2);
-    network.send(
-        peer1, us, other.id(), Optional.empty(), Optional.of(network.util.piece(other, 0, true)));
+    node.tracker.publish(other.signedHeader(), other.proof());
+    network.pump();
 
-    sendPiece(peer1, aggregate, 0, true);
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
 
-    assertThat(chunksTo(peer2)).contains(chunk(0, true));
-  }
-
-  @Test
-  void chunksAreNotPushedAfterThePushPhase() {
-    sendPiece(peer1, aggregate, 0, true);
-
-    network.advance(250);
-    sendPiece(peer1, aggregate, 1, false);
-
-    assertThat(chunksTo(peer2)).containsExactly(chunk(0, true));
-    assertThat(chunksTo(peer3)).containsExactly(chunk(0, true));
+    // Peers 1 and 2 have nothing in flight: every chunk goes to one of them before it goes to a
+    // peer that is behind
+    assertThat(
+            Stream.of(peer1, peer2)
+                .flatMap(peer -> chunksTo(peer).stream())
+                .map(SentChunk::index)
+                .distinct())
+        .hasSize(TOTAL_PROOF_CHUNKS);
   }
 
   @Test
@@ -794,14 +805,8 @@ class AggregateTrackerTest {
   // ---- Requesting -------------------------------------------------------------------------------
 
   @Test
-  void aSingleChunkIsRequestedOnceTheRequestDelayPassedWhileNoHeaderIsHeld() {
+  void aSingleChunkIsRequestedRightAwayWhileNoHeaderIsHeld() {
     announce(peer1, allChunks(), 0);
-
-    network.advance(95);
-
-    assertThat(requestsTo(peer1)).isEmpty();
-
-    network.advance(10);
 
     assertThat(requestsTo(peer1)).hasSize(1);
     assertThat(Long.bitCount(requestsTo(peer1).getFirst())).isEqualTo(1);
@@ -810,11 +815,15 @@ class AggregateTrackerTest {
 
   @Test
   void theRarestChunksAreRequestedFirstAndOneAtATimeFromEachPeer() {
+    // Nothing is requested while the header is checked, so both announcements are known by then
+    final SafeFuture<InternalValidationResult> check = new SafeFuture<>();
+    node.chain.setHeaderCheck(__ -> check);
     sendPiece(peer1, aggregate, 0, true);
     announce(peer2, bits(1, 2), 0);
     announce(peer3, bits(2), 0);
 
-    network.advance(100);
+    check.complete(InternalValidationResult.ACCEPT);
+    network.pump();
 
     assertThat(requestsTo(peer2)).containsExactly(bits(1));
     assertThat(requestsTo(peer3)).containsExactly(bits(2));
@@ -825,20 +834,17 @@ class AggregateTrackerTest {
     sendPiece(peer1, aggregate, 0, true);
     announce(peer2, bits(1), 0);
     announce(peer3, bits(1), 0);
-    network.advance(100);
-    final NodeId first = requestsTo(peer2).isEmpty() ? peer3 : peer2;
-    final NodeId second = first.equals(peer2) ? peer3 : peer2;
-    assertThat(requestsTo(first)).containsExactly(bits(1));
+    assertThat(requestsTo(peer2)).containsExactly(bits(1));
 
     // REQUEST_TIMEOUT, and 16 microseconds for each of the 100 bytes of a chunk
     network.advance(495);
 
-    assertThat(requestsTo(second)).isEmpty();
+    assertThat(requestsTo(peer3)).isEmpty();
 
     network.advance(10);
 
-    assertThat(requestsTo(second)).containsExactly(bits(1));
-    assertThat(requestsTo(first)).hasSize(1);
+    assertThat(requestsTo(peer3)).containsExactly(bits(1));
+    assertThat(requestsTo(peer2)).hasSize(1);
   }
 
   @Test
@@ -846,13 +852,11 @@ class AggregateTrackerTest {
     sendPiece(peer1, aggregate, 0, true);
     announce(peer2, bits(1), 0);
     announce(peer3, bits(1), 0);
-    network.advance(100);
-    final NodeId first = requestsTo(peer2).isEmpty() ? peer3 : peer2;
-    final NodeId second = first.equals(peer2) ? peer3 : peer2;
+    assertThat(requestsTo(peer2)).containsExactly(bits(1));
 
-    network.disconnect(us, first);
+    network.disconnect(us, peer2);
 
-    assertThat(requestsTo(second)).containsExactly(bits(1));
+    assertThat(requestsTo(peer3)).containsExactly(bits(1));
   }
 
   @Test
@@ -1828,6 +1832,10 @@ class AggregateTrackerTest {
     return chunksFramesTo(peer).stream()
         .map(decoded -> chunk(decoded.chunkIndex().getAsInt(), decoded.withHeader()))
         .toList();
+  }
+
+  private boolean wasSentChunk(final NodeId peer, final int index) {
+    return chunksTo(peer).stream().anyMatch(sent -> sent.index() == index);
   }
 
   private List<Long> requestsTo(final NodeId peer) {
