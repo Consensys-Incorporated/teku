@@ -179,11 +179,11 @@ dependencyManagement {
 	}
 }
 
-// jvm-libp2p with Waggle (libp2p/specs#732), built by JitPack from commit 7a673ab2b1 of
-// lucassaldanha/jvm-libp2p (branch waggle-transport). It replaces io.libp2p:jvm-libp2p until
-// Waggle is in a jvm-libp2p release; modules keep declaring io.libp2p:jvm-libp2p.
+// jvm-libp2p with Waggle (libp2p/specs#732), built by JitPack from commit bfc9124d88 of
+// libp2p/jvm-libp2p (branch waggle-transport, on top of develop). It replaces io.libp2p:jvm-libp2p
+// until Waggle is in a jvm-libp2p release; modules keep declaring io.libp2p:jvm-libp2p.
 configurations.configureEach {
 	resolutionStrategy.dependencySubstitution {
-		substitute module('io.libp2p:jvm-libp2p') using module('com.github.lucassaldanha:jvm-libp2p:7a673ab2b1')
+		substitute module('io.libp2p:jvm-libp2p') using module('com.github.libp2p:jvm-libp2p:bfc9124d88')
 	}
 }
