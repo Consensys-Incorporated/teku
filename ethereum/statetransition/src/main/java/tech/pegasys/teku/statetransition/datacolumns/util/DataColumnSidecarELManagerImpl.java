@@ -58,7 +58,6 @@ import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannel;
 import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 import tech.pegasys.teku.spec.logic.common.util.DataColumnSidecarUtil;
 import tech.pegasys.teku.spec.logic.versions.deneb.types.VersionedHash;
-import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
 import tech.pegasys.teku.statetransition.datacolumns.CustodyGroupCountManager;
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarELManager;
@@ -88,7 +87,6 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
   private final ConcurrentSkipListMap<SlotAndBlockRoot, RecoveryTask> recoveryTasks =
       new ConcurrentSkipListMap<>();
   private final Spec spec;
-  private final SigningRootUtil signingRootUtil;
   private final AsyncRunner asyncRunner;
   private final RecentChainData recentChainData;
   private final ExecutionLayerChannel executionLayer;
@@ -139,7 +137,6 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
     super(spec, futureSlotTolerance, historicalSlotTolerance);
 
     this.spec = spec;
-    this.signingRootUtil = new SigningRootUtil(spec);
     this.asyncRunner = asyncRunner;
     this.recentChainData = recentChainData;
     this.executionLayer = executionLayer;
@@ -246,22 +243,21 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
     }
 
     // Decide whether this block may start a new recovery task now, when it arrives, rather than
-    // after verification completes: the proposer and signature check may need to load the parent
-    // state and can finish after the slot has advanced, notably at epoch boundaries.
+    // after verification completes: the proposer check may need to load the parent state and can
+    // finish after the slot has advanced, notably at epoch boundaries.
     final boolean isCurrentSlotOnArrival = block.getSlot().equals(getCurrentSlot());
 
     final SafeFuture<Boolean> verified =
         isBlockProposerAndSignatureVerified
             ? SafeFuture.completedFuture(true) // already checked by BlockGossipValidator
-            : isProposerAndSignatureValid(block);
+            : isExpectedProposer(block);
 
     verified
         .thenAccept(
             valid -> {
               if (!valid) {
                 LOG.debug(
-                    "Block {} failed proposer/signature check. Not recovering.",
-                    block::getSlotAndBlockRoot);
+                    "Block {} failed proposer check. Not recovering.", block::getSlotAndBlockRoot);
                 return;
               }
               final Optional<RecoveryTask> task =
@@ -276,7 +272,11 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
                     "Unable to verify block {} for EL recovery", block.getSlotAndBlockRoot(), err));
   }
 
-  private SafeFuture<Boolean> isProposerAndSignatureValid(final SignedBeaconBlock block) {
+  /**
+   * BlockManager verifies the proposer signature before the block reaches this point, so only
+   * whether the block was proposed by the expected proposer is left to check.
+   */
+  private SafeFuture<Boolean> isExpectedProposer(final SignedBeaconBlock block) {
     final Optional<UInt64> parentSlot =
         gossipValidationHelper.getSlotForBlockRoot(block.getParentRoot());
     if (parentSlot.isEmpty()) {
@@ -292,14 +292,7 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
                     .map(
                         state ->
                             gossipValidationHelper.isProposerTheExpectedProposer(
-                                    block.getProposerIndex(), block.getSlot(), state)
-                                && gossipValidationHelper
-                                    .isSignatureValidWithRespectToProposerIndex(
-                                        signingRootUtil.signingRootForSignBlock(
-                                            block.getMessage(), state.getForkInfo()),
-                                        block.getProposerIndex(),
-                                        block.getSignature(),
-                                        state))
+                                block.getProposerIndex(), block.getSlot(), state))
                     .orElse(false));
   }
 
