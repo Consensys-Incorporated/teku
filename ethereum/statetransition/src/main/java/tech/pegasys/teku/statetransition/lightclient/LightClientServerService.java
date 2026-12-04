@@ -36,7 +36,6 @@ import tech.pegasys.teku.infrastructure.ssz.collections.SszBytes32Vector;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
-import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.config.SpecConfigAltair;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.altair.SyncAggregate;
@@ -162,7 +161,7 @@ public class LightClientServerService
   public void onBlockImported(final SignedBeaconBlock block, final boolean isExecutionOptimistic) {
     final UInt64 slot = block.getSlot();
 
-    if (spec.atSlot(slot).getMilestone().isLessThan(SpecMilestone.ALTAIR)) {
+    if (!hasSyncCommittees(slot)) {
       return;
     }
 
@@ -203,11 +202,13 @@ public class LightClientServerService
   public void onNewFinalizedCheckpoint(
       final Checkpoint checkpoint, final boolean fromOptimisticBlock) {
     final UInt64 finalizedSlot = checkpoint.getEpochStartSlot(spec);
-    if (spec.atSlot(finalizedSlot).getMilestone().isLessThan(SpecMilestone.ALTAIR)) {
+    final Optional<SyncCommitteeUtil> maybeSyncCommitteeUtil =
+        spec.getSyncCommitteeUtil(finalizedSlot);
+    if (maybeSyncCommitteeUtil.isEmpty()) {
       return;
     }
 
-    final SyncCommitteeUtil syncCommitteeUtil = spec.getSyncCommitteeUtilRequired(finalizedSlot);
+    final SyncCommitteeUtil syncCommitteeUtil = maybeSyncCommitteeUtil.get();
     this.finalizedPeriod = syncCommitteeUtil.computeSyncCommitteePeriod(checkpoint.getEpoch());
     this.finalizedSlot = finalizedSlot;
 
@@ -226,6 +227,14 @@ public class LightClientServerService
     storeBootstrap(checkpoint.getRoot(), finalizedState);
     storeFinalizedBoundaryBootstraps(finalizedSlot, finalizedState);
     pendingUpdatesByPeriod.forEach(this::retryPendingUpdate);
+  }
+
+  /**
+   * Light client data needs sync committees, which forks before Altair, and PQ, don't have: their
+   * blocks and checkpoints are ignored.
+   */
+  private boolean hasSyncCommittees(final UInt64 slot) {
+    return spec.getSyncCommitteeUtil(slot).isPresent();
   }
 
   private void captureBoundaryBootstraps(final SignedBeaconBlock block) {
