@@ -49,7 +49,8 @@ public class SyncCommitteeStateUtils {
     final UInt64 chainHeadSlot = chainHead.getSlot();
     final SyncCommitteeUtil syncCommitteeUtil = spec.getSyncCommitteeUtilRequired(slot);
     final UInt64 requiredEpoch =
-        syncCommitteeUtil.getMinEpochForSyncCommitteeAssignments(spec.computeEpochAtSlot(slot));
+        syncCommitteeUtil.getMinEpochForSyncCommitteeAssignments(
+            syncCommitteeUtil.getEpochForDutiesAtSlot(slot));
 
     final UInt64 requiredSlot = spec.computeStartSlotAtEpoch(requiredEpoch);
 

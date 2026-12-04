@@ -33,7 +33,7 @@ import tech.pegasys.teku.spec.Spec;
 
 public class StorageConfiguration {
   public static final boolean DEFAULT_STORE_NON_CANONICAL_BLOCKS_ENABLED = false;
-  public static final boolean DEFAULT_ROCKSDB_BLOB_DB_ENABLED = false;
+  public static final boolean DEFAULT_ROCKSDB_BLOB_DB_ENABLED = true;
   public static final boolean DEFAULT_PRUNED_SLOT_COMPACTION_ENABLED = false;
   public static final int DEFAULT_STATE_REBUILD_TIMEOUT_SECONDS = 120;
   public static final long DEFAULT_STORAGE_FREQUENCY = 2048L;
