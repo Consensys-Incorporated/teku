@@ -154,6 +154,22 @@ class RocksDbInstanceTest {
   }
 
   @Test
+  void transaction_shouldApplyAPutAndADeleteOfOneKeyInOrder() {
+    final UInt64 putThenDeleted = UInt64.valueOf(KEY_COUNT);
+    final UInt64 deletedThenPut = UInt64.valueOf(KEY_COUNT - 1);
+    try (final KvStoreTransaction transaction = instance.startTransaction()) {
+      transaction.put(column, putThenDeleted, UInt64.ONE);
+      transaction.delete(column, putThenDeleted);
+      transaction.delete(column, deletedThenPut);
+      transaction.put(column, deletedThenPut, UInt64.ONE);
+      transaction.commit();
+    }
+
+    assertThat(instance.get(column, putThenDeleted)).isEmpty();
+    assertThat(instance.get(column, deletedThenPut)).contains(UInt64.ONE);
+  }
+
+  @Test
   void getAll_shouldNotCreateAnUnwrittenColumnFamily() throws Exception {
     assertThat(instance.getAll(unwrittenColumn, List.of(UInt64.ONE))).isEmpty();
     try (final Options options = new Options()) {
