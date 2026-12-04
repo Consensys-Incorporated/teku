@@ -28,9 +28,11 @@ import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
@@ -42,6 +44,7 @@ import tech.pegasys.teku.kzg.KZGCell;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannel;
 import tech.pegasys.teku.spec.logic.common.statetransition.availability.AvailabilityCheckerFactory;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
@@ -51,6 +54,7 @@ import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarELManager;
 import tech.pegasys.teku.statetransition.datacolumns.ValidDataColumnSidecarsListener;
 import tech.pegasys.teku.statetransition.util.PoolFactory;
 import tech.pegasys.teku.statetransition.validation.DataColumnSidecarGossipValidator;
+import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
 public abstract class AbstractDataColumnSidecarELManagerImplTest {
@@ -64,6 +68,8 @@ public abstract class AbstractDataColumnSidecarELManagerImplTest {
   protected final ExecutionLayerChannel executionLayer = mock(ExecutionLayerChannel.class);
   protected final DataColumnSidecarGossipValidator dataColumnSidecarGossipValidator =
       mock(DataColumnSidecarGossipValidator.class);
+  protected final GossipValidationHelper gossipValidationHelper =
+      mock(GossipValidationHelper.class);
   protected final KZG kzg = mock(KZG.class);
   protected final int custodyGroupCount = 4;
   protected final int sampleGroupCount = 8;
@@ -82,6 +88,7 @@ public abstract class AbstractDataColumnSidecarELManagerImplTest {
   protected static final int EL_BLOBS_FETCHING_MAX_RETRIES = 3;
 
   protected CustodyGroupCountManager custodyGroupCountManager;
+  protected BeaconState parentState;
   protected DataColumnSidecarELManager dataColumnSidecarELManager;
   protected UInt64 currentSlot;
 
@@ -91,6 +98,7 @@ public abstract class AbstractDataColumnSidecarELManagerImplTest {
   public void setup() {
     spec = createSpec();
     dataStructureUtil = new DataStructureUtil(spec);
+    stubBlockProposerAndSignatureAsValid();
     custodyGroupCountManager = createCustodyGroupCountManager(custodyGroupCount, sampleGroupCount);
     dataColumnSidecarELManager =
         new PoolFactory(metricsSystem)
@@ -101,6 +109,7 @@ public abstract class AbstractDataColumnSidecarELManagerImplTest {
                 executionLayer,
                 dataColumnSidecarPublisher,
                 dataColumnSidecarGossipValidator,
+                gossipValidationHelper,
                 custodyGroupCountManager,
                 metricsSystem,
                 timeProvider);
@@ -119,6 +128,27 @@ public abstract class AbstractDataColumnSidecarELManagerImplTest {
     setSlot(currentSlot);
   }
 
+  /**
+   * Blocks received with an origin other than gossip have their proposer and signature verified
+   * before recovery starts. Test blocks are randomly generated and unsigned, so treat them as valid
+   * by default. Tests covering the verification itself can override these stubs.
+   */
+  protected void stubBlockProposerAndSignatureAsValid() {
+    // separate instance so the shared dataStructureUtil's random sequence is unchanged
+    parentState = new DataStructureUtil(spec).randomBeaconState();
+    when(gossipValidationHelper.getSlotForBlockRoot(any(Bytes32.class)))
+        .thenReturn(Optional.of(UInt64.ZERO));
+    when(gossipValidationHelper.getParentStateInBlockEpoch(
+            any(UInt64.class), any(Bytes32.class), any(UInt64.class)))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(parentState)));
+    when(gossipValidationHelper.isProposerTheExpectedProposer(
+            any(UInt64.class), any(UInt64.class), any(BeaconState.class)))
+        .thenReturn(true);
+    when(gossipValidationHelper.isSignatureValidWithRespectToProposerIndex(
+            any(Bytes.class), any(UInt64.class), any(BLSSignature.class), any(BeaconState.class)))
+        .thenReturn(true);
+  }
+
   protected void setSlot(final UInt64 slot) {
     currentSlot = slot;
     dataColumnSidecarELManager.onSlot(slot);
@@ -130,7 +160,7 @@ public abstract class AbstractDataColumnSidecarELManagerImplTest {
     final SignedBeaconBlock block =
         dataStructureUtil.randomSignedBeaconBlock(currentSlot.longValue());
     dataColumnSidecarELManager.onSlot(currentSlot);
-    dataColumnSidecarELManager.onNewBlock(block, Optional.of(RemoteOrigin.LOCAL_PROPOSAL));
+    dataColumnSidecarELManager.onNewBlock(block, Optional.of(RemoteOrigin.LOCAL_PROPOSAL), true);
     assertThat(asyncRunner.hasDelayedActions()).isFalse();
     verifyNoInteractions(executionLayer);
   }
@@ -140,7 +170,7 @@ public abstract class AbstractDataColumnSidecarELManagerImplTest {
     final SignedBeaconBlock block =
         dataStructureUtil.randomSignedBeaconBlock(currentSlot.longValue());
     dataColumnSidecarELManager.onSlot(currentSlot.minus(1));
-    dataColumnSidecarELManager.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELManager.onNewBlock(block, Optional.empty(), true);
     assertThat(asyncRunner.hasDelayedActions()).isFalse();
     verifyNoInteractions(executionLayer);
     verifyNoInteractions(validDataColumnSidecarsListener);
