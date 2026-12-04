@@ -336,15 +336,52 @@ public class BlockManager extends Service
         .or(() -> handleKnownBlock(block))
         .orElseGet(
             () ->
-                handleBlockImport(
-                        block,
-                        blockImportPerformance,
-                        blockBroadcastValidator,
-                        origin,
-                        needsGossipValidationOnRetry,
-                        isBlockProposerAndSignatureVerified)
+                validateProposerSignature(block, isBlockProposerAndSignatureVerified)
+                    .thenCompose(
+                        signatureValidationResult -> {
+                          if (!signatureValidationResult.isAccept()) {
+                            return SafeFuture.completedFuture(
+                                dropBlockWithInvalidProposerSignature(
+                                    block, signatureValidationResult));
+                          }
+                          return handleBlockImport(
+                              block,
+                              blockImportPerformance,
+                              blockBroadcastValidator,
+                              origin,
+                              needsGossipValidationOnRetry,
+                              isBlockProposerAndSignatureVerified);
+                        })
                     .thenPeek(
                         result -> lateBlockImportCheck(blockImportPerformance, block, result)));
+  }
+
+  /**
+   * Blocks that didn't pass gossip validation, such as blocks fetched over RPC, published through
+   * the API or retried from a pool, get their proposer signature checked before anything else sees
+   * them. The block root doesn't commit to the proposer signature, so a badly signed copy must not
+   * reach the block event listeners or the state transition, where a failure would mark the root,
+   * and with it every copy of the block, as invalid.
+   */
+  private SafeFuture<InternalValidationResult> validateProposerSignature(
+      final SignedBeaconBlock block, final boolean isBlockProposerAndSignatureVerified) {
+    if (isBlockProposerAndSignatureVerified) {
+      return SafeFuture.completedFuture(InternalValidationResult.ACCEPT);
+    }
+    return blockValidator.validateProposerSignature(block);
+  }
+
+  /**
+   * If the signature is invalid or cannot be verified from local state, drop this delivery without
+   * marking the block root invalid. It can't be verified only if we don't know the proposer, which
+   * for a valid block means our head is over 4 epochs behind and range sync imports it instead.
+   */
+  private BlockImportResult dropBlockWithInvalidProposerSignature(
+      final SignedBeaconBlock block, final InternalValidationResult signatureValidationResult) {
+    final String failureReason =
+        signatureValidationResult.getDescription().orElse("Block signature is invalid");
+    LOG.debug("Unable to import block {}: {}", block.toLogString(), failureReason);
+    return BlockImportResult.failedStateTransition(new StateTransitionException(failureReason));
   }
 
   private Optional<BlockImportResult> propagateInvalidity(final SignedBeaconBlock block) {
