@@ -16,6 +16,7 @@ package tech.pegasys.teku.beaconrestapi.handlers.v1.beacon;
 import static tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.ETH_BLOB_DATA_INCLUDED_TYPE;
 import static tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.ETH_CONSENSUS_VERSION_TYPE;
 import static tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.PARAMETER_BROADCAST_VALIDATION;
+import static tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.MilestoneDependentTypesUtil.getMultipleSchemaDefinitionFromMilestone;
 import static tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.MilestoneDependentTypesUtil.headerBasedSelector;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_ACCEPTED;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_BAD_REQUEST;
@@ -28,16 +29,17 @@ import static tech.pegasys.teku.infrastructure.http.RestApiConstants.TAG_VALIDAT
 import static tech.pegasys.teku.infrastructure.json.types.CoreTypes.HTTP_ERROR_RESPONSE_TYPE;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.api.ValidatorDataProvider;
 import tech.pegasys.teku.api.exceptions.BadRequestException;
 import tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.BroadcastValidationParameter;
+import tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.MilestoneDependentTypesUtil.ConditionalSchemaGetter;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.json.types.SerializableOneOfTypeDefinition;
-import tech.pegasys.teku.infrastructure.json.types.SerializableOneOfTypeDefinitionBuilder;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.AsyncApiResponse;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.EndpointMetadata;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiEndpoint;
@@ -64,28 +66,30 @@ public class PostExecutionPayloadEnvelope extends RestApiEndpoint {
   }
 
   private static EndpointMetadata createEndpointMetadata(final SchemaDefinitionCache schemaCache) {
-    final SchemaDefinitionsGloas schemaDefinitionsGloas =
-        schemaCache.getSchemaDefinition(SpecMilestone.GLOAS).toVersionGloas().orElseThrow();
-    final DeserializableTypeDefinition<SignedExecutionPayloadEnvelopeContents>
-        signedExecutionPayloadEnvelopeContentsType =
-            schemaDefinitionsGloas
-                .getSignedExecutionPayloadEnvelopeContentsSchema()
-                .getJsonTypeDefinition();
-    final DeserializableTypeDefinition<SignedExecutionPayloadEnvelope>
-        signedExecutionPayloadEnvelopeType =
-            schemaDefinitionsGloas
-                .getSignedExecutionPayloadEnvelopeSchema()
-                .getJsonTypeDefinition();
+    // The envelope's types change in later milestones (EIP-8483 execution requests, PQ's XMSS
+    // signature), so every Gloas-and-later type is listed: the one a request's consensus version
+    // selects must be among them
     final SerializableOneOfTypeDefinition<SszData> requestType =
-        new SerializableOneOfTypeDefinitionBuilder<SszData>()
-            .title("SignedExecutionPayloadEnvelopeRequest")
-            .withType(
-                value -> value instanceof SignedExecutionPayloadEnvelopeContents,
-                signedExecutionPayloadEnvelopeContentsType)
-            .withType(
-                value -> value instanceof SignedExecutionPayloadEnvelope,
-                signedExecutionPayloadEnvelopeType)
-            .build();
+        getMultipleSchemaDefinitionFromMilestone(
+            schemaCache,
+            "SignedExecutionPayloadEnvelopeRequest",
+            List.of(
+                new ConditionalSchemaGetter<>(
+                    (value, milestone) ->
+                        value instanceof SignedExecutionPayloadEnvelopeContents contents
+                            && schemaCache.milestoneAtSlot(contents.getSlot()).equals(milestone),
+                    SpecMilestone.GLOAS,
+                    schemaDefinitions ->
+                        SchemaDefinitionsGloas.required(schemaDefinitions)
+                            .getSignedExecutionPayloadEnvelopeContentsSchema()),
+                new ConditionalSchemaGetter<>(
+                    (value, milestone) ->
+                        value instanceof SignedExecutionPayloadEnvelope envelope
+                            && schemaCache.milestoneAtSlot(envelope.getSlot()).equals(milestone),
+                    SpecMilestone.GLOAS,
+                    schemaDefinitions ->
+                        SchemaDefinitionsGloas.required(schemaDefinitions)
+                            .getSignedExecutionPayloadEnvelopeSchema())));
 
     return EndpointMetadata.post(ROUTE)
         .operationId("publishExecutionPayloadEnvelope")
@@ -164,9 +168,8 @@ public class PostExecutionPayloadEnvelope extends RestApiEndpoint {
     throw new BadRequestException("Invalid signed execution payload envelope request body");
   }
 
-  // The envelope embeds ExecutionRequests, whose type changes in later milestones (EIP-8483), so
-  // the
-  // JSON type must follow the consensus version rather than always using Gloas.
+  // The envelope's types change in later milestones (EIP-8483, PQ), so the JSON type must follow
+  // the consensus version rather than always using Gloas.
   private static DeserializableTypeDefinition<? extends SszData> selectJsonRequestBodyType(
       final Map<String, String> headers, final SchemaDefinitionCache schemaCache) {
     final SchemaDefinitionsGloas schemaDefinitionsGloas =

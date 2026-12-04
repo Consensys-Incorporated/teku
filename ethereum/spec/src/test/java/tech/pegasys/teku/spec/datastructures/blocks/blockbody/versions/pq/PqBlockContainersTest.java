@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.google.common.io.Resources;
 import java.io.IOException;
 import java.util.List;
+import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
@@ -29,11 +30,13 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.constants.PqConstants;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockHeader;
+import tech.pegasys.teku.spec.datastructures.blocks.BlockContainer;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelopeContents;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -194,5 +197,40 @@ class PqBlockContainersTest {
     signature[0] = (byte) seed;
     signature[2403] = (byte) seed;
     return new SszXmssSignature(Bytes.wrap(signature));
+  }
+
+  @Test
+  void blockContentsHoldThePqBlockAndEnvelope() {
+    // A produce request with include_payload=true returns these; built from the registry, they held
+    // a BLS-signed-shape block that the PQ block couldn't be put in
+    final BeaconBlock block = dataStructureUtil.randomBeaconBlock(1);
+    final BlockContainer contents =
+        schemaDefinitions
+            .getBlockContentsSchema()
+            .create(
+                block,
+                List.of(),
+                List.of(),
+                Optional.of(dataStructureUtil.randomExecutionPayloadEnvelope(UInt64.ONE)));
+
+    assertThat(contents.getBlock()).isEqualTo(block);
+    assertThat(contents.getSchema()).isSameAs(schemas.getBlockContentsSchema());
+  }
+
+  @Test
+  void signedEnvelopeContentsHoldTheXmssSignedEnvelope() {
+    final SignedExecutionPayloadEnvelope envelope =
+        dataStructureUtil.randomSignedExecutionPayloadEnvelope(1);
+    final SignedExecutionPayloadEnvelopeContents contents =
+        schemaDefinitions
+            .getSignedExecutionPayloadEnvelopeContentsSchema()
+            .create(envelope, List.of(), List.of());
+
+    assertThat(contents.getSignedExecutionPayloadEnvelope()).isEqualTo(envelope);
+    assertThat(
+            schemaDefinitions
+                .getSignedExecutionPayloadEnvelopeContentsSchema()
+                .sszDeserialize(contents.sszSerialize()))
+        .isEqualTo(contents);
   }
 }

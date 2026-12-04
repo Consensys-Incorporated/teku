@@ -24,6 +24,7 @@ import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockSchema;
 import tech.pegasys.teku.spec.datastructures.blocks.BlockContainer;
 import tech.pegasys.teku.spec.datastructures.blocks.BlockContainerSchema;
+import tech.pegasys.teku.spec.datastructures.blocks.BlockContentsSchema;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockSchema;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockContainer;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockContainerSchema;
@@ -33,6 +34,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.Beacon
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.PqBlockSchemas;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedBlindedExecutionPayloadEnvelopeSchema;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBidSchema;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelopeContentsSchema;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelopeSchema;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferencesSchema;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
@@ -222,6 +224,17 @@ public class SchemaDefinitionsPq extends SchemaDefinitionsEip8483 {
   @Override
   public SignedExecutionPayloadEnvelopeSchema getSignedExecutionPayloadEnvelopeSchema() {
     return getPqBlockSchemas().getSignedExecutionPayloadEnvelopeSchema();
+  }
+
+  @Override
+  public SignedExecutionPayloadEnvelopeContentsSchema
+      getSignedExecutionPayloadEnvelopeContentsSchema() {
+    return getPqBlockSchemas().getSignedExecutionPayloadEnvelopeContentsSchema();
+  }
+
+  @Override
+  public BlockContentsSchema<?> getBlockContentsSchema() {
+    return getPqBlockSchemas().getBlockContentsSchema();
   }
 
   @Override
