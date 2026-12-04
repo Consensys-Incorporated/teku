@@ -13,6 +13,8 @@
 
 package tech.pegasys.teku.validator.remote.eventsource;
 
+import static tech.pegasys.teku.ethereum.json.types.EthereumTypes.slotBasedSelector;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.google.common.base.Throwables;
 import com.launchdarkly.eventsource.MessageEvent;
@@ -33,6 +35,8 @@ import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionCache;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
 import tech.pegasys.teku.validator.api.ValidatorTimingChannel;
 
 class EventSourceHandler implements BackgroundEventHandler {
@@ -76,7 +80,7 @@ class EventSourceHandler implements BackgroundEventHandler {
    */
   private Optional<Bytes32> lastReportedHead = Optional.empty();
 
-  private final Spec spec;
+  private final SchemaDefinitionCache schemaDefinitionCache;
 
   public EventSourceHandler(
       final ValidatorTimingChannel validatorTimingChannel,
@@ -109,7 +113,7 @@ class EventSourceHandler implements BackgroundEventHandler {
     errorCounter = eventSourceMetrics.labels("error");
     sizeLimitCounter = eventSourceMetrics.labels("size_limit");
     this.generateEarlyAttestations = generateEarlyAttestations;
-    this.spec = spec;
+    this.schemaDefinitionCache = new SchemaDefinitionCache(spec);
     this.validatorLogger = validatorLogger;
     this.beaconNodeEndpoint = beaconNodeEndpoint;
   }
@@ -209,8 +213,14 @@ class EventSourceHandler implements BackgroundEventHandler {
   }
 
   private void handleAttesterSlashingEvent(final String data) throws JsonProcessingException {
-    final DeserializableTypeDefinition<AttesterSlashing> attesterSlashingTypeDefinition =
-        spec.getGenesisSchemaDefinitions().getAttesterSlashingSchema().getJsonTypeDefinition();
+    final DeserializableTypeDefinition<? extends AttesterSlashing> attesterSlashingTypeDefinition =
+        slotBasedSelector(
+            data,
+            schemaDefinitionCache,
+            SchemaDefinitions::getAttesterSlashingSchema,
+            "attestation_1",
+            "data",
+            "slot");
     final AttesterSlashing attesterSlashing = JsonUtil.parse(data, attesterSlashingTypeDefinition);
     validatorTimingChannel.onAttesterSlashing(attesterSlashing);
   }

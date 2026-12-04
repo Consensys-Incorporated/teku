@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.beaconrestapi.handlers.v1.beacon;
 
+import static tech.pegasys.teku.ethereum.json.types.EthereumTypes.slotBasedSelector;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.HEADER_CONSENSUS_VERSION;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -23,14 +24,11 @@ import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
 import tech.pegasys.teku.api.exceptions.BadRequestException;
-import tech.pegasys.teku.infrastructure.json.JsonUtil;
-import tech.pegasys.teku.infrastructure.json.types.CoreTypes;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.json.types.SerializableOneOfTypeDefinition;
 import tech.pegasys.teku.infrastructure.json.types.SerializableOneOfTypeDefinitionBuilder;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszSchema;
-import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionCache;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
@@ -93,7 +91,19 @@ public class MilestoneDependentTypesUtil {
     if (headers.containsKey(HEADER_CONSENSUS_VERSION)) {
       return headerBasedSelector(headers, schemaDefinitionCache, getSchema);
     }
-    return slotBasedSelector(json, schemaDefinitionCache, getSchema);
+    try {
+      return slotBasedSelector(
+          json,
+          schemaDefinitionCache,
+          getSchema,
+          List.of(
+              // SignedBeaconBlock
+              List.of("message", "slot"),
+              // SignedBlockContents
+              List.of("signed_block", "message", "slot")));
+    } catch (final JsonProcessingException | IllegalArgumentException e) {
+      throw new BadRequestException(e.getMessage());
+    }
   }
 
   public static <T extends SszData> DeserializableTypeDefinition<? extends T> headerBasedSelector(
@@ -122,31 +132,6 @@ public class MilestoneDependentTypesUtil {
           String.format(
               "Invalid value for (%s) header: %s",
               HEADER_CONSENSUS_VERSION, headerConsensusVersion.get()));
-    }
-  }
-
-  private static <T extends SszData> DeserializableTypeDefinition<? extends T> slotBasedSelector(
-      final String json,
-      final SchemaDefinitionCache schemaDefinitionCache,
-      final Function<SchemaDefinitions, SszSchema<? extends T>> getSchema) {
-    final Optional<UInt64> slot =
-        // SignedBeaconBlock
-        getSlot(json, "message", "slot")
-            // SignedBlockContents
-            .or(() -> getSlot(json, "signed_block", "message", "slot"));
-    final SpecMilestone milestone =
-        schemaDefinitionCache.milestoneAtSlot(
-            slot.orElseThrow(() -> new BadRequestException("Could not locate slot in JSON data")));
-    return getSchema
-        .apply(schemaDefinitionCache.getSchemaDefinition(milestone))
-        .getJsonTypeDefinition();
-  }
-
-  private static Optional<UInt64> getSlot(final String json, final String... path) {
-    try {
-      return JsonUtil.getAttribute(json, CoreTypes.UINT64_TYPE, path);
-    } catch (final JsonProcessingException e) {
-      throw new BadRequestException(e.getMessage());
     }
   }
 
