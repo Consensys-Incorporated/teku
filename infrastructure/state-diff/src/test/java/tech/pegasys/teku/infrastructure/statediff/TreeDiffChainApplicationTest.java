@@ -188,6 +188,50 @@ class TreeDiffChainApplicationTest {
   }
 
   @Test
+  void finishHashesEachSupernodeOfAChainThatRebuildsMany() {
+    // Two more supernodes than the threshold, the last one partly filled
+    final int supernodeCount = TreeDiffApplier.PARALLEL_HASH_THRESHOLD + 2;
+    final int validatorCount = supernodeCount * (1 << SyntheticState.SUPERNODE_DEPTH) - 100;
+    final TreeNode s0 = SyntheticState.create(random, validatorCount);
+    // Rebuilds the first and the last supernode a second time
+    TreeNode s1 =
+        SyntheticState.setRandomValidatorField(s0, random, 3, VALIDATOR_EFFECTIVE_BALANCE);
+    s1 =
+        SyntheticState.setRandomValidatorField(
+            s1, random, validatorCount - 1, VALIDATOR_EFFECTIVE_BALANCE);
+    final List<TreeDiff> diffs = chainDiffs(List.of(s0, s1));
+    assertThat(diffs.get(0).supernodes()).hasSize(supernodeCount);
+    assertThat(diffs.get(1).supernodes().size() + diffs.get(1).patches().size()).isEqualTo(2);
+
+    final TreeDiffApplier.ChainApplication chain =
+        applier.startChain(SCHEMA.getDefaultTree(), source);
+    diffs.forEach(chain::apply);
+    final TreeNode folded = chain.finish();
+
+    // Each supernode of the result once: not the two the second diff replaced
+    assertThat(chain.supernodesHashed()).isEqualTo(supernodeCount);
+    assertThat(folded.hashTreeRoot()).isEqualTo(s1.hashTreeRoot());
+    assertThat(SyntheticState.serialize(folded)).isEqualTo(SyntheticState.serialize(s1));
+  }
+
+  @Test
+  void finishLeavesTheSupernodesOfAShortChainToTheRootCheck() {
+    final TreeNode s0 = SyntheticState.create(random, VALIDATOR_COUNT);
+    final List<TreeDiff> diffs = chainDiffs(List.of(s0));
+    assertThat(diffs.get(0).supernodes())
+        .isNotEmpty()
+        .hasSizeLessThan(TreeDiffApplier.PARALLEL_HASH_THRESHOLD);
+
+    final TreeDiffApplier.ChainApplication chain =
+        applier.startChain(SCHEMA.getDefaultTree(), source);
+    diffs.forEach(chain::apply);
+    final TreeNode folded = chain.finish();
+
+    assertThat(chain.supernodesHashed()).isZero();
+    assertThat(folded.hashTreeRoot()).isEqualTo(s0.hashTreeRoot());
+  }
+
+  @Test
   void rejectsUseAfterFinish() {
     final TreeDiffApplier.ChainApplication chain =
         applier.startChain(SCHEMA.getDefaultTree(), source);

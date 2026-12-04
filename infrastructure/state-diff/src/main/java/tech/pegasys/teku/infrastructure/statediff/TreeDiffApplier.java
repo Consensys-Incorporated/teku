@@ -17,6 +17,8 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -29,6 +31,8 @@ import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ForkJoinPool;
+import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.MutableBytes;
@@ -76,6 +80,12 @@ import tech.pegasys.teku.infrastructure.statediff.TreeDiff.ZeroedEntry;
  * any number of sources.
  */
 public final class TreeDiffApplier {
+
+  /**
+   * The rebuilt supernodes from which a chain hashes them in parallel when it is finished; fewer
+   * are left to whoever first asks the root of the result.
+   */
+  static final int PARALLEL_HASH_THRESHOLD = 64;
 
   /** The elements of a collection have {@code int} indices, so it holds no more than this. */
   private static final long MAX_ELEMENT_COUNT = 1L << 31;
@@ -125,10 +135,14 @@ public final class TreeDiffApplier {
 
   /**
    * Applies the sections of {@code diff} other than its deltas to {@code base}, leaving the delta
-   * fields of {@code base} as they are for the chain application folding them.
+   * fields of {@code base} as they are for the chain application folding them. Every supernode it
+   * builds is put in {@code rebuilt}, by gIndex.
    */
   private TreeNode applySectionsExceptDeltas(
-      final TreeNode base, final TreeDiff diff, final SupernodeSource source) {
+      final TreeNode base,
+      final TreeDiff diff,
+      final SupernodeSource source,
+      final Long2ObjectMap<SszSuperNode> rebuilt) {
     TreeNode tree = base;
 
     final UpdatesByDepth copied = new UpdatesByDepth();
@@ -154,10 +168,14 @@ public final class TreeDiffApplier {
       if (ssz == null) {
         throw new MissingSupernodeException(entry.hash());
       }
-      superNodes.put(entry.gIndex(), referencedSupernode(entry, ssz));
+      final SszSuperNode node = referencedSupernode(entry, ssz);
+      superNodes.put(entry.gIndex(), node);
+      rebuilt.put(entry.gIndex(), node);
     }
     for (final PatchEntry entry : diff.patches()) {
-      superNodes.put(entry.gIndex(), patchedSupernode(base, entry));
+      final SszSuperNode node = patchedSupernode(base, entry);
+      superNodes.put(entry.gIndex(), node);
+      rebuilt.put(entry.gIndex(), node);
     }
     tree = superNodes.applyTo(tree);
 
@@ -421,8 +439,16 @@ public final class TreeDiffApplier {
   public final class ChainApplication {
     private final Int2ObjectMap<long[]> pending = new Int2ObjectLinkedOpenHashMap<>();
     private final SupernodeSource source;
+
+    /**
+     * The supernodes this chain built, by gIndex: one a later diff rebuilds replaces the earlier,
+     * which is no longer in the tree.
+     */
+    private final Long2ObjectMap<SszSuperNode> rebuiltSupernodes = new Long2ObjectOpenHashMap<>();
+
     private TreeNode tree;
     private int listBuilds;
+    private int supernodesHashed;
     private boolean finished;
 
     private ChainApplication(final TreeNode base, final SupernodeSource source) {
@@ -452,15 +478,58 @@ public final class TreeDiffApplier {
                 current != null ? current : readDeltaValues(tree, fieldIndex),
                 entry.encodedDeltas()));
       }
-      tree = applySectionsExceptDeltas(tree, diff, source);
+      tree = applySectionsExceptDeltas(tree, diff, source, rebuiltSupernodes);
     }
 
-    /** Writes the folded delta fields and returns the tree of the last diff applied. */
+    /**
+     * Writes the folded delta fields and returns the tree of the last diff applied. The roots of
+     * the supernodes the chain rebuilt are computed here, on part of the common pool, when there
+     * are many: they are most of the hashing a root check of the result takes.
+     */
     public TreeNode finish() {
       checkNotFinished();
       finished = true;
       writePending();
+      hashRebuiltSupernodes();
       return tree;
+    }
+
+    /**
+     * Hashes the rebuilt supernodes in as many chunks as half the threads the common pool gives a
+     * parallel stream, the calling thread among them, and at least two. One chunk is one task, so
+     * no more threads than chunks hash at a time and the rest of the pool is left to its other
+     * users.
+     */
+    private void hashRebuiltSupernodes() {
+      if (rebuiltSupernodes.size() >= PARALLEL_HASH_THRESHOLD) {
+        final List<SszSuperNode> nodes = List.copyOf(rebuiltSupernodes.values());
+        final int chunkCount = Math.max(2, (ForkJoinPool.getCommonPoolParallelism() + 1) / 2);
+        final int chunkSize = (nodes.size() + chunkCount - 1) / chunkCount;
+        supernodesHashed =
+            IntStream.range(0, chunkCount)
+                .parallel()
+                .map(
+                    chunk -> {
+                      final List<SszSuperNode> chunkNodes =
+                          nodes.subList(
+                              Math.min(chunk * chunkSize, nodes.size()),
+                              Math.min((chunk + 1) * chunkSize, nodes.size()));
+                      // A lambda, not a method reference: resolving the reference needs the
+                      // Sha256 overload's parameter type, which this module does not depend on
+                      chunkNodes.forEach(node -> node.hashTreeRoot());
+                      return chunkNodes.size();
+                    })
+                .sum();
+      }
+      rebuiltSupernodes.clear();
+    }
+
+    /**
+     * The supernodes whose roots {@link #finish()} computed: none for a chain that rebuilt fewer
+     * than {@link #PARALLEL_HASH_THRESHOLD}. Read by tests.
+     */
+    int supernodesHashed() {
+      return supernodesHashed;
     }
 
     /**
