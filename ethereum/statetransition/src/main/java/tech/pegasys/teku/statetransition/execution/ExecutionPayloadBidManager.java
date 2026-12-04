@@ -22,6 +22,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfig;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderEntry;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.GetPayloadResponse;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.statetransition.OperationAddedSubscriber;
@@ -53,6 +54,7 @@ public interface ExecutionPayloadBidManager {
         public SafeFuture<BidForBlock> getBidForBlock(
             final Bytes32 parentRoot,
             final Bytes32 parentBlockHash,
+            final ExecutionRequests parentExecutionRequests,
             final BeaconState state,
             final SafeFuture<GetPayloadResponse> getPayloadResponseFuture,
             final BuilderConfig builderConfig,
@@ -79,6 +81,7 @@ public interface ExecutionPayloadBidManager {
   SafeFuture<BidForBlock> getBidForBlock(
       Bytes32 parentRoot,
       Bytes32 parentBlockHash,
+      ExecutionRequests parentExecutionRequests,
       BeaconState state,
       SafeFuture<GetPayloadResponse> getPayloadResponseFuture,
       BuilderConfig builderConfig,

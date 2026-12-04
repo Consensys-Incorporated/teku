@@ -28,6 +28,7 @@ import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderEntry
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
@@ -35,6 +36,7 @@ import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateAccessorsGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidGossipValidator;
+import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidValidator;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
@@ -71,6 +73,8 @@ public class BuilderBidValidator {
    * @param state the current beacon state
    * @param parentBlockHash the block hash of the parent the block is being built on
    * @param parentBlockRoot the block root of the parent the block is being built on
+   * @param parentExecutionRequests the parent execution requests the block carries, empty when
+   *     building on the EMPTY parent
    * @param builderEntry the entry whose bid request returned this bid
    * @return true if the bid is valid, false otherwise
    */
@@ -79,6 +83,7 @@ public class BuilderBidValidator {
       final BeaconState state,
       final Bytes32 parentBlockHash,
       final Bytes32 parentBlockRoot,
+      final ExecutionRequests parentExecutionRequests,
       final BuilderEntry builderEntry) {
     final ExecutionPayloadBid bid = signedBid.getMessage();
     final UInt64 slot = bid.getSlot();
@@ -215,6 +220,23 @@ public class BuilderBidValidator {
           bid.getParentBlockRoot(),
           parentBlockHash,
           parentBlockRoot);
+      return false;
+    }
+
+    /*
+     * Block processing applies the parent execution requests before process_execution_payload_bid,
+     * so if they exit the builder, the builder is no longer active by the time its bid is processed
+     * and our block would fail. Gossip ignores such bids because the parent payload "may" exit the
+     * builder, but here it is not a "may": these are the requests our block carries, so they are
+     * certainly applied before our bid. The only case where the exit would not take effect is a
+     * builder that still has a pending balance to withdraw, and rejecting its bid then costs us
+     * just that one bid. When building on the EMPTY parent there are no parent execution requests.
+     */
+    if (ExecutionPayloadBidValidator.exitsBuilder(parentExecutionRequests, builder)) {
+      LOG.warn(
+          "Bid from {} (builder {}) rejected: the parent execution requests exit the builder",
+          builderEntry.getUrl(),
+          bid.getBuilderIndex());
       return false;
     }
 
