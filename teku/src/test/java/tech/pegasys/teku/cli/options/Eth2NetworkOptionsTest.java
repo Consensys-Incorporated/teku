@@ -170,6 +170,52 @@ class Eth2NetworkOptionsTest extends AbstractBeaconNodeCommandTest {
         .isEqualTo(Boolean.valueOf(value));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"true", "false"})
+  void shouldSetLightClientServerEnabled(final String value) {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments("--Xlight-client-server-enabled", value);
+    assertThat(config.eth2NetworkConfiguration().isLightClientServerEnabled())
+        .isEqualTo(Boolean.valueOf(value));
+  }
+
+  @Test
+  void shouldEnableLightClientServerByDefault() {
+    assertThat(
+            getTekuConfigurationFromArguments()
+                .eth2NetworkConfiguration()
+                .isLightClientServerEnabled())
+        .isTrue();
+  }
+
+  @Test
+  void shouldUseSpecFastConfirmationByzantineThresholdByDefault() {
+    final TekuConfiguration config = getTekuConfigurationFromArguments();
+    assertThat(config.eth2NetworkConfiguration().getFastConfirmationByzantineThreshold()).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 20, 25, 33, 100})
+  void shouldSetFastConfirmationByzantineThreshold(final int value) {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments(
+            "--Xfast-confirmation-byzantine-threshold", String.valueOf(value));
+    assertThat(config.eth2NetworkConfiguration().getFastConfirmationByzantineThreshold())
+        .hasValue(value);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"-1", "101"})
+  void shouldRejectFastConfirmationByzantineThresholdOutOfRange(final String value) {
+    assertThatThrownBy(
+            () ->
+                getTekuConfigurationFromArguments(
+                    "--Xfast-confirmation-byzantine-threshold", value))
+        .isInstanceOf(AssertionError.class)
+        .hasMessageContaining(
+            "Fast confirmation Byzantine threshold must be a percentage between 0 and 100");
+  }
+
   @Test
   void shouldAggregatingAttestationPoolProfilerDisabledByDefault() {
     final TekuConfiguration config = getTekuConfigurationFromArguments();

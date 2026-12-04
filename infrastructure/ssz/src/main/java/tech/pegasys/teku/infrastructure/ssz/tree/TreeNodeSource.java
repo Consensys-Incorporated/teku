@@ -15,7 +15,6 @@ package tech.pegasys.teku.infrastructure.ssz.tree;
 
 import com.google.common.base.MoreObjects;
 import java.util.Arrays;
-import java.util.Objects;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 
@@ -55,7 +54,7 @@ public interface TreeNodeSource {
 
     @Override
     public int hashCode() {
-      int result = Objects.hash(depth);
+      int result = Integer.hashCode(depth);
       result = 31 * result + Arrays.hashCode(children);
       return result;
     }

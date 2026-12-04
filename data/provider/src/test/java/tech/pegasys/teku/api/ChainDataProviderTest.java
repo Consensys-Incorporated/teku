@@ -83,6 +83,8 @@ import tech.pegasys.teku.spec.datastructures.forkchoice.ProtoNodeDataWithParent;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ProtoNodeValidationStatus;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientBootstrap;
+import tech.pegasys.teku.spec.datastructures.lightclient.LightClientFinalityUpdate;
+import tech.pegasys.teku.spec.datastructures.lightclient.LightClientOptimisticUpdate;
 import tech.pegasys.teku.spec.datastructures.metadata.BlockAndMetaData;
 import tech.pegasys.teku.spec.datastructures.metadata.DataColumnSidecarsAndMetaData;
 import tech.pegasys.teku.spec.datastructures.metadata.ObjectAndMetaData;
@@ -99,6 +101,7 @@ import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.generator.AttestationGenerator;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.EpochProcessor;
+import tech.pegasys.teku.spec.schemas.api.StatePtcData;
 import tech.pegasys.teku.spec.util.BeaconStateBuilderCapella;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.lightclient.LightClientUpdateStore;
@@ -1066,6 +1069,115 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
         .hasMessageContaining("prior to GLOAS");
   }
 
+  @Test
+  public void getStatePtc_shouldDefaultToStateSlotAndKeepCommitteeOrder() {
+    final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
+    final BeaconState state =
+        new DataStructureUtil(gloasSpec).randomBeaconState(UInt64.valueOf(19));
+    final ChainDataProvider provider = createProvider(gloasSpec);
+
+    final StatePtcData ptc =
+        provider
+            .getStatePtc(Optional.of(gloasStateAndMetaData(state)), Optional.empty())
+            .orElseThrow()
+            .getData();
+
+    assertThat(ptc.getSlot()).isEqualTo(UInt64.valueOf(19));
+    assertThat(ptc.getValidators().asListUnboxed())
+        .isEqualTo(BeaconStateGloas.required(state).getPtcWindow().get(11).asListUnboxed());
+  }
+
+  @ParameterizedTest
+  @MethodSource("getStatePtcWindowArgs")
+  public void getStatePtc_shouldEnforcePtcWindow(
+      final long stateSlot, final long requestedSlot, final boolean inWindow) {
+    final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
+    final BeaconState state =
+        new DataStructureUtil(gloasSpec).randomBeaconState(UInt64.valueOf(stateSlot));
+    final ChainDataProvider provider = createProvider(gloasSpec);
+    final Optional<StateAndMetaData> stateAndMetaData = Optional.of(gloasStateAndMetaData(state));
+    final Optional<UInt64> slot = Optional.of(UInt64.valueOf(requestedSlot));
+
+    if (inWindow) {
+      assertThat(
+              provider
+                  .getStatePtc(stateAndMetaData, slot)
+                  .orElseThrow()
+                  .getData()
+                  .getValidators()
+                  .asListUnboxed())
+          .isEqualTo(
+              gloasSpec
+                  .getPtc(state, UInt64.valueOf(requestedSlot))
+                  .intStream()
+                  .mapToObj(UInt64::valueOf)
+                  .toList());
+    } else {
+      assertThatThrownBy(() -> provider.getStatePtc(stateAndMetaData, slot))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("is not queryable");
+    }
+  }
+
+  static Stream<Arguments> getStatePtcWindowArgs() {
+    return Stream.of(
+        Arguments.of(16, 7, false),
+        Arguments.of(16, 8, true),
+        Arguments.of(16, 31, true),
+        Arguments.of(16, 32, false),
+        Arguments.of(0, 0, true),
+        Arguments.of(0, 15, true),
+        Arguments.of(0, 16, false));
+  }
+
+  @Test
+  public void getStatePtc_shouldRejectPreGloasSlot() {
+    final Spec gloasSpec = TestSpecFactory.createMinimalWithGloasForkEpoch(ONE);
+    final BeaconState state = new DataStructureUtil(gloasSpec).randomBeaconState(UInt64.valueOf(8));
+    final ChainDataProvider provider = createProvider(gloasSpec);
+
+    assertThatThrownBy(
+            () ->
+                provider.getStatePtc(
+                    Optional.of(gloasStateAndMetaData(state)), Optional.of(UInt64.valueOf(7))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("before the Gloas fork epoch");
+  }
+
+  @Test
+  public void getStatePtc_shouldRejectPreGloasState() {
+    final StateAndMetaData stateAndMetaData =
+        new StateAndMetaData(
+            data.randomBeaconState(), spec.getGenesisSpec().getMilestone(), false, true, false);
+    final ChainDataProvider provider = createProvider(spec);
+
+    assertThatThrownBy(() -> provider.getStatePtc(Optional.of(stateAndMetaData), Optional.empty()))
+        .isInstanceOf(BadRequestException.class)
+        .hasMessageContaining("prior to GLOAS");
+  }
+
+  @Test
+  public void getStatePtc_shouldReturnEmptyWhenStateNotFound() {
+    final ChainDataProvider provider = createProvider(spec);
+
+    assertThat(provider.getStatePtc(Optional.empty(), Optional.empty())).isEmpty();
+  }
+
+  private ChainDataProvider createProvider(final Spec providerSpec) {
+    return new ChainDataProvider(
+        providerSpec,
+        recentChainData,
+        combinedChainDataClient,
+        rewardCalculatorMock,
+        mockBlobSidecarReconstructionProvider,
+        mockBlobReconstructionProvider,
+        new LightClientUpdateStore(providerSpec));
+  }
+
+  private StateAndMetaData gloasStateAndMetaData(final BeaconState state) {
+    return new StateAndMetaData(state, SpecMilestone.GLOAS, false, true, false);
+  }
+
   private BeaconStateGloas createGloasStateWithBuilders(
       final DataStructureUtil gloasData, final UInt64 finalizedEpoch, final Builder... builders) {
     return gloasData
@@ -1463,6 +1575,8 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
     ArrayList<Arguments> args = new ArrayList<>();
     args.add(Arguments.of(stateSlot, currentEpoch - epochsPerHistoricalVector, Optional.empty()));
     args.add(Arguments.of(stateSlot, currentEpoch + 1, Optional.empty()));
+    // at epoch `epochsPerHistoricalVector`, the mix of epoch 0 is overwritten
+    args.add(Arguments.of(epochsPerHistoricalVector * slotsPerEpoch, 0, Optional.empty()));
     final Optional<Bytes32> randao =
         Optional.of(
             Bytes32.fromHexString(
@@ -1481,5 +1595,71 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
 
   private BeaconState getHeadState() {
     return safeJoin(mockCombinedChainDataClient.getChainHead().orElseThrow().getState());
+  }
+
+  @Test
+  public void subscribeToNewLightClientFinalityUpdates_shouldOnlyDeliverNewerFinality() {
+    final LightClientUpdateStore store = new LightClientUpdateStore(spec);
+    final ChainDataProvider provider = providerWithLightClientStore(store);
+    final List<LightClientFinalityUpdate> delivered = new ArrayList<>();
+    provider.subscribeToNewLightClientFinalityUpdates(delivered::add);
+
+    final LightClientFinalityUpdate first =
+        data.randomLightClientFinalityUpdate(
+            UInt64.valueOf(9), UInt64.valueOf(8), UInt64.valueOf(10));
+    // Newer attested slot, so it replaces the latest update, but the same finalized slot
+    final LightClientFinalityUpdate sameFinality =
+        data.randomLightClientFinalityUpdate(
+            UInt64.valueOf(10), UInt64.valueOf(8), UInt64.valueOf(11));
+    final LightClientFinalityUpdate newerFinality =
+        data.randomLightClientFinalityUpdate(
+            UInt64.valueOf(17), UInt64.valueOf(16), UInt64.valueOf(18));
+
+    addAndPublish(store, first);
+    addAndPublish(store, sameFinality);
+    addAndPublish(store, newerFinality);
+
+    assertThat(store.getLatestFinalityUpdate()).contains(newerFinality);
+    assertThat(delivered).containsExactly(first, newerFinality);
+  }
+
+  @Test
+  public void subscribeToNewLightClientOptimisticUpdates_shouldNotDeliverOlderUpdateAfterReorg() {
+    final LightClientUpdateStore store = new LightClientUpdateStore(spec);
+    final ChainDataProvider provider = providerWithLightClientStore(store);
+    final List<LightClientOptimisticUpdate> delivered = new ArrayList<>();
+    provider.subscribeToNewLightClientOptimisticUpdates(delivered::add);
+
+    final LightClientOptimisticUpdate first =
+        data.randomLightClientOptimisticUpdate(UInt64.valueOf(9), UInt64.valueOf(10));
+    final LightClientOptimisticUpdate olderAfterReorg =
+        data.randomLightClientOptimisticUpdate(UInt64.valueOf(8), UInt64.valueOf(9));
+
+    store.addOptimisticUpdate(first, data.randomBytes32(), (slot, root) -> true);
+    store.publishOptimisticUpdateIfLatest(first);
+    // A reorg removes the latest update, so an update with a lower attested slot becomes latest
+    store.removeNonCanonicalUpdates(UInt64.ZERO, (slot, root) -> false);
+    store.addOptimisticUpdate(olderAfterReorg, data.randomBytes32(), (slot, root) -> true);
+    store.publishOptimisticUpdateIfLatest(olderAfterReorg);
+
+    assertThat(store.getLatestOptimisticUpdate()).contains(olderAfterReorg);
+    assertThat(delivered).containsExactly(first);
+  }
+
+  private ChainDataProvider providerWithLightClientStore(final LightClientUpdateStore store) {
+    return new ChainDataProvider(
+        spec,
+        recentChainData,
+        combinedChainDataClient,
+        rewardCalculatorMock,
+        mockBlobSidecarReconstructionProvider,
+        mockBlobReconstructionProvider,
+        store);
+  }
+
+  private void addAndPublish(
+      final LightClientUpdateStore store, final LightClientFinalityUpdate update) {
+    store.addFinalityUpdate(update, data.randomBytes32(), (slot, root) -> true);
+    store.publishFinalityUpdateIfLatest(update);
   }
 }

@@ -50,6 +50,6 @@ class SignedBeaconBlockSerializer implements KvStoreSerializer<SignedBeaconBlock
 
   @Override
   public int hashCode() {
-    return Objects.hash(spec);
+    return Objects.hashCode(spec);
   }
 }

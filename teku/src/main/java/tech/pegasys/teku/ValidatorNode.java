@@ -22,7 +22,7 @@ public class ValidatorNode extends AbstractNode implements ValidatorNodeFacade {
   private final ValidatorNodeServiceController serviceController;
 
   public ValidatorNode(final TekuConfiguration tekuConfig) {
-    super(tekuConfig);
+    super(tekuConfig, "teku-vc");
     this.serviceController = new ValidatorNodeServiceController(tekuConfig, serviceConfig);
     STATUS_LOG.validatorDataPathSet(serviceConfig.getDataDirLayout().getValidatorDataDirectory());
   }

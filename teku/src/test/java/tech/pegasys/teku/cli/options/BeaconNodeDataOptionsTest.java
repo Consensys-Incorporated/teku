@@ -221,30 +221,50 @@ public class BeaconNodeDataOptionsTest extends AbstractBeaconNodeCommandTest {
   }
 
   @Test
-  void rocksdbBlobDbEnabled_shouldDefaultToFalse() {
+  void rocksdbBlobDbEnabled_shouldDefaultToTrue() {
     final TekuConfiguration tekuConfig = getTekuConfigurationFromArguments();
-    assertThat(tekuConfig.storageConfiguration().isRocksdbBlobDbEnabled()).isEqualTo(false);
+    assertThat(tekuConfig.storageConfiguration().isRocksdbBlobDbEnabled()).isEqualTo(true);
   }
 
   @Test
   void rocksdbBlobDbEnabled_shouldAcceptTrue() {
     final TekuConfiguration tekuConfig =
-        getTekuConfigurationFromArguments("--Xdata-storage-rocksdb-blob-db-enabled=true");
+        getTekuConfigurationFromArguments("--data-storage-rocksdb-blob-db-enabled=true");
     assertThat(tekuConfig.storageConfiguration().isRocksdbBlobDbEnabled()).isEqualTo(true);
   }
 
   @Test
   void rocksdbBlobDbEnabled_shouldAcceptFalse() {
     final TekuConfiguration tekuConfig =
-        getTekuConfigurationFromArguments("--Xdata-storage-rocksdb-blob-db-enabled=false");
+        getTekuConfigurationFromArguments("--data-storage-rocksdb-blob-db-enabled=false");
     assertThat(tekuConfig.storageConfiguration().isRocksdbBlobDbEnabled()).isEqualTo(false);
   }
 
   @Test
   void rocksdbBlobDbEnabled_shouldUseFallbackValue() {
     final TekuConfiguration tekuConfig =
-        getTekuConfigurationFromArguments("--Xdata-storage-rocksdb-blob-db-enabled");
+        getTekuConfigurationFromArguments("--data-storage-rocksdb-blob-db-enabled");
     assertThat(tekuConfig.storageConfiguration().isRocksdbBlobDbEnabled()).isEqualTo(true);
+  }
+
+  @Test
+  void prunedSlotCompactionEnabled_shouldDefaultToFalse() {
+    final TekuConfiguration tekuConfig = getTekuConfigurationFromArguments();
+    assertThat(tekuConfig.storageConfiguration().isPrunedSlotCompactionEnabled()).isFalse();
+  }
+
+  @Test
+  void prunedSlotCompactionEnabled_shouldAcceptTrue() {
+    final TekuConfiguration tekuConfig =
+        getTekuConfigurationFromArguments("--Xdata-storage-pruned-slot-compaction-enabled=true");
+    assertThat(tekuConfig.storageConfiguration().isPrunedSlotCompactionEnabled()).isTrue();
+  }
+
+  @Test
+  void prunedSlotCompactionEnabled_shouldUseFallbackValue() {
+    final TekuConfiguration tekuConfig =
+        getTekuConfigurationFromArguments("--Xdata-storage-pruned-slot-compaction-enabled");
+    assertThat(tekuConfig.storageConfiguration().isPrunedSlotCompactionEnabled()).isTrue();
   }
 
   @Test
