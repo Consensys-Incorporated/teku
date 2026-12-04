@@ -170,14 +170,6 @@ public class DataColumnSidecarUtilFulu implements DataColumnSidecarUtil {
   }
 
   @Override
-  public Optional<DataColumnSidecarValidationError> validateBlock(
-      final DataColumnSidecar dataColumnSidecar,
-      final Map<Bytes32, BlockImportResult> invalidBlockRoots) {
-    // Not applicable to Fulu: the sidecar's block is not required to have been seen
-    return Optional.empty();
-  }
-
-  @Override
   public boolean isBlockSeen(
       final DataColumnSidecar dataColumnSidecar, final Function<Bytes32, Boolean> isBlockRootSeen) {
     // Non-applicable for FULU
