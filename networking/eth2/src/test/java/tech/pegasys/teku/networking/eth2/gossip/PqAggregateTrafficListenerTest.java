@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -112,6 +113,47 @@ class PqAggregateTrafficListenerTest {
     assertThat(buckets.getFirst())
         .containsEntry("rx", Map.of("payload_bytes", 130L, "message_copies", 2L))
         .containsEntry("tx", Map.of("payload_bytes", 200L, "message_copies", 2L));
+  }
+
+  @Test
+  void shouldRecordALocalAggregatesFirstSendAsItsOriginDispatch() {
+    final byte[] payload = {1, 2, 3};
+    final PqMeasurement.Publication publication =
+        PqMeasurement.publication(
+            TOPIC,
+            Bytes.fromHexString("0xaaaa"),
+            new PqMeasurement.Vote(
+                UInt64.ONE, Optional.of(UInt64.ZERO), Bytes32.ZERO, 1, 1, Bytes.of(3)),
+            new PqMeasurement.Sizes(10, 3, 4),
+            PqMeasurement.handoff(),
+            Optional.empty(),
+            Optional.of(Bytes.wrap(payload)));
+    monoNanos.addAndGet(5);
+    // a relayed aggregate isn't this one
+    listener.notifyRpcSent(PEER, rpc(publish(TOPIC, 3)));
+    monoNanos.addAndGet(5);
+    listener.notifyRpcSent(
+        PEER,
+        rpc(
+            Rpc.Message.newBuilder()
+                .addTopicIDs(TOPIC)
+                // a slice of a larger array, as a parsed message's data can be
+                .setData(ByteString.copyFrom(new byte[] {9, 1, 2, 3, 9}).substring(1, 4))
+                .build()));
+    monoNanos.addAndGet(5);
+    publication.returned(Optional.empty());
+
+    final Map<String, ?> data = records.getLast().data();
+    assertThat(records.getLast().name()).isEqualTo("pq.aggregate_publication");
+    assertThat(data.get("origin_dispatch"))
+        .isEqualTo(
+            Map.of(
+                "process_id",
+                "66666666-6666-4666-8666-666666666666",
+                "unix_ns",
+                "1000000010",
+                "mono_ns",
+                "1000000010"));
   }
 
   private static Rpc.RPC rpc(final Rpc.Message... messages) {
