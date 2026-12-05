@@ -28,10 +28,12 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
+import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
@@ -39,6 +41,7 @@ import tech.pegasys.teku.storage.client.ChainUpdater;
 import tech.pegasys.teku.storage.client.RecentChainData;
 import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
 import tech.pegasys.teku.storage.storageSystem.StorageSystem;
+import tech.pegasys.teku.xmss.XmssConstants;
 
 class AttestationStateSelectorTest {
   private final Spec spec =
@@ -164,6 +167,90 @@ class AttestationStateSelectorTest {
     final SafeFuture<Optional<BeaconState>> resultWithNoCache =
         selectStateFor(attestationSlot, blockRoot);
     assertThatSafeFuture(resultWithNoCache).isCompletedWithEmptyOptional();
+  }
+
+  @Test
+  void shouldAdvanceStateFromBeforeTheForkThroughTheForkUpgrade() {
+    // Blocks of the fixture chain carry stub XMSS signatures
+    XmssConstants.disableXmssVerification();
+    try {
+      // Fixture state:
+      //
+      //     fork : EIP-8483 at genesis, PQ at epoch 1
+      //     head : last slot of epoch 0, an EIP-8483 block
+      //     vote : first slot of epoch 1, for the head block, target epoch 1
+      final Spec pqSpec = TestSpecFactory.createMinimalWithPqForkEpoch(UInt64.ONE);
+      final StorageSystem pqStorage = InMemoryStorageSystemBuilder.buildDefault(pqSpec);
+      pqStorage.chainUpdater().initializeGenesis();
+      final UInt64 forkSlot = pqSpec.computeStartSlotAtEpoch(UInt64.ONE);
+      final SignedBlockAndState head =
+          pqStorage.chainUpdater().advanceChain(forkSlot.minus(UInt64.ONE));
+      pqStorage.chainUpdater().updateBestBlock(head);
+      final AttestationData attestationData =
+          new AttestationData(
+              forkSlot,
+              UInt64.ZERO,
+              head.getRoot(),
+              new Checkpoint(UInt64.ZERO, head.getRoot()),
+              new Checkpoint(UInt64.ONE, head.getRoot()));
+
+      final AttestationStateSelector pqSelector =
+          new AttestationStateSelector(pqSpec, pqStorage.recentChainData(), metricsSystem);
+      final Optional<BeaconState> maybeState =
+          safeJoin(pqSelector.getStateToValidate(attestationData));
+
+      // The head state is from before the fork, so the selected state is advanced through it
+      assertThat(maybeState).isPresent();
+      final BeaconState state = maybeState.get();
+      assertThat(state.getSlot()).isEqualTo(forkSlot);
+      assertThat(pqSpec.atSlot(state.getSlot()).getMilestone()).isEqualTo(SpecMilestone.PQ);
+      assertThat(state.toVersionPq()).isPresent();
+    } finally {
+      XmssConstants.enableXmssVerification();
+    }
+  }
+
+  @Test
+  void shouldAdvanceStateFromBeforeTheForkWhenTheVotedBlockFollowsTheEpochStart() {
+    // Blocks of the fixture chain carry stub XMSS signatures
+    XmssConstants.disableXmssVerification();
+    try {
+      // Fixture state:
+      //
+      //     fork : EIP-8483 at genesis, PQ at epoch 1
+      //     head : last slot of epoch 0, an EIP-8483 block
+      //     vote : second slot of epoch 1, for a PQ child of the head, target epoch 1
+      final Spec pqSpec = TestSpecFactory.createMinimalWithPqForkEpoch(UInt64.ONE);
+      final StorageSystem pqStorage = InMemoryStorageSystemBuilder.buildDefault(pqSpec);
+      pqStorage.chainUpdater().initializeGenesis();
+      final UInt64 forkSlot = pqSpec.computeStartSlotAtEpoch(UInt64.ONE);
+      final SignedBlockAndState head =
+          pqStorage.chainUpdater().advanceChain(forkSlot.minus(UInt64.ONE));
+      pqStorage.chainUpdater().updateBestBlock(head);
+      final SignedBlockAndState votedBlock =
+          pqStorage.chainUpdater().advanceChain(forkSlot.plus(UInt64.ONE));
+      final AttestationData attestationData =
+          new AttestationData(
+              votedBlock.getSlot(),
+              UInt64.ZERO,
+              votedBlock.getRoot(),
+              new Checkpoint(UInt64.ZERO, head.getRoot()),
+              new Checkpoint(UInt64.ONE, head.getRoot()));
+
+      final AttestationStateSelector pqSelector =
+          new AttestationStateSelector(pqSpec, pqStorage.recentChainData(), metricsSystem);
+      final Optional<BeaconState> maybeState =
+          safeJoin(pqSelector.getStateToValidate(attestationData));
+
+      // The finalized genesis state is selected, then advanced from the epoch boundary block
+      assertThat(maybeState).isPresent();
+      final BeaconState state = maybeState.get();
+      assertThat(state.getSlot()).isEqualTo(forkSlot);
+      assertThat(state.toVersionPq()).isPresent();
+      assertThat(state.getLatestBlockHeader().hashTreeRoot()).isEqualTo(head.getRoot());
+    } finally {
+      XmssConstants.enableXmssVerification();
+    }
   }
 
   private SafeFuture<Optional<BeaconState>> selectStateFor(
