@@ -20,6 +20,7 @@ import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
 import tech.pegasys.teku.spec.signatures.Signer;
 import tech.pegasys.teku.spec.signatures.SlashingProtectedSigner;
+import tech.pegasys.teku.spec.signatures.SlashingProtectedXmssSigner;
 import tech.pegasys.teku.spec.signatures.SlashingProtector;
 import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.DeleteKeyResult;
@@ -102,8 +103,11 @@ public class SlashingProtectedValidatorSource implements ValidatorSource {
 
     @Override
     public Optional<XmssSigner> createXmssSigner() {
-      // Leaf protection is built into the XMSS signer itself
-      return delegate.createXmssSigner();
+      return delegate
+          .createXmssSigner()
+          .map(
+              xmssSigner ->
+                  new SlashingProtectedXmssSigner(getPublicKey(), slashingProtector, xmssSigner));
     }
   }
 }

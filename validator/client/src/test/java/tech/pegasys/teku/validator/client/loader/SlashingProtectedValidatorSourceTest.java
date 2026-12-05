@@ -17,6 +17,7 @@ import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -29,12 +30,15 @@ import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.io.SyncDataAccessor;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
+import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.signatures.LocalSlashingProtectorConcurrentAccess;
 import tech.pegasys.teku.spec.signatures.Signer;
+import tech.pegasys.teku.spec.signatures.SlashingProtectedXmssSigner;
 import tech.pegasys.teku.spec.signatures.SlashingProtector;
 import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
@@ -110,7 +114,7 @@ public class SlashingProtectedValidatorSourceTest {
   }
 
   @Test
-  void availableValidators_shouldDelegateXmssSigner() {
+  void availableValidators_shouldWrapXmssSignerWithSlashingProtection() {
     final ValidatorSource.ValidatorProvider provider =
         mock(ValidatorSource.ValidatorProvider.class);
     final XmssSigner xmssSigner = mock(XmssSigner.class);
@@ -118,6 +122,38 @@ public class SlashingProtectedValidatorSourceTest {
     doReturn(List.of(provider)).when(delegate).getAvailableValidators();
 
     assertThat(validatorSource.getAvailableValidators().get(0).createXmssSigner())
-        .contains(xmssSigner);
+        .containsInstanceOf(SlashingProtectedXmssSigner.class);
+  }
+
+  @Test
+  void availableValidators_xmssSignerShouldRefuseSurroundVote() {
+    final ValidatorSource.ValidatorProvider provider =
+        mock(ValidatorSource.ValidatorProvider.class);
+    final XmssSigner xmssSigner = mock(XmssSigner.class);
+    when(provider.getPublicKey()).thenReturn(dataStructureUtil.randomPublicKey());
+    when(provider.createXmssSigner()).thenReturn(Optional.of(xmssSigner));
+    when(xmssSigner.signAttestationData(any(), any())).thenReturn(new SafeFuture<>());
+    doReturn(List.of(provider)).when(delegate).getAvailableValidators();
+
+    final XmssSigner signer =
+        validatorSource.getAvailableValidators().get(0).createXmssSigner().orElseThrow();
+    final ForkInfo forkInfo = dataStructureUtil.randomForkInfo();
+    final AttestationData surrounded = attestationData(5, 10);
+    final AttestationData surrounding = attestationData(3, 11);
+
+    assertThat(signer.signAttestationData(surrounded, forkInfo)).isNotCompleted();
+    assertThat(signer.signAttestationData(surrounding, forkInfo)).isCompletedExceptionally();
+    verify(xmssSigner).signAttestationData(surrounded, forkInfo);
+    verify(xmssSigner, never()).signAttestationData(surrounding, forkInfo);
+  }
+
+  private AttestationData attestationData(final long sourceEpoch, final long targetEpoch) {
+    final AttestationData data = dataStructureUtil.randomAttestationData();
+    return new AttestationData(
+        data.getSlot(),
+        data.getIndex(),
+        data.getBeaconBlockRoot(),
+        dataStructureUtil.randomCheckpoint(UInt64.valueOf(sourceEpoch)),
+        dataStructureUtil.randomCheckpoint(UInt64.valueOf(targetEpoch)));
   }
 }
