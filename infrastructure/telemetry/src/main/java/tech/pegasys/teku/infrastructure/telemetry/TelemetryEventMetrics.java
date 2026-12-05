@@ -21,7 +21,7 @@ import org.hyperledger.besu.plugin.services.metrics.LabelledMetric;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 
 /**
- * The exporter-health counters of the {@code eth.telemetry/0.5} contract, cumulative for the
+ * The exporter-health counters of the {@code eth.telemetry/0.6} contract, cumulative for the
  * process: logical records generated and terminally dropped, by event (and drop reason), and failed
  * export calls. Every series is created at zero when export starts.
  *

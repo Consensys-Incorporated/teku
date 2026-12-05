@@ -34,6 +34,7 @@ import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvent;
 import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvents;
 import tech.pegasys.teku.infrastructure.telemetry.TimePoint;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
 import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement.Claims;
 import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement.Operation;
 import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement.Plan;
@@ -49,6 +50,9 @@ class PqMeasurementTest {
   private static final String TOPIC = "/eth2/12345678/beacon_aggregate_and_proof/ssz_snappy";
   private static final Bytes GOSSIP_ID =
       Bytes.fromHexString("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+  private static final Map<String, Object> MESSAGE =
+      Map.of(
+          "topic", TOPIC, "transport", "gossipsub", "gossip_message_id", GOSSIP_ID.toHexString());
   // the contract's example bitlist: 10 bits, signers at positions 0, 3 and 9
   private static final PqMeasurement.Vote VOTE =
       new PqMeasurement.Vote(
@@ -166,13 +170,34 @@ class PqMeasurementTest {
         .containsEntry("effective_prover_threads", 8L)
         .containsEntry("unavailable", List.of("prover_revision", "proof_parameters"))
         .containsEntry("metrics_node_ref", "deployment mapping of this process's eth.node.id")
-        .containsEntry("instrumentation_revision", "teku-pq-measurement-0.5-v26.11.0")
-        .containsKeys("hooks", "gossip_id_algorithm")
-        .doesNotContainKey("prover_revision");
+        .containsEntry("instrumentation_revision", "teku-pq-measurement-0.6-v26.11.0")
+        .containsEntry("aggregate_transports", PqMeasurement.AGGREGATE_TRANSPORTS)
+        .containsKey("hooks")
+        .doesNotContainKeys("prover_revision", "gossip_id_algorithm");
     assertThat(PqMeasurement.HOOKS)
         .containsEntry("validation_batching", "individual")
-        .containsKey("validation_batch");
+        .containsKey("validation_batch")
+        .doesNotContainKeys("receipt", "publish");
+    assertThat(PqMeasurement.AGGREGATE_TRANSPORTS).containsOnlyKeys("gossipsub");
     assertThat((String) data(context).get("hardware_ref")).startsWith("unavailable: ");
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void declaresTheGossipsubTransport() {
+    final Map<String, Object> gossipsub =
+        (Map<String, Object>) PqMeasurement.AGGREGATE_TRANSPORTS.get("gossipsub");
+    assertThat(gossipsub)
+        .containsOnlyKeys("identity_rule", "receipt", "incomplete_receive", "publish")
+        .containsEntry("identity_rule", ClMeasurement.GOSSIP_ID_RULE);
+    assertThat((Map<String, Object>) gossipsub.get("receipt"))
+        .containsEntry("decompression", "before")
+        .containsEntry("deduplication", "before");
+    assertThat((Map<String, Object>) gossipsub.get("incomplete_receive"))
+        .containsEntry("coverage", "not_applicable");
+    assertThat((Map<String, Object>) gossipsub.get("publish"))
+        .containsEntry("acceptance", "peer_queue")
+        .containsKeys("code_location", "origin_dispatch");
   }
 
   @Test
@@ -194,8 +219,7 @@ class PqMeasurementTest {
     PqMeasurement.aggregatePooled(decoded, true, 128);
 
     final Map<String, Object> received = data(records.get(1));
-    assertThat(received.get("message"))
-        .isEqualTo(Map.of("topic", TOPIC, "gossip_id", GOSSIP_ID.toHexString()));
+    assertThat(received.get("message")).isEqualTo(MESSAGE);
     assertThat(received.get("received")).isEqualTo(time(0));
 
     final TelemetryEvent processed = records.get(2);
@@ -567,7 +591,10 @@ class PqMeasurementTest {
     final Map<String, Object> accepted = data(records.get(1));
     assertThat(records.get(1).name()).isEqualTo("pq.aggregate_publication");
     assertThat(accepted)
+        .containsEntry("message", MESSAGE)
         .containsEntry("invoked", time(0))
+        // its payload's first send isn't watched for
+        .containsEntry("origin_dispatch", Map.of("missing", "not_exposed"))
         .containsEntry("result", Map.of("outcome", "accepted", "stage", "network", "at", time(1)))
         .containsEntry("closed", closed(1, "resolved"))
         .containsEntry("duty", ref("aggregate-1000-3"))
@@ -591,12 +618,86 @@ class PqMeasurementTest {
                 "reason",
                 "duplicate"));
     assertThat(records.get(2).errorType()).isEmpty();
+    assertThat(data(records.get(2)))
+        .containsEntry("origin_dispatch", Map.of("missing", "not_reached"));
     assertThat(data(records.get(3)))
         .containsEntry(
             "result",
             Map.of("outcome", "failed", "stage", "network", "at", time(1), "reason", "no_peers"));
     assertThat(records.get(3).errorType()).contains("no_peers");
     assertThat(data(records.get(2)).get("publication")).isNotEqualTo(accepted.get("publication"));
+  }
+
+  @Test
+  void recordsAPublicationsFirstSendToAPeer() {
+    final Bytes payload = Bytes.fromHexString("0xaabbcc");
+    final PqMeasurement.Publication publication = publishWithPayload(payload);
+    assertThat(PqMeasurement.awaitsDispatch()).isTrue();
+    advance(1);
+    // another topic's or another payload's send isn't this one's
+    PqMeasurement.payloadSent("/eth2/00000000/other/ssz_snappy", payload);
+    PqMeasurement.payloadSent(TOPIC, Bytes.fromHexString("0xaabbcd"));
+    advance(1);
+    PqMeasurement.payloadSent(TOPIC, Bytes.wrap(payload.toArray()));
+    advance(1);
+    // only the first send counts
+    PqMeasurement.payloadSent(TOPIC, payload);
+    advance(1);
+    publication.returned(Optional.empty());
+
+    assertThat(PqMeasurement.awaitsDispatch()).isFalse();
+    assertThat(data(records.getLast()))
+        .containsEntry("message", MESSAGE)
+        .containsEntry("invoked", time(0))
+        .containsEntry("origin_dispatch", time(2))
+        .containsEntry("result", Map.of("outcome", "accepted", "stage", "network", "at", time(4)))
+        .containsEntry("closed", closed(4, "resolved"));
+  }
+
+  @Test
+  void recordsAnAcceptedPublicationThatWasNeverSent() {
+    // every selected peer sent IDONTWANT for it
+    publishWithPayload(Bytes.of(1)).returned(Optional.empty());
+
+    assertThat(PqMeasurement.awaitsDispatch()).isFalse();
+    assertThat(data(records.getLast()))
+        .containsEntry("origin_dispatch", Map.of("missing", "not_reached"));
+  }
+
+  @Test
+  void recordsNoDispatchForASuppressedPublication() {
+    final Bytes payload = Bytes.of(1);
+    final PqMeasurement.Publication publication = publishWithPayload(payload);
+    PqMeasurement.payloadSent(TOPIC, payload);
+    publication.returned(Optional.of("duplicate"));
+
+    assertThat(data(records.getLast()))
+        .containsEntry("origin_dispatch", Map.of("missing", "not_reached"));
+  }
+
+  @Test
+  void stopsWatchingForTheOldestPublicationsSends() {
+    final PqMeasurement.Publication oldest = publishWithPayload(Bytes.of(0));
+    for (int i = 1; i <= PqMeasurement.MAX_AWAITING_DISPATCH; i++) {
+      publishWithPayload(Bytes.ofUnsignedInt(i));
+    }
+    PqMeasurement.payloadSent(TOPIC, Bytes.of(0));
+    oldest.returned(Optional.empty());
+
+    assertThat(data(records.getLast()))
+        .containsEntry("origin_dispatch", Map.of("missing", "not_exposed"));
+    assertThat(PqMeasurement.awaitsDispatch()).isTrue();
+  }
+
+  private PqMeasurement.Publication publishWithPayload(final Bytes payload) {
+    return PqMeasurement.publication(
+        TOPIC,
+        GOSSIP_ID,
+        VOTE,
+        SIZES,
+        PqMeasurement.handoff(),
+        Optional.empty(),
+        Optional.of(payload));
   }
 
   @Test
@@ -609,9 +710,11 @@ class PqMeasurementTest {
     assertThat(eventNames()).containsExactly("pq.context", "pq.aggregate_publication");
     final Map<String, Object> data = data(records.get(1));
     assertThat(data)
-        .containsEntry("message", Map.of("topic", TOPIC, "missing", "not_created"))
+        .containsEntry(
+            "message", Map.of("topic", TOPIC, "transport", "gossipsub", "missing", "not_created"))
         .containsEntry("handoff", time(0))
         .containsEntry("invoked", Map.of("missing", "not_reached"))
+        .containsEntry("origin_dispatch", Map.of("missing", "not_reached"))
         .containsEntry(
             "result",
             Map.of("outcome", "failed", "stage", "local", "at", time(2), "reason", "encode_error"))
@@ -880,8 +983,7 @@ class PqMeasurementTest {
     attempt.decoded(decoded, VOTE, SIZES);
     attempt.validated("accepted");
 
-    assertThat(PqMeasurement.receivedMessage(decoded))
-        .contains(Map.of("topic", TOPIC, "gossip_id", GOSSIP_ID.toHexString()));
+    assertThat(PqMeasurement.receivedMessage(decoded)).contains(MESSAGE);
     // another object, such as a local aggregate, has none
     assertThat(PqMeasurement.receivedMessage(new Object())).isEmpty();
 

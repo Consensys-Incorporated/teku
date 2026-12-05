@@ -32,7 +32,7 @@ import tech.pegasys.teku.infrastructure.telemetry.TelemetryEventMetrics.DropReas
  */
 final class TelemetryRecordAttributes {
 
-  static final String SCHEMA_VERSION = "eth.telemetry/0.5";
+  static final String SCHEMA_VERSION = "eth.telemetry/0.6";
   static final String MODE = "production";
 
   // Bounds on a record, so none is truncated by the SDK: larger records are dropped and counted

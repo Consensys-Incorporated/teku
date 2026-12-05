@@ -14,6 +14,7 @@
 package tech.pegasys.teku.statetransition.pq.measurement;
 
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -39,11 +40,12 @@ import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvents;
 import tech.pegasys.teku.infrastructure.telemetry.TimePoint;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
 import tech.pegasys.teku.statetransition.pq.timing.PqTiming;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 /**
- * The PQ measurement events of eth.telemetry/0.5 (github.com/ethDreamer/pq-measurement-spec):
+ * The PQ measurement events of eth.telemetry/0.6 (github.com/ethDreamer/pq-measurement-spec):
  * aggregate receipt, validation, pool insertion and publication, and committee proving and proof
  * merging. Exported through {@link TelemetryEvents} when {@code --telemetry-events=pq} is given.
  *
@@ -87,8 +89,20 @@ public final class PqMeasurement {
   private static final Set<String> PROCESSING_FAILURES =
       Set.of("rejected", "error", "dropped", "decode_error");
 
+  /** The transport aggregates are disseminated by. */
+  static final String GOSSIPSUB = "gossipsub";
+
+  /**
+   * The most publications waiting for their payload's first send to a peer; older ones are no
+   * longer matched.
+   */
+  static final int MAX_AWAITING_DISPATCH = 64;
+
   /** What the hooks measure, as the context record describes them. */
   static final Map<String, Object> HOOKS = hooks();
+
+  /** The aggregate transports' identity rules and hooks, as the context record describes them. */
+  static final Map<String, Object> AGGREGATE_TRANSPORTS = aggregateTransports();
 
   private static volatile Session session;
 
@@ -414,19 +428,62 @@ public final class PqMeasurement {
       final Sizes sizes,
       final Handoff handoff,
       final Optional<Bytes> proof) {
+    return publication(topic, gossipId, vote, sizes, handoff, proof, Optional.empty());
+  }
+
+  /**
+   * Records requesting the publication of a local aggregate, immediately before the gossip publish
+   * call, after it was handed to publication at {@code handoff}, and with its {@code proof}, to
+   * refer to the backend call that proved it.
+   *
+   * @param payload the encoded payload it publishes, to see it first sent to a peer ({@link
+   *     #payloadSent}); without it, that send isn't exposed
+   */
+  public static Publication publication(
+      final String topic,
+      final Bytes gossipId,
+      final Vote vote,
+      final Sizes sizes,
+      final Handoff handoff,
+      final Optional<Bytes> proof,
+      final Optional<Bytes> payload) {
     final Session current = session;
     if (current == null) {
       return Publication.NOOP;
     }
-    return new Publication(
-        current,
-        message(topic, gossipId),
-        vote,
-        Optional.of(sizes),
-        current.nextId("pub"),
-        Optional.of(current.now()),
-        handoff.time(),
-        proof.flatMap(current::aggregateOperation));
+    final Publication publication =
+        new Publication(
+            current,
+            message(topic, gossipId),
+            vote,
+            Optional.of(sizes),
+            current.nextId("pub"),
+            Optional.of(current.now()),
+            handoff.time(),
+            proof.flatMap(current::aggregateOperation));
+    payload.ifPresent(encoded -> current.awaitDispatch(topic, encoded, publication));
+    return publication;
+  }
+
+  /**
+   * Whether a local aggregate's publication waits for its payload's first send to a peer, so the
+   * gossip router's outbound RPCs are worth matching against it.
+   */
+  public static boolean awaitsDispatch() {
+    final Session current = session;
+    return current != null && current.awaitsDispatch();
+  }
+
+  /**
+   * The gossip router writes an RPC carrying {@code payload}, published on {@code topic}, to a
+   * peer's stream now. The first such write of a local aggregate's payload is its publication's
+   * origin dispatch.
+   */
+  public static void payloadSent(final String topic, final Bytes payload) {
+    final Session current = session;
+    if (current != null) {
+      current.dispatched(topic, payload);
+    }
   }
 
   /**
@@ -441,6 +498,7 @@ public final class PqMeasurement {
     }
     final Map<String, Object> message = new LinkedHashMap<>();
     message.put("topic", topic);
+    message.put("transport", GOSSIPSUB);
     message.put("missing", "not_created");
     new Publication(
             current,
@@ -514,7 +572,8 @@ public final class PqMeasurement {
   private static Map<String, Object> message(final String topic, final Bytes gossipId) {
     final Map<String, Object> message = new LinkedHashMap<>();
     message.put("topic", topic);
-    message.put("gossip_id", gossipId.toHexString());
+    message.put("transport", GOSSIPSUB);
+    message.put("gossip_message_id", gossipId.toHexString());
     return message;
   }
 
@@ -562,11 +621,8 @@ public final class PqMeasurement {
             + " a slot ahead when its proposer is connected. Duties the validator client drops"
             + " aren't reported to the beacon node, so stay unfinished. Reused network"
             + " aggregates aren't referenced in reused_messages");
-    data.put(
-        "gossip_id_algorithm",
-        "consensus-specs altair message-id: SHA256(MESSAGE_DOMAIN_VALID_SNAPPY + topic length"
-            + " + topic + uncompressed payload)[:20]");
-    data.put("instrumentation_revision", "teku-pq-measurement-0.5-" + context.clientVersion());
+    data.put("aggregate_transports", AGGREGATE_TRANSPORTS);
+    data.put("instrumentation_revision", "teku-pq-measurement-0.6-" + context.clientVersion());
     data.put("hooks", HOOKS);
     final List<Object> unavailable = new ArrayList<>();
     if (context.proverThreads().isEmpty()) {
@@ -582,15 +638,56 @@ public final class PqMeasurement {
     return data;
   }
 
-  private static Map<String, Object> hooks() {
+  /**
+   * The one transport aggregates travel by: gossipsub through jvm-libp2p, with its message ids,
+   * receipt and publication hooks. Teku has no Waggle path.
+   */
+  private static Map<String, Object> aggregateTransports() {
     final Map<String, Object> receipt = new LinkedHashMap<>();
     receipt.put(
-        "code_location", "Eth2TopicHandler.handleMessage entry, the application's gossip callback");
+        "code_location",
+        "Eth2TopicHandler.handleMessage entry, the application's gossip callback, which jvm-libp2p"
+            + " calls with the complete publish payload");
     // Computing the message id uncompresses the payload, after the seen cache
     receipt.put("decompression", "before");
     receipt.put("deduplication", "before");
+    final Map<String, Object> incompleteReceive = new LinkedHashMap<>();
+    incompleteReceive.put("coverage", "not_applicable");
+    incompleteReceive.put(
+        "code_location",
+        "Not applicable: jvm-libp2p delivers only complete gossipsub messages, so nothing is"
+            + " tracked before delivery");
+    final Map<String, Object> publish = new LinkedHashMap<>();
+    publish.put(
+        "code_location",
+        "PqAggregateGossipManager: handoff before Snappy encoding; invoked immediately before"
+            + " TopicChannel.gossip with the encoded payload; result when jvm-libp2p's publish"
+            + " future completes: accepted, duplicate_suppressed (MessageAlreadySeenException),"
+            + " failed no_peers (NoPeersForOutboundMessageException) or failed other. The future"
+            + " succeeds when the first selected peer's write of the message completes, or at once"
+            + " without any send when every selected peer sent IDONTWANT for it. jvm-libp2p"
+            + " doesn't report recipients, and acceptance isn't evidence of receipt.");
+    publish.put("acceptance", "peer_queue");
+    publish.put(
+        "origin_dispatch",
+        "PqAggregateTrafficListener.notifyRpcSent: the first time jvm-libp2p's GossipRouter takes"
+            + " an outbound RPC batch carrying the published payload from a peer's pending RPC"
+            + " queue and writes it to that peer's gossip stream, matched by topic and encoded"
+            + " payload. The earlier enqueue to the per-peer pending queue isn't exposed. An"
+            + " accepted result that no batch carried (every selected peer sent IDONTWANT) has"
+            + " not_reached; a publication still unsent after "
+            + MAX_AWAITING_DISPATCH
+            + " later ones is no longer matched and has not_exposed.");
+    final Map<String, Object> gossipsub = new LinkedHashMap<>();
+    gossipsub.put("identity_rule", ClMeasurement.GOSSIP_ID_RULE);
+    gossipsub.put("receipt", receipt);
+    gossipsub.put("incomplete_receive", incompleteReceive);
+    gossipsub.put("publish", publish);
+    return Map.of(GOSSIPSUB, gossipsub);
+  }
+
+  private static Map<String, Object> hooks() {
     final Map<String, Object> hooks = new LinkedHashMap<>();
-    hooks.put("receipt", receipt);
     hooks.put(
         "validation_start",
         "AggregateAttestationValidatorPq.validate, after its cheap gates (one committee bit, seen"
@@ -615,13 +712,6 @@ public final class PqMeasurement {
         "usable",
         "AggregatingAttestationPoolPq.add, after keeping the network aggregate in the pool that"
             + " block proofs are merged from");
-    hooks.put(
-        "publish",
-        "PqAggregateGossipManager: handoff before Snappy encoding; invoked immediately before"
-            + " TopicChannel.gossip with the encoded payload; result when jvm-libp2p's publish"
-            + " future completes: accepted, duplicate_suppressed (MessageAlreadySeenException),"
-            + " failed no_peers (NoPeersForOutboundMessageException) or failed other. jvm-libp2p"
-            + " doesn't report recipients, and acceptance isn't evidence of transmission.");
     hooks.put(
         "backend_start",
         "AggregatingAttestationPoolPq, immediately before StarkProver.proveAggregates or"
@@ -933,6 +1023,9 @@ public final class PqMeasurement {
     private final Optional<Time> invoked;
     private final Optional<Time> handoff;
     private final Optional<String> operationId;
+    // not_exposed unless its payload's first send is watched for
+    private Point originDispatch = Missing.NOT_EXPOSED;
+    private boolean emitted;
 
     private Publication(
         final Session session,
@@ -953,6 +1046,25 @@ public final class PqMeasurement {
       this.operationId = operationId;
     }
 
+    /** Its payload's first send to a peer is watched for, and hasn't happened yet. */
+    private synchronized void awaitingDispatch() {
+      originDispatch = Missing.NOT_REACHED;
+    }
+
+    /** Its payload was first written to a peer's stream {@code at}. */
+    private synchronized void dispatched(final Time at) {
+      if (!emitted && originDispatch == Missing.NOT_REACHED) {
+        originDispatch = at;
+      }
+    }
+
+    /** Its payload's first send is no longer watched for, although it may yet happen. */
+    private synchronized void dispatchUnwatched() {
+      if (!emitted && originDispatch == Missing.NOT_REACHED) {
+        originDispatch = Missing.NOT_EXPOSED;
+      }
+    }
+
     /**
      * The publish call's future completed: successfully when {@code failureReason} is empty, or
      * else failed for that reason: duplicate (the message was already seen), no_peers or other.
@@ -963,11 +1075,25 @@ public final class PqMeasurement {
         return;
       }
       final Time returned = session.now();
-      final Map<String, Object> result = new LinkedHashMap<>();
+      // jvm-libp2p writes the payload to a peer before its publish future completes
+      session.forgetDispatch(this);
       final String outcome =
           failureReason.isEmpty()
               ? "accepted"
               : failureReason.get().equals("duplicate") ? "duplicate_suppressed" : "failed";
+      final Point dispatch;
+      synchronized (this) {
+        if (emitted) {
+          return;
+        }
+        emitted = true;
+        // A suppressed or local publication sends nothing
+        dispatch =
+            invoked.isEmpty() || outcome.equals("duplicate_suppressed")
+                ? Missing.NOT_REACHED
+                : originDispatch;
+      }
+      final Map<String, Object> result = new LinkedHashMap<>();
       result.put("outcome", outcome);
       result.put("stage", invoked.isPresent() ? "network" : "local");
       result.put("at", session.toData(returned));
@@ -976,6 +1102,7 @@ public final class PqMeasurement {
       data.put("message", message);
       data.put("publication", session.ref(id));
       data.put("invoked", session.toData(invoked.<Point>map(t -> t).orElse(Missing.NOT_REACHED)));
+      data.put("origin_dispatch", session.toData(dispatch));
       operationId.ifPresent(operation -> data.put("operation", session.ref(operation)));
       handoff.ifPresent(time -> data.put("handoff", session.toData(time)));
       vote.committeeIndex()
@@ -1227,6 +1354,8 @@ public final class PqMeasurement {
 
   private record Awaiting(AggregateAttempt attempt, long sinceNanos) {}
 
+  private record AwaitingDispatch(String topic, Bytes payload, Publication publication) {}
+
   static final class Session {
     private final TelemetryEvents events;
     private final PqMeasurementMetrics metrics;
@@ -1240,6 +1369,8 @@ public final class PqMeasurement {
     private final AtomicInteger queuedOperations = new AtomicInteger();
     private final AtomicInteger activeOperations = new AtomicInteger();
     private final Map<Bytes, String> aggregateOperations = new LinkedHashMap<>();
+    private final ArrayDeque<AwaitingDispatch> awaitingDispatch = new ArrayDeque<>();
+    private volatile boolean anyAwaitingDispatch;
 
     private Session(
         final TelemetryEvents events,
@@ -1315,6 +1446,54 @@ public final class PqMeasurement {
 
     PqTraffic.Windows traffic() {
       return traffic;
+    }
+
+    boolean awaitsDispatch() {
+      return anyAwaitingDispatch;
+    }
+
+    /** Watches for the first send of {@code publication}'s {@code payload} on {@code topic}. */
+    void awaitDispatch(final String topic, final Bytes payload, final Publication publication) {
+      publication.awaitingDispatch();
+      final List<Publication> unwatched = new ArrayList<>();
+      synchronized (awaitingDispatch) {
+        awaitingDispatch.addLast(new AwaitingDispatch(topic, payload, publication));
+        while (awaitingDispatch.size() > MAX_AWAITING_DISPATCH) {
+          unwatched.add(awaitingDispatch.removeFirst().publication());
+        }
+        anyAwaitingDispatch = true;
+      }
+      unwatched.forEach(Publication::dispatchUnwatched);
+    }
+
+    /** {@code payload} was written to a peer: the first send of the oldest publication of it. */
+    void dispatched(final String topic, final Bytes payload) {
+      Publication first = null;
+      synchronized (awaitingDispatch) {
+        final Iterator<AwaitingDispatch> oldest = awaitingDispatch.iterator();
+        while (oldest.hasNext()) {
+          final AwaitingDispatch awaiting = oldest.next();
+          if (awaiting.payload().size() == payload.size()
+              && awaiting.topic().equals(topic)
+              && awaiting.payload().equals(payload)) {
+            oldest.remove();
+            first = awaiting.publication();
+            break;
+          }
+        }
+        anyAwaitingDispatch = !awaitingDispatch.isEmpty();
+      }
+      if (first != null) {
+        first.dispatched(now());
+      }
+    }
+
+    @SuppressWarnings("ReferenceComparison")
+    void forgetDispatch(final Publication publication) {
+      synchronized (awaitingDispatch) {
+        awaitingDispatch.removeIf(awaiting -> awaiting.publication() == publication);
+        anyAwaitingDispatch = !awaitingDispatch.isEmpty();
+      }
     }
 
     /** A timing point of this process at the given clock values. */
