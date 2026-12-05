@@ -137,7 +137,8 @@ class PqAggregateTrafficListenerTest {
         rpc(
             Rpc.Message.newBuilder()
                 .addTopicIDs(TOPIC)
-                .setData(ByteString.copyFrom(payload))
+                // a slice of a larger array, as a parsed message's data can be
+                .setData(ByteString.copyFrom(new byte[] {9, 1, 2, 3, 9}).substring(1, 4))
                 .build()));
     monoNanos.addAndGet(5);
     publication.returned(Optional.empty());

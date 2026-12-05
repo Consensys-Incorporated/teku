@@ -475,6 +475,16 @@ public final class PqMeasurement {
   }
 
   /**
+   * Whether a local aggregate publication on {@code topic} whose payload is {@code size} bytes is
+   * waiting for its first send, so that the gossip router's write of such a payload needs
+   * comparing.
+   */
+  public static boolean awaitsDispatch(final String topic, final int size) {
+    final Session current = session;
+    return current != null && current.awaitsDispatch(topic, size);
+  }
+
+  /**
    * The gossip router writes an RPC carrying {@code payload}, published on {@code topic}, to a
    * peer's stream now. The first such write of a local aggregate's payload is its publication's
    * origin dispatch.
@@ -1450,6 +1460,20 @@ public final class PqMeasurement {
 
     boolean awaitsDispatch() {
       return anyAwaitingDispatch;
+    }
+
+    boolean awaitsDispatch(final String topic, final int size) {
+      if (!anyAwaitingDispatch) {
+        return false;
+      }
+      synchronized (awaitingDispatch) {
+        for (final AwaitingDispatch awaiting : awaitingDispatch) {
+          if (awaiting.payload().size() == size && awaiting.topic().equals(topic)) {
+            return true;
+          }
+        }
+        return false;
+      }
     }
 
     /** Watches for the first send of {@code publication}'s {@code payload} on {@code topic}. */

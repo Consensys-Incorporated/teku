@@ -13,11 +13,13 @@
 
 package tech.pegasys.teku.networking.eth2.gossip;
 
+import com.google.protobuf.ByteString;
 import io.libp2p.core.PeerId;
 import io.libp2p.core.multiformats.Multiaddr;
 import io.libp2p.core.pubsub.ValidationResult;
 import io.libp2p.pubsub.PubsubMessage;
 import io.libp2p.pubsub.gossip.GossipRouterEventListener;
+import java.nio.ByteBuffer;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import pubsub.pb.Rpc;
@@ -63,13 +65,19 @@ public class PqAggregateTrafficListener implements GossipRouterEventListener {
 
   /**
    * The router takes {@code rpc} from a peer's pending queue and writes it to the peer's stream:
-   * the first such write of a local aggregate is its origin dispatch.
+   * the first such write of a local aggregate is its origin dispatch. A payload is only looked at
+   * when a waiting publication has its topic and size, so other sends cost no more than that check.
    */
   private static void dispatched(final Rpc.RPC rpc) {
     for (final Rpc.Message message : rpc.getPublishList()) {
-      final Bytes payload = Bytes.wrapByteBuffer(message.getData().asReadOnlyByteBuffer());
+      final ByteString data = message.getData();
       for (final String topic : message.getTopicIDsList()) {
-        PqMeasurement.payloadSent(topic, payload);
+        if (PqMeasurement.awaitsDispatch(topic, data.size())) {
+          // a view of the data, from its position: a ByteString may be a slice of a larger array
+          final ByteBuffer buffer = data.asReadOnlyByteBuffer();
+          PqMeasurement.payloadSent(
+              topic, Bytes.wrapByteBuffer(buffer, buffer.position(), buffer.remaining()));
+        }
       }
     }
   }

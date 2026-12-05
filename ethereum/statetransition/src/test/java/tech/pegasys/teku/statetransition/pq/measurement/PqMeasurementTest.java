@@ -633,6 +633,10 @@ class PqMeasurementTest {
     final Bytes payload = Bytes.fromHexString("0xaabbcc");
     final PqMeasurement.Publication publication = publishWithPayload(payload);
     assertThat(PqMeasurement.awaitsDispatch()).isTrue();
+    assertThat(PqMeasurement.awaitsDispatch(TOPIC, payload.size())).isTrue();
+    assertThat(PqMeasurement.awaitsDispatch(TOPIC, payload.size() + 1)).isFalse();
+    assertThat(PqMeasurement.awaitsDispatch("/eth2/00000000/other/ssz_snappy", payload.size()))
+        .isFalse();
     advance(1);
     // another topic's or another payload's send isn't this one's
     PqMeasurement.payloadSent("/eth2/00000000/other/ssz_snappy", payload);
@@ -646,6 +650,7 @@ class PqMeasurementTest {
     publication.returned(Optional.empty());
 
     assertThat(PqMeasurement.awaitsDispatch()).isFalse();
+    assertThat(PqMeasurement.awaitsDispatch(TOPIC, payload.size())).isFalse();
     assertThat(data(records.getLast()))
         .containsEntry("message", MESSAGE)
         .containsEntry("invoked", time(0))
