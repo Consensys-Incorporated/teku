@@ -40,7 +40,6 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.locks.LockSupport;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 import org.assertj.core.data.Offset;
@@ -63,6 +62,10 @@ class OtlpTelemetryEventsTest {
           "service.name", "teku-bn",
           "deployment.environment.name", "devnet");
 
+  // Records are exported only by a flush or a full batch, not by the processor's timer
+  private static final Duration NO_SCHEDULED_EXPORT = Duration.ofHours(1);
+  private static final Duration FLUSH_TIMEOUT = Duration.ofSeconds(10);
+
   private final StubMetricsSystem metricsSystem = new StubMetricsSystem();
   private final RecordingExporter exporter = new RecordingExporter();
   private OtlpTelemetryEvents events = create(16);
@@ -76,7 +79,8 @@ class OtlpTelemetryEventsTest {
         metricsSystem,
         maxQueued,
         Duration.ofMillis(100),
-        Duration.ofMillis(200));
+        Duration.ofMillis(200),
+        NO_SCHEDULED_EXPORT);
   }
 
   @AfterEach
@@ -124,7 +128,8 @@ class OtlpTelemetryEventsTest {
             metricsSystem,
             16,
             Duration.ofMillis(100),
-            Duration.ofMillis(200));
+            Duration.ofMillis(200),
+            NO_SCHEDULED_EXPORT);
     events.publishContext(TelemetryEvent.of("test.context", 1L, Map.of()));
 
     assertThat(
@@ -154,7 +159,8 @@ class OtlpTelemetryEventsTest {
             metricsSystem,
             16,
             Duration.ofMillis(100),
-            Duration.ofMillis(200));
+            Duration.ofMillis(200),
+            NO_SCHEDULED_EXPORT);
 
     assertThat(events.isEnabled("cl")).isTrue();
     events.publishContext(TelemetryEvent.of("eth.cl.context", 1_000L, Map.of("protocol", "x")));
@@ -344,6 +350,10 @@ class OtlpTelemetryEventsTest {
     events.close();
     events = create(2);
     events.publishContext(TelemetryEvent.of("test.context", 1L, Map.of()));
+    // Records keep their places until their export completes. Two records fill a batch, which the
+    // processor may export at once, so the export is held to keep the queue full.
+    final CompletableResultCode held = new CompletableResultCode();
+    exporter.respond(logs -> new Response(held, Acknowledgement.FULL));
     events.emit(TelemetryEvent.of("test.a", 1L, Map.of()));
     events.emit(TelemetryEvent.of("test.a", 1L, Map.of()));
     events.emit(TelemetryEvent.of("test.b", 1L, Map.of()));
@@ -353,10 +363,14 @@ class OtlpTelemetryEventsTest {
     assertThat(generated("test.a")).isEqualTo(3);
 
     // Exported records free their places in the queue
+    exporter.respond(logs -> Response.full());
+    held.succeed();
     flush();
     events.emit(TelemetryEvent.of("test.b", 1L, Map.of()));
     flush();
-    assertThat(exporter.requests.getLast()).hasSize(1);
+    assertThat(exporter.requests.getLast())
+        .extracting(LogRecordData::getEventName)
+        .containsExactly("test.b");
     assertThat(dropped("test.b", "queue_full")).isEqualTo(1);
   }
 
@@ -531,7 +545,8 @@ class OtlpTelemetryEventsTest {
             metricsSystem,
             16,
             Duration.ofMillis(100),
-            Duration.ofSeconds(5));
+            Duration.ofSeconds(5),
+            NO_SCHEDULED_EXPORT);
     final CompletableResultCode contextResult = new CompletableResultCode();
     exporter.respond(logs -> new Response(contextResult, Acknowledgement.FULL));
     events.publishContext(TelemetryEvent.of("test.context", 1L, Map.of()));
@@ -689,20 +704,25 @@ class OtlpTelemetryEventsTest {
   }
 
   /**
-   * Flushes the batch processor. The SDK completes a flush before clearing it, so a flush straight
-   * after another can be handed the previous, completed result and return before exporting. Such a
-   * result is complete when returned, whereas a real flush waits on the processor's thread, so a
-   * completed one is retried.
+   * Flushes the batch processor: once this returns, every record emitted before has been passed to
+   * the exporter. The SDK completes a flush before clearing it, so a flush requested straight after
+   * another can be handed the previous, completed result, or a completed placeholder, without
+   * exporting anything. A result not yet complete when returned can only be this flush, as the
+   * previous one completed before it was requested, so a completed one is requested again until the
+   * processor has cleared the previous flush. A flush that does not complete fails the test rather
+   * than letting it go on to check records not yet exported.
    */
   private void flush() {
-    for (int attempt = 0; attempt < 100; attempt++) {
-      final CompletableResultCode result = events.flush();
-      if (!result.isDone()) {
-        result.join(5, TimeUnit.SECONDS);
-        return;
-      }
-      LockSupport.parkNanos(Duration.ofMillis(5).toNanos());
+    final long deadline = System.nanoTime() + FLUSH_TIMEOUT.toNanos();
+    CompletableResultCode result = events.flush();
+    while (result.isDone()) {
+      assertThat(System.nanoTime() - deadline).describedAs("flush requested in time").isNegative();
+      Thread.onSpinWait();
+      result = events.flush();
     }
+    assertThat(result.join(FLUSH_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS).isDone())
+        .describedAs("flush completed in time")
+        .isTrue();
   }
 
   private long generated(final String event) {

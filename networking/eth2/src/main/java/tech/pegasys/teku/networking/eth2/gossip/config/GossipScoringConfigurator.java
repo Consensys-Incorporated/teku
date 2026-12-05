@@ -15,8 +15,11 @@ package tech.pegasys.teku.networking.eth2.gossip.config;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.networking.eth2.gossip.encoding.GossipEncoding;
 import tech.pegasys.teku.networking.eth2.gossip.topics.GossipTopicName;
 import tech.pegasys.teku.networking.eth2.gossip.topics.GossipTopics;
 import tech.pegasys.teku.networking.p2p.gossip.config.GossipConfig;
@@ -24,6 +27,9 @@ import tech.pegasys.teku.networking.p2p.gossip.config.GossipScoringConfig;
 import tech.pegasys.teku.networking.p2p.gossip.config.GossipTopicScoringConfig;
 import tech.pegasys.teku.networking.p2p.gossip.config.GossipTopicsScoringConfig;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.config.Constants;
+import tech.pegasys.teku.spec.config.SpecConfigDeneb;
+import tech.pegasys.teku.spec.constants.NetworkConstants;
 
 /**
  * These calculations have been derived following the gossip scoring implementation from Lighthouse
@@ -35,9 +41,11 @@ import tech.pegasys.teku.spec.Spec;
  */
 class GossipScoringConfigurator implements GossipConfigurator {
   private static final int GOSSIP_D = 8;
+  private final Spec spec;
   private final ScoringConfig scoringConfig;
 
   public GossipScoringConfigurator(final Spec spec) {
+    this.spec = spec;
     this.scoringConfig = ScoringConfig.create(spec, GOSSIP_D);
   }
 
@@ -50,14 +58,16 @@ class GossipScoringConfigurator implements GossipConfigurator {
   @Override
   public void configureAllTopics(
       final GossipTopicsScoringConfig.Builder topicsConfigBuilder, final Eth2Context eth2Context) {
-    final TopicConfigurator topicConfigurator = new TopicConfigurator(scoringConfig, eth2Context);
+    final TopicConfigurator topicConfigurator =
+        new TopicConfigurator(spec, scoringConfig, eth2Context);
     topicConfigurator.configureAllTopics(topicsConfigBuilder);
   }
 
   @Override
   public void configureDynamicTopics(
       final GossipTopicsScoringConfig.Builder topicsConfigBuilder, final Eth2Context eth2Context) {
-    final TopicConfigurator topicConfigurator = new TopicConfigurator(scoringConfig, eth2Context);
+    final TopicConfigurator topicConfigurator =
+        new TopicConfigurator(spec, scoringConfig, eth2Context);
     topicConfigurator.configureDynamicTopics(topicsConfigBuilder);
   }
 
@@ -94,17 +104,21 @@ class GossipScoringConfigurator implements GossipConfigurator {
                     .topicScoreCap(0.5 * maxPositiveScore));
 
     // Configure topics
-    final TopicConfigurator topicConfigurator = new TopicConfigurator(scoringConfig, eth2Context);
+    final TopicConfigurator topicConfigurator =
+        new TopicConfigurator(spec, scoringConfig, eth2Context);
     builder.topicScoring(topicConfigurator::configureAllTopics);
   }
 
   private static class TopicConfigurator {
+    private final Spec spec;
     private final ScoringConfig scoringConfig;
     private final Eth2Context eth2Context;
     private final boolean isConfigurable;
     private final Bytes4 forkDigest;
 
-    TopicConfigurator(final ScoringConfig scoringConfig, final Eth2Context eth2Context) {
+    TopicConfigurator(
+        final Spec spec, final ScoringConfig scoringConfig, final Eth2Context eth2Context) {
+      this.spec = spec;
       this.scoringConfig = scoringConfig;
       this.eth2Context = eth2Context;
       this.forkDigest = eth2Context.getForkDigest().orElse(null);
@@ -119,6 +133,7 @@ class GossipScoringConfigurator implements GossipConfigurator {
       configureVoluntaryExitTopic(builder);
       configureAttesterSlashingTopic(builder);
       configureProposerSlashingTopic(builder);
+      configureInvalidMessagesOnlyTopics(builder);
       configureDynamicTopics(builder);
     }
 
@@ -170,6 +185,66 @@ class GossipScoringConfigurator implements GossipConfigurator {
                   scoringConfig.getProposerSlashingTopicWeight(),
                   1.0 / 5.0 / scoringConfig.getSlotsPerEpoch(),
                   scoringConfig.getTargetScoreDecayFactor()));
+    }
+
+    /**
+     * The remaining topics only score invalid messages, each costing as much as an invalid message
+     * on the other topics. They add no positive score, so the max positive score the other topics
+     * are scaled by is unchanged.
+     *
+     * <p>Topics are configured whether or not the fork of the digest has them, as scoring for a
+     * topic that isn't subscribed to is never used.
+     */
+    private void configureInvalidMessagesOnlyTopics(
+        final GossipTopicsScoringConfig.Builder builder) {
+      final GossipEncoding gossipEncoding = eth2Context.getGossipEncoding();
+      Stream.of(
+              GossipTopicName.SYNC_COMMITTEE_CONTRIBUTION_AND_PROOF,
+              GossipTopicName.BLS_TO_EXECUTION_CHANGE,
+              GossipTopicName.EXECUTION_PAYLOAD,
+              GossipTopicName.PAYLOAD_ATTESTATION_MESSAGE,
+              GossipTopicName.EXECUTION_PAYLOAD_BID,
+              GossipTopicName.PROPOSER_PREFERENCES,
+              GossipTopicName.LIGHT_CLIENT_FINALITY_UPDATE,
+              GossipTopicName.LIGHT_CLIENT_OPTIMISTIC_UPDATE)
+          .map(topicName -> GossipTopics.getTopic(forkDigest, topicName, gossipEncoding))
+          .forEach(topic -> configureInvalidMessagesOnlyTopic(builder, topic));
+      IntStream.range(0, NetworkConstants.SYNC_COMMITTEE_SUBNET_COUNT)
+          .mapToObj(
+              subnetId ->
+                  GossipTopics.getSyncCommitteeSubnetTopic(forkDigest, subnetId, gossipEncoding))
+          .forEach(topic -> configureInvalidMessagesOnlyTopic(builder, topic));
+      // The highest milestone has the most blob sidecar subnets
+      final int blobSidecarSubnetCount =
+          spec.forMilestone(spec.getForkSchedule().getHighestSupportedMilestone())
+              .getConfig()
+              .toVersionDeneb()
+              .map(SpecConfigDeneb::getBlobSidecarSubnetCount)
+              .orElse(0);
+      IntStream.range(0, blobSidecarSubnetCount)
+          .mapToObj(
+              subnetId ->
+                  GossipTopics.getBlobSidecarSubnetTopic(forkDigest, subnetId, gossipEncoding))
+          .forEach(topic -> configureInvalidMessagesOnlyTopic(builder, topic));
+      GossipTopics.getAllDataColumnSidecarSubnetTopics(gossipEncoding, forkDigest, spec)
+          .forEach(topic -> configureInvalidMessagesOnlyTopic(builder, topic));
+      IntStream.range(0, (int) Constants.MAX_EXECUTION_PROOF_SUBNETS)
+          .mapToObj(
+              subnetId ->
+                  GossipTopics.getExecutionProofSubnetTopic(forkDigest, subnetId, gossipEncoding))
+          .forEach(topic -> configureInvalidMessagesOnlyTopic(builder, topic));
+    }
+
+    private void configureInvalidMessagesOnlyTopic(
+        final GossipTopicsScoringConfig.Builder builder, final String topic) {
+      final double topicWeight = scoringConfig.getInvalidMessagesOnlyTopicWeight();
+      builder.topicScoring(
+          topic,
+          b ->
+              b.topicWeight(topicWeight)
+                  .invalidMessageDeliveriesWeight(
+                      -scoringConfig.getMaxPositiveScore() / topicWeight)
+                  .invalidMessageDeliveriesDecay(invalidMessageDeliveriesDecay()));
     }
 
     private void configureBlockTopic(final GossipTopicsScoringConfig.Builder builder) {
@@ -264,6 +339,10 @@ class GossipScoringConfigurator implements GossipConfigurator {
       }
     }
 
+    private double invalidMessageDeliveriesDecay() {
+      return scoringConfig.calculateDecayFactor(scoringConfig.getEpochDuration().multipliedBy(50));
+    }
+
     private void configureTopic(
         final GossipTopicScoringConfig.Builder builder,
         final double topicWeight,
@@ -295,9 +374,7 @@ class GossipScoringConfigurator implements GossipConfigurator {
           .firstMessageDeliveriesWeight(
               scoringConfig.getMaxFirstMessageDeliveriesScore() / firstMessageDeliveriesCap)
           .invalidMessageDeliveriesWeight(-scoringConfig.getMaxPositiveScore() / topicWeight)
-          .invalidMessageDeliveriesDecay(
-              scoringConfig.calculateDecayFactor(
-                  scoringConfig.getEpochDuration().multipliedBy(50)));
+          .invalidMessageDeliveriesDecay(invalidMessageDeliveriesDecay());
 
       messageDeliveryOptions.ifPresentOrElse(
           options -> {

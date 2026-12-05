@@ -121,6 +121,32 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
       final int maxQueued,
       final Duration exportTimeout,
       final Duration shutdownTimeout) {
+    this(
+        families,
+        exporter,
+        resourceAttributes,
+        processId,
+        metricsSystem,
+        maxQueued,
+        exportTimeout,
+        shutdownTimeout,
+        SCHEDULE_DELAY);
+  }
+
+  /**
+   * As above, with the delay after which the batch processor exports a part-filled batch. Tests set
+   * it beyond their duration so that records are exported only by a flush or a full batch.
+   */
+  OtlpTelemetryEvents(
+      final Collection<TelemetryEventFamily> families,
+      final LogRecordExporter exporter,
+      final Map<String, String> resourceAttributes,
+      final String processId,
+      final MetricsSystem metricsSystem,
+      final int maxQueued,
+      final Duration exportTimeout,
+      final Duration shutdownTimeout,
+      final Duration scheduleDelay) {
     this.processId = processId;
     this.shutdownTimeout = shutdownTimeout;
     // A batch can take two export calls: a context announcement, then its records
@@ -152,7 +178,7 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
                 BatchLogRecordProcessor.builder(this.exporter)
                     .setMaxQueueSize(maxQueued)
                     .setMaxExportBatchSize(Math.min(MAX_EXPORT_BATCH, maxQueued))
-                    .setScheduleDelay(SCHEDULE_DELAY)
+                    .setScheduleDelay(scheduleDelay)
                     .setExporterTimeout(processorTimeout)
                     .build())
             .build();

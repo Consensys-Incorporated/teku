@@ -1464,7 +1464,10 @@ public class BeaconChainController extends Service implements BeaconChainControl
     // *************************************
 
     // EL Recovery
-    blockManager.subscribePreImportBlocks(dataColumnSidecarELManager::onNewBlock);
+    blockManager.subscribePreImportBlocks(
+        (block, remoteOrigin1, isBlockProposerAndSignatureVerified) ->
+            dataColumnSidecarELManager.onNewBlock(
+                block, remoteOrigin1, isBlockProposerAndSignatureVerified));
 
     // ***************************
     // ****** GOSSIP source ******
@@ -1624,6 +1627,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
               executionLayer,
               dataColumnSidecarGossipChannel::publishDataColumnSidecars,
               dataColumnSidecarGossipValidator,
+              gossipValidationHelper,
               custodyGroupCountManager,
               metricsSystem,
               timeProvider);

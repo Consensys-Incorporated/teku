@@ -382,21 +382,31 @@ public class BlockGossipValidator {
    * before being fully validated, because its slot is in the future or its parent is not yet known.
    * Without this check any peer could fill the future and pending block queues with blocks nobody
    * signed, at no cost to its peer score.
+   */
+  private SafeFuture<InternalValidationResult> checkSignatureBeforeSavingForFuture(
+      final SignedBeaconBlock block) {
+    return validateProposerSignature(block)
+        .thenApply(result -> result.isAccept() ? InternalValidationResult.SAVE_FOR_FUTURE : result);
+  }
+
+  /**
+   * Verifies the proposer signature of a block without its parent state, so it can be checked
+   * before the block is processed.
    *
-   * <p>The parent state isn't available, so the signing domain is taken from the fork schedule and
-   * the proposer's pubkey from the latest finalized state, or from the head state for a validator
-   * that isn't finalized yet. Whether the block was proposed by the expected proposer depends on
-   * its branch's shuffling and is checked, along with the rest of the block, once it is processed.
+   * <p>The signing domain is taken from the fork schedule and the proposer's pubkey from the latest
+   * finalized state, or from the head state for a validator that isn't finalized yet. Whether the
+   * block was proposed by the expected proposer depends on its branch's shuffling and is checked,
+   * along with the rest of the block, once it is processed.
    *
    * <p>Matching Prysm, an invalid signature is rejected, and a proposer index that the head state
    * doesn't have is ignored rather than rejected.
    */
-  private SafeFuture<InternalValidationResult> checkSignatureBeforeSavingForFuture(
+  public SafeFuture<InternalValidationResult> validateProposerSignature(
       final SignedBeaconBlock block) {
     final Optional<ForkInfo> maybeForkInfo =
         gossipValidationHelper.getForkInfo(spec.computeEpochAtSlot(block.getSlot()));
     if (maybeForkInfo.isEmpty()) {
-      return completedFuture(InternalValidationResult.SAVE_FOR_FUTURE);
+      return completedFuture(ignore("Fork info for slot %s is not known", block.getSlot()));
     }
     if (block.isXmssSigned()) {
       return checkXmssSignatureBeforeSavingForFuture(block, maybeForkInfo.get());
@@ -485,7 +495,7 @@ public class BlockGossipValidator {
     if (!BLS.verify(proposerPublicKey, signingRoot, block.getSignature())) {
       return reject("Block signature is invalid");
     }
-    return InternalValidationResult.SAVE_FOR_FUTURE;
+    return InternalValidationResult.ACCEPT;
   }
 
   private boolean blockSignatureIsValidWithRespectToProposerIndex(

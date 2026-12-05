@@ -36,6 +36,8 @@ class ScoringConfig {
   private static final double VOLUNTARY_EXIT_TOPIC_WEIGHT = 0.05;
   private static final double PROPOSER_SLASHING_TOPIC_WEIGHT = 0.05;
   private static final double ATTESTER_SLASHING_TOPIC_WEIGHT = 0.05;
+  // For topics that only score invalid messages, so it is not part of the max positive score
+  private static final double INVALID_MESSAGES_ONLY_TOPIC_WEIGHT = 0.05;
 
   private static final double GOSSIP_THRESHOLD = -4000.0;
   private static final double PUBLISH_THRESHOLD = -8000.0;
@@ -99,6 +101,10 @@ class ScoringConfig {
 
   public double getAttesterSlashingTopicWeight() {
     return ATTESTER_SLASHING_TOPIC_WEIGHT;
+  }
+
+  public double getInvalidMessagesOnlyTopicWeight() {
+    return INVALID_MESSAGES_ONLY_TOPIC_WEIGHT;
   }
 
   public double getGossipThreshold() {

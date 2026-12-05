@@ -101,7 +101,10 @@ public class GossipTopics {
       final P2PConfig p2pConfig) {
     final Set<String> topics = new HashSet<>();
 
-    for (int i = 0; i < spec.getNetworkingConfig().getAttestationSubnetCount(); i++) {
+    // PQ has its own, smaller number of attestation subnets (ATTESTATION_SUBNET_COUNT_PQ)
+    final int attestationSubnetCount =
+        spec.forMilestone(specMilestone).miscHelpers().getAttestationSubnetCount();
+    for (int i = 0; i < attestationSubnetCount; i++) {
       topics.add(getAttestationSubnetTopic(forkDigest, i, gossipEncoding));
     }
     for (int i = 0; i < NetworkConstants.SYNC_COMMITTEE_SUBNET_COUNT; i++) {

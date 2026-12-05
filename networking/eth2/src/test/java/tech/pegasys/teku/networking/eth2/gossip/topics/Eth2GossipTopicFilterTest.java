@@ -140,8 +140,15 @@ class Eth2GossipTopicFilterTest {
 
   @TestTemplate
   void shouldConsiderAllAttestationSubnetsRelevant() {
-    for (int i = 0; i < spec.getNetworkingConfig().getAttestationSubnetCount(); i++) {
+    // Each fork has its own number of subnets: PQ has fewer (ATTESTATION_SUBNET_COUNT_PQ)
+    final int currentSubnetCount =
+        spec.atEpoch(UInt64.ZERO).miscHelpers().getAttestationSubnetCount();
+    for (int i = 0; i < currentSubnetCount; i++) {
       assertThat(filter.isRelevantTopic(getTopicName(getAttestationSubnetTopicName(i)))).isTrue();
+    }
+    final int nextSubnetCount =
+        spec.forMilestone(nextSpecMilestone).miscHelpers().getAttestationSubnetCount();
+    for (int i = 0; i < nextSubnetCount; i++) {
       assertThat(filter.isRelevantTopic(getNextForkTopicName(getAttestationSubnetTopicName(i))))
           .isTrue();
     }

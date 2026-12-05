@@ -18,12 +18,16 @@ import static org.assertj.core.api.Assertions.within;
 
 import java.time.Duration;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.networking.eth2.P2PConfig;
 import tech.pegasys.teku.networking.eth2.gossip.encoding.GossipEncoding;
 import tech.pegasys.teku.networking.eth2.gossip.topics.GossipTopicName;
 import tech.pegasys.teku.networking.eth2.gossip.topics.GossipTopics;
@@ -33,6 +37,7 @@ import tech.pegasys.teku.networking.p2p.gossip.config.GossipScoringConfig;
 import tech.pegasys.teku.networking.p2p.gossip.config.GossipTopicScoringConfig;
 import tech.pegasys.teku.networking.p2p.gossip.config.GossipTopicsScoringConfig;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 
 public class GossipScoringConfiguratorTest {
@@ -88,8 +93,8 @@ public class GossipScoringConfiguratorTest {
     configurator.configureAllTopics(builder, postGenesisEth2Context());
     final Map<String, GossipTopicScoringConfig> allTopics = builder.build().getTopicConfigs();
 
-    final int expectedCount = 5 + attestationSubnetCount;
-    assertThat(allTopics.size()).isEqualTo(expectedCount);
+    assertThat(allTopics.keySet())
+        .containsExactlyInAnyOrderElementsOf(allTopics(spec, SpecMilestone.PHASE0));
 
     validateVoluntaryExitTopicParams(allTopics);
     validateSlashingTopicParams(allTopics);
@@ -104,8 +109,8 @@ public class GossipScoringConfiguratorTest {
     configurator.configureAllTopics(builder, genesisEth2Context());
     final Map<String, GossipTopicScoringConfig> allTopics = builder.build().getTopicConfigs();
 
-    final int expectedCount = 5 + attestationSubnetCount;
-    assertThat(allTopics.size()).isEqualTo(expectedCount);
+    assertThat(allTopics.keySet())
+        .containsExactlyInAnyOrderElementsOf(allTopics(spec, SpecMilestone.PHASE0));
 
     validateVoluntaryExitTopicParams(allTopics);
     validateSlashingTopicParams(allTopics);
@@ -196,6 +201,49 @@ public class GossipScoringConfiguratorTest {
   private String attestationSubnetTopic(final int subnet) {
     return GossipTopics.getTopic(
         forkDigest, GossipTopicName.getAttestationSubnetTopicName(subnet), gossipEncoding);
+  }
+
+  @ParameterizedTest
+  @EnumSource(SpecMilestone.class)
+  public void configureAllTopics_configuresEveryTopic(final SpecMilestone milestone) {
+    final Spec milestoneSpec = TestSpecFactory.createMainnet(milestone);
+    final GossipTopicsScoringConfig.Builder builder = GossipTopicsScoringConfig.builder();
+    new GossipScoringConfigurator(milestoneSpec)
+        .configureAllTopics(builder, postGenesisEth2Context());
+
+    // A new topic must be given scoring parameters in GossipScoringConfigurator
+    assertThat(builder.build().getTopicConfigs().keySet())
+        .containsExactlyInAnyOrderElementsOf(allTopics(milestoneSpec, milestone));
+  }
+
+  @Test
+  public void configureAllTopics_onlyScoresInvalidMessagesOnTopicsWithoutDeliveryScoring() {
+    final GossipTopicsScoringConfig.Builder builder = GossipTopicsScoringConfig.builder();
+    configurator.configureAllTopics(builder, postGenesisEth2Context());
+    final GossipTopicScoringConfig params =
+        builder
+            .build()
+            .getTopicConfigs()
+            .get(
+                GossipTopics.getTopic(
+                    forkDigest, GossipTopicName.EXECUTION_PAYLOAD_BID, gossipEncoding));
+
+    assertThat(params.getTopicWeight()).isEqualTo(0.05);
+    // the same penalty per invalid message as the other topics
+    assertThat(params.getInvalidMessageDeliveriesWeight()).isCloseTo(-2150.0, within(TOLERANCE));
+    assertThat(params.getInvalidMessageDeliveriesDecay()).isCloseTo(0.99713, within(TOLERANCE));
+    // no positive score, so the max positive score the other topics are scaled by is unchanged
+    assertThat(params.getTimeInMeshWeight()).isZero();
+    assertThat(params.getFirstMessageDeliveriesWeight()).isZero();
+    assertThat(params.getMeshMessageDeliveriesWeight()).isZero();
+    assertThat(params.getMeshFailurePenaltyWeight()).isZero();
+  }
+
+  private Set<String> allTopics(final Spec spec, final SpecMilestone milestone) {
+    // every optional topic enabled
+    final P2PConfig p2pConfig =
+        P2PConfig.builder().specProvider(spec).executionProofTopicEnabled(true).build();
+    return GossipTopics.getAllTopics(gossipEncoding, forkDigest, spec, milestone, p2pConfig);
   }
 
   private void validateVoluntaryExitTopicParams(
