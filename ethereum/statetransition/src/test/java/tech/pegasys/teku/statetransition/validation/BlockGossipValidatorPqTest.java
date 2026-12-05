@@ -115,6 +115,28 @@ class BlockGossipValidatorPqTest {
         .isCompletedWithValueMatching(InternalValidationResult::isReject);
   }
 
+  @Test
+  void validateProposerSignature_acceptsPqBlockSignedAtTheProposerLeaf() {
+    // Blocks that skip gossip validation (own proposals, RPC, API) are imported only on ACCEPT
+    final SignedBeaconBlock block = nextBlock();
+
+    assertThat(blockGossipValidator.validateProposerSignature(block))
+        .isCompletedWithValue(InternalValidationResult.ACCEPT);
+  }
+
+  @Test
+  void validateProposerSignature_rejectsPqBlockSignedAtAnotherLeaf() {
+    final SignedBeaconBlock block = nextBlock();
+    final SignedBeaconBlock wrongLeaf =
+        spec.atSlot(block.getSlot())
+            .getSchemaDefinitions()
+            .getSignedBeaconBlockSchema()
+            .create(block.getMessage(), PqTestKeys.stubSignature(UInt64.ZERO));
+
+    assertThat(blockGossipValidator.validateProposerSignature(wrongLeaf))
+        .isCompletedWithValue(InternalValidationResult.reject("Block signature is invalid"));
+  }
+
   private SignedBeaconBlock nextBlock() {
     final UInt64 nextSlot = recentChainData.getHeadSlot().plus(1);
     final SignedBeaconBlock block =
