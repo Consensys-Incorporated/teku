@@ -173,9 +173,13 @@ public class SchemaDefinitionsPq extends SchemaDefinitionsEip8483 {
     return getSignedBeaconBlockSchema();
   }
 
+  /**
+   * As in Gloas, the full block container is the block with its execution payload envelope, blobs
+   * and KZG proofs, which block production returns when the payload is included.
+   */
   @Override
   public BlockContainerSchema<BlockContainer> getBlockContainerSchema() {
-    return getBeaconBlockSchema().castTypeToBlockContainer();
+    return getBlockContentsSchema().castTypeToBlockContainer();
   }
 
   @Override
