@@ -122,6 +122,10 @@ public class SlashingProtectedXmssSigner implements XmssSigner {
   @Override
   public void delete() {
     delegate.delete();
+    // A later re-import of this key may bring in slashing protection history that is written to
+    // storage, so the cached record must not outlive the signer. Evicting is only safe because
+    // DeletableXmssSigner calls this with in-flight signing drained and further signing blocked.
+    slashingProtector.evictSigningRecord(validatorPublicKey);
   }
 
   private Supplier<String> slashableBlockMessage(final BeaconBlock block) {

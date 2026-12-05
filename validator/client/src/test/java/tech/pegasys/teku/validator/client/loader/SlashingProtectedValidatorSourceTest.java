@@ -15,9 +15,11 @@ package tech.pegasys.teku.validator.client.loader;
 
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -28,6 +30,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
+import tech.pegasys.teku.ethereum.signingrecord.ValidatorSigningRecord;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.io.SyncDataAccessor;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -36,6 +39,7 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
+import tech.pegasys.teku.spec.signatures.DeletableXmssSigner;
 import tech.pegasys.teku.spec.signatures.LocalSlashingProtectorConcurrentAccess;
 import tech.pegasys.teku.spec.signatures.Signer;
 import tech.pegasys.teku.spec.signatures.SlashingProtectedXmssSigner;
@@ -145,6 +149,46 @@ public class SlashingProtectedValidatorSourceTest {
     assertThat(signer.signAttestationData(surrounding, forkInfo)).isCompletedExceptionally();
     verify(xmssSigner).signAttestationData(surrounded, forkInfo);
     verify(xmssSigner, never()).signAttestationData(surrounding, forkInfo);
+  }
+
+  @Test
+  void deletedXmssSigner_shouldNotOverwriteHistoryImportedBeforeReimport() throws Exception {
+    final BLSPublicKey publicKey = dataStructureUtil.randomPublicKey();
+    final ValidatorSource.ValidatorProvider provider =
+        mock(ValidatorSource.ValidatorProvider.class);
+    final XmssSigner xmssSigner = mock(XmssSigner.class);
+    when(provider.getPublicKey()).thenReturn(publicKey);
+    when(provider.createXmssSigner()).thenReturn(Optional.of(xmssSigner));
+    when(xmssSigner.signAttestationData(any(), any())).thenReturn(SafeFuture.completedFuture(null));
+    doReturn(List.of(provider)).when(delegate).getAvailableValidators();
+    final ForkInfo forkInfo = dataStructureUtil.randomForkInfo();
+    final Path recordPath =
+        baseDir.resolve(publicKey.toBytesCompressed().toUnprefixedHexString() + ".yml");
+    final AttestationData laterAttestation = attestationData(6, 11);
+
+    final XmssSigner signer =
+        new DeletableXmssSigner(
+            validatorSource.getAvailableValidators().get(0).createXmssSigner().orElseThrow());
+    assertThat(signer.signAttestationData(attestationData(5, 10), forkInfo)).isCompleted();
+    signer.delete();
+
+    // While the key is removed, an import raises the record in storage.
+    final ValidatorSigningRecord importedRecord =
+        new ValidatorSigningRecord(
+            Optional.of(forkInfo.getGenesisValidatorsRoot()),
+            UInt64.valueOf(5000),
+            UInt64.valueOf(905),
+            UInt64.valueOf(906));
+    when(dataWriter.read(recordPath)).thenReturn(Optional.of(importedRecord.toBytes()));
+
+    assertThat(signer.signAttestationData(laterAttestation, forkInfo)).isCompletedExceptionally();
+    final XmssSigner reimported =
+        new DeletableXmssSigner(
+            validatorSource.getAvailableValidators().get(0).createXmssSigner().orElseThrow());
+    assertThat(reimported.signAttestationData(laterAttestation, forkInfo))
+        .isCompletedExceptionally();
+    verify(dataWriter, times(1)).syncedWrite(eq(recordPath), any());
+    verify(xmssSigner, never()).signAttestationData(laterAttestation, forkInfo);
   }
 
   private AttestationData attestationData(final long sourceEpoch, final long targetEpoch) {

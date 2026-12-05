@@ -57,6 +57,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.signatures.Signer;
+import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.api.ValidatorTimingChannel;
 import tech.pegasys.teku.validator.client.doppelganger.DoppelgangerDetector;
@@ -162,6 +163,39 @@ class OwnedKeyManagerTest {
     assertThat(result.getStatus()).isEqualTo(DeletionStatus.DELETED);
     assertThat(result.getMessage()).isEmpty();
     verify(channel, never()).onValidatorsAdded();
+  }
+
+  @Test
+  void deleteValidator_shouldDeleteXmssSigner() {
+    final Validator validator = mock(Validator.class);
+    final XmssSigner xmssSigner = mock(XmssSigner.class);
+
+    when(validator.getPublicKey()).thenReturn(publicKey);
+    when(validator.getSigner()).thenReturn(signer);
+    when(validator.getXmssSigner()).thenReturn(Optional.of(xmssSigner));
+    when(exporter.addPublicKeyToExport(eq(publicKey), any())).thenReturn(Optional.empty());
+    when(validatorLoader.deleteLocalMutableValidator(publicKey))
+        .thenReturn(DeleteKeyResult.success());
+
+    keyManager.deleteLocalValidator(validator, exporter);
+    verify(signer).delete();
+    verify(xmssSigner).delete();
+  }
+
+  @Test
+  void deleteExternalValidator_shouldDeleteXmssSigner() {
+    final Validator validator = mock(Validator.class);
+    final XmssSigner xmssSigner = mock(XmssSigner.class);
+
+    when(validator.getPublicKey()).thenReturn(publicKey);
+    when(validator.getSigner()).thenReturn(signer);
+    when(validator.getXmssSigner()).thenReturn(Optional.of(xmssSigner));
+    when(validatorLoader.deleteExternalMutableValidator(publicKey))
+        .thenReturn(DeleteKeyResult.success());
+
+    keyManager.deleteExternalValidator(validator);
+    verify(signer).delete();
+    verify(xmssSigner).delete();
   }
 
   @Test

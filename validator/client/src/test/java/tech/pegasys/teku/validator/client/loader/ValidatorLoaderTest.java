@@ -64,6 +64,7 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.signatures.DeletableSigner;
+import tech.pegasys.teku.spec.signatures.DeletableXmssSigner;
 import tech.pegasys.teku.spec.signatures.Signer;
 import tech.pegasys.teku.spec.signatures.SlashingProtector;
 import tech.pegasys.teku.spec.signatures.xmss.XmssLeafProtector;
@@ -925,8 +926,16 @@ class ValidatorLoaderTest {
 
     loader.loadValidators();
 
-    assertThat(loader.getOwnedValidators().getValidator(PUBLIC_KEY1).orElseThrow().getXmssSigner())
-        .contains(xmssSigner);
+    final XmssSigner attached =
+        loader
+            .getOwnedValidators()
+            .getValidator(PUBLIC_KEY1)
+            .orElseThrow()
+            .getXmssSigner()
+            .orElseThrow();
+    assertThat(attached).isInstanceOf(DeletableXmssSigner.class);
+    attached.delete();
+    verify(xmssSigner).delete();
   }
 
   @Test
