@@ -409,7 +409,7 @@ public class BlockGossipValidator {
       return completedFuture(ignore("Fork info for slot %s is not known", block.getSlot()));
     }
     if (block.isXmssSigned()) {
-      return checkXmssSignatureBeforeSavingForFuture(block, maybeForkInfo.get());
+      return validateXmssProposerSignature(block, maybeForkInfo.get());
     }
     final Optional<BLSPublicKey> maybeFinalizedProposerPublicKey =
         spec.getValidatorPubKey(
@@ -438,11 +438,11 @@ public class BlockGossipValidator {
   }
 
   /**
-   * PQ: as {@link #checkSignatureBeforeSavingForFuture}, with the proposer's XMSS key at the
-   * block's proposer leaf. The finalized state may be from before the PQ fork, without XMSS keys,
-   * so the head state is the fallback.
+   * PQ: as {@link #validateProposerSignature}, with the proposer's XMSS key at the block's proposer
+   * leaf. The finalized state may be from before the PQ fork, without XMSS keys, so the head state
+   * is the fallback.
    */
-  private SafeFuture<InternalValidationResult> checkXmssSignatureBeforeSavingForFuture(
+  private SafeFuture<InternalValidationResult> validateXmssProposerSignature(
       final SignedBeaconBlock block, final ForkInfo forkInfo) {
     final BeaconState finalizedState = gossipValidationHelper.getLatestFinalizedState();
     if (gossipValidationHelper
@@ -473,7 +473,7 @@ public class BlockGossipValidator {
     if (!xmssBlockSignatureIsValid(block, state, forkInfo)) {
       return reject("Block signature is invalid");
     }
-    return InternalValidationResult.SAVE_FOR_FUTURE;
+    return InternalValidationResult.ACCEPT;
   }
 
   private boolean xmssBlockSignatureIsValid(
