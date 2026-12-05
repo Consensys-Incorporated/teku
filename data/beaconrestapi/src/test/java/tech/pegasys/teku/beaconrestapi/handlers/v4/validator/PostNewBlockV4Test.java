@@ -39,6 +39,7 @@ import static tech.pegasys.teku.spec.SpecMilestone.PQ;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.IntStream;
@@ -53,13 +54,16 @@ import tech.pegasys.teku.bls.BLSTestUtil;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.http.HttpStatusCodes;
 import tech.pegasys.teku.infrastructure.json.JsonTestUtil;
+import tech.pegasys.teku.infrastructure.json.JsonUtil;
 import tech.pegasys.teku.infrastructure.restapi.OpenApiTestUtil;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider;
+import tech.pegasys.teku.spec.datastructures.blocks.BlockContainer;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfig;
 import tech.pegasys.teku.spec.datastructures.metadata.BlockContainerAndMetaData;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 
 @TestSpecContext(allMilestones = true)
 public class PostNewBlockV4Test extends AbstractMigratedBeaconHandlerTest {
@@ -166,6 +170,47 @@ public class PostNewBlockV4Test extends AbstractMigratedBeaconHandlerTest {
     handler.handleRequest(request);
 
     assertThat(request.getResponseCode()).isEqualTo(HttpStatusCodes.SC_OK);
+  }
+
+  @TestTemplate
+  void shouldServePqBlockContentsAsJson() throws Exception {
+    // A VC asking for the payload gets the PQ block with its envelope, blobs and proofs
+    assumeThat(specMilestone).isGreaterThanOrEqualTo(PQ);
+    final List<Bytes32> vrfProof =
+        IntStream.range(0, 32).mapToObj(__ -> dataStructureUtil.randomBytes32()).toList();
+    request.setQueryParameter(
+        RANDAO_REVEAL, Bytes.concatenate(vrfProof.toArray(Bytes[]::new)).toHexString());
+    request.setQueryParameter(INCLUDE_PAYLOAD, "true");
+    request.setRequestBody(BuilderConfig.NO_OP);
+    final SchemaDefinitionsPq schemaDefinitions =
+        SchemaDefinitionsPq.required(spec.atSlot(ONE).getSchemaDefinitions());
+    final BlockContainer blockContents =
+        schemaDefinitions
+            .getBlockContentsSchema()
+            .create(
+                dataStructureUtil.randomBeaconBlock(ONE),
+                List.of(),
+                List.of(),
+                Optional.of(dataStructureUtil.randomExecutionPayloadEnvelope(ONE)));
+    final BlockContainerAndMetaData blockContainerAndMetaData =
+        dataStructureUtil.randomBlockContainerAndMetaData(ONE).toBuilder()
+            .blockContainer(blockContents)
+            .payloadIncluded(true)
+            .build();
+    doReturn(SafeFuture.completedFuture(Optional.of(blockContainerAndMetaData)))
+        .when(validatorDataProvider)
+        .produceBlockWithVrfReveal(ONE, vrfProof, Optional.empty(), true, BuilderConfig.NO_OP);
+
+    handler.handleRequest(request);
+
+    assertThat(request.getResponseCode()).isEqualTo(HttpStatusCodes.SC_OK);
+    final JsonNode data =
+        new ObjectMapper().readTree(request.getResponseBodyAsJson(handler)).get("data");
+    assertThat(
+            JsonUtil.parse(
+                data.toString(),
+                schemaDefinitions.getBlockContainerSchema().getJsonTypeDefinition()))
+        .isEqualTo(blockContents);
   }
 
   @TestTemplate
