@@ -41,7 +41,7 @@ import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayl
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 /**
- * The consensus-object timing events of eth.telemetry/0.5 (registry 0.10.0: spec/cl.md and
+ * The consensus-object timing events of eth.telemetry/0.6 (registry 0.12.0: spec/cl.md and
  * spec/cl-stages.md of github.com/ethDreamer/pq-measurement-spec), for signed beacon blocks and
  * signed execution payload envelopes: their gossip publication, gossip receipt and processing, and
  * the import, data availability and execution results that make them useful locally. Exported
@@ -76,7 +76,7 @@ public final class ClMeasurement {
   static final int MAX_ROLES = 256;
 
   /** As Lighthouse declares it, so receivers can tell the two clients' message ids match. */
-  static final String GOSSIP_ID_RULE =
+  public static final String GOSSIP_ID_RULE =
       "ethereum-altair:sha256(domain4||topic_len_le_u64||topic||uncompressed_ssz)[0..20];"
           + "lowercase-0x-hex";
 
@@ -84,7 +84,7 @@ public final class ClMeasurement {
   static final String PROTOCOL_VARIANT = "whole-object-default";
 
   /** The spec revision the records follow. */
-  static final String SPEC_REVISION = "spec-efdd060-registry-0.10.0";
+  static final String SPEC_REVISION = "spec-2644078-registry-0.12.0";
 
   /** The processing outcomes that carry error.type. */
   private static final Set<String> FAILED_PROCESSING =

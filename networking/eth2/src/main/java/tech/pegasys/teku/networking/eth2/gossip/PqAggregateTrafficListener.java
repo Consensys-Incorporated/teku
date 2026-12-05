@@ -19,13 +19,15 @@ import io.libp2p.core.pubsub.ValidationResult;
 import io.libp2p.pubsub.PubsubMessage;
 import io.libp2p.pubsub.gossip.GossipRouterEventListener;
 import java.util.Optional;
+import org.apache.tuweni.bytes.Bytes;
 import pubsub.pb.Rpc;
 import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.pq.measurement.PqTraffic;
 
 /**
  * Counts the payload copies of the PQ aggregate topics in the gossip router's inbound and outbound
- * RPCs, for {@code pq.aggregate_traffic}. Its events all arrive on the gossip event thread.
+ * RPCs, for {@code pq.aggregate_traffic}, and sees local aggregates' first sends to peers, for
+ * their publications' {@code origin_dispatch}. Its events all arrive on the gossip event thread.
  */
 public class PqAggregateTrafficListener implements GossipRouterEventListener {
 
@@ -53,6 +55,22 @@ public class PqAggregateTrafficListener implements GossipRouterEventListener {
   public void notifyRpcSent(final PeerId peerId, final Rpc.RPC rpc) {
     if (PqMeasurement.isEnabled()) {
       count(rpc, false);
+      if (PqMeasurement.awaitsDispatch()) {
+        dispatched(rpc);
+      }
+    }
+  }
+
+  /**
+   * The router takes {@code rpc} from a peer's pending queue and writes it to the peer's stream:
+   * the first such write of a local aggregate is its origin dispatch.
+   */
+  private static void dispatched(final Rpc.RPC rpc) {
+    for (final Rpc.Message message : rpc.getPublishList()) {
+      final Bytes payload = Bytes.wrapByteBuffer(message.getData().asReadOnlyByteBuffer());
+      for (final String topic : message.getTopicIDsList()) {
+        PqMeasurement.payloadSent(topic, payload);
+      }
     }
   }
 

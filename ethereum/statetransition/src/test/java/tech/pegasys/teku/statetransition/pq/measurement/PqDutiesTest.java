@@ -269,7 +269,7 @@ class PqDutiesTest {
         5,
         claims,
         List.of("op-7"),
-        List.of(Map.of("topic", TOPIC, "gossip_id", "0xbbbb")));
+        List.of(Map.of("topic", TOPIC, "transport", "gossipsub", "gossip_message_id", "0xbbbb")));
     monoNanos.addAndGet(400 * MILLI);
     final PqDuties.Publication publication = PqDuties.proposalPublication(SLOT);
     publication.invoked();
@@ -289,7 +289,10 @@ class PqDutiesTest {
         .containsEntry("parent_root", "0x" + "22".repeat(32))
         .containsEntry("attestation_records", 5L)
         .containsEntry("selected_operations", List.of(ref("op-7")))
-        .containsEntry("reused_messages", List.of(Map.of("topic", TOPIC, "gossip_id", "0xbbbb")))
+        .containsEntry(
+            "reused_messages",
+            List.of(
+                Map.of("topic", TOPIC, "transport", "gossipsub", "gossip_message_id", "0xbbbb")))
         .containsEntry(
             "claims_by_slot",
             List.of(Map.of("slot", 998L, "claims", 12L), Map.of("slot", 999L, "claims", 300L)));
