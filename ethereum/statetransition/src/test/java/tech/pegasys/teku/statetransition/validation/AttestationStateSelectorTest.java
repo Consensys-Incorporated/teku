@@ -210,6 +210,49 @@ class AttestationStateSelectorTest {
     }
   }
 
+  @Test
+  void shouldAdvanceStateFromBeforeTheForkWhenTheVotedBlockFollowsTheEpochStart() {
+    // Blocks of the fixture chain carry stub XMSS signatures
+    XmssConstants.disableXmssVerification();
+    try {
+      // Fixture state:
+      //
+      //     fork : EIP-8483 at genesis, PQ at epoch 1
+      //     head : last slot of epoch 0, an EIP-8483 block
+      //     vote : second slot of epoch 1, for a PQ child of the head, target epoch 1
+      final Spec pqSpec = TestSpecFactory.createMinimalWithPqForkEpoch(UInt64.ONE);
+      final StorageSystem pqStorage = InMemoryStorageSystemBuilder.buildDefault(pqSpec);
+      pqStorage.chainUpdater().initializeGenesis();
+      final UInt64 forkSlot = pqSpec.computeStartSlotAtEpoch(UInt64.ONE);
+      final SignedBlockAndState head =
+          pqStorage.chainUpdater().advanceChain(forkSlot.minus(UInt64.ONE));
+      pqStorage.chainUpdater().updateBestBlock(head);
+      final SignedBlockAndState votedBlock =
+          pqStorage.chainUpdater().advanceChain(forkSlot.plus(UInt64.ONE));
+      final AttestationData attestationData =
+          new AttestationData(
+              votedBlock.getSlot(),
+              UInt64.ZERO,
+              votedBlock.getRoot(),
+              new Checkpoint(UInt64.ZERO, head.getRoot()),
+              new Checkpoint(UInt64.ONE, head.getRoot()));
+
+      final AttestationStateSelector pqSelector =
+          new AttestationStateSelector(pqSpec, pqStorage.recentChainData(), metricsSystem);
+      final Optional<BeaconState> maybeState =
+          safeJoin(pqSelector.getStateToValidate(attestationData));
+
+      // The finalized genesis state is selected, then advanced from the epoch boundary block
+      assertThat(maybeState).isPresent();
+      final BeaconState state = maybeState.get();
+      assertThat(state.getSlot()).isEqualTo(forkSlot);
+      assertThat(state.toVersionPq()).isPresent();
+      assertThat(state.getLatestBlockHeader().hashTreeRoot()).isEqualTo(head.getRoot());
+    } finally {
+      XmssConstants.enableXmssVerification();
+    }
+  }
+
   private SafeFuture<Optional<BeaconState>> selectStateFor(
       final UInt64 attestationSlot, final Bytes32 blockRoot) {
     final AttestationData attestationData = attestationFor(attestationSlot, blockRoot);

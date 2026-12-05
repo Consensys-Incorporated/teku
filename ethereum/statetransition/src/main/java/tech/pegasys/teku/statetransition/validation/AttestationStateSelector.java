@@ -70,7 +70,7 @@ public class AttestationStateSelector {
    *   <li>Its validator records do not have the later fork's type.
    * </ul>
    *
-   * <p>The voted block's state advanced to the epoch start runs the fork upgrade instead.
+   * <p>The voted chain's state advanced to the epoch start runs the fork upgrade instead.
    */
   private SafeFuture<Optional<BeaconState>> advanceAcrossFork(
       final AttestationData attestationData, final Optional<BeaconState> maybeState) {
@@ -86,10 +86,21 @@ public class AttestationStateSelector {
             == spec.atEpoch(attestationEpoch).getMilestone()) {
       return completedFuture(maybeState);
     }
-    // The checkpoint state is keyed by the voted block, so the cache stays correct
+    // The checkpoint is keyed by the voted chain's epoch boundary block, as a checkpoint must be:
+    // the voted block itself can come after the epoch start
+    final Optional<Bytes32> maybeBoundaryRoot =
+        recentChainData
+            .getForkChoiceStrategy()
+            .orElseThrow()
+            .getAncestor(attestationData.getBeaconBlockRoot(), epochStartSlot);
+    if (maybeBoundaryRoot.isEmpty()) {
+      // The voted block has become unknown or no longer extends from finalized
+      appliedSelectorRule.labels("target_block_now_unknown").inc();
+      return completedFuture(Optional.empty());
+    }
     appliedSelectorRule.labels("advance_across_fork").inc();
     return recentChainData.retrieveCheckpointState(
-        new Checkpoint(attestationEpoch, attestationData.getBeaconBlockRoot()));
+        new Checkpoint(attestationEpoch, maybeBoundaryRoot.get()));
   }
 
   private SafeFuture<Optional<BeaconState>> selectState(final AttestationData attestationData) {
