@@ -124,7 +124,8 @@ public class PqAggregateGossipManager extends AbstractGossipManager<SignedAggreg
                 encoded.size(),
                 aggregate.getMessage().getProof().size()),
             handoff,
-            Optional.of(aggregate.getMessage().getProof()));
+            Optional.of(aggregate.getMessage().getProof()),
+            Optional.of(encoded));
     final SafeFuture<Void> gossip = gossipEncoded(encoded);
     gossip
         .handle(

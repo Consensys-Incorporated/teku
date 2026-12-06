@@ -24,7 +24,7 @@ import java.util.stream.Collectors;
 public final class TelemetryEventFamilies {
 
   /**
-   * The PQ measurement events of eth.telemetry/0.5 (github.com/ethDreamer/pq-measurement-spec):
+   * The PQ measurement events of eth.telemetry/0.6 (github.com/ethDreamer/pq-measurement-spec):
    * aggregate dissemination and validation, committee proving, proof merging and duties.
    */
   public static final TelemetryEventFamily PQ =
@@ -44,7 +44,7 @@ public final class TelemetryEventFamilies {
               "pq.duty_completed"));
 
   /**
-   * The consensus-object timing events of eth.telemetry/0.5 (registry 0.10.0, spec/cl.md and
+   * The consensus-object timing events of eth.telemetry/0.6 (registry 0.12.0, spec/cl.md and
    * spec/cl-stages.md of github.com/ethDreamer/pq-measurement-spec): publication, gossip receipt,
    * processing, and import, data availability and execution results of signed beacon blocks and
    * execution payload envelopes.
