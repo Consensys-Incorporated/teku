@@ -13,9 +13,13 @@
 
 package tech.pegasys.teku.validator.client.duties.execution;
 
+import java.util.List;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.events.VoidReturningChannelInterface;
+import tech.pegasys.teku.kzg.KZGProof;
+import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.Blob;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.validator.client.Validator;
 
@@ -25,4 +29,16 @@ public interface ExecutionPayloadBidEventsChannel extends VoidReturningChannelIn
   /** Block proposed by {@code validator} is using a self-built bid */
   void onSelfBuiltBidIncludedInBlock(
       Validator validator, ForkInfo forkInfo, ExecutionPayloadBid bid, Bytes32 beaconBlockRoot);
+
+  /**
+   * Block proposed by {@code validator} is using a self-built bid, and the beacon node returned the
+   * envelope with its blobs and KZG proofs alongside the block (include_payload=true), so nothing
+   * has to be fetched from the beacon node to publish it
+   */
+  void onSelfBuiltPayloadIncludedWithBlock(
+      Validator validator,
+      ForkInfo forkInfo,
+      ExecutionPayloadEnvelope executionPayload,
+      List<KZGProof> kzgProofs,
+      List<Blob> blobs);
 }
