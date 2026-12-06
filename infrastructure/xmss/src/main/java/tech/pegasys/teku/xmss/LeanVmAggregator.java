@@ -41,8 +41,10 @@ import org.ethereum.leanpq.SignedMessage;
  * waits for the first. Verifying takes milliseconds on the calling thread and never waits for a
  * proof. Every method blocks.
  *
- * <p>The prover's native memory is this process's: it keeps the pages a proof used, so the process
- * holds its proving peak until it exits.
+ * <p>The prover's native memory is this process's. leanVM allocates with its own jemalloc, which is
+ * configured by {@code _RJEM_MALLOC_CONF}, not {@code MALLOC_CONF}. By default it keeps the pages a
+ * proof used, so the process holds its proving peak until it exits; Teku's start script sets a
+ * decay that returns them a second after a proof.
  */
 public final class LeanVmAggregator implements XmssAggregator {
 
