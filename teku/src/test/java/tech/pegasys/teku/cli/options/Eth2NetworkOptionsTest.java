@@ -180,6 +180,15 @@ class Eth2NetworkOptionsTest extends AbstractBeaconNodeCommandTest {
   }
 
   @Test
+  void shouldEnableLightClientServerByDefault() {
+    assertThat(
+            getTekuConfigurationFromArguments()
+                .eth2NetworkConfiguration()
+                .isLightClientServerEnabled())
+        .isTrue();
+  }
+
+  @Test
   void shouldUseSpecFastConfirmationByzantineThresholdByDefault() {
     final TekuConfiguration config = getTekuConfigurationFromArguments();
     assertThat(config.eth2NetworkConfiguration().getFastConfirmationByzantineThreshold()).isEmpty();
