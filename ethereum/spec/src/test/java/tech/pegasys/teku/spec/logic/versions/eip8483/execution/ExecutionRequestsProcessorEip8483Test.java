@@ -90,6 +90,18 @@ class ExecutionRequestsProcessorEip8483Test {
   }
 
   @Test
+  void validator_overwritesSecondPart() {
+    setCompoundingWithdrawalAddress(0, ADDRESS_11);
+    processValidator(validatorRequest(0, repeat(0x22, 64)));
+    // Same first part, different second part
+    processValidator(validatorRequest(0, Bytes.concatenate(repeat(0x22, 32), repeat(0x33, 32))));
+
+    assertThat(state.getValidatorPqRegistrations().asList())
+        .containsExactly(
+            validatorRegistration(0, Bytes.concatenate(repeat(0x22, 32), repeat(0x33, 32))));
+  }
+
+  @Test
   void validator_registrationsForTwoValidators() {
     setCompoundingWithdrawalAddress(0, ADDRESS_11);
     setCompoundingWithdrawalAddress(1, ADDRESS_11);
