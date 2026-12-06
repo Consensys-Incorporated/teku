@@ -39,6 +39,7 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
+import tech.pegasys.teku.spec.signatures.DeletableSigner;
 import tech.pegasys.teku.spec.signatures.DeletableXmssSigner;
 import tech.pegasys.teku.spec.signatures.LocalSlashingProtectorConcurrentAccess;
 import tech.pegasys.teku.spec.signatures.Signer;
@@ -158,6 +159,7 @@ public class SlashingProtectedValidatorSourceTest {
         mock(ValidatorSource.ValidatorProvider.class);
     final XmssSigner xmssSigner = mock(XmssSigner.class);
     when(provider.getPublicKey()).thenReturn(publicKey);
+    when(provider.createSigner()).thenReturn(mock(Signer.class));
     when(provider.createXmssSigner()).thenReturn(Optional.of(xmssSigner));
     when(xmssSigner.signAttestationData(any(), any())).thenReturn(SafeFuture.completedFuture(null));
     doReturn(List.of(provider)).when(delegate).getAvailableValidators();
@@ -166,11 +168,15 @@ public class SlashingProtectedValidatorSourceTest {
         baseDir.resolve(publicKey.toBytesCompressed().toUnprefixedHexString() + ".yml");
     final AttestationData laterAttestation = attestationData(6, 11);
 
+    final ValidatorSource.ValidatorProvider protectedProvider =
+        validatorSource.getAvailableValidators().get(0);
     final XmssSigner signer =
-        new DeletableXmssSigner(
-            validatorSource.getAvailableValidators().get(0).createXmssSigner().orElseThrow());
+        new DeletableXmssSigner(protectedProvider.createXmssSigner().orElseThrow());
+    final Signer blsSigner = new DeletableSigner(protectedProvider.createSigner());
     assertThat(signer.signAttestationData(attestationData(5, 10), forkInfo)).isCompleted();
+    // Validator removal deletes the XMSS signer, then the BLS signer, which evicts the record.
     signer.delete();
+    blsSigner.delete();
 
     // While the key is removed, an import raises the record in storage.
     final ValidatorSigningRecord importedRecord =

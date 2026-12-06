@@ -13,11 +13,11 @@
 
 package tech.pegasys.teku.spec.signatures;
 
-import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import org.junit.jupiter.api.Test;
-import org.mockito.InOrder;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
@@ -35,10 +35,9 @@ class SlashingProtectedXmssSignerTest {
       new SlashingProtectedXmssSigner(publicKey, slashingProtector, delegate);
 
   @Test
-  void delete_shouldCallDeleteOnDelegateAndEvictSigningRecord() {
+  void delete_shouldDeleteDelegateAndLeaveEvictionToBlsSigner() {
     signer.delete();
-    final InOrder inOrder = inOrder(delegate, slashingProtector);
-    inOrder.verify(delegate).delete();
-    inOrder.verify(slashingProtector).evictSigningRecord(publicKey);
+    verify(delegate).delete();
+    verifyNoInteractions(slashingProtector);
   }
 }
