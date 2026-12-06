@@ -90,11 +90,12 @@ public class ExecutionRequestsProcessorEip8483 extends ExecutionRequestsProcesso
     final SszMutableList<ValidatorPqRegistration> registrations =
         MutableBeaconStateEip8483.required(state).getValidatorPqRegistrations();
 
-    final Set<Bytes32> registeredXmssPubkeys = new HashSet<>();
+    final Map<Bytes32, UInt64> validatorByXmssPubkey = new HashMap<>();
     final Map<UInt64, Integer> registrationPositionByValidator = new HashMap<>();
     for (int i = 0; i < registrations.size(); i++) {
       final ValidatorPqRegistration registration = registrations.get(i);
-      registeredXmssPubkeys.add(xmssPubkey(registration.getPqData()));
+      validatorByXmssPubkey.put(
+          xmssPubkey(registration.getPqData()), registration.getValidatorIndex());
       registrationPositionByValidator.put(registration.getValidatorIndex(), i);
     }
 
@@ -128,8 +129,9 @@ public class ExecutionRequestsProcessorEip8483 extends ExecutionRequestsProcesso
 
       final Bytes pqData = request.getPqData();
       final Bytes32 xmssPubkey = xmssPubkey(pqData);
-      // Verify the first 32 bytes of the PQ data are not already registered
-      if (registeredXmssPubkeys.contains(xmssPubkey)) {
+      // Verify the first 32 bytes of the PQ data are not registered by another validator
+      final UInt64 registeredBy = validatorByXmssPubkey.get(xmssPubkey);
+      if (registeredBy != null && !registeredBy.equals(validatorIndex)) {
         continue;
       }
 
@@ -140,14 +142,14 @@ public class ExecutionRequestsProcessorEip8483 extends ExecutionRequestsProcesso
       final Integer existingPosition = registrationPositionByValidator.get(validatorIndex);
       if (existingPosition != null) {
         // Overwrite an existing registration for this validator
-        registeredXmssPubkeys.remove(xmssPubkey(registrations.get(existingPosition).getPqData()));
+        validatorByXmssPubkey.remove(xmssPubkey(registrations.get(existingPosition).getPqData()));
         registrations.set(existingPosition, newRegistration);
       } else {
         // Otherwise append a new registration
         registrations.append(newRegistration);
         registrationPositionByValidator.put(validatorIndex, registrations.size() - 1);
       }
-      registeredXmssPubkeys.add(xmssPubkey);
+      validatorByXmssPubkey.put(xmssPubkey, validatorIndex);
     }
   }
 
