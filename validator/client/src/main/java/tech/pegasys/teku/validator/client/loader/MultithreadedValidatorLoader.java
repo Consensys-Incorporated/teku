@@ -29,6 +29,7 @@ import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.service.serviceutils.layout.DataDirLayout;
 import tech.pegasys.teku.spec.signatures.DeletableSigner;
+import tech.pegasys.teku.spec.signatures.DeletableXmssSigner;
 import tech.pegasys.teku.validator.api.GraffitiProvider;
 import tech.pegasys.teku.validator.api.UpdatableGraffitiProvider;
 import tech.pegasys.teku.validator.client.Validator;
@@ -79,7 +80,7 @@ public class MultithreadedValidatorLoader {
                                     new DeletableSigner(provider.createSigner()),
                                     graffitiProvider,
                                     provider.isReadOnly(),
-                                    provider.createXmssSigner());
+                                    provider.createXmssSigner().map(DeletableXmssSigner::new));
                             int loadedValidatorCount = numberOfLoadedKeys.incrementAndGet();
                             if (loadedValidatorCount % 10 == 0) {
                               STATUS_LOG.atLoadedValidatorNumber(

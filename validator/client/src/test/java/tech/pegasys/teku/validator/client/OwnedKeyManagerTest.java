@@ -18,8 +18,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -47,6 +49,7 @@ import org.apache.commons.io.IOUtils;
 import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.InOrder;
 import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.bls.BLSKeyPair;
 import tech.pegasys.teku.bls.BLSPublicKey;
@@ -54,9 +57,18 @@ import tech.pegasys.teku.bls.BLSTestUtil;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
 import tech.pegasys.teku.data.SlashingProtectionIncrementalExporter;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.io.SyncDataAccessor;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
+import tech.pegasys.teku.spec.signatures.DeletableSigner;
+import tech.pegasys.teku.spec.signatures.DeletableXmssSigner;
+import tech.pegasys.teku.spec.signatures.LocalSlashingProtectorConcurrentAccess;
 import tech.pegasys.teku.spec.signatures.Signer;
+import tech.pegasys.teku.spec.signatures.SlashingProtectedSigner;
+import tech.pegasys.teku.spec.signatures.SlashingProtectedXmssSigner;
+import tech.pegasys.teku.spec.signatures.SlashingProtector;
+import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.api.ValidatorTimingChannel;
 import tech.pegasys.teku.validator.client.doppelganger.DoppelgangerDetector;
@@ -70,6 +82,7 @@ import tech.pegasys.teku.validator.client.restapi.apis.schema.ExternalValidator;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.ImportStatus;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.PostKeyResult;
 import tech.pegasys.teku.validator.client.slashingriskactions.SlashingRiskAction;
+import tech.pegasys.teku.xmss.XmssSignature;
 
 class OwnedKeyManagerTest {
 
@@ -162,6 +175,88 @@ class OwnedKeyManagerTest {
     assertThat(result.getStatus()).isEqualTo(DeletionStatus.DELETED);
     assertThat(result.getMessage()).isEmpty();
     verify(channel, never()).onValidatorsAdded();
+  }
+
+  @Test
+  void deleteValidator_shouldDeleteXmssSigner() {
+    final Validator validator = mock(Validator.class);
+    final XmssSigner xmssSigner = mock(XmssSigner.class);
+
+    when(validator.getPublicKey()).thenReturn(publicKey);
+    when(validator.getSigner()).thenReturn(signer);
+    when(validator.getXmssSigner()).thenReturn(Optional.of(xmssSigner));
+    when(exporter.addPublicKeyToExport(eq(publicKey), any())).thenReturn(Optional.empty());
+    when(validatorLoader.deleteLocalMutableValidator(publicKey))
+        .thenReturn(DeleteKeyResult.success());
+
+    keyManager.deleteLocalValidator(validator, exporter);
+    final InOrder inOrder = inOrder(xmssSigner, signer);
+    inOrder.verify(xmssSigner).delete();
+    inOrder.verify(signer).delete();
+  }
+
+  @Test
+  void deleteExternalValidator_shouldDeleteXmssSigner() {
+    final Validator validator = mock(Validator.class);
+    final XmssSigner xmssSigner = mock(XmssSigner.class);
+
+    when(validator.getPublicKey()).thenReturn(publicKey);
+    when(validator.getSigner()).thenReturn(signer);
+    when(validator.getXmssSigner()).thenReturn(Optional.of(xmssSigner));
+    when(validatorLoader.deleteExternalMutableValidator(publicKey))
+        .thenReturn(DeleteKeyResult.success());
+
+    keyManager.deleteExternalValidator(validator);
+    final InOrder inOrder = inOrder(xmssSigner, signer);
+    inOrder.verify(xmssSigner).delete();
+    inOrder.verify(signer).delete();
+  }
+
+  @Test
+  void deleteValidator_shouldEvictOnlyAfterInFlightXmssSigningCompletes() throws Exception {
+    final ForkInfo forkInfo = dataStructureUtil.randomForkInfo();
+    final SlashingProtector slashingProtector =
+        spy(
+            new LocalSlashingProtectorConcurrentAccess(
+                mock(SyncDataAccessor.class), Path.of("/data")));
+    final XmssSigner localXmssSigner = mock(XmssSigner.class);
+    final SafeFuture<XmssSignature> inFlightSigning = new SafeFuture<>();
+    when(localXmssSigner.signAttestationData(any(), any())).thenReturn(inFlightSigning);
+    final Validator validator =
+        new Validator(
+            publicKey,
+            new DeletableSigner(new SlashingProtectedSigner(publicKey, slashingProtector, signer)),
+            Optional::empty,
+            false,
+            Optional.of(
+                new DeletableXmssSigner(
+                    new SlashingProtectedXmssSigner(
+                        publicKey, slashingProtector, localXmssSigner))));
+    when(exporter.addPublicKeyToExport(eq(publicKey), any())).thenReturn(Optional.empty());
+    when(validatorLoader.deleteLocalMutableValidator(publicKey))
+        .thenReturn(DeleteKeyResult.success());
+
+    final SafeFuture<XmssSignature> signing =
+        validator
+            .getXmssSigner()
+            .orElseThrow()
+            .signAttestationData(dataStructureUtil.randomAttestationData(), forkInfo);
+    final SafeFuture<DeleteKeyResult> removal = new SafeFuture<>();
+    final Thread remover =
+        new Thread(() -> removal.complete(keyManager.deleteLocalValidator(validator, exporter)));
+    remover.setDaemon(true);
+    remover.start();
+
+    // Removal waits for the in-flight XMSS signing, and evicts nothing meanwhile.
+    remover.join(500);
+    assertThat(removal).isNotDone();
+    verify(slashingProtector, never()).evictSigningRecord(any());
+
+    inFlightSigning.complete(null);
+    remover.join(10_000);
+    assertThat(signing).isCompleted();
+    assertThat(removal.join().getStatus()).isEqualTo(DeletionStatus.DELETED);
+    verify(slashingProtector, times(1)).evictSigningRecord(publicKey);
   }
 
   @Test
