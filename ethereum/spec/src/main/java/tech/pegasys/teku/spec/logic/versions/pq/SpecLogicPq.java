@@ -34,7 +34,6 @@ import tech.pegasys.teku.spec.logic.common.util.ValidatorsUtil;
 import tech.pegasys.teku.spec.logic.common.withdrawals.WithdrawalsHelpers;
 import tech.pegasys.teku.spec.logic.versions.altair.statetransition.epoch.ValidatorStatusFactoryAltair;
 import tech.pegasys.teku.spec.logic.versions.bellatrix.helpers.BellatrixTransitionHelpers;
-import tech.pegasys.teku.spec.logic.versions.capella.operations.validation.OperationValidatorCapella;
 import tech.pegasys.teku.spec.logic.versions.electra.operations.validation.VoluntaryExitValidatorElectra;
 import tech.pegasys.teku.spec.logic.versions.fulu.util.BlindBlockUtilFulu;
 import tech.pegasys.teku.spec.logic.versions.fulu.util.BlockProposalUtilFulu;
@@ -57,6 +56,7 @@ import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateMutatorsPq;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.PredicatesPq;
 import tech.pegasys.teku.spec.logic.versions.pq.operations.OperationSignatureVerifierPq;
+import tech.pegasys.teku.spec.logic.versions.pq.operations.validation.OperationValidatorPq;
 import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.EpochProcessorPq;
 import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
@@ -166,7 +166,7 @@ public class SpecLogicPq extends AbstractSpecLogic {
     final VoluntaryExitValidatorElectra voluntaryExitValidator =
         new VoluntaryExitValidatorElectra(config, predicates, beaconStateAccessors);
     final OperationValidator operationValidator =
-        new OperationValidatorCapella(
+        new OperationValidatorPq(
             predicates,
             beaconStateAccessors,
             attestationDataValidator,
