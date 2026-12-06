@@ -538,6 +538,29 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
                                     toMap(StateValidatorData::getPublicKey, Function.identity()))));
   }
 
+  @Override
+  public SafeFuture<Optional<Map<Bytes32, StateValidatorData>>> getValidatorStatusesByXmssKey(
+      final Collection<Bytes32> xmssPublicKeys) {
+    if (xmssPublicKeys.isEmpty()) {
+      return SafeFuture.completedFuture(Optional.of(Map.of()));
+    }
+    return isSyncActive()
+        ? SafeFuture.completedFuture(Optional.empty())
+        : chainDataProvider
+            .getStateValidators(
+                "head", xmssPublicKeys.stream().map(Bytes32::toHexString).toList(), new HashSet<>())
+            .thenApply(
+                maybeList ->
+                    maybeList.map(
+                        list ->
+                            list.getData().stream()
+                                .collect(
+                                    toMap(
+                                        data ->
+                                            Bytes32.wrap(data.getValidator().getSigningKeyBytes()),
+                                        Function.identity()))));
+  }
+
   /**
    * Block would be produced only once per slot. Any additional calls to this method for the same
    * slot would return the same {@link SafeFuture} as the first one. The only exception is when the

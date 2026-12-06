@@ -352,7 +352,8 @@ public class ValidatorClientService extends Service {
             timeProvider,
             genesisDataProvider,
             DOPPELGANGER_DETECTOR_CHECK_DELAY,
-            DOPPELGANGER_DETECTOR_MAX_EPOCHS);
+            DOPPELGANGER_DETECTOR_MAX_EPOCHS,
+            publicKey -> validatorLoader.getOwnedValidators().getValidator(publicKey));
     maybeDoppelgangerDetector = Optional.of(doppelgangerDetector);
   }
 

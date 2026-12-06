@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.commons.lang3.tuple.Pair;
@@ -42,6 +43,8 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.beaconnode.GenesisDataProvider;
 import tech.pegasys.teku.validator.client.NodeDataUnavailableException;
+import tech.pegasys.teku.validator.client.Validator;
+import tech.pegasys.teku.validator.client.ValidatorKeyLookup;
 
 public class DoppelgangerDetector {
 
@@ -54,6 +57,7 @@ public class DoppelgangerDetector {
   private final Spec spec;
   private final TimeProvider timeProvider;
   private final GenesisDataProvider genesisDataProvider;
+  private final ValidatorKeyLookup validatorKeyLookup;
 
   public DoppelgangerDetector(
       final AsyncRunner asyncRunner,
@@ -74,6 +78,31 @@ public class DoppelgangerDetector {
         maxEpochs);
   }
 
+  /**
+   * @param validatorLookup finds the validator for a public key, so that a PQ validator can be
+   *     looked up by its XMSS key
+   */
+  public DoppelgangerDetector(
+      final AsyncRunner asyncRunner,
+      final ValidatorApiChannel validatorApiChannel,
+      final Spec spec,
+      final TimeProvider timeProvider,
+      final GenesisDataProvider genesisDataProvider,
+      final Duration checkDelay,
+      final int maxEpochs,
+      final Function<BLSPublicKey, Optional<Validator>> validatorLookup) {
+    this(
+        STATUS_LOG,
+        asyncRunner,
+        validatorApiChannel,
+        spec,
+        timeProvider,
+        genesisDataProvider,
+        checkDelay,
+        maxEpochs,
+        validatorLookup);
+  }
+
   public DoppelgangerDetector(
       final StatusLogger statusLog,
       final AsyncRunner asyncRunner,
@@ -83,7 +112,30 @@ public class DoppelgangerDetector {
       final GenesisDataProvider genesisDataProvider,
       final Duration checkDelay,
       final int maxEpochs) {
+    this(
+        statusLog,
+        asyncRunner,
+        validatorApiChannel,
+        spec,
+        timeProvider,
+        genesisDataProvider,
+        checkDelay,
+        maxEpochs,
+        __ -> Optional.empty());
+  }
+
+  public DoppelgangerDetector(
+      final StatusLogger statusLog,
+      final AsyncRunner asyncRunner,
+      final ValidatorApiChannel validatorApiChannel,
+      final Spec spec,
+      final TimeProvider timeProvider,
+      final GenesisDataProvider genesisDataProvider,
+      final Duration checkDelay,
+      final int maxEpochs,
+      final Function<BLSPublicKey, Optional<Validator>> validatorLookup) {
     this.statusLog = statusLog;
+    this.validatorKeyLookup = new ValidatorKeyLookup(validatorApiChannel, validatorLookup);
     this.asyncRunner = asyncRunner;
     this.validatorApiChannel = validatorApiChannel;
     this.spec = spec;
@@ -237,7 +289,7 @@ public class DoppelgangerDetector {
       statusLog.doppelgangerCheck(
           epoch, mapToAbbreviatedKeys(inactivePubKeys).collect(Collectors.toSet()));
 
-      return validatorApiChannel
+      return validatorKeyLookup
           .getValidatorIndices(inactivePubKeys)
           .orTimeout(asyncRunner, checkDelay)
           .exceptionallyCompose(

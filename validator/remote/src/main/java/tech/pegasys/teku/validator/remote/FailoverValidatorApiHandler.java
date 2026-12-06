@@ -155,6 +155,14 @@ public class FailoverValidatorApiHandler implements ValidatorApiChannel {
   }
 
   @Override
+  public SafeFuture<Optional<Map<Bytes32, StateValidatorData>>> getValidatorStatusesByXmssKey(
+      final Collection<Bytes32> xmssPublicKeys) {
+    return tryRequestUntilSuccess(
+        apiChannel -> apiChannel.getValidatorStatusesByXmssKey(xmssPublicKeys),
+        BeaconNodeRequestLabels.GET_VALIDATOR_STATUSES_METHOD);
+  }
+
+  @Override
   public SafeFuture<Optional<AttesterDuties>> getAttestationDuties(
       final UInt64 epoch, final IntCollection validatorIndices) {
     return tryRequestUntilSuccess(

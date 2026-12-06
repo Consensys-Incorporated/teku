@@ -105,6 +105,12 @@ public class SentryValidatorApiChannel implements ValidatorApiChannel {
   }
 
   @Override
+  public SafeFuture<Optional<Map<Bytes32, StateValidatorData>>> getValidatorStatusesByXmssKey(
+      final Collection<Bytes32> xmssPublicKeys) {
+    return dutiesProviderChannel.getValidatorStatusesByXmssKey(xmssPublicKeys);
+  }
+
+  @Override
   public SafeFuture<Optional<AttesterDuties>> getAttestationDuties(
       final UInt64 epoch, final IntCollection validatorIndices) {
     return dutiesProviderChannel.getAttestationDuties(epoch, validatorIndices);

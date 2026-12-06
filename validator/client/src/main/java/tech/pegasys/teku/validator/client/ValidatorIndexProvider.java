@@ -20,7 +20,6 @@ import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntCollection;
 import java.time.Duration;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -30,7 +29,6 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -42,7 +40,7 @@ public class ValidatorIndexProvider {
   private static final Logger LOG = LogManager.getLogger();
   public static final Duration RETRY_DELAY = Duration.ofSeconds(5);
   private final OwnedValidators ownedValidators;
-  private final ValidatorApiChannel validatorApiChannel;
+  private final ValidatorKeyLookup validatorKeyLookup;
   private final AsyncRunner asyncRunner;
   private final Map<BLSPublicKey, Integer> validatorIndicesByPublicKey = new ConcurrentHashMap<>();
 
@@ -54,7 +52,8 @@ public class ValidatorIndexProvider {
       final ValidatorApiChannel validatorApiChannel,
       final AsyncRunner asyncRunner) {
     this.ownedValidators = ownedValidators;
-    this.validatorApiChannel = validatorApiChannel;
+    this.validatorKeyLookup =
+        new ValidatorKeyLookup(validatorApiChannel, ownedValidators::getValidator);
     this.asyncRunner = asyncRunner;
   }
 
@@ -68,23 +67,19 @@ public class ValidatorIndexProvider {
       return;
     }
     LOG.trace("Looking up {} unknown validators", unknownValidators.size());
-    validatorApiChannel
+    validatorKeyLookup
         .getValidatorIndices(unknownValidators)
-        .thenCompose(
-            maybeKnownValidators ->
-                maybeKnownValidators
-                    .map(
-                        knownValidators -> {
-                          logNewValidatorIndices(knownValidators);
-                          validatorIndicesByPublicKey.putAll(knownValidators);
-                          return lookupPqValidators()
-                              .thenRun(() -> firstSuccessfulRequest.complete(null));
-                        })
-                    .orElseGet(
-                        () ->
-                            SafeFuture.failedFuture(
-                                new NodeDataUnavailableException(
-                                    "Beacon node returned no validator index data"))))
+        .thenAccept(
+            maybeKnownValidators -> {
+              final Map<BLSPublicKey, Integer> knownValidators =
+                  maybeKnownValidators.orElseThrow(
+                      () ->
+                          new NodeDataUnavailableException(
+                              "Beacon node returned no validator index data"));
+              logNewValidatorIndices(knownValidators);
+              validatorIndicesByPublicKey.putAll(knownValidators);
+              firstSuccessfulRequest.complete(null);
+            })
         .orTimeout(30, TimeUnit.SECONDS)
         .whenComplete((result, error) -> requestInProgress.set(false))
         .finish(
@@ -92,38 +87,6 @@ public class ValidatorIndexProvider {
               LOG.warn("Failed to load validator indices. Retrying.", error);
               asyncRunner.runAfterDelay(this::lookupValidators, RETRY_DELAY).finishError(LOG);
             });
-  }
-
-  /**
-   * From PQ, the state holds validators' XMSS keys rather than their BLS keys, so a validator the
-   * BLS lookup did not find is looked up by its signer's XMSS key. Its index is still recorded
-   * against its BLS key, which identifies it in this validator client.
-   */
-  private SafeFuture<Void> lookupPqValidators() {
-    final Map<Bytes32, BLSPublicKey> unknownByXmssKey = new HashMap<>();
-    ownedValidators.getValidators().stream()
-        .filter(validator -> !validatorIndicesByPublicKey.containsKey(validator.getPublicKey()))
-        .forEach(
-            validator ->
-                validator
-                    .getXmssSigner()
-                    .ifPresent(
-                        signer ->
-                            unknownByXmssKey.put(
-                                signer.getPublicKey().toBytes(), validator.getPublicKey())));
-    if (unknownByXmssKey.isEmpty()) {
-      return SafeFuture.COMPLETE;
-    }
-    return validatorApiChannel
-        .getValidatorIndicesByXmssKey(unknownByXmssKey.keySet())
-        .thenAccept(
-            maybeKnownValidators ->
-                maybeKnownValidators.ifPresent(
-                    knownValidators ->
-                        knownValidators.forEach(
-                            (xmssKey, index) ->
-                                validatorIndicesByPublicKey.put(
-                                    unknownByXmssKey.get(xmssKey), index))));
   }
 
   private Collection<BLSPublicKey> getUnknownValidators() {

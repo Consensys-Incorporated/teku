@@ -35,7 +35,7 @@ import tech.pegasys.teku.validator.beaconnode.GenesisDataProvider;
 public class VoluntaryExitDataProvider {
   private final Spec spec;
   private final KeyManager keyManager;
-  private final ValidatorApiChannel validatorApiChannel;
+  private final ValidatorKeyLookup validatorKeyLookup;
   private final GenesisDataProvider genesisDataProvider;
   private final TimeProvider timeProvider;
 
@@ -47,7 +47,8 @@ public class VoluntaryExitDataProvider {
       final TimeProvider timeProvider) {
     this.spec = spec;
     this.keyManager = keyManager;
-    this.validatorApiChannel = validatorApiChannel;
+    this.validatorKeyLookup =
+        new ValidatorKeyLookup(validatorApiChannel, keyManager::getValidatorByPublicKey);
     this.genesisDataProvider = genesisDataProvider;
     this.timeProvider = timeProvider;
   }
@@ -80,7 +81,7 @@ public class VoluntaryExitDataProvider {
   }
 
   private SafeFuture<Map<BLSPublicKey, Integer>> getValidatorIndices(final BLSPublicKey publicKey) {
-    return validatorApiChannel
+    return validatorKeyLookup
         .getValidatorIndices(Set.of(publicKey))
         .thenCompose(
             maybeValidatorIndices ->

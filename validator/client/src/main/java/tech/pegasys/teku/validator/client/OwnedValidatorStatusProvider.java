@@ -48,7 +48,7 @@ public class OwnedValidatorStatusProvider implements ValidatorStatusProvider {
   private static final Duration INITIAL_STATUS_CHECK_RETRY_PERIOD = Duration.ofSeconds(5);
 
   private final OwnedValidators validators;
-  private final ValidatorApiChannel validatorApiChannel;
+  private final ValidatorKeyLookup validatorKeyLookup;
   private final AtomicReference<Map<BLSPublicKey, ValidatorStatus>> latestValidatorStatuses =
       new AtomicReference<>();
   private final AsyncRunner asyncRunner;
@@ -70,7 +70,7 @@ public class OwnedValidatorStatusProvider implements ValidatorStatusProvider {
       final Spec spec,
       final AsyncRunner asyncRunner) {
     this.validators = validators;
-    this.validatorApiChannel = validatorApiChannel;
+    this.validatorKeyLookup = new ValidatorKeyLookup(validatorApiChannel, validators::getValidator);
     this.asyncRunner = asyncRunner;
     this.spec = spec;
     this.localValidatorCounts =
@@ -131,7 +131,7 @@ public class OwnedValidatorStatusProvider implements ValidatorStatusProvider {
 
     // All validators are set to `unknown` until explicitly updated otherwise
     localValidatorCounts.set(validators.getValidatorCount(), "unknown");
-    return validatorApiChannel
+    return validatorKeyLookup
         .getValidatorStatuses(validators.getPublicKeys())
         .thenCompose(
             maybeValidatorStatuses -> {
@@ -162,7 +162,7 @@ public class OwnedValidatorStatusProvider implements ValidatorStatusProvider {
     }
 
     if (needToUpdateAllStatuses()) {
-      validatorApiChannel
+      validatorKeyLookup
           .getValidatorStatuses(validators.getPublicKeys())
           .thenAccept(
               maybeNewValidatorStatuses -> {
@@ -191,7 +191,7 @@ public class OwnedValidatorStatusProvider implements ValidatorStatusProvider {
         lookupInProgress.set(false);
         return;
       }
-      validatorApiChannel
+      validatorKeyLookup
           .getValidatorStatuses(keysToUpdate)
           .thenAccept(
               maybeNewValidatorStatuses -> {

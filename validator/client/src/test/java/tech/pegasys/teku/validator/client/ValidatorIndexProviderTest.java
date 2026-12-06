@@ -80,11 +80,11 @@ class ValidatorIndexProviderTest {
         new Validator(key2, mock(Signer.class), Optional::empty, false, Optional.of(xmssSigner)));
     final ValidatorIndexProvider provider =
         new ValidatorIndexProvider(validators, validatorApiChannel, asyncRunner);
-    // From PQ, the state has no BLS keys, so the BLS lookup finds only key1
-    when(validatorApiChannel.getValidatorIndices(validators.getPublicKeys()))
-        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 1))));
+    // key2 is found by its XMSS key, so only key1, which has no XMSS signer, is looked up by BLS
     when(validatorApiChannel.getValidatorIndicesByXmssKey(Set.of(xmssKey2)))
         .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(xmssKey2, 7))));
+    when(validatorApiChannel.getValidatorIndices(Set.of(key1)))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 1))));
 
     provider.lookupValidators();
 

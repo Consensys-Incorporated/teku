@@ -371,6 +371,27 @@ class ValidatorApiHandlerTest {
   }
 
   @Test
+  public void getValidatorStatusesByXmssKey_shouldKeyStatusesByXmssKey() {
+    setUp(TestSpecFactory.createMinimalPq());
+    when(syncStateProvider.getCurrentSyncState()).thenReturn(SyncState.IN_SYNC);
+    final BeaconState state = createStateWithActiveValidators();
+    final ValidatorPq validator = (ValidatorPq) state.getValidators().get(3);
+    final Bytes32 xmssKey = validator.getXmssPublicKey();
+    final StateValidatorData data =
+        new StateValidatorData(
+            UInt64.valueOf(3), UInt64.ONE, ValidatorStatus.active_ongoing, validator);
+    when(chainDataProvider.getStateValidators(
+            "head", List.of(xmssKey.toHexString()), new HashSet<>()))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                Optional.of(
+                    new ObjectAndMetaData<>(List.of(data), SpecMilestone.PQ, false, true, false))));
+
+    assertThat(validatorApiHandler.getValidatorStatusesByXmssKey(List.of(xmssKey)))
+        .isCompletedWithValue(Optional.of(Map.of(xmssKey, data)));
+  }
+
+  @Test
   public void getAttestationDuties_shouldFailWhenNodeIsSyncing() {
     nodeIsSyncing();
     final SafeFuture<Optional<AttesterDuties>> duties =
