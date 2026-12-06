@@ -148,6 +148,8 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
   /**
    * process_builder_deposit_request, modified in PQ: deposits carry no signature, must match a
    * stored preregistration if there is one, and a legacy deposit's new builder exits at once.
+   *
+   * <p>A legacy deposit tops up a builder only if it names the builder's execution address.
    */
   @Override
   public void processBuilderDepositRequests(
@@ -186,6 +188,13 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
       } else {
         final SszMutableList<Builder> builders = statePq.getBuilders();
         final Builder builder = builders.get(existingIndex.get());
+        // Anyone can deposit for the XMSS key derived from a BLS key.
+        // So a legacy deposit naming another execution address is discarded.
+        if (predicatesPq.isLegacyPubkey(requestPubkey)
+            && !getExecutionAddressUnchecked(request.getWithdrawalCredentials())
+                .equals(builder.getExecutionAddress())) {
+          continue;
+        }
         Builder updated = builder;
         // If exited and swept, reset the withdrawable epoch
         if (!builder.getWithdrawableEpoch().equals(FAR_FUTURE_EPOCH)

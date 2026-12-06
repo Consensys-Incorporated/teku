@@ -225,11 +225,6 @@ public class EpochProcessorElectra extends EpochProcessorCapella {
     return validatorsUtil.getValidatorIndex(state, deposit.getPublicKey());
   }
 
-  /** Whether a deposit is applied without consuming churn. From PQ, legacy deposits are. */
-  protected boolean appliesWithoutChurn(final PendingDeposit deposit) {
-    return false;
-  }
-
   /** process_pending_deposits */
   @Override
   public void processPendingDeposits(final MutableBeaconState state) {
@@ -271,7 +266,7 @@ public class EpochProcessorElectra extends EpochProcessorCapella {
         isValidatorWithdrawn = validator.getWithdrawableEpoch().isLessThan(nextEpoch);
       }
 
-      if (isValidatorWithdrawn || appliesWithoutChurn(deposit)) {
+      if (isValidatorWithdrawn) {
         // Deposited balance will never become active. Increase balance but do not consume churn
         applyPendingDeposits(state, deposit);
       } else if (isValidatorExited) {
