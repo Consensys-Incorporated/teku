@@ -253,6 +253,14 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
 
     // Process execution requests from parent's payload. The execution requests are processed at
     // state.slot (child's slot), not the parent's slot.
+    // [New in PQ] (no-op before PQ, where the request lists are always empty)
+    // Preregistrations come before deposits.
+    // A deposit for the same key in the same payload must then match the binding.
+    // Otherwise it could void a preregistration seen in the mempool.
+    executionRequestsProcessorGloas.processValidatorPreregistrationRequests(
+        state, requests.getValidatorPreregistrations());
+    executionRequestsProcessorGloas.processBuilderPreregistrationRequests(
+        state, requests.getBuilderPreregistrations());
     final long startTimeMillis = System.currentTimeMillis();
     LOG.debug("Starting processing {} deposit requests", requests.getDeposits().size());
     executionRequestsProcessorGloas.processDepositRequests(state, requests.getDeposits());
@@ -274,11 +282,7 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
         state, requests.getValidatorPqRegistrations());
     executionRequestsProcessorGloas.processBuilderPqRegistrationRequests(
         state, requests.getBuilderPqRegistrations());
-    // [New in PQ] (no-op before PQ, where the request lists are always empty)
-    executionRequestsProcessorGloas.processValidatorPreregistrationRequests(
-        state, requests.getValidatorPreregistrations());
-    executionRequestsProcessorGloas.processBuilderPreregistrationRequests(
-        state, requests.getBuilderPreregistrations());
+    // [New in PQ] (no-op before PQ, where the request list is always empty)
     executionRequestsProcessorGloas.processVoluntaryExitRequests(
         state, requests.getVoluntaryExits());
 

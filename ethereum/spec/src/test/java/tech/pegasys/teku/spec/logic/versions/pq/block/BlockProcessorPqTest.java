@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static tech.pegasys.teku.spec.constants.PqConstants.LEAF_OFFSET_BEACON_PROPOSER;
 import static tech.pegasys.teku.spec.constants.PqConstants.VRF_TREE_DEPTH;
 import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_ATTESTATION_LEAVES;
+import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_DEPOSIT_PREFIX;
 import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_RESERVED_LEAVES;
 
 import com.google.common.io.Resources;
@@ -29,7 +30,10 @@ import java.util.List;
 import java.util.function.Consumer;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes48;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.bls.BLSPublicKey;
+import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
@@ -54,6 +58,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.PqBloc
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsDataCodec;
+import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsBuilderPq;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPreregistrationRequest;
@@ -410,6 +415,49 @@ class BlockProcessorPqTest {
         .isEqualTo(builderKey);
     assertThat(processed.getLatestBlockHash())
         .isEqualTo(state.getLatestExecutionPayloadBid().getBlockHash());
+  }
+
+  @Test
+  void parentExecutionPayloadAppliesPreregistrationsBeforeDepositsForTheSameKey() throws Exception {
+    final Bytes32 validatorKey = dataStructureUtil.randomBytes32();
+    final Bytes32 preregisteredCredentials = dataStructureUtil.randomBytes32();
+    // A deposit for the same key with other withdrawal credentials, in the same payload
+    final DepositRequest deposit =
+        schemaDefinitions
+            .getDepositRequestSchema()
+            .create(
+                BLSPublicKey.fromBytesCompressed(
+                    Bytes48.wrap(Bytes.concatenate(XMSS_DEPOSIT_PREFIX, validatorKey))),
+                dataStructureUtil.randomBytes32(),
+                config.getMinActivationBalance(),
+                BLSSignature.fromBytesCompressed(Bytes.wrap(new byte[96])),
+                UInt64.ZERO);
+    final ExecutionRequests requests =
+        new ExecutionRequestsBuilderPq(schemaDefinitions.getPqExecutionRequestsSchema())
+            .deposits(List.of(deposit))
+            .validatorPreregistrations(
+                () ->
+                    List.of(
+                        new ValidatorPreregistrationRequest(
+                            validatorKey,
+                            preregisteredCredentials,
+                            dataStructureUtil.randomBytes32())))
+            .build();
+    final BeaconStatePq state = atSlot(fixtureGenesis(), UInt64.valueOf(3));
+
+    final BeaconStatePq processed =
+        state.updatedPq(
+            mutable ->
+                blockProcessor.applyParentExecutionPayload(
+                    mutable, requests, mutators.createValidatorExitContextSupplier(mutable)));
+
+    assertThat(processed.getPendingDeposits().asList())
+        .isEqualTo(state.getPendingDeposits().asList());
+    assertThat(processed.getValidatorPreregistrations()).hasSize(1);
+    assertThat(processed.getValidatorPreregistrations().get(0).getXmssPublicKey())
+        .isEqualTo(validatorKey);
+    assertThat(processed.getValidatorPreregistrations().get(0).getWithdrawalCredentials())
+        .isEqualTo(preregisteredCredentials);
   }
 
   private BlockValidationResult verifyBlockSignatures(
