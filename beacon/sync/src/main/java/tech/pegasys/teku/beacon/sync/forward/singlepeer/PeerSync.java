@@ -33,7 +33,7 @@ import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.peers.Eth2Peer;
 import tech.pegasys.teku.networking.eth2.peers.PeerStatus;
-import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.BlocksByRangeResponseInvalidResponseException;
+import tech.pegasys.teku.networking.eth2.rpc.core.InvalidResponseException;
 import tech.pegasys.teku.networking.eth2.rpc.core.RpcException;
 import tech.pegasys.teku.networking.p2p.peer.DisconnectReason;
 import tech.pegasys.teku.spec.Spec;
@@ -217,8 +217,7 @@ public class PeerSync {
 
               final SafeFuture<Void> executionPayloadsRequest;
               final PeerSyncExecutionPayloadListener executionPayloadListener =
-                  new PeerSyncExecutionPayloadListener(
-                      requestContext.startSlot, requestContext.endSlot);
+                  new PeerSyncExecutionPayloadListener();
 
               // syncing execution payloads
               if (spec.atSlot(requestContext.endSlot)
@@ -363,7 +362,7 @@ public class PeerSync {
       return PeerSyncResult.CANCELLED;
     }
 
-    if (rootException instanceof BlocksByRangeResponseInvalidResponseException
+    if (rootException instanceof InvalidResponseException
         || rootException instanceof RpcException) {
       disconnectFromPeer(peer);
       return PeerSyncResult.INVALID_RESPONSE;

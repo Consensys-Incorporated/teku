@@ -44,6 +44,7 @@ import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.peers.PeerStatus;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.BlocksByRangeResponseInvalidResponseException;
+import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException;
 import tech.pegasys.teku.networking.eth2.rpc.core.RpcException.DecompressFailedException;
 import tech.pegasys.teku.networking.p2p.peer.DisconnectReason;
 import tech.pegasys.teku.networking.p2p.rpc.RpcResponseListener;
@@ -692,6 +693,29 @@ public class PeerSyncTest extends AbstractSyncTest {
     // Check that the sync is done and the peer was not disconnected.
     assertThat(syncFuture).isCompleted();
     verify(peer, never()).disconnectCleanly(any());
+  }
+
+  @Test
+  void sync_stopSyncIfPeerSendsExecutionPayloadEnvelopesInWrongOrder() {
+    when(recentChainData.getFinalizedEpoch()).thenReturn(GLOAS_FORK_EPOCH);
+    withGloasPeerHeadSlot();
+
+    final SafeFuture<Void> executionPayloadsRequestFuture = new SafeFuture<>();
+    when(peer.requestBlocksByRange(any(), any(), any())).thenReturn(new SafeFuture<>());
+    when(peer.requestExecutionPayloadEnvelopesByRange(any(), any(), any()))
+        .thenReturn(executionPayloadsRequestFuture);
+
+    final SafeFuture<PeerSyncResult> syncFuture = peerSync.sync(peer);
+    assertThat(syncFuture).isNotDone();
+
+    executionPayloadsRequestFuture.completeExceptionally(
+        new ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException(
+            peer,
+            ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException.InvalidResponseType
+                .ENVELOPE_SLOT_NOT_GREATER_THAN_PREVIOUS_ENVELOPE_SLOT));
+
+    assertThat(syncFuture).isCompletedWithValue(PeerSyncResult.INVALID_RESPONSE);
+    verify(peer).disconnectCleanly(any());
   }
 
   private void verifyBlobSidecarsAddedToPool(

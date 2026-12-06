@@ -27,25 +27,12 @@ public class PeerSyncExecutionPayloadListener
   private final Map<UInt64, SignedExecutionPayloadEnvelope> executionPayloadsBySlot =
       new HashMap<>();
 
-  private final UInt64 startSlot;
-  private final UInt64 endSlot;
-
-  public PeerSyncExecutionPayloadListener(final UInt64 startSlot, final UInt64 endSlot) {
-    this.startSlot = startSlot;
-    this.endSlot = endSlot;
-  }
-
+  // Envelopes outside the requested slots, or out of slot order, never get here: the peer's
+  // response is validated by ExecutionPayloadEnvelopesByRangeListenerValidatingProxy, which fails
+  // the request so PeerSync disconnects the peer
   @Override
   public SafeFuture<?> onResponse(final SignedExecutionPayloadEnvelope executionPayload) {
-    final UInt64 slot = executionPayload.getSlot();
-    if (slot.isLessThan(startSlot) || slot.isGreaterThan(endSlot)) {
-      final String exceptionMessage =
-          String.format(
-              "Received execution payload with slot %s is not in the requested slot range (%s - %s)",
-              slot, startSlot, endSlot);
-      return SafeFuture.failedFuture(new IllegalArgumentException(exceptionMessage));
-    }
-    executionPayloadsBySlot.put(slot, executionPayload);
+    executionPayloadsBySlot.put(executionPayload.getSlot(), executionPayload);
     return SafeFuture.COMPLETE;
   }
 

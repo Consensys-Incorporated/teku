@@ -584,7 +584,7 @@ public class SyncSourceBatchTest {
   }
 
   @Test
-  void shouldDropExecutionPayloadsAndMarkInconsistentWhenNoBlocksWereReturned() {
+  void shouldDropExecutionPayloadsWithoutPenaltyWhenNoBlocksWereReturned() {
     final int batchCount = 5;
     final Batch batch = createBatch(gloasSlot, batchCount);
     batch.requestMoreBlocks(() -> {});
@@ -592,11 +592,11 @@ public class SyncSourceBatchTest {
     receiveExecutionPayloads(batch, unexpectedExecutionPayloads(gloasSlot, batchCount));
     receiveBlocks(batch);
 
+    // with no block returned, every envelope is after the last block returned
     assertThat(batch.isComplete()).isTrue();
     assertThat(batch.isEmpty()).isTrue();
     assertThat(batch.getExecutionPayloadsByBlockRoot()).isEmpty();
-    verify(conflictResolutionStrategy).reportInconsistentBatch(batch, getSyncSource(batch));
-    verify(conflictResolutionStrategy, never()).reportInvalidBatch(any(), any());
+    verifyNoInteractions(conflictResolutionStrategy);
   }
 
   @Test
@@ -604,23 +604,88 @@ public class SyncSourceBatchTest {
     final int batchCount = 5;
     final Batch batch = createBatch(gloasSlot, batchCount);
     batch.requestMoreBlocks(() -> {});
-    generateRealisticChain(gloasSlot, batch.getLastSlot().longValue());
+    final long emptySlot = gloasSlot + 2;
+    chainBuilder.generateGenesis();
+    for (long slot = gloasSlot; slot <= batch.getLastSlot().longValue(); slot++) {
+      if (slot != emptySlot) {
+        chainBuilder.generateBlockAtSlot(slot);
+      }
+    }
 
     receiveBlocksFromChainBuilder(batch, gloasSlot, batch.getLastSlot().longValue());
+    // an envelope for the empty slot, in slot order among the envelopes of the returned blocks
     final List<SignedExecutionPayloadEnvelope> executionPayloads =
         new ArrayList<>(
             chainBuilder
                 .streamExecutionPayloads(gloasSlot, batch.getLastSlot().longValue())
                 .toList());
-    executionPayloads.addAll(List.of(unexpectedExecutionPayloads(gloasSlot, 3)));
+    executionPayloads.add(2, unexpectedExecutionPayloads(emptySlot, 1)[0]);
     receiveExecutionPayloads(
         batch, executionPayloads.toArray(SignedExecutionPayloadEnvelope[]::new));
 
     assertThat(batch.isComplete()).isTrue();
+    assertThat(batch.getBlocks()).hasSize(batchCount - 1);
     assertThat(batch.getExecutionPayloadsByBlockRoot())
         .containsOnlyKeys(batch.getBlocks().stream().map(SignedBeaconBlock::getRoot).toList());
     verify(conflictResolutionStrategy).reportInconsistentBatch(batch, getSyncSource(batch));
     verify(conflictResolutionStrategy, never()).reportInvalidBatch(any(), any());
+  }
+
+  @Test
+  void shouldMarkInconsistentWhenUnexpectedExecutionPayloadIsAtLastReturnedBlockSlot() {
+    final int batchCount = 5;
+    final Batch batch = createBatch(gloasSlot, batchCount);
+    batch.requestMoreBlocks(() -> {});
+    generateRealisticChain(gloasSlot, batch.getLastSlot().longValue());
+    final long lastBlockSlot = gloasSlot + 2;
+
+    // blocks are cut short at lastBlockSlot, and the envelope for that slot is for another block
+    receiveBlocksFromChainBuilder(batch, gloasSlot, lastBlockSlot);
+    final List<SignedExecutionPayloadEnvelope> executionPayloads =
+        new ArrayList<>(
+            chainBuilder.streamExecutionPayloads(gloasSlot, lastBlockSlot - 1).toList());
+    executionPayloads.add(unexpectedExecutionPayloads(lastBlockSlot, 1)[0]);
+    receiveExecutionPayloads(
+        batch, executionPayloads.toArray(SignedExecutionPayloadEnvelope[]::new));
+
+    assertThat(batch.isComplete()).isFalse();
+    assertThat(batch.getExecutionPayloadsByBlockRoot()).hasSize(executionPayloads.size() - 1);
+    verify(conflictResolutionStrategy).reportInconsistentBatch(batch, getSyncSource(batch));
+    verify(conflictResolutionStrategy, never()).reportInvalidBatch(any(), any());
+  }
+
+  @Test
+  void shouldDropExecutionPayloadsAfterLastReturnedBlockWithoutPenalty() {
+    final int batchCount = 5;
+    final Batch batch = createBatch(gloasSlot, batchCount);
+    generateRealisticChain(gloasSlot, batch.getLastSlot().longValue());
+    final long lastSlotOfFirstResponse = gloasSlot + 1;
+
+    // the blocks response is cut short, while the envelopes response covers the whole range
+    batch.requestMoreBlocks(() -> {});
+    receiveBlocksFromChainBuilder(batch, gloasSlot, lastSlotOfFirstResponse);
+    receiveExecutionPayloadsFromChainBuilder(
+        batch, gloasSlot, batch.getLastSlot().longValue(), __ -> true);
+
+    assertThat(batch.isComplete()).isFalse();
+    assertThat(batch.getExecutionPayloadsByBlockRoot())
+        .containsOnlyKeys(batch.getBlocks().stream().map(SignedBeaconBlock::getRoot).toList());
+
+    // the follow-up request fetches the dropped envelopes again, along with their blocks
+    batch.requestMoreBlocks(() -> {});
+    getSyncSource(batch)
+        .assertRequestedExecutionPayloadEnvelopes(
+            lastSlotOfFirstResponse + 1, batch.getLastSlot().longValue() - lastSlotOfFirstResponse);
+    receiveBlocksFromChainBuilder(
+        batch, lastSlotOfFirstResponse + 1, batch.getLastSlot().longValue());
+    receiveExecutionPayloadsFromChainBuilder(
+        batch, lastSlotOfFirstResponse + 1, batch.getLastSlot().longValue(), __ -> true);
+
+    assertThat(batch.isComplete()).isTrue();
+    assertThat(batch.getBlocks()).hasSize(batchCount);
+    assertThat(batch.getExecutionPayloadsByBlockRoot())
+        .containsOnlyKeys(batch.getBlocks().stream().map(SignedBeaconBlock::getRoot).toList());
+    verifyNoInteractions(conflictResolutionStrategy);
   }
 
   @Test
@@ -629,8 +694,9 @@ public class SyncSourceBatchTest {
     final Batch batch = createBatch(gloasSlot, batchCount);
     generateRealisticChain(gloasSlot, batch.getLastSlot().longValue());
 
-    // every response holds a single block and its envelope, padded with unrelated envelopes up to
-    // the number requested, so the batch issues one follow-up request per slot to the same source
+    // every response holds a single block and its envelope, followed by unrelated envelopes for
+    // every later slot requested, so the batch issues one follow-up request per slot to the same
+    // source
     for (long slot = gloasSlot; slot <= batch.getLastSlot().longValue(); slot++) {
       final int remainingSlots = (int) (batch.getLastSlot().longValue() - slot + 1);
       batch.requestMoreBlocks(() -> {});
@@ -639,7 +705,7 @@ public class SyncSourceBatchTest {
       final List<SignedExecutionPayloadEnvelope> executionPayloads = new ArrayList<>();
       executionPayloads.add(
           chainBuilder.getExecutionPayloadAtSlot(UInt64.valueOf(slot)).orElseThrow());
-      executionPayloads.addAll(List.of(unexpectedExecutionPayloads(slot, remainingSlots - 1)));
+      executionPayloads.addAll(List.of(unexpectedExecutionPayloads(slot + 1, remainingSlots - 1)));
       receiveExecutionPayloads(
           batch, executionPayloads.toArray(SignedExecutionPayloadEnvelope[]::new));
       receiveBlocks(batch, chainBuilder.getBlockAtSlot(slot));
@@ -650,7 +716,8 @@ public class SyncSourceBatchTest {
     assertThat(batch.getBlocks()).hasSize(batchCount);
     assertThat(batch.getExecutionPayloadsByBlockRoot())
         .containsOnlyKeys(batch.getBlocks().stream().map(SignedBeaconBlock::getRoot).toList());
-    verify(conflictResolutionStrategy, never()).reportInvalidBatch(any(), any());
+    // the unrelated envelopes are all after the last block returned
+    verifyNoInteractions(conflictResolutionStrategy);
   }
 
   @Test

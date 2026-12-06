@@ -14,13 +14,12 @@
 package tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -62,9 +61,9 @@ public class ExecutionPayloadEnvelopesByRangeListenerValidatingProxyTest {
     final SignedExecutionPayloadEnvelope second = envelopeAtSlot(12);
     final SignedExecutionPayloadEnvelope last = envelopeAtSlot(14);
 
-    assertDoesNotThrow(() -> listenerWrapper.onResponse(first).join());
-    assertDoesNotThrow(() -> listenerWrapper.onResponse(second).join());
-    assertDoesNotThrow(() -> listenerWrapper.onResponse(last).join());
+    assertThat(listenerWrapper.onResponse(first)).isCompleted();
+    assertThat(listenerWrapper.onResponse(second)).isCompleted();
+    assertThat(listenerWrapper.onResponse(last)).isCompleted();
 
     verify(listener).onResponse(first);
     verify(listener).onResponse(second);
@@ -84,7 +83,7 @@ public class ExecutionPayloadEnvelopesByRangeListenerValidatingProxyTest {
   @Test
   void shouldRejectSecondEnvelopeForSameSlot() {
     final SignedExecutionPayloadEnvelope first = envelopeAtSlot(12);
-    assertDoesNotThrow(() -> listenerWrapper.onResponse(first).join());
+    assertThat(listenerWrapper.onResponse(first)).isCompleted();
 
     // a different envelope (different beacon block root) claiming the same slot
     assertRejected(
@@ -96,7 +95,7 @@ public class ExecutionPayloadEnvelopesByRangeListenerValidatingProxyTest {
   @Test
   void shouldRejectEnvelopeWithLowerSlotThanPrevious() {
     final SignedExecutionPayloadEnvelope first = envelopeAtSlot(13);
-    assertDoesNotThrow(() -> listenerWrapper.onResponse(first).join());
+    assertThat(listenerWrapper.onResponse(first)).isCompleted();
 
     assertRejected(
         envelopeAtSlot(11),
@@ -106,13 +105,10 @@ public class ExecutionPayloadEnvelopesByRangeListenerValidatingProxyTest {
 
   private void assertRejected(
       final SignedExecutionPayloadEnvelope envelope, final InvalidResponseType expectedType) {
-    final SafeFuture<?> result = listenerWrapper.onResponse(envelope);
-
-    assertThat(result).isCompletedExceptionally();
-    assertThatThrownBy(result::get)
-        .hasCauseExactlyInstanceOf(
-            ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException.class);
-    assertThatThrownBy(result::get).hasMessageContaining(expectedType.describe());
+    assertThatSafeFuture(listenerWrapper.onResponse(envelope))
+        .isCompletedExceptionallyWith(
+            ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException.class)
+        .hasMessageContaining(expectedType.describe());
     verify(listener, never()).onResponse(envelope);
   }
 

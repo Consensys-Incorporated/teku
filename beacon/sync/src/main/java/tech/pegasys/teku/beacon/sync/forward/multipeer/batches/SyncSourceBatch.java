@@ -536,26 +536,48 @@ public class SyncSourceBatch implements Batch {
   /**
    * Drops envelopes whose beacon block root is not one of the blocks returned by the same request,
    * so the batch never holds more envelopes than blocks, however many requests it takes to fill it.
-   * They would never be imported, as import looks envelopes up by block root. An honest peer can
-   * send one when its head changes between serving the blocks and the envelopes, so the batch is
-   * only marked inconsistent rather than invalid, as for unexpected blob sidecars.
+   * They would never be imported, as import looks envelopes up by block root.
+   *
+   * <p>An unexpected envelope at or before the slot of the last block returned marks the batch
+   * inconsistent rather than invalid, as for unexpected blob sidecars, since an honest peer's head
+   * can change between serving the blocks and the envelopes. Envelopes after the last block
+   * returned are dropped without penalty: the peer may have cut the blocks response short, or
+   * imported a new block in between, and the follow-up request fetches them again with their
+   * blocks.
    */
   private void pruneUnexpectedExecutionPayloads(
       final List<SignedBeaconBlock> newBlocks,
       final Map<Bytes32, SignedExecutionPayloadEnvelope> newExecutionPayloadsByBlockRoot) {
     final Set<Bytes32> newBlockRoots = new HashSet<>(newBlocks.size());
     newBlocks.forEach(block -> newBlockRoots.add(block.getRoot()));
-    final SetView<Bytes32> unexpectedExecutionPayloadsBlockRoots =
-        Sets.difference(newExecutionPayloadsByBlockRoot.keySet(), newBlockRoots);
-    if (!unexpectedExecutionPayloadsBlockRoots.isEmpty()) {
+    final Set<Bytes32> unexpectedExecutionPayloadsBlockRoots =
+        Sets.difference(newExecutionPayloadsByBlockRoot.keySet(), newBlockRoots).immutableCopy();
+    if (unexpectedExecutionPayloadsBlockRoots.isEmpty()) {
+      return;
+    }
+    final Optional<UInt64> maybeLastNewBlockSlot =
+        newBlocks.isEmpty() ? Optional.empty() : Optional.of(newBlocks.getLast().getSlot());
+    final boolean anyUpToLastNewBlock =
+        maybeLastNewBlockSlot
+            .map(
+                lastNewBlockSlot ->
+                    unexpectedExecutionPayloadsBlockRoots.stream()
+                        .map(newExecutionPayloadsByBlockRoot::get)
+                        .anyMatch(
+                            executionPayload ->
+                                executionPayload.getSlot().isLessThanOrEqualTo(lastNewBlockSlot)))
+            .orElse(false);
+    if (anyUpToLastNewBlock) {
       LOG.debug(
           "Marking batch inconsistent because unexpected execution payload envelopes with roots {} were received",
           unexpectedExecutionPayloadsBlockRoots);
       markAsInconsistent();
-      unexpectedExecutionPayloadsBlockRoots
-          .immutableCopy()
-          .forEach(newExecutionPayloadsByBlockRoot::remove);
+    } else {
+      LOG.debug(
+          "Dropping execution payload envelopes with roots {} received for slots after the last block returned",
+          unexpectedExecutionPayloadsBlockRoots);
     }
+    unexpectedExecutionPayloadsBlockRoots.forEach(newExecutionPayloadsByBlockRoot::remove);
   }
 
   private boolean validateAndPruneExecutionPayload(
