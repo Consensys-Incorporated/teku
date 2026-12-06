@@ -33,6 +33,7 @@ import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.constants.PqConstants;
+import tech.pegasys.teku.spec.constants.WithdrawalPrefixes;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
@@ -48,6 +49,14 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 class EpochProcessorPqTest {
+
+  private static final Bytes32 BLS_CREDENTIALS = Bytes32.ZERO;
+  private static final Bytes32 ETH1_CREDENTIALS =
+      Bytes32.wrap(
+          Bytes.concatenate(
+              WithdrawalPrefixes.ETH1_ADDRESS_WITHDRAWAL_PREFIX,
+              Bytes.wrap(new byte[11]),
+              Bytes.repeat((byte) 0x77, 20)));
 
   private final Spec spec = TestSpecFactory.createMinimalPq();
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
@@ -159,8 +168,7 @@ class EpochProcessorPqTest {
   void xmssDepositsCreateValidatorsWithTheirVrfRootAndTopUpExistingOnes() {
     final Bytes32 key = dataStructureUtil.randomBytes32();
     final Bytes32 vrfRoot = dataStructureUtil.randomBytes32();
-    final Bytes48 depositKey =
-        Bytes48.wrap(Bytes.concatenate(PqConstants.XMSS_DEPOSIT_PREFIX, key));
+    final Bytes48 depositKey = xmssDepositKey(key);
     final PendingDeposit deposit =
         pendingDeposit(
             depositKey,
@@ -184,6 +192,62 @@ class EpochProcessorPqTest {
     assertThat(processed.getBalances().get(0).get())
         .isEqualTo(config.getMinActivationBalance().times(2));
     assertThat(processed.getInactivityScores()).hasSize(1);
+  }
+
+  @Test
+  void newValidatorDepositWithBlsCredentialsCreatesNoValidatorAndLeavesTheQueue() {
+    final PendingDeposit deposit =
+        pendingDeposit(
+            xmssDepositKey(dataStructureUtil.randomBytes32()),
+            config.getMinActivationBalance(),
+            BLS_CREDENTIALS);
+    final BeaconStatePq state =
+        state(UInt64.ZERO)
+            .updatedPq(
+                mutable -> {
+                  mutable.getPendingDeposits().append(deposit);
+                  mutable.setDepositBalanceToConsume(deposit.getAmount());
+                });
+
+    final BeaconStatePq processed = state.updatedPq(epochProcessor::processPendingDeposits);
+
+    assertThat(processed.getValidators()).isEmpty();
+    assertThat(processed.getBalances()).isEmpty();
+    assertThat(processed.getPendingDeposits()).isEmpty();
+  }
+
+  @Test
+  void legacyDepositWithBlsCredentialsCreatesNoValidator() {
+    final Bytes48 legacyKey = dataStructureUtil.randomPublicKey().toBytesCompressed();
+
+    final BeaconStatePq processed =
+        state(UInt64.ZERO)
+            .updatedPq(
+                mutable ->
+                    epochProcessor.applyPendingDeposits(
+                        mutable,
+                        pendingDeposit(
+                            legacyKey, config.getMinActivationBalance(), BLS_CREDENTIALS)));
+
+    assertThat(processed.getValidators()).isEmpty();
+  }
+
+  @Test
+  void topUpWithBlsCredentialsAddsTheBalance() {
+    final Bytes48 depositKey = xmssDepositKey(dataStructureUtil.randomBytes32());
+    final UInt64 amount = config.getMinActivationBalance();
+
+    final BeaconStatePq processed =
+        state(UInt64.ZERO)
+            .updatedPq(
+                mutable -> {
+                  epochProcessor.applyPendingDeposits(mutable, pendingDeposit(depositKey, amount));
+                  epochProcessor.applyPendingDeposits(
+                      mutable, pendingDeposit(depositKey, amount, BLS_CREDENTIALS));
+                });
+
+    assertThat(processed.getValidators()).hasSize(1);
+    assertThat(processed.getBalances().get(0).get()).isEqualTo(amount.times(2));
   }
 
   @Test
@@ -223,17 +287,34 @@ class EpochProcessorPqTest {
     return new BuilderPreregistration(dataStructureUtil.randomBytes32(), Bytes32.ZERO, expiryEpoch);
   }
 
+  private static Bytes48 xmssDepositKey(final Bytes32 xmssKey) {
+    return Bytes48.wrap(Bytes.concatenate(PqConstants.XMSS_DEPOSIT_PREFIX, xmssKey));
+  }
+
   private PendingDeposit pendingDeposit(final Bytes48 pubkey, final UInt64 amount) {
-    return pendingDeposit(pubkey, amount, Bytes.wrap(new byte[96]));
+    return pendingDeposit(pubkey, amount, ETH1_CREDENTIALS);
+  }
+
+  private PendingDeposit pendingDeposit(
+      final Bytes48 pubkey, final UInt64 amount, final Bytes32 withdrawalCredentials) {
+    return pendingDeposit(pubkey, amount, withdrawalCredentials, Bytes.wrap(new byte[96]));
   }
 
   private PendingDeposit pendingDeposit(
       final Bytes48 pubkey, final UInt64 amount, final Bytes signature) {
+    return pendingDeposit(pubkey, amount, ETH1_CREDENTIALS, signature);
+  }
+
+  private PendingDeposit pendingDeposit(
+      final Bytes48 pubkey,
+      final UInt64 amount,
+      final Bytes32 withdrawalCredentials,
+      final Bytes signature) {
     return schemaDefinitions
         .getPendingDepositSchema()
         .create(
             new SszPublicKey(pubkey),
-            SszBytes32.of(Bytes32.ZERO),
+            SszBytes32.of(withdrawalCredentials),
             SszUInt64.of(amount),
             new SszSignature(signature),
             SszUInt64.of(UInt64.ZERO));
