@@ -29,6 +29,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.logging.LogFormatter;
 import tech.pegasys.teku.infrastructure.metrics.Validator.DutyType;
 import tech.pegasys.teku.infrastructure.metrics.Validator.ValidatorDutyMetricsSteps;
+import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -37,10 +38,12 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockContainer;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfig;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadSummary;
 import tech.pegasys.teku.spec.datastructures.metadata.BlockContainerAndMetaData;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
+import tech.pegasys.teku.spec.datastructures.type.SszKZGProof;
 import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
 import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
@@ -118,6 +121,7 @@ public class BlockProductionDuty implements Duty {
                             validatorDutyMetrics.record(
                                 () ->
                                     sendBlock(
+                                        blockContainerAndMetaData.blockContainer(),
                                         signedBlockContainer,
                                         blockContainerAndMetaData.builderUrl(),
                                         forkInfo),
@@ -137,7 +141,9 @@ public class BlockProductionDuty implements Duty {
   private SafeFuture<Optional<BlockContainerAndMetaData>> createUnsignedBlock(
       final ForkInfo forkInfo) {
     if (spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
-      // PQ: the RANDAO reveal is the proposer's VRF proof for the slot
+      // PQ: the RANDAO reveal is the proposer's VRF proof for the slot. The block is requested
+      // with its execution payload (include_payload=true), as other PQ validator clients do:
+      // their beacon nodes don't serve a PQ envelope requested separately after the block.
       final Optional<XmssSigner> maybeXmssSigner = validator.getXmssSigner();
       if (maybeXmssSigner.isEmpty()) {
         return SafeFuture.failedFuture(
@@ -152,7 +158,7 @@ public class BlockProductionDuty implements Duty {
                   validatorDutyMetrics.record(
                       () ->
                           validatorApiChannel.createUnsignedBlockWithVrfReveal(
-                              slot, vrfProof, validator.getGraffiti(), false, builderConfig),
+                              slot, vrfProof, validator.getGraffiti(), true, builderConfig),
                       this,
                       ValidatorDutyMetricsSteps.CREATE));
     }
@@ -201,6 +207,18 @@ public class BlockProductionDuty implements Duty {
         "Unsigned block slot (%s) does not match expected slot %s",
         blockContainerAndMetaData.blockContainer().getSlot(),
         slot);
+    blockContainerAndMetaData
+        .blockContainer()
+        .getExecutionPayloadEnvelope()
+        .ifPresent(
+            executionPayload ->
+                checkArgument(
+                    executionPayload
+                        .getBeaconBlockRoot()
+                        .equals(blockContainerAndMetaData.blockContainer().getRoot()),
+                    "Execution payload for block %s does not match the block root %s",
+                    executionPayload.getBeaconBlockRoot(),
+                    blockContainerAndMetaData.blockContainer().getRoot()));
 
     if (!blockContainerAndMetaData.consensusBlockValue().isZero()) {
       LOG.info(
@@ -218,6 +236,7 @@ public class BlockProductionDuty implements Duty {
   }
 
   private SafeFuture<DutyResult> sendBlock(
+      final BlockContainer unsignedBlockContainer,
       final SignedBlockContainer signedBlockContainer,
       final Optional<String> builderUrl,
       final ForkInfo forkInfo) {
@@ -233,7 +252,10 @@ public class BlockProductionDuty implements Duty {
                     .ifPresent(
                         signedBid ->
                             notifyExecutionPayloadBidEventsSubscribers(
-                                signedBid, forkInfo, signedBlockContainer.getRoot()));
+                                signedBid,
+                                unsignedBlockContainer,
+                                forkInfo,
+                                signedBlockContainer.getRoot()));
                 return DutyResult.success(
                     signedBlockContainer.getRoot(), getBlockSummary(blockBody));
               }
@@ -292,10 +314,27 @@ public class BlockProductionDuty implements Duty {
 
   private void notifyExecutionPayloadBidEventsSubscribers(
       final SignedExecutionPayloadBid signedBid,
+      final BlockContainer unsignedBlockContainer,
       final ForkInfo forkInfo,
       final Bytes32 beaconBlockRoot) {
     // BUILDER_INDEX_SELF_BUILD indicates a self-built bid
-    if (signedBid.getMessage().getBuilderIndex().equals(BUILDER_INDEX_SELF_BUILD)) {
+    if (!signedBid.getMessage().getBuilderIndex().equals(BUILDER_INDEX_SELF_BUILD)) {
+      return;
+    }
+    final Optional<ExecutionPayloadEnvelope> maybeExecutionPayload =
+        unsignedBlockContainer.getExecutionPayloadEnvelope();
+    if (maybeExecutionPayload.isPresent()) {
+      // the beacon node returned the execution payload with the block (include_payload=true)
+      executionPayloadBidEventsChannelPublisher.onSelfBuiltPayloadIncludedWithBlock(
+          validator,
+          forkInfo,
+          maybeExecutionPayload.get(),
+          unsignedBlockContainer
+              .getKzgProofs()
+              .map(kzgProofs -> kzgProofs.stream().map(SszKZGProof::getKZGProof).toList())
+              .orElse(List.of()),
+          unsignedBlockContainer.getBlobs().map(SszList::asList).orElse(List.of()));
+    } else {
       executionPayloadBidEventsChannelPublisher.onSelfBuiltBidIncludedInBlock(
           validator, forkInfo, signedBid.getMessage(), beaconBlockRoot);
     }

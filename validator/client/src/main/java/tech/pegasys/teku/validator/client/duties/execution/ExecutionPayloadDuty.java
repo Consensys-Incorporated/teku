@@ -13,7 +13,9 @@
 
 package tech.pegasys.teku.validator.client.duties.execution;
 
+import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
@@ -21,17 +23,21 @@ import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.logging.ValidatorLogger;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.kzg.KZGProof;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.Blob;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelopeContents;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelopeSchema;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.datastructures.type.SszXmssSignature;
 import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.validator.api.PublishSignedExecutionPayloadResult;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.client.Validator;
 import tech.pegasys.teku.validator.client.duties.Duty;
@@ -72,6 +78,34 @@ public class ExecutionPayloadDuty implements ExecutionPayloadBidEventsChannel {
             () ->
                 performExecutionPayloadDuty(
                     validator, forkInfo, bid.getSlot(), bid.getBuilderIndex(), beaconBlockRoot))
+        .finishStackTrace();
+  }
+
+  @Override
+  public void onSelfBuiltPayloadIncludedWithBlock(
+      final Validator validator,
+      final ForkInfo forkInfo,
+      final ExecutionPayloadEnvelope executionPayload,
+      final List<KZGProof> kzgProofs,
+      final List<Blob> blobs) {
+    // the beacon node already returned the execution payload, so it is only signed and broadcast
+    asyncRunner
+        .runAsync(
+            () ->
+                signExecutionPayload(validator, executionPayload, forkInfo)
+                    .thenApply(
+                        signedExecutionPayload ->
+                            SchemaDefinitionsGloas.required(
+                                    spec.atSlot(executionPayload.getSlot()).getSchemaDefinitions())
+                                .getSignedExecutionPayloadEnvelopeContentsSchema()
+                                .create(signedExecutionPayload, kzgProofs, blobs))
+                    .thenCompose(this::publishSignedExecutionPayloadContents)
+                    .finish(
+                        error ->
+                            validatorLogger.executionPayloadDutyFailed(
+                                executionPayload.getSlot(),
+                                executionPayload.getBuilderIndex(),
+                                error)))
         .finishStackTrace();
   }
 
@@ -131,9 +165,29 @@ public class ExecutionPayloadDuty implements ExecutionPayloadBidEventsChannel {
 
   private SafeFuture<Void> publishSignedExecutionPayload(
       final SignedExecutionPayloadEnvelope signedExecutionPayload) {
-    return validatorApiChannel
-        .publishSignedExecutionPayload(
-            signedExecutionPayload, Optional.of(BroadcastValidationLevel.GOSSIP))
+    return publish(
+        signedExecutionPayload,
+        broadcastValidationLevel ->
+            validatorApiChannel.publishSignedExecutionPayload(
+                signedExecutionPayload, broadcastValidationLevel));
+  }
+
+  private SafeFuture<Void> publishSignedExecutionPayloadContents(
+      final SignedExecutionPayloadEnvelopeContents signedExecutionPayloadContents) {
+    return publish(
+        signedExecutionPayloadContents.getSignedExecutionPayloadEnvelope(),
+        broadcastValidationLevel ->
+            validatorApiChannel.publishSignedExecutionPayload(
+                signedExecutionPayloadContents, broadcastValidationLevel));
+  }
+
+  private SafeFuture<Void> publish(
+      final SignedExecutionPayloadEnvelope signedExecutionPayload,
+      final Function<
+              Optional<BroadcastValidationLevel>, SafeFuture<PublishSignedExecutionPayloadResult>>
+          publisher) {
+    return publisher
+        .apply(Optional.of(BroadcastValidationLevel.GOSSIP))
         .thenAccept(
             result -> {
               final ExecutionPayloadEnvelope executionPayload = signedExecutionPayload.getMessage();

@@ -3930,6 +3930,12 @@ public final class DataStructureUtil {
    * attestation proof, with no operations or parent execution requests.
    */
   public BeaconBlockBodyPq randomPqBeaconBlockBody(final BeaconBlockBodySchemaPq schema) {
+    return randomPqBeaconBlockBody(schema, randomExecutionPayloadBid());
+  }
+
+  /** A random PQ block body carrying {@code bid}. */
+  public BeaconBlockBodyPq randomPqBeaconBlockBody(
+      final BeaconBlockBodySchemaPq schema, final ExecutionPayloadBid bid) {
     final BeaconBlockBody emptyBody = schema.createEmpty();
     final List<SszData> fieldValues = new ArrayList<>(emptyBody.size());
     for (int i = 0; i < emptyBody.size(); i++) {
@@ -3948,9 +3954,7 @@ public final class DataStructureUtil {
     fieldValues.set(schema.getFieldIndex(BlockBodyFields.GRAFFITI), SszBytes32.of(randomBytes32()));
     fieldValues.set(
         schema.getFieldIndex(BlockBodyFields.SIGNED_EXECUTION_PAYLOAD_BID),
-        schema
-            .getSignedExecutionPayloadBidSchema()
-            .create(randomExecutionPayloadBid(), randomXmssSignature()));
+        schema.getSignedExecutionPayloadBidSchema().create(bid, randomXmssSignature()));
     fieldValues.set(
         schema.getFieldIndex(BlockBodyFields.PROOF),
         schema.getAttestationProofSchema().fromBytes(randomBytes(64)));
