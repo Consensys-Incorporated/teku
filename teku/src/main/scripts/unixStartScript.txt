@@ -301,4 +301,10 @@ if [ "\$darwin" = "false" -a "\$msys" = "false" ]; then
   fi
 fi
 
+# leanVM's native library allocates with its own jemalloc, which reads _RJEM_MALLOC_CONF rather
+# than MALLOC_CONF and by default never returns freed pages. Return them a second after a proof.
+if [ -z "\${_RJEM_MALLOC_CONF:-}" ]; then
+  export _RJEM_MALLOC_CONF="background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:1000"
+fi
+
 exec "\$JAVACMD" "\$@"
