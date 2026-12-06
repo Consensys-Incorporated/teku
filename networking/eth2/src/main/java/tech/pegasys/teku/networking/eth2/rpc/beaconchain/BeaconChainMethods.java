@@ -901,6 +901,11 @@ public class BeaconChainMethods {
     if (!spec.isMilestoneSupported(SpecMilestone.ALTAIR)) {
       return Optional.empty();
     }
+    // PQ removes sync committees and with them the light client protocol, so a network that
+    // starts at PQ never serves these methods.
+    if (spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+      return Optional.empty();
+    }
     return lightClientUpdateStore.map(
         store ->
             new SingleProtocolEth2RpcMethod<>(
