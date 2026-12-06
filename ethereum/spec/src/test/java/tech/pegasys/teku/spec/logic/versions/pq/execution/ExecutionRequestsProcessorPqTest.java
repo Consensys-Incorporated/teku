@@ -57,6 +57,8 @@ class ExecutionRequestsProcessorPqTest {
   private static final UInt64 SLOT = UInt64.valueOf(1000);
   private static final Bytes20 ADDRESS =
       Bytes20.fromHexString("0x1111111111111111111111111111111111111111");
+  private static final Bytes20 OTHER_ADDRESS =
+      Bytes20.fromHexString("0x7777777777777777777777777777777777777777");
 
   private final Spec spec = TestSpecFactory.createMinimalPq();
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
@@ -340,6 +342,52 @@ class ExecutionRequestsProcessorPqTest {
   }
 
   @Test
+  void legacyBuilderDepositDoesNotTopUpBuilderWithOtherAddress() {
+    final BLSPublicKey legacyKey = dataStructureUtil.randomPublicKey();
+    final Bytes32 derivedKey = miscHelpers.computeLegacyXmssPubkey(legacyKey.toBytesCompressed());
+    // Anyone can make a regular deposit for the XMSS key derived from a BLS key.
+    // This one names another execution address and comes just before the legacy deposit.
+    final Bytes32 otherCredentials =
+        credentials(WithdrawalPrefixes.BUILDER_WITHDRAWAL_PREFIX, OTHER_ADDRESS);
+    final BuilderDepositRequest regular =
+        builderDeposit(BLSPublicKey.fromBytesCompressed(depositKey(derivedKey)), otherCredentials);
+    final BuilderDepositRequest legacy =
+        builderDeposit(legacyKey, credentials(WithdrawalPrefixes.BUILDER_WITHDRAWAL_PREFIX));
+
+    final BeaconStatePq processed =
+        state()
+            .updatedPq(
+                mutable ->
+                    processor.processBuilderDepositRequests(mutable, List.of(regular, legacy)));
+
+    assertThat(processed.getBuilders()).hasSize(1);
+    final Builder builder = processed.getBuilders().get(0);
+    assertThat(builder.getExecutionAddress().getWrappedBytes())
+        .isEqualTo(OTHER_ADDRESS.getWrappedBytes());
+    assertThat(builder.getBalance()).isEqualTo(regular.getAmount());
+  }
+
+  @Test
+  void legacyBuilderDepositTopsUpBuilderWithSameAddress() {
+    final BLSPublicKey legacyKey = dataStructureUtil.randomPublicKey();
+    final Bytes32 derivedKey = miscHelpers.computeLegacyXmssPubkey(legacyKey.toBytesCompressed());
+    final Bytes32 credentials = credentials(WithdrawalPrefixes.BUILDER_WITHDRAWAL_PREFIX);
+    final BuilderDepositRequest regular =
+        builderDeposit(BLSPublicKey.fromBytesCompressed(depositKey(derivedKey)), credentials);
+    final BuilderDepositRequest legacy = builderDeposit(legacyKey, credentials);
+
+    final BeaconStatePq processed =
+        state()
+            .updatedPq(
+                mutable ->
+                    processor.processBuilderDepositRequests(mutable, List.of(regular, legacy)));
+
+    assertThat(processed.getBuilders()).hasSize(1);
+    assertThat(processed.getBuilders().get(0).getBalance())
+        .isEqualTo(regular.getAmount().plus(legacy.getAmount()));
+  }
+
+  @Test
   void builderExitRequestsNameXmssKeys() {
     final Bytes32 builderKey = dataStructureUtil.randomBytes32();
     final BeaconStatePq state =
@@ -456,7 +504,11 @@ class ExecutionRequestsProcessorPqTest {
   }
 
   private static Bytes32 credentials(final Bytes prefix) {
+    return credentials(prefix, ADDRESS);
+  }
+
+  private static Bytes32 credentials(final Bytes prefix, final Bytes20 address) {
     return Bytes32.wrap(
-        Bytes.concatenate(prefix, Bytes.wrap(new byte[11]), ADDRESS.getWrappedBytes()));
+        Bytes.concatenate(prefix, Bytes.wrap(new byte[11]), address.getWrappedBytes()));
   }
 }
