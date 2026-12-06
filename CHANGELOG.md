@@ -13,6 +13,8 @@
 
 ### Bug Fixes
  - Attestations waiting for a block or execution payload are now applied to fork choice in batches once it is imported, instead of one fork choice task each. Since 26.11.0 these attestations are already verified when they arrive, so a late block released thousands of them at once, overflowing the fork choice queue (`executor_rejected_execution_total{name="forkchoice"}`). Those attestations were then dropped from fork choice, from the aggregation pool, and from validator liveness tracking. [#11752](https://github.com/Consensys-Incorporated/teku/issues/11752)
+- A valid block is no longer rejected after a peer served a copy of it with an invalid proposer signature. Previously the badly signed copy failed import and marked the block itself as invalid.
+- An attester slashing gossiped again after a slashing of more than 10,000 validators was accepted is now ignored. The set of seen attester slashing indices could not hold all indices of such a slashing.
 - `DataColumnSidecarsByRange` requests with an empty column list now get an empty response, whatever their count.
 - `BlobSidecarsByRoot` requests longer than the spec limit are now rejected before they are read.
 - `admin weak-subjectivity` subcommands no longer reset the recorded data storage mode of an existing database to `prune`.

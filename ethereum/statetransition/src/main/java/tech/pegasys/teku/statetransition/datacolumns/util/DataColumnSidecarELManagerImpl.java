@@ -64,6 +64,7 @@ import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarELManager;
 import tech.pegasys.teku.statetransition.datacolumns.ValidDataColumnSidecarsListener;
 import tech.pegasys.teku.statetransition.util.AbstractIgnoringFutureHistoricalSlot;
 import tech.pegasys.teku.statetransition.validation.DataColumnSidecarGossipValidator;
+import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
 public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistoricalSlot
@@ -101,6 +102,7 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
   private final Duration localElBlobsFetchingRetryDelay;
   private final int localElBlobsFetchingMaxRetries;
   private final DataColumnSidecarGossipValidator dataColumnSidecarGossipValidator;
+  private final GossipValidationHelper gossipValidationHelper;
 
   static final Set<RemoteOrigin> LOCAL_OR_RECOVERED_ORIGINS =
       Set.of(LOCAL_PROPOSAL, LOCAL_EL, RECOVERED);
@@ -130,8 +132,10 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
       final TimeProvider timeProvider,
       final Duration localElBlobsFetchingRetryDelay,
       final int localElBlobsFetchingMaxRetries,
-      final DataColumnSidecarGossipValidator dataColumnSidecarGossipValidator) {
+      final DataColumnSidecarGossipValidator dataColumnSidecarGossipValidator,
+      final GossipValidationHelper gossipValidationHelper) {
     super(spec, futureSlotTolerance, historicalSlotTolerance);
+
     this.spec = spec;
     this.asyncRunner = asyncRunner;
     this.recentChainData = recentChainData;
@@ -142,6 +146,8 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
     this.localElBlobsFetchingRetryDelay = localElBlobsFetchingRetryDelay;
     this.localElBlobsFetchingMaxRetries = localElBlobsFetchingMaxRetries;
     this.dataColumnSidecarGossipValidator = dataColumnSidecarGossipValidator;
+    this.gossipValidationHelper = gossipValidationHelper;
+
     this.dataColumnSidecarComputationTimeSeconds =
         DATA_COLUMN_SIDECAR_COMPUTATION_HISTOGRAM.apply(metricsSystem, timeProvider);
     this.getBlobsV2RequestsCounter =
@@ -208,7 +214,10 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
   }
 
   @Override
-  public void onNewBlock(final SignedBeaconBlock block, final Optional<RemoteOrigin> remoteOrigin) {
+  public void onNewBlock(
+      final SignedBeaconBlock block,
+      final Optional<RemoteOrigin> remoteOrigin,
+      final boolean isBlockProposerAndSignatureVerified) {
     final SpecMilestone milestone = spec.atSlot(block.getSlot()).getMilestone();
     if (milestone.isLessThan(SpecMilestone.FULU)) {
       LOG.debug("Received block {} before Fulu. Ignoring.", block.getSlotAndBlockRoot());
@@ -232,10 +241,59 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
       LOG.debug("Block {} is too old or from the future. Ignoring.", block::getSlotAndBlockRoot);
       return;
     }
-    final Optional<RecoveryTask> recoveryTaskFromBlock = createRecoveryTaskFromBlock(block);
-    if (shouldStartRecovery(recoveryTaskFromBlock)) {
-      startRecovery(block.getSlotAndBlockRoot());
+
+    // Decide whether this block may start a new recovery task now, when it arrives, rather than
+    // after verification completes: the proposer check may need to load the parent state and can
+    // finish after the slot has advanced, notably at epoch boundaries.
+    final boolean isCurrentSlotOnArrival = block.getSlot().equals(getCurrentSlot());
+
+    final SafeFuture<Boolean> verified =
+        isBlockProposerAndSignatureVerified
+            ? SafeFuture.completedFuture(true) // already checked by BlockGossipValidator
+            : isExpectedProposer(block);
+
+    verified
+        .thenAccept(
+            valid -> {
+              if (!valid) {
+                LOG.debug(
+                    "Block {} failed proposer check. Not recovering.", block::getSlotAndBlockRoot);
+                return;
+              }
+              final Optional<RecoveryTask> task =
+                  createRecoveryTaskFromBlock(block, isCurrentSlotOnArrival);
+              if (shouldStartRecovery(task)) {
+                startRecovery(block.getSlotAndBlockRoot());
+              }
+            })
+        .finish(
+            err ->
+                LOG.debug(
+                    "Unable to verify block {} for EL recovery", block.getSlotAndBlockRoot(), err));
+  }
+
+  /**
+   * BlockManager verifies the proposer signature before the block reaches this point, so only
+   * whether the block was proposed by the expected proposer is left to check.
+   */
+  private SafeFuture<Boolean> isExpectedProposer(final SignedBeaconBlock block) {
+    final Optional<UInt64> parentSlot =
+        gossipValidationHelper.getSlotForBlockRoot(block.getParentRoot());
+    if (parentSlot.isEmpty()) {
+      // Can't verify without the parent. The block is retried once its parent is imported, but
+      // that retry only starts recovery if it happens within the block's slot.
+      return SafeFuture.completedFuture(false);
     }
+    return gossipValidationHelper
+        .getParentStateInBlockEpoch(parentSlot.get(), block.getParentRoot(), block.getSlot())
+        .thenApply(
+            maybeState ->
+                maybeState
+                    .map(
+                        state ->
+                            gossipValidationHelper.isProposerTheExpectedProposer(
+                                block.getProposerIndex(), block.getSlot(), state))
+                    .orElse(false));
   }
 
   private boolean shouldStartRecovery(final Optional<RecoveryTask> recoveryTask) {
@@ -292,7 +350,13 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
     return recoveryTask;
   }
 
-  private Optional<RecoveryTask> createRecoveryTaskFromBlock(final SignedBeaconBlock block) {
+  /**
+   * @param isCurrentSlotOnArrival whether the block's slot was the current slot when the block was
+   *     received. New tasks are only created for such blocks, so a block whose verification
+   *     completes after the slot advanced still gets recovered.
+   */
+  private Optional<RecoveryTask> createRecoveryTaskFromBlock(
+      final SignedBeaconBlock block, final boolean isCurrentSlotOnArrival) {
     final SlotAndBlockRoot slotAndBlockRoot = block.getSlotAndBlockRoot();
     final DataColumnSidecarUtil dataColumnSidecarUtil =
         spec.getDataColumnSidecarUtil(block.getSlot());
@@ -303,7 +367,7 @@ public class DataColumnSidecarELManagerImpl extends AbstractIgnoringFutureHistor
           .complete(dataColumnSidecarUtil.getKzgCommitments(block.getMessage()));
       return Optional.of(existingTask);
     }
-    if (!block.getSlot().equals(getCurrentSlot())) {
+    if (!isCurrentSlotOnArrival || shouldIgnoreItemAtSlot(block.getSlot())) {
       return Optional.empty();
     }
     makeRoomForNewTracker();
