@@ -50,6 +50,7 @@ import tech.pegasys.teku.spec.datastructures.type.SszSignature;
 import tech.pegasys.teku.spec.logic.common.forktransition.StateUpgrade;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.PredicatesPq;
 import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.EpochProcessorPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 
@@ -57,16 +58,19 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
 
   private final SpecConfigPq specConfig;
   private final SchemaDefinitionsPq schemaDefinitions;
+  private final PredicatesPq predicates;
   private final BeaconStateAccessorsPq beaconStateAccessors;
   private final MiscHelpersPq miscHelpers;
 
   public PqStateUpgrade(
       final SpecConfigPq specConfig,
       final SchemaDefinitionsPq schemaDefinitions,
+      final PredicatesPq predicates,
       final BeaconStateAccessorsPq beaconStateAccessors,
       final MiscHelpersPq miscHelpers) {
     this.specConfig = specConfig;
     this.schemaDefinitions = schemaDefinitions;
+    this.predicates = predicates;
     this.beaconStateAccessors = beaconStateAccessors;
     this.miscHelpers = miscHelpers;
   }
@@ -287,7 +291,8 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
         .toList();
   }
 
-  // compute_pending_deposits: a deposit for an existing validator is renamed to its XMSS key
+  // compute_pending_deposits: a deposit for an existing validator is renamed to its XMSS key, and a
+  // deposit that names no BLS public key is dropped
   private List<PendingDeposit> computePendingDeposits(
       final BeaconStateGloas pre, final List<Validator> validators) {
     final Map<Bytes48, Integer> validatorIndices = new HashMap<>();
@@ -296,6 +301,11 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
     }
     final SchemaDefinitionsPq schemas = schemaDefinitions;
     return pre.getPendingDeposits().stream()
+        // A key that starts with 16 zero bytes is no compressed BLS key.
+        // No signature verifies for it, so the pre-fork rules would drop the deposit.
+        // Kept, it would read as a deposit for the XMSS key in its last 32 bytes.
+        // That deposit would create a validator with no preregistration that is not exited.
+        .filter(deposit -> predicates.isLegacyPubkey(deposit.getPubkeyBytes()))
         .map(
             deposit -> {
               final Integer index = validatorIndices.get(deposit.getPubkeyBytes());

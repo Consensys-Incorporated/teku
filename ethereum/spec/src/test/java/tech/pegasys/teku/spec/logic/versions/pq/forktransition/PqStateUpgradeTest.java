@@ -73,7 +73,7 @@ class PqStateUpgradeTest {
   private final BeaconStateAccessorsPq accessors =
       new BeaconStateAccessorsPq(config, schemaDefinitions, predicates, miscHelpers);
   private final PqStateUpgrade stateUpgrade =
-      new PqStateUpgrade(config, schemaDefinitions, accessors, miscHelpers);
+      new PqStateUpgrade(config, schemaDefinitions, predicates, accessors, miscHelpers);
 
   private final Bytes32 registeredKey = Bytes32.repeat((byte) 7);
   private final Bytes32 registeredVrfRoot = Bytes32.repeat((byte) 8);
@@ -182,6 +182,39 @@ class PqStateUpgradeTest {
         .isEqualTo(Bytes48.wrap(Bytes.concatenate(PqConstants.XMSS_DEPOSIT_PREFIX, registeredKey)));
     assertThat(deposits.get(0).getAmount()).isEqualTo(pre.getPendingDeposits().get(0).getAmount());
     assertThat(deposits.get(1)).isEqualTo(pre.getPendingDeposits().get(1));
+  }
+
+  @Test
+  void pendingDepositWithTheXmssPrefixIsDropped() {
+    // Invariant: the fork keeps only pending deposits that name a BLS public key.
+    // A key of 16 zero bytes followed by 32 bytes is no compressed BLS key.
+    //
+    // Fixture state: the pre-state queues two deposits, a top-up and a new legacy validator.
+    //
+    // Mutation: queue a deposit for 16 zero bytes followed by an XMSS key, then a new legacy one.
+    //
+    //     pre : [top-up, legacy, 0^16 ++ K, legacy']
+    //     post: [renamed top-up, legacy, legacy']
+    final Bytes48 xmssDepositKey =
+        Bytes48.wrap(
+            Bytes.concatenate(PqConstants.XMSS_DEPOSIT_PREFIX, dataStructureUtil.randomBytes32()));
+    final PendingDeposit legacyDeposit =
+        pendingDeposit(dataStructureUtil.randomPublicKey().toBytesCompressed());
+    final BeaconStateEip8483 preWithPrefix =
+        BeaconStateEip8483.required(
+            pre.updatedEip8483(
+                state -> {
+                  state.getPendingDeposits().append(pendingDeposit(xmssDepositKey));
+                  state.getPendingDeposits().append(legacyDeposit);
+                }));
+
+    final List<PendingDeposit> deposits =
+        stateUpgrade.upgrade(preWithPrefix).getPendingDeposits().asList();
+
+    // The prefixed deposit is gone, and the legacy deposit behind it keeps its place in the queue.
+    assertThat(deposits).hasSize(3);
+    assertThat(deposits.subList(0, 2)).isEqualTo(post.getPendingDeposits().asList());
+    assertThat(deposits.get(2)).isEqualTo(legacyDeposit);
   }
 
   @Test

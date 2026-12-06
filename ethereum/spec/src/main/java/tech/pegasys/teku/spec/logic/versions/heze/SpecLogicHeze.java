@@ -253,7 +253,8 @@ public class SpecLogicHeze extends AbstractSpecLogic {
             config,
             schemaDefinitions,
             beaconStateAccessors,
-            new PqStateUpgrade(config, schemaDefinitions, beaconStateAccessors, miscHelpers));
+            new PqStateUpgrade(
+                config, schemaDefinitions, predicates, beaconStateAccessors, miscHelpers));
 
     // Data column sidecar util
     final DataColumnSidecarUtil dataColumnSidecarUtil = new DataColumnSidecarUtilGloas(miscHelpers);
