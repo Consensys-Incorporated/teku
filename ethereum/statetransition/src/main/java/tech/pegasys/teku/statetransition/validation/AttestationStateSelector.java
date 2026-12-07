@@ -56,6 +56,54 @@ public class AttestationStateSelector {
 
   public SafeFuture<Optional<BeaconState>> getStateToValidate(
       final AttestationData attestationData) {
+    return selectState(attestationData)
+        .thenCompose(maybeState -> advanceAcrossFork(attestationData, maybeState));
+  }
+
+  /**
+   * Replaces a state from an earlier fork than the attestation's target epoch.
+   *
+   * <p>Such a state is selected when the head is still before the fork that the epoch starts.
+   *
+   * <ul>
+   *   <li>Its committees, keys and domain belong to the earlier fork.
+   *   <li>Its validator records do not have the later fork's type.
+   * </ul>
+   *
+   * <p>The voted chain's state advanced to the epoch start runs the fork upgrade instead.
+   */
+  private SafeFuture<Optional<BeaconState>> advanceAcrossFork(
+      final AttestationData attestationData, final Optional<BeaconState> maybeState) {
+    if (maybeState.isEmpty()) {
+      return completedFuture(maybeState);
+    }
+    final BeaconState state = maybeState.get();
+    final UInt64 attestationEpoch = attestationData.getTarget().getEpoch();
+    final UInt64 epochStartSlot = spec.computeStartSlotAtEpoch(attestationEpoch);
+    // A state at or after the epoch start, or from the epoch's own fork, is usable as is
+    if (state.getSlot().isGreaterThanOrEqualTo(epochStartSlot)
+        || spec.atSlot(state.getSlot()).getMilestone()
+            == spec.atEpoch(attestationEpoch).getMilestone()) {
+      return completedFuture(maybeState);
+    }
+    // The checkpoint is keyed by the voted chain's epoch boundary block, as a checkpoint must be:
+    // the voted block itself can come after the epoch start
+    final Optional<Bytes32> maybeBoundaryRoot =
+        recentChainData
+            .getForkChoiceStrategy()
+            .orElseThrow()
+            .getAncestor(attestationData.getBeaconBlockRoot(), epochStartSlot);
+    if (maybeBoundaryRoot.isEmpty()) {
+      // The voted block has become unknown or no longer extends from finalized
+      appliedSelectorRule.labels("target_block_now_unknown").inc();
+      return completedFuture(Optional.empty());
+    }
+    appliedSelectorRule.labels("advance_across_fork").inc();
+    return recentChainData.retrieveCheckpointState(
+        new Checkpoint(attestationEpoch, maybeBoundaryRoot.get()));
+  }
+
+  private SafeFuture<Optional<BeaconState>> selectState(final AttestationData attestationData) {
     final Optional<ChainHead> maybeChainHead = recentChainData.getChainHead();
     if (maybeChainHead.isEmpty()) {
       return completedFuture(Optional.empty());
