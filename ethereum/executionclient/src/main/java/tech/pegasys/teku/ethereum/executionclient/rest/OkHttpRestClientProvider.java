@@ -22,11 +22,16 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import tech.pegasys.teku.ethereum.executionclient.OkHttpClientCreator;
 import tech.pegasys.teku.ethereum.executionclient.auth.JwtConfig;
+import tech.pegasys.teku.infrastructure.http.ResponseSizeLimitInterceptor;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 
 class OkHttpRestClientProvider implements RestClientProvider {
 
   private static final Logger LOG = LogManager.getLogger();
+
+  // Large enough for an unblinded payload with its blobs bundle, while stopping a builder or relay
+  // from making us buffer an arbitrarily large (e.g. gzip-inflated) response
+  static final int MAX_RESPONSE_SIZE_MEGABYTES = 64;
 
   private final OkHttpRestClient okHttpRestClient;
 
@@ -36,9 +41,11 @@ class OkHttpRestClientProvider implements RestClientProvider {
       final Optional<JwtConfig> jwtConfig,
       final TimeProvider timeProvider) {
     checkNotNull(endpoint);
-    final OkHttpClient okHttpClient =
-        OkHttpClientCreator.create(timeout, LOG, jwtConfig, timeProvider);
-    this.okHttpRestClient = new OkHttpRestClient(okHttpClient, endpoint);
+    final OkHttpClient.Builder okHttpClientBuilder =
+        OkHttpClientCreator.create(timeout, LOG, jwtConfig, timeProvider).newBuilder();
+    ResponseSizeLimitInterceptor.addTo(
+        okHttpClientBuilder, MAX_RESPONSE_SIZE_MEGABYTES, "Builder API");
+    this.okHttpRestClient = new OkHttpRestClient(okHttpClientBuilder.build(), endpoint);
   }
 
   @Override

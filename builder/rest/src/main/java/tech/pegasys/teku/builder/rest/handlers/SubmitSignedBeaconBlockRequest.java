@@ -20,6 +20,7 @@ import java.util.Map;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import tech.pegasys.teku.builder.rest.ResponseHandler;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
@@ -29,8 +30,11 @@ public class SubmitSignedBeaconBlockRequest extends AbstractBuilderRequest {
   private final Spec spec;
 
   public SubmitSignedBeaconBlockRequest(
-      final Spec spec, final HttpUrl baseEndpoint, final OkHttpClient httpClient) {
-    super(baseEndpoint, httpClient);
+      final Spec spec,
+      final HttpUrl baseEndpoint,
+      final OkHttpClient httpClient,
+      final AsyncRunner asyncRunner) {
+    super(baseEndpoint, httpClient, asyncRunner);
     this.spec = spec;
   }
 

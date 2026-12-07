@@ -20,6 +20,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 import static tech.pegasys.teku.spec.constants.IncentivizationWeights.PROPOSER_WEIGHT;
 import static tech.pegasys.teku.spec.constants.IncentivizationWeights.WEIGHT_DENOMINATOR;
 
@@ -59,7 +60,7 @@ public class BlockRewardCalculatorUtilTest {
 
   @Test
   void getBlockRewardData_shouldOutputAttesterSlashings() {
-    final BeaconState preState = data.randomBeaconState();
+    final BeaconState preState = withActiveValidators(data.randomBeaconState());
     final BeaconBlock block =
         data.blockBuilder(preState.getSlot().increment().longValue())
             .attesterSlashings(data.randomAttesterSlashings(1, 100))
@@ -182,7 +183,7 @@ public class BlockRewardCalculatorUtilTest {
         .thenReturn(mock(AbstractBlockProcessor.IndexedAttestationProvider.class));
     when(blockProcessorAltair.processAttestation(any(), any(), any()))
         .thenReturn(new AttestationProcessingResult(Optional.of(UInt64.ONE), 0, UInt64.ZERO));
-    final BeaconState preState = data.randomBeaconState();
+    final BeaconState preState = withActiveValidators(data.randomBeaconState());
     final BeaconBlock block =
         data.blockBuilder(preState.getSlot().increment().longValue())
             .executionPayload(data.randomExecutionPayload())
@@ -199,7 +200,7 @@ public class BlockRewardCalculatorUtilTest {
             new BlockRewardData(
                 block.getProposerIndex(),
                 10L,
-                140L,
+                4 * calculator.getProposerReward(preState),
                 3 * SINGLE_SLASHING_REWARD,
                 2 * SINGLE_SLASHING_REWARD));
     verify(blockProcessorAltair, times(10)).processAttestation(any(), any(), any());
@@ -230,8 +231,66 @@ public class BlockRewardCalculatorUtilTest {
     final BeaconBlockAndState blockAndState = data.randomBlockAndStateWithValidatorLogic(100);
     final long result =
         calculator.calculateAttesterSlashingsRewards(
-            blockAndState.getBlock(), blockAndState.getState());
+            blockAndState.getBlock(), withActiveValidators(blockAndState.getState()));
     assertThat(result).isEqualTo(SINGLE_SLASHING_REWARD);
+  }
+
+  @Test
+  void calculateSlashingsRewards_shouldCountEachSlashableValidatorOnceInElectra() {
+    final Spec electraSpec = TestSpecFactory.createMinimalElectra();
+    final DataStructureUtil electraData = new DataStructureUtil(electraSpec);
+    final BlockRewardCalculatorUtil electraCalculator = new BlockRewardCalculatorUtil(electraSpec);
+    final UInt64 effectiveBalance = UInt64.valueOf(2_048_000_000_000L);
+    final BeaconState preState =
+        electraData
+            .randomBeaconState()
+            .updated(
+                state -> {
+                  for (int index = 1; index <= 3; index++) {
+                    state
+                        .getValidators()
+                        .set(
+                            index,
+                            electraData
+                                .randomValidator()
+                                .withEffectiveBalance(effectiveBalance)
+                                .withSlashed(index == 3)
+                                .withActivationEpoch(UInt64.ZERO)
+                                .withExitEpoch(FAR_FUTURE_EPOCH)
+                                .withWithdrawableEpoch(FAR_FUTURE_EPOCH));
+                  }
+                });
+    final UInt64 slot = preState.getSlot().increment();
+    final BeaconBlockBodySchema<?> bodySchema =
+        electraSpec.atSlot(slot).getSchemaDefinitions().getBeaconBlockBodySchema();
+
+    // Validator 1 is slashed by the proposer slashing, and validator 3 was slashed before the
+    // block, so the attester slashing slashes only validator 2
+    final BeaconBlock block =
+        electraData
+            .blockBuilder(slot.longValue())
+            .proposerSlashings(
+                bodySchema
+                    .getProposerSlashingsSchema()
+                    .of(electraData.randomProposerSlashing(slot, UInt64.ONE)))
+            .attesterSlashings(
+                bodySchema
+                    .getAttesterSlashingsSchema()
+                    .of(
+                        electraData.randomAttesterSlashing(
+                            slot.longValue(),
+                            UInt64.valueOf(1),
+                            UInt64.valueOf(2),
+                            UInt64.valueOf(3))))
+            .build()
+            .getImmediately();
+
+    // WHISTLEBLOWER_REWARD_QUOTIENT_ELECTRA is 4096
+    final long singleSlashingReward = effectiveBalance.dividedBy(4096).longValue();
+    assertThat(electraCalculator.calculateProposerSlashingsRewards(block, preState))
+        .isEqualTo(singleSlashingReward);
+    assertThat(electraCalculator.calculateAttesterSlashingsRewards(block, preState))
+        .isEqualTo(singleSlashingReward);
   }
 
   @Test
@@ -257,5 +316,19 @@ public class BlockRewardCalculatorUtilTest {
             () -> rewardCalculator.getBlockRewardData(blockContainer, mock(BeaconState.class)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("is pre altair,");
+  }
+
+  // Attester slashings reward only slashable validators, which must be active
+  private static BeaconState withActiveValidators(final BeaconState state) {
+    return state.updated(
+        mutableState -> {
+          for (int index = 0; index < mutableState.getValidators().size(); index++) {
+            mutableState
+                .getValidators()
+                .set(
+                    index,
+                    mutableState.getValidators().get(index).withActivationEpoch(UInt64.ZERO));
+          }
+        });
   }
 }

@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import org.apache.tuweni.bytes.Bytes32;
@@ -29,6 +30,7 @@ import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.constants.Domain;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
@@ -131,6 +133,95 @@ class AttestationStateSelectorTest {
   }
 
   @Test
+  void shouldNotUseHeadStateWhenHeadChainHasBlocksAfterAttestedBlockBeforeShufflingDecision()
+      throws Exception {
+    // The attested block is at the start of epoch 3, and the chain head has blocks after it
+    // in epochs 3 and 4, which change the RANDAO mix that decides the epoch 5 committees.
+    final SignedBlockAndState attestedBlock =
+        chainUpdater.advanceChainUntil(spec.computeStartSlotAtEpoch(UInt64.valueOf(3)));
+    chainUpdater.updateBestBlock(
+        chainUpdater.advanceChainUntil(spec.computeStartSlotAtEpoch(UInt64.valueOf(5)).plus(1)));
+    final UInt64 attestationEpoch = UInt64.valueOf(5);
+    final UInt64 attestationSlot = spec.computeStartSlotAtEpoch(attestationEpoch).plus(2);
+
+    final Optional<BeaconState> result =
+        safeJoin(
+            selector.getStateToValidate(attestationFor(attestationSlot, attestedBlock.getRoot())));
+
+    final UInt64 earliestSlot =
+        spec.getEarliestQueryableSlotForBeaconCommitteeInTargetEpoch(attestationEpoch);
+    final BeaconState expectedState = spec.processSlots(attestedBlock.getState(), earliestSlot);
+    // Any selected state must give the committees of the attested block's chain.
+    result.ifPresent(
+        state ->
+            assertThat(attesterSeed(state, attestationEpoch))
+                .isEqualTo(attesterSeed(expectedState, attestationEpoch)));
+  }
+
+  @Test
+  void shouldUseHeadStateWhenHeadChainHasNoBlockAfterAttestedBlockBeforeShufflingDecision()
+      throws Exception {
+    final SignedBlockAndState attestedBlock =
+        chainUpdater.advanceChainUntil(spec.computeStartSlotAtEpoch(UInt64.valueOf(3)));
+    // The head chain skips the rest of epoch 3, so it shares the epoch 5 committees.
+    chainUpdater.advanceChain(spec.computeStartSlotAtEpoch(UInt64.valueOf(4)));
+    final SignedBlockAndState chainHead =
+        chainUpdater.advanceChainUntil(spec.computeStartSlotAtEpoch(UInt64.valueOf(5)).plus(1));
+    chainUpdater.updateBestBlock(chainHead);
+    final UInt64 attestationEpoch = UInt64.valueOf(5);
+    final UInt64 attestationSlot = spec.computeStartSlotAtEpoch(attestationEpoch).plus(2);
+
+    final Optional<BeaconState> result =
+        safeJoin(
+            selector.getStateToValidate(attestationFor(attestationSlot, attestedBlock.getRoot())));
+
+    assertThat(result).contains(chainHead.getState());
+    final UInt64 earliestSlot =
+        spec.getEarliestQueryableSlotForBeaconCommitteeInTargetEpoch(attestationEpoch);
+    final BeaconState expectedState = spec.processSlots(attestedBlock.getState(), earliestSlot);
+    assertThat(attesterSeed(chainHead.getState(), attestationEpoch))
+        .isEqualTo(attesterSeed(expectedState, attestationEpoch));
+  }
+
+  @Test
+  void shouldNotUseForkHeadStateWhenForkHasBlocksAfterAttestedBlockBeforeShufflingDecision()
+      throws Exception {
+    chainUpdater.updateBestBlock(
+        chainUpdater.advanceChainUntil(spec.computeStartSlotAtEpoch(UInt64.valueOf(3))));
+    final ChainBuilder forkBuilder = chainBuilder.fork();
+    // The canonical chain moves on to epoch 6 without the attested block.
+    chainUpdater.updateBestBlock(
+        chainUpdater.advanceChainUntil(spec.computeStartSlotAtEpoch(UInt64.valueOf(6))));
+
+    // The fork holds the attested block, then blocks in epochs 3 and 4 after it.
+    final SignedBlockAndState attestedBlock =
+        forkBuilder.generateBlockAtSlot(spec.computeStartSlotAtEpoch(UInt64.valueOf(3)).plus(1));
+    chainUpdater.saveBlock(attestedBlock);
+    for (final UInt64 slot :
+        List.of(
+            attestedBlock.getSlot().plus(1),
+            spec.computeStartSlotAtEpoch(UInt64.valueOf(4)),
+            spec.computeStartSlotAtEpoch(UInt64.valueOf(5)).plus(1))) {
+      chainUpdater.saveBlock(forkBuilder.generateBlockAtSlot(slot));
+    }
+    final UInt64 attestationEpoch = UInt64.valueOf(5);
+    final UInt64 attestationSlot = spec.computeStartSlotAtEpoch(attestationEpoch).plus(2);
+
+    final Optional<BeaconState> result =
+        safeJoin(
+            selector.getStateToValidate(attestationFor(attestationSlot, attestedBlock.getRoot())));
+
+    final UInt64 earliestSlot =
+        spec.getEarliestQueryableSlotForBeaconCommitteeInTargetEpoch(attestationEpoch);
+    final BeaconState expectedState = spec.processSlots(attestedBlock.getState(), earliestSlot);
+    // Any selected state must give the committees of the attested block's chain.
+    result.ifPresent(
+        state ->
+            assertThat(attesterSeed(state, attestationEpoch))
+                .isEqualTo(attesterSeed(expectedState, attestationEpoch)));
+  }
+
+  @Test
   void shouldNotRegenerateStateForAttestationsWithTargetWhichIsAlreadyJustified()
       throws ExecutionException, InterruptedException {
     // Advance the chain far enough that the finalized checkpoint isn't usable
@@ -208,6 +299,10 @@ class AttestationStateSelectorTest {
           }
         });
     return result;
+  }
+
+  private Bytes32 attesterSeed(final BeaconState state, final UInt64 epoch) {
+    return spec.getSeed(state, epoch, Domain.BEACON_ATTESTER);
   }
 
   private AttestationData attestationFor(final UInt64 slot, final Bytes32 blockRoot) {
