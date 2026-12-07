@@ -138,7 +138,7 @@ public class ForkChoiceUtil {
       final UInt64 step,
       final UInt64 count) {
     final NavigableMap<UInt64, Bytes32> roots = new TreeMap<>();
-    if(step.isZero()) {
+    if (step.isZero()) {
       throw new IllegalArgumentException("Attempting to retrieve ancestors, but step is zero");
     }
     if (count.isZero()) {
