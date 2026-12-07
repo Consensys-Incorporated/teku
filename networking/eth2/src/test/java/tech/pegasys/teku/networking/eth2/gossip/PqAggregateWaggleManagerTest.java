@@ -25,12 +25,18 @@ import static org.mockito.Mockito.when;
 import java.util.Random;
 import java.util.Set;
 import org.apache.tuweni.bytes.Bytes;
+import org.hyperledger.besu.metrics.prometheus.PrometheusMetricsSystem;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.infrastructure.async.AsyncRunnerFactory;
+import tech.pegasys.teku.infrastructure.async.DefaultAsyncRunnerFactory;
+import tech.pegasys.teku.infrastructure.async.MetricTrackingExecutorFactory;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunnerFactory;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
+import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.encoding.GossipEncoding;
@@ -75,19 +81,10 @@ class PqAggregateWaggleManagerTest {
           spec.computeTimeMillisAtSlot(SLOT, UInt64.ZERO).plus(1_000));
   private final StubAsyncRunner asyncRunner = new StubAsyncRunner(timeProvider);
   private final StubAsyncRunnerFactory asyncRunnerFactory = new StubAsyncRunnerFactory();
+  private final PrometheusMetricsSystem metricsSystem =
+      new PrometheusMetricsSystem(Set.of(TekuMetricCategory.EXECUTOR), true);
 
-  private final PqAggregateWaggleManager manager =
-      new PqAggregateWaggleManager(
-          spec,
-          recentChainData,
-          forkDigest,
-          waggleNetwork,
-          mock(AggregateTrackerChain.class),
-          mock(AggregateTracker.PeerPenalizer.class),
-          listener,
-          asyncRunner,
-          new WaggleAggregateDependencies(
-              OperationProcessor.noop(), asyncRunnerFactory, timeProvider));
+  private final PqAggregateWaggleManager manager = manager(forkDigest, asyncRunnerFactory);
 
   @BeforeEach
   void setUp() {
@@ -95,6 +92,12 @@ class PqAggregateWaggleManagerTest {
     when(waggleNetwork.subscribe(any(), any())).thenReturn(SafeFuture.COMPLETE);
     when(waggleNetwork.unsubscribe(any())).thenReturn(SafeFuture.COMPLETE);
     when(waggleNetwork.getSubscribers(any())).thenReturn(SafeFuture.completedFuture(Set.of()));
+  }
+
+  @AfterEach
+  void tearDown() {
+    // The metrics are registered in a registry all metrics systems share
+    metricsSystem.shutdown();
   }
 
   @Test
@@ -118,15 +121,41 @@ class PqAggregateWaggleManagerTest {
   }
 
   @Test
-  void eachSubscriptionGetsANewTrackerOnAThreadOfItsOwn() {
-    manager.subscribe();
-    manager.subscribe();
-    manager.unsubscribe();
-    manager.subscribe();
-    runEventThreads();
+  void aSecondSubscriptionWorksWithTheMetricsOfARunningNode() {
+    final DefaultAsyncRunnerFactory realAsyncRunnerFactory = realAsyncRunnerFactory();
+    try {
+      final PqAggregateWaggleManager realManager = manager(forkDigest, realAsyncRunnerFactory);
 
-    verify(waggleNetwork, times(2)).subscribe(eq(topic), any());
-    assertThat(asyncRunnerFactory.getStubAsyncRunners()).hasSize(2);
+      realManager.subscribe();
+      realManager.unsubscribe();
+      realManager.subscribe();
+
+      verify(waggleNetwork, times(2)).subscribe(eq(topic), any());
+    } finally {
+      realAsyncRunnerFactory.shutdown();
+    }
+  }
+
+  @Test
+  void theManagersOfTwoForkDigestsCanBeSubscribedAtOnce() {
+    final DefaultAsyncRunnerFactory realAsyncRunnerFactory = realAsyncRunnerFactory();
+    final Bytes4 otherForkDigest = Bytes4.fromHexString("0x05060708");
+    try {
+      manager(forkDigest, realAsyncRunnerFactory).subscribe();
+      manager(otherForkDigest, realAsyncRunnerFactory).subscribe();
+
+      verify(waggleNetwork).subscribe(eq(topic), any());
+      verify(waggleNetwork)
+          .subscribe(
+              eq(
+                  GossipTopics.getTopic(
+                      otherForkDigest,
+                      GossipTopicName.BEACON_AGGREGATE_AND_PROOF,
+                      GossipEncoding.SSZ_SNAPPY)),
+              any());
+    } finally {
+      realAsyncRunnerFactory.shutdown();
+    }
   }
 
   @Test
@@ -171,6 +200,26 @@ class PqAggregateWaggleManagerTest {
     assertThat(header.getProofChunksRoot())
         .isEqualTo(ProofChunks.computeProofChunksRoot(signedAggregate.getMessage().getProof()));
     assertThat(signedHeader.getSignature()).isEqualTo(signedAggregate.getSignature());
+  }
+
+  private PqAggregateWaggleManager manager(
+      final Bytes4 forkDigest, final AsyncRunnerFactory asyncRunnerFactory) {
+    return new PqAggregateWaggleManager(
+        spec,
+        recentChainData,
+        forkDigest,
+        waggleNetwork,
+        mock(AggregateTrackerChain.class),
+        mock(AggregateTracker.PeerPenalizer.class),
+        listener,
+        asyncRunner,
+        new WaggleAggregateDependencies(
+            OperationProcessor.noop(), asyncRunnerFactory, timeProvider));
+  }
+
+  /** A factory whose runners register their metrics, as on a running node. */
+  private DefaultAsyncRunnerFactory realAsyncRunnerFactory() {
+    return AsyncRunnerFactory.createDefault(new MetricTrackingExecutorFactory(metricsSystem));
   }
 
   private void runEventThreads() {

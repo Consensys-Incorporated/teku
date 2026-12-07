@@ -843,8 +843,8 @@ public final class PqMeasurement {
             + " window (cleanUp); cancelled when the header of another aggregate of its slot and"
             + " aggregator is held instead (onHeaderHeld, onHeaderVerified) or a local aggregator"
             + " publishes it (onPublish). A tracker starts when a peer first names an aggregate of"
-            + " an eligible aggregator in the window. Trackers dropped with the topic subscription,"
-            + " at a fork boundary or shutdown, aren't reported.");
+            + " an eligible aggregator in the window. Trackers kept while the topic is not"
+            + " subscribed to are reported the same way; those still open at shutdown aren't.");
     final Map<String, Object> publish = new LinkedHashMap<>();
     publish.put(
         "code_location",

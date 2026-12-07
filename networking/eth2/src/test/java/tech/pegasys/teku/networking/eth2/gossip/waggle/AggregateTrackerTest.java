@@ -739,13 +739,29 @@ class AggregateTrackerTest {
   }
 
   @Test
-  void nothingIsHandledOnceStopped() {
-    node.tracker.stop().finishStackTrace();
+  void nothingArrivesWhileUnsubscribed() {
+    node.tracker.unsubscribe().finishStackTrace();
     network.pump();
 
     announce(peer1, bits(0), 0);
 
     assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
+  }
+
+  @Test
+  void theAggregatesTrackedAreKeptWhileUnsubscribed() {
+    sendAllPieces(peer1, aggregate);
+    node.tracker.unsubscribe().finishStackTrace();
+    network.advance(1_000);
+
+    node.tracker.subscribe().finishStackTrace();
+    network.pump();
+
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(allChunks());
+    assertThat(node.chain.getImported()).hasSize(1);
+    // The peers are back, and are told what we hold
+    assertThat(announcementsTo(peer2)).endsWith(allChunks());
+    assertThat(node.penalties).isEmpty();
   }
 
   // ---- Frames that fail or are lost ------------------------------------------------------------
@@ -805,26 +821,33 @@ class AggregateTrackerTest {
   }
 
   @Test
-  void aStoppedTrackerNoLongerListensForPeers() {
+  void anUnsubscribedTrackerListensForPeersOnlyOnceSubscribedAgain() {
     assertThat(network.hub.endpoint(us).getListenerCount()).isEqualTo(1);
 
-    node.tracker.stop().finishStackTrace();
+    node.tracker.unsubscribe().finishStackTrace();
     network.pump();
-
     assertThat(network.hub.endpoint(us).getListenerCount()).isZero();
+
+    node.tracker.subscribe().finishStackTrace();
+    network.pump();
+    assertThat(network.hub.endpoint(us).getListenerCount()).isEqualTo(1);
   }
 
   @Test
-  void aHeaderCheckThatEndsAfterTheTrackerStoppedIsIgnored() {
+  void aHeaderCheckThatEndsWhileUnsubscribedIsKept() {
     final SafeFuture<InternalValidationResult> check = new SafeFuture<>();
     node.chain.setHeaderCheck(__ -> check);
     sendPiece(peer1, aggregate, 0, true);
 
-    node.tracker.stop().finishStackTrace();
-    check.complete(InternalValidationResult.ACCEPT);
+    node.tracker.unsubscribe().finishStackTrace();
     network.pump();
+    final int framesSent = network.hub.getSent().size();
+    check.complete(InternalValidationResult.ACCEPT);
+    network.advance(1_000);
 
-    assertThat(node.tracker.holdsHeader(aggregate.id())).isFalse();
+    assertThat(node.tracker.holdsHeader(aggregate.id())).isTrue();
+    // It has no peers to push the chunk to while unsubscribed
+    assertThat(network.hub.getSent()).hasSize(framesSent);
   }
 
   // ---- Reporting --------------------------------------------------------------------------------

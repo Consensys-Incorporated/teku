@@ -73,12 +73,17 @@ import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
  * leaves room, it does what Lighthouse's {@code aggregate.rs} does, the other implementation and
  * the peer this one has to get along with.
  *
- * <p>Thread model: all state is confined to {@code eventThread}, which the tracker starts and
- * stops. Waggle callbacks and timers hand over to it at once; the futures of the network and of the
- * chain hand over with {@link EventThread#executeLater}, so that a future that is already complete
- * never runs its continuation in the middle of the code that started it. After every event the
- * tracker requests what became requestable, announces what is due, and sets one timer for the next
- * thing that is due if nothing happens meanwhile.
+ * <p>Thread model: all state is confined to {@code eventThread}, which the tracker starts when it
+ * first subscribes and never stops. Waggle callbacks and timers hand over to it at once; the
+ * futures of the network and of the chain hand over with {@link EventThread#executeLater}, so that
+ * a future that is already complete never runs its continuation in the middle of the code that
+ * started it. After every event the tracker requests what became requestable, announces what is
+ * due, and sets one timer for the next thing that is due if nothing happens meanwhile.
+ *
+ * <p>The tracker can leave the topic and join it again any number of times, and what it knows of
+ * the aggregates in the tracking window stays: peers keep counting what we told them we hold for as
+ * long as an aggregate is tracked, and Lighthouse penalises a request for a chunk we announced.
+ * While it is not subscribed, it has no peers.
  */
 public class AggregateTracker {
   private static final Logger LOG = LogManager.getLogger();
@@ -164,10 +169,14 @@ public class AggregateTracker {
   private final int minAttestationInclusionDelay;
   private final long maximumGossipClockDisparityMillis;
 
-  private volatile boolean stopped;
   private final SubscriptionListener subscriptionListener = new SubscriptionListener();
 
+  // Each change of subscription waits for the one before, as Waggle refuses a second subscription
+  // to a topic
+  private SafeFuture<Void> subscriptionChange = SafeFuture.COMPLETE;
+
   // Confined to the event thread
+  private boolean subscribed;
   private final Map<NodeId, TopicPeer> peers = new HashMap<>();
   private final Map<AggregateId, TrackedAggregate> aggregates = new HashMap<>();
 
@@ -232,25 +241,38 @@ public class AggregateTracker {
     return topic;
   }
 
-  /** Starts the event thread and subscribes to the topic. */
-  public SafeFuture<Void> start() {
+  /** Subscribes to the topic, starting the event thread the first time. */
+  public synchronized SafeFuture<Void> subscribe() {
     eventThread.start();
+    runEvent(() -> subscribed = true);
     network.addSubscriptionListener(subscriptionListener);
-    return network
-        .subscribe(topic, this::onFrame)
-        // Peers that subscribed before we did
-        .thenCompose(__ -> network.getSubscribers(topic))
-        .thenAccept(subscribers -> runEvent(() -> subscribers.forEach(this::onPeerSubscribed)));
+    subscriptionChange =
+        subscriptionChange
+            .exceptionally(__ -> null)
+            .thenCompose(__ -> network.subscribe(topic, this::onFrame))
+            // Peers that subscribed before we did
+            .thenCompose(__ -> network.getSubscribers(topic))
+            .thenAccept(
+                subscribers ->
+                    runEvent(
+                        () -> {
+                          if (subscribed) {
+                            subscribers.forEach(this::onPeerSubscribed);
+                          }
+                        }));
+    return subscriptionChange;
   }
 
   /**
-   * Unsubscribes from the topic and stops the event thread; the tracker cannot start again. An
-   * event already on its way when it stops is dropped.
+   * Unsubscribes from the topic. The aggregates tracked are kept, and every peer is taken as gone
+   * until the next subscription.
    */
-  public SafeFuture<Void> stop() {
-    stopped = true;
+  public synchronized SafeFuture<Void> unsubscribe() {
     network.removeSubscriptionListener(subscriptionListener);
-    return network.unsubscribe(topic).alwaysRun(eventThread::stop);
+    runEvent(this::onUnsubscribed);
+    subscriptionChange =
+        subscriptionChange.exceptionally(__ -> null).thenCompose(__ -> network.unsubscribe(topic));
+    return subscriptionChange;
   }
 
   /**
@@ -304,15 +326,10 @@ public class AggregateTracker {
   }
 
   private void runLater(final Runnable event) {
-    if (!stopped) {
-      eventThread.executeLater(() -> handleEvent(event));
-    }
+    eventThread.executeLater(() -> handleEvent(event));
   }
 
   private void handleEvent(final Runnable event) {
-    if (stopped) {
-      return;
-    }
     event.run();
     afterEvent();
   }
@@ -423,9 +440,15 @@ public class AggregateTracker {
     }
   }
 
+  /** A late call of the subscription listener may still bring a peer, which is not kept. */
+  private void onUnsubscribed() {
+    subscribed = false;
+    List.copyOf(peers.keySet()).forEach(this::onPeerUnsubscribed);
+  }
+
   /** Tells a new peer what we hold, and pushes it the chunks not pushed to enough peers yet. */
   private void onPeerSubscribed(final NodeId peer) {
-    if (peers.containsKey(peer)) {
+    if (!subscribed || peers.containsKey(peer)) {
       return;
     }
     peers.put(peer, new TopicPeer());

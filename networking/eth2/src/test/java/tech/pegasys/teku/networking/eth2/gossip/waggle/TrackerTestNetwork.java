@@ -122,7 +122,7 @@ class TrackerTestNetwork {
     final Node node = new Node(new MockNodeId(id), seed);
     nodes.add(node);
     topic = node.tracker.getTopic();
-    node.tracker.start().finishStackTrace();
+    node.tracker.subscribe().finishStackTrace();
     pump();
     return node;
   }

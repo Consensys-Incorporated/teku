@@ -41,8 +41,9 @@ import tech.pegasys.teku.storage.client.RecentChainData;
  * aggregates of one fork digest travel over Waggle, in chunks, and the {@code
  * beacon_aggregate_and_proof} gossip topic is neither subscribed to nor published on.
  *
- * <p>A tracker cannot start again once stopped, so each subscription gets a new one, with its own
- * event thread; what the previous one tracked is dropped with it.
+ * <p>One tracker serves every subscription, so that what it knows of the aggregates in the tracking
+ * window outlives an unsubscription, as when the head goes optimistic for a while. Its event thread
+ * is named after the fork digest: the executor metrics of a running node refuse a name twice.
  */
 public class PqAggregateWaggleManager implements GossipManager {
   private static final Logger LOG = LogManager.getLogger();
@@ -57,7 +58,9 @@ public class PqAggregateWaggleManager implements GossipManager {
   private final AsyncRunner asyncRunner;
   private final WaggleAggregateDependencies dependencies;
 
+  // Made on the first subscription, as the genesis time may not be known before
   private AggregateTracker tracker;
+  private boolean subscribed;
 
   public PqAggregateWaggleManager(
       final Spec spec,
@@ -82,37 +85,42 @@ public class PqAggregateWaggleManager implements GossipManager {
 
   @Override
   public synchronized void subscribe() {
-    if (tracker != null) {
+    if (subscribed) {
       return;
     }
-    final AggregateTracker newTracker =
-        new AggregateTracker(
-            spec,
-            recentChainData.getGenesisTime(),
-            forkDigest,
-            waggleNetwork,
-            chain,
-            penalizer,
-            dependencies.timeProvider(),
-            asyncRunner,
-            new AsyncRunnerEventThread("pq_aggregate_waggle", dependencies.asyncRunnerFactory()),
-            new Random(),
-            listener);
-    tracker = newTracker;
-    newTracker
-        .start()
+    subscribed = true;
+    if (tracker == null) {
+      tracker =
+          new AggregateTracker(
+              spec,
+              recentChainData.getGenesisTime(),
+              forkDigest,
+              waggleNetwork,
+              chain,
+              penalizer,
+              dependencies.timeProvider(),
+              asyncRunner,
+              new AsyncRunnerEventThread(
+                  "pq_aggregate_waggle_" + forkDigest.toUnprefixedHexString(),
+                  dependencies.asyncRunnerFactory()),
+              new Random(),
+              listener);
+    }
+    final AggregateTracker subscribing = tracker;
+    subscribing
+        .subscribe()
         .finish(
             error ->
-                LOG.error("Unable to subscribe to Waggle topic {}", newTracker.getTopic(), error));
+                LOG.error("Unable to subscribe to Waggle topic {}", subscribing.getTopic(), error));
   }
 
   @Override
   public synchronized void unsubscribe() {
-    if (tracker == null) {
+    if (!subscribed) {
       return;
     }
-    tracker.stop().finishStackTrace();
-    tracker = null;
+    subscribed = false;
+    tracker.unsubscribe().finishStackTrace();
   }
 
   /**
@@ -125,7 +133,7 @@ public class PqAggregateWaggleManager implements GossipManager {
         .filter(__ -> validatableAttestation.markGossiped())
         .ifPresent(
             signedAggregate -> {
-              if (tracker == null) {
+              if (!subscribed) {
                 LOG.debug(
                     "Not publishing aggregate of slot {}: not subscribed to the Waggle topic",
                     signedAggregate.getMessage().getAggregate().getData().getSlot());
