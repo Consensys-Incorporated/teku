@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
 import tech.pegasys.teku.spec.Spec;
@@ -55,10 +56,12 @@ class PqAggregateTrackerChainTest {
         aggregatesProcessed.add(attestation);
         return SafeFuture.completedFuture(InternalValidationResult.IGNORE);
       };
+  private final StubAsyncRunner asyncRunner = new StubAsyncRunner();
   private PqAggregateTrackerChain chain = createChain();
 
   private PqAggregateTrackerChain createChain() {
-    return new PqAggregateTrackerChain(spec, recentChainData, headerProcessor, aggregateProcessor);
+    return new PqAggregateTrackerChain(
+        spec, recentChainData, headerProcessor, aggregateProcessor, asyncRunner);
   }
 
   @Test
@@ -107,8 +110,14 @@ class PqAggregateTrackerChainTest {
     final SignedAggregateHeader signedHeader =
         util.aggregate(slot, UInt64.valueOf(3), 640, 1).signedHeader();
 
-    assertThat(chain.validateHeader(signedHeader))
-        .isCompletedWithValue(InternalValidationResult.ACCEPT);
+    final SafeFuture<InternalValidationResult> result = chain.validateHeader(signedHeader);
+
+    // The tracker's thread goes on with the other aggregates meanwhile
+    assertThat(headersChecked).isEmpty();
+    assertThat(result).isNotDone();
+
+    asyncRunner.executeQueuedActions();
+    assertThat(result).isCompletedWithValue(InternalValidationResult.ACCEPT);
     assertThat(headersChecked).containsExactly(signedHeader);
   }
 
@@ -118,11 +127,15 @@ class PqAggregateTrackerChainTest {
         new ProofBroadcastTestUtil(spec).aggregate(slot, UInt64.valueOf(3), 640, 1);
     final SignedAggregateHeader signedHeader = aggregate.signedHeader();
 
-    assertThat(
-            chain.importAggregate(
-                signedHeader, aggregate.proof(), PqMeasurement.WaggleTracking.NOOP))
-        .isCompletedWithValue(InternalValidationResult.IGNORE);
+    final SafeFuture<InternalValidationResult> result =
+        chain.importAggregate(signedHeader, aggregate.proof(), PqMeasurement.WaggleTracking.NOOP);
 
+    // The tracker's thread goes on with the other aggregates while the proof is verified
+    assertThat(aggregatesProcessed).isEmpty();
+    assertThat(result).isNotDone();
+
+    asyncRunner.executeQueuedActions();
+    assertThat(result).isCompletedWithValue(InternalValidationResult.IGNORE);
     assertThat(aggregatesProcessed).hasSize(1);
     final ValidatableAttestation processed = aggregatesProcessed.getFirst();
     assertThat(processed.isPqAggregateHeaderVerified()).isTrue();

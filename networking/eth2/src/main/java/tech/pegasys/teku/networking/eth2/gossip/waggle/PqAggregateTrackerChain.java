@@ -15,6 +15,7 @@ package tech.pegasys.teku.networking.eth2.gossip.waggle;
 
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -37,22 +38,29 @@ import tech.pegasys.teku.storage.client.RecentChainData;
  * The {@link AggregateTrackerChain} of a running node: the head state for aggregator eligibility,
  * the PQ aggregate validator for headers, and the gossip aggregate processor for completed
  * aggregates.
+ *
+ * <p>Headers and aggregates are handed to their processors on {@code asyncRunner}, as gossip hands
+ * its messages over: the XMSS signature and the STARK proof are verified there, and the tracker's
+ * thread goes on with the chunks, requests and timers of the other aggregates.
  */
 public class PqAggregateTrackerChain implements AggregateTrackerChain {
   private final Spec spec;
   private final RecentChainData recentChainData;
   private final OperationProcessor<SignedAggregateHeader> headerProcessor;
   private final OperationProcessor<ValidatableAttestation> aggregateProcessor;
+  private final AsyncRunner asyncRunner;
 
   public PqAggregateTrackerChain(
       final Spec spec,
       final RecentChainData recentChainData,
       final OperationProcessor<SignedAggregateHeader> headerProcessor,
-      final OperationProcessor<ValidatableAttestation> aggregateProcessor) {
+      final OperationProcessor<ValidatableAttestation> aggregateProcessor,
+      final AsyncRunner asyncRunner) {
     this.spec = spec;
     this.recentChainData = recentChainData;
     this.headerProcessor = headerProcessor;
     this.aggregateProcessor = aggregateProcessor;
+    this.asyncRunner = asyncRunner;
   }
 
   /**
@@ -97,7 +105,7 @@ public class PqAggregateTrackerChain implements AggregateTrackerChain {
   @Override
   public SafeFuture<InternalValidationResult> validateHeader(
       final SignedAggregateHeader signedHeader) {
-    return headerProcessor.process(signedHeader, Optional.empty());
+    return asyncRunner.runAsync(() -> headerProcessor.process(signedHeader, Optional.empty()));
   }
 
   /**
@@ -107,6 +115,13 @@ public class PqAggregateTrackerChain implements AggregateTrackerChain {
    */
   @Override
   public SafeFuture<InternalValidationResult> importAggregate(
+      final SignedAggregateHeader signedHeader,
+      final Bytes proof,
+      final PqMeasurement.WaggleTracking tracking) {
+    return asyncRunner.runAsync(() -> processAggregate(signedHeader, proof, tracking));
+  }
+
+  private SafeFuture<InternalValidationResult> processAggregate(
       final SignedAggregateHeader signedHeader,
       final Bytes proof,
       final PqMeasurement.WaggleTracking tracking) {

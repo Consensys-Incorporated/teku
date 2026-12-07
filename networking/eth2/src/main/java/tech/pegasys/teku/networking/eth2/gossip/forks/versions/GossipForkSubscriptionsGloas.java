@@ -204,7 +204,11 @@ public class GossipForkSubscriptionsGloas extends GossipForkSubscriptionsFulu {
             forkDigest,
             waggleNetwork,
             new PqAggregateTrackerChain(
-                spec, recentChainData, dependencies.headerProcessor(), waggleAggregateProcessor),
+                spec,
+                recentChainData,
+                dependencies.headerProcessor(),
+                waggleAggregateProcessor,
+                asyncRunner),
             new ReputationAggregatePenalizer(discoveryNetwork, metricsSystem),
             new PqAggregateWaggleMetrics(metricsSystem),
             asyncRunner,
