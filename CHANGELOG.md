@@ -16,6 +16,7 @@
 - A valid block is no longer rejected after a peer served a copy of it with an invalid proposer signature. Previously the badly signed copy failed import and marked the block itself as invalid.
 - An attester slashing gossiped again after a slashing of more than 10,000 validators was accepted is now ignored. The set of seen attester slashing indices could not hold all indices of such a slashing.
 - `DataColumnSidecarsByRange` requests with an empty column list now get an empty response, whatever their count.
+- Slashing a validator now also clears the cached list of active unslashed effective balances of the state, so fork choice no longer counts a validator slashed in the first block of an epoch when that block's state becomes the justified state. [#11877](https://github.com/Consensys-Incorporated/teku/issues/11877)
 - Data column sidecars rebuilt by reconstruction are now recorded as seen for gossip, so a later gossip copy of the same column is ignored instead of verified and forwarded again.
 - The block rewards API (`/eth/v1/beacon/rewards/blocks/{block_id}`) now computes the rewards of a non-canonical block on its parent's state instead of the canonical chain's state.
 - The block rewards API (`/eth/v1/beacon/rewards/blocks/{block_id}`) now reports slashing rewards with the Electra whistleblower reward quotient from Electra on, and counts an attester slashing index only if it is slashable and not already slashed earlier in the block.
