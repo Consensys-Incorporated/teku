@@ -32,6 +32,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import tech.pegasys.teku.infrastructure.http.ResponseSizeLimitInterceptor;
 import tech.pegasys.teku.validator.api.ValidatorConfig;
 
 class RemoteBeaconNodeApiResponseSizeTest {
@@ -71,9 +72,9 @@ class RemoteBeaconNodeApiResponseSizeTest {
             RemoteBeaconNodeApi.createOkHttpClient(List.of(server.url("/")), 64),
             maxEventSizeMegabytes);
 
-    assertThat(client.interceptors()).noneMatch(RestResponseSizeLimitInterceptor.class::isInstance);
+    assertThat(client.interceptors()).noneMatch(ResponseSizeLimitInterceptor.class::isInstance);
     assertThat(client.networkInterceptors())
-        .noneMatch(RestResponseSizeLimitInterceptor.class::isInstance);
+        .noneMatch(ResponseSizeLimitInterceptor.class::isInstance);
     try (final Response response = client.newCall(request()).execute()) {
       assertThat(response.body().source().readUtf8(5)).isEqualTo("small");
     }
@@ -95,9 +96,9 @@ class RemoteBeaconNodeApiResponseSizeTest {
         new MockResponse().setBody("small").setHeader("Content-Length", MAX_RESPONSE_BYTES + 1));
     final OkHttpClient client = RemoteBeaconNodeApi.createOkHttpClient(List.of(server.url("/")), 0);
 
-    assertThat(client.interceptors()).noneMatch(RestResponseSizeLimitInterceptor.class::isInstance);
+    assertThat(client.interceptors()).noneMatch(ResponseSizeLimitInterceptor.class::isInstance);
     assertThat(client.networkInterceptors())
-        .noneMatch(RestResponseSizeLimitInterceptor.class::isInstance);
+        .noneMatch(ResponseSizeLimitInterceptor.class::isInstance);
     try (final Response response = client.newCall(request()).execute()) {
       assertThat(response.body().source().readUtf8(5)).isEqualTo("small");
     }
@@ -192,7 +193,7 @@ class RemoteBeaconNodeApiResponseSizeTest {
 
   private OkHttpClient limitedClient(final int maxMegabytes) {
     return new OkHttpClient.Builder()
-        .addInterceptor(new RestResponseSizeLimitInterceptor(maxMegabytes))
+        .addInterceptor(new ResponseSizeLimitInterceptor(maxMegabytes, "Beacon Node API"))
         .build();
   }
 
