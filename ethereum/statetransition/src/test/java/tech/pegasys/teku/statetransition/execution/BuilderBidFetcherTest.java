@@ -142,6 +142,7 @@ public class BuilderBidFetcherTest {
               builderConfig,
               dataStructureUtil.randomBytes32(),
               dataStructureUtil.randomBytes32(),
+              emptyParentExecutionRequests(),
               blockProductionPerformance);
 
       assertThat(SafeFutureAssert.safeJoin(result)).map(RemoteBid::bid).containsExactly(bid);
