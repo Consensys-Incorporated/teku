@@ -50,7 +50,10 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
   private final ValidatorApiChannel validatorApiChannel;
   private final ForkProvider forkProvider;
 
-  /** Preferences the beacon node accepted, until their proposal slot starts. */
+  /**
+   * Preferences the beacon node accepted, or that are being published, until their proposal slot
+   * starts.
+   */
   private final Set<PublishedPreferences> publishedPreferences = ConcurrentHashMap.newKeySet();
 
   public ProposerPreferencesPublisher(
@@ -78,13 +81,15 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
 
     // Duties are reloaded whenever the beacon node reports a dependent root they do not expect,
     // often to the same dependent root. Gossip accepts preferences once per proposal slot and
-    // dependent root, so those already published need not be signed and sent again
+    // dependent root, so those already published, or being published by an overlapping reload,
+    // need not be signed and sent again. Reserving them here, before signing, stops overlapping
+    // reloads both signing them; any the beacon node does not accept are released below
     publishedPreferences.removeIf(published -> hasStarted(published.proposalSlot()));
     final List<ProposerDuty> unpublishedDuties =
         ownedProposerDuties.stream()
             .filter(
                 duty ->
-                    !publishedPreferences.contains(
+                    publishedPreferences.add(
                         new PublishedPreferences(duty.getSlot(), dependentRoot)))
             .toList();
     if (unpublishedDuties.isEmpty()) {
@@ -93,6 +98,7 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
     }
 
     final ProposerPreferencesUtil preferencesUtil = spec.getProposerPreferencesUtil(epoch);
+    final Set<PublishedPreferences> accepted = ConcurrentHashMap.newKeySet();
 
     return forkProvider
         .getForkInfo(unpublishedDuties.getFirst().getSlot())
@@ -112,10 +118,26 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
                         // signing can take long enough for a proposal slot to start
                         .filter(
                             preferences -> !hasStarted(preferences.getMessage().getProposalSlot()))
-                        .toList()));
+                        .toList(),
+                    accepted))
+        .alwaysRun(
+            () ->
+                unpublishedDuties.stream()
+                    .map(duty -> new PublishedPreferences(duty.getSlot(), dependentRoot))
+                    .filter(reserved -> !accepted.contains(reserved))
+                    .forEach(publishedPreferences::remove));
   }
 
-  private SafeFuture<Void> sendPreferences(final List<SignedProposerPreferences> preferencesList) {
+  @Override
+  public void onPossibleMissedEvents() {
+    // The beacon node may have restarted, losing the preferences it held, or the validator client
+    // may have failed over to another beacon node, so publish them again when duties are reloaded
+    publishedPreferences.clear();
+  }
+
+  private SafeFuture<Void> sendPreferences(
+      final List<SignedProposerPreferences> preferencesList,
+      final Set<PublishedPreferences> accepted) {
     if (preferencesList.isEmpty()) {
       return SafeFuture.COMPLETE;
     }
@@ -131,7 +153,7 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
               for (int i = 0; i < preferencesList.size(); i++) {
                 if (!rejectedIndices.contains(i)) {
                   final ProposerPreferences preferences = preferencesList.get(i).getMessage();
-                  publishedPreferences.add(
+                  accepted.add(
                       new PublishedPreferences(
                           preferences.getProposalSlot(), preferences.getDependentRoot()));
                 }

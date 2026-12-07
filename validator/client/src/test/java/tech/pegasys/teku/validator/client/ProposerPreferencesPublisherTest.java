@@ -381,6 +381,67 @@ public class ProposerPreferencesPublisherTest {
                 assertThat(preferences.getMessage().getProposalSlot()).isEqualTo(slot.plus(1)));
   }
 
+  @TestTemplate
+  void shouldNotSignAgainWhenDutiesAreReloadedWhileSigning(final SpecContext specContext) {
+    setUp(specContext);
+    final UInt64 epoch = UInt64.valueOf(6);
+    final UInt64 slot = spec.computeStartSlotAtEpoch(epoch);
+    final SafeFuture<BLSSignature> signature = new SafeFuture<>();
+    when(signer.signProposerPreferences(any(), any())).thenReturn(signature);
+    final ProposerDuties duties =
+        new ProposerDuties(
+            dataStructureUtil.randomBytes32(),
+            List.of(new ProposerDuty(publicKey, 42, slot)),
+            false);
+
+    publisher.onProposerDutiesLoaded(epoch, duties);
+    publisher.onProposerDutiesLoaded(epoch, duties);
+    signature.complete(dataStructureUtil.randomSignature());
+
+    verify(signer).signProposerPreferences(any(), any());
+    verify(validatorApiChannel).sendSignedProposerPreferences(anyList());
+  }
+
+  @TestTemplate
+  void shouldRepublishPreferencesWhenSigningFailed(final SpecContext specContext) {
+    setUp(specContext);
+    final UInt64 epoch = UInt64.valueOf(6);
+    final UInt64 slot = spec.computeStartSlotAtEpoch(epoch);
+    when(signer.signProposerPreferences(any(), any()))
+        .thenReturn(SafeFuture.failedFuture(new IllegalStateException("signer unavailable")))
+        .thenReturn(SafeFuture.completedFuture(dataStructureUtil.randomSignature()));
+    final ProposerDuties duties =
+        new ProposerDuties(
+            dataStructureUtil.randomBytes32(),
+            List.of(new ProposerDuty(publicKey, 42, slot)),
+            false);
+
+    publisher.onProposerDutiesLoaded(epoch, duties);
+    verify(validatorApiChannel, never()).sendSignedProposerPreferences(anyList());
+
+    publisher.onProposerDutiesLoaded(epoch, duties);
+    verify(validatorApiChannel).sendSignedProposerPreferences(anyList());
+  }
+
+  @TestTemplate
+  void shouldRepublishPreferencesAfterPossibleMissedEvents(final SpecContext specContext) {
+    setUp(specContext);
+    final UInt64 epoch = UInt64.valueOf(6);
+    final UInt64 slot = spec.computeStartSlotAtEpoch(epoch);
+    final ProposerDuties duties =
+        new ProposerDuties(
+            dataStructureUtil.randomBytes32(),
+            List.of(new ProposerDuty(publicKey, 42, slot)),
+            false);
+
+    publisher.onProposerDutiesLoaded(epoch, duties);
+    // e.g. the beacon node restarted, losing the preferences it held
+    publisher.onPossibleMissedEvents();
+    publisher.onProposerDutiesLoaded(epoch, duties);
+
+    verify(validatorApiChannel, times(2)).sendSignedProposerPreferences(anyList());
+  }
+
   private List<SignedProposerPreferences> capturePublishedPreferences() {
     @SuppressWarnings("unchecked")
     final ArgumentCaptor<List<SignedProposerPreferences>> captor =
