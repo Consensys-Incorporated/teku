@@ -138,7 +138,7 @@ public class ForkChoiceUtil {
       final UInt64 step,
       final UInt64 count) {
     final NavigableMap<UInt64, Bytes32> roots = new TreeMap<>();
-    if (count.isLessThanOrEqualTo(UInt64.ZERO)) {
+    if (count.isZero()) {
       return roots;
     }
     // minus(ONE) from count because the start block is included
