@@ -68,7 +68,10 @@ jobs:
 
       # JDK 25 plus the shared read-only Gradle home cache, so dependencies are not re-downloaded
       - name: Prepare
-        uses: ./.github/actions/prepare
+        uses: Consensys-Incorporated/github-actions/java-setup-gradle@12cf433a98cb1af1612fc99e9f4021ed70b8f0fd # feat/java-actions-for-teku, repin to the release
+        with:
+          cache-key: teku-ci
+          cache-read-only: 'true'
 
       # Initializes the CodeQL tools for scanning.
       # 4

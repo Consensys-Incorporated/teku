@@ -142,7 +142,10 @@ jobs:
           fetch-tags: true
 
       - name: Prepare
-        uses: ./.github/actions/prepare
+        uses: Consensys-Incorporated/github-actions/java-setup-gradle@12cf433a98cb1af1612fc99e9f4021ed70b8f0fd # feat/java-actions-for-teku, repin to the release
+        with:
+          cache-key: teku-ci
+          cache-read-only: 'true'
 
       - name: Download assemble-output
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -222,7 +225,7 @@ jobs:
 
       - name: Merge JUnit XML for ${{ inputs.stage_name }}
         if: always()
-        uses: ./.github/actions/merge-junit-xml
+        uses: Consensys-Incorporated/github-actions/java-merge-junit-xml@12cf433a98cb1af1612fc99e9f4021ed70b8f0fd # feat/java-actions-for-teku, repin to the release
         with:
           output: build/test-results/merged/TEST-${{ inputs.stage_key }}-${{ matrix.shard }}.xml
 
