@@ -386,6 +386,40 @@ class AggregateAttestationValidatorPqTest {
   }
 
   @Test
+  void anAggregateOfASlotFarAheadIsIgnoredBeforeAnyStateIsSelected() {
+    final GossipValidationHelper helper = spy(gossipValidationHelper);
+    final AggregateAttestationValidatorPq checked =
+        new AggregateAttestationValidatorPq(spec, attestationValidator, helper, false);
+    // Slot and target moved ahead together, on the head block
+    final UInt64 farSlot = head.getSlot().plus(spec.getSlotsPerEpoch(head.getSlot()) * 1_000L);
+    final SignedAggregateAndProofPq signed =
+        signedAggregate(aggregator(), aggregatorLeaf(), atSlot(farSlot));
+
+    final InternalValidationResult result = safeJoin(checked.validate(signed, validatable(signed)));
+
+    assertThat(result.isIgnore()).describedAs(result.toString()).isTrue();
+    verify(helper, never()).getStateForAttestationValidation(any());
+    verify(helper, never()).getHeadStateAtEpoch(any());
+  }
+
+  @Test
+  void anAggregateOfASlotFarBehindIsIgnoredBeforeAnyStateIsSelected() {
+    final GossipValidationHelper helper = spy(gossipValidationHelper);
+    final AggregateAttestationValidatorPq checked =
+        new AggregateAttestationValidatorPq(spec, attestationValidator, helper, false);
+    final SignedAggregateAndProofPq signed = signedAggregate(aggregator(), aggregatorLeaf());
+    storageSystem
+        .chainUpdater()
+        .setCurrentSlot(head.getSlot().plus(spec.getSlotsPerEpoch(head.getSlot()) * 1_000L));
+
+    final InternalValidationResult result = safeJoin(checked.validate(signed, validatable(signed)));
+
+    assertThat(result.isIgnore()).describedAs(result.toString()).isTrue();
+    verify(helper, never()).getStateForAttestationValidation(any());
+    verify(helper, never()).getHeadStateAtEpoch(any());
+  }
+
+  @Test
   void aHeaderIsCheckedAgainstTheHeadStateThoughTheBlockItVotesForIsNotImportedYet() {
     final SignedAggregateAndProofPq signed =
         signedAggregate(aggregator(), aggregatorLeaf(), votingForAnUnknownBlock());
@@ -417,6 +451,17 @@ class AggregateAttestationValidatorPqTest {
         Bytes32.fromHexString("0x1234"),
         data.getSource(),
         data.getTarget());
+  }
+
+  /** The attestation data of the head, moved to {@code slot} and the target to its epoch. */
+  private AttestationData atSlot(final UInt64 slot) {
+    final AttestationData data = attestationData();
+    return new AttestationData(
+        slot,
+        data.getIndex(),
+        data.getBeaconBlockRoot(),
+        data.getSource(),
+        new Checkpoint(spec.computeEpochAtSlot(slot), head.getRoot()));
   }
 
   /** The attestation data of the head, with a target far in the future on the head block. */

@@ -45,6 +45,7 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadca
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
+import tech.pegasys.teku.spec.logic.common.util.AttestationUtil.SlotInclusionGossipValidationResult;
 import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
@@ -198,6 +199,20 @@ public class AggregateAttestationValidatorPq {
     }
     if (!isTargetEpochOfSlot(data)) {
       return completedFuture(reject("Attestation epoch does not match target epoch"));
+    }
+    // [IGNORE] Not from a future slot beyond the clock disparity, and of the current or previous
+    // epoch. Checked before any state is selected, as the state follows the slot. One about to
+    // start goes on, to be verified and kept for its slot (SAVE_FOR_FUTURE) by the checks shared
+    // with single attestations.
+    if (spec.atSlot(data.getSlot())
+        .getAttestationUtil()
+        .performSlotInclusionGossipValidation(
+            aggregate,
+            gossipValidationHelper.getGenesisTime(),
+            gossipValidationHelper.getCurrentTimeMillis())
+        .filter(result -> result == SlotInclusionGossipValidationResult.IGNORE)
+        .isPresent()) {
+      return completedFuture(ignore("Aggregate is not from the current or previous epoch"));
     }
 
     // [IGNORE] A valid aggregate with a superset of aggregation bits has not already been seen
