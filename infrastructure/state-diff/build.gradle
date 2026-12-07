@@ -1,0 +1,12 @@
+dependencies {
+	api project(':infrastructure:ssz')
+	api project(':infrastructure:unsigned')
+
+	api 'io.consensys.tuweni:tuweni-bytes'
+	api 'it.unimi.dsi:fastutil'
+
+	implementation 'io.airlift:aircompressor-v3'
+
+	testImplementation project(':infrastructure:crypto')
+	testImplementation testFixtures(project(':infrastructure:ssz'))
+}

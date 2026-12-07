@@ -83,7 +83,8 @@ class EpochAttestationRewardsCalculatorTest {
     expectedMaximumReward.addHead(7);
 
     when(beaconStateAccessorsAltair.getBaseRewardPerIncrement(any())).thenReturn(UInt64.ONE);
-    when(specConfig.getEffectiveBalanceIncrement()).thenReturn(UInt64.ONE);
+    when(specConfig.getEffectiveBalanceIncrement()).thenReturn(ETH_TO_GWEI);
+    when(specConfig.getMaxEffectiveBalance()).thenReturn(ETH_TO_GWEI.times(32));
 
     final BeaconState beaconState = dataStructureUtil.randomBeaconState();
     final SszList<Validator> validators = beaconState.getValidators();
@@ -93,10 +94,10 @@ class EpochAttestationRewardsCalculatorTest {
     when(validatorStatus.isEligibleValidator()).thenReturn(true);
 
     final TotalBalances totalBalances = mock(TotalBalances.class);
-    when(totalBalances.getPreviousEpochHeadAttesters()).thenReturn(UInt64.ONE);
-    when(totalBalances.getPreviousEpochSourceAttesters()).thenReturn(UInt64.ONE);
-    when(totalBalances.getPreviousEpochTargetAttesters()).thenReturn(UInt64.ONE);
-    when(totalBalances.getCurrentEpochActiveValidators()).thenReturn(UInt64.ONE);
+    when(totalBalances.getPreviousEpochHeadAttesters()).thenReturn(ETH_TO_GWEI);
+    when(totalBalances.getPreviousEpochSourceAttesters()).thenReturn(ETH_TO_GWEI);
+    when(totalBalances.getPreviousEpochTargetAttesters()).thenReturn(ETH_TO_GWEI);
+    when(totalBalances.getCurrentEpochActiveValidators()).thenReturn(ETH_TO_GWEI);
 
     final ValidatorStatuses validatorStatuses =
         new ValidatorStatuses(List.of(validatorStatus), totalBalances);
@@ -105,6 +106,94 @@ class EpochAttestationRewardsCalculatorTest {
     calculator = new EpochAttestationRewardsCalculator(specVersion, beaconState, validatorPubKeys);
 
     assertThat(calculator.idealAttestationRewards().get(32)).isEqualTo(expectedMaximumReward);
+  }
+
+  /*
+   get_base_reward divides the effective balance by EFFECTIVE_BALANCE_INCREMENT. With an increment
+   of 2 ETH, 32 ETH is 16 increments, so with a base reward of 1 Gwei per increment and one fully
+   participating increment the ideal rewards for 32 ETH are:
+   - Timely Target: 16 * 26 / 64 = 6
+   - Timely Source: 16 * 14 / 64 = 3
+   - Timely Head: 16 * 14 / 64 = 3
+  */
+  @Test
+  public void idealAttestationRewardsShouldUseEffectiveBalanceIncrement() {
+    final UInt64 effectiveBalanceIncrement = ETH_TO_GWEI.times(2);
+    when(beaconStateAccessorsAltair.getBaseRewardPerIncrement(any())).thenReturn(UInt64.ONE);
+    when(specConfig.getEffectiveBalanceIncrement()).thenReturn(effectiveBalanceIncrement);
+    when(specConfig.getMaxEffectiveBalance()).thenReturn(ETH_TO_GWEI.times(32));
+
+    final IdealAttestationReward expectedReward = new IdealAttestationReward(ETH_TO_GWEI.times(32));
+    expectedReward.addTarget(6);
+    expectedReward.addSource(3);
+    expectedReward.addHead(3);
+
+    final BeaconState beaconState = dataStructureUtil.randomBeaconState();
+    final ValidatorStatus validatorStatus = mock(ValidatorStatus.class);
+    when(validatorStatus.isEligibleValidator()).thenReturn(true);
+
+    final TotalBalances totalBalances = mock(TotalBalances.class);
+    when(totalBalances.getPreviousEpochHeadAttesters()).thenReturn(effectiveBalanceIncrement);
+    when(totalBalances.getPreviousEpochSourceAttesters()).thenReturn(effectiveBalanceIncrement);
+    when(totalBalances.getPreviousEpochTargetAttesters()).thenReturn(effectiveBalanceIncrement);
+    when(totalBalances.getCurrentEpochActiveValidators()).thenReturn(effectiveBalanceIncrement);
+
+    final ValidatorStatuses validatorStatuses =
+        new ValidatorStatuses(List.of(validatorStatus), totalBalances);
+    when(validatorStatusFactory.createValidatorStatuses(any())).thenReturn(validatorStatuses);
+
+    final List<String> validatorPubKeys =
+        List.of(beaconState.getValidators().get(0).getPublicKey().toHexString());
+
+    calculator = new EpochAttestationRewardsCalculator(specVersion, beaconState, validatorPubKeys);
+
+    assertThat(calculator.idealAttestationRewards().get(32)).isEqualTo(expectedReward);
+  }
+
+  /*
+   From Electra the maximum effective balance is 2048 ETH. With one fully participating validator
+   at that balance and a base reward of 1 Gwei per increment, the ideal rewards for 2048 ETH are:
+   - Timely Target: 2048 * 26 / 64 = 832
+   - Timely Source: 2048 * 14 / 64 = 448
+   - Timely Head: 2048 * 14 / 64 = 448
+  */
+  @Test
+  public void idealAttestationRewardsShouldCoverMaximumEffectiveBalanceElectra() {
+    final SpecConfig specConfigElectra =
+        TestSpecFactory.createMainnetElectra().getGenesisSpecConfig();
+    when(specVersion.getConfig()).thenReturn(specConfigElectra);
+    when(beaconStateAccessorsAltair.getBaseRewardPerIncrement(any())).thenReturn(UInt64.ONE);
+
+    final UInt64 maxEffectiveBalance = ETH_TO_GWEI.times(2048);
+    final IdealAttestationReward expectedMaximumReward =
+        new IdealAttestationReward(maxEffectiveBalance);
+    expectedMaximumReward.addTarget(832);
+    expectedMaximumReward.addSource(448);
+    expectedMaximumReward.addHead(448);
+
+    final BeaconState beaconState = dataStructureUtil.randomBeaconState();
+    final ValidatorStatus validatorStatus = mock(ValidatorStatus.class);
+    when(validatorStatus.isEligibleValidator()).thenReturn(true);
+
+    final TotalBalances totalBalances = mock(TotalBalances.class);
+    when(totalBalances.getPreviousEpochHeadAttesters()).thenReturn(maxEffectiveBalance);
+    when(totalBalances.getPreviousEpochSourceAttesters()).thenReturn(maxEffectiveBalance);
+    when(totalBalances.getPreviousEpochTargetAttesters()).thenReturn(maxEffectiveBalance);
+    when(totalBalances.getCurrentEpochActiveValidators()).thenReturn(maxEffectiveBalance);
+
+    final ValidatorStatuses validatorStatuses =
+        new ValidatorStatuses(List.of(validatorStatus), totalBalances);
+    when(validatorStatusFactory.createValidatorStatuses(any())).thenReturn(validatorStatuses);
+
+    final List<String> validatorPubKeys =
+        List.of(beaconState.getValidators().get(0).getPublicKey().toHexString());
+
+    calculator = new EpochAttestationRewardsCalculator(specVersion, beaconState, validatorPubKeys);
+
+    final List<IdealAttestationReward> idealAttestationRewards =
+        calculator.idealAttestationRewards();
+    assertThat(idealAttestationRewards).hasSize(2049);
+    assertThat(idealAttestationRewards.get(2048)).isEqualTo(expectedMaximumReward);
   }
 
   @Test

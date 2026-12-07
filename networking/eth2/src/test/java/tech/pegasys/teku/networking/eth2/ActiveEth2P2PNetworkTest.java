@@ -24,6 +24,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes32;
@@ -35,8 +36,10 @@ import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
 import tech.pegasys.teku.infrastructure.subscribers.Subscribers;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.BlockGossipChannel;
+import tech.pegasys.teku.networking.eth2.gossip.config.Eth2Context;
 import tech.pegasys.teku.networking.eth2.gossip.config.GossipConfigurator;
 import tech.pegasys.teku.networking.eth2.gossip.encoding.GossipEncoding;
 import tech.pegasys.teku.networking.eth2.gossip.forks.GossipForkManager;
@@ -44,6 +47,7 @@ import tech.pegasys.teku.networking.eth2.gossip.topics.ProcessedAttestationSubsc
 import tech.pegasys.teku.networking.eth2.peers.Eth2Peer;
 import tech.pegasys.teku.networking.eth2.peers.Eth2PeerManager;
 import tech.pegasys.teku.networking.p2p.discovery.DiscoveryNetwork;
+import tech.pegasys.teku.networking.p2p.gossip.config.GossipTopicsScoringConfig;
 import tech.pegasys.teku.networking.p2p.peer.PeerConnectedSubscriber;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -70,7 +74,8 @@ public class ActiveEth2P2PNetworkTest {
   private StorageSystem storageSystem;
 
   // Stubs and mocks
-  private final StubAsyncRunner asyncRunner = new StubAsyncRunner();
+  private final StubTimeProvider timeProvider = StubTimeProvider.withTimeInSeconds(0);
+  private final StubAsyncRunner asyncRunner = new StubAsyncRunner(timeProvider);
   private final DiscoveryNetwork<?> discoveryNetwork = mock(DiscoveryNetwork.class);
   private final Eth2PeerManager peerManager = mock(Eth2PeerManager.class);
   private final GossipForkManager gossipForkManager = mock(GossipForkManager.class);
@@ -284,6 +289,43 @@ public class ActiveEth2P2PNetworkTest {
   }
 
   @Test
+  void topicScoring_shouldBeInstalledForAllTopicsOfNewForkDigest() {
+    final GossipConfigurator gossipConfigurator = mock(GossipConfigurator.class);
+    final GossipTopicsScoringConfig scoringConfig = GossipTopicsScoringConfig.builder().build();
+    when(gossipConfigurator.configureAllTopics(any(Eth2Context.class))).thenReturn(scoringConfig);
+    network = createNetwork(gossipConfigurator, true);
+    setupForkInfo();
+
+    assertThat(network.start()).isCompleted();
+    asyncRunner.executeDueActions();
+
+    // The chain reaches the altair fork, so the topics now have the altair digest
+    storageSystem.chainUpdater().setCurrentSlot(spec.computeStartSlotAtEpoch(altairForkEpoch));
+    network.onEpoch(altairForkEpoch);
+    timeProvider.advanceTimeBy(Duration.ofMinutes(1));
+    asyncRunner.executeDueActions();
+
+    final ArgumentCaptor<Eth2Context> eth2Context = ArgumentCaptor.forClass(Eth2Context.class);
+    verify(gossipConfigurator, times(2)).configureAllTopics(eth2Context.capture());
+    assertThat(eth2Context.getAllValues())
+        .extracting(Eth2Context::getForkDigest)
+        .containsExactly(Optional.of(phase0ForkDigest), Optional.of(altairForkDigest));
+    verify(discoveryNetwork, times(2)).updateGossipTopicScoring(scoringConfig);
+  }
+
+  @Test
+  void topicScoring_shouldOnlyUpdateDynamicTopicsWhenAllTopicsFilterDisabled() {
+    final GossipConfigurator gossipConfigurator = mock(GossipConfigurator.class);
+    network = createNetwork(gossipConfigurator, false);
+
+    assertThat(network.start()).isCompleted();
+    asyncRunner.executeDueActions();
+
+    verify(gossipConfigurator).configureDynamicTopics(any(Eth2Context.class));
+    verify(gossipConfigurator, never()).configureAllTopics(any(Eth2Context.class));
+  }
+
+  @Test
   public void subscribeToSyncCommitteeSubnetId_shouldUpdateDiscoveryENR_oneUpdate() {
     final ArgumentCaptor<Iterable<Integer>> subnetsCaptor = subnetIdCaptor();
 
@@ -477,6 +519,11 @@ public class ActiveEth2P2PNetworkTest {
   }
 
   ActiveEth2P2PNetwork createNetwork() {
+    return createNetwork(gossipConfigurator, true);
+  }
+
+  ActiveEth2P2PNetwork createNetwork(
+      final GossipConfigurator gossipConfigurator, final boolean allTopicsFilterEnabled) {
     return new ActiveEth2P2PNetwork(
         spec,
         asyncRunner,
@@ -492,6 +539,6 @@ public class ActiveEth2P2PNetworkTest {
         gossipEncoding,
         gossipConfigurator,
         processedAttestationSubscriptionProvider,
-        true);
+        allTopicsFilterEnabled);
   }
 }
