@@ -852,9 +852,10 @@ public final class PqMeasurement {
             + " rebuilt; invoked immediately before AggregateTracker.publish, which queues the"
             + " aggregate to the tracker's event thread. Result in AggregateTracker.onPublish:"
             + " accepted when the tracker holds the header and every chunk, before anything is"
-            + " sent; suppressed stale when the slot's tracking window is over, and failed other"
-            + " when the header of another aggregate of the slot and aggregator is held, and"
-            + " nothing is disseminated;"
+            + " sent; suppressed stale when the slot's tracking window is over (its duty"
+            + " suppressed other), and failed other when the slot has not started yet or the"
+            + " header of another aggregate of the slot and aggregator is held, and nothing is"
+            + " disseminated;"
             + " failed no_topic at stage local, with no invocation, when the topic is not"
             + " subscribed to, in onNewAggregate or onPublish.");
     publish.put("acceptance", "origin_admission");

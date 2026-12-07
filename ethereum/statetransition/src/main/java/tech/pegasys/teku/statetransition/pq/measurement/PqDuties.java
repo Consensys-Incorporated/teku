@@ -391,6 +391,9 @@ public final class PqDuties {
         close(session, dutyId, "published", "none", details);
       } else if (failureReason.get().equals("duplicate_suppressed")) {
         close(session, dutyId, "suppressed", "duplicate_suppressed", details);
+      } else if (failureReason.get().equals("stale")) {
+        // Over Waggle, published after the slot's tracking window: nothing was sent, by design
+        close(session, dutyId, "suppressed", "other", details);
       } else {
         close(
             session,

@@ -254,6 +254,22 @@ class PqDutiesTest {
   }
 
   @Test
+  void shouldRecordAStalePublicationAsSuppressed() {
+    PqDuties.attesterDutiesServed(List.of(attesterDuty(7, 3, 0)));
+    subscribe(7, 3);
+    publication(3).stale();
+
+    final List<TelemetryEvent> completed =
+        records.stream().filter(record -> record.name().equals("pq.duty_completed")).toList();
+    assertThat(completed).hasSize(1);
+    assertThat(data(completed.getFirst()))
+        .containsEntry("outcome", "suppressed")
+        .containsEntry("reason", "other")
+        .doesNotContainKey("published_at");
+    assertThat(completed.getFirst().errorType()).isEmpty();
+  }
+
+  @Test
   void shouldTrackProposalDutyFromKnownToPublished() {
     final long proposalTime = START_UNIX + 12 * SECOND;
     PqDuties.proposalKnown(SLOT, proposalTime);
@@ -329,6 +345,10 @@ class PqDutiesTest {
   }
 
   private void publish(final int committeeIndex, final Optional<String> failure) {
+    publication(committeeIndex).returned(failure);
+  }
+
+  private PqMeasurement.Publication publication(final int committeeIndex) {
     final PqMeasurement.Vote vote =
         new PqMeasurement.Vote(
             SLOT,
@@ -337,12 +357,11 @@ class PqDutiesTest {
             3,
             10,
             Bytes.fromHexString("0x0906"));
-    PqMeasurement.publication(
-            TOPIC,
-            Bytes.fromHexString("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
-            vote,
-            new PqMeasurement.Sizes(1, 1, 1))
-        .returned(failure);
+    return PqMeasurement.publication(
+        TOPIC,
+        Bytes.fromHexString("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        vote,
+        new PqMeasurement.Sizes(1, 1, 1));
   }
 
   private static PqDuties.AttesterDuty attesterDuty(

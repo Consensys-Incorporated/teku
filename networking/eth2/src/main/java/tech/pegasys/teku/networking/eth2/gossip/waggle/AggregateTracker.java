@@ -1023,8 +1023,13 @@ public class AggregateTracker {
       return;
     }
     if (!isTrackedSlot(id.getSlot(), now)) {
-      LOG.debug("Not publishing aggregate {}, as its tracking window is over", id);
-      publication.stale();
+      if (id.getSlot().isLessThan(earliestTrackedSlot(now))) {
+        LOG.debug("Not publishing aggregate {}, as its tracking window is over", id);
+        publication.stale();
+      } else {
+        LOG.warn("Not publishing aggregate {}, as its slot has not started yet", id);
+        publication.returned(Optional.of("other"));
+      }
       return;
     }
     final Bytes32 heldRoot = held.get(SlotAndAggregator.of(id));
@@ -1069,11 +1074,14 @@ public class AggregateTracker {
    * with the same allowance.
    */
   private boolean isTrackedSlot(final UInt64 slot, final long now) {
-    final UInt64 earliestCurrentSlot = slotAtMillis(now - maximumGossipClockDisparityMillis);
     final UInt64 latestCurrentSlot = slotAtMillis(now + maximumGossipClockDisparityMillis);
-    return slot.isGreaterThanOrEqualTo(
-            earliestCurrentSlot.minusMinZero(minAttestationInclusionDelay))
+    return slot.isGreaterThanOrEqualTo(earliestTrackedSlot(now))
         && slot.isLessThanOrEqualTo(latestCurrentSlot);
+  }
+
+  private UInt64 earliestTrackedSlot(final long now) {
+    return slotAtMillis(now - maximumGossipClockDisparityMillis)
+        .minusMinZero(minAttestationInclusionDelay);
   }
 
   /** When the tracking window next moves on: once the earliest current slot is over. */

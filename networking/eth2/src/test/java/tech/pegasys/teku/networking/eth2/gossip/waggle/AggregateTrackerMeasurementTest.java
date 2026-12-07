@@ -277,6 +277,24 @@ class AggregateTrackerMeasurementTest {
   }
 
   @Test
+  void anAggregateNotPublishedAsItsSlotIsAheadOfTheTrackingWindowIsReportedAsFailed() {
+    final TestAggregate early = network.util.aggregate(SLOT.plus(3), AGGREGATOR, PROOF_SIZE, 2);
+
+    node.tracker.publish(early.signedHeader(), early.proof(), publication(early));
+    network.pump();
+
+    assertThat(names()).containsExactly("pq.aggregate_publication");
+    assertThat(records.getFirst().errorType()).contains("other");
+    final Map<String, Object> published = data(records.getFirst());
+    assertThat(published).containsEntry("origin_dispatch", Map.of("missing", "not_reached"));
+    assertThat(map(published.get("result")))
+        .containsEntry("outcome", "failed")
+        .containsEntry("stage", "network")
+        .containsEntry("reason", "other");
+    assertThat(node.tracker.isTracking(early.id())).isFalse();
+  }
+
+  @Test
   void anAggregatePublishedWhileUnsubscribedIsReportedAsFailedLocallyForWantOfTheTopic() {
     node.tracker.unsubscribe().finishStackTrace();
     network.pump();
