@@ -153,6 +153,9 @@ public class AggregateAttestationValidatorPq {
     if (data.getIndex().isGreaterThan(UInt64.ONE)) {
       return completedFuture(reject("Attestation data index must be 0 or 1"));
     }
+    if (!isTargetEpochOfSlot(data)) {
+      return completedFuture(reject("Attestation epoch does not match target epoch"));
+    }
     return gossipValidationHelper
         .getStateForAttestationValidation(data)
         .thenApply(
@@ -186,6 +189,9 @@ public class AggregateAttestationValidatorPq {
     // [REJECT] Exactly one committee is specified by the committee bits
     if (aggregate.getCommitteeBitsRequired().getBitCount() != 1) {
       return completedFuture(reject("Aggregate committee bits must specify exactly one committee"));
+    }
+    if (!isTargetEpochOfSlot(data)) {
+      return completedFuture(reject("Attestation epoch does not match target epoch"));
     }
 
     // [IGNORE] A valid aggregate with a superset of aggregation bits has not already been seen
@@ -306,7 +312,17 @@ public class AggregateAttestationValidatorPq {
   }
 
   /**
-   * The checks on an aggregate and its aggregator that need neither signature nor proof.
+   * [REJECT] The aggregate attestation's epoch matches its target. Checked before any state is
+   * selected: the state is chosen by the target epoch, and a target far ahead would have the node
+   * advance a state that far.
+   */
+  private boolean isTargetEpochOfSlot(final AttestationData data) {
+    return data.getTarget().getEpoch().equals(spec.computeEpochAtSlot(data.getSlot()));
+  }
+
+  /**
+   * The checks on an aggregate and its aggregator that need neither signature nor proof, once its
+   * target epoch is known to be the epoch of its slot.
    *
    * @param committeeSize told the size of the aggregate's committee once it is read
    */
@@ -320,11 +336,6 @@ public class AggregateAttestationValidatorPq {
     final AttestationUtilPq attestationUtil =
         (AttestationUtilPq) spec.atSlot(data.getSlot()).getAttestationUtil();
 
-    // [REJECT] The aggregate attestation's epoch matches its target. The state is chosen by the
-    // target epoch, so the aggregation committee can only be read once they match.
-    if (!data.getTarget().getEpoch().equals(spec.computeEpochAtSlot(data.getSlot()))) {
-      return reject("Attestation epoch does not match target epoch");
-    }
     // [REJECT] The committee index is within the expected range
     if (committeeIndex.isGreaterThanOrEqualTo(
         spec.getCommitteeCountPerSlot(state, data.getTarget().getEpoch()))) {

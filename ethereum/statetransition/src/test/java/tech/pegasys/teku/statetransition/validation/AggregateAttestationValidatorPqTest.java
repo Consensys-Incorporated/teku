@@ -14,6 +14,10 @@
 package tech.pegasys.teku.statetransition.validation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.spec.constants.PqConstants.LEAF_OFFSET_AGGREGATE_AND_PROOF;
 
@@ -50,6 +54,7 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggreg
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofBroadcastSchemas;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
+import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.generator.PqTestKeys;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.logic.versions.pq.crypto.XmssSignatureVerifier;
@@ -353,6 +358,48 @@ class AggregateAttestationValidatorPqTest {
     assertThat(safeJoin(waggleValidator.validate(signed, validatable(signed))).isIgnore()).isTrue();
   }
 
+  @Test
+  void aHeaderWhoseTargetIsNotTheEpochOfItsSlotIsRejectedBeforeAnyStateIsSelected() {
+    final GossipValidationHelper helper = spy(gossipValidationHelper);
+    final AggregateAttestationValidatorPq checked =
+        new AggregateAttestationValidatorPq(spec, attestationValidator, helper, true);
+    final SignedAggregateAndProofPq signed =
+        signedAggregate(aggregator(), aggregatorLeaf(), farFutureTarget());
+
+    assertThat(safeJoin(checked.validateHeader(header(signed))).isReject()).isTrue();
+
+    // A peer could otherwise have the node advance a state to an epoch of its choosing
+    verify(helper, never()).getStateForAttestationValidation(any());
+  }
+
+  @Test
+  void anAggregateWhoseTargetIsNotTheEpochOfItsSlotIsRejectedBeforeAnyStateIsSelected() {
+    final GossipValidationHelper helper = spy(gossipValidationHelper);
+    final AggregateAttestationValidatorPq checked =
+        new AggregateAttestationValidatorPq(spec, attestationValidator, helper, false);
+    final SignedAggregateAndProofPq signed =
+        signedAggregate(aggregator(), aggregatorLeaf(), farFutureTarget());
+
+    assertThat(safeJoin(checked.validate(signed, validatable(signed))).isReject()).isTrue();
+
+    verify(helper, never()).getStateForAttestationValidation(any());
+  }
+
+  /** The attestation data of the head, with a target far in the future on the head block. */
+  private AttestationData farFutureTarget() {
+    final AttestationData data = attestationData();
+    return new AttestationData(
+        data.getSlot(),
+        data.getIndex(),
+        data.getBeaconBlockRoot(),
+        data.getSource(),
+        new Checkpoint(data.getTarget().getEpoch().plus(1_000), head.getRoot()));
+  }
+
+  private AttestationData attestationData() {
+    return spec.getGenericAttestationData(head.getSlot(), head.getState(), head, COMMITTEE_INDEX);
+  }
+
   private SignedAggregateHeader header(final SignedAggregateAndProofPq signed) {
     final ProofBroadcastSchemas schemas =
         SchemaDefinitionsPq.required(spec.atSlot(head.getSlot()).getSchemaDefinitions())
@@ -385,14 +432,17 @@ class AggregateAttestationValidatorPqTest {
   }
 
   private SignedAggregateAndProofPq signedAggregate(final int aggregator, final UInt64 leaf) {
+    return signedAggregate(aggregator, leaf, attestationData());
+  }
+
+  private SignedAggregateAndProofPq signedAggregate(
+      final int aggregator, final UInt64 leaf, final AttestationData data) {
     final PqAttestationSchemas schemas =
         SchemaDefinitionsPq.required(spec.atSlot(head.getSlot()).getSchemaDefinitions())
             .getPqAttestationSchemas();
     final AttestationPqSchema attestationSchema = schemas.getAttestationSchema();
     final int committeeSize =
         spec.getBeaconCommittee(head.getState(), head.getSlot(), COMMITTEE_INDEX).size();
-    final AttestationData data =
-        spec.getGenericAttestationData(head.getSlot(), head.getState(), head, COMMITTEE_INDEX);
     final AttestationPq aggregate =
         attestationSchema.create(
             attestationSchema
