@@ -258,6 +258,12 @@ final class TrackedAggregate {
      */
     private long mayHaveDropped;
 
+    /**
+     * Chunks whose push to the peer was refused: they are pushed to other peers, as a peer whose
+     * sends fail at once would otherwise be the least busy and be chosen again every time.
+     */
+    private long pushRefused;
+
     boolean knows(final int index) {
       return isSet(knownChunks(), index);
     }
@@ -434,6 +440,7 @@ final class TrackedAggregate {
               aggregatePeer.headerFrame = 0;
               aggregatePeer.relyingOnHeader = 0;
               aggregatePeer.headerRefused = 0;
+              aggregatePeer.pushRefused = 0;
             });
   }
 
@@ -674,7 +681,6 @@ final class TrackedAggregate {
     if (withChunk) {
       aggregatePeer.sentTo |= bit(chunkIndex);
       aggregatePeer.mayHaveDropped &= ~bit(chunkIndex);
-      context.listener().onChunkSent();
       if (withHeader) {
         aggregatePeer.knowsHeader = true;
         aggregatePeer.headerFrame = frame;
@@ -698,6 +704,9 @@ final class TrackedAggregate {
 
   /** The stream delivers in order, so the peer has the header before anything we write next. */
   private void onSendWritten(final NodeId peerId, final int frame, final int chunkIndex) {
+    if (chunkIndex >= 0) {
+      context.listener().onChunkSent();
+    }
     final AggregatePeer aggregatePeer = peers.get(peerId);
     if (aggregatePeer == null) {
       return;
@@ -746,8 +755,9 @@ final class TrackedAggregate {
       aggregatePeer.headerRefused &= ~bit(chunkIndex);
     }
     if (push) {
-      // Pushed to one peer fewer, the chunk is pushed again, to whichever peer is least busy then
+      // Pushed to one peer fewer, the chunk is pushed again, to whichever other peer is least busy
       aggregatePeer.pushes--;
+      aggregatePeer.pushRefused |= bit(chunkIndex);
       chunks[chunkIndex].pushes--;
       pushRetry |= bit(chunkIndex);
       pushRetryAt = now + REQUEST_RETRY_DELAY_MILLIS;
@@ -837,7 +847,10 @@ final class TrackedAggregate {
     private int queued;
     private int remainingPushes;
 
-    /** The chunks the peer is known to have, and the ones we tried to push to it since. */
+    /**
+     * The chunks the peer is known to have or refused to be pushed, and the ones we tried to push
+     * to it since.
+     */
     private long skip;
 
     private PushCandidate(
@@ -889,7 +902,9 @@ final class TrackedAggregate {
                   peerId,
                   topicPeer.getInFlight(),
                   maxPushes - pushed,
-                  aggregatePeer == null ? 0 : aggregatePeer.knownChunks()));
+                  aggregatePeer == null
+                      ? 0
+                      : aggregatePeer.knownChunks() | aggregatePeer.pushRefused));
         });
     if (candidates.isEmpty()) {
       return;

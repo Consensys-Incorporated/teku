@@ -23,6 +23,7 @@ import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork
 import static tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks.TOTAL_PROOF_CHUNKS;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -911,6 +912,26 @@ class AggregateTrackerTest {
           .isEqualTo(AggregateTracker.PUSH_PEERS);
     }
     assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void aChunkIsNotPushedAgainToAPeerThatRefusedIt() {
+    network.disconnect(us, peer2);
+    network.disconnect(us, peer3);
+    // peer1 is still taken to be subscribed, but every frame to it fails
+    final List<Integer> attempts = new ArrayList<>();
+    network.hub.refuseFrames(
+        frame -> {
+          network.util.decode(frame).chunkIndex().ifPresent(attempts::add);
+          return frame.to().equals(peer1);
+        });
+
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.advance(2_000);
+
+    assertThat(attempts).doesNotHaveDuplicates().hasSize(TOTAL_PROOF_CHUNKS);
+    // Nothing was written to a peer
+    assertThat(node.listener.chunksSent).isZero();
   }
 
   @Test

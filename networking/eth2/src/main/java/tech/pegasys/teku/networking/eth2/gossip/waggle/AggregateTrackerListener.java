@@ -36,6 +36,7 @@ public interface AggregateTrackerListener {
   /** The complete aggregate was checked: {@code valid}, {@code invalid} or {@code ignored}. */
   default void onVerified(final AggregateId id, final String outcome) {}
 
+  /** A frame with a chunk was written to a peer's stream. */
   default void onChunkSent() {}
 
   default void onChunkReceived() {}
