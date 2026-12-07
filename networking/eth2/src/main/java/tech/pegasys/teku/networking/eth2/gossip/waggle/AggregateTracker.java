@@ -268,7 +268,8 @@ public class AggregateTracker {
 
   /**
    * Unsubscribes from the topic. The aggregates tracked are kept, and every peer is taken as gone
-   * until the next subscription.
+   * until the next subscription. Frames that arrive before the network has unsubscribed are still
+   * handled: what they carry may be kept, though nothing is sent back, as no peer is kept.
    */
   public synchronized SafeFuture<Void> unsubscribe() {
     network.removeSubscriptionListener(subscriptionListener);
