@@ -94,22 +94,27 @@ final class TrackedAggregate {
    * checked against the header, so that what waits is bounded by the chunks of a proof and the
    * peers, however many pieces arrive: no piece with a valid chunk is dropped.
    *
-   * <p>Not a record: a check's result applies only to the very instance it was started for, as the
-   * header may have been given up on and another one taken up meanwhile.
+   * <p>A check that comes to nothing (an ignore, or no answer in time) leaves the header and what
+   * waits with it as they are, and the header is checked again: the peers that pushed us the chunks
+   * never send them again, nor the header.
+   *
+   * <p>Not a record: a check's result applies only to the very instance and check it was started
+   * for, as the header may have been rejected and another one taken up meanwhile, or the check
+   * given up on and made again.
    */
   static final class Verifying implements HeaderState {
     private final NodeId from;
-    private final long since;
     private final SignedAggregateHeader signedHeader;
     private final List<PendingPiece> pending;
+    private int checks;
+    private long checkStartedAt = NEVER;
+    private long checkAgainAt = NEVER;
 
     Verifying(
         final NodeId from,
-        final long since,
         final SignedAggregateHeader signedHeader,
         final List<PendingPiece> pending) {
       this.from = from;
-      this.since = since;
       this.signedHeader = signedHeader;
       this.pending = pending;
     }
@@ -118,8 +123,26 @@ final class TrackedAggregate {
       return from;
     }
 
-    long since() {
-      return since;
+    /** Starts a check of the header; the number returned tells its result from a stale one. */
+    int startCheck(final long now) {
+      checkStartedAt = now;
+      checkAgainAt = NEVER;
+      return ++checks;
+    }
+
+    boolean isCurrentCheck(final int check) {
+      return check == checks && checkStartedAt != NEVER;
+    }
+
+    /** The check came to nothing: the header is checked again at {@code at}. */
+    void checkAgainAt(final long at) {
+      checkStartedAt = NEVER;
+      checkAgainAt = at;
+    }
+
+    /** When the check under way is given up on, or else when the next one starts. */
+    long nextCheckAt(final long headerVerificationTimeout) {
+      return checkStartedAt != NEVER ? checkStartedAt + headerVerificationTimeout : checkAgainAt;
     }
 
     SignedAggregateHeader signedHeader() {
@@ -455,7 +478,7 @@ final class TrackedAggregate {
       wake = announcementDueAt();
     }
     if (header instanceof Verifying verifying) {
-      wake = earliest(wake, verifying.since() + headerVerificationTimeout);
+      wake = earliest(wake, verifying.nextCheckAt(headerVerificationTimeout));
     }
     return earliest(wake, nextRequestAt(now));
   }

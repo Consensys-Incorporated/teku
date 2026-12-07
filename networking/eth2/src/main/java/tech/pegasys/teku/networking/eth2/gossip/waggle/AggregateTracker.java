@@ -127,6 +127,9 @@ public class AggregateTracker {
    */
   static final long HEADER_VERIFICATION_TIMEOUT_MILLIS = 2_000;
 
+  /** How long after a header check came to nothing the header is checked again. */
+  static final long HEADER_RECHECK_DELAY_MILLIS = 500;
+
   private static final int AGGREGATE_ID_LENGTH = 48;
 
   @FunctionalInterface
@@ -388,7 +391,7 @@ public class AggregateTracker {
       cleanUp(now);
       nextCleanUp = nextCleanUpAfter(now);
     }
-    giveUpOnUncheckedHeaders(now);
+    checkHeadersDue(now);
     requestsPending.addAll(aggregates.keySet());
   }
 
@@ -747,7 +750,7 @@ public class AggregateTracker {
     final List<PendingPiece> pending = new ArrayList<>();
     pending.add(new PendingPiece(peer, Optional.of(signedHeader), chunk));
     listener.onFirstPiece(aggregate.getId(), peer);
-    verifyHeader(aggregate, new Verifying(peer, now, signedHeader, pending));
+    verifyHeader(aggregate, new Verifying(peer, signedHeader, pending));
     return true;
   }
 
@@ -809,6 +812,7 @@ public class AggregateTracker {
   private void verifyHeader(final TrackedAggregate aggregate, final Verifying verifying) {
     aggregate.setHeader(verifying);
     final AggregateId id = aggregate.getId();
+    final int check = verifying.startCheck(now());
     chain
         .validateHeader(verifying.signedHeader())
         .exceptionally(
@@ -816,15 +820,32 @@ public class AggregateTracker {
               LOG.debug("Unable to check the header of aggregate {}", id, error);
               return InternalValidationResult.IGNORE;
             })
-        .thenAccept(result -> runLater(() -> onHeaderVerified(id, verifying, result)))
+        .thenAccept(result -> runLater(() -> onHeaderVerified(id, verifying, check, result)))
         .finishStackTrace();
   }
 
+  /**
+   * Only a reject drops the header and the pieces of its sender. An ignore says nothing about the
+   * header, which is checked again: its sender and the peers whose chunks wait with it never send
+   * them again.
+   */
   private void onHeaderVerified(
-      final AggregateId id, final Verifying verifying, final InternalValidationResult result) {
+      final AggregateId id,
+      final Verifying verifying,
+      final int check,
+      final InternalValidationResult result) {
     final TrackedAggregate aggregate = aggregates.get(id);
-    // Given up on, or the aggregate was published or dropped meanwhile
-    if (aggregate == null || !verifying.equals(aggregate.getHeader())) {
+    // The aggregate was published or dropped meanwhile, the header rejected, or the check given up
+    // on and made again
+    if (aggregate == null
+        || !verifying.equals(aggregate.getHeader())
+        || !verifying.isCurrentCheck(check)) {
+      return;
+    }
+    if (!result.isAccept() && !result.isReject()) {
+      LOG.debug(
+          "The header of aggregate {} from {} is checked again: {}", id, verifying.from(), result);
+      verifying.checkAgainAt(now() + HEADER_RECHECK_DELAY_MILLIS);
       return;
     }
     aggregate.setHeader(new Unknown());
@@ -849,14 +870,12 @@ public class AggregateTracker {
       }
       return;
     }
-    LOG.debug("The header of aggregate {} from {} is not held: {}", id, verifying.from(), result);
+    LOG.debug("The header of aggregate {} from {} is invalid: {}", id, verifying.from(), result);
     // The pieces of the peer go with its header: it did not send us chunks we could use
     final List<PendingPiece> pending = new ArrayList<>(verifying.pending());
     pending.removeIf(piece -> piece.peer().equals(verifying.from()));
     aggregate.clearReceivedFrom(verifying.from());
-    if (result.isReject()) {
-      penalize(verifying.from(), Optional.of(aggregate), AggregatePenalty.INVALID_HEADER);
-    }
+    penalize(verifying.from(), Optional.of(aggregate), AggregatePenalty.INVALID_HEADER);
     verifyNextPendingHeader(aggregate, pending);
   }
 
@@ -880,7 +899,7 @@ public class AggregateTracker {
     }
     verifyHeader(
         aggregate,
-        new Verifying(next.get().peer(), now(), next.get().signedHeader().orElseThrow(), pending));
+        new Verifying(next.get().peer(), next.get().signedHeader().orElseThrow(), pending));
   }
 
   /**
@@ -916,18 +935,22 @@ public class AggregateTracker {
             });
   }
 
-  private void giveUpOnUncheckedHeaders(final long now) {
-    final List<TrackedAggregate> unchecked =
+  /**
+   * Checks again the headers whose last check came to nothing, and those whose check was not
+   * answered in time, which is given up on.
+   */
+  private void checkHeadersDue(final long now) {
+    final List<TrackedAggregate> due =
         aggregates.values().stream()
             .filter(
                 aggregate ->
                     aggregate.getHeader() instanceof Verifying verifying
-                        && now - verifying.since() >= HEADER_VERIFICATION_TIMEOUT_MILLIS)
+                        && now >= verifying.nextCheckAt(HEADER_VERIFICATION_TIMEOUT_MILLIS))
             .toList();
-    for (final TrackedAggregate aggregate : unchecked) {
+    for (final TrackedAggregate aggregate : due) {
       if (aggregate.getHeader() instanceof Verifying verifying) {
-        LOG.debug("The header of aggregate {} was not checked in time", aggregate.getId());
-        onHeaderVerified(aggregate.getId(), verifying, InternalValidationResult.IGNORE);
+        LOG.debug("Checking the header of aggregate {} again", aggregate.getId());
+        verifyHeader(aggregate, verifying);
       }
     }
   }

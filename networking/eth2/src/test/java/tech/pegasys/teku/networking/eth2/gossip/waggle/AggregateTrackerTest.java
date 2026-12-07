@@ -367,7 +367,7 @@ class AggregateTrackerTest {
   }
 
   @Test
-  void aHeaderNotCheckedInTimeIsGivenUpOnWithoutPenalty() {
+  void aHeaderNotCheckedInTimeIsCheckedAgainWithTheChunksThatWaited() {
     final Queue<SafeFuture<InternalValidationResult>> checks = new ArrayDeque<>();
     checks.add(new SafeFuture<>());
     checks.add(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
@@ -383,7 +383,27 @@ class AggregateTrackerTest {
 
     assertThat(node.chain.getHeadersChecked()).hasSize(2);
     assertThat(node.penalties).isEmpty();
-    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(1));
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0, 1));
+  }
+
+  @Test
+  void anIgnoredHeaderIsCheckedAgainAndTheAggregateCompletesWithTheChunksThatWaited() {
+    final Queue<SafeFuture<InternalValidationResult>> checks = new ArrayDeque<>();
+    final SafeFuture<InternalValidationResult> first = new SafeFuture<>();
+    checks.add(first);
+    checks.add(SafeFuture.completedFuture(InternalValidationResult.IGNORE));
+    checks.add(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
+    node.chain.setHeaderCheck(__ -> checks.remove());
+    // The peer pushes every chunk while the header is checked, and never sends one again
+    sendAllPieces(peer1, aggregate);
+
+    first.complete(InternalValidationResult.IGNORE);
+    network.advance(5_000);
+
+    assertThat(node.chain.getHeadersChecked()).hasSize(3);
+    assertThat(node.chain.getImported()).hasSize(1);
+    assertThat(requestsTo(peer1)).isEmpty();
+    assertThat(node.penalties).isEmpty();
   }
 
   @Test
