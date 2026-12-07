@@ -348,6 +348,7 @@ public class AggregateTracker {
       }
     }
     for (final TrackedAggregate aggregate : aggregates.values()) {
+      aggregate.retryPushes(peers, now);
       if (aggregate.isAnnouncementPendingAndDue(now)) {
         aggregate.flushAnnouncement(peers, now);
       }

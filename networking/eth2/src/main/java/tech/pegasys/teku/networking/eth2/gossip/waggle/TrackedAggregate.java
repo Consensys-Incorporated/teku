@@ -314,6 +314,11 @@ final class TrackedAggregate {
   /** The number of frames we handed to the network about the aggregate, which tells them apart. */
   private int frames;
 
+  /** The chunks whose push failed, pushed again at {@code pushRetryAt}. */
+  private long pushRetry;
+
+  private long pushRetryAt = NEVER;
+
   private PqMeasurement.WaggleTracking measurement = PqMeasurement.WaggleTracking.NOOP;
 
   TrackedAggregate(final AggregateId id, final long now, final Context context) {
@@ -505,6 +510,9 @@ final class TrackedAggregate {
     if (header instanceof Verifying verifying) {
       wake = earliest(wake, verifying.nextCheckAt(headerVerificationTimeout));
     }
+    if (pushRetry != 0) {
+      wake = earliest(wake, pushRetryAt);
+    }
     return earliest(wake, nextRequestAt(now));
   }
 
@@ -646,15 +654,19 @@ final class TrackedAggregate {
 
   /**
    * Sends {@code peerId} a message about the aggregate: the valid chunk at {@code chunkIndex} if
-   * not negative, and our metadata, that we have {@code have} and request {@code request}. Returns
-   * whether there was anything to send.
+   * not negative, pushed or served as {@code push} says, and our metadata, that we have {@code
+   * have} and request {@code request}. Returns whether there was anything to send.
    *
    * <p>The chunk carries the header unless the peer is known to hold it. The metadata is left out
    * if it is no news to the peer: it knows that we have {@code have}, and we request nothing. A
    * holder of no chunk has nothing to announce, and only sends metadata to request.
    */
   private boolean send(
-      final NodeId peerId, final long have, final long request, final int chunkIndex) {
+      final NodeId peerId,
+      final long have,
+      final long request,
+      final int chunkIndex,
+      final boolean push) {
     final AggregatePeer aggregatePeer = peer(peerId);
     final boolean withChunk = chunkIndex >= 0;
     final boolean withHeader = withChunk && !aggregatePeer.knowsHeader;
@@ -691,7 +703,7 @@ final class TrackedAggregate {
         .send(peerId, objectId, metadata, pieces)
         .finish(
             () -> onSendWritten(peerId, frame, chunkIndex),
-            error -> onSendFailed(peerId, frame, chunkIndex, request, announce, error));
+            error -> onSendFailed(peerId, frame, chunkIndex, push, request, announce, error));
     return true;
   }
 
@@ -722,6 +734,7 @@ final class TrackedAggregate {
       final NodeId peerId,
       final int frame,
       final int chunkIndex,
+      final boolean push,
       final long request,
       final boolean announce,
       final Throwable error) {
@@ -742,6 +755,13 @@ final class TrackedAggregate {
       aggregatePeer.sentTo &= ~bit(chunkIndex);
       aggregatePeer.relyingOnHeader &= ~bit(chunkIndex);
       aggregatePeer.headerRefused &= ~bit(chunkIndex);
+    }
+    if (push) {
+      // Pushed to one peer fewer, the chunk is pushed again, to whichever peer is least busy then
+      aggregatePeer.pushes--;
+      chunks[chunkIndex].pushes--;
+      pushRetry |= bit(chunkIndex);
+      pushRetryAt = now + REQUEST_RETRY_DELAY_MILLIS;
     }
     if (announce) {
       aggregatePeer.announcedTo = false;
@@ -796,7 +816,7 @@ final class TrackedAggregate {
         if (isSet(request, i)
             && chunks[i].isValid()
             && (!isSet(aggregatePeer.sentTo, i) || isSet(aggregatePeer.mayHaveDropped, i))) {
-          send(peerId, ours, 0, i);
+          send(peerId, ours, 0, i, false);
         }
       }
     }
@@ -897,6 +917,22 @@ final class TrackedAggregate {
     }
   }
 
+  /** Pushes again the chunks whose push failed, once it is time to. */
+  void retryPushes(final Map<NodeId, TopicPeer> topicPeers, final long now) {
+    if (pushRetry == 0 || now < pushRetryAt) {
+      return;
+    }
+    final List<Integer> indices = new ArrayList<>();
+    for (int i = 0; i < TOTAL_PROOF_CHUNKS; i++) {
+      if (isSet(pushRetry, i)) {
+        indices.add(i);
+      }
+    }
+    pushRetry = 0;
+    pushRetryAt = NEVER;
+    pushChunks(indices, topicPeers, now);
+  }
+
   private boolean pushChunkToOne(
       final int index, final List<PushCandidate> candidates, final long have) {
     if (chunks[index].pushes >= PUSH_PEERS) {
@@ -914,7 +950,7 @@ final class TrackedAggregate {
       return false;
     }
     chosen.skip |= bit(index);
-    send(chosen.peerId, have, 0, index);
+    send(chosen.peerId, have, 0, index, true);
     chosen.queued++;
     chosen.remainingPushes--;
     peer(chosen.peerId).pushes++;
@@ -947,7 +983,7 @@ final class TrackedAggregate {
             || (aggregatePeer.announcedTo && aggregatePeer.announced == have))) {
       return;
     }
-    send(peerId, have, 0, -1);
+    send(peerId, have, 0, -1, false);
   }
 
   // ---- Requesting -------------------------------------------------------------------------------
@@ -1053,7 +1089,7 @@ final class TrackedAggregate {
       if (candidate.request == 0) {
         continue;
       }
-      send(candidate.peerId, have, candidate.request, -1);
+      send(candidate.peerId, have, candidate.request, -1, false);
       IntStream.range(0, TOTAL_PROOF_CHUNKS)
           .filter(i -> isSet(candidate.request, i))
           .forEach(

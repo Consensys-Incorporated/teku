@@ -23,11 +23,14 @@ import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork
 import static tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks.TOTAL_PROOF_CHUNKS;
 
 import java.util.ArrayDeque;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -823,6 +826,32 @@ class AggregateTrackerTest {
     final List<SentChunk> served = chunksTo(peer1).subList(sentBefore, chunksTo(peer1).size());
     assertThat(served).hasSize(TOTAL_PROOF_CHUNKS);
     assertThat(served.getFirst().withHeader()).isTrue();
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void aChunkWhosePushFailedIsPushedAgain() {
+    // Each chunk is pushed to PUSH_PEERS of the three peers; the first push of each to peer1 fails
+    final Set<Integer> refused = new HashSet<>();
+    network.hub.refuseFrames(
+        frame ->
+            frame.to().equals(peer1)
+                && network.util.decode(frame).chunkIndex().isPresent()
+                && refused.add(network.util.decode(frame).chunkIndex().getAsInt()));
+
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.advance(500);
+
+    assertThat(refused).isNotEmpty();
+    for (int i = 0; i < TOTAL_PROOF_CHUNKS; i++) {
+      final int index = i;
+      assertThat(
+              Stream.of(peer1, peer2, peer3)
+                  .filter(peer -> chunksTo(peer).stream().anyMatch(sent -> sent.index() == index))
+                  .count())
+          .describedAs("Peers chunk %s was pushed to", index)
+          .isEqualTo(AggregateTracker.PUSH_PEERS);
+    }
     assertThat(node.penalties).isEmpty();
   }
 
