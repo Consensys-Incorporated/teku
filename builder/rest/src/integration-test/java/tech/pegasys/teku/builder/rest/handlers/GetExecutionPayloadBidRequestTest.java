@@ -24,14 +24,18 @@ import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_UNAUTHORIZED;
 
 import java.util.Optional;
+import java.util.concurrent.TimeoutException;
+import okhttp3.Call;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
+import okhttp3.mockwebserver.SocketPolicy;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.builder.rest.AbstractBuilderRequestTestBase;
 import tech.pegasys.teku.builder.rest.BuilderClientException;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.json.JsonUtil;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -53,7 +57,8 @@ class GetExecutionPayloadBidRequestTest extends AbstractBuilderRequestTestBase {
 
   @BeforeEach
   void setupRequest() {
-    request = new GetExecutionPayloadBidRequest(spec, mockWebServer.url("/"), okHttpClient);
+    request =
+        new GetExecutionPayloadBidRequest(spec, mockWebServer.url("/"), okHttpClient, asyncRunner);
     slot = dataStructureUtil.randomUInt64();
     parentHash = dataStructureUtil.randomBytes32();
     parentRoot = dataStructureUtil.randomBytes32();
@@ -131,5 +136,22 @@ class GetExecutionPayloadBidRequestTest extends AbstractBuilderRequestTestBase {
     assertThatThrownBy(
             () -> waitFor(request.submit(slot, parentHash, parentRoot, proposerPubkey, auth)))
         .hasCauseInstanceOf(BuilderClientException.class);
+  }
+
+  @TestTemplate
+  void shouldTimeOutAndCancelCallWhenBuilderDoesNotAnswer() {
+    mockWebServer.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
+
+    final SafeFuture<Optional<SignedExecutionPayloadBid>> result =
+        request.submit(slot, parentHash, parentRoot, proposerPubkey, auth);
+    final Call call = okHttpClient.dispatcher().runningCalls().getFirst();
+    assertThat(result).isNotDone();
+
+    // Fires the timeout
+    asyncRunner.executeQueuedActions();
+
+    assertThat(result).isCompletedExceptionally();
+    assertThatThrownBy(result::join).hasRootCauseInstanceOf(TimeoutException.class);
+    assertThat(call.isCanceled()).isTrue();
   }
 }

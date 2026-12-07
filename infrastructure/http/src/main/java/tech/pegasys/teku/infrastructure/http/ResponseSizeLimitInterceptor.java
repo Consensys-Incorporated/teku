@@ -77,6 +77,7 @@ public final class ResponseSizeLimitInterceptor implements Interceptor {
                 if (read > 0) {
                   bytesRead += read;
                   if (bytesRead > maxBytes) {
+                    body.close();
                     throw sizeLimitExceeded();
                   }
                 }

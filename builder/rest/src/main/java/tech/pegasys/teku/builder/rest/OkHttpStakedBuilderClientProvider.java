@@ -20,6 +20,7 @@ import okhttp3.ConnectionPool;
 import okhttp3.Dispatcher;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.collections.cache.LRUCache;
 import tech.pegasys.teku.infrastructure.http.ResponseSizeLimitInterceptor;
 import tech.pegasys.teku.spec.Spec;
@@ -32,14 +33,20 @@ public class OkHttpStakedBuilderClientProvider implements StakedBuilderClientPro
   static final int MAX_RESPONSE_SIZE_MEGABYTES = 1;
 
   private final Spec spec;
+  private final AsyncRunner asyncRunner;
 
   private final OkHttpClient okHttpClient = createOkHttpClient();
   private final LRUCache<String, StakedBuilderClient> clients =
       // reuse MAX_BUILDER_ENTRIES for the clients cache capacity
       LRUCache.create((int) BuilderConfigSchema.MAX_BUILDER_ENTRIES);
 
-  public OkHttpStakedBuilderClientProvider(final Spec spec) {
+  /**
+   * @param asyncRunner times out the bid requests, so what follows a timeout (bid validation and,
+   *     for the last bid, block production) doesn't run on the JDK's shared timeout thread
+   */
+  public OkHttpStakedBuilderClientProvider(final Spec spec, final AsyncRunner asyncRunner) {
     this.spec = spec;
+    this.asyncRunner = asyncRunner;
   }
 
   private static OkHttpClient createOkHttpClient() {
@@ -79,6 +86,7 @@ public class OkHttpStakedBuilderClientProvider implements StakedBuilderClientPro
                 // Trailing slash required so HttpUrl.resolve appends the API path rather than
                 // replacing the last segment of the base URL.
                 HttpUrl.get(url.endsWith("/") ? url : url + "/"),
-                okHttpClient));
+                okHttpClient,
+                asyncRunner));
   }
 }

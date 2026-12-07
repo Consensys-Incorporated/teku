@@ -45,7 +45,9 @@ class SubmitBuilderPreferencesRequestTest extends AbstractBuilderRequestTestBase
 
   @BeforeEach
   void setupRequest() {
-    request = new SubmitBuilderPreferencesRequest(spec, mockWebServer.url("/"), okHttpClient);
+    request =
+        new SubmitBuilderPreferencesRequest(
+            spec, mockWebServer.url("/"), okHttpClient, asyncRunner);
     proposerPubkey = dataStructureUtil.randomPublicKey();
     builderPreferencesRequest = dataStructureUtil.randomBuilderPreferencesRequest();
   }

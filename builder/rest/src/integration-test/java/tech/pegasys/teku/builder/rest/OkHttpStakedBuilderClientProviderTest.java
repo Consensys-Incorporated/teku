@@ -35,6 +35,7 @@ import okio.Buffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -46,7 +47,7 @@ class OkHttpStakedBuilderClientProviderTest {
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
 
   private final OkHttpStakedBuilderClientProvider provider =
-      new OkHttpStakedBuilderClientProvider(spec);
+      new OkHttpStakedBuilderClientProvider(spec, new StubAsyncRunner());
 
   private final MockWebServer mockWebServer = new MockWebServer();
 
