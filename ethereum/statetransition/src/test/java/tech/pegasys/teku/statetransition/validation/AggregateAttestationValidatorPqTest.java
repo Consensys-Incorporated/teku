@@ -385,6 +385,40 @@ class AggregateAttestationValidatorPqTest {
     verify(helper, never()).getStateForAttestationValidation(any());
   }
 
+  @Test
+  void aHeaderIsCheckedAgainstTheHeadStateThoughTheBlockItVotesForIsNotImportedYet() {
+    final SignedAggregateAndProofPq signed =
+        signedAggregate(aggregator(), aggregatorLeaf(), votingForAnUnknownBlock());
+
+    assertThat(safeJoin(waggleValidator.validateHeader(header(signed))).isAccept()).isTrue();
+  }
+
+  @Test
+  void aCompletedAggregateVotingForABlockNotImportedYetIsVerifiedAndDeferred() {
+    final SignedAggregateAndProofPq signed =
+        signedAggregate(aggregator(), aggregatorLeaf(), votingForAnUnknownBlock());
+    final ValidatableAttestation attestation = validatable(signed);
+
+    final InternalValidationResult result =
+        safeJoin(waggleValidator.validateCompleted(signed, attestation));
+
+    // Kept for when the block is imported, as gossip keeps an attestation of an unknown block
+    assertThat(result.isSaveForFuture()).describedAs(result.toString()).isTrue();
+    assertThat(attestation.isValidIndexedAttestation()).isTrue();
+    assertThat(attestation.getAggregateProof()).contains(signed.getMessage().getProof());
+  }
+
+  /** The attestation data of the head, voting for a block this node has not seen. */
+  private AttestationData votingForAnUnknownBlock() {
+    final AttestationData data = attestationData();
+    return new AttestationData(
+        data.getSlot(),
+        data.getIndex(),
+        Bytes32.fromHexString("0x1234"),
+        data.getSource(),
+        data.getTarget());
+  }
+
   /** The attestation data of the head, with a target far in the future on the head block. */
   private AttestationData farFutureTarget() {
     final AttestationData data = attestationData();

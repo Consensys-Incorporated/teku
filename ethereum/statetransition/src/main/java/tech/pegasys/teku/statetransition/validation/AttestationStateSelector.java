@@ -61,6 +61,40 @@ public class AttestationStateSelector {
   }
 
   /**
+   * The state of the head block, advanced to the start of {@code epoch} if the epoch is beyond the
+   * lookahead of its committees, or starts a later fork than the state's. Fast proof broadcast
+   * checks PQ aggregates against it (EIP-8529, Validation), whatever block they vote for.
+   */
+  public SafeFuture<Optional<BeaconState>> getHeadStateAtEpoch(final UInt64 epoch) {
+    final Optional<ChainHead> maybeChainHead = recentChainData.getChainHead();
+    if (maybeChainHead.isEmpty()) {
+      return completedFuture(Optional.empty());
+    }
+    final ChainHead chainHead = maybeChainHead.get();
+    return chainHead
+        .getState()
+        .thenCompose(
+            state -> {
+              final UInt64 epochStartSlot = spec.computeStartSlotAtEpoch(epoch);
+              final boolean withinLookahead =
+                  state
+                      .getSlot()
+                      .isGreaterThanOrEqualTo(
+                          spec.getEarliestQueryableSlotForBeaconCommitteeInTargetEpoch(epoch));
+              final boolean ofTheEpochsFork =
+                  state.getSlot().isGreaterThanOrEqualTo(epochStartSlot)
+                      || spec.atSlot(state.getSlot()).getMilestone()
+                          == spec.atEpoch(epoch).getMilestone();
+              if (withinLookahead && ofTheEpochsFork) {
+                return completedFuture(Optional.of(state));
+              }
+              // The head block is from before the epoch start
+              return recentChainData.retrieveCheckpointState(
+                  new Checkpoint(epoch, chainHead.getRoot()));
+            });
+  }
+
+  /**
    * Replaces a state from an earlier fork than the attestation's target epoch.
    *
    * <p>Such a state is selected when the head is still before the fork that the epoch starts.

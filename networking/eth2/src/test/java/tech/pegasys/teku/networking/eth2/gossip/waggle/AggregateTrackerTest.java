@@ -876,6 +876,17 @@ class AggregateTrackerTest {
   }
 
   @Test
+  void anAggregateKeptForWhenItsBlockIsImportedIsReportedAsDeferred() {
+    node.chain.setImportResult(InternalValidationResult.SAVE_FOR_FUTURE);
+
+    sendAllPieces(peer1, aggregate);
+
+    assertThat(node.listener.events)
+        .last()
+        .isEqualTo(new Event("verified", aggregate.id(), "deferred"));
+  }
+
+  @Test
   void aPublishedAggregateIsReportedAndItsChunksCounted() {
     node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
     network.pump();

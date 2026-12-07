@@ -972,7 +972,8 @@ public class AggregateTracker {
       onAggregateInvalid(aggregate);
       return;
     }
-    listener.onVerified(id, result.isAccept() ? "valid" : "ignored");
+    listener.onVerified(
+        id, result.isAccept() ? "valid" : result.isSaveForFuture() ? "deferred" : "ignored");
   }
 
   /** Nobody is penalised: the aggregator committed to every chunk. */

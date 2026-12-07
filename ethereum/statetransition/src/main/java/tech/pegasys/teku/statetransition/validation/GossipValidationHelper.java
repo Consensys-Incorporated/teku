@@ -418,6 +418,11 @@ public class GossipValidationHelper {
     return attestationStateSelector.getStateToValidate(attestationData);
   }
 
+  /** See {@link AttestationStateSelector#getHeadStateAtEpoch}. */
+  public SafeFuture<Optional<BeaconState>> getHeadStateAtEpoch(final UInt64 epoch) {
+    return attestationStateSelector.getHeadStateAtEpoch(epoch);
+  }
+
   /**
    * Returns the checkpoint state only if it's already available, never regenerating it, so that a
    * checkpoint chosen by a gossip sender can't make us do expensive state work. The canonical

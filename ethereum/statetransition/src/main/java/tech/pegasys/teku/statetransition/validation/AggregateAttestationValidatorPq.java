@@ -21,6 +21,7 @@ import static tech.pegasys.teku.statetransition.validation.InternalValidationRes
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.reject;
 
 import it.unimi.dsi.fastutil.ints.IntList;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.IntConsumer;
@@ -67,6 +68,11 @@ import tech.pegasys.teku.statetransition.validation.AggregateAttestationValidato
  * a node forward chunks before it holds the proof, and {@link #validateCompleted} once every chunk
  * is in. {@link #validate} remains the whole of it, for an aggregate that arrives in one piece from
  * this node's validator client.
+ *
+ * <p>Both parts check the aggregate against the head state, as EIP-8529 has it, and not against the
+ * state of the block it votes for: a node may not have imported that block yet. A completed
+ * aggregate of such a block is then verified and kept for when the block is imported
+ * (SAVE_FOR_FUTURE), as gossip keeps an attestation of a block not seen yet.
  */
 public class AggregateAttestationValidatorPq {
 
@@ -157,7 +163,7 @@ public class AggregateAttestationValidatorPq {
       return completedFuture(reject("Attestation epoch does not match target epoch"));
     }
     return gossipValidationHelper
-        .getStateForAttestationValidation(data)
+        .getHeadStateAtEpoch(data.getTarget().getEpoch())
         .thenApply(
             maybeState -> {
               if (maybeState.isEmpty()) {
@@ -210,8 +216,12 @@ public class AggregateAttestationValidatorPq {
 
     // Past the cheap gates: the state checks and cryptography follow
     PqMeasurement.aggregateValidationStarted(signedAggregate);
-    return gossipValidationHelper
-        .getStateForAttestationValidation(data)
+    // A completed aggregate is checked against the state its header was checked against
+    final SafeFuture<Optional<BeaconState>> stateToValidate =
+        signatureCheck == SignatureCheck.ALREADY_VERIFIED
+            ? gossipValidationHelper.getHeadStateAtEpoch(data.getTarget().getEpoch())
+            : gossipValidationHelper.getStateForAttestationValidation(data);
+    return stateToValidate
         .thenCompose(
             maybeState -> {
               if (maybeState.isEmpty()) {
