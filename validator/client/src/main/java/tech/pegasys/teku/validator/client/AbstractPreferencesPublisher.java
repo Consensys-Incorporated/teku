@@ -14,6 +14,7 @@
 package tech.pegasys.teku.validator.client;
 
 import java.util.List;
+import java.util.Optional;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
@@ -34,6 +35,8 @@ abstract class AbstractPreferencesPublisher implements ValidatorTimingChannel {
   protected final Spec spec;
   protected final ProposerConfigPropertiesProvider proposerConfigPropertiesProvider;
 
+  private volatile Optional<UInt64> currentSlot = Optional.empty();
+
   public AbstractPreferencesPublisher(
       final OwnedValidators ownedValidators,
       final Spec spec,
@@ -44,6 +47,11 @@ abstract class AbstractPreferencesPublisher implements ValidatorTimingChannel {
   }
 
   @Override
+  public void onSlot(final UInt64 slot) {
+    currentSlot = Optional.of(slot);
+  }
+
+  @Override
   public void onProposerDutiesLoaded(final UInt64 epoch, final ProposerDuties proposerDuties) {
     if (!spec.areProposerAndBuilderPreferencesRequiredAtEpoch(epoch)) {
       return;
@@ -51,13 +59,20 @@ abstract class AbstractPreferencesPublisher implements ValidatorTimingChannel {
 
     final List<ProposerDuty> ownedProposerDuties =
         proposerDuties.getDuties().stream()
+            // Duties for an epoch that is ending can be reloaded, e.g. when the beacon node reports
+            // a
+            // dependent root they do not expect. Preferences for a proposal slot that has started
+            // are of no use to builders, and gossip ignores them
+            .filter(duty -> !hasStarted(duty.getSlot()))
             .filter(
                 duty ->
                     ownedValidators.getValidatorBySigningKey(duty.getPublicKeyBytes()).isPresent())
             .toList();
 
     LOG.debug(
-        "Owned validators have {} proposer duties in epoch {}", ownedProposerDuties.size(), epoch);
+        "Owned validators have {} upcoming proposer duties in epoch {}",
+        ownedProposerDuties.size(),
+        epoch);
 
     if (ownedProposerDuties.isEmpty()) {
       return;
@@ -73,6 +88,11 @@ abstract class AbstractPreferencesPublisher implements ValidatorTimingChannel {
         .refresh()
         .thenCompose(__ -> publishPreferences(epoch, ownedProposerDuties, dependentRoot))
         .finish(error -> handlePublicationError(epoch, error));
+  }
+
+  /** Whether {@code slot} has started, as of the last slot the validator client was told of. */
+  protected boolean hasStarted(final UInt64 slot) {
+    return currentSlot.map(current -> slot.isLessThanOrEqualTo(current)).orElse(false);
   }
 
   abstract SafeFuture<Void> publishPreferences(

@@ -18,6 +18,8 @@ import static tech.pegasys.teku.infrastructure.logging.ValidatorLogger.VALIDATOR
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -48,6 +50,9 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
   private final ValidatorApiChannel validatorApiChannel;
   private final ForkProvider forkProvider;
 
+  /** Preferences the beacon node accepted, until their proposal slot starts. */
+  private final Set<PublishedPreferences> publishedPreferences = ConcurrentHashMap.newKeySet();
+
   public ProposerPreferencesPublisher(
       final OwnedValidators ownedValidators,
       final Spec spec,
@@ -71,41 +76,74 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
             + "MIN_SEED_LOOKAHEAD is 1, but it is %s",
         minSeedLookahead);
 
+    // Duties are reloaded whenever the beacon node reports a dependent root they do not expect,
+    // often to the same dependent root. Gossip accepts preferences once per proposal slot and
+    // dependent root, so those already published need not be signed and sent again
+    publishedPreferences.removeIf(published -> hasStarted(published.proposalSlot()));
+    final List<ProposerDuty> unpublishedDuties =
+        ownedProposerDuties.stream()
+            .filter(
+                duty ->
+                    !publishedPreferences.contains(
+                        new PublishedPreferences(duty.getSlot(), dependentRoot)))
+            .toList();
+    if (unpublishedDuties.isEmpty()) {
+      LOG.debug("Proposer preferences for epoch {} are already published", epoch);
+      return SafeFuture.COMPLETE;
+    }
+
     final ProposerPreferencesUtil preferencesUtil = spec.getProposerPreferencesUtil(epoch);
 
     return forkProvider
-        .getForkInfo(ownedProposerDuties.getFirst().getSlot())
+        .getForkInfo(unpublishedDuties.getFirst().getSlot())
         .thenCompose(
             forkInfo ->
                 SafeFuture.collectAll(
-                        ownedProposerDuties.stream()
-                            .map(
-                                duty ->
-                                    createSignedProposerPreferences(
-                                        duty, epoch, dependentRoot, forkInfo, preferencesUtil)))
-                    .thenCompose(
-                        signedPreferences -> {
-                          final List<SignedProposerPreferences> preferencesList =
-                              signedPreferences.stream().flatMap(Optional::stream).toList();
-                          if (preferencesList.isEmpty()) {
-                            return SafeFuture.COMPLETE;
-                          }
-                          LOG.debug("Publishing {} proposer preferences", preferencesList.size());
-                          return validatorApiChannel
-                              .sendSignedProposerPreferences(preferencesList)
-                              .thenAccept(
-                                  errors -> {
-                                    if (!errors.isEmpty()) {
-                                      throw new IllegalArgumentException(
-                                          errors.stream()
-                                              .map(SubmitDataError::message)
-                                              .collect(Collectors.joining("; ")));
-                                    }
-                                    LOG.debug(
-                                        "{} proposer preferences published successfully",
-                                        preferencesList.size());
-                                  });
-                        }));
+                    unpublishedDuties.stream()
+                        .map(
+                            duty ->
+                                createSignedProposerPreferences(
+                                    duty, epoch, dependentRoot, forkInfo, preferencesUtil))))
+        .thenCompose(
+            signedPreferences ->
+                sendPreferences(
+                    signedPreferences.stream()
+                        .flatMap(Optional::stream)
+                        // signing can take long enough for a proposal slot to start
+                        .filter(
+                            preferences -> !hasStarted(preferences.getMessage().getProposalSlot()))
+                        .toList()));
+  }
+
+  private SafeFuture<Void> sendPreferences(final List<SignedProposerPreferences> preferencesList) {
+    if (preferencesList.isEmpty()) {
+      return SafeFuture.COMPLETE;
+    }
+    LOG.debug("Publishing {} proposer preferences", preferencesList.size());
+    return validatorApiChannel
+        .sendSignedProposerPreferences(preferencesList)
+        .thenAccept(
+            errors -> {
+              final Set<Integer> rejectedIndices =
+                  errors.stream()
+                      .map(error -> error.index().intValue())
+                      .collect(Collectors.toSet());
+              for (int i = 0; i < preferencesList.size(); i++) {
+                if (!rejectedIndices.contains(i)) {
+                  final ProposerPreferences preferences = preferencesList.get(i).getMessage();
+                  publishedPreferences.add(
+                      new PublishedPreferences(
+                          preferences.getProposalSlot(), preferences.getDependentRoot()));
+                }
+              }
+              if (!errors.isEmpty()) {
+                throw new IllegalArgumentException(
+                    errors.stream()
+                        .map(SubmitDataError::message)
+                        .collect(Collectors.joining("; ")));
+              }
+              LOG.debug("{} proposer preferences published successfully", preferencesList.size());
+            });
   }
 
   @Override
@@ -186,4 +224,6 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
             signature ->
                 Optional.of(schema.create(preferences, new SszXmssSignature(signature.toBytes()))));
   }
+
+  private record PublishedPreferences(UInt64 proposalSlot, Bytes32 dependentRoot) {}
 }

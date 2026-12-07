@@ -125,6 +125,22 @@ public class BuilderPreferencesPublisherTest {
   }
 
   @TestTemplate
+  void shouldNotPublishForProposalSlotsThatHaveStarted(final SpecContext specContext) {
+    setUp(specContext);
+    final UInt64 epoch = UInt64.valueOf(6);
+    final UInt64 slot = spec.computeStartSlotAtEpoch(epoch);
+    when(builderConfigProvider.getBuilderConfig(eq(validator), any()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(builderConfigWithOneEntry())));
+
+    publisher.onSlot(slot);
+    publisher.onProposerDutiesLoaded(
+        epoch, createProposerDutiesWithOneDuty(new ProposerDuty(publicKey, VALIDATOR_INDEX, slot)));
+
+    verify(builderConfigProvider, never()).getBuilderConfig(any(), any());
+    verify(validatorApiChannel, never()).sendBuilderPreferences(any());
+  }
+
+  @TestTemplate
   void shouldPublishWhenMultipleDutiesIncludeOurValidator(final SpecContext specContext) {
     setUp(specContext);
     final UInt64 epoch = UInt64.valueOf(6);
