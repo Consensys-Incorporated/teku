@@ -180,8 +180,7 @@ public class AggregatingSignatureVerificationService extends SignatureVerificati
       final List<Bytes> messages,
       final List<BLSSignature> signatures) {
     assertIsRunning("verify");
-    final SignatureTask task =
-        new SignatureTask(completionRunner, publicKeys, messages, signatures);
+    final SignatureTask task = new SignatureTask(publicKeys, messages, signatures);
     if (!batchSignatureTasks.offer(task)) {
       // Queue is full
       final Throwable error =
@@ -220,19 +219,22 @@ public class AggregatingSignatureVerificationService extends SignatureVerificati
 
   @VisibleForTesting
   void verifyTasksIndividually(final List<SignatureTask> tasks) {
+    final List<Completion> completions = new ArrayList<>(tasks.size());
     for (final SignatureTask task : tasks) {
-      if (task.result.isDone()) {
+      if (task.isResolved()) {
         // Already verified before the failure; skip it so we don't repeat the expensive
         // verification or overwrite its result.
         continue;
       }
       try {
-        task.completeAsync(batchVerify(task.publicKeys, task.messages, task.signatures));
+        completions.add(
+            Completion.of(task, batchVerify(task.publicKeys, task.messages, task.signatures)));
       } catch (final RuntimeException ex) {
         // Isolate the failure to this task so the rest of the batch still completes.
-        task.completeExceptionallyAsync(ex);
+        completions.add(Completion.failed(task, ex));
       }
     }
+    completeAsync(completions);
   }
 
   /** Batch-verifies signatures with the configured mode and thread policy. */
@@ -338,12 +340,10 @@ public class AggregatingSignatureVerificationService extends SignatureVerificati
 
     final boolean batchIsValid = batchVerify(allKeys, allMessages, allSignatures);
     if (batchIsValid) {
-      for (SignatureTask task : tasks) {
-        task.completeAsync(true);
-      }
+      completeAsync(tasks, true);
     } else if (tasks.size() == 1) {
       // We only had 1 signature, so it must be invalid
-      tasks.getFirst().completeAsync(false);
+      completeAsync(tasks, false);
     } else if (tasks.size() >= minBatchSizeToSplit) {
       // Split up tasks and try to verify in smaller batches
       final List<List<SignatureTask>> splitTasks = splitTasks(tasks);
@@ -354,6 +354,29 @@ public class AggregatingSignatureVerificationService extends SignatureVerificati
       // Validate each signature individually
       verifyTasksIndividually(tasks);
     }
+  }
+
+  private void completeAsync(final List<SignatureTask> tasks, final boolean isValid) {
+    completeAsync(tasks.stream().map(task -> Completion.of(task, isValid)).toList());
+  }
+
+  /**
+   * Completes the given results in a single task on the completion runner, rather than one task per
+   * signature. A burst of verified gossip signatures would otherwise flood the completion runner's
+   * queue (the beaconchain queue), causing other work submitted to it, such as block import, to be
+   * rejected.
+   */
+  private void completeAsync(final List<Completion> completions) {
+    if (completions.isEmpty()) {
+      return;
+    }
+    completions.forEach(completion -> completion.task.resolved = true);
+    completionRunner
+        .runAsync(() -> completions.forEach(Completion::apply))
+        .finish(
+            error ->
+                completions.forEach(
+                    completion -> completion.task.result.completeExceptionally(error)));
   }
 
   @VisibleForTesting
@@ -369,30 +392,43 @@ public class AggregatingSignatureVerificationService extends SignatureVerificati
   @VisibleForTesting
   static class SignatureTask {
     final SafeFuture<Boolean> result = new SafeFuture<>();
-    private final AsyncRunner asyncRunner;
     final List<List<BLSPublicKey>> publicKeys;
     final List<Bytes> messages;
     final List<BLSSignature> signatures;
+    // Set once this task's result has been determined and its completion scheduled. Only accessed
+    // by the verification worker that took the task.
+    private boolean resolved;
 
     private SignatureTask(
-        final AsyncRunner asyncRunner,
         final List<List<BLSPublicKey>> publicKeys,
         final List<Bytes> messages,
         final List<BLSSignature> signatures) {
-      this.asyncRunner = asyncRunner;
       this.publicKeys = publicKeys;
       this.messages = messages;
       this.signatures = signatures;
     }
 
-    public void completeAsync(final boolean isValid) {
-      asyncRunner.runAsync(() -> result.complete(isValid)).finish(result::completeExceptionally);
+    boolean isResolved() {
+      return resolved || result.isDone();
+    }
+  }
+
+  private record Completion(SignatureTask task, boolean isValid, Throwable error) {
+    static Completion of(final SignatureTask task, final boolean isValid) {
+      return new Completion(task, isValid, null);
     }
 
-    public void completeExceptionallyAsync(final Throwable error) {
-      asyncRunner
-          .runAsync(() -> result.completeExceptionally(error))
-          .finish(result::completeExceptionally);
+    static Completion failed(final SignatureTask task, final Throwable error) {
+      return new Completion(task, false, error);
+    }
+
+    // Completing does not throw: failures in dependent stages are captured in their own futures
+    void apply() {
+      if (error != null) {
+        task.result.completeExceptionally(error);
+      } else {
+        task.result.complete(isValid);
+      }
     }
   }
 }
