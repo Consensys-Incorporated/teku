@@ -852,8 +852,9 @@ public final class PqMeasurement {
             + " rebuilt; invoked immediately before AggregateTracker.publish, which queues the"
             + " aggregate to the tracker's event thread. Result in AggregateTracker.onPublish:"
             + " accepted when the tracker holds the header and every chunk, before anything is"
-            + " sent; failed other when the slot's tracking window is over or the header of"
-            + " another aggregate of the slot and aggregator is held, and nothing is disseminated;"
+            + " sent; suppressed stale when the slot's tracking window is over, and failed other"
+            + " when the header of another aggregate of the slot and aggregator is held, and"
+            + " nothing is disseminated;"
             + " failed no_topic at stage local, with no invocation, when the topic is not"
             + " subscribed to, in onNewAggregate or onPublish.");
     publish.put("acceptance", "origin_admission");
@@ -1340,6 +1341,14 @@ public final class PqMeasurement {
       close("failed", Optional.of("no_topic"), Optional.empty());
     }
 
+    /**
+     * Over Waggle: the tracker did not take the aggregate, as its tracking window is over, and
+     * sends nothing of it. The publish call was a no-op: suppressed, as stale.
+     */
+    public void stale() {
+      close("suppressed", Optional.of("stale"), invoked);
+    }
+
     /** Emits the record, with the time of the publish call, if one was made. */
     private void close(
         final String outcome, final Optional<String> failureReason, final Optional<Time> called) {
@@ -1359,7 +1368,7 @@ public final class PqMeasurement {
         returned = resultAt == null ? closed : resultAt;
         // A suppressed or local publication sends nothing
         dispatch =
-            called.isEmpty() || outcome.equals("duplicate_suppressed")
+            called.isEmpty() || outcome.endsWith("suppressed")
                 ? Missing.NOT_REACHED
                 : originDispatch;
       }

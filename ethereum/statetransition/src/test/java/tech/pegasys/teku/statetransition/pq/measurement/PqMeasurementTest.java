@@ -1243,6 +1243,23 @@ class PqMeasurementTest {
             Map.of("outcome", "failed", "stage", "network", "at", time(1), "reason", "other"));
   }
 
+  @Test
+  void recordsAWagglePublicationPastItsTrackingWindowAsSuppressed() {
+    final PqMeasurement.Publication publication = wagglePublication(PqMeasurement.handoff());
+    advance(1);
+    publication.dispatched();
+    publication.stale();
+
+    final TelemetryEvent published = records.get(1);
+    assertThat(published.errorType()).isEmpty();
+    assertThat(data(published))
+        .containsEntry("invoked", time(0))
+        .containsEntry("origin_dispatch", Map.of("missing", "not_reached"))
+        .containsEntry(
+            "result",
+            Map.of("outcome", "suppressed", "stage", "network", "at", time(1), "reason", "stale"));
+  }
+
   private static final Bytes32 HEADER_ROOT = Bytes32.fromHexString("0xab" + "ab".repeat(31));
   private static final Map<String, Object> WAGGLE_MESSAGE =
       Map.of(

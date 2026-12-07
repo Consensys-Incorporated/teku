@@ -259,16 +259,21 @@ class AggregateTrackerMeasurementTest {
   }
 
   @Test
-  void anAggregateNotPublishedAsItsTrackingWindowIsOverIsReportedAsFailed() {
+  void anAggregateNotPublishedAsItsTrackingWindowIsOverIsReportedAsSuppressedAsStale() {
     final TestAggregate old = network.util.aggregate(SLOT.minus(3), AGGREGATOR, PROOF_SIZE, 2);
 
     node.tracker.publish(old.signedHeader(), old.proof(), publication(old));
     network.pump();
 
-    assertThat(records.getFirst().errorType()).contains("other");
-    assertThat(map(data(records.getFirst()).get("result")))
-        .containsEntry("outcome", "failed")
-        .containsEntry("reason", "other");
+    assertThat(names()).containsExactly("pq.aggregate_publication");
+    assertThat(records.getFirst().errorType()).isEmpty();
+    final Map<String, Object> published = data(records.getFirst());
+    assertThat(mono(published.get("invoked"))).isPositive();
+    assertThat(published).containsEntry("origin_dispatch", Map.of("missing", "not_reached"));
+    assertThat(map(published.get("result")))
+        .containsEntry("outcome", "suppressed")
+        .containsEntry("stage", "network")
+        .containsEntry("reason", "stale");
   }
 
   @Test

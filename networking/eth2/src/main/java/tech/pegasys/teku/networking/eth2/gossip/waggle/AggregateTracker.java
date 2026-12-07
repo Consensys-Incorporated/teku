@@ -1022,7 +1022,7 @@ public class AggregateTracker {
     }
     if (!isTrackedSlot(id.getSlot(), now)) {
       LOG.debug("Not publishing aggregate {}, as its tracking window is over", id);
-      publication.returned(Optional.of("other"));
+      publication.stale();
       return;
     }
     final Bytes32 heldRoot = held.get(SlotAndAggregator.of(id));
