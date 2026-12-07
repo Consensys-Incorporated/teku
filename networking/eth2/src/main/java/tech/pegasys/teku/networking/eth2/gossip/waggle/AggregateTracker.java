@@ -817,6 +817,7 @@ public class AggregateTracker {
       }
       return;
     }
+    LOG.debug("The header of aggregate {} from {} is not held: {}", id, verifying.from(), result);
     // The pieces of the peer go with its header: it did not send us chunks we could use
     final List<PendingPiece> pending = new ArrayList<>(verifying.pending());
     pending.removeIf(piece -> piece.peer().equals(verifying.from()));
