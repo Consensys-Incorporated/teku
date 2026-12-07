@@ -122,10 +122,43 @@ class PqAggregateWaggleManagerTest {
         .thenReturn(UInt64.ZERO);
 
     assertThatThrownBy(manager::subscribe).isInstanceOf(IllegalStateException.class);
+    assertNotSubscribed();
     manager.subscribe();
     runEventThreads();
 
     verify(waggleNetwork).subscribe(eq(topic), any());
+  }
+
+  @Test
+  void aSubscriptionTheNetworkRefusedIsMadeAgainOnTheNextCall() {
+    when(waggleNetwork.subscribe(any(), any()))
+        .thenReturn(SafeFuture.failedFuture(new IllegalStateException("Refused")))
+        .thenReturn(SafeFuture.COMPLETE);
+    manager.subscribe();
+    runEventThreads();
+
+    assertNotSubscribed();
+    manager.subscribe();
+    runEventThreads();
+
+    verify(waggleNetwork, times(2)).subscribe(eq(topic), any());
+  }
+
+  /** Nothing to unsubscribe from, and a local aggregate is reported as not published. */
+  private void assertNotSubscribed() {
+    final List<TelemetryEvent> records = startMeasurement();
+    manager.unsubscribe();
+    manager.onNewAggregate(
+        ValidatableAttestation.pqAggregateFromValidator(spec, signedAggregate()));
+    runEventThreads();
+
+    verify(waggleNetwork, never()).unsubscribe(any());
+    verify(listener, never()).onPublished(any());
+    assertThat(records)
+        .extracting(TelemetryEvent::name)
+        .containsExactly("pq.aggregate_publication");
+    assertThat(records.getFirst().errorType()).contains("no_topic");
+    PqMeasurement.stop();
   }
 
   @Test

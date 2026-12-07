@@ -256,12 +256,15 @@ public class AggregateTracker {
     return topic;
   }
 
-  /** Subscribes to the topic, starting the event thread the first time. */
+  /**
+   * Subscribes to the topic, starting the event thread the first time. If the subscription fails,
+   * the tracker is left unsubscribed.
+   */
   public synchronized SafeFuture<Void> subscribe() {
     eventThread.start();
     runEvent(() -> subscribed = true);
     network.addSubscriptionListener(subscriptionListener);
-    subscriptionChange =
+    final SafeFuture<Void> subscription =
         subscriptionChange
             .exceptionally(__ -> null)
             .thenCompose(__ -> network.subscribe(topic, this::onFrame))
@@ -275,7 +278,14 @@ public class AggregateTracker {
                             subscribers.forEach(this::onPeerSubscribed);
                           }
                         }));
-    return subscriptionChange;
+    subscriptionChange = subscription;
+    subscription.finish(
+        () -> {},
+        __ -> {
+          network.removeSubscriptionListener(subscriptionListener);
+          runEvent(this::onUnsubscribed);
+        });
+    return subscription;
   }
 
   /**

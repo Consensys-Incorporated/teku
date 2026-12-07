@@ -65,6 +65,7 @@ public class PqAggregateWaggleManager implements GossipManager {
   // Made on the first subscription, as the genesis time may not be known before
   private AggregateTracker tracker;
   private boolean subscribed;
+  private int subscriptions;
 
   public PqAggregateWaggleManager(
       final Spec spec,
@@ -112,14 +113,30 @@ public class PqAggregateWaggleManager implements GossipManager {
               new Random(),
               listener);
     }
-    final AggregateTracker subscribing = tracker;
-    subscribing
-        .subscribe()
-        .finish(
-            error ->
-                LOG.error("Unable to subscribe to Waggle topic {}", subscribing.getTopic(), error));
-    // Only once the tracker was made and started, so that a call that failed is made again
+    // Only once the tracker was made, and until its subscription failed, so that a call that
+    // failed is made again
     subscribed = true;
+    final int subscription = ++subscriptions;
+    final AggregateTracker subscribing = tracker;
+    try {
+      subscribing
+          .subscribe()
+          .finish(
+              error -> {
+                LOG.error("Unable to subscribe to Waggle topic {}", subscribing.getTopic(), error);
+                onSubscriptionFailed(subscription);
+              });
+    } catch (final RuntimeException e) {
+      subscribed = false;
+      throw e;
+    }
+  }
+
+  private synchronized void onSubscriptionFailed(final int subscription) {
+    // Unless unsubscribed and subscribed again meanwhile
+    if (subscription == subscriptions) {
+      subscribed = false;
+    }
   }
 
   @Override
