@@ -17,6 +17,7 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static tech.pegasys.teku.infrastructure.logging.ValidatorLogger.VALIDATOR_LOGGER;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -54,7 +55,8 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
    * Preferences the beacon node accepted, or that are being published, until their proposal slot
    * starts.
    */
-  private final Set<PublishedPreferences> publishedPreferences = ConcurrentHashMap.newKeySet();
+  private final Map<PublishedPreferences, PublishAttempt> publishedPreferences =
+      new ConcurrentHashMap<>();
 
   public ProposerPreferencesPublisher(
       final OwnedValidators ownedValidators,
@@ -84,13 +86,15 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
     // dependent root, so those already published, or being published by an overlapping reload,
     // need not be signed and sent again. Reserving them here, before signing, stops overlapping
     // reloads both signing them; any the beacon node does not accept are released below
-    publishedPreferences.removeIf(published -> hasStarted(published.proposalSlot()));
+    publishedPreferences.keySet().removeIf(published -> hasStarted(published.proposalSlot()));
+    final PublishAttempt attempt = new PublishAttempt();
     final List<ProposerDuty> unpublishedDuties =
         ownedProposerDuties.stream()
             .filter(
                 duty ->
-                    publishedPreferences.add(
-                        new PublishedPreferences(duty.getSlot(), dependentRoot)))
+                    publishedPreferences.putIfAbsent(
+                            new PublishedPreferences(duty.getSlot(), dependentRoot), attempt)
+                        == null)
             .toList();
     if (unpublishedDuties.isEmpty()) {
       LOG.debug("Proposer preferences for epoch {} are already published", epoch);
@@ -125,7 +129,9 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
                 unpublishedDuties.stream()
                     .map(duty -> new PublishedPreferences(duty.getSlot(), dependentRoot))
                     .filter(reserved -> !accepted.contains(reserved))
-                    .forEach(publishedPreferences::remove));
+                    // only this attempt's reservations: after onPossibleMissedEvents a later reload
+                    // may have reserved the same preferences again
+                    .forEach(reserved -> publishedPreferences.remove(reserved, attempt)));
   }
 
   @Override
@@ -248,4 +254,7 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
   }
 
   private record PublishedPreferences(UInt64 proposalSlot, Bytes32 dependentRoot) {}
+
+  /** Identifies the publish that reserved preferences, by identity. */
+  private static final class PublishAttempt {}
 }

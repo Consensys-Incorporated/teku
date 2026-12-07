@@ -442,6 +442,33 @@ public class ProposerPreferencesPublisherTest {
     verify(validatorApiChannel, times(2)).sendSignedProposerPreferences(anyList());
   }
 
+  @TestTemplate
+  void shouldKeepLaterReservationWhenEarlierPublishFailsAfterPossibleMissedEvents(
+      final SpecContext specContext) {
+    setUp(specContext);
+    final UInt64 epoch = UInt64.valueOf(6);
+    final UInt64 slot = spec.computeStartSlotAtEpoch(epoch);
+    final SafeFuture<BLSSignature> firstSignature = new SafeFuture<>();
+    when(signer.signProposerPreferences(any(), any()))
+        .thenReturn(firstSignature)
+        .thenReturn(SafeFuture.completedFuture(dataStructureUtil.randomSignature()));
+    final ProposerDuties duties =
+        new ProposerDuties(
+            dataStructureUtil.randomBytes32(),
+            List.of(new ProposerDuty(publicKey, 42, slot)),
+            false);
+
+    publisher.onProposerDutiesLoaded(epoch, duties);
+    publisher.onPossibleMissedEvents();
+    // published by the reload after the missed events, while the first is still signing
+    publisher.onProposerDutiesLoaded(epoch, duties);
+    firstSignature.completeExceptionally(new IllegalStateException("signer unavailable"));
+    publisher.onProposerDutiesLoaded(epoch, duties);
+
+    verify(signer, times(2)).signProposerPreferences(any(), any());
+    verify(validatorApiChannel).sendSignedProposerPreferences(anyList());
+  }
+
   private List<SignedProposerPreferences> capturePublishedPreferences() {
     @SuppressWarnings("unchecked")
     final ArgumentCaptor<List<SignedProposerPreferences>> captor =
