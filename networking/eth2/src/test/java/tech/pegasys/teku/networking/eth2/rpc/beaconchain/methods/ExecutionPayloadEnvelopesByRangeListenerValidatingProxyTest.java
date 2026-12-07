@@ -103,6 +103,20 @@ public class ExecutionPayloadEnvelopesByRangeListenerValidatingProxyTest {
     verify(listener).onResponse(first);
   }
 
+  @Test
+  void shouldRejectAnyEnvelopeWhenNoSlotsWereRequested() {
+    final ExecutionPayloadEnvelopesByRangeListenerValidatingProxy emptyRangeListenerWrapper =
+        new ExecutionPayloadEnvelopesByRangeListenerValidatingProxy(
+            peer, listener, UInt64.ZERO, UInt64.ZERO);
+    final SignedExecutionPayloadEnvelope envelope = envelopeAtSlot(0);
+
+    assertThatSafeFuture(emptyRangeListenerWrapper.onResponse(envelope))
+        .isCompletedExceptionallyWith(
+            ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException.class)
+        .hasMessageContaining(InvalidResponseType.ENVELOPE_SLOT_NOT_IN_RANGE.describe());
+    verify(listener, never()).onResponse(envelope);
+  }
+
   private void assertRejected(
       final SignedExecutionPayloadEnvelope envelope, final InvalidResponseType expectedType) {
     assertThatSafeFuture(listenerWrapper.onResponse(envelope))

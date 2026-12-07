@@ -48,6 +48,7 @@ import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.MinimalBeaconBlockSummary;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
+import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.deneb.BeaconBlockBodyDeneb;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.statetransition.blobs.BlobSidecarManager;
@@ -509,12 +510,16 @@ public class SyncSourceBatch implements Batch {
    * rather than invalidating the batch. The last block of the batch is resolved by {@link
    * #dropExecutionPayload(Bytes32)} and {@link #restoreExecutionPayload(Bytes32)} once the first
    * block of the next batch is known. Envelopes for roots that are not among the new blocks are
-   * dropped as well, see {@link #pruneUnexpectedExecutionPayloads(List, Map)}.
+   * dropped as well, see {@link #pruneUnexpectedExecutionPayloads(List, Map)}. An envelope whose
+   * slot differs from its block's makes the batch invalid, as for blob sidecars.
    */
   private boolean validateAndPruneNewExecutionPayloads(
       final List<SignedBeaconBlock> newBlocks,
       final Map<Bytes32, SignedExecutionPayloadEnvelope> newExecutionPayloadsByBlockRoot,
       final Optional<SignedBeaconBlock> lastBlock) {
+    if (!executionPayloadSlotsMatchBlocks(newBlocks, newExecutionPayloadsByBlockRoot)) {
+      return false;
+    }
     for (int i = 0; i < newBlocks.size(); i++) {
       final SignedBeaconBlock newBlock = newBlocks.get(i);
       if (i == 0
@@ -533,51 +538,78 @@ public class SyncSourceBatch implements Batch {
     return true;
   }
 
+  private boolean executionPayloadSlotsMatchBlocks(
+      final List<SignedBeaconBlock> newBlocks,
+      final Map<Bytes32, SignedExecutionPayloadEnvelope> newExecutionPayloadsByBlockRoot) {
+    for (final SignedBeaconBlock newBlock : newBlocks) {
+      final SignedExecutionPayloadEnvelope executionPayload =
+          newExecutionPayloadsByBlockRoot.get(newBlock.getRoot());
+      if (executionPayload != null && !executionPayload.getSlot().equals(newBlock.getSlot())) {
+        LOG.debug(
+            "Marking batch invalid because execution payload envelope for root {} was received with slot {} which is different than the block slot {}",
+            newBlock.getRoot(),
+            executionPayload.getSlot(),
+            newBlock.getSlot());
+        return false;
+      }
+    }
+    return true;
+  }
+
   /**
    * Drops envelopes whose beacon block root is not one of the blocks returned by the same request,
    * so the batch never holds more envelopes than blocks, however many requests it takes to fill it.
    * They would never be imported, as import looks envelopes up by block root.
    *
-   * <p>An unexpected envelope at or before the slot of the last block returned marks the batch
-   * inconsistent rather than invalid, as for unexpected blob sidecars, since an honest peer's head
-   * can change between serving the blocks and the envelopes. Envelopes after the last block
-   * returned are dropped without penalty: the peer may have cut the blocks response short, or
-   * imported a new block in between, and the follow-up request fetches them again with their
-   * blocks.
+   * <p>Unexpected envelopes mark the batch inconsistent rather than invalid, as for unexpected blob
+   * sidecars, since an honest peer's head can change between serving the blocks and the envelopes.
+   * Envelopes after the last block returned are dropped without penalty as long as there are no
+   * more of them than blocks returned: the peer may have cut the blocks response short, or imported
+   * a new block in between, and the follow-up request fetches them again with their blocks. The cap
+   * keeps what a peer can make the batch download and discard in proportion to the blocks it gets.
    */
   private void pruneUnexpectedExecutionPayloads(
       final List<SignedBeaconBlock> newBlocks,
       final Map<Bytes32, SignedExecutionPayloadEnvelope> newExecutionPayloadsByBlockRoot) {
     final Set<Bytes32> newBlockRoots = new HashSet<>(newBlocks.size());
     newBlocks.forEach(block -> newBlockRoots.add(block.getRoot()));
-    final Set<Bytes32> unexpectedExecutionPayloadsBlockRoots =
-        Sets.difference(newExecutionPayloadsByBlockRoot.keySet(), newBlockRoots).immutableCopy();
-    if (unexpectedExecutionPayloadsBlockRoots.isEmpty()) {
+    final List<SignedExecutionPayloadEnvelope> unexpectedExecutionPayloads =
+        newExecutionPayloadsByBlockRoot.values().stream()
+            .filter(
+                executionPayload -> !newBlockRoots.contains(executionPayload.getBeaconBlockRoot()))
+            .toList();
+    if (unexpectedExecutionPayloads.isEmpty()) {
       return;
     }
     final Optional<UInt64> maybeLastNewBlockSlot =
         newBlocks.isEmpty() ? Optional.empty() : Optional.of(newBlocks.getLast().getSlot());
-    final boolean anyUpToLastNewBlock =
-        maybeLastNewBlockSlot
-            .map(
-                lastNewBlockSlot ->
-                    unexpectedExecutionPayloadsBlockRoots.stream()
-                        .map(newExecutionPayloadsByBlockRoot::get)
-                        .anyMatch(
-                            executionPayload ->
-                                executionPayload.getSlot().isLessThanOrEqualTo(lastNewBlockSlot)))
-            .orElse(false);
-    if (anyUpToLastNewBlock) {
+    final long unexpectedAfterLastNewBlock =
+        unexpectedExecutionPayloads.stream()
+            .filter(
+                executionPayload ->
+                    maybeLastNewBlockSlot
+                        .map(executionPayload.getSlot()::isGreaterThan)
+                        .orElse(true))
+            .count();
+    final List<SlotAndBlockRoot> unexpectedSlotsAndBlockRoots =
+        unexpectedExecutionPayloads.stream()
+            .map(SignedExecutionPayloadEnvelope::getSlotAndBlockRoot)
+            .toList();
+    if (unexpectedAfterLastNewBlock < unexpectedExecutionPayloads.size()
+        || unexpectedAfterLastNewBlock > newBlocks.size()) {
       LOG.debug(
-          "Marking batch inconsistent because unexpected execution payload envelopes with roots {} were received",
-          unexpectedExecutionPayloadsBlockRoots);
+          "Marking batch inconsistent because unexpected execution payload envelopes {} were received with {} blocks",
+          unexpectedSlotsAndBlockRoots,
+          newBlocks.size());
       markAsInconsistent();
     } else {
       LOG.debug(
-          "Dropping execution payload envelopes with roots {} received for slots after the last block returned",
-          unexpectedExecutionPayloadsBlockRoots);
+          "Dropping execution payload envelopes {} received for slots after the last block returned",
+          unexpectedSlotsAndBlockRoots);
     }
-    unexpectedExecutionPayloadsBlockRoots.forEach(newExecutionPayloadsByBlockRoot::remove);
+    unexpectedExecutionPayloads.forEach(
+        executionPayload ->
+            newExecutionPayloadsByBlockRoot.remove(executionPayload.getBeaconBlockRoot()));
   }
 
   private boolean validateAndPruneExecutionPayload(

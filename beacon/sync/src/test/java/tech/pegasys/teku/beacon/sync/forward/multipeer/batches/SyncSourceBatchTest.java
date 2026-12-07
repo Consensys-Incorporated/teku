@@ -59,8 +59,10 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.deneb.BeaconBlockBodyDeneb;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.blobs.BlobSidecarManager;
 
@@ -584,7 +586,7 @@ public class SyncSourceBatchTest {
   }
 
   @Test
-  void shouldDropExecutionPayloadsWithoutPenaltyWhenNoBlocksWereReturned() {
+  void shouldDropExecutionPayloadsAndMarkInconsistentWhenNoBlocksWereReturned() {
     final int batchCount = 5;
     final Batch batch = createBatch(gloasSlot, batchCount);
     batch.requestMoreBlocks(() -> {});
@@ -592,11 +594,45 @@ public class SyncSourceBatchTest {
     receiveExecutionPayloads(batch, unexpectedExecutionPayloads(gloasSlot, batchCount));
     receiveBlocks(batch);
 
-    // with no block returned, every envelope is after the last block returned
+    // with no block returned, no envelope after the last block returned is tolerated
     assertThat(batch.isComplete()).isTrue();
     assertThat(batch.isEmpty()).isTrue();
     assertThat(batch.getExecutionPayloadsByBlockRoot()).isEmpty();
-    verifyNoInteractions(conflictResolutionStrategy);
+    verify(conflictResolutionStrategy).reportInconsistentBatch(batch, getSyncSource(batch));
+    verify(conflictResolutionStrategy, never()).reportInvalidBatch(any(), any());
+  }
+
+  @Test
+  void shouldBeInvalidWhenExecutionPayloadSlotDiffersFromItsBlock() {
+    final int batchCount = 5;
+    final Batch batch = createBatch(gloasSlot, batchCount);
+    batch.requestMoreBlocks(() -> {});
+    final long emptySlot = gloasSlot + 2;
+    chainBuilder.generateGenesis();
+    for (long slot = gloasSlot; slot <= batch.getLastSlot().longValue(); slot++) {
+      if (slot != emptySlot) {
+        chainBuilder.generateBlockAtSlot(slot);
+      }
+    }
+
+    receiveBlocksFromChainBuilder(batch, gloasSlot, batch.getLastSlot().longValue());
+    // the envelope for the block before the empty slot claims the empty slot, so the envelopes are
+    // still in range and in slot order
+    final List<SignedExecutionPayloadEnvelope> executionPayloads =
+        new ArrayList<>(
+            chainBuilder
+                .streamExecutionPayloads(gloasSlot, batch.getLastSlot().longValue())
+                .toList());
+    executionPayloads.set(
+        1,
+        executionPayloadForBlockRootAtSlot(
+            chainBuilder.getBlockAtSlot(emptySlot - 1).getRoot(), emptySlot));
+    receiveExecutionPayloads(
+        batch, executionPayloads.toArray(SignedExecutionPayloadEnvelope[]::new));
+
+    verify(conflictResolutionStrategy).reportInvalidBatch(batch, getSyncSource(batch));
+    assertThatBatch(batch).isEmpty();
+    assertThatBatch(batch).isNotComplete();
   }
 
   @Test
@@ -659,11 +695,12 @@ public class SyncSourceBatchTest {
     final int batchCount = 5;
     final Batch batch = createBatch(gloasSlot, batchCount);
     generateRealisticChain(gloasSlot, batch.getLastSlot().longValue());
-    final long lastSlotOfFirstResponse = gloasSlot + 1;
+    final long lastSlotOfFirstResponse = gloasSlot + 2;
 
     // the blocks response is cut short, while the envelopes response covers the whole range
     batch.requestMoreBlocks(() -> {});
     receiveBlocksFromChainBuilder(batch, gloasSlot, lastSlotOfFirstResponse);
+    // there are no more envelopes after the last block returned than blocks returned
     receiveExecutionPayloadsFromChainBuilder(
         batch, gloasSlot, batch.getLastSlot().longValue(), __ -> true);
 
@@ -686,6 +723,26 @@ public class SyncSourceBatchTest {
     assertThat(batch.getExecutionPayloadsByBlockRoot())
         .containsOnlyKeys(batch.getBlocks().stream().map(SignedBeaconBlock::getRoot).toList());
     verifyNoInteractions(conflictResolutionStrategy);
+  }
+
+  @Test
+  void shouldMarkInconsistentWhenMoreExecutionPayloadsAfterLastReturnedBlockThanBlocks() {
+    final int batchCount = 5;
+    final Batch batch = createBatch(gloasSlot, batchCount);
+    generateRealisticChain(gloasSlot, batch.getLastSlot().longValue());
+    final long lastSlotOfFirstResponse = gloasSlot + 1;
+
+    // two blocks are returned, with the envelopes of the three blocks after them
+    batch.requestMoreBlocks(() -> {});
+    receiveBlocksFromChainBuilder(batch, gloasSlot, lastSlotOfFirstResponse);
+    receiveExecutionPayloadsFromChainBuilder(
+        batch, gloasSlot, batch.getLastSlot().longValue(), __ -> true);
+
+    assertThat(batch.isComplete()).isFalse();
+    assertThat(batch.getExecutionPayloadsByBlockRoot())
+        .containsOnlyKeys(batch.getBlocks().stream().map(SignedBeaconBlock::getRoot).toList());
+    verify(conflictResolutionStrategy).reportInconsistentBatch(batch, getSyncSource(batch));
+    verify(conflictResolutionStrategy, never()).reportInvalidBatch(any(), any());
   }
 
   @Test
@@ -716,8 +773,11 @@ public class SyncSourceBatchTest {
     assertThat(batch.getBlocks()).hasSize(batchCount);
     assertThat(batch.getExecutionPayloadsByBlockRoot())
         .containsOnlyKeys(batch.getBlocks().stream().map(SignedBeaconBlock::getRoot).toList());
-    // the unrelated envelopes are all after the last block returned
-    verifyNoInteractions(conflictResolutionStrategy);
+    // the unrelated envelopes are all after the single block returned, so only the responses with
+    // more than one of them (4, 3 and 2) are penalised
+    verify(conflictResolutionStrategy, times(3))
+        .reportInconsistentBatch(batch, getSyncSource(batch));
+    verify(conflictResolutionStrategy, never()).reportInvalidBatch(any(), any());
   }
 
   @Test
@@ -843,6 +903,25 @@ public class SyncSourceBatchTest {
                 .streamExecutionPayloads(fromSlot, toSlot)
                 .filter(executionPayloadsFilter)
                 .toArray(SignedExecutionPayloadEnvelope[]::new));
+  }
+
+  private SignedExecutionPayloadEnvelope executionPayloadForBlockRootAtSlot(
+      final Bytes32 blockRoot, final long slot) {
+    final UInt64 envelopeSlot = UInt64.valueOf(slot);
+    final SchemaDefinitionsGloas schemaDefinitions =
+        SchemaDefinitionsGloas.required(spec.atSlot(envelopeSlot).getSchemaDefinitions());
+    final ExecutionPayloadEnvelope envelope =
+        schemaDefinitions
+            .getExecutionPayloadEnvelopeSchema()
+            .create(
+                dataStructureUtil.randomExecutionPayload(envelopeSlot),
+                dataStructureUtil.randomExecutionRequests(envelopeSlot),
+                dataStructureUtil.randomBuilderIndex(),
+                blockRoot,
+                dataStructureUtil.randomBytes32());
+    return schemaDefinitions
+        .getSignedExecutionPayloadEnvelopeSchema()
+        .create(envelope, dataStructureUtil.randomSignature());
   }
 
   /** Envelopes in the requested slots whose beacon block roots match no block of the chain. */

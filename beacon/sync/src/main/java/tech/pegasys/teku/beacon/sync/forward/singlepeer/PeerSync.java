@@ -249,7 +249,7 @@ public class PeerSync {
                         final Optional<List<BlobSidecar>> blobSidecars =
                             blobSidecarListener.getReceivedBlobSidecars(block.getSlot());
                         final Optional<SignedExecutionPayloadEnvelope> executionPayload =
-                            executionPayloadListener.getReceivedExecutionPayload(block.getSlot());
+                            executionPayloadListener.getReceivedExecutionPayload(block.getRoot());
                         return importBlock(block, blobSidecars, executionPayload);
                       });
 

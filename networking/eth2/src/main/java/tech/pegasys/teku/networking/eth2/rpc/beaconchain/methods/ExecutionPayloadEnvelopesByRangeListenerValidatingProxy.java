@@ -36,7 +36,8 @@ public class ExecutionPayloadEnvelopesByRangeListenerValidatingProxy
   private final Peer peer;
   private final RpcResponseListener<SignedExecutionPayloadEnvelope> listener;
   private final UInt64 startSlot;
-  private final UInt64 endSlot;
+  // exclusive, so that a request for no slots is an empty range
+  private final UInt64 endSlotExclusive;
 
   private volatile Optional<UInt64> maybeSlotOfLastEnvelope = Optional.empty();
 
@@ -48,7 +49,7 @@ public class ExecutionPayloadEnvelopesByRangeListenerValidatingProxy
     this.peer = peer;
     this.listener = listener;
     this.startSlot = startSlot;
-    this.endSlot = startSlot.plus(count).minusMinZero(1);
+    this.endSlotExclusive = startSlot.plus(count);
   }
 
   @Override
@@ -73,7 +74,7 @@ public class ExecutionPayloadEnvelopesByRangeListenerValidatingProxy
 
   private boolean envelopeSlotIsInRange(final UInt64 envelopeSlot) {
     return envelopeSlot.isGreaterThanOrEqualTo(startSlot)
-        && envelopeSlot.isLessThanOrEqualTo(endSlot);
+        && envelopeSlot.isLessThan(endSlotExclusive);
   }
 
   private boolean envelopeSlotGreaterThanPreviousEnvelopeSlot(final UInt64 envelopeSlot) {

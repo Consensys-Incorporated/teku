@@ -43,6 +43,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.peers.PeerStatus;
+import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.BlobSidecarsResponseInvalidResponseException;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.BlocksByRangeResponseInvalidResponseException;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException;
 import tech.pegasys.teku.networking.eth2.rpc.core.RpcException.DecompressFailedException;
@@ -673,26 +674,91 @@ public class PeerSyncTest extends AbstractSyncTest {
         .requestExecutionPayloadEnvelopesByRange(
             eq(gloasSecondSlot), eq(gloasPeerSlotsAhead), any());
 
-    final Map<UInt64, SignedExecutionPayloadEnvelope> executionPayloadsBySlot =
-        completeRequestWithExecutionPayloadsAtSlots(
-            executionPayloadsRequestFuture, gloasSecondSlot, gloasPeerSlotsAhead);
+    final List<SignedBeaconBlock> blocks =
+        randomBlocksAtSlots(gloasSecondSlot, gloasPeerSlotsAhead);
+    final List<SignedExecutionPayloadEnvelope> executionPayloads =
+        blocks.stream()
+            .map(dataStructureUtil::randomSignedExecutionPayloadEnvelopeForBlock)
+            .toList();
+    completeRequestWithExecutionPayloads(executionPayloadsRequestFuture, executionPayloads);
 
     verify(peer)
         .requestExecutionPayloadEnvelopesByRange(
             eq(gloasSecondSlot), eq(gloasPeerSlotsAhead), any());
 
-    completeRequestWithBlocksAtSlots(blocksRequestFuture, gloasSecondSlot, gloasPeerSlotsAhead);
+    completeRequestWithBlocks(blocksRequestFuture, blocks);
 
     // verify importing of execution payload
-    executionPayloadsBySlot
-        .values()
-        .forEach(
-            executionPayload ->
-                verify(executionPayloadManager).importExecutionPayload(executionPayload, false));
+    executionPayloads.forEach(
+        executionPayload ->
+            verify(executionPayloadManager).importExecutionPayload(executionPayload, false));
 
     // Check that the sync is done and the peer was not disconnected.
     assertThat(syncFuture).isCompleted();
     verify(peer, never()).disconnectCleanly(any());
+  }
+
+  @Test
+  void sync_doesNotImportExecutionPayloadForAnotherBlockAtTheSameSlot() {
+    when(recentChainData.getFinalizedEpoch()).thenReturn(GLOAS_FORK_EPOCH);
+    final UInt64 gloasSecondSlot = gloasFirstSlot.plus(1);
+    withGloasPeerHeadSlot();
+
+    final SafeFuture<Void> blocksRequestFuture = new SafeFuture<>();
+    final SafeFuture<Void> executionPayloadsRequestFuture = new SafeFuture<>();
+    when(peer.requestBlocksByRange(any(), any(), any())).thenReturn(blocksRequestFuture);
+    when(peer.requestExecutionPayloadEnvelopesByRange(any(), any(), any()))
+        .thenReturn(executionPayloadsRequestFuture);
+
+    final SafeFuture<PeerSyncResult> syncFuture = peerSync.sync(peer);
+    assertThat(syncFuture).isNotDone();
+    when(recentChainData.getFinalizedEpoch()).thenReturn(gloasPeerFinalizedEpoch);
+
+    final List<SignedBeaconBlock> blocks =
+        randomBlocksAtSlots(gloasSecondSlot, gloasPeerSlotsAhead);
+    final List<SignedExecutionPayloadEnvelope> executionPayloads =
+        new ArrayList<>(
+            blocks.stream()
+                .map(dataStructureUtil::randomSignedExecutionPayloadEnvelopeForBlock)
+                .toList());
+    // the envelope at the first block's slot is for another block
+    final SignedExecutionPayloadEnvelope executionPayloadForAnotherBlock =
+        dataStructureUtil.randomSignedExecutionPayloadEnvelope(gloasSecondSlot.longValue());
+    executionPayloads.set(0, executionPayloadForAnotherBlock);
+    completeRequestWithExecutionPayloads(executionPayloadsRequestFuture, executionPayloads);
+    completeRequestWithBlocks(blocksRequestFuture, blocks);
+
+    verify(executionPayloadManager, never())
+        .importExecutionPayload(executionPayloadForAnotherBlock, false);
+    executionPayloads.stream()
+        .skip(1)
+        .forEach(
+            executionPayload ->
+                verify(executionPayloadManager).importExecutionPayload(executionPayload, false));
+  }
+
+  @Test
+  void sync_stopSyncIfPeerSendsInvalidBlobSidecars() {
+    when(recentChainData.getFinalizedEpoch()).thenReturn(DENEB_FORK_EPOCH);
+    when(blobSidecarManager.isAvailabilityRequiredAtSlot(any())).thenReturn(true);
+    withDenebPeerHeadSlot();
+
+    final SafeFuture<Void> blobSidecarsRequestFuture = new SafeFuture<>();
+    when(peer.requestBlocksByRange(any(), any(), any())).thenReturn(new SafeFuture<>());
+    when(peer.requestBlobSidecarsByRange(any(), any(), any()))
+        .thenReturn(blobSidecarsRequestFuture);
+
+    final SafeFuture<PeerSyncResult> syncFuture = peerSync.sync(peer);
+    assertThat(syncFuture).isNotDone();
+
+    blobSidecarsRequestFuture.completeExceptionally(
+        new BlobSidecarsResponseInvalidResponseException(
+            peer,
+            BlobSidecarsResponseInvalidResponseException.InvalidResponseType
+                .BLOB_SIDECAR_SLOT_NOT_IN_RANGE));
+
+    assertThat(syncFuture).isCompletedWithValue(PeerSyncResult.INVALID_RESPONSE);
+    verify(peer).disconnectCleanly(any());
   }
 
   @Test
