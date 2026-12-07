@@ -16,6 +16,7 @@ package tech.pegasys.teku.beacon.sync.forward.singlepeer;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.p2p.rpc.RpcResponseListener;
@@ -26,6 +27,8 @@ public class PeerSyncExecutionPayloadListener
 
   private final Map<UInt64, SignedExecutionPayloadEnvelope> executionPayloadsBySlot =
       new HashMap<>();
+  private final Map<Bytes32, SignedExecutionPayloadEnvelope> executionPayloadsByBlockRoot =
+      new HashMap<>();
 
   // Envelopes outside the requested slots, or out of slot order, never get here: the peer's
   // response is validated by ExecutionPayloadEnvelopesByRangeListenerValidatingProxy, which fails
@@ -33,6 +36,7 @@ public class PeerSyncExecutionPayloadListener
   @Override
   public SafeFuture<?> onResponse(final SignedExecutionPayloadEnvelope executionPayload) {
     executionPayloadsBySlot.put(executionPayload.getSlot(), executionPayload);
+    executionPayloadsByBlockRoot.put(executionPayload.getBeaconBlockRoot(), executionPayload);
     return SafeFuture.COMPLETE;
   }
 
@@ -40,7 +44,13 @@ public class PeerSyncExecutionPayloadListener
     return Optional.ofNullable(executionPayloadsBySlot.get(slot));
   }
 
+  public Optional<SignedExecutionPayloadEnvelope> getReceivedExecutionPayloadForBlock(
+      final Bytes32 blockRoot) {
+    return Optional.ofNullable(executionPayloadsByBlockRoot.get(blockRoot));
+  }
+
   public void clearReceivedExecutionPayloads() {
     executionPayloadsBySlot.clear();
+    executionPayloadsByBlockRoot.clear();
   }
 }

@@ -13,6 +13,9 @@
 
 package tech.pegasys.teku.beacon.sync.forward.singlepeer;
 
+import static tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException.InvalidResponseType.ENVELOPE_NOT_FOR_BLOCK_AT_SLOT;
+import static tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException.InvalidResponseType.ENVELOPE_SLOT_DOES_NOT_MATCH_BLOCK_SLOT;
+
 import com.google.common.base.Throwables;
 import java.time.Duration;
 import java.util.List;
@@ -251,16 +254,27 @@ public class PeerSync {
                             blobSidecarListener.getReceivedBlobSidecars(block.getSlot());
                         final Optional<SignedExecutionPayloadEnvelope> executionPayload =
                             executionPayloadListener.getReceivedExecutionPayload(block.getSlot());
+                        // Importing the block without its envelope, or with another block's,
+                        // would only fail later, on the next block, with a reason that does not
+                        // get the peer disconnected. The next request starts after this block,
+                        // so its envelope would not be requested again either.
                         if (executionPayload.isPresent()
                             && !executionPayload
                                 .get()
                                 .getBeaconBlockRoot()
                                 .equals(block.getRoot())) {
-                          // Importing the block without it would only fail later, on the next
-                          // block, with a reason that does not get the peer disconnected
                           return SafeFuture.failedFuture(
-                              new ExecutionPayloadNotForBlockException(
-                                  block, executionPayload.get()));
+                              new ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException(
+                                  peer, ENVELOPE_NOT_FOR_BLOCK_AT_SLOT));
+                        }
+                        final Optional<SignedExecutionPayloadEnvelope> executionPayloadForBlock =
+                            executionPayloadListener.getReceivedExecutionPayloadForBlock(
+                                block.getRoot());
+                        if (executionPayloadForBlock.isPresent()
+                            && !executionPayloadForBlock.get().getSlot().equals(block.getSlot())) {
+                          return SafeFuture.failedFuture(
+                              new ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException(
+                                  peer, ENVELOPE_SLOT_DOES_NOT_MATCH_BLOCK_SLOT));
                         }
                         return importBlock(block, blobSidecars, executionPayload);
                       });
@@ -376,7 +390,6 @@ public class PeerSync {
 
     if (rootException instanceof BlocksByRangeResponseInvalidResponseException
         || rootException instanceof ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException
-        || rootException instanceof ExecutionPayloadNotForBlockException
         || rootException instanceof RpcException) {
       disconnectFromPeer(peer);
       return PeerSyncResult.INVALID_RESPONSE;
