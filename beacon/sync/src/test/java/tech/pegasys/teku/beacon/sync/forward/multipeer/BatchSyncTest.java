@@ -809,6 +809,59 @@ class BatchSyncTest {
   }
 
   @Test
+  void shouldContestFirstBatchWhenItIsOnlyConfirmedByAnotherBatchOnAnUnconnectedFork() {
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch1 = batches.get(1);
+    final Batch batch2 = batches.get(2);
+    final Batch batch3 = batches.get(3);
+
+    final SignedBeaconBlock fakeBlock1 =
+        dataStructureUtil.randomSignedBeaconBlock(batch1.getLastSlot());
+    final SignedBeaconBlock fakeBlock2 =
+        dataStructureUtil.randomSignedBeaconBlock(
+            batch2.getLastSlot().longValue(), fakeBlock1.getRoot());
+    final SignedBeaconBlock batch3Block =
+        dataStructureUtil.randomSignedBeaconBlock(batch3.getFirstSlot().plus(1));
+
+    batches.receiveBlocks(batch1, fakeBlock1);
+    batches.receiveBlocks(batch2, fakeBlock2);
+    assertThatBatch(batch2).hasConfirmedFirstBlock();
+
+    batches.receiveBlocks(batch3, batch3Block);
+
+    batches.assertMarkedContested(batch2);
+    batches.assertMarkedContested(batch3);
+  }
+
+  @Test
+  void shouldNotContestAnchoredFirstBatchWhenEarlierBatchArrivesLast() {
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch0 = batches.get(0);
+    final Batch batch1 = batches.get(1);
+    final Batch batch2 = batches.get(2);
+    final Batch batch3 = batches.get(3);
+
+    final SignedBeaconBlock batch0Block =
+        chainBuilder.generateBlockAtSlot(batch0.getLastSlot()).getBlock();
+    final SignedBeaconBlock batch1Block =
+        chainBuilder.generateBlockAtSlot(batch1.getLastSlot()).getBlock();
+    final SignedBeaconBlock batch2Block =
+        chainBuilder.generateBlockAtSlot(batch2.getLastSlot()).getBlock();
+    final SignedBeaconBlock batch3Block =
+        dataStructureUtil.randomSignedBeaconBlock(batch3.getFirstSlot().plus(1));
+
+    batches.receiveBlocks(batch1, batch1Block);
+    batches.receiveBlocks(batch2, batch2Block);
+    batches.receiveBlocks(batch0, batch0Block);
+    batches.receiveBlocks(batch3, batch3Block);
+
+    assertThatBatch(batch2).isNotContested();
+    batches.assertMarkedContested(batch3);
+  }
+
+  @Test
   void shouldNotContestFirstBatchWhenSecondBatchDoesNotChainFromItWithIntermediateBatches() {
     // Regression: when intermediate empty batches sit between two non-empty batches and
     // the second does not chain from the first, only the intermediate batches and the

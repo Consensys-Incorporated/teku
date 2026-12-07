@@ -371,15 +371,16 @@ public class BatchSync implements Sync {
     }
 
     // firstBatch can only be exonerated if its last received block reaches the end of its
-    // assigned range and its first block is already confirmed as connecting back to our trusted
-    // chain. A batch is marked complete as soon as a follow-up request comes back empty, which
-    // can happen before its last block reaches getLastSlot(); in that case it may still be hiding
-    // the linking block in the unclaimed remainder of its range. Likewise, without a confirmed
-    // first block, firstBatch's own blocks could belong to a fork that never actually connects to
-    // our chain, in which case excluding it from the contested set would mean it is never
-    // retried. Only a batch verified on both ends can be excluded to avoid penalising its peer.
+    // assigned range and it is anchored: every link from the front of the active batches to its
+    // first block is confirmed on both sides. A batch is marked complete as soon as a follow-up
+    // request comes back empty, which can happen before its last block reaches getLastSlot(); in
+    // that case it may still be hiding the linking block in the unclaimed remainder of its range.
+    // Confirming its first block alone is not enough either: that only proves it links to its
+    // neighbour, so batches on a fork that never connects to our chain could confirm each other,
+    // and excluding one from the contested set would mean it is never retried. Only a batch
+    // verified on both ends can be excluded to avoid penalising its peer.
     final NavigableSet<Batch> contestedBatches =
-        batchFullyCoversItsRange(firstBatch) && firstBatch.isFirstBlockConfirmed()
+        batchFullyCoversItsRange(firstBatch) && activeBatches.isAnchored(firstBatch)
             ? activeBatches.batchesBetweenExclusiveStart(firstBatch, secondBatch)
             : activeBatches.batchesBetweenInclusive(firstBatch, secondBatch);
     LOG.debug(
