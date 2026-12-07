@@ -313,15 +313,6 @@ final class TrackedAggregate {
     return Optional.ofNullable(peers.get(peerId));
   }
 
-  boolean hasPeers() {
-    return !peers.isEmpty();
-  }
-
-  /** Forgets the peer, returning whether we knew anything about it. */
-  boolean removePeer(final NodeId peerId) {
-    return peers.remove(peerId) != null;
-  }
-
   void retainPeers(final Map<NodeId, TopicPeer> topicPeers) {
     peers.keySet().retainAll(topicPeers.keySet());
   }

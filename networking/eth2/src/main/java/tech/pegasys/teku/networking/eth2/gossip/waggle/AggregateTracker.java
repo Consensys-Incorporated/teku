@@ -175,6 +175,13 @@ public class AggregateTracker {
   /** The header root of the aggregate whose header we hold, per slot and aggregator. */
   private final Map<SlotAndAggregator, Bytes32> held = new HashMap<>();
 
+  /**
+   * What each peer named of a slot and aggregator, i.e. sent us a message about: the header root of
+   * one aggregate, or nothing once it named several. An honest peer names one, as a node holds one
+   * header per slot and aggregator and only asks the peers that announced an aggregate for it.
+   */
+  private final Map<SlotAndAggregator, Map<NodeId, Optional<Bytes32>>> namedBy = new HashMap<>();
+
   /** The aggregates a peer may have made chunks requestable of since we last requested any. */
   private final Set<AggregateId> requestsPending = new LinkedHashSet<>();
 
@@ -409,6 +416,10 @@ public class AggregateTracker {
     final List<Integer> allChunks = IntStream.range(0, TOTAL_PROOF_CHUNKS).boxed().toList();
     for (final TrackedAggregate aggregate : aggregates.values()) {
       aggregate.onPeerResubscribed(peer);
+      // What we knew of a peer that left may be forgotten by now, but not what it named
+      if (namedAnother(peer, aggregate.getId())) {
+        aggregate.banPeer(peer);
+      }
       aggregate.announceTo(peer);
       aggregate.pushChunks(allChunks, peers, now);
     }
@@ -470,15 +481,21 @@ public class AggregateTracker {
       return;
     }
     final AggregateId id = message.id();
+    if (!aggregates.containsKey(id) && !isOfKnownAggregator(id, now)) {
+      return;
+    }
+    if (!namesOneAggregate(peer, id)) {
+      return;
+    }
     if (!aggregates.containsKey(id)) {
-      if (!shouldTrack(id, now)) {
+      // [IGNORE] We do not hold the header of another aggregate of the slot and aggregator
+      if (held.containsKey(SlotAndAggregator.of(id))) {
         return;
       }
       aggregates.put(id, new TrackedAggregate(id, now, context));
     }
-    boundHeaderlessAggregates(peer, id);
     final TrackedAggregate aggregate = aggregates.get(id);
-    if (aggregate == null || aggregate.peer(peer).isBanned()) {
+    if (aggregate.peer(peer).isBanned()) {
       return;
     }
     // Whatever the peer tells us may make chunks requestable
@@ -530,15 +547,15 @@ public class AggregateTracker {
   }
 
   /**
-   * Whether to start tracking an aggregate a peer sent a message about. Its slot and aggregator let
-   * us drop messages about aggregates no eligible aggregator can have signed, before we hold a
-   * header; the header root cannot be checked yet.
+   * Whether an aggregate a peer sent a message about, and we do not track, is one we could track:
+   * its slot and aggregator let us drop messages about aggregates no eligible aggregator can have
+   * signed, before we hold a header. The header root cannot be checked yet.
    *
-   * <p>An aggregator not eligible to us is ignored, where the note rejects it. We follow Lighthouse
-   * (9ab5e2e7f2): aggregation committees depend on a RANDAO mix two epochs back, so a peer on
-   * another fork can honestly announce aggregators we do not see, and penalising it isolated nodes.
+   * <p>An aggregator not eligible to us is ignored, where the EIP rejects it. Aggregation
+   * committees depend on a RANDAO mix two epochs back, so a peer on another fork can honestly
+   * announce aggregators we do not see, and penalising it isolated nodes.
    */
-  private boolean shouldTrack(final AggregateId id, final long now) {
+  private boolean isOfKnownAggregator(final AggregateId id, final long now) {
     if (!isTrackedSlot(id.getSlot(), now)
         || !chain.getForkDigest(spec.computeEpochAtSlot(id.getSlot())).equals(forkDigest)) {
       return false;
@@ -551,32 +568,66 @@ public class AggregateTracker {
           id.getSlot());
       return false;
     }
-    return !held.containsKey(SlotAndAggregator.of(id));
+    return true;
   }
 
   /**
-   * Until we hold a header, peers can announce several aggregates of a slot and aggregator, of
-   * which an honest aggregator signed at most one. As Lighthouse does, a peer only counts for the
-   * last of them it sent a message about, and one no peer is left of is dropped unless its header
-   * is being checked.
+   * [REJECT] The peer named no other aggregate of the slot and aggregator. Returns whether its
+   * message is to be used. An aggregate counts as named from here on, whatever becomes of the
+   * message, also if we hold the header of another one.
+   *
+   * <p>This is what bounds the aggregates we track before we hold a header: one per peer.
    */
-  private void boundHeaderlessAggregates(final NodeId peer, final AggregateId id) {
+  private boolean namesOneAggregate(final NodeId peer, final AggregateId id) {
     final SlotAndAggregator key = SlotAndAggregator.of(id);
-    if (held.containsKey(key)) {
-      return;
+    final Map<NodeId, Optional<Bytes32>> named =
+        namedBy.computeIfAbsent(key, __ -> new HashMap<>());
+    final Optional<Bytes32> first = named.get(peer);
+    if (first == null) {
+      named.put(peer, Optional.of(id.getHeaderRoot()));
+      // If we hold the header of another one, the peer has no use for ours
+      heldOf(key)
+          .filter(other -> !other.getId().equals(id))
+          .ifPresent(other -> other.banPeer(peer));
+      return true;
     }
-    aggregates
-        .values()
-        .removeIf(
-            other -> {
-              if (other.getId().equals(id)
-                  || !SlotAndAggregator.of(other.getId()).equals(key)
-                  || !other.removePeer(peer)) {
-                return false;
-              }
-              other.forgetRequestsTo(peer);
-              return !other.hasPeers() && other.getHeader() instanceof Unknown;
-            });
+    if (first.isEmpty()) {
+      // It was penalised when it named the second one
+      return false;
+    }
+    if (first.get().equals(id.getHeaderRoot())) {
+      return true;
+    }
+    named.put(peer, Optional.empty());
+    LOG.debug(
+        "{} named a second aggregate of validator {} at slot {}",
+        peer,
+        key.aggregatorIndex(),
+        key.slot());
+    // We are done with the peer as to the aggregate it named first too
+    penalize(
+        peer,
+        Optional.ofNullable(aggregates.get(idOf(key, first.get()))),
+        AggregatePenalty.SECOND_AGGREGATE_ID);
+    heldOf(key).ifPresent(other -> other.banPeer(peer));
+    return false;
+  }
+
+  /** Whether the peer named an aggregate of the slot and aggregator of {@code id} other than it. */
+  private boolean namedAnother(final NodeId peer, final AggregateId id) {
+    final Optional<Bytes32> named =
+        namedBy.getOrDefault(SlotAndAggregator.of(id), Map.of()).get(peer);
+    return named != null && !named.equals(Optional.of(id.getHeaderRoot()));
+  }
+
+  /** The aggregate of the slot and aggregator whose header we hold. */
+  private Optional<TrackedAggregate> heldOf(final SlotAndAggregator key) {
+    return Optional.ofNullable(held.get(key))
+        .map(headerRoot -> aggregates.get(idOf(key, headerRoot)));
+  }
+
+  private AggregateId idOf(final SlotAndAggregator key, final Bytes32 headerRoot) {
+    return schemas.getAggregateIdSchema().create(key.slot(), key.aggregatorIndex(), headerRoot);
   }
 
   /**
@@ -777,10 +828,25 @@ public class AggregateTracker {
 
   /**
    * We hold the header of the aggregate from now on, and track no other of its slot and aggregator.
+   *
+   * <p>Nothing about the aggregate is sent to the peers that named another one of its slot and
+   * aggregator. We may have requested chunks of that one from them, so they would reject what we
+   * tell them about this one, as we do in {@link #namesOneAggregate}. Nor have they any use for it:
+   * they hold another header.
    */
   private void onHeaderHeld(final AggregateId id) {
     final SlotAndAggregator key = SlotAndAggregator.of(id);
     held.put(key, id.getHeaderRoot());
+    final TrackedAggregate aggregate = aggregates.get(id);
+    namedBy
+        .getOrDefault(key, Map.of())
+        .keySet()
+        .forEach(
+            peer -> {
+              if (namedAnother(peer, id)) {
+                aggregate.banPeer(peer);
+              }
+            });
     aggregates
         .values()
         .removeIf(
@@ -873,12 +939,13 @@ public class AggregateTracker {
         aggregates.computeIfAbsent(id, __ -> new TrackedAggregate(id, now, context));
     // Pieces that wait for a header check are dropped: we have every chunk
     aggregate.setHeader(new Held(signedHeader));
+    // First, so that nothing goes to a peer that named another aggregate of ours
+    onHeaderHeld(id);
     final List<Integer> added =
         aggregate.holdAll(ProofChunks.createProofChunks(schemas.getProofChunkSchema(), proof));
     aggregate.pushChunks(added, peers, now);
     // Right away, so that peers request what we do not push to them
     aggregate.announceToAll(peers);
-    onHeaderHeld(id);
     listener.onPublished(id);
   }
 
@@ -912,6 +979,7 @@ public class AggregateTracker {
   private void cleanUp(final long now) {
     aggregates.values().removeIf(aggregate -> !isTrackedSlot(aggregate.getId().getSlot(), now));
     held.keySet().removeIf(key -> !isTrackedSlot(key.slot(), now));
+    namedBy.keySet().removeIf(key -> !isTrackedSlot(key.slot(), now));
     // Peers that left are forgotten along with the window, as Lighthouse does
     aggregates.values().forEach(aggregate -> aggregate.retainPeers(peers));
   }

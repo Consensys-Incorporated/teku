@@ -32,7 +32,8 @@ public enum AggregatePenalty {
   INVALID_CHUNK("waggle_invalid_chunk", ReputationAdjustment.LARGE_PENALTY),
   INVALID_HEADER("waggle_invalid_header", ReputationAdjustment.LARGE_PENALTY),
   LOST_CHUNK("waggle_lost_chunk", ReputationAdjustment.SMALL_PENALTY),
-  REQUEST_FOR_HELD_CHUNK("waggle_request_for_held_chunk", ReputationAdjustment.SMALL_PENALTY);
+  REQUEST_FOR_HELD_CHUNK("waggle_request_for_held_chunk", ReputationAdjustment.SMALL_PENALTY),
+  SECOND_AGGREGATE_ID("waggle_second_aggregate_id", ReputationAdjustment.SMALL_PENALTY);
 
   private final String lighthouseName;
   private final ReputationAdjustment reputationAdjustment;

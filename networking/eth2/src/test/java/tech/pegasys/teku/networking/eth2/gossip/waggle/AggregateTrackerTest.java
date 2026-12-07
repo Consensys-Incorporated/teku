@@ -14,6 +14,7 @@
 package tech.pegasys.teku.networking.eth2.gossip.waggle;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.ANNOUNCE_INTERVAL_MILLIS;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.allChunks;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.bits;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.AGGREGATOR;
@@ -160,15 +161,70 @@ class AggregateTrackerTest {
   }
 
   @Test
-  void aPeerOnlyCountsForTheLastHeaderlessAggregateOfASlotAndAggregatorItAnnounced() {
+  void aPeerThatNamesASecondAggregateOfASlotAndAggregatorIsPenalisedOnce() {
     final TestAggregate other = network.util.aggregate(SLOT, AGGREGATOR, PROOF_SIZE, 2);
     announce(peer1, bits(0), 0);
 
     network.send(
         peer1, us, other.id(), Optional.of(network.util.metadata(bits(0), 0)), Optional.empty());
 
-    assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
+    assertThat(node.penalties)
+        .containsExactly(penalty(peer1, AggregatePenalty.SECOND_AGGREGATE_ID));
+    assertThat(node.tracker.isTracking(other.id())).isFalse();
+
+    // Nothing it says about either is used from then on, and it is not penalised again
+    sendPiece(peer1, aggregate, 0, true);
+    sendPiece(peer1, other, 0, true);
+
+    assertThat(node.penalties).hasSize(1);
+    assertThat(node.chain.getHeadersChecked()).isEmpty();
+  }
+
+  @Test
+  void peersCanNameDifferentAggregatesOfASlotAndAggregatorUntilAHeaderIsHeld() {
+    final TestAggregate other = network.util.aggregate(SLOT, AGGREGATOR, PROOF_SIZE, 2);
+    announce(peer1, bits(0), 0);
+
+    network.send(
+        peer2, us, other.id(), Optional.of(network.util.metadata(bits(0), 0)), Optional.empty());
+
+    assertThat(node.tracker.isTracking(aggregate.id())).isTrue();
     assertThat(node.tracker.isTracking(other.id())).isTrue();
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void nothingAboutTheAggregateWeComeToHoldIsSentToAPeerThatNamedAnother() {
+    final TestAggregate other = network.util.aggregate(SLOT, AGGREGATOR, PROOF_SIZE, 2);
+    // We may request chunks of it from the peer, which would reject ours as a second aggregate
+    network.send(
+        peer2, us, other.id(), Optional.of(network.util.metadata(bits(0), 0)), Optional.empty());
+
+    sendAllPieces(peer1, aggregate);
+    network.advance(ANNOUNCE_INTERVAL_MILLIS);
+
+    assertThat(node.tracker.holdsHeader(aggregate.id())).isTrue();
+    assertThat(framesTo(peer2)).isEmpty();
+    assertThat(framesTo(peer3)).isNotEmpty();
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void aPeerThatNamesAnotherAggregateThanTheOneWeHoldIsSentNothingMoreAboutOurs() {
+    final TestAggregate other = network.util.aggregate(SLOT, AGGREGATOR, PROOF_SIZE, 2);
+    sendPiece(peer1, aggregate, 0, true);
+    network.advance(ANNOUNCE_INTERVAL_MILLIS);
+    final int sentBefore = framesTo(peer2).size();
+
+    network.send(
+        peer2, us, other.id(), Optional.of(network.util.metadata(bits(0), 0)), Optional.empty());
+    sendPiece(peer1, aggregate, 1, false);
+    network.advance(ANNOUNCE_INTERVAL_MILLIS);
+
+    assertThat(framesTo(peer2)).hasSize(sentBefore);
+    assertThat(framesTo(peer3)).hasSizeGreaterThan(sentBefore);
+    assertThat(node.tracker.isTracking(other.id())).isFalse();
+    assertThat(node.penalties).isEmpty();
   }
 
   // ---- Header -----------------------------------------------------------------------------------
