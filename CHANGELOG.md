@@ -17,6 +17,7 @@
 - `DataColumnSidecarsByRange` requests with an empty column list now get an empty response, whatever their count.
 - Data column sidecars rebuilt by reconstruction are now recorded as seen for gossip, so a later gossip copy of the same column is ignored instead of verified and forwarded again.
 - The block rewards API (`/eth/v1/beacon/rewards/blocks/{block_id}`) now computes the rewards of a non-canonical block on its parent's state instead of the canonical chain's state.
+- The block rewards API (`/eth/v1/beacon/rewards/blocks/{block_id}`) now reports slashing rewards with the Electra whistleblower reward quotient from Electra on, and counts an attester slashing index only if it is slashable and not already slashed earlier in the block.
 - The attestation rewards API (`/eth/v1/beacon/rewards/attestations/{epoch}`) now lists `ideal_rewards` up to the maximum effective balance of the fork (2048 ETH from Electra) instead of stopping at 32 ETH.
 - `BlobSidecarsByRoot` requests longer than the spec limit are now rejected before they are read.
 - `admin weak-subjectivity` subcommands no longer reset the recorded data storage mode of an existing database to `prune`.
