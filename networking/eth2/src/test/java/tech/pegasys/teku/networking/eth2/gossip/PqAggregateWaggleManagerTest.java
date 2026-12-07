@@ -14,6 +14,7 @@
 package tech.pegasys.teku.networking.eth2.gossip;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.InstanceOfAssertFactories.MAP;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -112,6 +113,19 @@ class PqAggregateWaggleManagerTest {
     // The metrics are registered in a registry all metrics systems share
     metricsSystem.shutdown();
     PqMeasurement.stop();
+  }
+
+  @Test
+  void aSubscriptionThatFailedToStartTheTrackerIsMadeAgainOnTheNextCall() {
+    when(recentChainData.getGenesisTime())
+        .thenThrow(new IllegalStateException("No genesis yet"))
+        .thenReturn(UInt64.ZERO);
+
+    assertThatThrownBy(manager::subscribe).isInstanceOf(IllegalStateException.class);
+    manager.subscribe();
+    runEventThreads();
+
+    verify(waggleNetwork).subscribe(eq(topic), any());
   }
 
   @Test

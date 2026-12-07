@@ -95,7 +95,6 @@ public class PqAggregateWaggleManager implements GossipManager {
     if (subscribed) {
       return;
     }
-    subscribed = true;
     if (tracker == null) {
       tracker =
           new AggregateTracker(
@@ -119,6 +118,8 @@ public class PqAggregateWaggleManager implements GossipManager {
         .finish(
             error ->
                 LOG.error("Unable to subscribe to Waggle topic {}", subscribing.getTopic(), error));
+    // Only once the tracker was made and started, so that a call that failed is made again
+    subscribed = true;
   }
 
   @Override
