@@ -847,6 +847,48 @@ class AggregateTrackerTest {
     assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
   }
 
+  @Test
+  void aLateWakeIsReplacedOnceAndNotOnEveryEvent() {
+    announce(peer1, bits(0), 0);
+    // A backlog on the runner holds every wake, past the end of the slot's tracking window
+    network.holdDelayedActions = true;
+    network.advance(3 * SLOT_MILLIS);
+    final int asked = network.delaysAskedFor.size();
+
+    announce(peer2, bits(1), 0);
+    announce(peer3, bits(2), 0);
+    network.advance(500);
+    announce(peer2, bits(1, 3), 0);
+
+    // One replacement for the late wake, not one per event
+    assertThat(network.delaysAskedFor.size() - asked).isEqualTo(1);
+    network.releaseHeldActions();
+    network.pump();
+    assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
+  }
+
+  @Test
+  void theWakeAfterARefusedOneIsNotScheduledAtOnce() {
+    announce(peer1, bits(0), 0);
+    network.holdDelayedActions = true;
+    network.advance(3 * SLOT_MILLIS);
+    network.holdDelayedActions = false;
+    final int asked = network.delaysAskedFor.size();
+
+    // The replacement of the late wake is refused
+    network.nextDelayedAction = TrackerTestNetwork.DelayedAction.REFUSE;
+    announce(peer2, bits(1), 0);
+
+    // The refused wake, then the one after it
+    assertThat(network.delaysAskedFor.subList(asked, network.delaysAskedFor.size()))
+        .hasSizeGreaterThanOrEqualTo(2)
+        .element(1)
+        .satisfies(
+            delay ->
+                assertThat(delay.toMillis())
+                    .isGreaterThanOrEqualTo(AggregateTracker.REQUEST_RETRY_DELAY_MILLIS));
+  }
+
   // ---- Frames that fail or are lost ------------------------------------------------------------
 
   @Test

@@ -200,7 +200,10 @@ public class AggregateTracker {
   private PqMeasurement.Publication publishing;
 
   private long nextCleanUp = NEVER;
+  // When the wake scheduled can run: never before it was scheduled
   private long scheduledWake = NEVER;
+  // After a refused wake, none is scheduled to run before this
+  private long noWakeBefore = 0;
 
   public AggregateTracker(
       final Spec spec,
@@ -368,11 +371,16 @@ public class AggregateTracker {
         wake = Math.min(wake, aggregateWake);
       }
     }
-    if (scheduledWake != NEVER && scheduledWake <= wake && now - scheduledWake < LOST_WAKE_MILLIS) {
+    // A wake that is due already runs as soon as it can: when it is scheduled
+    final long wakeAt = Math.max(wake, Math.max(now, noWakeBefore));
+    // One scheduled to run as early is kept, unless it is so late that it is taken as lost: then
+    // one more, and no other until that one is as late
+    if (scheduledWake != NEVER
+        && scheduledWake <= wakeAt
+        && now - scheduledWake < LOST_WAKE_MILLIS) {
       return;
     }
-    scheduledWake = wake;
-    final long wakeAt = wake;
+    scheduledWake = wakeAt;
     asyncRunner
         .runAfterDelay(
             () ->
@@ -383,7 +391,7 @@ public class AggregateTracker {
                       }
                       onWake();
                     }),
-            Duration.ofMillis(Math.max(0, wake - now)))
+            Duration.ofMillis(wakeAt - now))
         .finish(
             error -> {
               LOG.debug(
@@ -392,6 +400,8 @@ public class AggregateTracker {
                   () -> {
                     if (scheduledWake == wakeAt) {
                       scheduledWake = NEVER;
+                      // Not at once: what refused it likely refuses the next one too
+                      noWakeBefore = now() + REQUEST_RETRY_DELAY_MILLIS;
                     }
                   });
             });

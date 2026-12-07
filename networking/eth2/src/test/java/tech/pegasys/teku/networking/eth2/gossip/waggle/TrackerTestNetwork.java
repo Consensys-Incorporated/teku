@@ -130,6 +130,24 @@ class TrackerTestNetwork {
 
   DelayedAction nextDelayedAction = DelayedAction.RUN;
 
+  /** The delay of every delayed action trackers asked for, in order. */
+  final List<Duration> delaysAskedFor = new ArrayList<>();
+
+  /**
+   * While set, delayed actions wait, as behind a backlog on a busy runner, until {@link
+   * #releaseHeldActions()}.
+   */
+  boolean holdDelayedActions;
+
+  private final List<Runnable> heldActions = new ArrayList<>();
+
+  void releaseHeldActions() {
+    holdDelayedActions = false;
+    final List<Runnable> released = List.copyOf(heldActions);
+    heldActions.clear();
+    released.forEach(Runnable::run);
+  }
+
   private final AsyncRunner trackerAsyncRunner =
       new AsyncRunner() {
         @Override
@@ -140,8 +158,14 @@ class TrackerTestNetwork {
         @Override
         public <U> SafeFuture<U> runAfterDelay(
             final ExceptionThrowingFutureSupplier<U> action, final Duration delay) {
+          delaysAskedFor.add(delay);
           final DelayedAction what = nextDelayedAction;
           nextDelayedAction = DelayedAction.RUN;
+          if (what == DelayedAction.RUN && holdDelayedActions) {
+            final SafeFuture<U> result = new SafeFuture<>();
+            heldActions.add(() -> asyncRunner.runAfterDelay(action, delay).propagateTo(result));
+            return result;
+          }
           return switch (what) {
             case RUN -> asyncRunner.runAfterDelay(action, delay);
             case REFUSE -> SafeFuture.failedFuture(new RejectedExecutionException("Refused"));
