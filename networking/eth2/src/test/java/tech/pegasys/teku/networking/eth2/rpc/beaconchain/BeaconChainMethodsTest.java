@@ -322,6 +322,30 @@ public class BeaconChainMethodsTest {
   }
 
   @Test
+  void shouldNotRegisterLightClientMethodsFromPqGenesis() {
+    final Spec spec = TestSpecFactory.createMinimalPq();
+    final BeaconChainMethods methods =
+        getMethods(spec, Optional.of(new LightClientUpdateStore(spec)));
+
+    assertThat(methods.lightClientFinalityUpdate()).isEmpty();
+    assertThat(methods.lightClientOptimisticUpdate()).isEmpty();
+    assertThat(methods.lightClientUpdatesByRange()).isEmpty();
+    assertThat(methods.lightClientBootstrap()).isEmpty();
+  }
+
+  @Test
+  void shouldRegisterLightClientMethodsBeforeAScheduledPq() {
+    final Spec spec = TestSpecFactory.createMinimalWithPqForkEpoch(UInt64.valueOf(10));
+    final BeaconChainMethods methods =
+        getMethods(spec, Optional.of(new LightClientUpdateStore(spec)));
+
+    assertThat(methods.lightClientFinalityUpdate()).isPresent();
+    assertThat(methods.lightClientOptimisticUpdate()).isPresent();
+    assertThat(methods.lightClientUpdatesByRange()).isPresent();
+    assertThat(methods.lightClientBootstrap()).isPresent();
+  }
+
+  @Test
   void shouldRegisterLightClientLatestUpdateMethods() {
     final Spec spec = TestSpecFactory.createMinimalAltair();
     final BeaconChainMethods methods =
