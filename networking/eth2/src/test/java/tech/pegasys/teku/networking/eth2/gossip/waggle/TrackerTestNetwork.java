@@ -13,13 +13,18 @@
 
 package tech.pegasys.teku.networking.eth2.gossip.waggle;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
+import java.util.concurrent.RejectedExecutionException;
 import org.apache.tuweni.bytes.Bytes;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
+import tech.pegasys.teku.infrastructure.async.ExceptionThrowingFutureSupplier;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.async.eventthread.InlineEventThread;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
@@ -101,7 +106,7 @@ class TrackerTestNetwork {
               chain,
               (peer, penalty) -> penalties.add(new Penalty(peer, penalty)),
               time,
-              asyncRunner,
+              trackerAsyncRunner,
               eventThread,
               new Random(seed),
               listener);
@@ -113,6 +118,42 @@ class TrackerTestNetwork {
   final StubTimeProvider time =
       StubTimeProvider.withTimeInMillis(SLOT.longValue() * SLOT_MILLIS + 1_000);
   final StubAsyncRunner asyncRunner = new StubAsyncRunner(time);
+
+  /** What becomes of the next delayed action a tracker asks for. */
+  enum DelayedAction {
+    RUN,
+    // refused, as by an executor that is full or shut down
+    REFUSE,
+    // lost: it never runs and its future never completes
+    DROP
+  }
+
+  DelayedAction nextDelayedAction = DelayedAction.RUN;
+
+  private final AsyncRunner trackerAsyncRunner =
+      new AsyncRunner() {
+        @Override
+        public <U> SafeFuture<U> runAsync(final ExceptionThrowingFutureSupplier<U> action) {
+          return asyncRunner.runAsync(action);
+        }
+
+        @Override
+        public <U> SafeFuture<U> runAfterDelay(
+            final ExceptionThrowingFutureSupplier<U> action, final Duration delay) {
+          final DelayedAction what = nextDelayedAction;
+          nextDelayedAction = DelayedAction.RUN;
+          return switch (what) {
+            case RUN -> asyncRunner.runAfterDelay(action, delay);
+            case REFUSE -> SafeFuture.failedFuture(new RejectedExecutionException("Refused"));
+            case DROP -> new SafeFuture<>();
+          };
+        }
+
+        @Override
+        public void shutdown() {
+          asyncRunner.shutdown();
+        }
+      };
   final FakeWaggleHub hub = new FakeWaggleHub();
   private final List<Node> nodes = new ArrayList<>();
   private final Map<NodeId, List<Frame>> inboxes = new HashMap<>();

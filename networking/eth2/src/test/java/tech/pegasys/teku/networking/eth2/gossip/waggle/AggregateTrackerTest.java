@@ -822,6 +822,32 @@ class AggregateTrackerTest {
     assertThat(chunksTo(peer1)).hasSize(TOTAL_PROOF_CHUNKS);
   }
 
+  @Test
+  void aRefusedWakeDoesNotStopTheTimers() {
+    // The wake for the request this announcement starts is refused
+    network.nextDelayedAction = TrackerTestNetwork.DelayedAction.REFUSE;
+    announce(peer1, bits(0), 0);
+    assertThat(node.tracker.isTracking(aggregate.id())).isTrue();
+
+    // Past the end of the aggregate's tracking window
+    network.advance(4 * SLOT_MILLIS);
+
+    assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
+  }
+
+  @Test
+  void aLostWakeDoesNotStopTheTimers() {
+    network.nextDelayedAction = TrackerTestNetwork.DelayedAction.DROP;
+    announce(peer1, bits(0), 0);
+
+    network.advance(4 * SLOT_MILLIS);
+    // Anything that happens after the lost wake was due gets the timers going again
+    announce(peer2, bits(0), 0);
+    network.pump();
+
+    assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
+  }
+
   // ---- Frames that fail or are lost ------------------------------------------------------------
 
   @Test

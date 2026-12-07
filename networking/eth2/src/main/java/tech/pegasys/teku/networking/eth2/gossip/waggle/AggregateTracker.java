@@ -130,6 +130,12 @@ public class AggregateTracker {
   /** How long after a header check came to nothing the header is checked again. */
   static final long HEADER_RECHECK_DELAY_MILLIS = 500;
 
+  /**
+   * How late a wake is taken as lost, its timer or event refused or dropped without a word, so that
+   * the next event schedules another.
+   */
+  static final long LOST_WAKE_MILLIS = 1_000;
+
   private static final int AGGREGATE_ID_LENGTH = 48;
 
   @FunctionalInterface
@@ -367,7 +373,7 @@ public class AggregateTracker {
         wake = Math.min(wake, aggregateWake);
       }
     }
-    if (scheduledWake != NEVER && scheduledWake <= wake) {
+    if (scheduledWake != NEVER && scheduledWake <= wake && now - scheduledWake < LOST_WAKE_MILLIS) {
       return;
     }
     scheduledWake = wake;
@@ -383,7 +389,17 @@ public class AggregateTracker {
                       onWake();
                     }),
             Duration.ofMillis(Math.max(0, wake - now)))
-        .finishStackTrace();
+        .finish(
+            error -> {
+              LOG.debug(
+                  "The wake of the Waggle aggregate tracker failed, scheduling another", error);
+              runLater(
+                  () -> {
+                    if (scheduledWake == wakeAt) {
+                      scheduledWake = NEVER;
+                    }
+                  });
+            });
   }
 
   private void onWake() {
