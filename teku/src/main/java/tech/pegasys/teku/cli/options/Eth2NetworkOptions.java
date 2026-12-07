@@ -380,11 +380,12 @@ public class Eth2NetworkOptions {
       description =
           "Fast proof broadcast, a draft: PQ aggregates travel over Waggle in chunks in place of the"
               + " beacon_aggregate_and_proof gossip topic, and aggregators sign a header that commits"
-              + " to the chunks. Every node and validator client of the network must agree on it.",
+              + " to the chunks. Every node and validator client of the network must agree on it."
+              + " On by default when the network has the PQ fork.",
       fallbackValue = "true",
       showDefaultValue = Visibility.ALWAYS,
       arity = "0..1")
-  private boolean pqWaggleAggregatesEnabled = false;
+  private Boolean pqWaggleAggregatesEnabled = null;
 
   @Option(
       names = {"--Xnetwork-heze-fork-epoch"},
@@ -706,7 +707,9 @@ public class Eth2NetworkOptions {
             leanVmThreads,
             deprecatedSidecarFlagGiven));
     builder.pqTiming(PqTimingConfig.of(Optional.ofNullable(pqTimingOutput), pqMeasurement));
-    builder.pqWaggleAggregatesEnabled(pqWaggleAggregatesEnabled);
+    if (pqWaggleAggregatesEnabled != null) {
+      builder.pqWaggleAggregatesEnabled(pqWaggleAggregatesEnabled);
+    }
     if (pqForkVersion != null) {
       builder.pqForkVersion(Bytes4.fromHexString(pqForkVersion));
     }

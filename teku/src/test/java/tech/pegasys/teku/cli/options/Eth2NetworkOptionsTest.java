@@ -117,8 +117,27 @@ class Eth2NetworkOptionsTest extends AbstractBeaconNodeCommandTest {
   }
 
   @Test
-  void shouldNotEnableWaggleByDefault() {
+  void shouldNotEnableWaggleByDefaultOnANetworkWithoutThePqFork() {
     final TekuConfiguration config = getTekuConfigurationFromArguments();
+    assertThat(config.eth2NetworkConfiguration().isPqWaggleAggregatesEnabled()).isFalse();
+    assertThat(config.p2p().getNetworkConfig().isWaggleEnabled()).isFalse();
+  }
+
+  @Test
+  void shouldEnableWaggleByDefaultOnANetworkWithThePqFork() {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments("--Xnetwork-pq-fork-epoch", "0");
+    assertThat(config.eth2NetworkConfiguration().isPqWaggleAggregatesEnabled()).isTrue();
+    assertThat(config.p2p().getNetworkConfig().isWaggleEnabled()).isTrue();
+    assertThat(config.validatorClient().getValidatorConfig().isPqWaggleAggregatesEnabled())
+        .isTrue();
+  }
+
+  @Test
+  void shouldLeaveWaggleOffWhenToldTo() {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments(
+            "--Xpq-waggle-aggregates-enabled=false", "--Xnetwork-pq-fork-epoch", "0");
     assertThat(config.eth2NetworkConfiguration().isPqWaggleAggregatesEnabled()).isFalse();
     assertThat(config.p2p().getNetworkConfig().isWaggleEnabled()).isFalse();
   }

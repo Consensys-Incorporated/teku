@@ -638,7 +638,7 @@ public class Eth2NetworkConfiguration {
     private OptionalInt pendingPayloadAttestationsMaxQueue = OptionalInt.empty();
     private Optional<LeanVmConfig> leanVm = Optional.empty();
     private Optional<PqTimingConfig> pqTiming = Optional.empty();
-    private boolean pqWaggleAggregatesEnabled = false;
+    private Optional<Boolean> pqWaggleAggregatesEnabled = Optional.empty();
 
     public void spec(final Spec spec) {
       this.spec = spec;
@@ -754,7 +754,7 @@ public class Eth2NetworkConfiguration {
           pendingPayloadAttestationsMaxQueue.orElse(DEFAULT_MAX_QUEUE_PENDING_PAYLOAD_ATTESTATIONS),
           leanVm,
           pqTiming,
-          pqWaggleAggregatesEnabled);
+          pqWaggleAggregatesEnabled.orElse(spec.forMilestone(SpecMilestone.PQ) != null));
     }
 
     private boolean resolvePrepareBlockProductionAbility(
@@ -1455,8 +1455,9 @@ public class Eth2NetworkConfiguration {
       return this;
     }
 
+    /** Unless set, fast proof broadcast is on when the network has the PQ fork. */
     public Builder pqWaggleAggregatesEnabled(final boolean pqWaggleAggregatesEnabled) {
-      this.pqWaggleAggregatesEnabled = pqWaggleAggregatesEnabled;
+      this.pqWaggleAggregatesEnabled = Optional.of(pqWaggleAggregatesEnabled);
       return this;
     }
 
