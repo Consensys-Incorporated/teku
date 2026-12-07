@@ -304,6 +304,15 @@ public interface ValidatorApiChannel extends BuilderApiChannel, ChannelInterface
   SafeFuture<Optional<Map<BLSPublicKey, StateValidatorData>>> getValidatorStatuses(
       Collection<BLSPublicKey> validatorIdentifiers);
 
+  /**
+   * PQ: the state data of validators by their XMSS public keys, as {@link #getValidatorStatuses}
+   * gives it by BLS key before PQ.
+   */
+  default SafeFuture<Optional<Map<Bytes32, StateValidatorData>>> getValidatorStatusesByXmssKey(
+      final Collection<Bytes32> xmssPublicKeys) {
+    return SafeFuture.completedFuture(Optional.of(Map.of()));
+  }
+
   SafeFuture<Optional<AttesterDuties>> getAttestationDuties(
       UInt64 epoch, IntCollection validatorIndices);
 

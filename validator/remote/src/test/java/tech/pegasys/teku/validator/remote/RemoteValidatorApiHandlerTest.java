@@ -260,6 +260,24 @@ class RemoteValidatorApiHandlerTest {
   }
 
   @Test
+  void getValidatorStatusesByXmssKey_KeysStatusesByXmssKey() {
+    final Bytes32 xmssKey = dataStructureUtil.randomBytes32();
+    final Validator validator = mock(Validator.class);
+    when(validator.getSigningKeyBytes()).thenReturn(xmssKey);
+    final StateValidatorData data =
+        new StateValidatorData(
+            UInt64.valueOf(7), UInt64.ONE, ValidatorStatus.active_ongoing, validator);
+    when(typeDefClient.getStateValidators(List.of(xmssKey.toHexString())))
+        .thenReturn(Optional.of(List.of(data)));
+
+    final SafeFuture<Optional<Map<Bytes32, StateValidatorData>>> future =
+        apiHandler.getValidatorStatusesByXmssKey(List.of(xmssKey));
+
+    asyncRunner.executeQueuedActions();
+    assertThat(future).isCompletedWithValue(Optional.of(Map.of(xmssKey, data)));
+  }
+
+  @Test
   void getValidatorStatuses_WhenResponseIsAbsent_Fails() {
     final BLSPublicKey publicKey = dataStructureUtil.randomPublicKey();
     when(typeDefClient.postStateValidators(List.of(publicKey.toHexString())))

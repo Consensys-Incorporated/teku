@@ -148,13 +148,26 @@ public class RemoteValidatorApiHandler implements RemoteValidatorApiChannel {
   @Override
   public SafeFuture<Optional<Map<Bytes32, Integer>>> getValidatorIndicesByXmssKey(
       final Collection<Bytes32> xmssPublicKeys) {
+    return requestValidatorDataByXmssKey(xmssPublicKeys, StateValidatorData::getIntegerIndex);
+  }
+
+  /** PQ: looks validators up by XMSS key, as {@link #getValidatorIndicesByXmssKey} does. */
+  @Override
+  public SafeFuture<Optional<Map<Bytes32, StateValidatorData>>> getValidatorStatusesByXmssKey(
+      final Collection<Bytes32> xmssPublicKeys) {
+    return requestValidatorDataByXmssKey(xmssPublicKeys, Function.identity());
+  }
+
+  private <T> SafeFuture<Optional<Map<Bytes32, T>>> requestValidatorDataByXmssKey(
+      final Collection<Bytes32> xmssPublicKeys,
+      final Function<StateValidatorData, T> valueExtractor) {
     if (xmssPublicKeys.isEmpty()) {
       return SafeFuture.completedFuture(Optional.of(emptyMap()));
     }
     return sendRequest(
         () -> {
           final List<Bytes32> keys = new ArrayList<>(xmssPublicKeys);
-          final Map<Bytes32, Integer> indices = new HashMap<>();
+          final Map<Bytes32, T> results = new HashMap<>();
           for (int i = 0; i < keys.size(); i += MAX_PUBLIC_KEY_BATCH_SIZE) {
             final Optional<List<StateValidatorData>> validators =
                 typeDefClient.getStateValidators(
@@ -168,11 +181,11 @@ public class RemoteValidatorApiHandler implements RemoteValidatorApiChannel {
                 .get()
                 .forEach(
                     validator ->
-                        indices.put(
+                        results.put(
                             Bytes32.wrap(validator.getValidator().getSigningKeyBytes()),
-                            validator.getIntegerIndex()));
+                            valueExtractor.apply(validator)));
           }
-          return Optional.of(indices);
+          return Optional.of(results);
         });
   }
 

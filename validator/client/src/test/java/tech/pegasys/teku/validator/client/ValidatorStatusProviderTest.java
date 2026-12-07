@@ -14,6 +14,7 @@
 package tech.pegasys.teku.validator.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyMap;
@@ -33,6 +34,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -48,9 +50,11 @@ import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.client.loader.OwnedValidators;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public class ValidatorStatusProviderTest {
 
@@ -99,6 +103,35 @@ public class ValidatorStatusProviderTest {
     verify(validatorApiChannel, times(3)).getValidatorStatuses(validatorKeys);
     verify(validatorStatusSubscriber).onValidatorStatuses(anyMap(), eq(false));
     assertThat(provider.start()).isCompleted();
+  }
+
+  @Test
+  void shouldGetStatusesOfPqValidatorsByXmssKey() {
+    final Bytes32 xmssKey = dataStructureUtil.randomBytes32();
+    final XmssSigner xmssSigner = mock(XmssSigner.class);
+    when(xmssSigner.getPublicKey()).thenReturn(XmssPublicKey.fromBytes(xmssKey));
+    final OwnedValidators pqValidators =
+        new OwnedValidators(
+            Map.of(
+                validatorKey,
+                new Validator(
+                    validatorKey, NO_OP_SIGNER, Optional::empty, false, Optional.of(xmssSigner))));
+    final ValidatorStatusProvider pqProvider =
+        new OwnedValidatorStatusProvider(
+            metricsSystem, pqValidators, validatorApiChannel, spec, asyncRunner);
+    pqProvider.subscribeValidatorStatusesUpdates(validatorStatusSubscriber);
+    pqProvider.onSlot(UInt64.ZERO);
+    when(validatorApiChannel.getValidatorStatusesByXmssKey(Set.of(xmssKey)))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                Optional.of(
+                    Map.of(xmssKey, validatorDataWithStatus(ValidatorStatus.active_ongoing)))));
+
+    assertThat(pqProvider.start()).isCompleted();
+
+    verify(validatorStatusSubscriber)
+        .onValidatorStatuses(Map.of(validatorKey, ValidatorStatus.active_ongoing), false);
+    verify(validatorApiChannel, never()).getValidatorStatuses(any());
   }
 
   @Test
