@@ -34,7 +34,7 @@ import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
 import tech.pegasys.teku.data.SlashingProtectionImporter;
 import tech.pegasys.teku.data.SlashingProtectionIncrementalExporter;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
-import tech.pegasys.teku.spec.signatures.Signer;
+import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
 import tech.pegasys.teku.validator.api.ValidatorTimingChannel;
 import tech.pegasys.teku.validator.client.doppelganger.DoppelgangerDetector;
 import tech.pegasys.teku.validator.client.loader.ValidatorLoader;
@@ -213,8 +213,7 @@ public class OwnedKeyManager implements KeyManager {
   @VisibleForTesting
   DeleteKeyResult deleteLocalValidator(
       final Validator validator, final SlashingProtectionIncrementalExporter exporter) {
-    final Signer signer = validator.getSigner();
-    signer.delete();
+    stopSigners(validator);
     LOG.info("Removed validator: {}", validator.getPublicKey().toString());
     final DeleteKeyResult deleteKeyResult =
         validatorLoader.deleteLocalMutableValidator(validator.getPublicKey());
@@ -228,10 +227,17 @@ public class OwnedKeyManager implements KeyManager {
   }
 
   DeleteKeyResult deleteExternalValidator(final Validator validator) {
-    final Signer signer = validator.getSigner();
-    signer.delete();
+    stopSigners(validator);
     LOG.info("Removed remote validator: {}", validator.getPublicKey().toString());
     return validatorLoader.deleteExternalMutableValidator(validator.getPublicKey());
+  }
+
+  private static void stopSigners(final Validator validator) {
+    // Both signers share one slashing protection record. The XMSS signer only drains and closes,
+    // and the BLS signer evicts the record once both have drained and stopped, so no signing can
+    // keep an old copy of the record or load a second one.
+    validator.getXmssSigner().ifPresent(XmssSigner::delete);
+    validator.getSigner().delete();
   }
 
   /**
