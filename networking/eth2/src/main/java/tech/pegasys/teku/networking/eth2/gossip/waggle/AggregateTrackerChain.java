@@ -33,6 +33,13 @@ public interface AggregateTrackerChain {
    */
   boolean isEligibleAggregator(UInt64 slot, UInt64 aggregatorIndex);
 
+  /**
+   * Makes the state {@link #isEligibleAggregator} reads for the slots of {@code epoch}, if the head
+   * state does not cover them: {@link #isEligibleAggregator} never makes one. Called from the
+   * tracker's clock ahead of the epoch, and not while the state it last asked for is being made.
+   */
+  SafeFuture<Void> prepareState(UInt64 epoch);
+
   /** The fork digest of the epoch, to tell whether an aggregate belongs on the tracker's topic. */
   Bytes4 getForkDigest(UInt64 epoch);
 

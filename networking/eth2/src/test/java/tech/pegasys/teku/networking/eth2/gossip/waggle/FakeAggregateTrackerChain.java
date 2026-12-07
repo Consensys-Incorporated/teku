@@ -39,6 +39,17 @@ class FakeAggregateTrackerChain implements AggregateTrackerChain {
       __ -> SafeFuture.completedFuture(InternalValidationResult.ACCEPT);
   private InternalValidationResult importResult = InternalValidationResult.ACCEPT;
   private Bytes4 forkDigest = FORK_DIGEST;
+  private final List<UInt64> statesPrepared = new ArrayList<>();
+  private Function<UInt64, SafeFuture<Void>> statePreparation = __ -> SafeFuture.COMPLETE;
+
+  void setStatePreparation(final Function<UInt64, SafeFuture<Void>> statePreparation) {
+    this.statePreparation = statePreparation;
+  }
+
+  /** The epochs a state was asked to be prepared for, in order. */
+  List<UInt64> getStatesPrepared() {
+    return statesPrepared;
+  }
 
   void setEligible(final UInt64 aggregatorIndex, final boolean value) {
     eligibility.put(aggregatorIndex, value);
@@ -68,6 +79,12 @@ class FakeAggregateTrackerChain implements AggregateTrackerChain {
   @Override
   public boolean isEligibleAggregator(final UInt64 slot, final UInt64 aggregatorIndex) {
     return eligibility.getOrDefault(aggregatorIndex, true);
+  }
+
+  @Override
+  public SafeFuture<Void> prepareState(final UInt64 epoch) {
+    statesPrepared.add(epoch);
+    return statePreparation.apply(epoch);
   }
 
   @Override

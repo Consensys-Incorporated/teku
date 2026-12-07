@@ -84,23 +84,50 @@ public class AttestationStateSelector {
         .getState()
         .thenCompose(
             state -> {
-              final UInt64 epochStartSlot = spec.computeStartSlotAtEpoch(epoch);
-              final boolean withinLookahead =
-                  state
-                      .getSlot()
-                      .isGreaterThanOrEqualTo(
-                          spec.getEarliestQueryableSlotForBeaconCommitteeInTargetEpoch(epoch));
-              final boolean ofTheEpochsFork =
-                  state.getSlot().isGreaterThanOrEqualTo(epochStartSlot)
-                      || spec.atSlot(state.getSlot()).getMilestone()
-                          == spec.atEpoch(epoch).getMilestone();
-              if (withinLookahead && ofTheEpochsFork) {
+              if (coversEpoch(spec, state, epoch)) {
                 return completedFuture(Optional.of(state));
               }
               // The head block is from before the epoch start
               return recentChainData.retrieveCheckpointState(
                   new Checkpoint(epoch, chainHead.getRoot()));
             });
+  }
+
+  /**
+   * As {@link #headStateAtEpoch}, if the state is at hand: the head state, or the advanced one if
+   * it was made already. Never starts making one.
+   */
+  public static Optional<BeaconState> headStateAtEpochIfAvailable(
+      final Spec spec, final RecentChainData recentChainData, final UInt64 epoch) {
+    final Optional<ChainHead> maybeChainHead = recentChainData.getChainHead();
+    if (maybeChainHead.isEmpty()) {
+      return Optional.empty();
+    }
+    final ChainHead chainHead = maybeChainHead.get();
+    final SafeFuture<BeaconState> headState = chainHead.getState();
+    if (!headState.isDone() || headState.isCompletedExceptionally()) {
+      return Optional.empty();
+    }
+    final BeaconState state = headState.getImmediately();
+    if (coversEpoch(spec, state, epoch)) {
+      return Optional.of(state);
+    }
+    return recentChainData
+        .getStore()
+        .getCheckpointStateIfAvailable(new Checkpoint(epoch, chainHead.getRoot()));
+  }
+
+  /** Whether the state's committees and fork are the epoch's, so that it needs no advancing. */
+  private static boolean coversEpoch(final Spec spec, final BeaconState state, final UInt64 epoch) {
+    final boolean withinLookahead =
+        state
+            .getSlot()
+            .isGreaterThanOrEqualTo(
+                spec.getEarliestQueryableSlotForBeaconCommitteeInTargetEpoch(epoch));
+    final boolean ofTheEpochsFork =
+        state.getSlot().isGreaterThanOrEqualTo(spec.computeStartSlotAtEpoch(epoch))
+            || spec.atSlot(state.getSlot()).getMilestone() == spec.atEpoch(epoch).getMilestone();
+    return withinLookahead && ofTheEpochsFork;
   }
 
   /**

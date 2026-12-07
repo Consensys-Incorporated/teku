@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.IntStream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -210,6 +211,8 @@ public class AggregateTracker {
   private long scheduledWake = NEVER;
   // After a refused wake, none is scheduled to run before this
   private long noWakeBefore = 0;
+  // Completed on whatever thread the chain makes the state on
+  private final AtomicBoolean preparingState = new AtomicBoolean();
 
   public AggregateTracker(
       final Spec spec,
@@ -418,9 +421,35 @@ public class AggregateTracker {
     if (now >= nextCleanUp) {
       cleanUp(now);
       nextCleanUp = nextCleanUpAfter(now);
+      prepareStateOfNextSlot(now);
     }
     checkHeadersDue(now);
     requestsPending.addAll(aggregates.keySet());
+  }
+
+  /**
+   * Has the chain make ahead of time the state eligibility is read from for the next slot, one at a
+   * time: frames only read it.
+   */
+  private void prepareStateOfNextSlot(final long now) {
+    if (!subscribed || !preparingState.compareAndSet(false, true)) {
+      return;
+    }
+    final UInt64 epoch = spec.computeEpochAtSlot(slotAtMillis(now).increment());
+    final SafeFuture<Void> prepared;
+    try {
+      prepared = chain.prepareState(epoch);
+    } catch (final RuntimeException e) {
+      LOG.debug("Unable to prepare the state of epoch {}", epoch, e);
+      preparingState.set(false);
+      return;
+    }
+    prepared.finish(
+        __ -> preparingState.set(false),
+        error -> {
+          LOG.debug("Unable to prepare the state of epoch {}", epoch, error);
+          preparingState.set(false);
+        });
   }
 
   private SafeFuture<Void> sendFrame(

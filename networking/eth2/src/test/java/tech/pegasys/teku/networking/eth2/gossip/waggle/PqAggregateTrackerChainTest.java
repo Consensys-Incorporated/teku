@@ -14,11 +14,13 @@
 package tech.pegasys.teku.networking.eth2.gossip.waggle;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static tech.pegasys.teku.infrastructure.async.SyncAsyncRunner.SYNC_RUNNER;
 
 import it.unimi.dsi.fastutil.ints.IntList;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -59,6 +61,7 @@ class PqAggregateTrackerChainTest {
       };
   private final StubAsyncRunner asyncRunner = new StubAsyncRunner();
   private PqAggregateTrackerChain chain = createChain();
+  private StorageSystem storageSystem;
 
   private PqAggregateTrackerChain createChain() {
     return new PqAggregateTrackerChain(
@@ -90,25 +93,57 @@ class PqAggregateTrackerChainTest {
   }
 
   @Test
-  void anAggregatorOfASlotBeyondTheHeadStatesLookaheadIsToldFromTheHeadStateAdvancedToItsEpoch() {
-    initializeGenesis();
+  void anAggregatorOfASlotBeyondTheHeadStatesLookaheadIsToldOnceTheAdvancedStateIsMade() {
+    final StubAsyncRunner storeRunner = new StubAsyncRunner();
+    initializeGenesis(storeRunner);
     // No block for more than an epoch: the head state cannot tell the committees of the slot
     final UInt64 epoch = spec.computeEpochAtSlot(slot).plus(3);
     final UInt64 farSlot = spec.computeStartSlotAtEpoch(epoch).plus(1);
+    final int queued = storeRunner.countDelayedActions();
+
+    // Many frames ask meanwhile, as the head moves on: none waits, and none starts making a state
+    for (int head = 1; head <= 3; head++) {
+      storageSystem
+          .chainUpdater()
+          .updateBestBlock(storageSystem.chainUpdater().advanceChain(slot.plus(head)));
+      for (int i = 0; i < 10; i++) {
+        assertThat(chain.isEligibleAggregator(farSlot, UInt64.valueOf(i))).isFalse();
+      }
+    }
+    assertThat(storeRunner.countDelayedActions()).isEqualTo(queued);
+
+    final SafeFuture<Void> prepared = chain.prepareState(epoch);
+    assertThat(prepared).isNotDone();
+    assertThat(chain.isEligibleAggregator(farSlot, UInt64.ZERO)).isFalse();
+    while (!prepared.isDone() && storeRunner.hasDelayedActions()) {
+      storeRunner.executeQueuedActions();
+    }
+    assertThat(prepared).isCompleted();
+
     final BeaconState advanced =
         recentChainData
-            .retrieveCheckpointState(
+            .getStore()
+            .getCheckpointStateIfAvailable(
                 new Checkpoint(epoch, recentChainData.getChainHead().orElseThrow().getRoot()))
-            .join()
             .orElseThrow();
     final List<UInt64> aggregators = aggregators(advanced, farSlot);
     UInt64 notAnAggregator = UInt64.ZERO;
     while (aggregators.contains(notAnAggregator)) {
       notAnAggregator = notAnAggregator.increment();
     }
-
     assertThat(chain.isEligibleAggregator(farSlot, aggregators.getFirst())).isTrue();
     assertThat(chain.isEligibleAggregator(farSlot, notAnAggregator)).isFalse();
+  }
+
+  @Test
+  void preparingAStateTheHeadStateCoversMakesNone() {
+    final StubAsyncRunner storeRunner = new StubAsyncRunner();
+    initializeGenesis(storeRunner);
+    final int queued = storeRunner.countDelayedActions();
+
+    assertThat(chain.prepareState(spec.computeEpochAtSlot(slot))).isCompleted();
+
+    assertThat(storeRunner.countDelayedActions()).isEqualTo(queued);
   }
 
   @Test
@@ -165,7 +200,16 @@ class PqAggregateTrackerChainTest {
 
   /** A head in the PQ fork, at the slot the aggregates are of. */
   private void initializeGenesis() {
-    final StorageSystem storageSystem = InMemoryStorageSystemBuilder.buildDefault(spec);
+    initializeGenesis(SYNC_RUNNER);
+  }
+
+  /** As {@link #initializeGenesis()}, with the store's states made on {@code storeRunner}. */
+  private void initializeGenesis(final AsyncRunner storeRunner) {
+    storageSystem =
+        InMemoryStorageSystemBuilder.create()
+            .specProvider(spec)
+            .storeAsyncRunner(storeRunner)
+            .build();
     storageSystem.chainUpdater().initializeGenesis();
     storageSystem.chainUpdater().updateBestBlock(storageSystem.chainUpdater().advanceChain(slot));
     recentChainData = storageSystem.recentChainData();

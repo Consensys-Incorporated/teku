@@ -934,6 +934,31 @@ class AggregateTrackerTest {
                     .isGreaterThanOrEqualTo(AggregateTracker.REQUEST_RETRY_DELAY_MILLIS));
   }
 
+  @Test
+  void theStateOfTheNextSlotIsPreparedFromTheClockOneAtATime() {
+    final SafeFuture<Void> making = new SafeFuture<>();
+    node.chain.setStatePreparation(__ -> making);
+
+    // Slots go by and frames arrive while the state is being made
+    network.advance(SLOT_MILLIS);
+    announce(peer1, bits(0), 0);
+    network.advance(2 * SLOT_MILLIS);
+    announce(peer2, bits(1), 0);
+    assertThat(node.chain.getStatesPrepared()).hasSize(1);
+
+    making.complete(null);
+    network.advance(SLOT_MILLIS);
+
+    assertThat(node.chain.getStatesPrepared()).hasSize(2);
+    final UInt64 nextSlot =
+        network
+            .spec
+            .getCurrentSlotFromTimeMillis(network.time.getTimeInMillis(), UInt64.ZERO)
+            .increment();
+    assertThat(node.chain.getStatesPrepared().getLast())
+        .isEqualTo(network.spec.computeEpochAtSlot(nextSlot));
+  }
+
   // ---- Frames that fail or are lost ------------------------------------------------------------
 
   @Test

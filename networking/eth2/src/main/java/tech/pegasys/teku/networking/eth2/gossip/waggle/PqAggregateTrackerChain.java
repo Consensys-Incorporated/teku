@@ -14,8 +14,6 @@
 package tech.pegasys.teku.networking.eth2.gossip.waggle;
 
 import java.util.Optional;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -47,8 +45,6 @@ import tech.pegasys.teku.storage.client.RecentChainData;
  * thread goes on with the chunks, requests and timers of the other aggregates.
  */
 public class PqAggregateTrackerChain implements AggregateTrackerChain {
-  private static final Logger LOG = LogManager.getLogger();
-
   private final Spec spec;
   private final RecentChainData recentChainData;
   private final OperationProcessor<SignedAggregateHeader> headerProcessor;
@@ -71,9 +67,8 @@ public class PqAggregateTrackerChain implements AggregateTrackerChain {
   /**
    * Read from the state headers are checked against: the head state, advanced to the start of the
    * slot's epoch if that is beyond its lookahead (EIP-8529, Validation). This runs on the tracker's
-   * thread for every aggregate it does not track yet, so it never waits for a state: until an
-   * advanced state is made, on the store's state regeneration queue that keeps it for the next
-   * messages and the header checks, the answer is false and the message is ignored.
+   * thread for every aggregate it does not track yet, so it only reads: until {@link #prepareState}
+   * made an advanced state, the answer is false and the message is ignored.
    */
   @Override
   public boolean isEligibleAggregator(final UInt64 slot, final UInt64 aggregatorIndex) {
@@ -81,16 +76,9 @@ public class PqAggregateTrackerChain implements AggregateTrackerChain {
     if (!(attestationUtil instanceof AttestationUtilPq attestationUtilPq)) {
       return false;
     }
-    final SafeFuture<Optional<BeaconState>> headState =
-        AttestationStateSelector.headStateAtEpoch(
+    final Optional<BeaconState> maybeState =
+        AttestationStateSelector.headStateAtEpochIfAvailable(
             spec, recentChainData, spec.computeEpochAtSlot(slot));
-    if (!headState.isDone() || headState.isCompletedExceptionally()) {
-      headState.finish(
-          __ -> {},
-          error -> LOG.debug("Unable to get the head state at the epoch of slot {}", slot, error));
-      return false;
-    }
-    final Optional<BeaconState> maybeState = headState.getImmediately();
     if (maybeState.isEmpty()) {
       return false;
     }
@@ -110,6 +98,16 @@ public class PqAggregateTrackerChain implements AggregateTrackerChain {
       // The slot is outside the window of aggregation committees the state holds
       return false;
     }
+  }
+
+  /**
+   * The state is made on the store's state regeneration queue, which keeps it per head block and
+   * epoch for {@link #isEligibleAggregator} and the header checks. Nothing is made when the head
+   * state covers the epoch.
+   */
+  @Override
+  public SafeFuture<Void> prepareState(final UInt64 epoch) {
+    return AttestationStateSelector.headStateAtEpoch(spec, recentChainData, epoch).toVoid();
   }
 
   @Override

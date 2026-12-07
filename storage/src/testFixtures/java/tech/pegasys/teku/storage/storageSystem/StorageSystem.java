@@ -22,6 +22,7 @@ import tech.pegasys.teku.dataproviders.lookup.ExecutionPayloadProvider;
 import tech.pegasys.teku.dataproviders.lookup.RecentlyValidatedDataColumnSlotProvider;
 import tech.pegasys.teku.dataproviders.lookup.SingleBlobSidecarProvider;
 import tech.pegasys.teku.dataproviders.lookup.SingleBlockProvider;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.blocks.StateAndBlockSummary;
@@ -94,6 +95,27 @@ public class StorageSystem implements AutoCloseable {
       final Spec spec,
       final ChainBuilder chainBuilder,
       final int stateRebuildTimeoutSeconds) {
+    return create(
+        database,
+        restartedSupplier,
+        storageMode,
+        storeConfig,
+        spec,
+        chainBuilder,
+        stateRebuildTimeoutSeconds,
+        SYNC_RUNNER);
+  }
+
+  /** As the other, with {@code storeAsyncRunner} running the store's state regeneration. */
+  static StorageSystem create(
+      final Database database,
+      final RestartedStorageSupplier restartedSupplier,
+      final StateStorageMode storageMode,
+      final StoreConfig storeConfig,
+      final Spec spec,
+      final ChainBuilder chainBuilder,
+      final int stateRebuildTimeoutSeconds,
+      final AsyncRunner storeAsyncRunner) {
     final StubMetricsSystem metricsSystem = new StubMetricsSystem();
 
     // Create and start storage server
@@ -112,7 +134,7 @@ public class StorageSystem implements AutoCloseable {
     final TrackingChainHeadChannel chainHeadChannel = new TrackingChainHeadChannel();
     final RecentChainData recentChainData =
         StorageBackedRecentChainData.createImmediately(
-            SYNC_RUNNER,
+            storeAsyncRunner,
             metricsSystem,
             storeConfig,
             SingleBlockProvider.NOOP,

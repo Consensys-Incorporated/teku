@@ -14,9 +14,11 @@
 package tech.pegasys.teku.storage.storageSystem;
 
 import static com.google.common.base.Preconditions.checkNotNull;
+import static tech.pegasys.teku.infrastructure.async.SyncAsyncRunner.SYNC_RUNNER;
 
 import java.util.List;
 import tech.pegasys.teku.bls.BLSKeyPair;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.interop.MockStartValidatorKeyPairFactory;
@@ -42,6 +44,7 @@ public class InMemoryStorageSystemBuilder {
   private boolean storeNonCanonicalBlocks = false;
 
   private int stateRebuildTimeoutSeconds = 120;
+  private AsyncRunner storeAsyncRunner = SYNC_RUNNER;
 
   private Spec spec = TestSpecFactory.createMinimalPhase0();
 
@@ -99,7 +102,14 @@ public class InMemoryStorageSystemBuilder {
         storeConfig,
         spec,
         ChainBuilder.create(spec, validatorKeys),
-        stateRebuildTimeoutSeconds);
+        stateRebuildTimeoutSeconds,
+        storeAsyncRunner);
+  }
+
+  /** The runner of the store's state regeneration, synchronous unless set. */
+  public InMemoryStorageSystemBuilder storeAsyncRunner(final AsyncRunner storeAsyncRunner) {
+    this.storeAsyncRunner = storeAsyncRunner;
+    return this;
   }
 
   public InMemoryStorageSystemBuilder specProvider(final Spec spec) {
