@@ -35,6 +35,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.ssz.Merkleizable;
 import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvent;
 import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvents;
@@ -433,6 +434,64 @@ class AggregateAttestationValidatorPqTest {
     assertThat(result.isIgnore()).describedAs(result.toString()).isTrue();
     verify(helper, never()).getStateForAttestationValidation(any());
     verify(helper, never()).getHeadStateAtEpoch(any());
+  }
+
+  @Test
+  void aHeaderOfASlotFarAheadIsIgnoredBeforeAnyStateIsSelected() {
+    final GossipValidationHelper helper = spy(gossipValidationHelper);
+    final AggregateAttestationValidatorPq checked =
+        new AggregateAttestationValidatorPq(spec, attestationValidator, helper, true);
+    final UInt64 farSlot = head.getSlot().plus(spec.getSlotsPerEpoch(head.getSlot()) * 1_000L);
+    final SignedAggregateAndProofPq signed =
+        signedAggregate(aggregator(), aggregatorLeaf(), atSlot(farSlot));
+
+    final InternalValidationResult result = safeJoin(checked.validateHeader(header(signed)));
+
+    assertThat(result.isIgnore()).describedAs(result.toString()).isTrue();
+    verify(helper, never()).getStateForAttestationValidation(any());
+    verify(helper, never()).getHeadStateAtEpoch(any());
+  }
+
+  @Test
+  void aHeaderOfASlotFarBehindIsIgnoredBeforeAnyStateIsSelected() {
+    final GossipValidationHelper helper = spy(gossipValidationHelper);
+    final AggregateAttestationValidatorPq checked =
+        new AggregateAttestationValidatorPq(spec, attestationValidator, helper, true);
+    final SignedAggregateAndProofPq signed = signedAggregate(aggregator(), aggregatorLeaf());
+    storageSystem
+        .chainUpdater()
+        .setCurrentSlot(head.getSlot().plus(spec.getSlotsPerEpoch(head.getSlot()) * 1_000L));
+
+    final InternalValidationResult result = safeJoin(checked.validateHeader(header(signed)));
+
+    assertThat(result.isIgnore()).describedAs(result.toString()).isTrue();
+    verify(helper, never()).getStateForAttestationValidation(any());
+    verify(helper, never()).getHeadStateAtEpoch(any());
+  }
+
+  @Test
+  void anAggregateOfTwoEpochsBackIsIgnoredWhenTheHeadStateCannotTellItsCommittees() {
+    final SignedAggregateAndProofPq signed = signedAggregate(aggregator(), aggregatorLeaf());
+    // The head moved two epochs on, and the clock is within its disparity of the epoch's start
+    final UInt64 epoch = spec.computeEpochAtSlot(head.getSlot()).plus(2);
+    final UInt64 epochStart = spec.computeStartSlotAtEpoch(epoch);
+    storageSystem
+        .chainUpdater()
+        .updateBestBlock(storageSystem.chainUpdater().advanceChain(epochStart));
+    storageSystem
+        .chainUpdater()
+        .setTimeMillis(
+            spec.computeTimeMillisAtSlot(
+                    epochStart, storageSystem.recentChainData().getGenesisTimeMillis())
+                .plus(100));
+
+    final SafeFuture<InternalValidationResult> header =
+        waggleValidator.validateHeader(header(signed));
+    final SafeFuture<InternalValidationResult> completed =
+        waggleValidator.validateCompleted(signed, validatable(signed));
+
+    assertThat(safeJoin(header).isIgnore()).describedAs(safeJoin(header).toString()).isTrue();
+    assertThat(safeJoin(completed).isIgnore()).describedAs(safeJoin(completed).toString()).isTrue();
   }
 
   @Test

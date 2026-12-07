@@ -163,6 +163,9 @@ public class AggregateAttestationValidatorPq {
     if (!isTargetEpochOfSlot(data)) {
       return completedFuture(reject("Attestation epoch does not match target epoch"));
     }
+    if (isOutsideSlotWindow(aggregate)) {
+      return completedFuture(ignore("Aggregate is not from the current or previous epoch"));
+    }
     return gossipValidationHelper
         .getHeadStateAtEpoch(data.getTarget().getEpoch())
         .thenApply(
@@ -200,18 +203,7 @@ public class AggregateAttestationValidatorPq {
     if (!isTargetEpochOfSlot(data)) {
       return completedFuture(reject("Attestation epoch does not match target epoch"));
     }
-    // [IGNORE] Not from a future slot beyond the clock disparity, and of the current or previous
-    // epoch. Checked before any state is selected, as the state follows the slot. One about to
-    // start goes on, to be verified and kept for its slot (SAVE_FOR_FUTURE) by the checks shared
-    // with single attestations.
-    if (spec.atSlot(data.getSlot())
-        .getAttestationUtil()
-        .performSlotInclusionGossipValidation(
-            aggregate,
-            gossipValidationHelper.getGenesisTime(),
-            gossipValidationHelper.getCurrentTimeMillis())
-        .filter(result -> result == SlotInclusionGossipValidationResult.IGNORE)
-        .isPresent()) {
+    if (isOutsideSlotWindow(aggregate)) {
       return completedFuture(ignore("Aggregate is not from the current or previous epoch"));
     }
 
@@ -337,6 +329,23 @@ public class AggregateAttestationValidatorPq {
   }
 
   /**
+   * [IGNORE] Not from a future slot beyond the clock disparity, and of the current or previous
+   * epoch. Checked before any state is selected, as the state follows the slot. One about to start
+   * is inside: it is verified and kept for its slot (SAVE_FOR_FUTURE) by the checks shared with
+   * single attestations.
+   */
+  private boolean isOutsideSlotWindow(final AttestationPq aggregate) {
+    return spec.atSlot(aggregate.getData().getSlot())
+        .getAttestationUtil()
+        .performSlotInclusionGossipValidation(
+            aggregate,
+            gossipValidationHelper.getGenesisTime(),
+            gossipValidationHelper.getCurrentTimeMillis())
+        .filter(result -> result == SlotInclusionGossipValidationResult.IGNORE)
+        .isPresent();
+  }
+
+  /**
    * [REJECT] The aggregate attestation's epoch matches its target. Checked before any state is
    * selected: the state is chosen by the target epoch, and a target far ahead would have the node
    * advance a state that far.
@@ -346,12 +355,31 @@ public class AggregateAttestationValidatorPq {
   }
 
   /**
+   * The checks of the aggregator against {@code state}. A state that cannot tell the committees of
+   * the slot, as the head state of an epoch that started less than the clock disparity ago for an
+   * aggregate of two epochs back, says nothing about the aggregate: it is ignored.
+   */
+  private InternalValidationResult validateAggregator(
+      final BeaconState state,
+      final UInt64 aggregatorIndex,
+      final AttestationPq aggregate,
+      final IntConsumer committeeSize) {
+    try {
+      return checkAggregator(state, aggregatorIndex, aggregate, committeeSize);
+    } catch (final IllegalArgumentException e) {
+      return ignore(
+          "The state cannot tell the committees of slot %s: %s",
+          aggregate.getData().getSlot(), e.getMessage());
+    }
+  }
+
+  /**
    * The checks on an aggregate and its aggregator that need neither signature nor proof, once its
    * target epoch is known to be the epoch of its slot.
    *
    * @param committeeSize told the size of the aggregate's committee once it is read
    */
-  private InternalValidationResult validateAggregator(
+  private InternalValidationResult checkAggregator(
       final BeaconState state,
       final UInt64 aggregatorIndex,
       final AttestationPq aggregate,
