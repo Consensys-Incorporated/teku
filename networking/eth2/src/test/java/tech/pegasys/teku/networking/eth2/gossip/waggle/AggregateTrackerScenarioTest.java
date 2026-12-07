@@ -21,7 +21,9 @@ import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork
 import static tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks.TOTAL_PROOF_CHUNKS;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -37,6 +39,7 @@ import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.Node;
 import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.Penalty;
 import tech.pegasys.teku.networking.p2p.mock.MockNodeId;
 import tech.pegasys.teku.networking.p2p.peer.NodeId;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateId;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 /**
@@ -50,11 +53,19 @@ class AggregateTrackerScenarioTest {
   private final TrackerTestNetwork network = new TrackerTestNetwork();
   private final TestAggregate aggregate = network.util.aggregate(SLOT, AGGREGATOR, PROOF_SIZE, 1);
 
+  private final Map<AggregateId, NodeId> publishers = new HashMap<>();
+
   @AfterEach
   void checkObligations() {
     // The trackers' frames: puppets break the rules on purpose
     network.util.assertSendersKeptTheirObligations(
+        publishers,
         network.hub.getSent().stream().filter(frame -> network.isTracker(frame.from())).toList());
+  }
+
+  private void publish(final Node publisher) {
+    publishers.put(aggregate.id(), publisher.id);
+    publisher.tracker.publish(aggregate.signedHeader(), aggregate.proof());
   }
 
   @Test
@@ -66,7 +77,7 @@ class AggregateTrackerScenarioTest {
     network.connect(a.id, b.id);
     network.connect(b.id, c.id);
 
-    a.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    publish(a);
     network.pump();
 
     assertImportedOnce(b, aggregate);
@@ -89,7 +100,7 @@ class AggregateTrackerScenarioTest {
     c.chain.setHeaderCheck(__ -> check);
     // Frames to C only move when the test says
     network.hub.stall(c.id);
-    a.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    publish(a);
     network.pump();
     network.hub.release(c.id);
 
@@ -122,7 +133,7 @@ class AggregateTrackerScenarioTest {
     final Node a = network.addNode(1, 1);
     final Node b = network.addNode(2, 2);
     network.connect(a.id, b.id);
-    a.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    publish(a);
     network.pump();
     assertImportedOnce(b, aggregate);
     network.advance(1_000);
@@ -145,7 +156,7 @@ class AggregateTrackerScenarioTest {
     final Node c = network.addNode(3, 3);
     network.connect(a.id, b.id);
     network.connect(a.id, c.id);
-    a.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    publish(a);
     network.pump();
     network.advance(1_000);
     // B announces what it has to D, and never sends it a chunk
@@ -219,7 +230,7 @@ class AggregateTrackerScenarioTest {
                 network.util.corrupted(aggregate.chunk(7)),
                 Optional.of(aggregate.signedHeader()))));
 
-    a.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    publish(a);
     network.pump();
 
     assertImportedOnce(b, aggregate);
@@ -247,7 +258,7 @@ class AggregateTrackerScenarioTest {
         aggregate.id(),
         Optional.of(network.util.metadata(bits(0), 0)),
         Optional.empty());
-    a.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    publish(a);
     network.pump();
 
     assertThat(b.penalties).containsExactly(new Penalty(liar, AggregatePenalty.LOST_CHUNK));
@@ -282,7 +293,7 @@ class AggregateTrackerScenarioTest {
     final Node c = network.addNode(3, 3);
     network.connect(a.id, b.id);
     network.connect(a.id, c.id);
-    a.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    publish(a);
     network.pump();
     network.advance(1_000);
     final Node d = network.addNode(4, 4);
@@ -322,7 +333,7 @@ class AggregateTrackerScenarioTest {
                 && refusedOne.compareAndSet(false, true));
     network.connect(a.id, b.id);
 
-    a.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    publish(a);
     network.advance(2_000);
 
     assertThat(refusedOne).isTrue();

@@ -369,6 +369,22 @@ class AggregateAttestationValidatorPqTest {
     assertThat(safeJoin(checked.validateHeader(header(signed))).isReject()).isTrue();
 
     // A peer could otherwise have the node advance a state to an epoch of its choosing
+    verify(helper, never()).getHeadStateAtEpoch(any());
+    verify(helper, never()).getStateForAttestationValidation(any());
+  }
+
+  @Test
+  void aCompletedAggregateWhoseTargetIsNotTheEpochOfItsSlotIsRejectedBeforeAnyStateIsSelected() {
+    final GossipValidationHelper helper = spy(gossipValidationHelper);
+    final AggregateAttestationValidatorPq checked =
+        new AggregateAttestationValidatorPq(spec, attestationValidator, helper, true);
+    final SignedAggregateAndProofPq signed =
+        signedAggregate(aggregator(), aggregatorLeaf(), farFutureTarget());
+
+    assertThat(safeJoin(checked.validateCompleted(signed, validatable(signed))).isReject())
+        .isTrue();
+
+    verify(helper, never()).getHeadStateAtEpoch(any());
     verify(helper, never()).getStateForAttestationValidation(any());
   }
 

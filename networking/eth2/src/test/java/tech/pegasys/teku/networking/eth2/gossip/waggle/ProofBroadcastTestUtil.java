@@ -242,12 +242,16 @@ class ProofBroadcastTestUtil {
   /**
    * The obligations Lighthouse penalises, over every frame a run carried: no sender sent a peer the
    * same chunk of an aggregate twice, let its announced {@code have} shrink, or requested a chunk
-   * it announced or sent to that peer.
+   * it announced or sent to that peer. {@code publishers} names the node that published each
+   * aggregate: it holds the header without being sent it.
    */
-  void assertSendersKeptTheirObligations(final List<Frame> frames) {
+  void assertSendersKeptTheirObligations(
+      final Map<AggregateId, NodeId> publishers, final List<Frame> frames) {
     final Map<Direction, Long> chunksSent = new HashMap<>();
     final Map<Direction, Long> dropped = new HashMap<>();
+    // Who holds the header: who published it, and who was sent it
     final Set<Receiver> sentHeader = new HashSet<>();
+    publishers.forEach((id, publisher) -> sentHeader.add(new Receiver(publisher, id)));
     final Map<Direction, Long> announced = new HashMap<>();
     for (final Frame frame : frames) {
       final Decoded decoded = decode(frame);
@@ -255,7 +259,7 @@ class ProofBroadcastTestUtil {
       final long sentBefore = chunksSent.getOrDefault(direction, 0L);
       if (decoded.chunkIndex().isPresent()) {
         final int index = decoded.chunkIndex().getAsInt();
-        // A chunk sent without the header to a node nobody sent the header to was dropped, and
+        // A chunk sent without the header to a node that does not hold it was dropped, and
         // nothing of a dropped message counts: it may be sent again
         final long droppedBefore = dropped.getOrDefault(direction, 0L);
         assertThat(sentBefore & ~droppedBefore & bit(index))

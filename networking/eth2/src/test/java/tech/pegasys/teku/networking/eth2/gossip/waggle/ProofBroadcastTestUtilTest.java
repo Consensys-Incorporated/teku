@@ -20,6 +20,7 @@ import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.SLOT;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,7 @@ import tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.Te
 import tech.pegasys.teku.networking.p2p.mock.MockNodeId;
 import tech.pegasys.teku.networking.p2p.peer.NodeId;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateId;
 
 /** The scenario tests rely on this check to catch what Lighthouse penalises. */
 class ProofBroadcastTestUtilTest {
@@ -36,12 +38,14 @@ class ProofBroadcastTestUtilTest {
   private final TestAggregate aggregate = util.aggregate(SLOT, AGGREGATOR, 6_400, 1);
   private final NodeId from = new MockNodeId(1);
   private final NodeId to = new MockNodeId(2);
+  private static final Map<AggregateId, NodeId> NO_PUBLISHER = Map.of();
 
   @Test
   void framesThatKeepTheObligationsPass() {
     assertThatCode(
             () ->
                 util.assertSendersKeptTheirObligations(
+                    NO_PUBLISHER,
                     List.of(
                         chunk(0, Optional.of(util.metadata(bits(0), 0))),
                         metadata(bits(0, 1), bits(2)),
@@ -54,14 +58,26 @@ class ProofBroadcastTestUtilTest {
     assertThatThrownBy(
             () ->
                 util.assertSendersKeptTheirObligations(
-                    List.of(chunk(0, true), chunk(3, false), chunk(3, false))))
+                    NO_PUBLISHER, List.of(chunk(0, true), chunk(3, false), chunk(3, false))))
+        .hasMessageContaining("twice");
+  }
+
+  @Test
+  void aChunkSentTwiceToItsPublisherIsCaught() {
+    // The publisher holds the header without being sent it, so nothing sent to it is dropped
+    assertThatThrownBy(
+            () ->
+                util.assertSendersKeptTheirObligations(
+                    Map.of(aggregate.id(), to), List.of(chunk(3, false), chunk(3, false))))
         .hasMessageContaining("twice");
   }
 
   @Test
   void aChunkDroppedForWantOfTheHeaderMayBeSentAgain() {
     assertThatCode(
-            () -> util.assertSendersKeptTheirObligations(List.of(chunk(3, false), chunk(3, true))))
+            () ->
+                util.assertSendersKeptTheirObligations(
+                    NO_PUBLISHER, List.of(chunk(3, false), chunk(3, true))))
         .doesNotThrowAnyException();
   }
 
@@ -70,7 +86,7 @@ class ProofBroadcastTestUtilTest {
     assertThatThrownBy(
             () ->
                 util.assertSendersKeptTheirObligations(
-                    List.of(metadata(bits(0, 1), 0), metadata(bits(1), 0))))
+                    NO_PUBLISHER, List.of(metadata(bits(0, 1), 0), metadata(bits(1), 0))))
         .hasMessageContaining("shrank");
   }
 
@@ -79,14 +95,16 @@ class ProofBroadcastTestUtilTest {
     assertThatThrownBy(
             () ->
                 util.assertSendersKeptTheirObligations(
-                    List.of(chunk(4, Optional.empty()), metadata(0, bits(4)))))
+                    NO_PUBLISHER, List.of(chunk(4, Optional.empty()), metadata(0, bits(4)))))
         .hasMessageContaining("requested");
   }
 
   @Test
   void aRequestForAnAnnouncedChunkIsCaught() {
     assertThatThrownBy(
-            () -> util.assertSendersKeptTheirObligations(List.of(metadata(bits(4), bits(4)))))
+            () ->
+                util.assertSendersKeptTheirObligations(
+                    NO_PUBLISHER, List.of(metadata(bits(4), bits(4)))))
         .hasMessageContaining("requested");
   }
 
