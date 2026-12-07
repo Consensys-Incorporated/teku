@@ -231,10 +231,12 @@ public class DataColumnSidecarRecoveringCustodyTest {
     stubAsyncRunner.executeQueuedActions();
     stubAsyncRunner.executeQueuedActions();
 
-    // A later gossip copy of a reconstructed column must be ignored as not the first one
+    // A later gossip copy of any column held after reconstruction must be ignored as not the first
+    // one, including the input columns that came over RPC and never went through gossip
     final BeaconBlockHeader header = signedBeaconBlock.asHeader().getMessage();
     final Set<FuluTrackingKey> expectedKeys =
-        Stream.concat(columnIndices.get().limit(30), columnIndices.get().skip(100))
+        columnIndices
+            .get()
             .map(i -> new FuluTrackingKey(header.getSlot(), header.getProposerIndex(), i))
             .collect(Collectors.toSet());
     assertThat(dataColumnSidecarGossipValidator.getReceivedValidDataColumnSidecarInfoSet())

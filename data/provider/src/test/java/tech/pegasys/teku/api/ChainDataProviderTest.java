@@ -27,6 +27,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFuture.completedFuture;
@@ -660,6 +661,25 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
     assertThat(preState.getValue().getSlot()).isEqualTo(headSlot.plus(2));
     assertThat(preState.getValue().getLatestBlockHeader().hashTreeRoot())
         .isEqualTo(parent.getRoot());
+  }
+
+  @Test
+  public void getBlockRewardsFromBlockId_shouldReturnEmptyForGenesisBlock() {
+    final ChainDataProvider provider =
+        new ChainDataProvider(
+            spec,
+            recentChainData,
+            combinedChainDataClient,
+            rewardCalculatorMock,
+            mockBlobSidecarReconstructionProvider,
+            mockBlobReconstructionProvider,
+            new LightClientUpdateStore(spec));
+
+    final SafeFuture<Optional<ObjectAndMetaData<BlockRewardData>>> future =
+        provider.getBlockRewardsFromBlockId("genesis");
+
+    SafeFutureAssert.assertThatSafeFuture(future).isCompletedWithEmptyOptional();
+    verifyNoInteractions(rewardCalculatorMock);
   }
 
   @Test

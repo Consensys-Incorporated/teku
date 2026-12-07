@@ -104,6 +104,24 @@ public class EraFileTest {
             eraStartSlot);
   }
 
+  @Test
+  void shouldRejectBlockAtIndexOfAnotherSlot() throws IOException {
+    // The index entry for the second slot of the era holds the block of the third slot, whose
+    // root matches the reference state at its own slot
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(eraStartSlot.plus(2));
+    final BeaconState state =
+        stateWithBlockRoots(
+            List.of(dataStructureUtil.randomBytes32(), block.getRoot(), block.getRoot()));
+
+    final EraFile eraFile = writeEraFile(state, block, 3);
+
+    assertThatThrownBy(() -> eraFile.verifyFile(null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Block index entry for slot %s holds a block for slot %s.",
+            eraStartSlot.plus(1), eraStartSlot.plus(2));
+  }
+
   private BeaconState stateWithBlockRoots(final List<Bytes32> roots) {
     return dataStructureUtil
         .randomBeaconState(stateSlot)

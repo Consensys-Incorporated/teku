@@ -210,6 +210,11 @@ public class EraFile {
       lastBlock = block;
 
       Preconditions.checkArgument(
+          block.getSlot().equals(currentSlot),
+          "Block index entry for slot %s holds a block for slot %s.",
+          currentSlot,
+          block.getSlot());
+      Preconditions.checkArgument(
           spec.getBlockRootAtSlot(verifiedState, block.getSlot()).equals(block.getRoot()),
           "Block at slot %s did not match the root stored in the reference state.",
           block.getSlot());

@@ -913,6 +913,10 @@ public class ChainDataProvider {
               }
               final BlockAndMetaData blockAndMetaData = maybeBlockAndMetadata.get();
               final BeaconBlock block = blockAndMetaData.getData().getBeaconBlock().get();
+              // The genesis block has no parent state to compute rewards on
+              if (block.getSlot().isZero()) {
+                return SafeFuture.completedFuture(Optional.empty());
+              }
 
               // The pre-state of the block is its parent's post-state, not the state of the
               // canonical chain, which differs when the block is not canonical. When the parent's

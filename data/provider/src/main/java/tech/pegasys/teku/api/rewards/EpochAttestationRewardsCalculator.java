@@ -119,7 +119,13 @@ public class EpochAttestationRewardsCalculator {
       for (int effectiveBalanceEth = 0;
           effectiveBalanceEth <= maxEffectiveBalanceEth;
           effectiveBalanceEth++) {
-        final UInt64 baseReward = UInt64.valueOf(effectiveBalanceEth).times(baseRewardPerIncrement);
+        // get_base_reward: effective_balance // EFFECTIVE_BALANCE_INCREMENT *
+        // base_reward_per_increment
+        final UInt64 baseReward =
+            ETH_TO_GWEI
+                .times(effectiveBalanceEth)
+                .dividedBy(effectiveBalanceIncrement)
+                .times(baseRewardPerIncrement);
         final UInt64 rewardNumerator =
             baseReward.times(weight).times(unslashedParticipatingIncrements);
         final UInt64 idealReward =

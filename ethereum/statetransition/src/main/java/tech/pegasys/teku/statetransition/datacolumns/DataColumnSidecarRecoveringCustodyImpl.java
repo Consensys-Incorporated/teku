@@ -326,19 +326,16 @@ public class DataColumnSidecarRecoveringCustodyImpl implements DataColumnSidecar
     final Set<UInt64> existingSidecarsIndices =
         sidecars.stream().map(DataColumnSidecar::getIndex).collect(Collectors.toUnmodifiableSet());
     totalDataAvailabilityReconstructedColumns.inc(recoveredSidecars.size() - sidecars.size());
-    // A reconstructed column counts as received from the network, so a later gossip copy for the
-    // same tuple is ignored as not the first one
-    final List<DataColumnSidecar> newSidecars =
-        recoveredSidecars.stream()
-            .filter(sidecar -> !existingSidecarsIndices.contains(sidecar.getIndex()))
-            .toList();
+    // Every column the node holds after reconstruction counts as received from the network, so a
+    // later gossip copy for the same tuple is ignored as not the first one. This includes the
+    // input columns that came over RPC and so never went through gossip validation.
     final Optional<BeaconBlockHeader> maybeBeaconBlockHeader =
         sidecars.stream()
             .findFirst()
             .flatMap(DataColumnSidecar::getMaybeSignedBlockHeader)
             .map(SignedBeaconBlockHeader::getMessage);
     dataColumnSidecarGossipValidator.markForEquivocation(
-        maybeBeaconBlockHeader, newSidecars, recoveryTask.slotAndBlockRoot);
+        maybeBeaconBlockHeader, recoveredSidecars, recoveryTask.slotAndBlockRoot);
     recoveredSidecars.forEach(
         dataColumnSidecar -> {
           // A received column isn't necessarily stored, e.g. one sampled before custody grew to
