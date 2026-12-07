@@ -28,3 +28,4 @@
 - Fixed a burst of verified gossip signatures (for example after a late first block of an epoch) overflowing the `beaconchain` task queue, which dropped attestations and could reject block import.
 - Fixed a REST API response header, such as `Eth-Consensus-Version`, being added to the next response on the same connection when it was set after its own request had timed out.
 - The era file verifier now accepts an era whose first slot is empty, and checks each empty slot against the root of the slot before it in the reference state.
+- Error responses such as `404` from `GET /teku/v1/beacon/blocks/{block_id}/state` and `GET /eth/v1/checkpoint/finalized_state` are now returned as JSON with their own status when the request's `Accept` header is `application/octet-stream`, matches no supported type, or is missing. Previously these requests got a generic `500` and logged an error. [#11755](https://github.com/Consensys-Incorporated/teku/issues/11755)
