@@ -70,6 +70,7 @@ public class SyncSourceBatch implements Batch {
   private boolean firstBlockConfirmed = false;
   private boolean lastBlockConfirmed = false;
   private boolean awaitingBlocks = false;
+  private int exonerationCount = 0;
 
   private final List<SignedBeaconBlock> blocks = new ArrayList<>();
   private final Map<Bytes32, List<BlobSidecar>> blobSidecarsByBlockRoot = new HashMap<>();
@@ -207,6 +208,16 @@ public class SyncSourceBatch implements Batch {
     contested = true;
     currentSyncSource.ifPresentOrElse(
         source -> conflictResolutionStrategy.verifyBatch(this, source), this::reset);
+  }
+
+  @Override
+  public void markExonerated() {
+    exonerationCount++;
+  }
+
+  @Override
+  public int getExonerationCount() {
+    return exonerationCount;
   }
 
   @Override
@@ -349,6 +360,7 @@ public class SyncSourceBatch implements Batch {
     contested = false;
     firstBlockConfirmed = false;
     lastBlockConfirmed = false;
+    exonerationCount = 0;
     blocks.clear();
     blobSidecarsByBlockRoot.clear();
     executionPayloadsByBlockRoot.clear();

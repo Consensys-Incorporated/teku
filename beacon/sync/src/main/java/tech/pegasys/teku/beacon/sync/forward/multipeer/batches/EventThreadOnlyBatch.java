@@ -150,6 +150,18 @@ public class EventThreadOnlyBatch implements Batch {
   }
 
   @Override
+  public void markExonerated() {
+    eventThread.checkOnEventThread();
+    delegate.markExonerated();
+  }
+
+  @Override
+  public int getExonerationCount() {
+    eventThread.checkOnEventThread();
+    return delegate.getExonerationCount();
+  }
+
+  @Override
   public boolean isEmpty() {
     eventThread.checkOnEventThread();
     return delegate.isEmpty();
