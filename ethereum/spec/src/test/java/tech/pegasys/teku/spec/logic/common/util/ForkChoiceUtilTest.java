@@ -133,7 +133,6 @@ class ForkChoiceUtilTest {
             UInt64.ZERO);
 
     assertThat(rootsBySlot).isEmpty();
-    ;
   }
 
   @Test
