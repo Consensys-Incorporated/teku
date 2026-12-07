@@ -52,6 +52,6 @@ class SignedBlindedExecutionPayloadEnvelopeSerializer
 
   @Override
   public int hashCode() {
-    return Objects.hash(spec);
+    return Objects.hashCode(spec);
   }
 }

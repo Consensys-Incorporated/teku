@@ -267,6 +267,7 @@ import tech.pegasys.teku.statetransition.validation.BlockGossipValidator;
 import tech.pegasys.teku.statetransition.validation.BlockValidator;
 import tech.pegasys.teku.statetransition.validation.DataColumnSidecarGossipValidator;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidGossipValidator;
+import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidValidator;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadGossipValidator;
 import tech.pegasys.teku.statetransition.validation.ExecutionProofGossipValidator;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
@@ -501,7 +502,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
               Optional.of(fastConfirmationAsyncRunner),
               serviceConfig.getEventChannels().getPublisher(FastConfirmationEventChannel.class),
               serviceConfig.getMetricsSystem(),
-              serviceConfig.getTimeProvider());
+              serviceConfig.getTimeProvider(),
+              eth2NetworkConfig.getFastConfirmationByzantineThreshold());
     } else {
       this.fastConfirmationTracker = FastConfirmationTracker.NOOP;
     }
@@ -1028,11 +1030,14 @@ public class BeaconChainController extends Service implements BeaconChainControl
 
   protected void initExecutionPayloadBidManager() {
     if (spec.isMilestoneSupported(SpecMilestone.GLOAS)) {
+      final ExecutionPayloadBidValidator executionPayloadBidValidator =
+          new ExecutionPayloadBidValidator(
+              spec, gossipValidationHelper, proposerPreferencesManager);
       final ExecutionPayloadBidGossipValidator executionPayloadBidGossipValidator =
           new ExecutionPayloadBidGossipValidator(
-              spec,
               gossipValidationHelper,
               proposerPreferencesManager,
+              executionPayloadBidValidator,
               beaconConfig.p2pConfig().getMinBidIncrementPercentage());
       final ReceivedExecutionPayloadBidEventsChannel
           receivedExecutionPayloadBidEventsChannelPublisher =
@@ -1041,7 +1046,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
           beaconConfig
               .executionPayloadBidCircuitBreakerFactory()
               .create(recentChainData::getForkChoiceStrategy);
-      stakedBuilderClientProvider = new OkHttpStakedBuilderClientProvider(spec);
+      stakedBuilderClientProvider = new OkHttpStakedBuilderClientProvider(spec, beaconAsyncRunner);
       final BuilderBidValidator bidValidator =
           new BuilderBidValidator(
               spec, proposerPreferencesManager, recentChainData, gossipValidationHelper);
@@ -1055,13 +1060,16 @@ public class BeaconChainController extends Service implements BeaconChainControl
           new DefaultExecutionPayloadBidManager(
               spec,
               executionPayloadBidGossipValidator,
+              executionPayloadBidValidator,
+              new ValidatorIsConnectedProviderReference(() -> proposersDataManager),
               executionPayloadBidCircuitBreaker,
               receivedExecutionPayloadBidEventsChannelPublisher,
               poolFactory.createPendingPoolForExecutionPayloadBids(spec),
               builderBidFetcher,
               executionPayloadBidSelector,
               recentChainData::getForkChoiceStrategy,
-              beaconConfig.executionLayerConfig().getConsiderP2PBidsDuringBlockProduction());
+              beaconConfig.executionLayerConfig().getConsiderP2PBidsDuringBlockProduction(),
+              timeProvider);
       proposerPreferencesManager.subscribeOperationAdded(defaultExecutionPayloadBidManager);
       eventChannels.subscribe(SlotEventsChannel.class, defaultExecutionPayloadBidManager);
       eventChannels.subscribe(ReceivedBlockEventsChannel.class, defaultExecutionPayloadBidManager);
@@ -1151,6 +1159,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
             spec,
             dataColumnSidecarGossipChannel::publishDataColumnSidecar,
             custodyGroupCountManager,
+            dataColumnSidecarGossipValidator,
             specConfigFulu.getNumberOfColumns(),
             specConfigFulu.getNumberOfCustodyGroups(),
             slot -> {
@@ -1314,7 +1323,10 @@ public class BeaconChainController extends Service implements BeaconChainControl
     // *************************************
 
     // EL Recovery
-    blockManager.subscribePreImportBlocks(dataColumnSidecarELManager::onNewBlock);
+    blockManager.subscribePreImportBlocks(
+        (block, remoteOrigin1, isBlockProposerAndSignatureVerified) ->
+            dataColumnSidecarELManager.onNewBlock(
+                block, remoteOrigin1, isBlockProposerAndSignatureVerified));
 
     // ***************************
     // ****** GOSSIP source ******
@@ -1474,6 +1486,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
               executionLayer,
               dataColumnSidecarGossipChannel::publishDataColumnSidecars,
               dataColumnSidecarGossipValidator,
+              gossipValidationHelper,
               custodyGroupCountManager,
               metricsSystem,
               timeProvider);
@@ -2235,7 +2248,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
             .gossipedPayloadAttestationMessageProcessor(payloadAttestationPool::addRemote)
             .gossipedExecutionPayloadBidProcessor(
                 (signedBid, arrivalTimestamp) ->
-                    executionPayloadBidManager.validateAndAddBid(signedBid, RemoteBidOrigin.P2P))
+                    executionPayloadBidManager.validateAndAddBid(
+                        signedBid, RemoteBidOrigin.P2P, arrivalTimestamp))
             .gossipedProposerPreferencesProcessor(
                 (signedProposerPreferences, arrivalTimestamp) ->
                     proposerPreferencesManager.addRemote(signedProposerPreferences))
@@ -2267,13 +2281,13 @@ public class BeaconChainController extends Service implements BeaconChainControl
               (update, arrivalTimestamp) -> finalityValidator.validate(update))
           .gossipedLightClientOptimisticUpdateProcessor(
               (update, arrivalTimestamp) -> optimisticValidator.validate(update));
-      lightClientServerService.subscribeToFinalityUpdatesToPublish(
+      lightClientUpdateStore.subscribeToPublishedFinalityUpdates(
           update ->
               publishLightClientUpdate(
                   update.getSignatureSlot().get(),
                   () -> finalityValidator.markForwarded(update),
                   () -> p2pNetwork.publishLightClientFinalityUpdate(update)));
-      lightClientServerService.subscribeToOptimisticUpdatesToPublish(
+      lightClientUpdateStore.subscribeToPublishedOptimisticUpdates(
           update ->
               publishLightClientUpdate(
                   update.getSignatureSlot().get(),
@@ -2438,6 +2452,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
                 dataProvider,
                 eth1DataProvider,
                 beaconConfig.beaconRestApiConfig(),
+                beaconConfig.eth2NetworkConfig().isLightClientServerEnabled(),
                 eventChannels,
                 eventAsyncRunner,
                 timeProvider,

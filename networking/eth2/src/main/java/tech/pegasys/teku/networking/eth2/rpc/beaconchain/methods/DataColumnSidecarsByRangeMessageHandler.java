@@ -148,6 +148,17 @@ public class DataColumnSidecarsByRangeMessageHandler
     final UInt64 endSlot = message.getMaxSlot();
     final List<UInt64> columns = message.getColumns();
 
+    if (columns.isEmpty()) {
+      // No columns requested: the response is empty whatever the count, which may not fit in an int
+      if (!peer.approveRequest()) {
+        requestCounter.labels("rate_limited").inc();
+        return;
+      }
+      requestCounter.labels("ok").inc();
+      callback.completeSuccessfully();
+      return;
+    }
+
     final ReqRespResponseLogger<DataColumnSidecar> responseLogger =
         dasLogger
             .getDataColumnSidecarsByRangeLogger()

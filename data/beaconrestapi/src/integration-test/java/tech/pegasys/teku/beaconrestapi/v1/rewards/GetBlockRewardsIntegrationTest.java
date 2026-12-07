@@ -27,7 +27,6 @@ import tech.pegasys.teku.beaconrestapi.handlers.v1.rewards.GetBlockRewards;
 import tech.pegasys.teku.infrastructure.json.JsonTestUtil;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
-import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.altair.SyncAggregate;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
@@ -53,9 +52,10 @@ public class GetBlockRewardsIntegrationTest extends AbstractDataBackedRestAPIInt
         ChainBuilder.BlockOptions.create()
             .addAttestation(attestation)
             .setSyncAggregate(syncAggregate);
-    final SignedBlockAndState blockAndState = chainBuilder.generateBlockAtSlot(12, blockOptions);
+    chainBuilder.generateBlockAtSlot(12, blockOptions);
 
-    chainUpdater.updateBestBlock(blockAndState);
+    // Import the whole chain, so the parent state of the block at slot 12 is available
+    chainUpdater.syncWith(chainBuilder);
   }
 
   @Test

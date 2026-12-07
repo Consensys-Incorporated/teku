@@ -450,6 +450,9 @@ allprojects {
 			// ignore EffectivelyPrivate for now
 			check("EffectivelyPrivate", net.ltgt.gradle.errorprone.CheckSeverity.OFF)
 
+			// ignore IfChainToSwitch for now
+			check("IfChainToSwitch", net.ltgt.gradle.errorprone.CheckSeverity.OFF)
+
 			// These are experimental checks that we want enabled
 			check('ClassName', net.ltgt.gradle.errorprone.CheckSeverity.WARN)
 			check('DeduplicateConstants', net.ltgt.gradle.errorprone.CheckSeverity.WARN)
@@ -520,11 +523,13 @@ allprojects {
 		options.addStringOption('Xdoclint:all,-missing', '-quiet')
 		options.addStringOption('Xwerror', '-html5')
 		options.encoding = 'UTF-8'
+		// JDK 23+ bundles ~4 MB of web fonts into every javadoc jar
+		options.addBooleanOption('-no-fonts', true)
 	}
 }
 
 def nightly = System.getenv("NIGHTLY") != null
-def refTestVersion = nightly ? "nightly" : "v1.7.0-beta.4"
+def refTestVersion = nightly ? "nightly" : "v1.7.0-beta.5"
 def blsRefTestVersion = 'v0.1.2'
 def slashingProtectionInterchangeRefTestVersion = 'v5.3.0'
 def refTestBaseUrl = 'https://github.com/ethereum/consensus-specs/releases/download'

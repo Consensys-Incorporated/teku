@@ -161,6 +161,16 @@ public class BlobSidecarGossipValidator {
      */
 
     /*
+     * [REJECT] The sidecar's block's parent (defined by `block_header.parent_root`) passes validation.
+     *
+     * Checked before the parent-seen rule because invalid blocks are never imported, so they would
+     * otherwise be indistinguishable from unseen blocks.
+     */
+    if (invalidBlockRoots.containsKey(blockHeader.getParentRoot())) {
+      return completedFuture(reject("BlobSidecar block header has an invalid parent root"));
+    }
+
+    /*
      * [IGNORE] The sidecar's block's parent (defined by `block_header.parent_root`) has been seen (via both gossip and
      * non-gossip sources) (a client MAY queue sidecars for processing once the parent block is retrieved).
      */
@@ -176,13 +186,6 @@ public class BlobSidecarGossipValidator {
       return completedFuture(InternalValidationResult.SAVE_FOR_FUTURE);
     }
     final UInt64 parentBlockSlot = maybeParentBlockSlot.get();
-
-    /*
-     * [REJECT] The sidecar's block's parent (defined by `block_header.parent_root`) passes validation.
-     */
-    if (invalidBlockRoots.containsKey(blockHeader.getParentRoot())) {
-      return completedFuture(reject("BlobSidecar block header has an invalid parent root"));
-    }
 
     /*
      * [REJECT] The sidecar is from a higher slot than the sidecar's block's parent (defined by `block_header.parent_root`).
