@@ -34,6 +34,8 @@ import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.ssz.Merkleizable;
@@ -415,8 +417,69 @@ class AggregateAttestationValidatorPqTest {
     final InternalValidationResult result = safeJoin(checked.validate(signed, validatable(signed)));
 
     assertThat(result.isIgnore()).describedAs(result.toString()).isTrue();
+    assertThat(result.getDescription()).hasValueSatisfying(d -> assertThat(d).contains("future"));
     verify(helper, never()).getStateForAttestationValidation(any());
     verify(helper, never()).getHeadStateAtEpoch(any());
+  }
+
+  @Test
+  void aCompletedAggregateOfASlotFarAheadIsIgnoredBeforeAnyStateIsSelected() {
+    final GossipValidationHelper helper = spy(gossipValidationHelper);
+    final AggregateAttestationValidatorPq checked =
+        new AggregateAttestationValidatorPq(spec, attestationValidator, helper, true);
+    final UInt64 farSlot = head.getSlot().plus(spec.getSlotsPerEpoch(head.getSlot()) * 1_000L);
+    final SignedAggregateAndProofPq signed =
+        signedAggregate(aggregator(), aggregatorLeaf(), atSlot(farSlot));
+
+    final InternalValidationResult result =
+        safeJoin(checked.validateCompleted(signed, validatable(signed)));
+
+    assertThat(result.isIgnore()).describedAs(result.toString()).isTrue();
+    verify(helper, never()).getStateForAttestationValidation(any());
+    verify(helper, never()).getHeadStateAtEpoch(any());
+  }
+
+  @Test
+  void aCompletedAggregateOfASlotFarBehindIsIgnoredBeforeAnyStateIsSelected() {
+    final GossipValidationHelper helper = spy(gossipValidationHelper);
+    final AggregateAttestationValidatorPq checked =
+        new AggregateAttestationValidatorPq(spec, attestationValidator, helper, true);
+    final SignedAggregateAndProofPq signed = signedAggregate(aggregator(), aggregatorLeaf());
+    storageSystem
+        .chainUpdater()
+        .setCurrentSlot(head.getSlot().plus(spec.getSlotsPerEpoch(head.getSlot()) * 1_000L));
+
+    final InternalValidationResult result =
+        safeJoin(checked.validateCompleted(signed, validatable(signed)));
+
+    assertThat(result.isIgnore()).describedAs(result.toString()).isTrue();
+    assertThat(result.getDescription())
+        .hasValueSatisfying(d -> assertThat(d).contains("current or previous epoch"));
+    verify(helper, never()).getStateForAttestationValidation(any());
+    verify(helper, never()).getHeadStateAtEpoch(any());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2})
+  void anAggregateSlotsEarlyIsSavedForItsSlot(final int slotsEarly) {
+    // The clock is a slot past the head
+    final UInt64 slot = head.getSlot().plus(1 + slotsEarly);
+    final IntList aggregators =
+        ((BeaconStateAccessorsPq) spec.atSlot(slot).beaconStateAccessors())
+            .getAggregationCommittee(head.getState(), slot, COMMITTEE_INDEX);
+    final SignedAggregateAndProofPq signed =
+        signedAggregate(
+            aggregators.getInt(0),
+            gossipValidationHelper.computeXmssLeafIndex(slot, LEAF_OFFSET_AGGREGATE_AND_PROOF),
+            atSlot(slot));
+
+    final InternalValidationResult whole =
+        safeJoin(validator.validate(signed, validatable(signed)));
+    final InternalValidationResult completed =
+        safeJoin(waggleValidator.validateCompleted(signed, validatable(signed)));
+
+    assertThat(whole.isSaveForFuture()).describedAs(whole.toString()).isTrue();
+    assertThat(completed.isSaveForFuture()).describedAs(completed.toString()).isTrue();
   }
 
   @Test

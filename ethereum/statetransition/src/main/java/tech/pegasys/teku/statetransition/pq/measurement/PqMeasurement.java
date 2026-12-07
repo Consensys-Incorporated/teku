@@ -906,8 +906,9 @@ public final class PqMeasurement {
   private static Map<String, Object> hooks(final boolean waggle) {
     final Map<String, Object> hooks = new LinkedHashMap<>();
     final String validationStart =
-        "AggregateAttestationValidatorPq.validate, after its cheap gates (one committee bit, seen"
-            + " aggregation bits, first aggregate of the aggregator and epoch) and before getting"
+        "AggregateAttestationValidatorPq.validate, after its cheap gates (one committee bit,"
+            + " target epoch of the slot, slot not from the future nor before the previous epoch,"
+            + " seen aggregation bits, first aggregate of the aggregator and epoch) and before getting"
             + " the attestation's state for the state checks and XMSS signature and STARK proof"
             + " verification. Decoded metadata is read from the decoded SignedAggregateAndProof"
             + " before the fork check; the committee is the one validation reads from that state,"

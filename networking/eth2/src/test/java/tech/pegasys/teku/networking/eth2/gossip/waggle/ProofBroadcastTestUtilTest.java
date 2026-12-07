@@ -49,7 +49,8 @@ class ProofBroadcastTestUtilTest {
                     List.of(
                         chunk(0, Optional.of(util.metadata(bits(0), 0))),
                         metadata(bits(0, 1), bits(2)),
-                        chunk(1, Optional.empty()))))
+                        chunk(1, Optional.empty())),
+                    __ -> true))
         .doesNotThrowAnyException();
   }
 
@@ -58,7 +59,9 @@ class ProofBroadcastTestUtilTest {
     assertThatThrownBy(
             () ->
                 util.assertSendersKeptTheirObligations(
-                    NO_PUBLISHER, List.of(chunk(0, true), chunk(3, false), chunk(3, false))))
+                    NO_PUBLISHER,
+                    List.of(chunk(0, true), chunk(3, false), chunk(3, false)),
+                    __ -> true))
         .hasMessageContaining("twice");
   }
 
@@ -68,7 +71,30 @@ class ProofBroadcastTestUtilTest {
     assertThatThrownBy(
             () ->
                 util.assertSendersKeptTheirObligations(
-                    Map.of(aggregate.id(), to), List.of(chunk(3, false), chunk(3, false))))
+                    Map.of(aggregate.id(), to),
+                    List.of(chunk(3, false), chunk(3, false)),
+                    __ -> true))
+        .hasMessageContaining("twice");
+  }
+
+  @Test
+  void aChunkSentTwiceToANodeAnUncheckedSenderGaveTheHeaderIsCaught() {
+    final NodeId puppet = new MockNodeId(3);
+    final Frame headerFromPuppet =
+        new Frame(
+            puppet,
+            to,
+            "topic",
+            aggregate.id().sszSerialize(),
+            Optional.empty(),
+            Optional.of(util.piece(aggregate, 0, true)));
+
+    assertThatThrownBy(
+            () ->
+                util.assertSendersKeptTheirObligations(
+                    NO_PUBLISHER,
+                    List.of(headerFromPuppet, chunk(3, false), chunk(3, false)),
+                    from::equals))
         .hasMessageContaining("twice");
   }
 
@@ -77,7 +103,7 @@ class ProofBroadcastTestUtilTest {
     assertThatCode(
             () ->
                 util.assertSendersKeptTheirObligations(
-                    NO_PUBLISHER, List.of(chunk(3, false), chunk(3, true))))
+                    NO_PUBLISHER, List.of(chunk(3, false), chunk(3, true)), __ -> true))
         .doesNotThrowAnyException();
   }
 
@@ -86,7 +112,9 @@ class ProofBroadcastTestUtilTest {
     assertThatThrownBy(
             () ->
                 util.assertSendersKeptTheirObligations(
-                    NO_PUBLISHER, List.of(metadata(bits(0, 1), 0), metadata(bits(1), 0))))
+                    NO_PUBLISHER,
+                    List.of(metadata(bits(0, 1), 0), metadata(bits(1), 0)),
+                    __ -> true))
         .hasMessageContaining("shrank");
   }
 
@@ -95,7 +123,9 @@ class ProofBroadcastTestUtilTest {
     assertThatThrownBy(
             () ->
                 util.assertSendersKeptTheirObligations(
-                    NO_PUBLISHER, List.of(chunk(4, Optional.empty()), metadata(0, bits(4)))))
+                    NO_PUBLISHER,
+                    List.of(chunk(4, Optional.empty()), metadata(0, bits(4))),
+                    __ -> true))
         .hasMessageContaining("requested");
   }
 
@@ -104,7 +134,7 @@ class ProofBroadcastTestUtilTest {
     assertThatThrownBy(
             () ->
                 util.assertSendersKeptTheirObligations(
-                    NO_PUBLISHER, List.of(metadata(bits(4), bits(4)))))
+                    NO_PUBLISHER, List.of(metadata(bits(4), bits(4))), __ -> true))
         .hasMessageContaining("requested");
   }
 

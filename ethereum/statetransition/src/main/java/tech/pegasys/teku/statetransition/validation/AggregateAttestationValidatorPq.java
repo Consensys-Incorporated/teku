@@ -163,8 +163,9 @@ public class AggregateAttestationValidatorPq {
     if (!isTargetEpochOfSlot(data)) {
       return completedFuture(reject("Attestation epoch does not match target epoch"));
     }
-    if (isOutsideSlotWindow(aggregate)) {
-      return completedFuture(ignore("Aggregate is not from the current or previous epoch"));
+    final Optional<InternalValidationResult> outsideSlotWindow = checkSlotWindow(aggregate);
+    if (outsideSlotWindow.isPresent()) {
+      return completedFuture(outsideSlotWindow.get());
     }
     return gossipValidationHelper
         .getHeadStateAtEpoch(data.getTarget().getEpoch())
@@ -203,8 +204,9 @@ public class AggregateAttestationValidatorPq {
     if (!isTargetEpochOfSlot(data)) {
       return completedFuture(reject("Attestation epoch does not match target epoch"));
     }
-    if (isOutsideSlotWindow(aggregate)) {
-      return completedFuture(ignore("Aggregate is not from the current or previous epoch"));
+    final Optional<InternalValidationResult> outsideSlotWindow = checkSlotWindow(aggregate);
+    if (outsideSlotWindow.isPresent()) {
+      return completedFuture(outsideSlotWindow.get());
     }
 
     // [IGNORE] A valid aggregate with a superset of aggregation bits has not already been seen
@@ -334,15 +336,20 @@ public class AggregateAttestationValidatorPq {
    * is inside: it is verified and kept for its slot (SAVE_FOR_FUTURE) by the checks shared with
    * single attestations.
    */
-  private boolean isOutsideSlotWindow(final AttestationPq aggregate) {
-    return spec.atSlot(aggregate.getData().getSlot())
+  private Optional<InternalValidationResult> checkSlotWindow(final AttestationPq aggregate) {
+    final UInt64 slot = aggregate.getData().getSlot();
+    return spec.atSlot(slot)
         .getAttestationUtil()
         .performSlotInclusionGossipValidation(
             aggregate,
             gossipValidationHelper.getGenesisTime(),
             gossipValidationHelper.getCurrentTimeMillis())
         .filter(result -> result == SlotInclusionGossipValidationResult.IGNORE)
-        .isPresent();
+        .map(
+            __ ->
+                gossipValidationHelper.isSlotFromFuture(slot)
+                    ? ignore("Aggregate is from a future slot")
+                    : ignore("Aggregate is not from the current or previous epoch"));
   }
 
   /**

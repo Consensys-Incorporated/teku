@@ -59,8 +59,7 @@ class AggregateTrackerScenarioTest {
   void checkObligations() {
     // The trackers' frames: puppets break the rules on purpose
     network.util.assertSendersKeptTheirObligations(
-        publishers,
-        network.hub.getSent().stream().filter(frame -> network.isTracker(frame.from())).toList());
+        publishers, network.hub.getSent(), network::isTracker);
   }
 
   private void publish(final Node publisher) {

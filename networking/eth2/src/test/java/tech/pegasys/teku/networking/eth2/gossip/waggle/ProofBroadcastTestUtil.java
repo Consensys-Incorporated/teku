@@ -29,6 +29,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Random;
 import java.util.Set;
+import java.util.function.Predicate;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
@@ -243,18 +244,28 @@ class ProofBroadcastTestUtil {
    * The obligations Lighthouse penalises, over every frame a run carried: no sender sent a peer the
    * same chunk of an aggregate twice, let its announced {@code have} shrink, or requested a chunk
    * it announced or sent to that peer. {@code publishers} names the node that published each
-   * aggregate: it holds the header without being sent it.
+   * aggregate: it holds the header without being sent it. Only the frames of {@code checked}
+   * senders are checked, though every frame counts for who holds the header.
    */
   void assertSendersKeptTheirObligations(
-      final Map<AggregateId, NodeId> publishers, final List<Frame> frames) {
+      final Map<AggregateId, NodeId> publishers,
+      final List<Frame> frames,
+      final Predicate<NodeId> checked) {
     final Map<Direction, Long> chunksSent = new HashMap<>();
     final Map<Direction, Long> dropped = new HashMap<>();
-    // Who holds the header: who published it, and who was sent it
+    // Who holds the header: who published it, and who was sent it by anyone
     final Set<Receiver> sentHeader = new HashSet<>();
     publishers.forEach((id, publisher) -> sentHeader.add(new Receiver(publisher, id)));
     final Map<Direction, Long> announced = new HashMap<>();
     for (final Frame frame : frames) {
       final Decoded decoded = decode(frame);
+      final Receiver receiver = new Receiver(frame.to(), decoded.id());
+      if (!checked.test(frame.from())) {
+        if (decoded.withHeader()) {
+          sentHeader.add(receiver);
+        }
+        continue;
+      }
       final Direction direction = new Direction(frame.from(), frame.to(), decoded.id());
       final long sentBefore = chunksSent.getOrDefault(direction, 0L);
       if (decoded.chunkIndex().isPresent()) {
@@ -266,7 +277,6 @@ class ProofBroadcastTestUtil {
             .describedAs("%s sent chunk %s to %s twice", frame.from(), index, frame.to())
             .isZero();
         chunksSent.put(direction, sentBefore | bit(index));
-        final Receiver receiver = new Receiver(frame.to(), decoded.id());
         if (decoded.withHeader()) {
           sentHeader.add(receiver);
         }
