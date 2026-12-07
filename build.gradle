@@ -450,6 +450,9 @@ allprojects {
 			// ignore EffectivelyPrivate for now
 			check("EffectivelyPrivate", net.ltgt.gradle.errorprone.CheckSeverity.OFF)
 
+			// ignore IfChainToSwitch for now
+			check("IfChainToSwitch", net.ltgt.gradle.errorprone.CheckSeverity.OFF)
+
 			// These are experimental checks that we want enabled
 			check('ClassName', net.ltgt.gradle.errorprone.CheckSeverity.WARN)
 			check('DeduplicateConstants', net.ltgt.gradle.errorprone.CheckSeverity.WARN)

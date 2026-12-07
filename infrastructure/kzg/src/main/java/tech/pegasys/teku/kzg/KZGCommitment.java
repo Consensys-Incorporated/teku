@@ -102,6 +102,6 @@ public final class KZGCommitment {
 
   @Override
   public int hashCode() {
-    return Objects.hash(getBytesCompressed());
+    return Objects.hashCode(getBytesCompressed());
   }
 }

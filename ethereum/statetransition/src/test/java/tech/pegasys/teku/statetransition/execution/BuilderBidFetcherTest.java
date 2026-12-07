@@ -44,7 +44,9 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfig;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderEntry;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager.RemoteBid;
 
@@ -65,7 +67,7 @@ public class BuilderBidFetcherTest {
 
   @BeforeEach
   void setUp() {
-    when(bidValidator.validateBid(any(), any(), any(), any(), any())).thenReturn(true);
+    when(bidValidator.validateBid(any(), any(), any(), any(), any(), any())).thenReturn(true);
   }
 
   @Test
@@ -80,6 +82,7 @@ public class BuilderBidFetcherTest {
                 BuilderConfig.NO_OP,
                 dataStructureUtil.randomBytes32(),
                 dataStructureUtil.randomBytes32(),
+                emptyParentExecutionRequests(),
                 blockProductionPerformance));
 
     verifyNoInteractions(blockProductionPerformance);
@@ -106,6 +109,7 @@ public class BuilderBidFetcherTest {
                 builderConfig,
                 dataStructureUtil.randomBytes32(),
                 dataStructureUtil.randomBytes32(),
+                emptyParentExecutionRequests(),
                 blockProductionPerformance));
 
     verify(blockProductionPerformance).builderGetHeader();
@@ -188,6 +192,7 @@ public class BuilderBidFetcherTest {
                 builderConfig,
                 dataStructureUtil.randomBytes32(),
                 dataStructureUtil.randomBytes32(),
+                emptyParentExecutionRequests(),
                 blockProductionPerformance));
 
     assertThat(result)
@@ -206,7 +211,8 @@ public class BuilderBidFetcherTest {
     when(builderClient.getExecutionPayloadBid(any(), any(), any(), any(), any()))
         .thenReturn(SafeFuture.completedFuture(Optional.of(validBid)))
         .thenReturn(SafeFuture.completedFuture(Optional.of(invalidBid)));
-    when(bidValidator.validateBid(eq(invalidBid), any(), any(), any(), any())).thenReturn(false);
+    when(bidValidator.validateBid(eq(invalidBid), any(), any(), any(), any(), any()))
+        .thenReturn(false);
 
     final List<RemoteBid> result =
         SafeFutureAssert.safeJoin(
@@ -216,6 +222,7 @@ public class BuilderBidFetcherTest {
                 builderConfig,
                 dataStructureUtil.randomBytes32(),
                 dataStructureUtil.randomBytes32(),
+                emptyParentExecutionRequests(),
                 blockProductionPerformance));
 
     assertThat(result).map(RemoteBid::bid).containsExactly(validBid);
@@ -234,7 +241,7 @@ public class BuilderBidFetcherTest {
     // rejecting by entry rather than by bid: the second bid is only dropped if it was validated
     // against the second entry, the one whose request returned it
     when(bidValidator.validateBid(
-            any(), any(), any(), any(), eq(builderConfig.getBuilders().get(1))))
+            any(), any(), any(), any(), any(), eq(builderConfig.getBuilders().get(1))))
         .thenReturn(false);
 
     final List<RemoteBid> result =
@@ -245,6 +252,7 @@ public class BuilderBidFetcherTest {
                 builderConfig,
                 dataStructureUtil.randomBytes32(),
                 dataStructureUtil.randomBytes32(),
+                emptyParentExecutionRequests(),
                 blockProductionPerformance));
 
     assertThat(result).map(RemoteBid::bid).containsExactly(firstBid);
@@ -271,8 +279,15 @@ public class BuilderBidFetcherTest {
                 builderConfig,
                 dataStructureUtil.randomBytes32(),
                 dataStructureUtil.randomBytes32(),
+                emptyParentExecutionRequests(),
                 blockProductionPerformance));
 
     assertThat(result).map(RemoteBid::bid).containsExactly(successfulBid);
+  }
+
+  private ExecutionRequests emptyParentExecutionRequests() {
+    return SchemaDefinitionsGloas.required(spec.getGenesisSchemaDefinitions())
+        .getExecutionRequestsSchema()
+        .getDefault();
   }
 }

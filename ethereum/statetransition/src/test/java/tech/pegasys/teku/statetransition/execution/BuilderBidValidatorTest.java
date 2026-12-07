@@ -41,6 +41,8 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloa
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBidSchema;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
+import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
@@ -164,6 +166,7 @@ public class BuilderBidValidatorTest {
                 preGloasState,
                 bid.getMessage().getParentBlockHash(),
                 bid.getMessage().getParentBlockRoot(),
+                emptyParentExecutionRequests(),
                 builderEntryWithPubkeys(List.of())))
         .isFalse();
   }
@@ -256,6 +259,7 @@ public class BuilderBidValidatorTest {
                 state,
                 validParentBlockHash,
                 validParentBlockRoot,
+                emptyParentExecutionRequests(),
                 builderEntryWithPubkeys(List.of())))
         .isFalse();
   }
@@ -268,6 +272,7 @@ public class BuilderBidValidatorTest {
                 state,
                 validParentBlockHash,
                 dataStructureUtil.randomBytes32(),
+                emptyParentExecutionRequests(),
                 builderEntryWithPubkeys(List.of())))
         .isFalse();
   }
@@ -513,6 +518,69 @@ public class BuilderBidValidatorTest {
     assertThat(validate(bid, state)).isTrue();
   }
 
+  @Test
+  void rejectsBidWhenTheParentExecutionRequestsExitTheBuilder() {
+    final Builder builder = state.getBuilders().get(BUILDER_INDEX.intValue());
+    final ExecutionRequests parentExecutionRequests =
+        parentExecutionRequests(
+            List.of(builderExit(builder.getExecutionAddress(), builder.getPublicKey())));
+
+    assertThat(validate(validSignedBid(), state)).isTrue();
+    assertThat(validate(validSignedBid(), parentExecutionRequests)).isFalse();
+  }
+
+  @Test
+  void acceptsBidWhenTheParentExecutionRequestsExitWithAnotherSourceAddress() {
+    final Builder builder = state.getBuilders().get(BUILDER_INDEX.intValue());
+    final ExecutionRequests parentExecutionRequests =
+        parentExecutionRequests(
+            List.of(builderExit(dataStructureUtil.randomEth1Address(), builder.getPublicKey())));
+
+    assertThat(validate(validSignedBid(), parentExecutionRequests)).isTrue();
+  }
+
+  @Test
+  void acceptsBidWhenTheParentExecutionRequestsExitAnotherBuilder() {
+    final Builder builder = state.getBuilders().get(BUILDER_INDEX.intValue());
+    final ExecutionRequests parentExecutionRequests =
+        parentExecutionRequests(
+            List.of(
+                builderExit(builder.getExecutionAddress(), dataStructureUtil.randomPublicKey())));
+
+    assertThat(validate(validSignedBid(), parentExecutionRequests)).isTrue();
+  }
+
+  private BuilderExitRequest builderExit(
+      final Eth1Address sourceAddress, final BLSPublicKey builderPubkey) {
+    return SchemaDefinitionsGloas.required(spec.atSlot(state.getSlot()).getSchemaDefinitions())
+        .getBuilderExitRequestSchema()
+        .create(sourceAddress, builderPubkey);
+  }
+
+  private ExecutionRequests emptyParentExecutionRequests() {
+    return parentExecutionRequests(List.of());
+  }
+
+  private ExecutionRequests parentExecutionRequests(final List<BuilderExitRequest> builderExits) {
+    return SchemaDefinitionsGloas.required(spec.atSlot(state.getSlot()).getSchemaDefinitions())
+        .getExecutionRequestsSchema()
+        .createBuilder()
+        .builderExits(() -> builderExits)
+        .build();
+  }
+
+  private boolean validate(
+      final SignedExecutionPayloadBid signedBid, final ExecutionRequests parentExecutionRequests) {
+    final ExecutionPayloadBid bid = signedBid.getMessage();
+    return validator.validateBid(
+        signedBid,
+        state,
+        bid.getParentBlockHash(),
+        bid.getParentBlockRoot(),
+        parentExecutionRequests,
+        builderEntryWithPubkeys(List.of()));
+  }
+
   /**
    * Validates the bid against the parent it was built on, so that each test exercises the check it
    * targets. The bids that do not extend the parent being built on are covered separately.
@@ -527,7 +595,12 @@ public class BuilderBidValidatorTest {
       final BuilderEntry builderEntry) {
     final ExecutionPayloadBid bid = signedBid.getMessage();
     return validator.validateBid(
-        signedBid, state, bid.getParentBlockHash(), bid.getParentBlockRoot(), builderEntry);
+        signedBid,
+        state,
+        bid.getParentBlockHash(),
+        bid.getParentBlockRoot(),
+        emptyParentExecutionRequests(),
+        builderEntry);
   }
 
   /**

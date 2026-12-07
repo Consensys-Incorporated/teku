@@ -57,6 +57,6 @@ class LightClientUpdateSerializer implements KvStoreSerializer<LightClientUpdate
 
   @Override
   public int hashCode() {
-    return Objects.hash(spec);
+    return Objects.hashCode(spec);
   }
 }
