@@ -636,9 +636,38 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
   }
 
   @Test
-  public void getBlockRewardsFromBlockId_shouldCallThrough()
+  public void getBlockRewardsFromBlockId_shouldCallThrough() {
+    final ChainDataProvider provider =
+        new ChainDataProvider(
+            spec,
+            recentChainData,
+            combinedChainDataClient,
+            rewardCalculatorMock,
+            mockBlobSidecarReconstructionProvider,
+            mockBlobReconstructionProvider,
+            new LightClientUpdateStore(spec));
+    final UInt64 headSlot = recentChainData.getHeadSlot();
+    final SignedBlockAndState parent = storageSystem.chainUpdater().advanceChain(headSlot.plus(1));
+    final SignedBlockAndState block = storageSystem.chainUpdater().advanceChain(headSlot.plus(3));
+    storageSystem.chainUpdater().updateBestBlock(block);
+
+    final SafeFuture<Optional<ObjectAndMetaData<BlockRewardData>>> future =
+        provider.getBlockRewardsFromBlockId(block.getRoot().toHexString());
+
+    assertThat(future).isCompleted();
+    final ArgumentCaptor<BeaconState> preState = ArgumentCaptor.forClass(BeaconState.class);
+    verify(rewardCalculatorMock).getBlockRewardDataAndMetaData(any(), preState.capture());
+    assertThat(preState.getValue().getSlot()).isEqualTo(headSlot.plus(2));
+    assertThat(preState.getValue().getLatestBlockHeader().hashTreeRoot())
+        .isEqualTo(parent.getRoot());
+  }
+
+  @Test
+  public void getBlockRewardsFromBlockId_shouldReturnEmptyIfStateIsNotBuiltOnParent()
       throws ExecutionException, InterruptedException {
     final ChainDataProvider provider = setupBySpec(spec, data, 16);
+    // A state of another chain, as getStateAtSlotExact returns when it falls back to the
+    // canonical chain for a block whose parent state is not available
     when(mockCombinedChainDataClient.getStateAtSlotExact(any(), any()))
         .thenReturn(SafeFuture.completedFuture(Optional.of(beaconStateInternal)));
 
@@ -647,13 +676,14 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
 
     final Optional<BlockAndMetaData> blockAndMetadata = provider.getBlockAndMetaData("head").get();
     assertThat(blockAndMetadata).isNotEmpty();
+    assertThat(blockAndMetadata.get().getData().getParentRoot())
+        .isNotEqualTo(beaconStateInternal.getLatestBlockHeader().hashTreeRoot());
     verify(mockCombinedChainDataClient, times(1))
         .getStateAtSlotExact(
             blockAndMetadata.get().getData().getSlot().decrement(),
             blockAndMetadata.get().getData().getParentRoot());
-    verify(rewardCalculatorMock, times(1))
-        .getBlockRewardDataAndMetaData(eq(blockAndMetadata.get()), any());
-    assertThat(future).isCompleted();
+    SafeFutureAssert.assertThatSafeFuture(future).isCompletedWithEmptyOptional();
+    verifyNoMoreInteractions(rewardCalculatorMock);
   }
 
   @Test
