@@ -138,16 +138,23 @@ public class ForkChoiceUtil {
       final UInt64 step,
       final UInt64 count) {
     final NavigableMap<UInt64, Bytes32> roots = new TreeMap<>();
-    // minus(ONE) because the start block is included
-    final UInt64 endSlot = startSlot.plus(step.times(count)).minusMinZero(1);
+    if (count.isLessThanOrEqualTo(UInt64.ZERO)) {
+      return roots;
+    }
+    // minus(ONE) from count because the start block is included
+    final UInt64 endSlot = startSlot.plus(step.times(count.minus(1)));
     Bytes32 parentRoot = root;
     Optional<UInt64> parentSlot = forkChoiceStrategy.blockSlot(parentRoot);
     while (parentSlot.isPresent() && parentSlot.get().compareTo(startSlot) > 0) {
-      maybeAddRoot(startSlot, step, roots, endSlot, parentRoot, parentSlot);
+      if (isSlotSelected(parentSlot, startSlot, endSlot, step)) {
+        roots.put(parentSlot.get(), parentRoot);
+      }
       parentRoot = forkChoiceStrategy.blockParentRoot(parentRoot).orElseThrow();
       parentSlot = forkChoiceStrategy.blockSlot(parentRoot);
     }
-    maybeAddRoot(startSlot, step, roots, endSlot, parentRoot, parentSlot);
+    if (isSlotSelected(parentSlot, startSlot, endSlot, step)) {
+      roots.put(parentSlot.get(), parentRoot);
+    }
     return roots;
   }
 
@@ -188,7 +195,7 @@ public class ForkChoiceUtil {
     Bytes32 parentRoot = root;
     Optional<UInt64> parentSlot = forkChoiceStrategy.blockSlot(parentRoot);
     while (parentSlot.isPresent() && parentSlot.get().isGreaterThan(startSlot)) {
-      maybeAddRoot(startSlot, UInt64.ONE, roots, UInt64.MAX_VALUE, parentRoot, parentSlot);
+      roots.put(parentSlot.get(), parentRoot);
       parentRoot = forkChoiceStrategy.blockParentRoot(parentRoot).orElseThrow();
       parentSlot = forkChoiceStrategy.blockSlot(parentRoot);
     }
@@ -446,21 +453,18 @@ public class ForkChoiceUtil {
     return blockTimeliness.filter(timeliness -> !timeliness.isTimelyAttestation).isPresent();
   }
 
-  private void maybeAddRoot(
+  private boolean isSlotSelected(
+      final Optional<UInt64> maybeSlot,
       final UInt64 startSlot,
-      final UInt64 step,
-      final NavigableMap<UInt64, Bytes32> roots,
       final UInt64 endSlot,
-      final Bytes32 root,
-      final Optional<UInt64> maybeSlot) {
-    maybeSlot.ifPresent(
-        slot -> {
-          if (slot.compareTo(endSlot) <= 0
-              && slot.compareTo(startSlot) >= 0
-              && slot.minus(startSlot).mod(step).equals(UInt64.ZERO)) {
-            roots.put(slot, root);
-          }
-        });
+      final UInt64 step) {
+    return maybeSlot
+        .map(
+            (slot) ->
+                slot.compareTo(endSlot) <= 0
+                    && slot.compareTo(startSlot) >= 0
+                    && slot.minus(startSlot).mod(step).equals(UInt64.ZERO))
+        .orElse(false);
   }
 
   // Fork Choice Event Handlers
