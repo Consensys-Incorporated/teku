@@ -46,6 +46,9 @@ import tech.pegasys.teku.storage.client.RecentChainData;
 public class BatchSync implements Sync {
   private static final Logger LOG = LogManager.getLogger();
   private static final Duration PAUSE_ON_SERVICE_OFFLINE_OR_DAS_CHECK = Duration.ofSeconds(5);
+  // How many times an anchored batch can be left out of a contested set before it is contested
+  // too.
+  static final int MAX_EXONERATIONS = 3;
 
   private final EventThread eventThread;
   private final AsyncRunner asyncRunner;
@@ -378,9 +381,18 @@ public class BatchSync implements Sync {
     // Confirming its first block alone is not enough either: that only proves it links to its
     // neighbour, so batches on a fork that never connects to our chain could confirm each other,
     // and excluding one from the contested set would mean it is never retried. Only a batch
-    // verified on both ends can be excluded to avoid penalising its peer.
+    // verified on both ends can be excluded to avoid penalising its peer. Even then, an anchored
+    // batch may hold real blocks from a branch other than the target chain, so it is only
+    // excluded MAX_EXONERATIONS times before it is contested along with secondBatch.
+    final boolean exonerateFirstBatch =
+        batchFullyCoversItsRange(firstBatch)
+            && activeBatches.isAnchored(firstBatch)
+            && firstBatch.getExonerationCount() < MAX_EXONERATIONS;
+    if (exonerateFirstBatch) {
+      firstBatch.markExonerated();
+    }
     final NavigableSet<Batch> contestedBatches =
-        batchFullyCoversItsRange(firstBatch) && activeBatches.isAnchored(firstBatch)
+        exonerateFirstBatch
             ? activeBatches.batchesBetweenExclusiveStart(firstBatch, secondBatch)
             : activeBatches.batchesBetweenInclusive(firstBatch, secondBatch);
     LOG.debug(
