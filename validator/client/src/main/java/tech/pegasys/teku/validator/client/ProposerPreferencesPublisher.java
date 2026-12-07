@@ -17,7 +17,10 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static tech.pegasys.teku.infrastructure.logging.ValidatorLogger.VALIDATOR_LOGGER;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -48,6 +51,13 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
   private final ValidatorApiChannel validatorApiChannel;
   private final ForkProvider forkProvider;
 
+  /**
+   * Preferences the beacon node accepted, or that are being published, until their proposal slot
+   * starts.
+   */
+  private final Map<PublishedPreferences, PublishAttempt> publishedPreferences =
+      new ConcurrentHashMap<>();
+
   public ProposerPreferencesPublisher(
       final OwnedValidators ownedValidators,
       final Spec spec,
@@ -71,41 +81,97 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
             + "MIN_SEED_LOOKAHEAD is 1, but it is %s",
         minSeedLookahead);
 
+    // Duties are reloaded whenever the beacon node reports a dependent root they do not expect,
+    // often to the same dependent root. Gossip accepts preferences once per proposal slot and
+    // dependent root, so those already published, or being published by an overlapping reload,
+    // need not be signed and sent again. Reserving them here, before signing, stops overlapping
+    // reloads both signing them; any the beacon node does not accept are released below
+    publishedPreferences.keySet().removeIf(published -> hasStarted(published.proposalSlot()));
+    final PublishAttempt attempt = new PublishAttempt();
+    final List<ProposerDuty> unpublishedDuties =
+        ownedProposerDuties.stream()
+            .filter(
+                duty ->
+                    publishedPreferences.putIfAbsent(
+                            new PublishedPreferences(duty.getSlot(), dependentRoot), attempt)
+                        == null)
+            .toList();
+    if (unpublishedDuties.isEmpty()) {
+      LOG.debug("Proposer preferences for epoch {} are already published", epoch);
+      return SafeFuture.COMPLETE;
+    }
+
     final ProposerPreferencesUtil preferencesUtil = spec.getProposerPreferencesUtil(epoch);
+    final Set<PublishedPreferences> accepted = ConcurrentHashMap.newKeySet();
 
     return forkProvider
-        .getForkInfo(ownedProposerDuties.getFirst().getSlot())
+        .getForkInfo(unpublishedDuties.getFirst().getSlot())
         .thenCompose(
             forkInfo ->
                 SafeFuture.collectAll(
-                        ownedProposerDuties.stream()
-                            .map(
-                                duty ->
-                                    createSignedProposerPreferences(
-                                        duty, epoch, dependentRoot, forkInfo, preferencesUtil)))
-                    .thenCompose(
-                        signedPreferences -> {
-                          final List<SignedProposerPreferences> preferencesList =
-                              signedPreferences.stream().flatMap(Optional::stream).toList();
-                          if (preferencesList.isEmpty()) {
-                            return SafeFuture.COMPLETE;
-                          }
-                          LOG.debug("Publishing {} proposer preferences", preferencesList.size());
-                          return validatorApiChannel
-                              .sendSignedProposerPreferences(preferencesList)
-                              .thenAccept(
-                                  errors -> {
-                                    if (!errors.isEmpty()) {
-                                      throw new IllegalArgumentException(
-                                          errors.stream()
-                                              .map(SubmitDataError::message)
-                                              .collect(Collectors.joining("; ")));
-                                    }
-                                    LOG.debug(
-                                        "{} proposer preferences published successfully",
-                                        preferencesList.size());
-                                  });
-                        }));
+                    unpublishedDuties.stream()
+                        .map(
+                            duty ->
+                                createSignedProposerPreferences(
+                                    duty, epoch, dependentRoot, forkInfo, preferencesUtil))))
+        .thenCompose(
+            signedPreferences ->
+                sendPreferences(
+                    signedPreferences.stream()
+                        .flatMap(Optional::stream)
+                        // signing can take long enough for a proposal slot to start
+                        .filter(
+                            preferences -> !hasStarted(preferences.getMessage().getProposalSlot()))
+                        .toList(),
+                    accepted))
+        .alwaysRun(
+            () ->
+                unpublishedDuties.stream()
+                    .map(duty -> new PublishedPreferences(duty.getSlot(), dependentRoot))
+                    .filter(reserved -> !accepted.contains(reserved))
+                    // only this attempt's reservations: after onPossibleMissedEvents a later reload
+                    // may have reserved the same preferences again
+                    .forEach(reserved -> publishedPreferences.remove(reserved, attempt)));
+  }
+
+  @Override
+  public void onPossibleMissedEvents() {
+    // The beacon node may have restarted, losing the preferences it held, or the validator client
+    // may have failed over to another beacon node, so publish them again when duties are reloaded
+    publishedPreferences.clear();
+  }
+
+  private SafeFuture<Void> sendPreferences(
+      final List<SignedProposerPreferences> preferencesList,
+      final Set<PublishedPreferences> accepted) {
+    if (preferencesList.isEmpty()) {
+      return SafeFuture.COMPLETE;
+    }
+    LOG.debug("Publishing {} proposer preferences", preferencesList.size());
+    return validatorApiChannel
+        .sendSignedProposerPreferences(preferencesList)
+        .thenAccept(
+            errors -> {
+              final Set<Integer> rejectedIndices =
+                  errors.stream()
+                      .map(error -> error.index().intValue())
+                      .collect(Collectors.toSet());
+              for (int i = 0; i < preferencesList.size(); i++) {
+                if (!rejectedIndices.contains(i)) {
+                  final ProposerPreferences preferences = preferencesList.get(i).getMessage();
+                  accepted.add(
+                      new PublishedPreferences(
+                          preferences.getProposalSlot(), preferences.getDependentRoot()));
+                }
+              }
+              if (!errors.isEmpty()) {
+                throw new IllegalArgumentException(
+                    errors.stream()
+                        .map(SubmitDataError::message)
+                        .collect(Collectors.joining("; ")));
+              }
+              LOG.debug("{} proposer preferences published successfully", preferencesList.size());
+            });
   }
 
   @Override
@@ -186,4 +252,9 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
             signature ->
                 Optional.of(schema.create(preferences, new SszXmssSignature(signature.toBytes()))));
   }
+
+  private record PublishedPreferences(UInt64 proposalSlot, Bytes32 dependentRoot) {}
+
+  /** Identifies the publish that reserved preferences, by identity. */
+  private static final class PublishAttempt {}
 }
