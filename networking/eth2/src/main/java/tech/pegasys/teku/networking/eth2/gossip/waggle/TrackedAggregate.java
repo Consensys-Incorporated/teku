@@ -94,9 +94,11 @@ final class TrackedAggregate {
    * checked against the header, so that what waits is bounded by the chunks of a proof and the
    * peers, however many pieces arrive: no piece with a valid chunk is dropped.
    *
-   * <p>One check runs at a time, for as long as it takes: it is never dropped unanswered, as a
-   * check the runner refuses fails at once. A check that comes to nothing (an ignore) leaves the
-   * header and what waits with it as they are, and the header is checked again: the peers that
+   * <p>A check runs for as long as it takes. Should its answer never come (lost on the way, or a
+   * check that never ends), one more starts once {@link
+   * AggregateTracker#HEADER_CHECK_WATCHDOG_MILLIS} passed, and so on, one per period: the answer of
+   * any of them counts. A check that comes to nothing (an ignore) leaves the header and what waits
+   * with it as they are, and the header is checked again, unless a later check runs: the peers that
    * pushed us the chunks never send them again, nor the header.
    *
    * <p>Not a record: a check's result applies only to the very instance it was started for, as the
@@ -107,6 +109,8 @@ final class TrackedAggregate {
     private final SignedAggregateHeader signedHeader;
     private final List<PendingPiece> pending;
     private boolean checking;
+    private int checksStarted;
+    private long checkStartedAt = NEVER;
     private long checkAgainAt = NEVER;
 
     Verifying(
@@ -122,9 +126,17 @@ final class TrackedAggregate {
       return from;
     }
 
-    void startCheck() {
+    /** A check started at {@code now}: its number. */
+    int startCheck(final long now) {
       checking = true;
+      checkStartedAt = now;
       checkAgainAt = NEVER;
+      return ++checksStarted;
+    }
+
+    /** Whether {@code check} is the last one started. */
+    boolean isLastCheck(final int check) {
+      return check == checksStarted;
     }
 
     /** The check came to nothing: the header is checked again at {@code at}. */
@@ -133,9 +145,11 @@ final class TrackedAggregate {
       checkAgainAt = at;
     }
 
-    /** When the next check starts, {@link #NEVER} while one runs. */
+    /** When the next check starts: if one runs, once its answer is overdue. */
     long nextCheckAt() {
-      return checking ? NEVER : checkAgainAt;
+      return checking
+          ? checkStartedAt + AggregateTracker.HEADER_CHECK_WATCHDOG_MILLIS
+          : checkAgainAt;
     }
 
     SignedAggregateHeader signedHeader() {

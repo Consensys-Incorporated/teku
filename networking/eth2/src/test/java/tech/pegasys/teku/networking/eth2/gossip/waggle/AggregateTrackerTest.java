@@ -371,21 +371,66 @@ class AggregateTrackerTest {
   }
 
   @Test
-  void aSlowHeaderCheckIsWaitedForAndNotStartedAgain() {
+  void aSlowHeaderCheckIsWaitedForAndItsAnswerAppliesThoughAnotherOneStarted() {
     final SafeFuture<InternalValidationResult> first = new SafeFuture<>();
     node.chain.setHeaderCheck(
         __ -> node.chain.getHeadersChecked().size() == 1 ? first : new SafeFuture<>());
     sendPiece(peer1, aggregate, 0, true);
     sendPiece(peer2, aggregate, 1, true);
 
-    // The check takes longer than any timeout would allow
-    network.advance(10_000);
+    network.advance(AggregateTracker.HEADER_CHECK_WATCHDOG_MILLIS - 100);
+    assertThat(node.chain.getHeadersChecked()).hasSize(1);
+    // Past the watchdog, one more check starts, and the first one still counts
+    network.advance(200);
+    assertThat(node.chain.getHeadersChecked()).hasSize(2);
     first.complete(InternalValidationResult.ACCEPT);
     network.pump();
 
-    assertThat(node.chain.getHeadersChecked()).hasSize(1);
     assertThat(node.penalties).isEmpty();
     assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0, 1));
+  }
+
+  @Test
+  void aHeaderCheckThatNeverAnswersIsStartedAgainOncePerWatchdogPeriod() {
+    node.chain.setHeaderCheck(__ -> new SafeFuture<>());
+    sendPiece(peer1, aggregate, 0, true);
+
+    network.advance(3 * AggregateTracker.HEADER_CHECK_WATCHDOG_MILLIS + 100);
+
+    assertThat(node.chain.getHeadersChecked()).hasSize(4);
+  }
+
+  @Test
+  void anIgnoreFromAnEarlierCheckDoesNotStartOneMore() {
+    final SafeFuture<InternalValidationResult> first = new SafeFuture<>();
+    node.chain.setHeaderCheck(
+        __ -> node.chain.getHeadersChecked().size() == 1 ? first : new SafeFuture<>());
+    sendPiece(peer1, aggregate, 0, true);
+    network.advance(AggregateTracker.HEADER_CHECK_WATCHDOG_MILLIS + 100);
+    assertThat(node.chain.getHeadersChecked()).hasSize(2);
+
+    first.complete(InternalValidationResult.IGNORE);
+    network.advance(AggregateTracker.HEADER_CHECK_WATCHDOG_MILLIS / 2);
+
+    // The second check runs still: the first one's ignore says nothing of it
+    assertThat(node.chain.getHeadersChecked()).hasSize(2);
+  }
+
+  @Test
+  void aHeaderCheckThatThrowsIsStartedAgain() {
+    node.chain.setHeaderCheck(
+        __ -> {
+          if (node.chain.getHeadersChecked().size() == 1) {
+            throw new IllegalStateException("Thrown on purpose");
+          }
+          return SafeFuture.completedFuture(InternalValidationResult.ACCEPT);
+        });
+    sendPiece(peer1, aggregate, 0, true);
+
+    network.advance(1_000);
+
+    assertThat(node.chain.getHeadersChecked()).hasSize(2);
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0));
   }
 
   @Test

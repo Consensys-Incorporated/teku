@@ -125,6 +125,12 @@ public class AggregateTracker {
   static final long HEADER_RECHECK_DELAY_MILLIS = 500;
 
   /**
+   * How long a header check may run before one more is started, should its answer never come: well
+   * above the time a check takes, which the slot's state is made for ahead of time.
+   */
+  static final long HEADER_CHECK_WATCHDOG_MILLIS = 4_000;
+
+  /**
    * How late a wake is taken as lost, its timer or event refused or dropped without a word, so that
    * the next event schedules another.
    */
@@ -834,31 +840,45 @@ public class AggregateTracker {
   private void verifyHeader(final TrackedAggregate aggregate, final Verifying verifying) {
     aggregate.setHeader(verifying);
     final AggregateId id = aggregate.getId();
-    verifying.startCheck();
-    chain
-        .validateHeader(verifying.signedHeader())
+    final SafeFuture<InternalValidationResult> checked;
+    try {
+      checked = chain.validateHeader(verifying.signedHeader());
+    } catch (final RuntimeException e) {
+      LOG.debug("Unable to check the header of aggregate {}", id, e);
+      verifying.checkAgainAt(now() + HEADER_RECHECK_DELAY_MILLIS);
+      return;
+    }
+    final int check = verifying.startCheck(now());
+    checked
         .exceptionally(
             error -> {
               LOG.debug("Unable to check the header of aggregate {}", id, error);
               return InternalValidationResult.IGNORE;
             })
-        .thenAccept(result -> runLater(() -> onHeaderVerified(id, verifying, result)))
+        .thenAccept(result -> runLater(() -> onHeaderVerified(id, verifying, check, result)))
         .finishStackTrace();
   }
 
   /**
    * Only a reject drops the header and the pieces of its sender. An ignore says nothing about the
    * header, which is checked again: its sender and the peers whose chunks wait with it never send
-   * them again.
+   * them again. The accept or reject of any check of the header counts, while an ignore from a
+   * check that a later one followed is left to that one.
    */
   private void onHeaderVerified(
-      final AggregateId id, final Verifying verifying, final InternalValidationResult result) {
+      final AggregateId id,
+      final Verifying verifying,
+      final int check,
+      final InternalValidationResult result) {
     final TrackedAggregate aggregate = aggregates.get(id);
     // The aggregate was published or dropped meanwhile, or the header rejected
     if (aggregate == null || !verifying.equals(aggregate.getHeader())) {
       return;
     }
     if (!result.isAccept() && !result.isReject()) {
+      if (!verifying.isLastCheck(check)) {
+        return;
+      }
       LOG.debug(
           "The header of aggregate {} from {} is checked again: {}", id, verifying.from(), result);
       verifying.checkAgainAt(now() + HEADER_RECHECK_DELAY_MILLIS);
@@ -951,7 +971,7 @@ public class AggregateTracker {
             });
   }
 
-  /** Checks again the headers whose last check came to nothing. */
+  /** Checks again the headers whose last check came to nothing, or whose answer is overdue. */
   private void checkHeadersDue(final long now) {
     final List<TrackedAggregate> due =
         aggregates.values().stream()
