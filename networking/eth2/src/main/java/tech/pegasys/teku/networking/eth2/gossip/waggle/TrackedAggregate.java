@@ -90,7 +90,9 @@ final class TrackedAggregate {
 
   /**
    * A header that arrived with a valid chunk is being checked. The pieces that wait for it are in
-   * the order they arrived, the first one being the piece the header came with.
+   * the order they arrived, the first one being the piece the header came with. Their chunks were
+   * checked against the header, so that what waits is bounded by the chunks of a proof and the
+   * peers, however many pieces arrive: no piece with a valid chunk is dropped.
    *
    * <p>Not a record: a check's result applies only to the very instance it was started for, as the
    * header may have been given up on and another one taken up meanwhile.
@@ -127,12 +129,39 @@ final class TrackedAggregate {
     List<PendingPiece> pending() {
       return pending;
     }
+
+    /** The chunk at {@code index} that waits, if a piece brought it. */
+    Optional<ProofChunk> waitingChunk(final int index) {
+      return pending.stream()
+          .map(PendingPiece::chunk)
+          .filter(chunk -> chunk.getIndex() == index)
+          .findFirst();
+    }
+
+    /**
+     * Adds a piece of {@code peer} whose chunk is valid. To keep one copy of a chunk that several
+     * peers sent, {@code chunk} is the one that {@link #waitingChunk} returns if there is one. Of
+     * the headers a peer sent, only the first can come to be checked, so only that one is kept.
+     */
+    void add(
+        final NodeId peer,
+        final Optional<SignedAggregateHeader> signedHeader,
+        final ProofChunk chunk) {
+      final boolean keepsHeaderOfPeer =
+          pending.stream()
+              .anyMatch(piece -> piece.peer().equals(peer) && piece.signedHeader().isPresent());
+      pending.add(
+          new PendingPiece(peer, keepsHeaderOfPeer ? Optional.empty() : signedHeader, chunk));
+    }
   }
 
   /** A header that passed the checks; the chunks we hold were verified against it. */
   record Held(SignedAggregateHeader signedHeader) implements HeaderState {}
 
-  /** The header is checked instead of the one being checked, if that one fails. */
+  /**
+   * A piece that waits for a header check. Its chunk is valid if the header is. Its own header, if
+   * it brought one, is checked instead of the one being checked, if that one fails.
+   */
   record PendingPiece(
       NodeId peer, Optional<SignedAggregateHeader> signedHeader, ProofChunk chunk) {}
 

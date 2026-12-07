@@ -278,27 +278,63 @@ class AggregateTrackerTest {
   }
 
   @Test
-  void thePiecesThatWaitForAHeaderAreBounded() {
+  void everyChunkThatWaitsForAHeaderIsKeptHoweverManyPiecesBringThem() {
     final SafeFuture<InternalValidationResult> check = new SafeFuture<>();
     node.chain.setHeaderCheck(__ -> check);
+    // Twice as many pieces as a proof has chunks, the first half of them bringing half the chunks
     for (int i = 0; i < TOTAL_PROOF_CHUNKS; i++) {
       sendPiece(peer1, aggregate, i, i == 0);
+      sendPiece(peer2, aggregate, i, i == 0);
     }
-    // One more than the bound: dropped, as a chunk with no header to check it against is
-    sendPiece(peer2, aggregate, 5, true);
 
-    check.complete(InternalValidationResult.reject("Invalid signature"));
+    check.complete(InternalValidationResult.ACCEPT);
+    network.pump();
+
+    // A peer never sends a chunk again, so a piece that was dropped would be lost for good
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(allChunks());
+    assertThat(node.chain.getImported()).hasSize(1);
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1})
+  void aChunkThatDoesNotFitTheHeaderBeingCheckedIsPenalisedAndDoesNotWait(final int index) {
+    final SafeFuture<InternalValidationResult> check = new SafeFuture<>();
+    node.chain.setHeaderCheck(__ -> check);
+    sendPiece(peer1, aggregate, 0, true);
+
+    // Whether or not the chunk at its index waits already
+    send(
+        peer2,
+        Optional.empty(),
+        Optional.of(
+            network.util.piece(network.util.corrupted(aggregate.chunk(index)), Optional.empty())));
+
+    assertThat(node.penalties).containsExactly(penalty(peer2, AggregatePenalty.INVALID_CHUNK));
+
+    check.complete(InternalValidationResult.ACCEPT);
+    network.pump();
+
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0));
+    assertThat(node.penalties).hasSize(1);
+  }
+
+  @Test
+  void theHeaderThatCameWithAChunkThatWaitedAlreadyIsCheckedNext() {
+    final Queue<SafeFuture<InternalValidationResult>> checks = new ArrayDeque<>();
+    final SafeFuture<InternalValidationResult> first = new SafeFuture<>();
+    checks.add(first);
+    checks.add(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
+    node.chain.setHeaderCheck(__ -> checks.remove());
+    sendPiece(peer1, aggregate, 0, true);
+    sendPiece(peer2, aggregate, 0, true);
+
+    first.complete(InternalValidationResult.reject("Invalid signature"));
     network.pump();
 
     assertThat(node.penalties).containsExactly(penalty(peer1, AggregatePenalty.INVALID_HEADER));
-    assertThat(node.chain.getHeadersChecked()).hasSize(1);
-
-    // Not noted as received, so it may come again
-    node.chain.setHeaderCheck(__ -> SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
-    sendPiece(peer2, aggregate, 5, true);
-
-    assertThat(node.penalties).hasSize(1);
-    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(5));
+    assertThat(node.chain.getHeadersChecked()).hasSize(2);
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0));
   }
 
   @Test

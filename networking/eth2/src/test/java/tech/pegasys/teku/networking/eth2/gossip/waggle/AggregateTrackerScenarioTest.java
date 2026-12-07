@@ -23,10 +23,12 @@ import static tech.pegasys.teku.spec.datastructures.operations.versions.pq.proof
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.networking.eth2.gossip.waggle.FakeAggregateTrackerChain.Imported;
 import tech.pegasys.teku.networking.eth2.gossip.waggle.FakeWaggleHub.Frame;
 import tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.Decoded;
@@ -35,6 +37,7 @@ import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.Node;
 import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.Penalty;
 import tech.pegasys.teku.networking.p2p.mock.MockNodeId;
 import tech.pegasys.teku.networking.p2p.peer.NodeId;
+import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 /**
  * Two to four trackers wired through one in-memory network. After every run, every frame the
@@ -70,6 +73,47 @@ class AggregateTrackerScenarioTest {
     assertImportedOnce(c, aggregate);
     // The publisher hands nothing over: it has the aggregate already
     assertThat(a.chain.getImported()).isEmpty();
+    assertNoPenalties(a, b, c);
+  }
+
+  @Test
+  void anAggregateCompletesThoughTwoPeersPushedEveryChunkWhileItsHeaderWasChecked() {
+    final Node a = network.addNode(1, 1);
+    final Node b = network.addNode(2, 2);
+    final Node c = network.addNode(3, 3);
+    // A triangle, so that C gets every chunk twice: from the aggregator, and from B passing it on
+    network.connect(a.id, b.id);
+    network.connect(a.id, c.id);
+    network.connect(b.id, c.id);
+    final SafeFuture<InternalValidationResult> check = new SafeFuture<>();
+    c.chain.setHeaderCheck(__ -> check);
+    // Frames to C only move when the test says
+    network.hub.stall(c.id);
+    a.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+    network.hub.release(c.id);
+
+    // B's connection is the faster one: two of its frames reach C for each of A's
+    final List<Integer> chunksReachingC = new ArrayList<>();
+    for (boolean delivered = true; delivered; ) {
+      delivered = false;
+      for (final NodeId from : List.of(a.id, b.id, b.id)) {
+        final Optional<Frame> frame = network.hub.deliverNext(from, c.id);
+        delivered |= frame.isPresent();
+        frame.ifPresent(f -> network.util.decode(f).chunkIndex().ifPresent(chunksReachingC::add));
+      }
+    }
+    assertThat(chunksReachingC).hasSize(2 * TOTAL_PROOF_CHUNKS);
+    // As many pieces as a proof has chunks reached C without bringing it every chunk
+    assertThat(Set.copyOf(chunksReachingC.subList(0, TOTAL_PROOF_CHUNKS)))
+        .hasSizeLessThan(TOTAL_PROOF_CHUNKS);
+    assertThat(c.chain.getImported()).isEmpty();
+
+    check.complete(InternalValidationResult.ACCEPT);
+    network.advance(3_000);
+
+    // Neither peer sends a chunk again, so C has to have kept each of them
+    assertImportedOnce(c, aggregate);
     assertNoPenalties(a, b, c);
   }
 

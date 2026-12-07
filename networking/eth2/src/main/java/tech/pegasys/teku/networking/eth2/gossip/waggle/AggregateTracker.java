@@ -117,12 +117,6 @@ public class AggregateTracker {
   static final int MAX_REQUESTS_PER_PEER = 1;
 
   /**
-   * Lighthouse's bound on the pieces of an aggregate kept while its header is being checked; later
-   * ones are dropped like chunks that arrive with no header to check them against.
-   */
-  static final int MAX_PENDING_PIECES = TOTAL_PROOF_CHUNKS;
-
-  /**
    * Lighthouse's limit on a header check: the check may be dropped and never answered, and the
    * aggregate would then wait for it for ever. It is taken as an ignore.
    */
@@ -685,11 +679,24 @@ public class AggregateTracker {
         penalize(peer, Optional.of(aggregate), AggregatePenalty.HEADER_MISMATCH);
         return false;
       }
-      if (verifying.pending().size() >= MAX_PENDING_PIECES) {
+      // Checked now, against the root of the header being checked: that header is the one the ID
+      // names, whoever signed it, so no other root can make the chunk valid. Only valid chunks
+      // wait, and each of them once, which bounds what waits without dropping a piece. A dropped
+      // piece is lost for good: its sender takes us to have the chunk, and never sends it again
+      final Optional<ProofChunk> waiting = verifying.waitingChunk(index);
+      final boolean valid =
+          waiting
+              .map(chunk::equals)
+              .orElseGet(
+                  () ->
+                      ProofChunks.verifyProofChunkInclusionProof(
+                          chunk, verifying.signedHeader().getMessage().getProofChunksRoot()));
+      if (!valid) {
+        penalize(peer, Optional.of(aggregate), AggregatePenalty.INVALID_CHUNK);
         return false;
       }
       aggregate.setReceivedFrom(peer, index, true);
-      verifying.pending().add(new PendingPiece(peer, piece.getSignedHeader(), chunk));
+      verifying.add(peer, piece.getSignedHeader(), waiting.orElse(chunk));
       return true;
     }
     if (piece.getSignedHeader().isEmpty()) {
@@ -730,20 +737,21 @@ public class AggregateTracker {
 
   /**
    * Handles a chunk of an aggregate whose header we hold. Returns whether it is valid. {@code
-   * noted} is whether it was noted as received from the peer already, as it waited for the header.
+   * waited} is whether it waited for the header: it was then noted as received from the peer, and
+   * checked against the header, when it arrived.
    */
   private boolean handleChunk(
       final NodeId peer,
       final TrackedAggregate aggregate,
       final ProofChunk chunk,
-      final boolean noted,
+      final boolean waited,
       final long now) {
     final Optional<SignedAggregateHeader> signedHeader = aggregate.heldHeader();
     if (signedHeader.isEmpty() || aggregate.peer(peer).isBanned()) {
       return false;
     }
     final int index = chunk.getIndex();
-    if (!noted) {
+    if (!waited) {
       if (aggregate.peer(peer).sentUs(index)) {
         penalize(peer, Optional.of(aggregate), AggregatePenalty.DUPLICATE_CHUNK);
         return false;
@@ -752,10 +760,11 @@ public class AggregateTracker {
     }
     final TrackedAggregate.ChunkState local = aggregate.chunk(index);
     final boolean valid =
-        local.isValid()
-            ? local.getChunk().equals(chunk)
-            : ProofChunks.verifyProofChunkInclusionProof(
-                chunk, signedHeader.get().getMessage().getProofChunksRoot());
+        waited
+            || (local.isValid()
+                ? local.getChunk().equals(chunk)
+                : ProofChunks.verifyProofChunkInclusionProof(
+                    chunk, signedHeader.get().getMessage().getProofChunksRoot()));
     if (!valid) {
       penalize(peer, Optional.of(aggregate), AggregatePenalty.INVALID_CHUNK);
       return false;
@@ -830,34 +839,25 @@ public class AggregateTracker {
 
   /**
    * Has the next header among the pieces that waited checked. If none of them carries one, they are
-   * dropped like chunks that arrive with no header while we hold none.
+   * dropped like chunks that arrive with no header while we hold none. The chunk a header arrived
+   * with is valid, as every chunk that waits is.
    */
   private void verifyNextPendingHeader(
       final TrackedAggregate aggregate, final List<PendingPiece> pending) {
-    while (true) {
-      final Optional<PendingPiece> next =
-          pending.stream()
-              .filter(
-                  piece ->
-                      piece.signedHeader().isPresent() && !aggregate.peer(piece.peer()).isBanned())
-              .findFirst();
-      if (next.isEmpty()) {
-        pending.forEach(
-            piece -> aggregate.setReceivedFrom(piece.peer(), piece.chunk().getIndex(), false));
-        return;
-      }
-      final NodeId from = next.get().peer();
-      final SignedAggregateHeader signedHeader = next.get().signedHeader().orElseThrow();
-      // As for the first header: it is only checked if the chunk it arrived with is valid
-      if (!ProofChunks.verifyProofChunkInclusionProof(
-          next.get().chunk(), signedHeader.getMessage().getProofChunksRoot())) {
-        pending.removeIf(piece -> piece.peer().equals(from));
-        penalize(from, Optional.of(aggregate), AggregatePenalty.INVALID_CHUNK);
-        continue;
-      }
-      verifyHeader(aggregate, new Verifying(from, now(), signedHeader, pending));
+    final Optional<PendingPiece> next =
+        pending.stream()
+            .filter(
+                piece ->
+                    piece.signedHeader().isPresent() && !aggregate.peer(piece.peer()).isBanned())
+            .findFirst();
+    if (next.isEmpty()) {
+      pending.forEach(
+          piece -> aggregate.setReceivedFrom(piece.peer(), piece.chunk().getIndex(), false));
       return;
     }
+    verifyHeader(
+        aggregate,
+        new Verifying(next.get().peer(), now(), next.get().signedHeader().orElseThrow(), pending));
   }
 
   /**

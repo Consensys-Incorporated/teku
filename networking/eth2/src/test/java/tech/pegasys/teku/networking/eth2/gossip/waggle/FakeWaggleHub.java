@@ -124,10 +124,25 @@ class FakeWaggleHub {
 
   /** Delivers the frame queued first to a node that is not stalled, if any. */
   boolean deliverNext() {
+    return deliverFirst(frame -> true).isPresent();
+  }
+
+  /**
+   * Delivers the frame queued first from one node to another, and returns it, if there is one and
+   * the receiver is not stalled. Each pair of nodes has a stream of its own, so the frames of two
+   * senders can reach a node in any order.
+   */
+  Optional<Frame> deliverNext(final NodeId from, final NodeId to) {
+    return deliverFirst(frame -> frame.from().equals(from) && frame.to().equals(to));
+  }
+
+  private Optional<Frame> deliverFirst(final Predicate<Frame> filter) {
     final Optional<Queued> next =
-        queue.stream().filter(queued -> !stalled.contains(queued.frame().to())).findFirst();
+        queue.stream()
+            .filter(queued -> !stalled.contains(queued.frame().to()) && filter.test(queued.frame()))
+            .findFirst();
     if (next.isEmpty()) {
-      return false;
+      return Optional.empty();
     }
     final Queued queued = next.get();
     queue.remove(queued);
@@ -139,7 +154,7 @@ class FakeWaggleHub {
         handler.onMessage(frame.from(), frame.objectId(), frame.metadata(), frame.pieces());
       }
     }
-    return true;
+    return Optional.of(frame);
   }
 
   class Endpoint implements WaggleNetwork {
