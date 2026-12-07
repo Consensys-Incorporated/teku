@@ -16,6 +16,7 @@ package tech.pegasys.teku.networking.eth2.gossip;
 import java.util.Random;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.eventthread.AsyncRunnerEventThread;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
@@ -32,6 +33,7 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadca
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
 /**
@@ -129,8 +131,21 @@ public class PqAggregateWaggleManager implements GossipManager {
                     signedAggregate.getMessage().getAggregate().getData().getSlot());
                 return;
               }
+              final PqMeasurement.Handoff handoff = PqMeasurement.handoff();
+              final SignedAggregateHeader signedHeader = toSignedHeader(spec, signedAggregate);
+              final Bytes proof = signedAggregate.getMessage().getProof();
               tracker.publish(
-                  toSignedHeader(spec, signedAggregate), signedAggregate.getMessage().getProof());
+                  signedHeader,
+                  proof,
+                  PqMeasurement.isEnabled()
+                      ? PqMeasurement.wagglePublication(
+                          tracker.getTopic(),
+                          signedHeader.getMessage().getAggregatorIndex(),
+                          signedHeader.getMessage().hashTreeRoot(),
+                          PqMeasurement.Vote.of(signedAggregate.getMessage().getAggregate()),
+                          proof,
+                          handoff)
+                      : PqMeasurement.Publication.NOOP);
             });
   }
 

@@ -110,6 +110,7 @@ import tech.pegasys.teku.networking.eth2.gossip.subnets.DataColumnSidecarSubnetB
 import tech.pegasys.teku.networking.eth2.gossip.subnets.NodeBasedStableSubnetSubscriber;
 import tech.pegasys.teku.networking.eth2.gossip.subnets.StableSubnetSubscriber;
 import tech.pegasys.teku.networking.eth2.gossip.subnets.SyncCommitteeSubscriptionManager;
+import tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker;
 import tech.pegasys.teku.networking.eth2.mock.NoOpEth2P2PNetwork;
 import tech.pegasys.teku.networking.eth2.peers.DataColumnPeerManagerImpl;
 import tech.pegasys.teku.networking.eth2.peers.MetadataDasPeerCustodyTracker;
@@ -762,6 +763,9 @@ public class BeaconChainController extends Service implements BeaconChainControl
                     "lean_pq_protocol_version",
                     LeanVmAggregator.protocolVersion())
                 : Map.of("backend", "concatenation-stand-in"),
+            beaconConfig.eth2NetworkConfig().isPqWaggleAggregatesEnabled()
+                ? Optional.of(AggregateTracker.MEASURED_POLICY)
+                : Optional.empty(),
             metricsSystem);
     pqMeasurementController = Optional.of(controller);
     eventChannels.subscribe(SlotEventsChannel.class, controller);

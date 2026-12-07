@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvent;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEventFamilies;
 import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvents;
 import tech.pegasys.teku.infrastructure.telemetry.TimePoint;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -121,6 +122,8 @@ class PqMeasurementTest {
   @AfterEach
   void tearDown() {
     PqMeasurement.stop();
+    // The exporter drops a record whose event isn't registered in the family
+    assertThat(eventNames()).isSubsetOf(TelemetryEventFamilies.PQ.eventNames());
   }
 
   @Test
@@ -994,6 +997,293 @@ class PqMeasurementTest {
 
     PqMeasurement.aggregatePooled(decoded, true, 1);
     assertThat(PqMeasurement.receivedMessage(decoded)).isEmpty();
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void declaresTheWaggleTransportAndItsPolicyWhenAggregatesTravelOverIt() {
+    startWithWaggle();
+
+    final Map<String, Object> context = data(records.getFirst());
+    assertThat(context).containsEntry("hooks", PqMeasurement.WAGGLE_HOOKS);
+    final Map<String, Object> transports =
+        (Map<String, Object>) context.get("aggregate_transports");
+    assertThat(transports).containsOnlyKeys("waggle");
+    final Map<String, Object> waggle = (Map<String, Object>) transports.get("waggle");
+    assertThat(waggle)
+        .containsOnlyKeys(
+            "identity_rule",
+            "receipt",
+            "incomplete_receive",
+            "publish",
+            "reconstruction",
+            "piece_progress",
+            "dissemination_policy")
+        .containsEntry("identity_rule", "woof-aggregate-id-v1")
+        .containsEntry(
+            "dissemination_policy", Map.of("push_phase_ms", 250L, "request_delay_ms", 100L));
+    assertThat((Map<String, Object>) waggle.get("incomplete_receive"))
+        .containsEntry("coverage", "observed");
+    assertThat((Map<String, Object>) waggle.get("publish"))
+        .containsEntry("acceptance", "origin_admission");
+    assertThat((Map<String, Object>) waggle.get("reconstruction"))
+        .containsEntry("coverage", "observed")
+        .containsKeys("code_location", "condition");
+    assertThat((Map<String, Object>) waggle.get("piece_progress"))
+        .containsEntry("coverage", "observed")
+        .containsEntry("format", "woof_all_64_v1")
+        .containsKeys("code_location", "sampling_policy");
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void recordsAnAggregateReceivedOverWaggleWithItsTrackingAndChunkProgress() {
+    final Object decoded = new Object();
+    final PqMeasurement.WaggleTracking tracking = waggleTracking();
+    advance(10);
+    tracking.headerHeld();
+    // The chunks that waited for the header check are kept with it
+    tracking.pieceKept(5);
+    tracking.pieceKept(0);
+    for (int index = 1; index < 64; index++) {
+      advance(1);
+      // A chunk only counts the first time it is kept
+      tracking.pieceKept(index);
+    }
+    assertThat(eventNames()).containsExactly("pq.context");
+
+    advance(2);
+    final PqMeasurement.AggregateAttempt attempt = tracking.received();
+    attempt.unqueued();
+    attempt.decoded(decoded, VOTE, PqMeasurement.Sizes.ofWaggle(180_000));
+    PqMeasurement.aggregateValidationStarted(decoded);
+    advance(20);
+    attempt.validated("accepted");
+    advance(5);
+    PqMeasurement.aggregatePooled(decoded, true, 128);
+    // Its tracker dropping it later says nothing more
+    tracking.ended("expired", "timeout");
+
+    assertThat(eventNames())
+        .containsExactly("pq.context", "pq.aggregate_received", "pq.aggregate_processed");
+    final TelemetryEvent received = records.get(1);
+    assertThat(received.timestampUnixNanos()).isEqualTo(START_UNIX + 75 * MILLI);
+    assertThat(data(received))
+        .containsOnlyKeys(
+            "message", "attempt", "received", "tracking", "reconstruction_ready", "waggle_progress")
+        .containsEntry("message", WAGGLE_MESSAGE)
+        .containsEntry("tracking", ref("trk-1"))
+        .containsEntry("attempt", ref("rx-2"))
+        .containsEntry("received", time(75))
+        .containsEntry("reconstruction_ready", time(73));
+    final Map<String, Object> progress =
+        (Map<String, Object>) data(received).get("waggle_progress");
+    assertThat(progress)
+        .containsOnlyKeys("format", "header_ready", "first_valid_piece", "piece_offsets_us")
+        .containsEntry("format", "woof_all_64_v1")
+        .containsEntry("header_ready", time(10))
+        .containsEntry("first_valid_piece", time(10));
+    final List<Long> offsets = (List<Long>) progress.get("piece_offsets_us");
+    assertThat(offsets).hasSize(64);
+    assertThat(offsets.get(0)).isZero();
+    assertThat(offsets.get(1)).isEqualTo(1_000L);
+    // Not moved by the second time it was kept
+    assertThat(offsets.get(5)).isZero();
+    assertThat(offsets.get(63)).isEqualTo(63_000L);
+
+    assertThat(data(records.get(2)))
+        .containsEntry("message", WAGGLE_MESSAGE)
+        .containsEntry("receipt_attempt", ref("rx-2"))
+        .containsEntry("submitted", Map.of("missing", "not_applicable"))
+        .containsEntry("admission", Map.of("outcome", "not_applicable"))
+        .containsEntry("started", time(75))
+        .containsEntry("finished", time(95))
+        .containsEntry("usable", time(100))
+        .containsEntry("outcome", "accepted")
+        .containsEntry("pool_outcome", "inserted")
+        .containsEntry(
+            "sizes",
+            Map.of(
+                "ssz_bytes",
+                Map.of("missing", "not_exposed"),
+                "compressed_payload_bytes",
+                Map.of("missing", "not_exposed"),
+                "proof_bytes",
+                180_000L));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void recordsAWaggleTrackerThatExpiresBeforeTheAggregateIsComplete() {
+    final PqMeasurement.WaggleTracking tracking = waggleTracking();
+    advance(10);
+    tracking.headerHeld();
+    advance(1);
+    tracking.pieceKept(7);
+    advance(4);
+    tracking.pieceKept(3);
+    advance(8_000);
+    tracking.ended("expired", "timeout");
+    // Only once
+    tracking.ended("cancelled", "cancelled");
+    assertThat(tracking.received().isRecording()).isFalse();
+
+    assertThat(eventNames()).containsExactly("pq.context", "pq.aggregate_receive_incomplete");
+    final TelemetryEvent incomplete = records.get(1);
+    assertThat(incomplete.errorType()).contains("timeout");
+    assertThat(incomplete.timestampUnixNanos()).isEqualTo(START_UNIX + 8_015 * MILLI);
+    assertThat(data(incomplete))
+        .containsOnlyKeys(
+            "message",
+            "tracking",
+            "terminal",
+            "outcome",
+            "reason",
+            "reconstruction_ready",
+            "waggle_progress")
+        .containsEntry("message", WAGGLE_MESSAGE)
+        .containsEntry("tracking", ref("trk-1"))
+        .containsEntry("terminal", time(8_015))
+        .containsEntry("outcome", "expired")
+        .containsEntry("reason", "timeout")
+        .containsEntry("reconstruction_ready", Map.of("missing", "not_reached"));
+    final Map<String, Object> progress =
+        (Map<String, Object>) data(incomplete).get("waggle_progress");
+    assertThat(progress)
+        .containsEntry("header_ready", time(10))
+        .containsEntry("first_valid_piece", time(11));
+    final List<Long> offsets = (List<Long>) progress.get("piece_offsets_us");
+    assertThat(offsets).hasSize(64);
+    assertThat(offsets.get(7)).isZero();
+    assertThat(offsets.get(3)).isEqualTo(4_000L);
+    assertThat(offsets.stream().filter(offset -> offset == 4_294_967_295L)).hasSize(62);
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void recordsAWaggleTrackerCancelledBeforeAnyHeaderOrChunk() {
+    waggleTracking().ended("cancelled", "cancelled");
+
+    final TelemetryEvent incomplete = records.get(1);
+    // An ordinary cancellation is no failure
+    assertThat(incomplete.errorType()).isEmpty();
+    assertThat(data(incomplete))
+        .containsEntry("outcome", "cancelled")
+        .containsEntry("reason", "cancelled")
+        .containsEntry("reconstruction_ready", Map.of("missing", "not_reached"));
+    final Map<String, Object> progress =
+        (Map<String, Object>) data(incomplete).get("waggle_progress");
+    assertThat(progress)
+        .containsEntry("header_ready", Map.of("missing", "not_reached"))
+        .containsEntry("first_valid_piece", Map.of("missing", "not_reached"));
+    assertThat((List<Long>) progress.get("piece_offsets_us"))
+        .hasSize(64)
+        .containsOnly(4_294_967_295L);
+  }
+
+  @Test
+  void recordsAWagglePublicationTakenBeforeItsFirstFrameGoesToAPeer() {
+    final PqMeasurement.Handoff handoff = PqMeasurement.handoff();
+    advance(1);
+    final PqMeasurement.Publication publication = wagglePublication(handoff);
+    advance(2);
+    publication.admitted();
+    advance(3);
+    publication.dispatched();
+    advance(4);
+    // Only the first frame counts
+    publication.dispatched();
+    publication.returned(Optional.empty());
+
+    final TelemetryEvent published = records.get(1);
+    assertThat(published.name()).isEqualTo("pq.aggregate_publication");
+    assertThat(published.errorType()).isEmpty();
+    assertThat(published.timestampUnixNanos()).isEqualTo(START_UNIX + 10 * MILLI);
+    assertThat(data(published))
+        .containsEntry("message", WAGGLE_MESSAGE)
+        .containsEntry("handoff", time(0))
+        .containsEntry("invoked", time(1))
+        .containsEntry("origin_dispatch", time(6))
+        .containsEntry("result", Map.of("outcome", "accepted", "stage", "network", "at", time(3)))
+        .containsEntry("closed", closed(10, "resolved"))
+        .containsEntry(
+            "sizes",
+            Map.of(
+                "ssz_bytes",
+                Map.of("missing", "not_exposed"),
+                "compressed_payload_bytes",
+                Map.of("missing", "not_exposed"),
+                "proof_bytes",
+                5L));
+  }
+
+  @Test
+  void recordsAWagglePublicationWithNoPeerToSendTo() {
+    final PqMeasurement.Publication publication = wagglePublication(PqMeasurement.handoff());
+    publication.admitted();
+    publication.returned(Optional.empty());
+
+    assertThat(data(records.get(1)))
+        .containsEntry("origin_dispatch", Map.of("missing", "not_reached"))
+        .containsEntry("result", Map.of("outcome", "accepted", "stage", "network", "at", time(0)));
+  }
+
+  @Test
+  void recordsAWagglePublicationTheTrackerDidNotTake() {
+    final PqMeasurement.Publication publication = wagglePublication(PqMeasurement.handoff());
+    advance(1);
+    publication.returned(Optional.of("other"));
+
+    final TelemetryEvent published = records.get(1);
+    assertThat(published.errorType()).contains("other");
+    assertThat(data(published))
+        .containsEntry("origin_dispatch", Map.of("missing", "not_reached"))
+        .containsEntry(
+            "result",
+            Map.of("outcome", "failed", "stage", "network", "at", time(1), "reason", "other"));
+  }
+
+  private static final Bytes32 HEADER_ROOT = Bytes32.fromHexString("0xab" + "ab".repeat(31));
+  private static final Map<String, Object> WAGGLE_MESSAGE =
+      Map.of(
+          "topic",
+          TOPIC,
+          "transport",
+          "waggle",
+          "slot",
+          1000L,
+          "aggregator_index",
+          42L,
+          "woof_header_root",
+          HEADER_ROOT.toHexString());
+
+  private static PqMeasurement.WaggleTracking waggleTracking() {
+    return PqMeasurement.waggleTracking(
+        TOPIC, UInt64.valueOf(1000), UInt64.valueOf(42), HEADER_ROOT);
+  }
+
+  private static PqMeasurement.Publication wagglePublication(final PqMeasurement.Handoff handoff) {
+    return PqMeasurement.wagglePublication(
+        TOPIC, UInt64.valueOf(42), HEADER_ROOT, VOTE, Bytes.fromHexString("0x0102030405"), handoff);
+  }
+
+  private void startWithWaggle() {
+    records.clear();
+    PqMeasurement.start(
+        new PqMeasurement.Context(
+            "pq-devnet",
+            Bytes32.fromHexString("0x11" + "11".repeat(31)),
+            UInt64.valueOf(1_799_988_000L),
+            Duration.ofSeconds(12),
+            "v26.11.0",
+            Optional.empty(),
+            Optional.of(8),
+            Optional.empty(),
+            Map.of(),
+            Optional.of(new PqMeasurement.WagglePolicy(250, 100))),
+        events,
+        new PqMeasurementMetrics(metricsSystem),
+        monoNanos::get);
   }
 
   private List<String> eventNames() {

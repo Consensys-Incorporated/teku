@@ -75,7 +75,7 @@ class TelemetryEventFamiliesTest {
   @Test
   void shouldRegisterThePqFamily() {
     assertThat(TelemetryEventFamilies.parse("pq")).containsExactly(TelemetryEventFamilies.PQ);
-    assertThat(TelemetryEventFamilies.PQ.eventNames()).hasSize(10);
+    assertThat(TelemetryEventFamilies.PQ.eventNames()).hasSize(11);
     assertThatThrownBy(() -> TelemetryEventFamilies.parse("el"))
         .hasMessageContaining("Registered families: pq,cl");
   }

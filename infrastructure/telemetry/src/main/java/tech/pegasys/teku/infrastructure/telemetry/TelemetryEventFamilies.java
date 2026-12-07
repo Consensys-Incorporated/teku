@@ -34,6 +34,7 @@ public final class TelemetryEventFamilies {
           Set.of(
               "pq.context",
               "pq.aggregate_received",
+              "pq.aggregate_receive_incomplete",
               "pq.aggregate_processed",
               "pq.aggregate_publication",
               "pq.aggregate_traffic",

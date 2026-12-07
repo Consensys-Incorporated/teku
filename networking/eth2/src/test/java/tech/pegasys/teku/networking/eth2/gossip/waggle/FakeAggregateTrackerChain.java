@@ -23,6 +23,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 /** Every aggregator is eligible and every header and aggregate valid, unless a test says not. */
@@ -83,7 +84,10 @@ class FakeAggregateTrackerChain implements AggregateTrackerChain {
 
   @Override
   public SafeFuture<InternalValidationResult> importAggregate(
-      final SignedAggregateHeader signedHeader, final Bytes proof) {
+      final SignedAggregateHeader signedHeader,
+      final Bytes proof,
+      final PqMeasurement.WaggleTracking tracking) {
+    tracking.received();
     imported.add(new Imported(signedHeader, proof));
     return SafeFuture.completedFuture(importResult);
   }

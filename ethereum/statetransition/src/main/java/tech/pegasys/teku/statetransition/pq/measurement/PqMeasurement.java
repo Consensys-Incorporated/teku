@@ -16,6 +16,7 @@ package tech.pegasys.teku.statetransition.pq.measurement;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -61,6 +62,7 @@ public final class PqMeasurement {
 
   static final String CONTEXT = "pq.context";
   static final String AGGREGATE_RECEIVED = "pq.aggregate_received";
+  static final String AGGREGATE_RECEIVE_INCOMPLETE = "pq.aggregate_receive_incomplete";
   static final String AGGREGATE_PROCESSED = "pq.aggregate_processed";
   static final String AGGREGATE_PUBLICATION = "pq.aggregate_publication";
   static final String OPERATION_ADMITTED = "pq.operation_admitted";
@@ -92,6 +94,14 @@ public final class PqMeasurement {
   /** The transport aggregates are disseminated by. */
   static final String GOSSIPSUB = "gossipsub";
 
+  static final String WAGGLE = "waggle";
+
+  /** The chunks a proof travels in over Waggle: woof_all_64_v1 has an offset for each. */
+  static final int WAGGLE_PIECES = 64;
+
+  /** The woof_all_64_v1 offset of a chunk the tracker never kept. */
+  static final long PIECE_NEVER_KEPT = 4_294_967_295L;
+
   /**
    * The most publications waiting for their payload's first send to a peer; older ones are no
    * longer matched.
@@ -99,7 +109,10 @@ public final class PqMeasurement {
   static final int MAX_AWAITING_DISPATCH = 64;
 
   /** What the hooks measure, as the context record describes them. */
-  static final Map<String, Object> HOOKS = hooks();
+  static final Map<String, Object> HOOKS = hooks(false);
+
+  /** What the hooks measure when aggregates travel over Waggle. */
+  static final Map<String, Object> WAGGLE_HOOKS = hooks(true);
 
   /** The aggregate transports' identity rules and hooks, as the context record describes them. */
   static final Map<String, Object> AGGREGATE_TRANSPORTS = aggregateTransports();
@@ -113,6 +126,8 @@ public final class PqMeasurement {
    *
    * @param hardwareRef the deployment's record of this node's CPU, CPU allocation, memory limit and
    *     execution environment, if the operator names one
+   * @param waggle how aggregates are disseminated over Waggle, when they travel over it in place of
+   *     gossipsub
    */
   public record Context(
       String network,
@@ -123,7 +138,32 @@ public final class PqMeasurement {
       Optional<String> proverRevision,
       Optional<Integer> proverThreads,
       Optional<String> hardwareRef,
-      Map<String, Object> proofParameters) {
+      Map<String, Object> proofParameters,
+      Optional<WagglePolicy> waggle) {
+
+    /** A context whose aggregates travel over gossipsub. */
+    public Context(
+        final String network,
+        final Bytes32 genesisValidatorsRoot,
+        final UInt64 genesisTime,
+        final Duration slotDuration,
+        final String clientVersion,
+        final Optional<String> proverRevision,
+        final Optional<Integer> proverThreads,
+        final Optional<String> hardwareRef,
+        final Map<String, Object> proofParameters) {
+      this(
+          network,
+          genesisValidatorsRoot,
+          genesisTime,
+          slotDuration,
+          clientVersion,
+          proverRevision,
+          proverThreads,
+          hardwareRef,
+          proofParameters,
+          Optional.empty());
+    }
 
     /** A context whose prover's proof parameters are unavailable. */
     public Context(
@@ -147,6 +187,12 @@ public final class PqMeasurement {
           Map.of());
     }
   }
+
+  /**
+   * How this node disseminates aggregates over Waggle: for how long it pushes on the chunks it
+   * receives, and how long it waits before requesting the ones it misses.
+   */
+  public record WagglePolicy(long pushPhaseMillis, long requestDelayMillis) {}
 
   /**
    * An aggregate's decoded vote: what the message claims, not that it is valid.
@@ -208,15 +254,27 @@ public final class PqMeasurement {
     }
   }
 
-  /** An aggregate's uncompressed SSZ, compressed gossip payload and proof sizes. */
+  /**
+   * An aggregate's uncompressed SSZ, compressed gossip payload and proof sizes. A negative size is
+   * not exposed.
+   */
   public record Sizes(int sszBytes, int compressedPayloadBytes, int proofBytes) {
+
+    /** Of an aggregate that travels over Waggle, in chunks: no gossip object or payload exists. */
+    public static Sizes ofWaggle(final int proofBytes) {
+      return new Sizes(-1, -1, proofBytes);
+    }
 
     Map<String, Object> toData() {
       final Map<String, Object> sizes = new LinkedHashMap<>();
-      sizes.put("ssz_bytes", (long) sszBytes);
-      sizes.put("compressed_payload_bytes", (long) compressedPayloadBytes);
-      sizes.put("proof_bytes", (long) proofBytes);
+      sizes.put("ssz_bytes", toData(sszBytes));
+      sizes.put("compressed_payload_bytes", toData(compressedPayloadBytes));
+      sizes.put("proof_bytes", toData(proofBytes));
       return sizes;
+    }
+
+    private static Object toData(final int bytes) {
+      return bytes < 0 ? missing("not_exposed") : (Object) (long) bytes;
     }
   }
 
@@ -466,6 +524,53 @@ public final class PqMeasurement {
   }
 
   /**
+   * Records that this node starts to track an aggregate another node disseminates over Waggle on
+   * {@code topic}, as a peer named it. Nothing of it is checked yet.
+   */
+  public static WaggleTracking waggleTracking(
+      final String topic,
+      final UInt64 slot,
+      final UInt64 aggregatorIndex,
+      final Bytes32 headerRoot) {
+    final Session current = session;
+    if (current == null) {
+      return WaggleTracking.NOOP;
+    }
+    return new WaggleTracking(
+        current, waggleMessage(topic, slot, aggregatorIndex, headerRoot), current.nextId("trk"));
+  }
+
+  /**
+   * Records requesting the publication of a local aggregate over Waggle on {@code topic},
+   * immediately before it is given to the tracker that disseminates it, after it was handed to
+   * publication at {@code handoff}. Its first send to a peer is watched for.
+   */
+  public static Publication wagglePublication(
+      final String topic,
+      final UInt64 aggregatorIndex,
+      final Bytes32 headerRoot,
+      final Vote vote,
+      final Bytes proof,
+      final Handoff handoff) {
+    final Session current = session;
+    if (current == null) {
+      return Publication.NOOP;
+    }
+    final Publication publication =
+        new Publication(
+            current,
+            waggleMessage(topic, vote.slot(), aggregatorIndex, headerRoot),
+            vote,
+            Optional.of(Sizes.ofWaggle(proof.size())),
+            current.nextId("pub"),
+            Optional.of(current.now()),
+            handoff.time(),
+            current.aggregateOperation(proof));
+    publication.awaitingDispatch();
+    return publication;
+  }
+
+  /**
    * Whether a local aggregate's publication waits for its payload's first send to a peer, so the
    * gossip router's outbound RPCs are worth matching against it.
    */
@@ -587,6 +692,20 @@ public final class PqMeasurement {
     return message;
   }
 
+  private static Map<String, Object> waggleMessage(
+      final String topic,
+      final UInt64 slot,
+      final UInt64 aggregatorIndex,
+      final Bytes32 headerRoot) {
+    final Map<String, Object> message = new LinkedHashMap<>();
+    message.put("topic", topic);
+    message.put("transport", WAGGLE);
+    message.put("slot", slot.longValue());
+    message.put("aggregator_index", aggregatorIndex.longValue());
+    message.put("woof_header_root", headerRoot.toHexString());
+    return message;
+  }
+
   static Map<String, Object> missing(final String reason) {
     return Map.of("missing", reason);
   }
@@ -631,9 +750,11 @@ public final class PqMeasurement {
             + " a slot ahead when its proposer is connected. Duties the validator client drops"
             + " aren't reported to the beacon node, so stay unfinished. Reused network"
             + " aggregates aren't referenced in reused_messages");
-    data.put("aggregate_transports", AGGREGATE_TRANSPORTS);
+    data.put(
+        "aggregate_transports",
+        context.waggle().map(PqMeasurement::waggleTransports).orElse(AGGREGATE_TRANSPORTS));
     data.put("instrumentation_revision", "teku-pq-measurement-0.6-" + context.clientVersion());
-    data.put("hooks", HOOKS);
+    data.put("hooks", context.waggle().isPresent() ? WAGGLE_HOOKS : HOOKS);
     final List<Object> unavailable = new ArrayList<>();
     if (context.proverThreads().isEmpty()) {
       unavailable.add("effective_prover_threads");
@@ -649,8 +770,8 @@ public final class PqMeasurement {
   }
 
   /**
-   * The one transport aggregates travel by: gossipsub through jvm-libp2p, with its message ids,
-   * receipt and publication hooks. Teku has no Waggle path.
+   * The transport aggregates travel by unless fast proof broadcast is on: gossipsub through
+   * jvm-libp2p, with its message ids, receipt and publication hooks.
    */
   private static Map<String, Object> aggregateTransports() {
     final Map<String, Object> receipt = new LinkedHashMap<>();
@@ -696,10 +817,91 @@ public final class PqMeasurement {
     return Map.of(GOSSIPSUB, gossipsub);
   }
 
-  private static Map<String, Object> hooks() {
+  /**
+   * The transport aggregates travel by when fast proof broadcast is on: Waggle, in the chunks of
+   * EIP-8529, with their identity, the hooks of the tracker that receives and disseminates them,
+   * and its dissemination policy.
+   */
+  private static Map<String, Object> waggleTransports(final WagglePolicy policy) {
+    final Map<String, Object> receipt = new LinkedHashMap<>();
+    receipt.put(
+        "code_location",
+        "PqAggregateTrackerChain.importAggregate, called by AggregateTracker.handOver on the"
+            + " tracker's event thread once the proof is reassembled from the 64 chunks: after the"
+            + " SignedAggregateAndProof is rebuilt from the header and that proof, before it is"
+            + " handed to validation");
+    // Chunks aren't compressed; a tracker hands an aggregate over once
+    receipt.put("decompression", "before");
+    receipt.put("deduplication", "before");
+    final Map<String, Object> incompleteReceive = new LinkedHashMap<>();
+    incompleteReceive.put("coverage", "observed");
+    incompleteReceive.put(
+        "code_location",
+        "AggregateTracker, when it stops tracking an aggregate another node disseminates before"
+            + " handing it over: failed assembly_error when its 64 valid chunks aren't a canonical"
+            + " split of a proof (handOver); expired timeout when its slot leaves the tracking"
+            + " window (cleanUp); cancelled when the header of another aggregate of its slot and"
+            + " aggregator is held instead (onHeaderHeld, onHeaderVerified) or a local aggregator"
+            + " publishes it (onPublish). A tracker starts when a peer first names an aggregate of"
+            + " an eligible aggregator in the window. Trackers dropped with the topic subscription,"
+            + " at a fork boundary or shutdown, aren't reported.");
+    final Map<String, Object> publish = new LinkedHashMap<>();
+    publish.put(
+        "code_location",
+        "PqAggregateWaggleManager.onNewAggregate: handoff at its entry, before the header is"
+            + " rebuilt; invoked immediately before AggregateTracker.publish, which queues the"
+            + " aggregate to the tracker's event thread. Result in AggregateTracker.onPublish:"
+            + " accepted when the tracker holds the header and every chunk, before anything is"
+            + " sent; failed other when the slot's tracking window is over or the header of"
+            + " another aggregate of the slot and aggregator is held, and nothing is disseminated.");
+    publish.put("acceptance", "origin_admission");
+    publish.put(
+        "origin_dispatch",
+        "AggregateTracker.sendFrame: the first frame of the aggregate, a pushed chunk or the"
+            + " announcement of its chunks, that onPublish hands to jvm-libp2p's Waggle protocol"
+            + " for a peer, captured when that call returns. Without a peer subscribed to the"
+            + " topic at that time it has not_reached, although later subscribers are announced"
+            + " to.");
+    final Map<String, Object> reconstruction = new LinkedHashMap<>();
+    reconstruction.put("coverage", "observed");
+    reconstruction.put(
+        "code_location",
+        "AggregateTracker.handleChunk, when the last of the 64 chunks passed its inclusion proof"
+            + " against the held header, immediately before TrackedAggregate.onChunkValid keeps it"
+            + " and pushes it on");
+    reconstruction.put(
+        "condition",
+        "The signed header is held, its aggregator and signature checked, and all 64 chunks are"
+            + " kept, each verified against the header's proof_chunks_root");
+    final Map<String, Object> pieceProgress = new LinkedHashMap<>();
+    pieceProgress.put("coverage", "observed");
+    pieceProgress.put(
+        "code_location",
+        "AggregateTracker: header_ready when the header's check returns valid and it is held"
+            + " (onHeaderVerified); each chunk at the reconstruction hook, including the chunks"
+            + " that waited for the header check");
+    pieceProgress.put(
+        "sampling_policy",
+        "Every tracker of an aggregate another node disseminates, from its start; none of local"
+            + " aggregates. A tracker hands an aggregate over at most once.");
+    pieceProgress.put("format", "woof_all_64_v1");
+    final Map<String, Object> policyData = new LinkedHashMap<>();
+    policyData.put("push_phase_ms", policy.pushPhaseMillis());
+    policyData.put("request_delay_ms", policy.requestDelayMillis());
+    final Map<String, Object> waggle = new LinkedHashMap<>();
+    waggle.put("identity_rule", "woof-aggregate-id-v1");
+    waggle.put("receipt", receipt);
+    waggle.put("incomplete_receive", incompleteReceive);
+    waggle.put("publish", publish);
+    waggle.put("reconstruction", reconstruction);
+    waggle.put("piece_progress", pieceProgress);
+    waggle.put("dissemination_policy", policyData);
+    return Map.of(WAGGLE, waggle);
+  }
+
+  private static Map<String, Object> hooks(final boolean waggle) {
     final Map<String, Object> hooks = new LinkedHashMap<>();
-    hooks.put(
-        "validation_start",
+    final String validationStart =
         "AggregateAttestationValidatorPq.validate, after its cheap gates (one committee bit, seen"
             + " aggregation bits, first aggregate of the aggregator and epoch) and before getting"
             + " the attestation's state for the state checks and XMSS signature and STARK proof"
@@ -707,17 +909,29 @@ public final class PqMeasurement {
             + " before the fork check; the committee is the one validation reads from that state,"
             + " whose state_root is not exposed because the state's root isn't kept and hashing"
             + " the state only for this isn't allowed. Published aggregates' committees are not"
-            + " exposed. Submission is in Eth2TopicHandler.handleMessage: submitted when the"
-            + " aggregate is presented to the topic's in-flight byte limit ahead of the p2p async"
-            + " runner, which decodes and then validates it. Admission is rejected (queue_full) when"
-            + " the limit or the runner refuses it, and accepted when the runner starts the work;"
-            + " the instant the runner queued it is not exposed.");
+            + " exposed.";
+    hooks.put(
+        "validation_start",
+        waggle
+            ? validationStart
+                + " Over Waggle the aggregate is the one rebuilt from the header and the"
+                + " reassembled proof, and its XMSS signature isn't verified here: it was, over"
+                + " the header, when the first chunk arrived. There is no admission queue: the"
+                + " tracker's event thread hands the rebuilt aggregate to validation itself, so"
+                + " submitted and admission are not_applicable."
+            : validationStart
+                + " Submission is in Eth2TopicHandler.handleMessage: submitted when the"
+                + " aggregate is presented to the topic's in-flight byte limit ahead of the p2p"
+                + " async runner, which decodes and then validates it. Admission is rejected"
+                + " (queue_full) when the limit or the runner refuses it, and accepted when the"
+                + " runner starts the work; the instant the runner queued it is not exposed.");
     hooks.put(
         "validation_finish",
         "AttestationManager.addAggregate, when AggregateAttestationValidatorPq's result future"
             + " completes and before that result is acted on (an accepted aggregate is then"
-            + " inserted into the pool); Eth2TopicHandler's later view of the result only when"
-            + " that hook didn't run");
+            + " inserted into the pool); "
+            + (waggle ? "PqAggregateTrackerChain" : "Eth2TopicHandler")
+            + "'s later view of the result only when that hook didn't run");
     hooks.put(
         "usable",
         "AggregatingAttestationPoolPq.add, after keeping the network aggregate in the pool that"
@@ -800,6 +1014,14 @@ public final class PqMeasurement {
       if (session != null && !emitted) {
         submitted = session.now();
         admission = "pending";
+      }
+    }
+
+    /** No queue stands between the aggregate's receipt and its validation. */
+    public synchronized void unqueued() {
+      if (session != null && !emitted) {
+        submitted = Missing.NOT_APPLICABLE;
+        admission = "not_applicable";
       }
     }
 
@@ -1013,7 +1235,7 @@ public final class PqMeasurement {
 
   /** A local aggregate's publication, from the publish call to its result. */
   public static final class Publication {
-    static final Publication NOOP =
+    public static final Publication NOOP =
         new Publication(
             null,
             Map.of(),
@@ -1035,6 +1257,8 @@ public final class PqMeasurement {
     private final Optional<String> operationId;
     // not_exposed unless its payload's first send is watched for
     private Point originDispatch = Missing.NOT_EXPOSED;
+    // when the publish call's result was known, if before the record closes
+    private Time resultAt;
     private boolean emitted;
 
     private Publication(
@@ -1068,6 +1292,23 @@ public final class PqMeasurement {
       }
     }
 
+    /** Over Waggle: the first frame of the aggregate was handed to the network for a peer now. */
+    public void dispatched() {
+      if (session != null) {
+        dispatched(session.now());
+      }
+    }
+
+    /**
+     * Over Waggle: the tracker took the aggregate to disseminate now, before sending any of it. The
+     * record closes with {@link #returned}, once what it sends at once was handed to the network.
+     */
+    public synchronized void admitted() {
+      if (session != null && !emitted && resultAt == null) {
+        resultAt = session.now();
+      }
+    }
+
     /** Its payload's first send is no longer watched for, although it may yet happen. */
     private synchronized void dispatchUnwatched() {
       if (!emitted && originDispatch == Missing.NOT_REACHED) {
@@ -1084,7 +1325,7 @@ public final class PqMeasurement {
       if (session == null) {
         return;
       }
-      final Time returned = session.now();
+      final Time closed = session.now();
       // jvm-libp2p writes the payload to a peer before its publish future completes
       session.forgetDispatch(this);
       final String outcome =
@@ -1092,11 +1333,13 @@ public final class PqMeasurement {
               ? "accepted"
               : failureReason.get().equals("duplicate") ? "duplicate_suppressed" : "failed";
       final Point dispatch;
+      final Time returned;
       synchronized (this) {
         if (emitted) {
           return;
         }
         emitted = true;
+        returned = resultAt == null ? closed : resultAt;
         // A suppressed or local publication sends nothing
         dispatch =
             invoked.isEmpty() || outcome.equals("duplicate_suppressed")
@@ -1124,10 +1367,10 @@ public final class PqMeasurement {
       data.put("vote", vote.toData(missing("not_exposed")));
       sizes.ifPresent(s -> data.put("sizes", s.toData()));
       data.put("result", result);
-      data.put("closed", session.closed(returned, "resolved"));
+      data.put("closed", session.closed(closed, "resolved"));
       session.emit(
           AGGREGATE_PUBLICATION,
-          returned,
+          closed,
           data,
           outcome.equals("failed") ? failureReason : Optional.empty());
       // Without a publish call, the duty's aggregate wasn't published
@@ -1144,6 +1387,149 @@ public final class PqMeasurement {
                                           reason.equals("duplicate")
                                               ? "duplicate_suppressed"
                                               : reason))));
+    }
+  }
+
+  /**
+   * One tracker's reception of an aggregate another node disseminates over Waggle: from the first
+   * time a peer names it to its hand over as a complete aggregate, or to the tracker dropping it
+   * first. It times the header, each of the chunks and the moment the last of them is kept.
+   */
+  public static final class WaggleTracking {
+    public static final WaggleTracking NOOP = new WaggleTracking(null, Map.of(), "");
+
+    private final Session session;
+    private final Map<String, Object> message;
+    private final String id;
+    private final long[] pieceOffsetsMicros;
+    private Point headerReady = Missing.NOT_REACHED;
+    private Point firstValidPiece = Missing.NOT_REACHED;
+    private Point reconstructionReady = Missing.NOT_REACHED;
+    private int piecesKept;
+    // an offset that doesn't fit: the vector is left out of the record
+    private boolean progressLost;
+    private boolean closed;
+
+    private WaggleTracking(
+        final Session session, final Map<String, Object> message, final String id) {
+      this.session = session;
+      this.message = message;
+      this.id = id;
+      this.pieceOffsetsMicros = session == null ? new long[0] : new long[WAGGLE_PIECES];
+      Arrays.fill(pieceOffsetsMicros, PIECE_NEVER_KEPT);
+    }
+
+    /** The aggregate's signed header passed its check and is held from now on. */
+    public synchronized void headerHeld() {
+      if (session != null && !closed && headerReady instanceof Missing) {
+        headerReady = session.now();
+      }
+    }
+
+    /**
+     * The chunk at {@code index} passed its check against the held header and is kept now, for the
+     * first time. With the last of them, the aggregate is ready to be reassembled.
+     */
+    public synchronized void pieceKept(final int index) {
+      if (session == null
+          || closed
+          || index < 0
+          || index >= WAGGLE_PIECES
+          || pieceOffsetsMicros[index] != PIECE_NEVER_KEPT) {
+        return;
+      }
+      final Time now = session.now();
+      if (!(firstValidPiece instanceof Time)) {
+        firstValidPiece = now;
+      }
+      final long offsetMicros = (now.monoNanos() - ((Time) firstValidPiece).monoNanos()) / 1_000;
+      if (offsetMicros < 0 || offsetMicros >= PIECE_NEVER_KEPT) {
+        progressLost = true;
+      } else {
+        pieceOffsetsMicros[index] = offsetMicros;
+      }
+      piecesKept++;
+      if (piecesKept == WAGGLE_PIECES) {
+        reconstructionReady = now;
+      }
+    }
+
+    /**
+     * The complete aggregate is rebuilt from the header and the reassembled proof, and goes to
+     * validation next: its first complete delivery, and the start of its processing attempt.
+     */
+    public AggregateAttempt received() {
+      if (session == null) {
+        return AggregateAttempt.NOOP;
+      }
+      final Map<String, Object> data = new LinkedHashMap<>();
+      final AggregateAttempt attempt;
+      synchronized (this) {
+        if (closed) {
+          return AggregateAttempt.NOOP;
+        }
+        closed = true;
+        attempt = new AggregateAttempt(session, message, session.nextId("rx"));
+        data.put("message", message);
+        data.put("attempt", session.ref(attempt.id));
+        data.put("received", session.toData(attempt.received));
+        data.put("tracking", session.ref(id));
+        // Handed over, so every chunk was kept, even if this record didn't see when
+        data.put(
+            "reconstruction_ready",
+            session.toData(
+                reconstructionReady instanceof Time ? reconstructionReady : Missing.NOT_EXPOSED));
+        progress().ifPresent(progress -> data.put("waggle_progress", progress));
+      }
+      session.flushAwaitingPool(false);
+      session.emit(AGGREGATE_RECEIVED, attempt.received, data, Optional.empty());
+      return attempt;
+    }
+
+    /**
+     * The tracker stopped tracking the aggregate before handing it over: {@code outcome} is failed,
+     * expired or cancelled, for {@code reason}. Ignored once it was handed over.
+     */
+    public void ended(final String outcome, final String reason) {
+      if (session == null) {
+        return;
+      }
+      final Map<String, Object> data = new LinkedHashMap<>();
+      final Time terminal = session.now();
+      synchronized (this) {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        data.put("message", message);
+        data.put("tracking", session.ref(id));
+        data.put("terminal", session.toData(terminal));
+        data.put("outcome", outcome);
+        data.put("reason", reason);
+        data.put("reconstruction_ready", session.toData(reconstructionReady));
+        progress().ifPresent(progress -> data.put("waggle_progress", progress));
+      }
+      session.emit(
+          AGGREGATE_RECEIVE_INCOMPLETE,
+          terminal,
+          data,
+          outcome.equals("cancelled") ? Optional.empty() : Optional.of(reason));
+    }
+
+    private Optional<Map<String, Object>> progress() {
+      if (progressLost) {
+        return Optional.empty();
+      }
+      final List<Object> offsets = new ArrayList<>(WAGGLE_PIECES);
+      for (final long offset : pieceOffsetsMicros) {
+        offsets.add(offset);
+      }
+      final Map<String, Object> progress = new LinkedHashMap<>();
+      progress.put("format", "woof_all_64_v1");
+      progress.put("header_ready", session.toData(headerReady));
+      progress.put("first_valid_piece", session.toData(firstValidPiece));
+      progress.put("piece_offsets_us", offsets);
+      return Optional.of(progress);
     }
   }
 

@@ -29,6 +29,7 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggreg
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.storage.client.MemoryOnlyRecentChainData;
 import tech.pegasys.teku.storage.client.RecentChainData;
@@ -117,7 +118,9 @@ class PqAggregateTrackerChainTest {
         new ProofBroadcastTestUtil(spec).aggregate(slot, UInt64.valueOf(3), 640, 1);
     final SignedAggregateHeader signedHeader = aggregate.signedHeader();
 
-    assertThat(chain.importAggregate(signedHeader, aggregate.proof()))
+    assertThat(
+            chain.importAggregate(
+                signedHeader, aggregate.proof(), PqMeasurement.WaggleTracking.NOOP))
         .isCompletedWithValue(InternalValidationResult.IGNORE);
 
     assertThat(aggregatesProcessed).hasSize(1);

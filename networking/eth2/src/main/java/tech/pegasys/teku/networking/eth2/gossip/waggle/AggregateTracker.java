@@ -63,6 +63,7 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadca
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 /**
@@ -97,6 +98,10 @@ public class AggregateTracker {
 
   /** How long after we start tracking an aggregate we wait before requesting its chunks. */
   static final long REQUEST_DELAY_MILLIS = 100;
+
+  /** What the PQ measurement export says of how this node disseminates aggregates. */
+  public static final PqMeasurement.WagglePolicy MEASURED_POLICY =
+      new PqMeasurement.WagglePolicy(PUSH_PHASE_MILLIS, REQUEST_DELAY_MILLIS);
 
   static final long REQUEST_TIMEOUT_MILLIS = 500;
   static final long REQUEST_TIMEOUT_MICROS_PER_BYTE = 16;
@@ -185,6 +190,9 @@ public class AggregateTracker {
   /** The aggregates a peer may have made chunks requestable of since we last requested any. */
   private final Set<AggregateId> requestsPending = new LinkedHashSet<>();
 
+  // The local aggregate whose first frames onPublish is sending, to see the first one go
+  private PqMeasurement.Publication publishing;
+
   private long nextCleanUp = NEVER;
   private long scheduledWake = NEVER;
 
@@ -256,11 +264,22 @@ public class AggregateTracker {
    * proof} is its serialized proof, which {@code signedHeader} commits to.
    */
   public void publish(final SignedAggregateHeader signedHeader, final Bytes proof) {
+    publish(signedHeader, proof, PqMeasurement.Publication.NOOP);
+  }
+
+  /**
+   * As {@link #publish(SignedAggregateHeader, Bytes)}, recording in {@code publication} whether the
+   * aggregate is taken to disseminate, and when the first of it goes to a peer.
+   */
+  public void publish(
+      final SignedAggregateHeader signedHeader,
+      final Bytes proof,
+      final PqMeasurement.Publication publication) {
     checkArgument(
         ProofChunks.computeProofChunksRoot(proof)
             .equals(signedHeader.getMessage().getProofChunksRoot()),
         "The header does not commit to the proof");
-    runEvent(() -> onPublish(signedHeader, proof));
+    runEvent(() -> onPublish(signedHeader, proof, publication));
   }
 
   @VisibleForTesting
@@ -372,11 +391,15 @@ public class AggregateTracker {
       topicPeer.inFlight++;
     }
     final SafeFuture<Void> result = new SafeFuture<>();
-    network
-        .send(topic, peer, objectId, metadata, pieces)
-        .finish(
-            () -> runLater(() -> onFrameDone(topicPeer, result, Optional.empty())),
-            error -> runLater(() -> onFrameDone(topicPeer, result, Optional.of(error))));
+    final SafeFuture<Void> sent = network.send(topic, peer, objectId, metadata, pieces);
+    if (publishing != null) {
+      // The first frame of the aggregate being published is with the network
+      publishing.dispatched();
+      publishing = null;
+    }
+    sent.finish(
+        () -> runLater(() -> onFrameDone(topicPeer, result, Optional.empty())),
+        error -> runLater(() -> onFrameDone(topicPeer, result, Optional.of(error))));
     return result;
   }
 
@@ -492,7 +515,11 @@ public class AggregateTracker {
       if (held.containsKey(SlotAndAggregator.of(id))) {
         return;
       }
-      aggregates.put(id, new TrackedAggregate(id, now, context));
+      final TrackedAggregate tracked = new TrackedAggregate(id, now, context);
+      tracked.setMeasurement(
+          PqMeasurement.waggleTracking(
+              topic, id.getSlot(), id.getAggregatorIndex(), id.getHeaderRoot()));
+      aggregates.put(id, tracked);
     }
     final TrackedAggregate aggregate = aggregates.get(id);
     if (aggregate.peer(peer).isBanned()) {
@@ -735,8 +762,12 @@ public class AggregateTracker {
     }
     // A peer that holds a chunk verified it against the header
     aggregate.setKnowsHeader(peer);
-    if (!local.isValid() && aggregate.onChunkValid(index, chunk, peers, now)) {
-      handOver(aggregate, signedHeader.get(), peer);
+    if (!local.isValid()) {
+      // Before the chunk is pushed on, which is no part of receiving it
+      aggregate.getMeasurement().pieceKept(index);
+      if (aggregate.onChunkValid(index, chunk, peers, now)) {
+        handOver(aggregate, signedHeader.get(), peer);
+      }
     }
     return true;
   }
@@ -771,9 +802,11 @@ public class AggregateTracker {
       if (heldRoot != null && !heldRoot.equals(id.getHeaderRoot())) {
         // We hold the header of another aggregate of this slot and aggregator by now
         aggregates.remove(id);
+        aggregate.getMeasurement().ended("cancelled", "cancelled");
         return;
       }
       aggregate.setHeader(new Held(verifying.signedHeader()));
+      aggregate.getMeasurement().headerHeld();
       // The peers whose chunks waited hold the header: they sent it, or sent a chunk without it
       // as they took us to hold it, so the chunks pushed on below do not bring it to them again
       verifying.pending().forEach(piece -> aggregate.setKnowsHeader(piece.peer()));
@@ -850,7 +883,13 @@ public class AggregateTracker {
     aggregates
         .values()
         .removeIf(
-            other -> !other.getId().equals(id) && SlotAndAggregator.of(other.getId()).equals(key));
+            other -> {
+              if (other.getId().equals(id) || !SlotAndAggregator.of(other.getId()).equals(key)) {
+                return false;
+              }
+              other.getMeasurement().ended("cancelled", "cancelled");
+              return true;
+            });
   }
 
   private void giveUpOnUncheckedHeaders(final long now) {
@@ -887,11 +926,12 @@ public class AggregateTracker {
             aggregate.validChunks().orElseThrow().stream().map(ProofChunk::getChunk).toList());
     if (proof.isEmpty()) {
       LOG.debug("The chunks of aggregate {} are not a canonical split of a proof", id);
+      aggregate.getMeasurement().ended("failed", "assembly_error");
       onAggregateInvalid(aggregate);
       return;
     }
     chain
-        .importAggregate(signedHeader, proof.get())
+        .importAggregate(signedHeader, proof.get(), aggregate.getMeasurement())
         .exceptionally(
             error -> {
               LOG.debug("Unable to import aggregate {}", id, error);
@@ -920,11 +960,15 @@ public class AggregateTracker {
 
   // ---- Publishing -------------------------------------------------------------------------------
 
-  private void onPublish(final SignedAggregateHeader signedHeader, final Bytes proof) {
+  private void onPublish(
+      final SignedAggregateHeader signedHeader,
+      final Bytes proof,
+      final PqMeasurement.Publication publication) {
     final long now = now();
     final AggregateId id = schemas.getAggregateIdSchema().of(signedHeader.getMessage());
     if (!isTrackedSlot(id.getSlot(), now)) {
       LOG.debug("Not publishing aggregate {}, as its tracking window is over", id);
+      publication.returned(Optional.of("other"));
       return;
     }
     final Bytes32 heldRoot = held.get(SlotAndAggregator.of(id));
@@ -933,19 +977,26 @@ public class AggregateTracker {
           "Not publishing the aggregate of validator {} at slot {}, as we hold another one of it",
           id.getAggregatorIndex(),
           id.getSlot());
+      publication.returned(Optional.of("other"));
       return;
     }
     final TrackedAggregate aggregate =
         aggregates.computeIfAbsent(id, __ -> new TrackedAggregate(id, now, context));
+    // No longer received from others, if it was: it is ours
+    aggregate.getMeasurement().ended("cancelled", "cancelled");
     // Pieces that wait for a header check are dropped: we have every chunk
     aggregate.setHeader(new Held(signedHeader));
     // First, so that nothing goes to a peer that named another aggregate of ours
     onHeaderHeld(id);
     final List<Integer> added =
         aggregate.holdAll(ProofChunks.createProofChunks(schemas.getProofChunkSchema(), proof));
+    publication.admitted();
+    publishing = publication;
     aggregate.pushChunks(added, peers, now);
     // Right away, so that peers request what we do not push to them
     aggregate.announceToAll(peers);
+    publishing = null;
+    publication.returned(Optional.empty());
     listener.onPublished(id);
   }
 
@@ -977,7 +1028,16 @@ public class AggregateTracker {
   }
 
   private void cleanUp(final long now) {
-    aggregates.values().removeIf(aggregate -> !isTrackedSlot(aggregate.getId().getSlot(), now));
+    aggregates
+        .values()
+        .removeIf(
+            aggregate -> {
+              if (isTrackedSlot(aggregate.getId().getSlot(), now)) {
+                return false;
+              }
+              aggregate.getMeasurement().ended("expired", "timeout");
+              return true;
+            });
     held.keySet().removeIf(key -> !isTrackedSlot(key.slot(), now));
     namedBy.keySet().removeIf(key -> !isTrackedSlot(key.slot(), now));
     // Peers that left are forgotten along with the window, as Lighthouse does

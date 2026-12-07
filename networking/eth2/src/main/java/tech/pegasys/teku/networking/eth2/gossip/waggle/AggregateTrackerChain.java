@@ -18,6 +18,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 /**
@@ -44,7 +45,10 @@ public interface AggregateTrackerChain {
   /**
    * An aggregate whose every chunk arrived, with the proof reassembled from them, for the rest of
    * the checks and import. A reject makes the aggregate invalid; no peer is penalised for it.
+   *
+   * @param tracking the measurement of its reception, which is complete once the aggregate is
+   *     rebuilt from the header and the proof
    */
   SafeFuture<InternalValidationResult> importAggregate(
-      SignedAggregateHeader signedHeader, Bytes proof);
+      SignedAggregateHeader signedHeader, Bytes proof, PqMeasurement.WaggleTracking tracking);
 }

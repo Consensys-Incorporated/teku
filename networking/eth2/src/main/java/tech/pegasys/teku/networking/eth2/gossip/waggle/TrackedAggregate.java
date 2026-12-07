@@ -46,6 +46,7 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadca
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofBroadcastSchemas;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunk;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 
 /**
  * An aggregate the {@link AggregateTracker} tracks, and its dissemination: pushing, announcing,
@@ -239,6 +240,8 @@ final class TrackedAggregate {
   /** When to request again, after a request could not be queued for its peer. */
   private long requestRetryAt = NEVER;
 
+  private PqMeasurement.WaggleTracking measurement = PqMeasurement.WaggleTracking.NOOP;
+
   TrackedAggregate(final AggregateId id, final long now, final Context context) {
     this.id = id;
     this.objectId = id.sszSerialize();
@@ -260,6 +263,15 @@ final class TrackedAggregate {
   static long fromSsz(final SszBitvector bits) {
     final long[] words = bits.getAsBitSet().toLongArray();
     return words.length == 0 ? 0 : words[0];
+  }
+
+  /** The measurement of this aggregate's reception, when another node disseminates it. */
+  PqMeasurement.WaggleTracking getMeasurement() {
+    return measurement;
+  }
+
+  void setMeasurement(final PqMeasurement.WaggleTracking measurement) {
+    this.measurement = measurement;
   }
 
   AggregateId getId() {

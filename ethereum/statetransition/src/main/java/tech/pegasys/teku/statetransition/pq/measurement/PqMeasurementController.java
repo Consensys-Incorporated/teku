@@ -48,6 +48,7 @@ public class PqMeasurementController implements SlotEventsChannel {
   private final Optional<String> proverRevision;
   private final Optional<Integer> proverThreads;
   private final Map<String, Object> proofParameters;
+  private final Optional<PqMeasurement.WagglePolicy> waggle;
   private final Optional<String> hardwareRef;
   private final PqMeasurementMetrics metrics;
   private boolean started;
@@ -61,6 +62,7 @@ public class PqMeasurementController implements SlotEventsChannel {
       final Optional<String> proverRevision,
       final Optional<Integer> proverThreads,
       final Map<String, Object> proofParameters,
+      final Optional<PqMeasurement.WagglePolicy> waggle,
       final MetricsSystem metricsSystem) {
     this(
         spec,
@@ -71,6 +73,7 @@ public class PqMeasurementController implements SlotEventsChannel {
         proverRevision,
         proverThreads,
         proofParameters,
+        waggle,
         new PqMeasurementMetrics(metricsSystem),
         System::getenv);
   }
@@ -84,6 +87,7 @@ public class PqMeasurementController implements SlotEventsChannel {
       final Optional<String> proverRevision,
       final Optional<Integer> proverThreads,
       final Map<String, Object> proofParameters,
+      final Optional<PqMeasurement.WagglePolicy> waggle,
       final PqMeasurementMetrics metrics,
       final Function<String, String> environment) {
     this.spec = spec;
@@ -94,6 +98,7 @@ public class PqMeasurementController implements SlotEventsChannel {
     this.proverRevision = proverRevision;
     this.proverThreads = proverThreads;
     this.proofParameters = proofParameters;
+    this.waggle = waggle;
     this.hardwareRef =
         Optional.ofNullable(environment.apply(HARDWARE_REF_ENV))
             .map(String::trim)
@@ -130,7 +135,8 @@ public class PqMeasurementController implements SlotEventsChannel {
               proverRevision,
               proverThreads,
               hardwareRef,
-              proofParameters),
+              proofParameters,
+              waggle),
           events,
           metrics);
     } catch (final RuntimeException e) {

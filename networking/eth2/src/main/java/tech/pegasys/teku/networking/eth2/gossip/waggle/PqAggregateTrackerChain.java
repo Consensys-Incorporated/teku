@@ -29,6 +29,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.common.util.AttestationUtil;
 import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
@@ -106,7 +107,9 @@ public class PqAggregateTrackerChain implements AggregateTrackerChain {
    */
   @Override
   public SafeFuture<InternalValidationResult> importAggregate(
-      final SignedAggregateHeader signedHeader, final Bytes proof) {
+      final SignedAggregateHeader signedHeader,
+      final Bytes proof,
+      final PqMeasurement.WaggleTracking tracking) {
     final AggregateHeader header = signedHeader.getMessage();
     final PqAttestationSchemas schemas =
         SchemaDefinitionsPq.required(
@@ -120,6 +123,23 @@ public class PqAggregateTrackerChain implements AggregateTrackerChain {
                     .getAggregateAndProofSchema()
                     .create(header.getAggregatorIndex(), header.getAggregate(), proof),
                 signedHeader.getSignature());
+    final PqMeasurement.AggregateAttempt attempt = tracking.received();
+    if (!attempt.isRecording()) {
+      return process(signedAggregate);
+    }
+    attempt.unqueued();
+    attempt.decoded(
+        signedAggregate,
+        PqMeasurement.Vote.of(header.getAggregate()),
+        PqMeasurement.Sizes.ofWaggle(proof.size()));
+    // The validator and the pool report on the aggregate themselves; this is for what they miss
+    return process(signedAggregate)
+        .thenPeek(result -> attempt.validated(PqMeasurement.outcome(result)))
+        .whenException(__ -> attempt.failed());
+  }
+
+  private SafeFuture<InternalValidationResult> process(
+      final SignedAggregateAndProofPq signedAggregate) {
     return aggregateProcessor.process(
         ValidatableAttestation.pqAggregateFromWaggle(spec, signedAggregate), Optional.empty());
   }
