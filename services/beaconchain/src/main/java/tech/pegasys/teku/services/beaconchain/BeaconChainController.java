@@ -1046,7 +1046,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
           beaconConfig
               .executionPayloadBidCircuitBreakerFactory()
               .create(recentChainData::getForkChoiceStrategy);
-      stakedBuilderClientProvider = new OkHttpStakedBuilderClientProvider(spec);
+      stakedBuilderClientProvider = new OkHttpStakedBuilderClientProvider(spec, beaconAsyncRunner);
       final BuilderBidValidator bidValidator =
           new BuilderBidValidator(
               spec, proposerPreferencesManager, recentChainData, gossipValidationHelper);
@@ -1159,6 +1159,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
             spec,
             dataColumnSidecarGossipChannel::publishDataColumnSidecar,
             custodyGroupCountManager,
+            dataColumnSidecarGossipValidator,
             specConfigFulu.getNumberOfColumns(),
             specConfigFulu.getNumberOfCustodyGroups(),
             slot -> {
@@ -1322,7 +1323,10 @@ public class BeaconChainController extends Service implements BeaconChainControl
     // *************************************
 
     // EL Recovery
-    blockManager.subscribePreImportBlocks(dataColumnSidecarELManager::onNewBlock);
+    blockManager.subscribePreImportBlocks(
+        (block, remoteOrigin1, isBlockProposerAndSignatureVerified) ->
+            dataColumnSidecarELManager.onNewBlock(
+                block, remoteOrigin1, isBlockProposerAndSignatureVerified));
 
     // ***************************
     // ****** GOSSIP source ******
@@ -1482,6 +1486,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
               executionLayer,
               dataColumnSidecarGossipChannel::publishDataColumnSidecars,
               dataColumnSidecarGossipValidator,
+              gossipValidationHelper,
               custodyGroupCountManager,
               metricsSystem,
               timeProvider);
