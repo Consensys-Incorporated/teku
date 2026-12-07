@@ -15,13 +15,13 @@ package tech.pegasys.teku.validator.client;
 
 import static java.util.stream.Collectors.joining;
 
-import com.google.common.collect.Sets;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntCollection;
 import java.time.Duration;
-import java.util.Collection;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -56,25 +56,28 @@ public class ValidatorIndexProvider {
     this.asyncRunner = asyncRunner;
   }
 
+  /**
+   * Looks up the indices of all owned validators, including the known ones, so an index the beacon
+   * node got wrong is corrected by a later lookup.
+   */
   public void lookupValidators() {
-    final Collection<BLSPublicKey> unknownValidators = getUnknownValidators();
-    if (unknownValidators.isEmpty()) {
+    final Set<BLSPublicKey> publicKeys = ownedValidators.getPublicKeys();
+    if (publicKeys.isEmpty()) {
       return;
     }
 
     if (!requestInProgress.compareAndSet(false, true)) {
       return;
     }
-    LOG.trace("Looking up {} unknown validators", unknownValidators.size());
+    LOG.trace("Looking up {} validators", publicKeys.size());
     validatorApiChannel
-        .getValidatorIndices(unknownValidators)
+        .getValidatorIndices(publicKeys)
         .thenCompose(
             maybeKnownValidators ->
                 maybeKnownValidators
                     .map(
                         knownValidators -> {
-                          logNewValidatorIndices(knownValidators);
-                          validatorIndicesByPublicKey.putAll(knownValidators);
+                          updateValidatorIndices(knownValidators);
                           firstSuccessfulRequest.complete(null);
                           return SafeFuture.COMPLETE;
                         })
@@ -92,16 +95,23 @@ public class ValidatorIndexProvider {
             });
   }
 
-  private Collection<BLSPublicKey> getUnknownValidators() {
-    return Sets.difference(ownedValidators.getPublicKeys(), validatorIndicesByPublicKey.keySet());
-  }
-
-  private void logNewValidatorIndices(final Map<BLSPublicKey, Integer> knownValidators) {
-    if (!knownValidators.isEmpty()) {
+  private void updateValidatorIndices(final Map<BLSPublicKey, Integer> knownValidators) {
+    final Map<BLSPublicKey, Integer> newIndices = new HashMap<>();
+    knownValidators.forEach(
+        (publicKey, index) -> {
+          final Integer previousIndex = validatorIndicesByPublicKey.put(publicKey, index);
+          if (previousIndex == null) {
+            newIndices.put(publicKey, index);
+          } else if (!previousIndex.equals(index)) {
+            LOG.warn(
+                "Index of validator {} changed from {} to {}", publicKey, previousIndex, index);
+          }
+        });
+    if (!newIndices.isEmpty()) {
       LOG.debug(
           "Discovered new indices for validators: {}",
           () ->
-              knownValidators.entrySet().stream()
+              newIndices.entrySet().stream()
                   .map(entry -> entry.getKey().toString() + "=" + entry.getValue())
                   .collect(joining(", ")));
     }

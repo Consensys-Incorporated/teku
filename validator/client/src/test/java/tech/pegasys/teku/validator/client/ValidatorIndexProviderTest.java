@@ -14,7 +14,6 @@
 package tech.pegasys.teku.validator.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -115,8 +114,8 @@ class ValidatorIndexProviderTest {
 
     assertThat(provider.getValidatorIndices()).isCompletedWithValue(IntArrayList.of(20));
 
-    when(validatorApiChannel.getValidatorIndices(Set.of(key1, key3)))
-        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 1, key3, 300))));
+    when(validatorApiChannel.getValidatorIndices(ownedValidators.getPublicKeys()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 1, key2, 20, key3, 300))));
     provider.lookupValidators();
     final IntCollection actual = provider.getValidatorIndices().getImmediately();
     assertThat(actual).containsExactlyInAnyOrderElementsOf(IntArrayList.of(1, 20, 300));
@@ -143,19 +142,23 @@ class ValidatorIndexProviderTest {
   }
 
   @Test
-  void shouldNotMakeRequestWhenAllValidatorsAreKnown() {
+  void shouldUpdateKnownValidatorIndexWhenItChanges() {
     final ValidatorIndexProvider provider =
         new ValidatorIndexProvider(ownedValidatorsWithKeys(key1), validatorApiChannel, asyncRunner);
 
+    // A wrong index first, then the right one
     when(validatorApiChannel.getValidatorIndices(Set.of(key1)))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 20))))
         .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 1))));
     provider.lookupValidators();
-
-    verify(validatorApiChannel).getValidatorIndices(any());
+    assertThat(provider.getValidatorIndices()).isCompletedWithValue(IntArrayList.of(20));
 
     provider.lookupValidators();
 
-    verifyNoMoreInteractions(validatorApiChannel);
+    verify(validatorApiChannel, times(2)).getValidatorIndices(Set.of(key1));
+    assertThat(provider.getValidatorIndices()).isCompletedWithValue(IntArrayList.of(1));
+    assertThat(provider.getPublicKey(1)).contains(key1);
+    assertThat(provider.getPublicKey(20)).isEmpty();
   }
 
   @Test
