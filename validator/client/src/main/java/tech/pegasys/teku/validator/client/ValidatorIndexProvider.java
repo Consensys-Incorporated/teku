@@ -104,7 +104,10 @@ public class ValidatorIndexProvider {
             newIndices.put(publicKey, index);
           } else if (!previousIndex.equals(index)) {
             LOG.warn(
-                "Index of validator {} changed from {} to {}", publicKey, previousIndex, index);
+                "Validator {} had a wrong cached index {}, updated it to {} as returned by the beacon node",
+                publicKey,
+                previousIndex,
+                index);
           }
         });
     if (!newIndices.isEmpty()) {
