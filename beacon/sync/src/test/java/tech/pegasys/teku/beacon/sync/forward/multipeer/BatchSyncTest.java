@@ -185,9 +185,11 @@ class BatchSyncTest {
 
     importResult.completeExceptionally(new RuntimeException("Import blew up"));
 
-    // Treated as a failed import: batches forming a chain with it are invalid and get re-requested
+    // Treated as a failed import: the imported batch is invalid and the batch chained after it is
+    // contested, and both get re-requested
     batches.assertMarkedInvalid(batch0);
-    batches.assertMarkedInvalid(batch1);
+    batches.assertNotMarkedInvalid(batch1);
+    batches.assertMarkedContested(batch1);
     assertThat(syncResult).isNotDone();
 
     // And the importing state was released so the re-requested batch can be imported again
@@ -1008,7 +1010,7 @@ class BatchSyncTest {
   }
 
   @Test
-  void shouldMarkAllBatchesInChainAsInvalidWhenBlockFailsToImport() {
+  void shouldMarkImportedBatchInvalidAndContestFollowingBatchesWhenBlockFailsToImport() {
     assertThat(sync.syncToChain(targetChain)).isNotDone();
 
     final Batch batch0 = batches.get(0);
@@ -1025,13 +1027,17 @@ class BatchSyncTest {
     batches.receiveBlocks(
         batch3, dataStructureUtil.randomSignedBeaconBlock(BATCH_SIZE.times(3).plus(1)));
 
-    // But then it turns out that a block in batch1 was invalid
+    // But then it turns out that a block in batch0 was invalid
     batches.getImportResult(batch0).complete(IMPORT_FAILED);
 
-    // So batches 0, 1 and 2 are all invalid because they form a chain.
+    // batch0 contained the invalid block, so its peer is penalised as invalid
     batches.assertMarkedInvalid(batch0);
-    batches.assertMarkedInvalid(batch1);
-    batches.assertMarkedInvalid(batch2);
+    // batches 1 and 2 only extended the invalid block, so they are discarded and re-downloaded
+    // with a small penalty instead of disconnecting their peers
+    batches.assertNotMarkedInvalid(batch1);
+    batches.assertMarkedContested(batch1);
+    batches.assertNotMarkedInvalid(batch2);
+    batches.assertMarkedContested(batch2);
 
     // Batch 3 is still unknown because it didn't line up with the others
     batches.assertNotMarkedInvalid(batch3);
