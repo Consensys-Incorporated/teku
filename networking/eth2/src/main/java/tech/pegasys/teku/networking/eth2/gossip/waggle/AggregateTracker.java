@@ -121,12 +121,6 @@ public class AggregateTracker {
 
   static final int MAX_REQUESTS_PER_PEER = 1;
 
-  /**
-   * Lighthouse's limit on a header check: the check may be dropped and never answered, and the
-   * aggregate would then wait for it for ever. It is taken as an ignore.
-   */
-  static final long HEADER_VERIFICATION_TIMEOUT_MILLIS = 2_000;
-
   /** How long after a header check came to nothing the header is checked again. */
   static final long HEADER_RECHECK_DELAY_MILLIS = 500;
 
@@ -368,7 +362,7 @@ public class AggregateTracker {
     }
     long wake = nextCleanUp;
     for (final TrackedAggregate aggregate : aggregates.values()) {
-      final long aggregateWake = aggregate.nextWake(now, HEADER_VERIFICATION_TIMEOUT_MILLIS);
+      final long aggregateWake = aggregate.nextWake(now);
       if (aggregateWake != NEVER) {
         wake = Math.min(wake, aggregateWake);
       }
@@ -829,7 +823,7 @@ public class AggregateTracker {
   private void verifyHeader(final TrackedAggregate aggregate, final Verifying verifying) {
     aggregate.setHeader(verifying);
     final AggregateId id = aggregate.getId();
-    final int check = verifying.startCheck(now());
+    verifying.startCheck();
     chain
         .validateHeader(verifying.signedHeader())
         .exceptionally(
@@ -837,7 +831,7 @@ public class AggregateTracker {
               LOG.debug("Unable to check the header of aggregate {}", id, error);
               return InternalValidationResult.IGNORE;
             })
-        .thenAccept(result -> runLater(() -> onHeaderVerified(id, verifying, check, result)))
+        .thenAccept(result -> runLater(() -> onHeaderVerified(id, verifying, result)))
         .finishStackTrace();
   }
 
@@ -847,16 +841,10 @@ public class AggregateTracker {
    * them again.
    */
   private void onHeaderVerified(
-      final AggregateId id,
-      final Verifying verifying,
-      final int check,
-      final InternalValidationResult result) {
+      final AggregateId id, final Verifying verifying, final InternalValidationResult result) {
     final TrackedAggregate aggregate = aggregates.get(id);
-    // The aggregate was published or dropped meanwhile, the header rejected, or the check given up
-    // on and made again
-    if (aggregate == null
-        || !verifying.equals(aggregate.getHeader())
-        || !verifying.isCurrentCheck(check)) {
+    // The aggregate was published or dropped meanwhile, or the header rejected
+    if (aggregate == null || !verifying.equals(aggregate.getHeader())) {
       return;
     }
     if (!result.isAccept() && !result.isReject()) {
@@ -952,17 +940,15 @@ public class AggregateTracker {
             });
   }
 
-  /**
-   * Checks again the headers whose last check came to nothing, and those whose check was not
-   * answered in time, which is given up on.
-   */
+  /** Checks again the headers whose last check came to nothing. */
   private void checkHeadersDue(final long now) {
     final List<TrackedAggregate> due =
         aggregates.values().stream()
             .filter(
                 aggregate ->
                     aggregate.getHeader() instanceof Verifying verifying
-                        && now >= verifying.nextCheckAt(HEADER_VERIFICATION_TIMEOUT_MILLIS))
+                        && verifying.nextCheckAt() != NEVER
+                        && now >= verifying.nextCheckAt())
             .toList();
     for (final TrackedAggregate aggregate : due) {
       if (aggregate.getHeader() instanceof Verifying verifying) {

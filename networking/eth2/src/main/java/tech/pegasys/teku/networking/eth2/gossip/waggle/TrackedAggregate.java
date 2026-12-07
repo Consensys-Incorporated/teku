@@ -94,20 +94,19 @@ final class TrackedAggregate {
    * checked against the header, so that what waits is bounded by the chunks of a proof and the
    * peers, however many pieces arrive: no piece with a valid chunk is dropped.
    *
-   * <p>A check that comes to nothing (an ignore, or no answer in time) leaves the header and what
-   * waits with it as they are, and the header is checked again: the peers that pushed us the chunks
-   * never send them again, nor the header.
+   * <p>One check runs at a time, for as long as it takes: it is never dropped unanswered, as a
+   * check the runner refuses fails at once. A check that comes to nothing (an ignore) leaves the
+   * header and what waits with it as they are, and the header is checked again: the peers that
+   * pushed us the chunks never send them again, nor the header.
    *
-   * <p>Not a record: a check's result applies only to the very instance and check it was started
-   * for, as the header may have been rejected and another one taken up meanwhile, or the check
-   * given up on and made again.
+   * <p>Not a record: a check's result applies only to the very instance it was started for, as the
+   * header may have been rejected and another one taken up meanwhile.
    */
   static final class Verifying implements HeaderState {
     private final NodeId from;
     private final SignedAggregateHeader signedHeader;
     private final List<PendingPiece> pending;
-    private int checks;
-    private long checkStartedAt = NEVER;
+    private boolean checking;
     private long checkAgainAt = NEVER;
 
     Verifying(
@@ -123,26 +122,20 @@ final class TrackedAggregate {
       return from;
     }
 
-    /** Starts a check of the header; the number returned tells its result from a stale one. */
-    int startCheck(final long now) {
-      checkStartedAt = now;
+    void startCheck() {
+      checking = true;
       checkAgainAt = NEVER;
-      return ++checks;
-    }
-
-    boolean isCurrentCheck(final int check) {
-      return check == checks && checkStartedAt != NEVER;
     }
 
     /** The check came to nothing: the header is checked again at {@code at}. */
     void checkAgainAt(final long at) {
-      checkStartedAt = NEVER;
+      checking = false;
       checkAgainAt = at;
     }
 
-    /** When the check under way is given up on, or else when the next one starts. */
-    long nextCheckAt(final long headerVerificationTimeout) {
-      return checkStartedAt != NEVER ? checkStartedAt + headerVerificationTimeout : checkAgainAt;
+    /** When the next check starts, {@link #NEVER} while one runs. */
+    long nextCheckAt() {
+      return checking ? NEVER : checkAgainAt;
     }
 
     SignedAggregateHeader signedHeader() {
@@ -495,16 +488,16 @@ final class TrackedAggregate {
 
   /**
    * When the tracker is to wake up for this aggregate after {@code now} if nothing else happens,
-   * {@link #NEVER} if it need not: to announce news that is held back, to give up on a header that
-   * is not checked in time, or to request chunks.
+   * {@link #NEVER} if it need not: to announce news that is held back, to check a header again, to
+   * push chunks again, or to request chunks.
    */
-  long nextWake(final long now, final long headerVerificationTimeout) {
+  long nextWake(final long now) {
     long wake = NEVER;
     if (announcementPending && !isAnnouncementDue(now)) {
       wake = announcementDueAt();
     }
     if (header instanceof Verifying verifying) {
-      wake = earliest(wake, verifying.nextCheckAt(headerVerificationTimeout));
+      wake = earliest(wake, verifying.nextCheckAt());
     }
     if (pushRetry != 0) {
       wake = earliest(wake, pushRetryAt);

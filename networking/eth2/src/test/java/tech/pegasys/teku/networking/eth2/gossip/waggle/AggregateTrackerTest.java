@@ -370,21 +370,19 @@ class AggregateTrackerTest {
   }
 
   @Test
-  void aHeaderNotCheckedInTimeIsCheckedAgainWithTheChunksThatWaited() {
-    final Queue<SafeFuture<InternalValidationResult>> checks = new ArrayDeque<>();
-    checks.add(new SafeFuture<>());
-    checks.add(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
-    node.chain.setHeaderCheck(__ -> checks.remove());
+  void aSlowHeaderCheckIsWaitedForAndNotStartedAgain() {
+    final SafeFuture<InternalValidationResult> first = new SafeFuture<>();
+    node.chain.setHeaderCheck(
+        __ -> node.chain.getHeadersChecked().size() == 1 ? first : new SafeFuture<>());
     sendPiece(peer1, aggregate, 0, true);
     sendPiece(peer2, aggregate, 1, true);
 
-    network.advance(1_995);
+    // The check takes longer than any timeout would allow
+    network.advance(10_000);
+    first.complete(InternalValidationResult.ACCEPT);
+    network.pump();
 
     assertThat(node.chain.getHeadersChecked()).hasSize(1);
-
-    network.advance(10);
-
-    assertThat(node.chain.getHeadersChecked()).hasSize(2);
     assertThat(node.penalties).isEmpty();
     assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0, 1));
   }
