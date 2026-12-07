@@ -47,4 +47,17 @@ public class BlockValidatorTest {
     verify(blockGossipValidator).validate(eq(block), eq(true));
     verifyNoMoreInteractions(blockGossipValidator);
   }
+
+  @Test
+  public void shouldExposeProposerSignatureValidation() {
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock();
+
+    when(blockGossipValidator.validateProposerSignature(block))
+        .thenReturn(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
+
+    assertThat(blockValidator.validateProposerSignature(block))
+        .isCompletedWithValueMatching(InternalValidationResult::isAccept);
+    verify(blockGossipValidator).validateProposerSignature(block);
+    verifyNoMoreInteractions(blockGossipValidator);
+  }
 }

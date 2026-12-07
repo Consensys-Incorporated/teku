@@ -18,7 +18,6 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_INTERNAL_SERVER_ERROR;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.HEADER_ACCEPT;
-import static tech.pegasys.teku.infrastructure.json.types.CoreTypes.HTTP_ERROR_RESPONSE_TYPE;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import io.javalin.http.Context;
@@ -32,6 +31,7 @@ import java.io.IOException;
 import java.io.PushbackInputStream;
 import java.io.UncheckedIOException;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -44,17 +44,34 @@ import org.apache.logging.log4j.Logger;
 import org.eclipse.jetty.ee10.servlet.ServletContextRequest;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.http.HttpErrorResponse;
-import tech.pegasys.teku.infrastructure.json.JsonUtil;
 
 public class JavalinRestApiRequest implements RestApiRequest {
   private static final Logger LOG = LogManager.getLogger();
-  private static final HttpErrorResponse TIMEOUT_ERROR =
-      new HttpErrorResponse(SC_INTERNAL_SERVER_ERROR, "Request timeout");
   private final Context context;
   private final EndpointMetadata metadata;
   private final Map<String, String> pathParamMap;
   private final Map<String, List<String>> queryParamMap;
   private final Map<String, String> headerMap;
+
+  /**
+   * Response headers the endpoint sets after handing over an async response. Its callbacks run on
+   * whatever thread completes that response, possibly after the request has ended. Jetty recycles
+   * the response headers for the next request on the same connection, so a header set then would
+   * end up on a response it was never meant for. They are therefore kept here and set by the server
+   * thread that writes the async response, and dropped when a different response is sent.
+   */
+  private final Map<String, String> deferredHeaders = new LinkedHashMap<>();
+
+  private HeaderMode headerMode = HeaderMode.DIRECT; // Guarded by deferredHeaders
+
+  private enum HeaderMode {
+    /** The endpoint is handling the request on the server thread. */
+    DIRECT,
+    /** The endpoint has handed over an async response that is not yet being written. */
+    DEFERRED,
+    /** The async response is being written, or the request has ended. */
+    DISCARDED
+  }
 
   @Override
   @SuppressWarnings({"TypeParameterUnusedInFormals"})
@@ -107,6 +124,11 @@ public class JavalinRestApiRequest implements RestApiRequest {
 
   @Override
   public void respondAsync(final SafeFuture<AsyncApiResponse> futureResponse) {
+    synchronized (deferredHeaders) {
+      if (headerMode == HeaderMode.DIRECT) {
+        headerMode = HeaderMode.DEFERRED;
+      }
+    }
     context.future(
         () -> {
           final AsyncContext asyncContext = context.req().getAsyncContext();
@@ -139,10 +161,14 @@ public class JavalinRestApiRequest implements RestApiRequest {
   }
 
   private void writeAsyncResponse(final Optional<AsyncApiResponse> maybeResponse) {
+    // Headers set by the endpoint's callbacks belong to its response and not to the timeout error.
+    // The callbacks that produced the response have all run by now, so its headers are complete.
+    final Map<String, String> headers = endDeferredHeaders();
     try {
       if (maybeResponse.isEmpty()) {
         respondWithTimeout();
       } else {
+        headers.forEach(context::header);
         respondWithOptionalBody(
             maybeResponse.get().getResponseCode(), maybeResponse.get().getResponseBody());
       }
@@ -165,14 +191,14 @@ public class JavalinRestApiRequest implements RestApiRequest {
     respond(statusCode, new HttpErrorResponse(statusCode, message));
   }
 
-  /**
-   * The timeout error is written as JSON without going through the endpoint's response types:
-   * content negotiation falls back to the endpoint's default type, which its error responses may
-   * not support.
-   */
   private void respondWithTimeout() throws JsonProcessingException {
-    context.status(SC_INTERNAL_SERVER_ERROR);
-    context.json(JsonUtil.serialize(TIMEOUT_ERROR, HTTP_ERROR_RESPONSE_TYPE));
+    try {
+      respondError(SC_INTERNAL_SERVER_ERROR, "Request timeout");
+    } catch (final RuntimeException e) {
+      // The endpoint's own 500 response may not take an error body
+      LOG.warn("Failed to write request timeout error for {}", context.path(), e);
+      context.status(SC_INTERNAL_SERVER_ERROR);
+    }
   }
 
   private void respondWithOptionalBody(final int statusCode, final Optional<Object> response)
@@ -244,7 +270,7 @@ public class JavalinRestApiRequest implements RestApiRequest {
     }
   }
 
-  private static class AsyncResponseCancellationListener implements AsyncListener {
+  private class AsyncResponseCancellationListener implements AsyncListener {
     private final SafeFuture<?> requestResponse;
     private final SafeFuture<Void> requestEnded;
 
@@ -275,8 +301,21 @@ public class JavalinRestApiRequest implements RestApiRequest {
     }
 
     private void cancelResponse() {
+      endDeferredHeaders();
       requestResponse.cancel(false);
       requestEnded.complete(null);
+    }
+  }
+
+  /**
+   * Stops deferring headers, any set from now on are dropped, and returns those deferred so far.
+   */
+  private Map<String, String> endDeferredHeaders() {
+    synchronized (deferredHeaders) {
+      headerMode = HeaderMode.DISCARDED;
+      final Map<String, String> headers = new LinkedHashMap<>(deferredHeaders);
+      deferredHeaders.clear();
+      return headers;
     }
   }
 
@@ -409,7 +448,14 @@ public class JavalinRestApiRequest implements RestApiRequest {
 
   @Override
   public void header(final String name, final String value) {
-    context.header(name, value);
+    synchronized (deferredHeaders) {
+      switch (headerMode) {
+        case DIRECT -> context.header(name, value);
+        case DEFERRED -> deferredHeaders.put(name, value);
+        case DISCARDED ->
+            LOG.debug("Dropped response header {}, set after the async response ended", name);
+      }
+    }
   }
 
   @Override
