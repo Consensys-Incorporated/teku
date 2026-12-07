@@ -180,7 +180,8 @@ public class BlobSelectorFactory extends AbstractSelectorFactory<BlobSelector> {
   /**
    * Returns the identifiers of the blobs to serve, in block order. Without versioned hashes this is
    * every blob in the block, repeated commitments included. Otherwise it is one blob per requested
-   * versioned hash found in the block, at the first occurrence of its commitment.
+   * versioned hash found in the block, at the first occurrence of its commitment, however many
+   * times the hash is requested.
    */
   @VisibleForTesting
   List<SlotAndBlockRootAndBlobIndex> toBlobIdentifiers(
@@ -196,6 +197,7 @@ public class BlobSelectorFactory extends AbstractSelectorFactory<BlobSelector> {
     return versionedHashes.stream()
         .map(blockToVersionedHashBlobs::get)
         .filter(Objects::nonNull)
+        .distinct()
         .sorted(Comparator.comparing(SlotAndBlockRootAndBlobIndex::getBlobIndex))
         .toList();
   }

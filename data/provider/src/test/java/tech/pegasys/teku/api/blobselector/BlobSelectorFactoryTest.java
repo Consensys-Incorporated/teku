@@ -402,6 +402,25 @@ public class BlobSelectorFactoryTest {
   }
 
   @Test
+  public void toBlobIdentifiers_shouldReturnOneBlobForVersionedHashRequestedTwice() {
+    final SszKZGCommitment commitmentA = dataStructureUtil.randomSszKZGCommitment();
+    final SszKZGCommitment commitmentB = dataStructureUtil.randomSszKZGCommitment();
+    final SignedBeaconBlock blockWithRepeatedCommitment =
+        blockWithCommitments(commitmentA, commitmentB, commitmentA);
+
+    assertThat(
+            blobSelectorFactory.toBlobIdentifiers(
+                List.of(
+                    versionedHash(commitmentB),
+                    versionedHash(commitmentA),
+                    versionedHash(commitmentB)),
+                Optional.of(blockWithRepeatedCommitment)))
+        .containsExactly(
+            blobIdentifier(blockWithRepeatedCommitment, 0),
+            blobIdentifier(blockWithRepeatedCommitment, 1));
+  }
+
+  @Test
   public void blockRootSelector_shouldRequestAllIndicesWhenBlockRepeatsCommitment()
       throws ExecutionException, InterruptedException {
     final SszKZGCommitment commitmentA = dataStructureUtil.randomSszKZGCommitment();
