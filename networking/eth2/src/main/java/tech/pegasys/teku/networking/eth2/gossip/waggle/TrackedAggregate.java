@@ -404,10 +404,6 @@ final class TrackedAggregate {
     return Optional.ofNullable(peers.get(peerId));
   }
 
-  void retainPeers(final Map<NodeId, TopicPeer> topicPeers) {
-    peers.keySet().retainAll(topicPeers.keySet());
-  }
-
   void banPeer(final NodeId peerId) {
     peer(peerId).banned = true;
     forgetRequestsTo(peerId);

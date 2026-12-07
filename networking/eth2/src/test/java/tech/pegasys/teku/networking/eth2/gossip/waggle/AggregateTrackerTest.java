@@ -788,6 +788,40 @@ class AggregateTrackerTest {
     assertThat(node.penalties).isEmpty();
   }
 
+  @Test
+  void whatAPeerHoldsOfAnAggregateIsKeptAcrossAnUnsubscriptionAndACleanUp() {
+    network.disconnect(us, peer2);
+    network.disconnect(us, peer3);
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+    assertThat(chunksTo(peer1)).hasSize(TOTAL_PROOF_CHUNKS);
+
+    node.tracker.unsubscribe().finishStackTrace();
+    // Into the next slot, past a clean up, with the aggregate still in its window
+    network.advance(SLOT_MILLIS);
+    assertThat(node.tracker.isTracking(aggregate.id())).isTrue();
+    node.tracker.subscribe().finishStackTrace();
+    network.pump();
+
+    // Nothing peer1 was sent is pushed to it again
+    assertThat(chunksTo(peer1)).hasSize(TOTAL_PROOF_CHUNKS);
+  }
+
+  @Test
+  void whatAPeerHoldsOfAnAggregateIsKeptWhenItComesBackAfterACleanUp() {
+    network.disconnect(us, peer2);
+    network.disconnect(us, peer3);
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+
+    network.disconnect(us, peer1);
+    network.advance(SLOT_MILLIS);
+    network.connect(us, peer1);
+    network.pump();
+
+    assertThat(chunksTo(peer1)).hasSize(TOTAL_PROOF_CHUNKS);
+  }
+
   // ---- Frames that fail or are lost ------------------------------------------------------------
 
   @Test

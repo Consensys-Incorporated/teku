@@ -460,7 +460,7 @@ public class AggregateTracker {
     final List<Integer> allChunks = IntStream.range(0, TOTAL_PROOF_CHUNKS).boxed().toList();
     for (final TrackedAggregate aggregate : aggregates.values()) {
       aggregate.onPeerResubscribed(peer);
-      // What we knew of a peer that left may be forgotten by now, but not what it named
+      // A peer that named another aggregate of the slot and aggregator is not served this one
       if (namedAnother(peer, aggregate.getId())) {
         aggregate.banPeer(peer);
       }
@@ -473,8 +473,8 @@ public class AggregateTracker {
 
   /**
    * The chunks requested from the peer are requested elsewhere. What we know about the peer is kept
-   * until the next clean up, as Lighthouse does: if it comes back before then, it still counts what
-   * it got from us, and a chunk sent again would be penalised.
+   * for as long as the aggregate is tracked, as Lighthouse does: if it comes back, it still counts
+   * what it got from us, and a chunk sent again would be penalised.
    */
   private void onPeerUnsubscribed(final NodeId peer) {
     if (peers.remove(peer) == null) {
@@ -1094,7 +1094,5 @@ public class AggregateTracker {
             });
     held.keySet().removeIf(key -> !isTrackedSlot(key.slot(), now));
     namedBy.keySet().removeIf(key -> !isTrackedSlot(key.slot(), now));
-    // Peers that left are forgotten along with the window, as Lighthouse does
-    aggregates.values().forEach(aggregate -> aggregate.retainPeers(peers));
   }
 }
