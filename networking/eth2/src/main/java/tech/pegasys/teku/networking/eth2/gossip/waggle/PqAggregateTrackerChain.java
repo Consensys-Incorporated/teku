@@ -14,6 +14,8 @@
 package tech.pegasys.teku.networking.eth2.gossip.waggle;
 
 import java.util.Optional;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -31,6 +33,7 @@ import tech.pegasys.teku.spec.logic.common.util.AttestationUtil;
 import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
+import tech.pegasys.teku.statetransition.validation.AttestationStateSelector;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
@@ -44,6 +47,8 @@ import tech.pegasys.teku.storage.client.RecentChainData;
  * thread goes on with the chunks, requests and timers of the other aggregates.
  */
 public class PqAggregateTrackerChain implements AggregateTrackerChain {
+  private static final Logger LOG = LogManager.getLogger();
+
   private final Spec spec;
   private final RecentChainData recentChainData;
   private final OperationProcessor<SignedAggregateHeader> headerProcessor;
@@ -64,19 +69,29 @@ public class PqAggregateTrackerChain implements AggregateTrackerChain {
   }
 
   /**
-   * Read from the head state when it is in memory: this runs on the tracker's thread for every
-   * aggregate it does not track yet, so it never waits for a state. A state too far from the slot
-   * to tell its aggregators, as when syncing, answers false.
+   * Read from the state headers are checked against: the head state, advanced to the start of the
+   * slot's epoch if that is beyond its lookahead (EIP-8529, Validation). This runs on the tracker's
+   * thread for every aggregate it does not track yet, so it never waits for a state: until an
+   * advanced state is made, on the store's state regeneration queue that keeps it for the next
+   * messages and the header checks, the answer is false and the message is ignored.
    */
   @Override
   public boolean isEligibleAggregator(final UInt64 slot, final UInt64 aggregatorIndex) {
-    final Optional<BeaconState> maybeState =
-        recentChainData
-            .getBestState()
-            .filter(state -> state.isDone() && !state.isCompletedExceptionally())
-            .map(SafeFuture::getImmediately);
     final AttestationUtil attestationUtil = spec.atSlot(slot).getAttestationUtil();
-    if (maybeState.isEmpty() || !(attestationUtil instanceof AttestationUtilPq attestationUtilPq)) {
+    if (!(attestationUtil instanceof AttestationUtilPq attestationUtilPq)) {
+      return false;
+    }
+    final SafeFuture<Optional<BeaconState>> headState =
+        AttestationStateSelector.headStateAtEpoch(
+            spec, recentChainData, spec.computeEpochAtSlot(slot));
+    if (!headState.isDone() || headState.isCompletedExceptionally()) {
+      headState.finish(
+          __ -> {},
+          error -> LOG.debug("Unable to get the head state at the epoch of slot {}", slot, error));
+      return false;
+    }
+    final Optional<BeaconState> maybeState = headState.getImmediately();
+    if (maybeState.isEmpty()) {
       return false;
     }
     final BeaconState state = maybeState.get();

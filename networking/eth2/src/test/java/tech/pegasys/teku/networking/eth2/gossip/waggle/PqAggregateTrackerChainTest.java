@@ -28,6 +28,7 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggregateAndProofPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
+import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq;
 import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
@@ -89,11 +90,25 @@ class PqAggregateTrackerChainTest {
   }
 
   @Test
-  void eligibilityCannotBeToldForASlotBeyondTheHeadStatesLookahead() {
+  void anAggregatorOfASlotBeyondTheHeadStatesLookaheadIsToldFromTheHeadStateAdvancedToItsEpoch() {
     initializeGenesis();
-    final UInt64 farSlot = spec.computeStartSlotAtEpoch(UInt64.valueOf(10));
+    // No block for more than an epoch: the head state cannot tell the committees of the slot
+    final UInt64 epoch = spec.computeEpochAtSlot(slot).plus(3);
+    final UInt64 farSlot = spec.computeStartSlotAtEpoch(epoch).plus(1);
+    final BeaconState advanced =
+        recentChainData
+            .retrieveCheckpointState(
+                new Checkpoint(epoch, recentChainData.getChainHead().orElseThrow().getRoot()))
+            .join()
+            .orElseThrow();
+    final List<UInt64> aggregators = aggregators(advanced, farSlot);
+    UInt64 notAnAggregator = UInt64.ZERO;
+    while (aggregators.contains(notAnAggregator)) {
+      notAnAggregator = notAnAggregator.increment();
+    }
 
-    assertThat(chain.isEligibleAggregator(farSlot, aggregators().getFirst())).isFalse();
+    assertThat(chain.isEligibleAggregator(farSlot, aggregators.getFirst())).isTrue();
+    assertThat(chain.isEligibleAggregator(farSlot, notAnAggregator)).isFalse();
   }
 
   @Test
@@ -157,9 +172,12 @@ class PqAggregateTrackerChainTest {
     chain = createChain();
   }
 
-  /** The aggregators of every committee of the slot, read straight from the state. */
   private List<UInt64> aggregators() {
-    final BeaconState state = recentChainData.getBestState().orElseThrow().getImmediately();
+    return aggregators(recentChainData.getBestState().orElseThrow().getImmediately(), slot);
+  }
+
+  /** The aggregators of every committee of {@code slot}, read straight from {@code state}. */
+  private List<UInt64> aggregators(final BeaconState state, final UInt64 slot) {
     final BeaconStateAccessorsPq accessors =
         (BeaconStateAccessorsPq) spec.atSlot(slot).beaconStateAccessors();
     final List<UInt64> aggregators = new ArrayList<>();

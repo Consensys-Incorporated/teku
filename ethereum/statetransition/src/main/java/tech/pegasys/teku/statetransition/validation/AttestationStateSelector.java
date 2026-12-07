@@ -66,6 +66,15 @@ public class AttestationStateSelector {
    * checks PQ aggregates against it (EIP-8529, Validation), whatever block they vote for.
    */
   public SafeFuture<Optional<BeaconState>> getHeadStateAtEpoch(final UInt64 epoch) {
+    return headStateAtEpoch(spec, recentChainData, epoch);
+  }
+
+  /**
+   * See {@link #getHeadStateAtEpoch}. An advanced state is made on the store's state regeneration
+   * queue, which keeps it per head block and epoch, so every caller gets the same one.
+   */
+  public static SafeFuture<Optional<BeaconState>> headStateAtEpoch(
+      final Spec spec, final RecentChainData recentChainData, final UInt64 epoch) {
     final Optional<ChainHead> maybeChainHead = recentChainData.getChainHead();
     if (maybeChainHead.isEmpty()) {
       return completedFuture(Optional.empty());
