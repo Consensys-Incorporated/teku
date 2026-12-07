@@ -13,6 +13,8 @@
 
 package tech.pegasys.teku.beacon.sync.forward.singlepeer;
 
+import static tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException.InvalidResponseType.ENVELOPE_NOT_FOR_BLOCK_AT_SLOT;
+
 import com.google.common.base.Throwables;
 import java.time.Duration;
 import java.util.List;
@@ -33,6 +35,7 @@ import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.peers.Eth2Peer;
 import tech.pegasys.teku.networking.eth2.peers.PeerStatus;
+import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException;
 import tech.pegasys.teku.networking.eth2.rpc.core.InvalidResponseException;
 import tech.pegasys.teku.networking.eth2.rpc.core.RpcException;
 import tech.pegasys.teku.networking.p2p.peer.DisconnectReason;
@@ -249,7 +252,18 @@ public class PeerSync {
                         final Optional<List<BlobSidecar>> blobSidecars =
                             blobSidecarListener.getReceivedBlobSidecars(block.getSlot());
                         final Optional<SignedExecutionPayloadEnvelope> executionPayload =
-                            executionPayloadListener.getReceivedExecutionPayload(block.getRoot());
+                            executionPayloadListener.getReceivedExecutionPayload(block.getSlot());
+                        if (executionPayload.isPresent()
+                            && !executionPayload
+                                .get()
+                                .getBeaconBlockRoot()
+                                .equals(block.getRoot())) {
+                          // Importing the block without it would only fail later, on the next
+                          // block, with a reason that does not get the peer disconnected
+                          return SafeFuture.failedFuture(
+                              new ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException(
+                                  peer, ENVELOPE_NOT_FOR_BLOCK_AT_SLOT));
+                        }
                         return importBlock(block, blobSidecars, executionPayload);
                       });
 

@@ -586,7 +586,7 @@ public class SyncSourceBatchTest {
   }
 
   @Test
-  void shouldDropExecutionPayloadsAndMarkInconsistentWhenNoBlocksWereReturned() {
+  void shouldDropExecutionPayloadsWithoutPenaltyWhenNoBlocksWereReturned() {
     final int batchCount = 5;
     final Batch batch = createBatch(gloasSlot, batchCount);
     batch.requestMoreBlocks(() -> {});
@@ -594,12 +594,13 @@ public class SyncSourceBatchTest {
     receiveExecutionPayloads(batch, unexpectedExecutionPayloads(gloasSlot, batchCount));
     receiveBlocks(batch);
 
-    // with no block returned, no envelope after the last block returned is tolerated
+    // with no block returned the batch is complete, so no follow-up request can be made to fetch
+    // more envelopes to discard
     assertThat(batch.isComplete()).isTrue();
     assertThat(batch.isEmpty()).isTrue();
     assertThat(batch.getExecutionPayloadsByBlockRoot()).isEmpty();
-    verify(conflictResolutionStrategy).reportInconsistentBatch(batch, getSyncSource(batch));
-    verify(conflictResolutionStrategy, never()).reportInvalidBatch(any(), any());
+    verifyNoInteractions(conflictResolutionStrategy);
+    assertThat(syncSources.get(batch)).hasSize(1);
   }
 
   @Test

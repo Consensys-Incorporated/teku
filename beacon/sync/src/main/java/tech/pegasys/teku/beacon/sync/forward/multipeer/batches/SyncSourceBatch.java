@@ -567,6 +567,8 @@ public class SyncSourceBatch implements Batch {
    * more of them than blocks returned: the peer may have cut the blocks response short, or imported
    * a new block in between, and the follow-up request fetches them again with their blocks. The cap
    * keeps what a peer can make the batch download and discard in proportion to the blocks it gets.
+   * When no block is returned at all there is no cap: the batch is then complete and makes no
+   * follow-up request, so a single response's envelopes are all a peer can make it discard.
    */
   private void pruneUnexpectedExecutionPayloads(
       final List<SignedBeaconBlock> newBlocks,
@@ -596,7 +598,7 @@ public class SyncSourceBatch implements Batch {
             .map(SignedExecutionPayloadEnvelope::getSlotAndBlockRoot)
             .toList();
     if (unexpectedAfterLastNewBlock < unexpectedExecutionPayloads.size()
-        || unexpectedAfterLastNewBlock > newBlocks.size()) {
+        || (!newBlocks.isEmpty() && unexpectedAfterLastNewBlock > newBlocks.size())) {
       LOG.debug(
           "Marking batch inconsistent because unexpected execution payload envelopes {} were received with {} blocks",
           unexpectedSlotsAndBlockRoots,

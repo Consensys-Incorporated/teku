@@ -23,6 +23,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.beacon.sync.forward.singlepeer.PeerSync.MAX_THROTTLED_REQUESTS;
+import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 
 import java.util.ArrayList;
@@ -699,7 +700,7 @@ public class PeerSyncTest extends AbstractSyncTest {
   }
 
   @Test
-  void sync_doesNotImportExecutionPayloadForAnotherBlockAtTheSameSlot() {
+  void sync_stopSyncIfPeerSendsExecutionPayloadForAnotherBlockAtTheSameSlot() {
     when(recentChainData.getFinalizedEpoch()).thenReturn(GLOAS_FORK_EPOCH);
     final UInt64 gloasSecondSlot = gloasFirstSlot.plus(1);
     withGloasPeerHeadSlot();
@@ -712,29 +713,55 @@ public class PeerSyncTest extends AbstractSyncTest {
 
     final SafeFuture<PeerSyncResult> syncFuture = peerSync.sync(peer);
     assertThat(syncFuture).isNotDone();
-    when(recentChainData.getFinalizedEpoch()).thenReturn(gloasPeerFinalizedEpoch);
 
-    final List<SignedBeaconBlock> blocks =
-        randomBlocksAtSlots(gloasSecondSlot, gloasPeerSlotsAhead);
-    final List<SignedExecutionPayloadEnvelope> executionPayloads =
-        new ArrayList<>(
-            blocks.stream()
-                .map(dataStructureUtil::randomSignedExecutionPayloadEnvelopeForBlock)
-                .toList());
-    // the envelope at the first block's slot is for another block
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(gloasSecondSlot);
+    // the envelope at the block's slot is for another block
     final SignedExecutionPayloadEnvelope executionPayloadForAnotherBlock =
         dataStructureUtil.randomSignedExecutionPayloadEnvelope(gloasSecondSlot.longValue());
-    executionPayloads.set(0, executionPayloadForAnotherBlock);
-    completeRequestWithExecutionPayloads(executionPayloadsRequestFuture, executionPayloads);
-    completeRequestWithBlocks(blocksRequestFuture, blocks);
+    completeRequestWithExecutionPayloads(
+        executionPayloadsRequestFuture, List.of(executionPayloadForAnotherBlock));
 
-    verify(executionPayloadManager, never())
-        .importExecutionPayload(executionPayloadForAnotherBlock, false);
-    executionPayloads.stream()
-        .skip(1)
-        .forEach(
-            executionPayload ->
-                verify(executionPayloadManager).importExecutionPayload(executionPayload, false));
+    verify(peer).requestBlocksByRange(any(), any(), blockResponseListenerArgumentCaptor.capture());
+    blockResponseListenerArgumentCaptor
+        .getValue()
+        .onResponse(block)
+        .propagateExceptionTo(blocksRequestFuture);
+
+    assertThat(syncFuture).isCompletedWithValue(PeerSyncResult.INVALID_RESPONSE);
+    verify(peer).disconnectCleanly(any());
+    verify(blockImporter, never()).importBlock(any());
+    verify(executionPayloadManager, never()).importExecutionPayload(any(), anyBoolean());
+  }
+
+  @Test
+  void sync_doNotDisconnectWhenBlobSidecarValidationFailsLocally() {
+    when(recentChainData.getFinalizedEpoch()).thenReturn(DENEB_FORK_EPOCH);
+    when(blobSidecarManager.isAvailabilityRequiredAtSlot(any())).thenReturn(true);
+    withDenebPeerHeadSlot();
+
+    final SafeFuture<Void> blobSidecarsRequestFuture = new SafeFuture<>();
+    when(peer.requestBlocksByRange(any(), any(), any())).thenReturn(new SafeFuture<>());
+    when(peer.requestBlobSidecarsByRange(any(), any(), any()))
+        .thenReturn(blobSidecarsRequestFuture);
+
+    final SafeFuture<PeerSyncResult> syncFuture = peerSync.sync(peer);
+    assertThat(syncFuture).isNotDone();
+
+    // the KZG library failing is reported with the library's error as the cause, which is not the
+    // peer's fault
+    final IllegalStateException localFailure = new IllegalStateException("KZG library failure");
+    blobSidecarsRequestFuture.completeExceptionally(
+        new BlobSidecarsResponseInvalidResponseException(
+            peer,
+            BlobSidecarsResponseInvalidResponseException.InvalidResponseType
+                .BLOB_SIDECAR_KZG_VERIFICATION_FAILED,
+            localFailure));
+
+    // left to the sync manager as an unexpected error, like any other local failure
+    assertThatSafeFuture(syncFuture)
+        .isCompletedExceptionallyWith(BlobSidecarsResponseInvalidResponseException.class)
+        .hasRootCause(localFailure);
+    verify(peer, never()).disconnectCleanly(any());
   }
 
   @Test

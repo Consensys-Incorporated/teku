@@ -29,7 +29,8 @@ public class ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException
   public enum InvalidResponseType {
     ENVELOPE_SLOT_NOT_IN_RANGE("Envelope slot not in requested range"),
     ENVELOPE_SLOT_NOT_GREATER_THAN_PREVIOUS_ENVELOPE_SLOT(
-        "Envelope slot not greater than previous envelope slot");
+        "Envelope slot not greater than previous envelope slot"),
+    ENVELOPE_NOT_FOR_BLOCK_AT_SLOT("Envelope not for the block returned at its slot");
 
     private final String description;
 
