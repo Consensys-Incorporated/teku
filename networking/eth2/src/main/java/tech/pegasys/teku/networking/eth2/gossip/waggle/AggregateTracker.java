@@ -330,6 +330,12 @@ public class AggregateTracker {
   }
 
   @VisibleForTesting
+  boolean hasPeerEntry(final AggregateId id, final NodeId peer) {
+    final TrackedAggregate aggregate = aggregates.get(id);
+    return aggregate != null && aggregate.existingPeer(peer).isPresent();
+  }
+
+  @VisibleForTesting
   long getHeldChunks(final AggregateId id) {
     final TrackedAggregate aggregate = aggregates.get(id);
     return aggregate == null ? 0 : aggregate.have();
@@ -540,7 +546,8 @@ public class AggregateTracker {
   /**
    * The chunks requested from the peer are requested elsewhere. What we know about the peer is kept
    * for as long as the aggregate is tracked, as Lighthouse does: if it comes back, it still counts
-   * what it got from us, and a chunk sent again would be penalised.
+   * what it got from us, and a chunk sent again would be penalised. A peer that carries nothing of
+   * the aggregate is forgotten at the next clean up.
    */
   private void onPeerUnsubscribed(final NodeId peer) {
     if (peers.remove(peer) == null) {
@@ -1172,6 +1179,7 @@ public class AggregateTracker {
               aggregate.getMeasurement().ended("expired", "timeout");
               return true;
             });
+    aggregates.values().forEach(aggregate -> aggregate.forgetIdlePeersExcept(peers.keySet()));
     held.keySet().removeIf(key -> !isTrackedSlot(key.slot(), now));
     namedBy.keySet().removeIf(key -> !isTrackedSlot(key.slot(), now));
   }

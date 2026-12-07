@@ -852,6 +852,29 @@ class AggregateTrackerTest {
   }
 
   @Test
+  void aPeerThatLeftCarryingNothingOfAnAggregateIsForgottenAtCleanUp() {
+    network.disconnect(us, peer3);
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+    // Past the push phase, peer3 is only told we hold the aggregate
+    network.advance(1_000);
+    network.connect(us, peer3);
+    network.pump();
+    assertThat(framesTo(peer3)).isNotEmpty();
+    assertThat(chunksTo(peer3)).isEmpty();
+
+    network.disconnect(us, peer3);
+    network.disconnect(us, peer1);
+    // Into the next slot, past a clean up, with the aggregate still in its window
+    network.advance(SLOT_MILLIS);
+    assertThat(node.tracker.isTracking(aggregate.id())).isTrue();
+
+    assertThat(node.tracker.hasPeerEntry(aggregate.id(), peer3)).isFalse();
+    // What peer1 holds is kept, should it come back
+    assertThat(node.tracker.hasPeerEntry(aggregate.id(), peer1)).isTrue();
+  }
+
+  @Test
   void whatAPeerHoldsOfAnAggregateIsKeptWhenItComesBackAfterACleanUp() {
     network.disconnect(us, peer2);
     network.disconnect(us, peer3);

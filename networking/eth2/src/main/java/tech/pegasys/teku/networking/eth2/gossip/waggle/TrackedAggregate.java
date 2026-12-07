@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
+import java.util.Set;
 import java.util.function.LongSupplier;
 import java.util.stream.IntStream;
 import org.apache.logging.log4j.LogManager;
@@ -291,6 +292,10 @@ final class TrackedAggregate {
      */
     private long pushRefused;
 
+    boolean carriesNothing() {
+      return sentTo == 0 && receivedFrom == 0 && !toldUsHave && !banned && pushes == 0;
+    }
+
     /** It told us it has chunks, or sent us one: it holds the header, from us or another peer. */
     boolean showedHeader() {
       return (toldUsHave && has != 0) || receivedFrom != 0;
@@ -433,6 +438,16 @@ final class TrackedAggregate {
 
   Optional<AggregatePeer> existingPeer(final NodeId peerId) {
     return Optional.ofNullable(peers.get(peerId));
+  }
+
+  /**
+   * Forgets the peers that are gone and carry nothing we must remember should they come back:
+   * nothing sent either way, nothing they told us, no ban and no push.
+   */
+  void forgetIdlePeersExcept(final Set<NodeId> current) {
+    peers
+        .entrySet()
+        .removeIf(entry -> !current.contains(entry.getKey()) && entry.getValue().carriesNothing());
   }
 
   void banPeer(final NodeId peerId) {
