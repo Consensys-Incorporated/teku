@@ -29,6 +29,12 @@ public class BlockValidator {
     return blockGossipValidator.validate(block, true);
   }
 
+  /** See {@link BlockGossipValidator#validateProposerSignature(SignedBeaconBlock)} */
+  public SafeFuture<InternalValidationResult> validateProposerSignature(
+      final SignedBeaconBlock block) {
+    return blockGossipValidator.validateProposerSignature(block);
+  }
+
   public BlockBroadcastValidator initiateBroadcastValidation(
       final SignedBeaconBlock block, final BroadcastValidationLevel validationLevel) {
     return BlockBroadcastValidator.create(block, blockGossipValidator, validationLevel);
