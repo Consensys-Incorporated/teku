@@ -575,8 +575,9 @@ class AggregateTrackerTest {
 
     final List<SentChunk> pushed = chunksTo(peer2);
     assertThat(pushed).hasSize(TOTAL_PROOF_CHUNKS);
-    // Pushed in one go, before any frame with the header was written: each carries it
-    assertThat(pushed).allMatch(SentChunk::withHeader);
+    // Pushed in one go: the first carries the header
+    assertThat(pushed.getFirst().withHeader()).isTrue();
+    assertThat(pushed).filteredOn(SentChunk::withHeader).hasSize(1);
   }
 
   // ---- Announcing -------------------------------------------------------------------------------
@@ -787,23 +788,42 @@ class AggregateTrackerTest {
   // ---- Frames that fail or are lost ------------------------------------------------------------
 
   @Test
-  void chunksCarryTheHeaderUntilAFrameWithItWasWritten() {
+  void onlyTheFirstChunkHandedToAPeerCarriesTheHeader() {
     network.disconnect(us, peer2);
     network.disconnect(us, peer3);
-    // The first frame with the header is refused; the frames queued after it are not
+
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+
+    assertThat(chunksTo(peer1)).hasSize(TOTAL_PROOF_CHUNKS);
+    assertThat(chunksTo(peer1)).filteredOn(SentChunk::withHeader).hasSize(1);
+    assertThat(chunksTo(peer1).getFirst().withHeader()).isTrue();
+  }
+
+  @Test
+  void theChunksSentAfterARefusedFrameWithTheHeaderAreServedAgainWithIt() {
+    network.disconnect(us, peer2);
+    network.disconnect(us, peer3);
+    // The frame with the header is refused; the frames queued after it, without it, are not
     final AtomicBoolean refusedOne = new AtomicBoolean();
     network.hub.refuseFrames(
         frame ->
             frame.to().equals(peer1)
                 && network.util.decode(frame).withHeader()
                 && refusedOne.compareAndSet(false, true));
-
     node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
     network.pump();
-
     assertThat(refusedOne).isTrue();
-    assertThat(chunksTo(peer1)).hasSize(TOTAL_PROOF_CHUNKS - 1);
-    assertThat(chunksTo(peer1)).first().isEqualTo(chunk(chunksTo(peer1).getFirst().index(), true));
+    final int sentBefore = chunksTo(peer1).size();
+    assertThat(chunksTo(peer1)).noneMatch(SentChunk::withHeader);
+
+    // The peer dropped those chunks, as it holds no header, and asks for them
+    announce(peer1, 0, allChunks());
+
+    final List<SentChunk> served = chunksTo(peer1).subList(sentBefore, chunksTo(peer1).size());
+    assertThat(served).hasSize(TOTAL_PROOF_CHUNKS);
+    assertThat(served.getFirst().withHeader()).isTrue();
+    assertThat(node.penalties).isEmpty();
   }
 
   @Test

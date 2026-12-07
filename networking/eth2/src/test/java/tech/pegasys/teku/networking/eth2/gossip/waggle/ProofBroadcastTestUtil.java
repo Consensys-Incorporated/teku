@@ -22,11 +22,13 @@ import static tech.pegasys.teku.spec.datastructures.operations.versions.pq.proof
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Random;
+import java.util.Set;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
@@ -235,6 +237,8 @@ class ProofBroadcastTestUtil {
 
   private record Direction(NodeId from, NodeId to, AggregateId id) {}
 
+  private record Receiver(NodeId node, AggregateId id) {}
+
   /**
    * The obligations Lighthouse penalises, over every frame a run carried: no sender sent a peer the
    * same chunk of an aggregate twice, let its announced {@code have} shrink, or requested a chunk
@@ -242,6 +246,8 @@ class ProofBroadcastTestUtil {
    */
   void assertSendersKeptTheirObligations(final List<Frame> frames) {
     final Map<Direction, Long> chunksSent = new HashMap<>();
+    final Map<Direction, Long> dropped = new HashMap<>();
+    final Set<Receiver> sentHeader = new HashSet<>();
     final Map<Direction, Long> announced = new HashMap<>();
     for (final Frame frame : frames) {
       final Decoded decoded = decode(frame);
@@ -249,10 +255,22 @@ class ProofBroadcastTestUtil {
       final long sentBefore = chunksSent.getOrDefault(direction, 0L);
       if (decoded.chunkIndex().isPresent()) {
         final int index = decoded.chunkIndex().getAsInt();
-        assertThat(sentBefore & bit(index))
+        // A chunk sent without the header to a node nobody sent the header to was dropped, and
+        // nothing of a dropped message counts: it may be sent again
+        final long droppedBefore = dropped.getOrDefault(direction, 0L);
+        assertThat(sentBefore & ~droppedBefore & bit(index))
             .describedAs("%s sent chunk %s to %s twice", frame.from(), index, frame.to())
             .isZero();
         chunksSent.put(direction, sentBefore | bit(index));
+        final Receiver receiver = new Receiver(frame.to(), decoded.id());
+        if (decoded.withHeader()) {
+          sentHeader.add(receiver);
+        }
+        dropped.put(
+            direction,
+            decoded.withHeader() || sentHeader.contains(receiver)
+                ? droppedBefore & ~bit(index)
+                : droppedBefore | bit(index));
       }
       if (decoded.have().isPresent()) {
         final long have = decoded.have().get();

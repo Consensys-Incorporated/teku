@@ -239,12 +239,31 @@ final class TrackedAggregate {
 
     /**
      * It announced a non-empty {@code have}, sent us a valid chunk, or a frame of ours with the
-     * header was written to it. Not when such a frame is only handed to the network: our sends
-     * complete later, and a frame with the header can be refused while the smaller ones after it go
-     * through. A chunk we send it carries the header unless this is set; an extra header costs
-     * bytes, while a missing one gets the chunk dropped.
+     * header was handed to the network for it, as the note counts it and Lighthouse does. A chunk
+     * we send it carries the header unless this is set. Undone if that frame is refused.
      */
     private boolean knowsHeader;
+
+    /**
+     * The frame of ours with the header not known to be written yet, or 0. Waggle refuses a frame
+     * (its queue to the peer being full) only after it was handed over, and the smaller frames
+     * handed over after it can still go through: the peer then drops their chunks, as it holds no
+     * header. A refusal is reported before any frame handed over after it is written.
+     */
+    private int headerFrame;
+
+    /** The chunks handed over without the header since {@code headerFrame}. */
+    private long relyingOnHeader;
+
+    /** The chunks handed over without the header whose header frame was refused, in flight. */
+    private long headerRefused;
+
+    /**
+     * Chunks written to the peer without the header, after the frame with it was refused: it may
+     * have dropped them, and a request for them is served again. They are not pushed again, as it
+     * may hold them, if it got the header from another peer first.
+     */
+    private long mayHaveDropped;
 
     boolean knows(final int index) {
       return isSet(knownChunks(), index);
@@ -291,6 +310,9 @@ final class TrackedAggregate {
 
   /** When to request again, after a request could not be queued for its peer. */
   private long requestRetryAt = NEVER;
+
+  /** The number of frames we handed to the network about the aggregate, which tells them apart. */
+  private int frames;
 
   private PqMeasurement.WaggleTracking measurement = PqMeasurement.WaggleTracking.NOOP;
 
@@ -415,6 +437,9 @@ final class TrackedAggregate {
               aggregatePeer.knowsHeader =
                   (aggregatePeer.toldUsHave && aggregatePeer.has != 0)
                       || aggregatePeer.receivedFrom != 0;
+              aggregatePeer.headerFrame = 0;
+              aggregatePeer.relyingOnHeader = 0;
+              aggregatePeer.headerRefused = 0;
             });
   }
 
@@ -644,9 +669,18 @@ final class TrackedAggregate {
     final Optional<Bytes> metadata =
         announce ? Optional.of(encodedMetadata(have, request)) : Optional.empty();
 
+    final int frame = ++frames;
     if (withChunk) {
       aggregatePeer.sentTo |= bit(chunkIndex);
+      aggregatePeer.mayHaveDropped &= ~bit(chunkIndex);
       context.listener().onChunkSent();
+      if (withHeader) {
+        aggregatePeer.knowsHeader = true;
+        aggregatePeer.headerFrame = frame;
+        aggregatePeer.relyingOnHeader = 0;
+      } else if (aggregatePeer.headerFrame != 0) {
+        aggregatePeer.relyingOnHeader |= bit(chunkIndex);
+      }
     }
     if (announce) {
       aggregatePeer.announcedTo = true;
@@ -656,15 +690,24 @@ final class TrackedAggregate {
         .sender()
         .send(peerId, objectId, metadata, pieces)
         .finish(
-            () -> onSendWritten(peerId, withHeader),
-            error -> onSendFailed(peerId, chunkIndex, request, announce, error));
+            () -> onSendWritten(peerId, frame, chunkIndex),
+            error -> onSendFailed(peerId, frame, chunkIndex, request, announce, error));
     return true;
   }
 
   /** The stream delivers in order, so the peer has the header before anything we write next. */
-  private void onSendWritten(final NodeId peerId, final boolean withHeader) {
-    if (withHeader) {
-      existingPeer(peerId).ifPresent(aggregatePeer -> aggregatePeer.knowsHeader = true);
+  private void onSendWritten(final NodeId peerId, final int frame, final int chunkIndex) {
+    final AggregatePeer aggregatePeer = peers.get(peerId);
+    if (aggregatePeer == null) {
+      return;
+    }
+    if (frame == aggregatePeer.headerFrame) {
+      aggregatePeer.headerFrame = 0;
+      aggregatePeer.relyingOnHeader = 0;
+    }
+    if (chunkIndex >= 0 && isSet(aggregatePeer.headerRefused, chunkIndex)) {
+      aggregatePeer.headerRefused &= ~bit(chunkIndex);
+      aggregatePeer.mayHaveDropped |= bit(chunkIndex);
     }
   }
 
@@ -677,6 +720,7 @@ final class TrackedAggregate {
    */
   private void onSendFailed(
       final NodeId peerId,
+      final int frame,
       final int chunkIndex,
       final long request,
       final boolean announce,
@@ -688,8 +732,16 @@ final class TrackedAggregate {
       return;
     }
     final long now = context.clock().getAsLong();
+    if (frame == aggregatePeer.headerFrame) {
+      aggregatePeer.knowsHeader = false;
+      aggregatePeer.headerFrame = 0;
+      aggregatePeer.headerRefused |= aggregatePeer.relyingOnHeader;
+      aggregatePeer.relyingOnHeader = 0;
+    }
     if (chunkIndex >= 0) {
       aggregatePeer.sentTo &= ~bit(chunkIndex);
+      aggregatePeer.relyingOnHeader &= ~bit(chunkIndex);
+      aggregatePeer.headerRefused &= ~bit(chunkIndex);
     }
     if (announce) {
       aggregatePeer.announcedTo = false;
@@ -741,7 +793,9 @@ final class TrackedAggregate {
       final long ours = have();
       // Served right away, and never twice
       for (int i = 0; i < TOTAL_PROOF_CHUNKS; i++) {
-        if (isSet(request, i) && chunks[i].isValid() && !isSet(aggregatePeer.sentTo, i)) {
+        if (isSet(request, i)
+            && chunks[i].isValid()
+            && (!isSet(aggregatePeer.sentTo, i) || isSet(aggregatePeer.mayHaveDropped, i))) {
           send(peerId, ours, 0, i);
         }
       }

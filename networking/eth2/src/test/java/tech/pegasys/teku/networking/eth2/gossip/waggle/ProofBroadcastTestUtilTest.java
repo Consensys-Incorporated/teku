@@ -54,8 +54,15 @@ class ProofBroadcastTestUtilTest {
     assertThatThrownBy(
             () ->
                 util.assertSendersKeptTheirObligations(
-                    List.of(chunk(3, Optional.empty()), chunk(3, Optional.empty()))))
+                    List.of(chunk(0, true), chunk(3, false), chunk(3, false))))
         .hasMessageContaining("twice");
+  }
+
+  @Test
+  void aChunkDroppedForWantOfTheHeaderMayBeSentAgain() {
+    assertThatCode(
+            () -> util.assertSendersKeptTheirObligations(List.of(chunk(3, false), chunk(3, true))))
+        .doesNotThrowAnyException();
   }
 
   @Test
@@ -91,6 +98,16 @@ class ProofBroadcastTestUtilTest {
         aggregate.id().sszSerialize(),
         metadata,
         Optional.of(util.piece(aggregate, index, false)));
+  }
+
+  private Frame chunk(final int index, final boolean withHeader) {
+    return new Frame(
+        from,
+        to,
+        "topic",
+        aggregate.id().sszSerialize(),
+        Optional.empty(),
+        Optional.of(util.piece(aggregate, index, withHeader)));
   }
 
   private Frame metadata(final long have, final long request) {
