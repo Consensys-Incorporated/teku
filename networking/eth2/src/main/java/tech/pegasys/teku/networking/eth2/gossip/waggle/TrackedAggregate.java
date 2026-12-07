@@ -82,6 +82,19 @@ final class TrackedAggregate {
       LongSupplier clock,
       AggregateTrackerListener listener) {}
 
+  /**
+   * A frame of ours with the header in flight to a peer, and the chunks handed over to it without
+   * the header after that frame and before the next one with it.
+   */
+  private static final class HeaderFrame {
+    private final int frame;
+    private long relying;
+
+    private HeaderFrame(final int frame) {
+      this.frame = frame;
+    }
+  }
+
   /** What we have of the header of the aggregate. */
   sealed interface HeaderState permits Unknown, Verifying, Held {}
 
@@ -247,24 +260,20 @@ final class TrackedAggregate {
     /**
      * It announced a non-empty {@code have}, sent us a valid chunk, or a frame of ours with the
      * header was handed to the network for it, as the note counts it and Lighthouse does. A chunk
-     * we send it carries the header unless this is set. Undone if that frame is refused, unless the
-     * peer showed it holds the header by then.
+     * we send it carries the header unless this is set. Undone once every such frame in flight is
+     * refused, unless the peer showed it holds the header by then.
      */
     private boolean knowsHeader;
 
     /**
-     * The frame of ours with the header not known to be written yet, or 0. Waggle refuses a frame
-     * (its queue to the peer being full) only after it was handed over, and the smaller frames
-     * handed over after it can still go through: the peer then drops their chunks, as it holds no
-     * header. A refusal is reported before any frame handed over after it is written.
+     * Our frames with the header not known to be written yet, oldest first, none once one is
+     * written. Waggle refuses a frame (its queue to the peer being full) only after it was handed
+     * over, and the smaller frames handed over after it can still go through: the peer then drops
+     * their chunks, unless a frame with the header reached it before them. A refusal is reported
+     * before any frame handed over after it is written. A second one is in flight when the peer
+     * told us it holds no chunk while the first was.
      */
-    private int headerFrame;
-
-    /**
-     * The chunks handed over without the header since the first of our frames with the header still
-     * in flight, {@code headerFrame} being the last of them.
-     */
-    private long relyingOnHeader;
+    private final List<HeaderFrame> headerFrames = new ArrayList<>();
 
     /** The chunks handed over without the header whose header frame was refused, in flight. */
     private long headerRefused;
@@ -458,8 +467,7 @@ final class TrackedAggregate {
             aggregatePeer -> {
               aggregatePeer.announcedTo = false;
               aggregatePeer.knowsHeader = aggregatePeer.showedHeader();
-              aggregatePeer.headerFrame = 0;
-              aggregatePeer.relyingOnHeader = 0;
+              aggregatePeer.headerFrames.clear();
               aggregatePeer.headerRefused = 0;
               aggregatePeer.pushRefused = 0;
             });
@@ -703,11 +711,10 @@ final class TrackedAggregate {
       aggregatePeer.sentTo |= bit(chunkIndex);
       aggregatePeer.mayHaveDropped &= ~bit(chunkIndex);
       if (withHeader) {
-        // The chunks that rely on a frame with the header still in flight rely on this one too
         aggregatePeer.knowsHeader = true;
-        aggregatePeer.headerFrame = frame;
-      } else if (aggregatePeer.headerFrame != 0) {
-        aggregatePeer.relyingOnHeader |= bit(chunkIndex);
+        aggregatePeer.headerFrames.add(new HeaderFrame(frame));
+      } else if (!aggregatePeer.headerFrames.isEmpty()) {
+        aggregatePeer.headerFrames.getLast().relying |= bit(chunkIndex);
       }
     }
     if (announce) {
@@ -732,9 +739,9 @@ final class TrackedAggregate {
     if (aggregatePeer == null) {
       return;
     }
-    if (frame == aggregatePeer.headerFrame) {
-      aggregatePeer.headerFrame = 0;
-      aggregatePeer.relyingOnHeader = 0;
+    // The peer holds the header before every frame handed over after this one
+    if (aggregatePeer.headerFrames.stream().anyMatch(headerFrame -> headerFrame.frame == frame)) {
+      aggregatePeer.headerFrames.clear();
     }
     if (chunkIndex >= 0 && isSet(aggregatePeer.headerRefused, chunkIndex)) {
       aggregatePeer.headerRefused &= ~bit(chunkIndex);
@@ -742,6 +749,32 @@ final class TrackedAggregate {
       if (!aggregatePeer.showedHeader()) {
         aggregatePeer.mayHaveDropped |= bit(chunkIndex);
       }
+    }
+  }
+
+  /**
+   * The chunks that relied on a refused frame with the header rely on the one before it, if one is
+   * still in flight; else no header reached the peer before them, and it dropped them. The peer
+   * holds the header as long as a frame with it is in flight, or if it showed us it holds it, from
+   * another peer.
+   */
+  private static void onHeaderFrameFailed(final AggregatePeer aggregatePeer, final int frame) {
+    final List<HeaderFrame> headerFrames = aggregatePeer.headerFrames;
+    for (int i = 0; i < headerFrames.size(); i++) {
+      final HeaderFrame refused = headerFrames.get(i);
+      if (refused.frame != frame) {
+        continue;
+      }
+      headerFrames.remove(i);
+      if (i > 0) {
+        headerFrames.get(i - 1).relying |= refused.relying;
+      } else if (!aggregatePeer.showedHeader()) {
+        aggregatePeer.headerRefused |= refused.relying;
+      }
+      if (headerFrames.isEmpty()) {
+        aggregatePeer.knowsHeader = aggregatePeer.showedHeader();
+      }
+      return;
     }
   }
 
@@ -767,18 +800,10 @@ final class TrackedAggregate {
       return;
     }
     final long now = context.clock().getAsLong();
-    if (frame == aggregatePeer.headerFrame) {
-      aggregatePeer.headerFrame = 0;
-      // It may hold the header all the same, from another peer, as what it showed us tells
-      aggregatePeer.knowsHeader = aggregatePeer.showedHeader();
-      if (!aggregatePeer.knowsHeader) {
-        aggregatePeer.headerRefused |= aggregatePeer.relyingOnHeader;
-      }
-      aggregatePeer.relyingOnHeader = 0;
-    }
+    onHeaderFrameFailed(aggregatePeer, frame);
     if (chunkIndex >= 0) {
       aggregatePeer.sentTo &= ~bit(chunkIndex);
-      aggregatePeer.relyingOnHeader &= ~bit(chunkIndex);
+      aggregatePeer.headerFrames.forEach(headerFrame -> headerFrame.relying &= ~bit(chunkIndex));
       aggregatePeer.headerRefused &= ~bit(chunkIndex);
     }
     if (push) {

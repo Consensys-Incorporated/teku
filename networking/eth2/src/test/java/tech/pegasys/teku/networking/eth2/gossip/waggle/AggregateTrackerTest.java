@@ -1083,6 +1083,73 @@ class AggregateTrackerTest {
   }
 
   @Test
+  void theChunksBetweenARefusedFrameWithTheHeaderAndAWrittenOneAreServedAgain() {
+    final List<Integer> notPushed = twoHeaderFramesInFlightToPeer1();
+    // The first frame with the header is refused, the second one is written
+    network.hub.failQueued(
+        frame ->
+            frame.to().equals(peer1)
+                && network.util.decode(frame).withHeader()
+                && network.util.decode(frame).chunkIndex().getAsInt() != notPushed.getFirst());
+    network.hub.release(peer1);
+    network.pump();
+    final List<SentChunk> written = chunksTo(peer1);
+    assertThat(written.getLast()).isEqualTo(chunk(notPushed.getFirst(), true));
+
+    // It dropped the chunks written before the header reached it, and asks for one again
+    announce(peer1, bits(notPushed.getFirst()), bits(written.getFirst().index()));
+
+    assertThat(chunksTo(peer1))
+        .hasSize(written.size() + 1)
+        .last()
+        .isEqualTo(chunk(written.getFirst().index(), false));
+  }
+
+  @Test
+  void theChunksAWrittenFrameBroughtTheHeaderForAreNotServedAgainWhenALaterOneIsRefused() {
+    final List<Integer> notPushed = twoHeaderFramesInFlightToPeer1();
+    // The second frame with the header is refused, the first one is written
+    network.hub.failQueued(
+        frame ->
+            frame.to().equals(peer1)
+                && network.util.decode(frame).chunkIndex().getAsInt() == notPushed.getFirst());
+    network.hub.release(peer1);
+    network.pump();
+    final List<SentChunk> written = chunksTo(peer1);
+    assertThat(written.getFirst().withHeader()).isTrue();
+
+    // A request that crossed the chunks in flight: they reached it with the header, and are not
+    // sent twice
+    announce(peer1, 0, bits(written.get(1).index()));
+
+    assertThat(chunksTo(peer1)).hasSize(written.size());
+  }
+
+  /**
+   * Publishes with every frame to peer1 held, the first chunk to it with the header. Then peer1,
+   * having lost the header, asks for a chunk it was not pushed, served with the header again: two
+   * frames with the header in flight. Returns two chunks not pushed to it, the first one asked for.
+   */
+  private List<Integer> twoHeaderFramesInFlightToPeer1() {
+    network.hub.stall(peer1);
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+    final Set<Integer> pushed = new HashSet<>();
+    network.hub.getSent().stream()
+        .filter(frame -> frame.to().equals(peer1))
+        .forEach(frame -> network.util.decode(frame).chunkIndex().ifPresent(pushed::add));
+    final List<Integer> notPushed =
+        IntStream.range(0, TOTAL_PROOF_CHUNKS)
+            .filter(index -> !pushed.contains(index))
+            .limit(2)
+            .boxed()
+            .toList();
+    assertThat(notPushed).hasSize(2);
+    announce(peer1, 0, bits(notPushed.getFirst()));
+    return notPushed;
+  }
+
+  @Test
   void aChunkIsNotPushedAgainToAPeerThatRefusedIt() {
     network.disconnect(us, peer2);
     network.disconnect(us, peer3);
