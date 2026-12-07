@@ -1,6 +1,17 @@
 ---
 name: Trivy
 
+# Trivy scans through the shared workflow in Consensys-Incorporated/github-actions. Findings are
+# uploaded to GitHub code scanning (Security tab).
+# - trivy: the repository, on push, pull request and nightly.
+# - trivy-image: the published Docker images, nightly: the jdk25 and jdk27 variants of the
+#   `develop` (master) and `latest` (final release) tags, with gradle/trivyignore.txt. Unfixed
+#   findings are reported too.
+#
+# Each image uploads under its own `trivy-<tag>` category. A category is an alert stream: two
+# uploads sharing one would overwrite each other's results, and renaming one leaves the alerts of
+# the old stream open, because nothing uploads to it again. Keep these names stable.
+
 on:
   push:
     branches:
@@ -20,11 +31,35 @@ jobs:
       actions: read
       contents: read
       security-events: write
-    uses: Consensys-Incorporated/github-actions/.github/workflows/trivy.yml@d7118b7e3733bac9a7f92f05f02f18c73892d5ad # 2.2.0
+    uses: Consensys-Incorporated/github-actions/.github/workflows/trivy.yml@9f524b06cf3e6b299381fff1e40b7f73bdfe27e2 # 2.3.0
     with:
       # Only the scheduled scan notifies Slack, so only it needs the security
       # environment (which holds SLACK_WEBHOOK). Pull request branches can't
       # deploy to that environment here; other runs use none.
+      environment: ${{ github.event_name == 'schedule' && 'security' || '' }}
+    secrets:
+      SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }} # value from the security environment
+
+  trivy-image:
+    name: trivy-image (${{ matrix.tag }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [develop-jdk25, develop-jdk27, latest-jdk25, latest-jdk27]
+    uses: Consensys-Incorporated/github-actions/.github/workflows/trivy.yml@9f524b06cf3e6b299381fff1e40b7f73bdfe27e2 # 2.3.0
+    with:
+      scan-type: image
+      image-ref: consensys/teku:${{ matrix.tag }}
+      scanners: vuln
+      ignore-unfixed: false
+      trivyignores: gradle/trivyignore.txt
+      category: trivy-${{ matrix.tag }}
+      timeout: 10m
       environment: ${{ github.event_name == 'schedule' && 'security' || '' }}
     secrets:
       SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }} # value from the security environment

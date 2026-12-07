@@ -19,6 +19,6 @@ jobs:
   workflow-audit:
     permissions:
       contents: read
-    uses: Consensys-Incorporated/github-actions/.github/workflows/workflow-audit.yml@d7118b7e3733bac9a7f92f05f02f18c73892d5ad # 2.2.0
+    uses: Consensys-Incorporated/github-actions/.github/workflows/workflow-audit.yml@9f524b06cf3e6b299381fff1e40b7f73bdfe27e2 # 2.3.0
     with:
       report-only: true

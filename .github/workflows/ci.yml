@@ -225,7 +225,7 @@ jobs:
           gradle-cache-write: 'true'
       - name: Determine Teku version
         id: projectDetails
-        uses: ./.github/actions/get-project-version
+        uses: Consensys-Incorporated/github-actions/java-get-project-version@9f524b06cf3e6b299381fff1e40b7f73bdfe27e2 # 2.3.0
       - name: Compute reference test cache key
         id: ref-cache-key
         shell: bash

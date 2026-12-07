@@ -17,7 +17,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Run renovatebot
-        uses: Consensys-Incorporated/github-actions/renovatebot@d7118b7e3733bac9a7f92f05f02f18c73892d5ad # 2.2.0
+        uses: Consensys-Incorporated/github-actions/renovatebot@9f524b06cf3e6b299381fff1e40b7f73bdfe27e2 # 2.3.0
         with:
           GH_APP_ID: ${{ secrets.RENOVATE_APP_ID }}
           GH_PRIVATE_KEY: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
