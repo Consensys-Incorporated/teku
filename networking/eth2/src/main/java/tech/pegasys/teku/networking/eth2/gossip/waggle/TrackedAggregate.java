@@ -233,7 +233,8 @@ final class TrackedAggregate {
     /**
      * It announced a non-empty {@code have}, sent us a valid chunk, or a frame of ours with the
      * header was handed to the network for it, as the note counts it and Lighthouse does. A chunk
-     * we send it carries the header unless this is set. Undone if that frame is refused.
+     * we send it carries the header unless this is set. Undone if that frame is refused, unless the
+     * peer showed it holds the header by then.
      */
     private boolean knowsHeader;
 
@@ -245,7 +246,10 @@ final class TrackedAggregate {
      */
     private int headerFrame;
 
-    /** The chunks handed over without the header since {@code headerFrame}. */
+    /**
+     * The chunks handed over without the header since the first of our frames with the header still
+     * in flight, {@code headerFrame} being the last of them.
+     */
     private long relyingOnHeader;
 
     /** The chunks handed over without the header whose header frame was refused, in flight. */
@@ -263,6 +267,11 @@ final class TrackedAggregate {
      * sends fail at once would otherwise be the least busy and be chosen again every time.
      */
     private long pushRefused;
+
+    /** It told us it has chunks, or sent us one: it holds the header, from us or another peer. */
+    boolean showedHeader() {
+      return (toldUsHave && has != 0) || receivedFrom != 0;
+    }
 
     boolean knows(final int index) {
       return isSet(knownChunks(), index);
@@ -434,9 +443,7 @@ final class TrackedAggregate {
         .ifPresent(
             aggregatePeer -> {
               aggregatePeer.announcedTo = false;
-              aggregatePeer.knowsHeader =
-                  (aggregatePeer.toldUsHave && aggregatePeer.has != 0)
-                      || aggregatePeer.receivedFrom != 0;
+              aggregatePeer.knowsHeader = aggregatePeer.showedHeader();
               aggregatePeer.headerFrame = 0;
               aggregatePeer.relyingOnHeader = 0;
               aggregatePeer.headerRefused = 0;
@@ -682,9 +689,9 @@ final class TrackedAggregate {
       aggregatePeer.sentTo |= bit(chunkIndex);
       aggregatePeer.mayHaveDropped &= ~bit(chunkIndex);
       if (withHeader) {
+        // The chunks that rely on a frame with the header still in flight rely on this one too
         aggregatePeer.knowsHeader = true;
         aggregatePeer.headerFrame = frame;
-        aggregatePeer.relyingOnHeader = 0;
       } else if (aggregatePeer.headerFrame != 0) {
         aggregatePeer.relyingOnHeader |= bit(chunkIndex);
       }
@@ -717,7 +724,10 @@ final class TrackedAggregate {
     }
     if (chunkIndex >= 0 && isSet(aggregatePeer.headerRefused, chunkIndex)) {
       aggregatePeer.headerRefused &= ~bit(chunkIndex);
-      aggregatePeer.mayHaveDropped |= bit(chunkIndex);
+      // A peer that holds the header kept it, and serving it again would be a duplicate
+      if (!aggregatePeer.showedHeader()) {
+        aggregatePeer.mayHaveDropped |= bit(chunkIndex);
+      }
     }
   }
 
@@ -744,9 +754,12 @@ final class TrackedAggregate {
     }
     final long now = context.clock().getAsLong();
     if (frame == aggregatePeer.headerFrame) {
-      aggregatePeer.knowsHeader = false;
       aggregatePeer.headerFrame = 0;
-      aggregatePeer.headerRefused |= aggregatePeer.relyingOnHeader;
+      // It may hold the header all the same, from another peer, as what it showed us tells
+      aggregatePeer.knowsHeader = aggregatePeer.showedHeader();
+      if (!aggregatePeer.knowsHeader) {
+        aggregatePeer.headerRefused |= aggregatePeer.relyingOnHeader;
+      }
       aggregatePeer.relyingOnHeader = 0;
     }
     if (chunkIndex >= 0) {

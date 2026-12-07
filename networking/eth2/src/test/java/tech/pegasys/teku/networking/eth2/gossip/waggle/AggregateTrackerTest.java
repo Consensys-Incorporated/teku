@@ -915,6 +915,62 @@ class AggregateTrackerTest {
   }
 
   @Test
+  void aPeerThatShowedItHoldsTheHeaderIsNotSentItAgainWhenTheFrameWithItIsRefused() {
+    network.disconnect(us, peer2);
+    network.disconnect(us, peer3);
+    network.hub.stall(peer1);
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+    // It got the header from another peer, and tells us it has a chunk
+    announce(peer1, bits(63), 0);
+    network.hub.failQueued(
+        frame -> frame.to().equals(peer1) && network.util.decode(frame).withHeader());
+    network.hub.release(peer1);
+    network.pump();
+    final List<SentChunk> written = chunksTo(peer1);
+    assertThat(written).hasSize(TOTAL_PROOF_CHUNKS - 1).noneMatch(SentChunk::withHeader);
+
+    // It asks for one of the chunks written to it: it was not dropped, as the peer holds the header
+    announce(peer1, bits(63), bits(written.getFirst().index()));
+
+    assertThat(chunksTo(peer1)).isEqualTo(written);
+  }
+
+  @Test
+  void theChunksAfterARefusedFrameWithTheHeaderAreServedAgainThoughAnotherHeaderFrameFollowed() {
+    // Each chunk is pushed to two of the three peers
+    network.hub.stall(peer1);
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+    final Set<Integer> pushed = new HashSet<>();
+    network.hub.getSent().stream()
+        .filter(frame -> frame.to().equals(peer1))
+        .forEach(frame -> network.util.decode(frame).chunkIndex().ifPresent(pushed::add));
+    final int notPushed =
+        IntStream.range(0, TOTAL_PROOF_CHUNKS)
+            .filter(index -> !pushed.contains(index))
+            .findFirst()
+            .orElseThrow();
+    // It lost the header, and asks for a chunk it was not pushed: served with the header again
+    announce(peer1, 0, bits(notPushed));
+    // Neither frame with the header gets to it
+    network.hub.failQueued(
+        frame -> frame.to().equals(peer1) && network.util.decode(frame).withHeader());
+    network.hub.release(peer1);
+    network.pump();
+    final List<SentChunk> written = chunksTo(peer1);
+    assertThat(written).hasSize(pushed.size() - 1).noneMatch(SentChunk::withHeader);
+
+    // It dropped the chunks written to it, for want of the header, and asks for one again
+    announce(peer1, 0, bits(written.getFirst().index()));
+
+    assertThat(chunksTo(peer1))
+        .hasSize(written.size() + 1)
+        .last()
+        .isEqualTo(chunk(written.getFirst().index(), true));
+  }
+
+  @Test
   void aChunkIsNotPushedAgainToAPeerThatRefusedIt() {
     network.disconnect(us, peer2);
     network.disconnect(us, peer3);

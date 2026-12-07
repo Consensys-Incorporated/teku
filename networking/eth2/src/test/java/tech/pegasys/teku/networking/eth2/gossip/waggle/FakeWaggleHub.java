@@ -79,6 +79,21 @@ class FakeWaggleHub {
     this.refused = refused;
   }
 
+  /**
+   * Queued frames matching this fail and are dropped, as Waggle refuses a frame after accepting the
+   * send, on its own thread.
+   */
+  void failQueued(final Predicate<Frame> failed) {
+    queue.removeIf(
+        queued -> {
+          if (!failed.test(queued.frame())) {
+            return false;
+          }
+          queued.written().completeExceptionally(new IllegalStateException("Queue full"));
+          return true;
+        });
+  }
+
   /** Frames to the node stay queued, and so in flight, until it is released. */
   void stall(final NodeId node) {
     stalled.add(node);
