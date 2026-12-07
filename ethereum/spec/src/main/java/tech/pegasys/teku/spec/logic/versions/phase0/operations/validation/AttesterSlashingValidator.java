@@ -36,7 +36,7 @@ public class AttesterSlashingValidator
   private final BeaconStateAccessors beaconStateAccessors;
   private final AttestationUtil attestationUtil;
 
-  AttesterSlashingValidator(
+  protected AttesterSlashingValidator(
       final Predicates predicates,
       final BeaconStateAccessors beaconStateAccessors,
       final AttestationUtil attestationUtil) {
@@ -72,22 +72,31 @@ public class AttesterSlashingValidator
             check(
                 attestationUtil.isValidIndexedAttestation(fork, state, attestation2).isSuccessful(),
                 AttesterSlashingInvalidReason.ATTESTATION_2_INVALID),
-        () -> {
-          boolean slashedAny = false;
+        () -> checkSlashesAnyone(state, attesterSlashing, slashedIndicesCaptor));
+  }
 
-          Set<UInt64> intersectingIndices = attesterSlashing.getIntersectingValidatorIndices();
+  /**
+   * Checks that the slashing slashes at least one validator, and captures each one. Every
+   * intersecting index must be a known validator.
+   */
+  protected Optional<OperationInvalidReason> checkSlashesAnyone(
+      final BeaconState state,
+      final AttesterSlashing attesterSlashing,
+      final SlashedIndicesCaptor slashedIndicesCaptor) {
+    boolean slashedAny = false;
 
-          for (UInt64 index : intersectingIndices) {
-            if (predicates.isSlashableValidator(
-                state.getValidators().get(index.intValue()),
-                beaconStateAccessors.getCurrentEpoch(state))) {
-              slashedIndicesCaptor.captureSlashedValidatorIndex(index);
-              slashedAny = true;
-            }
-          }
+    Set<UInt64> intersectingIndices = attesterSlashing.getIntersectingValidatorIndices();
 
-          return check(slashedAny, AttesterSlashingInvalidReason.NO_ONE_SLASHED);
-        });
+    for (UInt64 index : intersectingIndices) {
+      if (predicates.isSlashableValidator(
+          state.getValidators().get(index.intValue()),
+          beaconStateAccessors.getCurrentEpoch(state))) {
+        slashedIndicesCaptor.captureSlashedValidatorIndex(index);
+        slashedAny = true;
+      }
+    }
+
+    return check(slashedAny, AttesterSlashingInvalidReason.NO_ONE_SLASHED);
   }
 
   public enum AttesterSlashingInvalidReason implements OperationInvalidReason {

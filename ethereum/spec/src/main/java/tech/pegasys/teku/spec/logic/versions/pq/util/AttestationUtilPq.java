@@ -238,29 +238,15 @@ public class AttestationUtilPq extends AttestationUtilGloas {
       final BeaconState state,
       final IndexedAttestation indexedAttestation,
       final BLSSignatureVerifier signatureVerifier) {
-    if (!(indexedAttestation instanceof IndexedAttestationPq indexedAttestationPq)) {
-      return AttestationProcessingResult.invalid("Expected a PQ indexed attestation");
+    final AttestationProcessingResult indicesResult =
+        validateAttestingIndices(state, indexedAttestation);
+    if (!indicesResult.isSuccessful()) {
+      return indicesResult;
     }
+    final IndexedAttestationPq indexedAttestationPq = (IndexedAttestationPq) indexedAttestation;
     final List<UInt64> indices = indexedAttestationPq.getAttestingIndices().asListUnboxed();
-    if (indices.isEmpty()) {
-      return AttestationProcessingResult.invalid("Attesting indices must not be empty");
-    }
-    if (indices.size()
-        > (long) specConfigPq.getMaxValidatorsPerCommittee()
-            * specConfigPq.getMaxCommitteesPerSlotPq()) {
-      return AttestationProcessingResult.invalid("Too many attesting indices");
-    }
     final List<Bytes32> pubkeys = new ArrayList<>(indices.size());
-    UInt64 lastIndex = null;
     for (final UInt64 index : indices) {
-      if (lastIndex != null && index.isLessThanOrEqualTo(lastIndex)) {
-        return AttestationProcessingResult.invalid("Attesting indices are not sorted and unique");
-      }
-      lastIndex = index;
-      if (index.isGreaterThanOrEqualTo(state.getValidators().size())) {
-        return AttestationProcessingResult.invalid(
-            "Attesting indices include non-existent validator");
-      }
       pubkeys.add(((ValidatorPq) state.getValidators().get(index.intValue())).getXmssPublicKey());
     }
     final AttestationData data = indexedAttestationPq.getData();
@@ -275,6 +261,38 @@ public class AttestationUtilPq extends AttestationUtilGloas {
             Bytes32.wrap(miscHelpers.computeSigningRoot(data, domain)));
     if (!starkProofVerifier.verifyAggregates(List.of(statement), indexedAttestationPq.getProof())) {
       return AttestationProcessingResult.invalid("Attestation proof is invalid");
+    }
+    return AttestationProcessingResult.SUCCESSFUL;
+  }
+
+  /**
+   * The checks of is_valid_indexed_attestation that come before the STARK proof: the attesting
+   * indices are 1 to the maximum in number, sorted, unique and known validators.
+   */
+  public AttestationProcessingResult validateAttestingIndices(
+      final BeaconState state, final IndexedAttestation indexedAttestation) {
+    if (!(indexedAttestation instanceof IndexedAttestationPq indexedAttestationPq)) {
+      return AttestationProcessingResult.invalid("Expected a PQ indexed attestation");
+    }
+    final List<UInt64> indices = indexedAttestationPq.getAttestingIndices().asListUnboxed();
+    if (indices.isEmpty()) {
+      return AttestationProcessingResult.invalid("Attesting indices must not be empty");
+    }
+    if (indices.size()
+        > (long) specConfigPq.getMaxValidatorsPerCommittee()
+            * specConfigPq.getMaxCommitteesPerSlotPq()) {
+      return AttestationProcessingResult.invalid("Too many attesting indices");
+    }
+    UInt64 lastIndex = null;
+    for (final UInt64 index : indices) {
+      if (lastIndex != null && index.isLessThanOrEqualTo(lastIndex)) {
+        return AttestationProcessingResult.invalid("Attesting indices are not sorted and unique");
+      }
+      lastIndex = index;
+      if (index.isGreaterThanOrEqualTo(state.getValidators().size())) {
+        return AttestationProcessingResult.invalid(
+            "Attesting indices include non-existent validator");
+      }
     }
     return AttestationProcessingResult.SUCCESSFUL;
   }
