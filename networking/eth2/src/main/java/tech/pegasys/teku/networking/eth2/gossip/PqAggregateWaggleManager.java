@@ -20,6 +20,9 @@ import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.eventthread.AsyncRunnerEventThread;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
+import tech.pegasys.teku.networking.eth2.gossip.encoding.GossipEncoding;
+import tech.pegasys.teku.networking.eth2.gossip.topics.GossipTopicName;
+import tech.pegasys.teku.networking.eth2.gossip.topics.GossipTopics;
 import tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker;
 import tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTrackerChain;
 import tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTrackerListener;
@@ -51,6 +54,7 @@ public class PqAggregateWaggleManager implements GossipManager {
   private final Spec spec;
   private final RecentChainData recentChainData;
   private final Bytes4 forkDigest;
+  private final String topic;
   private final WaggleNetwork waggleNetwork;
   private final AggregateTrackerChain chain;
   private final AggregateTracker.PeerPenalizer penalizer;
@@ -75,6 +79,9 @@ public class PqAggregateWaggleManager implements GossipManager {
     this.spec = spec;
     this.recentChainData = recentChainData;
     this.forkDigest = forkDigest;
+    this.topic =
+        GossipTopics.getTopic(
+            forkDigest, GossipTopicName.BEACON_AGGREGATE_AND_PROOF, GossipEncoding.SSZ_SNAPPY);
     this.waggleNetwork = waggleNetwork;
     this.chain = chain;
     this.penalizer = penalizer;
@@ -133,27 +140,27 @@ public class PqAggregateWaggleManager implements GossipManager {
         .filter(__ -> validatableAttestation.markGossiped())
         .ifPresent(
             signedAggregate -> {
-              if (!subscribed) {
-                LOG.debug(
-                    "Not publishing aggregate of slot {}: not subscribed to the Waggle topic",
-                    signedAggregate.getMessage().getAggregate().getData().getSlot());
-                return;
-              }
               final PqMeasurement.Handoff handoff = PqMeasurement.handoff();
               final SignedAggregateHeader signedHeader = toSignedHeader(spec, signedAggregate);
               final Bytes proof = signedAggregate.getMessage().getProof();
-              tracker.publish(
-                  signedHeader,
-                  proof,
+              final PqMeasurement.Publication publication =
                   PqMeasurement.isEnabled()
                       ? PqMeasurement.wagglePublication(
-                          tracker.getTopic(),
+                          topic,
                           signedHeader.getMessage().getAggregatorIndex(),
                           signedHeader.getMessage().hashTreeRoot(),
                           PqMeasurement.Vote.of(signedAggregate.getMessage().getAggregate()),
                           proof,
                           handoff)
-                      : PqMeasurement.Publication.NOOP);
+                      : PqMeasurement.Publication.NOOP;
+              if (!subscribed) {
+                LOG.debug(
+                    "Not publishing aggregate of slot {}: not subscribed to the Waggle topic",
+                    signedAggregate.getMessage().getAggregate().getData().getSlot());
+                publication.noTopic();
+                return;
+              }
+              tracker.publish(signedHeader, proof, publication);
             });
   }
 

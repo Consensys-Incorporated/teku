@@ -1015,6 +1015,11 @@ public class AggregateTracker {
       final PqMeasurement.Publication publication) {
     final long now = now();
     final AggregateId id = schemas.getAggregateIdSchema().of(signedHeader.getMessage());
+    if (!subscribed) {
+      LOG.debug("Not publishing aggregate {}, as the topic is not subscribed to", id);
+      publication.noTopic();
+      return;
+    }
     if (!isTrackedSlot(id.getSlot(), now)) {
       LOG.debug("Not publishing aggregate {}, as its tracking window is over", id);
       publication.returned(Optional.of("other"));

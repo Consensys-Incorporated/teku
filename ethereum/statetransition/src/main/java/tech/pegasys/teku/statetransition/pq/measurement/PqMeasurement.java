@@ -853,7 +853,9 @@ public final class PqMeasurement {
             + " aggregate to the tracker's event thread. Result in AggregateTracker.onPublish:"
             + " accepted when the tracker holds the header and every chunk, before anything is"
             + " sent; failed other when the slot's tracking window is over or the header of"
-            + " another aggregate of the slot and aggregator is held, and nothing is disseminated.");
+            + " another aggregate of the slot and aggregator is held, and nothing is disseminated;"
+            + " failed no_topic at stage local, with no invocation, when the topic is not"
+            + " subscribed to, in onNewAggregate or onPublish.");
     publish.put("acceptance", "origin_admission");
     publish.put(
         "origin_dispatch",
@@ -1322,16 +1324,31 @@ public final class PqMeasurement {
      * Without a publish call, it failed locally with encode_error.
      */
     public void returned(final Optional<String> failureReason) {
+      close(
+          failureReason.isEmpty()
+              ? "accepted"
+              : failureReason.get().equals("duplicate") ? "duplicate_suppressed" : "failed",
+          failureReason,
+          invoked);
+    }
+
+    /**
+     * Over Waggle: the aggregate's topic is not subscribed to, so no tracker took it. It failed
+     * locally, with no_topic, before any publish call.
+     */
+    public void noTopic() {
+      close("failed", Optional.of("no_topic"), Optional.empty());
+    }
+
+    /** Emits the record, with the time of the publish call, if one was made. */
+    private void close(
+        final String outcome, final Optional<String> failureReason, final Optional<Time> called) {
       if (session == null) {
         return;
       }
       final Time closed = session.now();
       // jvm-libp2p writes the payload to a peer before its publish future completes
       session.forgetDispatch(this);
-      final String outcome =
-          failureReason.isEmpty()
-              ? "accepted"
-              : failureReason.get().equals("duplicate") ? "duplicate_suppressed" : "failed";
       final Point dispatch;
       final Time returned;
       synchronized (this) {
@@ -1342,19 +1359,19 @@ public final class PqMeasurement {
         returned = resultAt == null ? closed : resultAt;
         // A suppressed or local publication sends nothing
         dispatch =
-            invoked.isEmpty() || outcome.equals("duplicate_suppressed")
+            called.isEmpty() || outcome.equals("duplicate_suppressed")
                 ? Missing.NOT_REACHED
                 : originDispatch;
       }
       final Map<String, Object> result = new LinkedHashMap<>();
       result.put("outcome", outcome);
-      result.put("stage", invoked.isPresent() ? "network" : "local");
+      result.put("stage", called.isPresent() ? "network" : "local");
       result.put("at", session.toData(returned));
       failureReason.ifPresent(reason -> result.put("reason", reason));
       final Map<String, Object> data = new LinkedHashMap<>();
       data.put("message", message);
       data.put("publication", session.ref(id));
-      data.put("invoked", session.toData(invoked.<Point>map(t -> t).orElse(Missing.NOT_REACHED)));
+      data.put("invoked", session.toData(called.<Point>map(t -> t).orElse(Missing.NOT_REACHED)));
       data.put("origin_dispatch", session.toData(dispatch));
       operationId.ifPresent(operation -> data.put("operation", session.ref(operation)));
       handoff.ifPresent(time -> data.put("handoff", session.toData(time)));
@@ -1374,7 +1391,7 @@ public final class PqMeasurement {
           data,
           outcome.equals("failed") ? failureReason : Optional.empty());
       // Without a publish call, the duty's aggregate wasn't published
-      invoked.ifPresent(
+      called.ifPresent(
           invokedAt ->
               vote.committeeIndex()
                   .ifPresent(

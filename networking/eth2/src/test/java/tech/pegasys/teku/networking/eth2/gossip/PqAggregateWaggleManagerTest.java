@@ -14,6 +14,7 @@
 package tech.pegasys.teku.networking.eth2.gossip;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.InstanceOfAssertFactories.MAP;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -22,9 +23,15 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.metrics.prometheus.PrometheusMetricsSystem;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,7 +43,11 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunnerFactory;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
+import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvent;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvents;
+import tech.pegasys.teku.infrastructure.telemetry.TimePoint;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.encoding.GossipEncoding;
@@ -62,6 +73,8 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadca
 import tech.pegasys.teku.spec.datastructures.type.SszXmssSignatureSchema;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurementMetrics;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
 class PqAggregateWaggleManagerTest {
@@ -98,6 +111,7 @@ class PqAggregateWaggleManagerTest {
   void tearDown() {
     // The metrics are registered in a registry all metrics systems share
     metricsSystem.shutdown();
+    PqMeasurement.stop();
   }
 
   @Test
@@ -187,6 +201,29 @@ class PqAggregateWaggleManagerTest {
   }
 
   @Test
+  void anAggregateNotPublishedWhileUnsubscribedIsReportedAsFailedLocallyForWantOfTheTopic() {
+    final List<TelemetryEvent> records = startMeasurement();
+
+    manager.onNewAggregate(
+        ValidatableAttestation.pqAggregateFromValidator(spec, signedAggregate()));
+    runEventThreads();
+
+    assertThat(records)
+        .extracting(TelemetryEvent::name)
+        .containsExactly("pq.aggregate_publication");
+    assertThat(records.getFirst().errorType()).contains("no_topic");
+    @SuppressWarnings("unchecked")
+    final Map<String, Object> published = (Map<String, Object>) records.getFirst().data();
+    assertThat(published).containsEntry("invoked", Map.of("missing", "not_reached"));
+    assertThat(published.get("message")).asInstanceOf(MAP).containsEntry("topic", topic);
+    assertThat(published.get("result"))
+        .asInstanceOf(MAP)
+        .containsEntry("outcome", "failed")
+        .containsEntry("stage", "local")
+        .containsEntry("reason", "no_topic");
+  }
+
+  @Test
   void theHeaderCommitsToTheProofWithTheAggregatesSignature() {
     final SignedAggregateAndProofPq signedAggregate = signedAggregate();
 
@@ -220,6 +257,47 @@ class PqAggregateWaggleManagerTest {
   /** A factory whose runners register their metrics, as on a running node. */
   private DefaultAsyncRunnerFactory realAsyncRunnerFactory() {
     return AsyncRunnerFactory.createDefault(new MetricTrackingExecutorFactory(metricsSystem));
+  }
+
+  private List<TelemetryEvent> startMeasurement() {
+    final List<TelemetryEvent> records = new ArrayList<>();
+    PqMeasurement.start(
+        new PqMeasurement.Context(
+            "pq-devnet",
+            Bytes32.ZERO,
+            UInt64.ZERO,
+            Duration.ofSeconds(12),
+            "test",
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty(),
+            Map.of(),
+            Optional.of(AggregateTracker.MEASURED_POLICY)),
+        new TelemetryEvents() {
+          @Override
+          public boolean isEnabled(final String family) {
+            return family.equals("pq");
+          }
+
+          @Override
+          public TimePoint now() {
+            final long now = System.nanoTime();
+            return new TimePoint("66666666-6666-4666-8666-666666666666", now, now);
+          }
+
+          @Override
+          public void publishContext(final TelemetryEvent context) {}
+
+          @Override
+          public void emit(final TelemetryEvent event) {
+            records.add(event);
+          }
+
+          @Override
+          public void close() {}
+        },
+        new PqMeasurementMetrics(new StubMetricsSystem()));
+    return records;
   }
 
   private void runEventThreads() {

@@ -272,6 +272,27 @@ class AggregateTrackerMeasurementTest {
   }
 
   @Test
+  void anAggregatePublishedWhileUnsubscribedIsReportedAsFailedLocallyForWantOfTheTopic() {
+    node.tracker.unsubscribe().finishStackTrace();
+    network.pump();
+
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof(), publication(aggregate));
+    network.pump();
+
+    assertThat(names()).containsExactly("pq.aggregate_publication");
+    assertThat(records.getFirst().errorType()).contains("no_topic");
+    final Map<String, Object> published = data(records.getFirst());
+    assertThat(published)
+        .containsEntry("invoked", Map.of("missing", "not_reached"))
+        .containsEntry("origin_dispatch", Map.of("missing", "not_reached"));
+    assertThat(map(published.get("result")))
+        .containsEntry("outcome", "failed")
+        .containsEntry("stage", "local")
+        .containsEntry("reason", "no_topic");
+    assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
+  }
+
+  @Test
   void anAggregateALocalAggregatorPublishesIsNoLongerReceived() {
     announce(peer1, bits(0));
 
