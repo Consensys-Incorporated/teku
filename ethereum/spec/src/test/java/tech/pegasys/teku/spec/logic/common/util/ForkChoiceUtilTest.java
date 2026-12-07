@@ -128,7 +128,7 @@ class ForkChoiceUtilTest {
         forkChoiceUtil.getAncestors(
             forkChoiceStrategy,
             chainBuilder.getChainHead().orElseThrow().getRoot(),
-            UInt64.ONE,
+            UInt64.ZERO,
             UInt64.ONE,
             UInt64.ZERO);
 
