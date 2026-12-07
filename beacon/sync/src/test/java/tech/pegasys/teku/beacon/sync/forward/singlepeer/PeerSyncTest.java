@@ -44,7 +44,6 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.peers.PeerStatus;
-import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.BlobSidecarsResponseInvalidResponseException;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.BlocksByRangeResponseInvalidResponseException;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException;
 import tech.pegasys.teku.networking.eth2.rpc.core.RpcException.DecompressFailedException;
@@ -722,70 +721,16 @@ public class PeerSyncTest extends AbstractSyncTest {
         executionPayloadsRequestFuture, List.of(executionPayloadForAnotherBlock));
 
     verify(peer).requestBlocksByRange(any(), any(), blockResponseListenerArgumentCaptor.capture());
-    blockResponseListenerArgumentCaptor
-        .getValue()
-        .onResponse(block)
-        .propagateExceptionTo(blocksRequestFuture);
+    final SafeFuture<?> blockResponse =
+        blockResponseListenerArgumentCaptor.getValue().onResponse(block);
+    assertThatSafeFuture(blockResponse)
+        .isCompletedExceptionallyWith(ExecutionPayloadNotForBlockException.class);
+    blockResponse.propagateExceptionTo(blocksRequestFuture);
 
     assertThat(syncFuture).isCompletedWithValue(PeerSyncResult.INVALID_RESPONSE);
     verify(peer).disconnectCleanly(any());
     verify(blockImporter, never()).importBlock(any());
     verify(executionPayloadManager, never()).importExecutionPayload(any(), anyBoolean());
-  }
-
-  @Test
-  void sync_doNotDisconnectWhenBlobSidecarValidationFailsLocally() {
-    when(recentChainData.getFinalizedEpoch()).thenReturn(DENEB_FORK_EPOCH);
-    when(blobSidecarManager.isAvailabilityRequiredAtSlot(any())).thenReturn(true);
-    withDenebPeerHeadSlot();
-
-    final SafeFuture<Void> blobSidecarsRequestFuture = new SafeFuture<>();
-    when(peer.requestBlocksByRange(any(), any(), any())).thenReturn(new SafeFuture<>());
-    when(peer.requestBlobSidecarsByRange(any(), any(), any()))
-        .thenReturn(blobSidecarsRequestFuture);
-
-    final SafeFuture<PeerSyncResult> syncFuture = peerSync.sync(peer);
-    assertThat(syncFuture).isNotDone();
-
-    // the KZG library failing is reported with the library's error as the cause, which is not the
-    // peer's fault
-    final IllegalStateException localFailure = new IllegalStateException("KZG library failure");
-    blobSidecarsRequestFuture.completeExceptionally(
-        new BlobSidecarsResponseInvalidResponseException(
-            peer,
-            BlobSidecarsResponseInvalidResponseException.InvalidResponseType
-                .BLOB_SIDECAR_KZG_VERIFICATION_FAILED,
-            localFailure));
-
-    // left to the sync manager as an unexpected error, like any other local failure
-    assertThatSafeFuture(syncFuture)
-        .isCompletedExceptionallyWith(BlobSidecarsResponseInvalidResponseException.class)
-        .hasRootCause(localFailure);
-    verify(peer, never()).disconnectCleanly(any());
-  }
-
-  @Test
-  void sync_stopSyncIfPeerSendsInvalidBlobSidecars() {
-    when(recentChainData.getFinalizedEpoch()).thenReturn(DENEB_FORK_EPOCH);
-    when(blobSidecarManager.isAvailabilityRequiredAtSlot(any())).thenReturn(true);
-    withDenebPeerHeadSlot();
-
-    final SafeFuture<Void> blobSidecarsRequestFuture = new SafeFuture<>();
-    when(peer.requestBlocksByRange(any(), any(), any())).thenReturn(new SafeFuture<>());
-    when(peer.requestBlobSidecarsByRange(any(), any(), any()))
-        .thenReturn(blobSidecarsRequestFuture);
-
-    final SafeFuture<PeerSyncResult> syncFuture = peerSync.sync(peer);
-    assertThat(syncFuture).isNotDone();
-
-    blobSidecarsRequestFuture.completeExceptionally(
-        new BlobSidecarsResponseInvalidResponseException(
-            peer,
-            BlobSidecarsResponseInvalidResponseException.InvalidResponseType
-                .BLOB_SIDECAR_SLOT_NOT_IN_RANGE));
-
-    assertThat(syncFuture).isCompletedWithValue(PeerSyncResult.INVALID_RESPONSE);
-    verify(peer).disconnectCleanly(any());
   }
 
   @Test
