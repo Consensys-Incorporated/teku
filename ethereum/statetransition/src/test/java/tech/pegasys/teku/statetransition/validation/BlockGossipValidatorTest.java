@@ -250,6 +250,29 @@ public class BlockGossipValidatorTest {
   }
 
   @TestTemplate
+  void validateProposerSignature_shouldAcceptCorrectlySignedBlock() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    final SignedBeaconBlock block =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+
+    assertThat(blockGossipValidator.validateProposerSignature(block))
+        .isCompletedWithValue(InternalValidationResult.ACCEPT);
+  }
+
+  @TestTemplate
+  void validateProposerSignature_shouldRejectInvalidSignature() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    final SignedBeaconBlock block =
+        SignedBeaconBlock.create(
+            spec,
+            storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock().getMessage(),
+            BLSTestUtil.randomSignature(0));
+
+    assertThat(blockGossipValidator.validateProposerSignature(block))
+        .isCompletedWithValue(InternalValidationResult.reject("Block signature is invalid"));
+  }
+
+  @TestTemplate
   void shouldRejectBlockWithParentUnavailableAndInvalidSignature() {
     final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
     storageSystem.chainUpdater().setCurrentSlot(nextSlot);

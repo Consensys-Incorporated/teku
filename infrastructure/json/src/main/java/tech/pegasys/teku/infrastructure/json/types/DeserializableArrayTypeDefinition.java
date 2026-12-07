@@ -102,6 +102,6 @@ public class DeserializableArrayTypeDefinition<ItemT, CollectionT extends Iterab
 
   @Override
   public int hashCode() {
-    return Objects.hash(itemType);
+    return Objects.hashCode(itemType);
   }
 }

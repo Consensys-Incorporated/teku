@@ -16,11 +16,14 @@ package tech.pegasys.teku.infrastructure.ssz.schema;
 import static com.google.common.base.Preconditions.checkArgument;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collector;
 import java.util.stream.Collectors;
 import tech.pegasys.teku.infrastructure.ssz.SszCollection;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
 import tech.pegasys.teku.infrastructure.ssz.SszMutableComposite;
+import tech.pegasys.teku.infrastructure.ssz.tree.SszNodeTemplate;
+import tech.pegasys.teku.infrastructure.ssz.tree.SszSuperNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNodeStore;
 
@@ -29,6 +32,27 @@ public interface SszCollectionSchema<
     extends SszCompositeSchema<SszCollectionT> {
 
   SszSchema<SszElementT> getElementSchema();
+
+  /**
+   * How the trees built by this schema hold their elements in supernodes, or empty when they never
+   * do.
+   */
+  default Optional<SszSuperNodeLayout> getSuperNodeLayout() {
+    return Optional.empty();
+  }
+
+  /**
+   * The template of one element as packed into the {@link SszSuperNode}s of this collection's tree.
+   * It describes a single element of fixed size and does not say that the collection uses
+   * supernodes, which is what {@link #getSuperNodeLayout()} tells: a collection without a layout,
+   * such as one of basic values packed into chunks, has a template all the same. The collection
+   * schema implementations memoize it; this default builds a new one per call.
+   *
+   * @throws IllegalArgumentException if the elements are not of fixed size
+   */
+  default SszNodeTemplate getSupernodeElementTemplate() {
+    return SszNodeTemplate.createFromType(getElementSchema());
+  }
 
   @Override
   default void storeChildNode(

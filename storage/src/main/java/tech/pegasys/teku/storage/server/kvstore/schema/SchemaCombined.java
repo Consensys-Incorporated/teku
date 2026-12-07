@@ -85,6 +85,15 @@ public interface SchemaCombined extends Schema {
 
   KvStoreColumn<UInt64, Bytes> getLightClientSyncCommitteesByPeriod();
 
+  /** Encoded state diff DAG node records by block root. */
+  KvStoreColumn<Bytes32, Bytes> getColumnStateDiffNodes();
+
+  /** Immutable supernode SSZ by supernode hash, shared by state diff DAG nodes. */
+  KvStoreColumn<Bytes32, Bytes> getColumnStateSupernodes();
+
+  /** Number of state diff DAG nodes referencing each supernode, by supernode hash. */
+  KvStoreColumn<Bytes32, UInt64> getColumnStateSupernodeRefCounts();
+
   // Variables
   KvStoreVariable<UInt64> getVariableGenesisTime();
 
@@ -110,15 +119,28 @@ public interface SchemaCombined extends Schema {
 
   KvStoreVariable<UInt64> getVariableLastDataColumnSidecarPrunedSlot();
 
+  KvStoreVariable<UInt64> getVariableLastDataColumnSidecarArchivedSlot();
+
   KvStoreVariable<Bytes32> getVariableLatestCanonicalBlockRoot();
 
   KvStoreVariable<UInt64> getVariableCustodyGroupCount();
+
+  KvStoreVariable<Bytes32> getVariableFastConfirmedRoot();
 
   KvStoreVariable<UInt64> getVariableEarliestBlockSlot();
 
   KvStoreVariable<DepositTreeSnapshot> getVariableFinalizedDepositSnapshot();
 
   KvStoreVariable<UInt64> getVariableFirstCustodyIncompleteSlot();
+
+  /** Marker recording that hot states are stored in the state diff DAG. */
+  KvStoreVariable<Bytes> getVariableStateDiffMode();
+
+  /**
+   * The first epoch whose finalized state an archive database with state diff storage serves from
+   * the DAG: the start of its retention window, or of its unbounded history.
+   */
+  KvStoreVariable<UInt64> getVariableStateDiffWindowStart();
 
   Map<String, KvStoreColumn<?, ?>> getColumnMap();
 
