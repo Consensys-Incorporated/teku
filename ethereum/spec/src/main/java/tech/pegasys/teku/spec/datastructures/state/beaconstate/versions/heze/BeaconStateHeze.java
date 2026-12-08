@@ -16,8 +16,11 @@ package tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
+import tech.pegasys.teku.spec.datastructures.state.versions.heze.BuilderPqRegistration;
+import tech.pegasys.teku.spec.datastructures.state.versions.heze.ValidatorPqRegistration;
 import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
 
 /**
@@ -25,6 +28,20 @@ import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
  * deposit_requests_start_index} (EIP-8015). Their accessors return empty values and log an error.
  */
 public interface BeaconStateHeze extends BeaconStateGloas {
+  static BeaconStateHeze required(final BeaconState state) {
+    if (state instanceof BeaconStateHeze heze) {
+      return heze;
+    }
+    throw new IllegalArgumentException("Expected a Heze state but got: " + state.getClass());
+  }
+
+  default SszList<ValidatorPqRegistration> getValidatorPqRegistrations() {
+    return getAny(getSchema().getFieldIndex(BeaconStateFields.VALIDATOR_PQ_REGISTRATIONS));
+  }
+
+  default SszList<BuilderPqRegistration> getBuilderPqRegistrations() {
+    return getAny(getSchema().getFieldIndex(BeaconStateFields.BUILDER_PQ_REGISTRATIONS));
+  }
 
   @Override
   default Eth1Data getEth1Data() {

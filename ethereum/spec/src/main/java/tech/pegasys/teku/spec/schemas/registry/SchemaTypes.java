@@ -85,6 +85,10 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDep
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequestSchema;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequestSchema;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequestSchema;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequestSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientBootstrapSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientFinalityUpdateSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientHeader;
@@ -121,6 +125,10 @@ import tech.pegasys.teku.spec.datastructures.state.versions.gloas.BuilderPending
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.BuilderPendingWithdrawal;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.BuilderPendingWithdrawalSchema;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.PayloadTimelinessCommitteeWindowSchema;
+import tech.pegasys.teku.spec.datastructures.state.versions.heze.BuilderPqRegistration;
+import tech.pegasys.teku.spec.datastructures.state.versions.heze.BuilderPqRegistrationSchema;
+import tech.pegasys.teku.spec.datastructures.state.versions.heze.ValidatorPqRegistration;
+import tech.pegasys.teku.spec.datastructures.state.versions.heze.ValidatorPqRegistrationSchema;
 
 public class SchemaTypes {
   // PHASE0
@@ -394,4 +402,23 @@ public class SchemaTypes {
       return MoreObjects.toStringHelper(this).add("name", name).toString();
     }
   }
+
+  // Heze
+  public static final SchemaId<ValidatorPqRegistrationRequestSchema>
+      VALIDATOR_PQ_REGISTRATION_REQUEST_SCHEMA = create("VALIDATOR_PQ_REGISTRATION_REQUEST_SCHEMA");
+  public static final SchemaId<SszListSchema<ValidatorPqRegistrationRequest, ?>>
+      VALIDATOR_PQ_REGISTRATION_REQUESTS_SCHEMA =
+          create("VALIDATOR_PQ_REGISTRATION_REQUESTS_SCHEMA");
+  public static final SchemaId<BuilderPqRegistrationRequestSchema>
+      BUILDER_PQ_REGISTRATION_REQUEST_SCHEMA = create("BUILDER_PQ_REGISTRATION_REQUEST_SCHEMA");
+  public static final SchemaId<SszListSchema<BuilderPqRegistrationRequest, ?>>
+      BUILDER_PQ_REGISTRATION_REQUESTS_SCHEMA = create("BUILDER_PQ_REGISTRATION_REQUESTS_SCHEMA");
+  public static final SchemaId<ValidatorPqRegistrationSchema> VALIDATOR_PQ_REGISTRATION_SCHEMA =
+      create("VALIDATOR_PQ_REGISTRATION_SCHEMA");
+  public static final SchemaId<SszListSchema<ValidatorPqRegistration, ?>>
+      VALIDATOR_PQ_REGISTRATIONS_SCHEMA = create("VALIDATOR_PQ_REGISTRATIONS_SCHEMA");
+  public static final SchemaId<BuilderPqRegistrationSchema> BUILDER_PQ_REGISTRATION_SCHEMA =
+      create("BUILDER_PQ_REGISTRATION_SCHEMA");
+  public static final SchemaId<SszListSchema<BuilderPqRegistration, ?>>
+      BUILDER_PQ_REGISTRATIONS_SCHEMA = create("BUILDER_PQ_REGISTRATIONS_SCHEMA");
 }

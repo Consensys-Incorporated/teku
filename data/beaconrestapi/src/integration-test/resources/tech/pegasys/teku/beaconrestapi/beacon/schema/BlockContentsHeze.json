@@ -7,7 +7,7 @@
       "$ref" : "#/components/schemas/BeaconBlockHeze"
     },
     "execution_payload_envelope" : {
-      "$ref" : "#/components/schemas/ExecutionPayloadEnvelope"
+      "$ref" : "#/components/schemas/ExecutionPayloadEnvelopeHeze"
     },
     "kzg_proofs" : {
       "type" : "array",

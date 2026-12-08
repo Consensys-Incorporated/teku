@@ -34,7 +34,6 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPrefere
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
-import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
@@ -283,7 +282,7 @@ public class ExecutionPayloadBidValidator {
    */
   public static boolean exitsBuilder(
       final ExecutionRequests parentExecutionRequests, final Builder builder) {
-    return ExecutionRequestsGloas.required(parentExecutionRequests).getBuilderExits().stream()
+    return parentExecutionRequests.getBuilderExits().stream()
         .anyMatch(
             request ->
                 request.getPubkey().equals(builder.getPublicKey())

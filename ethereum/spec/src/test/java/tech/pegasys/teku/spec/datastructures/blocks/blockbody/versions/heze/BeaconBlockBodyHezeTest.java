@@ -19,11 +19,14 @@ import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.common.BlockBodyFields;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 class BeaconBlockBodyHezeTest {
@@ -57,30 +60,66 @@ class BeaconBlockBodyHezeTest {
   @Test
   void builder_shouldNotRequireRemovedFields() {
     final BeaconBlockBody template = dataStructureUtil.randomBeaconBlockBody();
-
     final BeaconBlockBody body =
-        safeJoin(
-            schema.createBlockBody(
-                builder -> {
-                  builder
-                      .randaoReveal(template.getRandaoReveal())
-                      .graffiti(template.getGraffiti())
-                      .proposerSlashings(template.getProposerSlashings())
-                      .attesterSlashings(template.getAttesterSlashings())
-                      .attestations(template.getAttestations())
-                      .voluntaryExits(template.getVoluntaryExits())
-                      .syncAggregate(template.getOptionalSyncAggregate().orElseThrow())
-                      .blsToExecutionChanges(
-                          template.getOptionalBlsToExecutionChanges().orElseThrow())
-                      .signedExecutionPayloadBid(
-                          template.getOptionalSignedExecutionPayloadBid().orElseThrow())
-                      .payloadAttestations(template.getOptionalPayloadAttestations().orElseThrow())
-                      .parentExecutionRequests(
-                          template.getOptionalParentExecutionRequests().orElseThrow());
-                  return SafeFuture.COMPLETE;
-                }));
+        buildWithParentRequests(
+            template, template.getOptionalParentExecutionRequests().orElseThrow());
 
     assertThat(body.hashTreeRoot()).isEqualTo(template.hashTreeRoot());
+  }
+
+  @Test
+  void builder_shouldPreserveHezeParentRequestsIncludingPqRegistrations() {
+    final ExecutionRequests parentRequests = dataStructureUtil.randomExecutionRequests(UInt64.ZERO);
+    final BeaconBlockBody body =
+        buildWithParentRequests(dataStructureUtil.randomBeaconBlockBody(), parentRequests);
+
+    assertThat(parentRequests.getValidatorPqRegistrations()).isNotEmpty();
+    assertThat(parentRequests.getBuilderPqRegistrations()).isNotEmpty();
+    assertThat(body.getOptionalParentExecutionRequests()).contains(parentRequests);
+  }
+
+  @Test
+  void builder_shouldUpgradeGloasParentRequestsWithoutLosingLegacyRequests() {
+    final ExecutionRequests parentRequests =
+        new DataStructureUtil(TestSpecFactory.createMinimalGloas())
+            .randomExecutionRequests(UInt64.ZERO);
+    final BeaconBlockBody body =
+        buildWithParentRequests(dataStructureUtil.randomBeaconBlockBody(), parentRequests);
+    final ExecutionRequests converted = body.getOptionalParentExecutionRequests().orElseThrow();
+
+    assertThat(converted.getSchema())
+        .isEqualTo(
+            SchemaDefinitionsHeze.required(spec.getGenesisSchemaDefinitions())
+                .getExecutionRequestsSchema());
+    assertThat(converted.getDeposits()).isEqualTo(parentRequests.getDeposits());
+    assertThat(converted.getWithdrawals()).isEqualTo(parentRequests.getWithdrawals());
+    assertThat(converted.getConsolidations()).isEqualTo(parentRequests.getConsolidations());
+    assertThat(converted.getBuilderDeposits()).isEqualTo(parentRequests.getBuilderDeposits());
+    assertThat(converted.getBuilderExits()).isEqualTo(parentRequests.getBuilderExits());
+    assertThat(converted.getValidatorPqRegistrations()).isEmpty();
+    assertThat(converted.getBuilderPqRegistrations()).isEmpty();
+  }
+
+  private BeaconBlockBody buildWithParentRequests(
+      final BeaconBlockBody template, final ExecutionRequests parentRequests) {
+    return safeJoin(
+        schema.createBlockBody(
+            builder -> {
+              builder
+                  .randaoReveal(template.getRandaoReveal())
+                  .graffiti(template.getGraffiti())
+                  .proposerSlashings(template.getProposerSlashings())
+                  .attesterSlashings(template.getAttesterSlashings())
+                  .attestations(template.getAttestations())
+                  .voluntaryExits(template.getVoluntaryExits())
+                  .syncAggregate(template.getOptionalSyncAggregate().orElseThrow())
+                  .blsToExecutionChanges(template.getOptionalBlsToExecutionChanges().orElseThrow())
+                  .signedExecutionPayloadBid(
+                      template.getOptionalSignedExecutionPayloadBid().orElseThrow())
+                  .payloadAttestations(template.getOptionalPayloadAttestations().orElseThrow())
+                  .parentExecutionRequests(parentRequests);
+              return SafeFuture.COMPLETE;
+            }));
   }
 
   @Test

@@ -48,6 +48,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadSchema;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsSchema;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ExecutionRequestsSchemaHeze;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.Deposit;
@@ -285,8 +286,8 @@ public class BeaconBlockBodySchemaHezeImpl
   }
 
   @Override
-  public ExecutionRequestsSchema<?> getParentExecutionRequestsSchema() {
-    return (ExecutionRequestsSchema<?>)
+  public ExecutionRequestsSchemaHeze getParentExecutionRequestsSchema() {
+    return (ExecutionRequestsSchemaHeze)
         getChildSchema(getFieldIndex(BlockBodyFields.PARENT_EXECUTION_REQUESTS));
   }
 }
