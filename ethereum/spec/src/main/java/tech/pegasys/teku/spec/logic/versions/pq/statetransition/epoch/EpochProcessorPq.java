@@ -42,7 +42,7 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 /**
  * PQ epoch processing: no sync-committee updates; the aggregation-committee window and the
  * preregistration sweep follow the PTC window; pending deposits are matched by XMSS key and legacy
- * deposits create already-exited validators without consuming churn.
+ * deposits create already-exited validators.
  */
 public class EpochProcessorPq extends EpochProcessorGloas {
 
@@ -150,16 +150,12 @@ public class EpochProcessorPq extends EpochProcessorGloas {
         state, miscHelpersPq.computeDepositPubkey(deposit.getPubkeyBytes()));
   }
 
-  /** A legacy deposit's balance never becomes active, so it consumes no churn. */
-  @Override
-  protected boolean appliesWithoutChurn(final PendingDeposit deposit) {
-    return predicatesPq.isLegacyPubkey(deposit.getPubkeyBytes());
-  }
-
   /**
    * apply_pending_deposit, modified in PQ: deposits carry no signature, so a new validator is not
    * verified; a legacy deposit's validator is exited at once and is withdrawable after
    * MIN_VALIDATOR_WITHDRAWABILITY_DELAY.
+   *
+   * <p>A legacy deposit tops up a validator only if their withdrawal credentials are equal.
    */
   @Override
   public void applyPendingDeposits(final MutableBeaconState state, final PendingDeposit deposit) {
@@ -167,6 +163,14 @@ public class EpochProcessorPq extends EpochProcessorGloas {
     final Optional<Integer> existing =
         beaconStateAccessorsPq.getValidatorIndexByXmssKey(state, pubkey);
     if (existing.isPresent()) {
+      // Anyone can deposit for the XMSS key derived from a BLS key.
+      // So a legacy deposit with other withdrawal credentials is discarded.
+      if (predicatesPq.isLegacyPubkey(deposit.getPubkeyBytes())
+          && !deposit
+              .getWithdrawalCredentials()
+              .equals(state.getValidators().get(existing.get()).getWithdrawalCredentials())) {
+        return;
+      }
       beaconStateMutatorsPq.increaseBalance(state, existing.get(), deposit.getAmount());
       return;
     }
