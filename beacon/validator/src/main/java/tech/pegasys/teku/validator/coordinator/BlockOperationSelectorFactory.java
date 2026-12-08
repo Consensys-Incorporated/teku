@@ -328,7 +328,7 @@ public class BlockOperationSelectorFactory {
         bodyBuilder.randaoReveal(blockProductionContext.randaoReveal());
       }
 
-      // PQ has no eth1 data or deposits (EIP-8015)
+      // Heze has no eth1 data or deposits (EIP-8015)
       if (bodyBuilder.supportsEth1DataAndDeposits()) {
         final Eth1Data eth1Data = eth1DataCache.getEth1Vote(blockSlotState);
         bodyBuilder

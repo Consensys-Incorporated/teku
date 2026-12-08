@@ -30,6 +30,10 @@
       }, {
         "$ref" : "#/components/schemas/BeaconBlockGloas"
       }, {
+        "$ref" : "#/components/schemas/BlockContentsHeze"
+      }, {
+        "$ref" : "#/components/schemas/BeaconBlockHeze"
+      }, {
         "$ref" : "#/components/schemas/BlockContentsPq"
       }, {
         "$ref" : "#/components/schemas/BeaconBlockPq"

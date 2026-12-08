@@ -46,7 +46,7 @@ public interface BeaconBlockBodyBuilder {
     throw new UnsupportedOperationException("Only a PQ block reveals RANDAO with a VRF proof");
   }
 
-  /** PQ removes eth1 data and deposits (EIP-8015). */
+  /** {@code eth1_data} and {@code deposits} were removed in Heze (EIP-8015). */
   default Boolean supportsEth1DataAndDeposits() {
     return true;
   }

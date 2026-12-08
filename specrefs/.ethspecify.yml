@@ -57,8 +57,6 @@ specrefs:
       - IndexedAttestation#gloas
 
       # Not implemented: heze
-      - BeaconBlockBody#heze
-      - BeaconState#heze
       - ExecutionPayloadBid#heze
       - SignedExecutionPayloadBid#heze
       - BuilderPQRegistration#heze

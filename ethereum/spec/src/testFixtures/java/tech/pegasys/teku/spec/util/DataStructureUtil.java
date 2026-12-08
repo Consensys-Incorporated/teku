@@ -2480,7 +2480,8 @@ public final class DataStructureUtil {
       case DENEB -> stateBuilderDeneb(validatorCount, numItemsInSszLists);
       case ELECTRA -> stateBuilderElectra(validatorCount, numItemsInSszLists);
       case FULU -> stateBuilderFulu(validatorCount, numItemsInSszLists);
-      case GLOAS, HEZE -> stateBuilderGloas(validatorCount, builderCount, numItemsInSszLists);
+      case GLOAS -> stateBuilderGloas(validatorCount, builderCount, numItemsInSszLists);
+      case HEZE -> stateBuilderHeze(validatorCount, builderCount, numItemsInSszLists);
       case IZAR -> stateBuilderPq(validatorCount, builderCount, numItemsInSszLists);
     };
   }
@@ -2543,6 +2544,18 @@ public final class DataStructureUtil {
       final int defaultItemsInSSZLists) {
     return BeaconStateBuilderGloas.create(
         this, spec, defaultValidatorCount, defaultBuilderCount, defaultItemsInSSZLists);
+  }
+
+  public BeaconStateBuilderGloas stateBuilderHeze(
+      final int defaultValidatorCount,
+      final int defaultBuilderCount,
+      final int defaultItemsInSSZLists) {
+    return BeaconStateBuilderGloas.create(
+        this,
+        spec.forMilestone(SpecMilestone.HEZE),
+        defaultValidatorCount,
+        defaultBuilderCount,
+        defaultItemsInSSZLists);
   }
 
   public BeaconStateBuilderPq stateBuilderPq(

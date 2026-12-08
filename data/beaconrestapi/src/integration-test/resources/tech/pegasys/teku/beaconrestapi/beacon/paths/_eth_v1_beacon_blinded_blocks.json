@@ -41,6 +41,8 @@
             }, {
               "$ref" : "#/components/schemas/SignedBeaconBlockGloas"
             }, {
+              "$ref" : "#/components/schemas/SignedBeaconBlockHeze"
+            }, {
               "$ref" : "#/components/schemas/SignedBeaconBlockPq"
             } ]
           }

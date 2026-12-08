@@ -56,8 +56,7 @@ public abstract class AbstractBeaconStateBuilder<
   private SszBytes32Vector blockRoots;
   private SszBytes32Vector stateRoots;
   private SszPrimitiveList<Bytes32, SszBytes32> historicalRoots;
-  // PQ's state has none of the eth1 fields
-  private boolean hasEth1Fields;
+  // Heze's state has none of the eth1 fields (EIP-8015)
   private Eth1Data eth1Data;
   private SszList<Eth1Data> eth1DataVotes;
   private UInt64 eth1DepositIndex;
@@ -114,7 +113,8 @@ public abstract class AbstractBeaconStateBuilder<
                   state.getBlockRoots().setAll(blockRoots);
                   state.getStateRoots().setAll(stateRoots);
                   state.getHistoricalRoots().setAll(historicalRoots);
-                  if (hasEth1Fields) {
+                  // The Eth1 fields were removed in Heze (EIP-8015)
+                  if (hasEth1Fields()) {
                     state.setEth1Data(eth1Data);
                     state.getEth1DataVotes().setAll(eth1DataVotes);
                     state.setEth1DepositIndex(eth1DepositIndex);
@@ -130,6 +130,13 @@ public abstract class AbstractBeaconStateBuilder<
 
                   setUniqueFields((TStateMutable) state);
                 });
+  }
+
+  protected boolean hasEth1Fields() {
+    return spec.getSchemaDefinitions()
+            .getBeaconStateSchema()
+            .getFieldIndex(BeaconStateFields.ETH1_DATA)
+        >= 0;
   }
 
   protected void initDefaults() {
@@ -158,12 +165,7 @@ public abstract class AbstractBeaconStateBuilder<
             dataStructureUtil.getBeaconStateSchema().getHistoricalRootsSchema(),
             defaultItemsInSSZLists,
             dataStructureUtil::randomBytes32);
-    hasEth1Fields =
-        spec.getSchemaDefinitions()
-                .getBeaconStateSchema()
-                .getFieldIndex(BeaconStateFields.ETH1_DATA)
-            >= 0;
-    if (hasEth1Fields) {
+    if (hasEth1Fields()) {
       eth1Data = dataStructureUtil.randomEth1Data();
       eth1DataVotes =
           dataStructureUtil.randomSszList(

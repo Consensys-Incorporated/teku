@@ -33,6 +33,8 @@
       }, {
         "$ref" : "#/components/schemas/BeaconStateGloas"
       }, {
+        "$ref" : "#/components/schemas/BeaconStateHeze"
+      }, {
         "$ref" : "#/components/schemas/BeaconStatePq"
       } ]
     }

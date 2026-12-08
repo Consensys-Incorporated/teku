@@ -65,7 +65,6 @@ public class HezeStateUpgrade implements StateUpgrade<BeaconStateGloas> {
               state.setNextWithdrawalValidatorIndex(
                   preStateGloas.getNextWithdrawalValidatorIndex());
               state.setHistoricalSummaries(preStateGloas.getHistoricalSummaries());
-              state.setDepositRequestsStartIndex(preStateGloas.getDepositRequestsStartIndex());
               state.setDepositBalanceToConsume(preStateGloas.getDepositBalanceToConsume());
               state.setExitBalanceToConsume(preStateGloas.getExitBalanceToConsume());
               state.setEarliestExitEpoch(preStateGloas.getEarliestExitEpoch());
