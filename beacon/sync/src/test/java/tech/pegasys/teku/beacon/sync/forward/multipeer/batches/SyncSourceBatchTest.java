@@ -59,10 +59,8 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.deneb.BeaconBlockBodyDeneb;
-import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
-import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.blobs.BlobSidecarManager;
 
@@ -626,8 +624,8 @@ public class SyncSourceBatchTest {
                 .toList());
     executionPayloads.set(
         1,
-        executionPayloadForBlockRootAtSlot(
-            chainBuilder.getBlockAtSlot(emptySlot - 1).getRoot(), emptySlot));
+        dataStructureUtil.randomSignedExecutionPayloadEnvelope(
+            UInt64.valueOf(emptySlot), chainBuilder.getBlockAtSlot(emptySlot - 1).getRoot()));
     receiveExecutionPayloads(
         batch, executionPayloads.toArray(SignedExecutionPayloadEnvelope[]::new));
 
@@ -904,25 +902,6 @@ public class SyncSourceBatchTest {
                 .streamExecutionPayloads(fromSlot, toSlot)
                 .filter(executionPayloadsFilter)
                 .toArray(SignedExecutionPayloadEnvelope[]::new));
-  }
-
-  private SignedExecutionPayloadEnvelope executionPayloadForBlockRootAtSlot(
-      final Bytes32 blockRoot, final long slot) {
-    final UInt64 envelopeSlot = UInt64.valueOf(slot);
-    final SchemaDefinitionsGloas schemaDefinitions =
-        SchemaDefinitionsGloas.required(spec.atSlot(envelopeSlot).getSchemaDefinitions());
-    final ExecutionPayloadEnvelope envelope =
-        schemaDefinitions
-            .getExecutionPayloadEnvelopeSchema()
-            .create(
-                dataStructureUtil.randomExecutionPayload(envelopeSlot),
-                dataStructureUtil.randomExecutionRequests(envelopeSlot),
-                dataStructureUtil.randomBuilderIndex(),
-                blockRoot,
-                dataStructureUtil.randomBytes32());
-    return schemaDefinitions
-        .getSignedExecutionPayloadEnvelopeSchema()
-        .create(envelope, dataStructureUtil.randomSignature());
   }
 
   /** Envelopes in the requested slots whose beacon block roots match no block of the chain. */

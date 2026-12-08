@@ -254,15 +254,24 @@ public class PeerSync {
                             blobSidecarListener.getReceivedBlobSidecars(block.getSlot());
                         final Optional<SignedExecutionPayloadEnvelope> executionPayload =
                             executionPayloadListener.getReceivedExecutionPayload(block.getSlot());
-                        // Importing the block without its envelope, or with another block's,
-                        // would only fail later, on the next block, with a reason that does not
-                        // get the peer disconnected. The next request starts after this block,
-                        // so its envelope would not be requested again either.
+                        // An envelope at the block's slot for another block, or the block's
+                        // envelope at another slot, would leave the block imported without its
+                        // envelope. That only fails later, on the next block, with a reason that
+                        // does not get the peer disconnected, and the next request starts after
+                        // this block, so its envelope would not be requested again either. A
+                        // block whose envelope is missing altogether is not caught here.
                         if (executionPayload.isPresent()
                             && !executionPayload
                                 .get()
                                 .getBeaconBlockRoot()
                                 .equals(block.getRoot())) {
+                          if (!hasPeerFinalizedBlock(block, status)) {
+                            // The peer's head may have changed between serving the envelopes
+                            // and the blocks
+                            return SafeFuture.failedFuture(
+                                new InconsistentExecutionPayloadException(
+                                    block, executionPayload.get()));
+                          }
                           return SafeFuture.failedFuture(
                               new ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException(
                                   peer, ENVELOPE_NOT_FOR_BLOCK_AT_SLOT));
@@ -386,6 +395,16 @@ public class PeerSync {
 
     if (rootException instanceof CancellationException) {
       return PeerSyncResult.CANCELLED;
+    }
+
+    if (rootException instanceof InconsistentExecutionPayloadException) {
+      // As for a non-final block with an unknown parent, the peer may have been serving a part of
+      // its chain that changed in the meantime, so it is not disconnected
+      LOG.debug(
+          "Stopping sync with peer {} after an inconsistent response: {}",
+          peer,
+          rootException.getMessage());
+      return PeerSyncResult.INCONSISTENT_RESPONSE;
     }
 
     if (rootException instanceof BlocksByRangeResponseInvalidResponseException

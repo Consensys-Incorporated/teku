@@ -30,9 +30,12 @@ public class PeerSyncExecutionPayloadListener
   private final Map<Bytes32, SignedExecutionPayloadEnvelope> executionPayloadsByBlockRoot =
       new HashMap<>();
 
-  // Envelopes outside the requested slots, or out of slot order, never get here: the peer's
-  // response is validated by ExecutionPayloadEnvelopesByRangeListenerValidatingProxy, which fails
-  // the request so PeerSync disconnects the peer. So there is at most one envelope per slot.
+  // Relies on Eth2Peer.requestExecutionPayloadEnvelopesByRange to keep envelopes outside the
+  // requested slots, or out of slot order, from getting here, so that there is at most one envelope
+  // per slot. DefaultEth2Peer does so by wrapping this listener in
+  // ExecutionPayloadEnvelopesByRangeListenerValidatingProxy, which fails the request so PeerSync
+  // disconnects the peer. Other Eth2Peer implementations, such as test fixtures, may not: then a
+  // later envelope at the same slot, or for the same block, replaces the earlier one.
   @Override
   public SafeFuture<?> onResponse(final SignedExecutionPayloadEnvelope executionPayload) {
     executionPayloadsBySlot.put(executionPayload.getSlot(), executionPayload);
