@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
@@ -90,6 +91,10 @@ class ClVoteGossipTelemetryTest {
   private final StubMetricsSystem metricsSystem = new StubMetricsSystem();
   private final AtomicLong monoNanos = new AtomicLong(1_000);
   private final List<TelemetryEvent> records = new ArrayList<>();
+  // each test's own: a test's subscriptions stay registered until collected
+  private static final AtomicInteger SUBSCRIPTIONS = new AtomicInteger();
+  private final Bytes4 subscriptionsDigest =
+      Bytes4.fromHexString(String.format("0xc1%06x", SUBSCRIPTIONS.incrementAndGet()));
   private ForkInfo forkInfo;
   private Bytes4 forkDigest;
 
@@ -286,7 +291,10 @@ class ClVoteGossipTelemetryTest {
     subscriptions.subscribe();
 
     assertThat(records)
-        .filteredOn(record -> record.name().equals("eth.cl.attestation_subscription"))
+        .filteredOn(
+            record ->
+                record.name().equals("eth.cl.attestation_subscription")
+                    && record.data().get("fork_digest").equals(subscriptionsDigest.toHexString()))
         .extracting(
             record -> record.data().get("subscription_seq"),
             record -> record.data().get("operation"),
@@ -338,7 +346,7 @@ class ClVoteGossipTelemetryTest {
             recentChainData,
             processor,
             recentChainData.getCurrentForkInfo().orElseThrow(),
-            recentChainData.getCurrentForkDigest().orElseThrow(),
+            subscriptionsDigest,
             DebugDataDumper.NOOP);
     subscriptions.subscribe();
     startMeasuringOnly();
