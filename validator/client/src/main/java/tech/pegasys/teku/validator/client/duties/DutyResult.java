@@ -36,6 +36,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.logging.ValidatorLogger;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.signatures.SignerNotActiveException;
+import tech.pegasys.teku.spec.signatures.xmss.XmssLeafBeforeRecordStartException;
 import tech.pegasys.teku.validator.api.NodeSyncingException;
 
 public class DutyResult {
@@ -174,8 +175,11 @@ public class DutyResult {
       final UInt64 slot,
       final Set<String> summarizeKeys,
       final Throwable error) {
-    if (Throwables.getRootCause(error) instanceof SignerNotActiveException) {
+    final Throwable rootCause = Throwables.getRootCause(error);
+    if (rootCause instanceof SignerNotActiveException) {
       logger.signerNoLongerActive(producedType, slot, summarizeKeys);
+    } else if (rootCause instanceof XmssLeafBeforeRecordStartException) {
+      logger.dutySkippedBeforeLeafRecordStart(producedType, slot, summarizeKeys);
     } else {
       logger.dutyFailed(producedType, slot, summarizeKeys, error);
     }

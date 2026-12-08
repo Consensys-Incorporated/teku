@@ -256,6 +256,52 @@ public class ValidatorLogger {
     log.error(ColorConsolePrinter.print(errorString, Color.RED), error);
   }
 
+  public void proposerPreferencesSkippedBeforeLeafRecordStart(
+      final UInt64 epoch, final Set<String> keys) {
+    final String infoString =
+        String.format(
+            "%sSkipped proposer preferences for epoch %s Validator: %s, as their XMSS leaf records"
+                + " started after these could have been signed. Preferences signed before stay in"
+                + " effect",
+            PREFIX, epoch, formatValidators(keys));
+    log.info(ColorConsolePrinter.print(infoString, Color.YELLOW));
+  }
+
+  public void dutySkippedBeforeLeafRecordStart(
+      final String producedType, final UInt64 slot, final Set<String> keys) {
+    final String infoString =
+        String.format(
+            "%sSkipped %s  Slot: %s Validator: %s, as the XMSS leaf record started after it could"
+                + " have been signed",
+            PREFIX, producedType, slot, formatValidators(keys));
+    log.info(ColorConsolePrinter.print(infoString, Color.YELLOW));
+  }
+
+  public void xmssLeafRecordsCreated(final Set<String> xmssKeys) {
+    log.info("{}Created XMSS leaf records for XMSS keys: {}", PREFIX, formatValidators(xmssKeys));
+  }
+
+  public void xmssLeafRecordsStartedAfterGenesis(
+      final Set<String> xmssKeys,
+      final UInt64 slot,
+      final UInt64 firstAttestationEpoch,
+      final UInt64 firstPreferencesSlot) {
+    final String warnString =
+        String.format(
+            "%sNo XMSS leaf records for XMSS keys: %s. Started new ones at slot %s. In case these"
+                + " keys signed with earlier records, they won't sign attestations before epoch %s,"
+                + " proposer preferences before slot %s or other messages before slot %s. If the"
+                + " earlier .xmss-leaves files still exist, stop and restore them to the slashing"
+                + " protection directory",
+            PREFIX,
+            formatValidators(xmssKeys),
+            slot,
+            firstAttestationEpoch,
+            firstPreferencesSlot,
+            slot.plus(1));
+    log.warn(ColorConsolePrinter.print(warnString, Color.YELLOW));
+  }
+
   public void builderPreferencesPublicationFailed(final UInt64 epoch, final Throwable error) {
     final String errorString =
         String.format("%sFailed to publish builder preferences for epoch %s", PREFIX, epoch);

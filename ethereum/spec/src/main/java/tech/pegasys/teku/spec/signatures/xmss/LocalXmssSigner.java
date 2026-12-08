@@ -199,11 +199,17 @@ public class LocalXmssSigner implements XmssSigner {
     return leafProtector
         .maySign(getPublicKey(), leafIndex, message)
         .thenCompose(
-            maySign ->
-                maySign
-                    ? signAtRecordedLeaf(leafIndex, message)
-                    : SafeFuture.failedFuture(
-                        new XmssLeafReuseException(messageType, getPublicKey(), leafIndex)));
+            check ->
+                switch (check) {
+                  case ALLOWED -> signAtRecordedLeaf(leafIndex, message);
+                  case ALREADY_USED ->
+                      SafeFuture.failedFuture(
+                          new XmssLeafReuseException(messageType, getPublicKey(), leafIndex));
+                  case BEFORE_RECORD_START ->
+                      SafeFuture.failedFuture(
+                          new XmssLeafBeforeRecordStartException(
+                              messageType, getPublicKey(), leafIndex));
+                });
   }
 
   private SafeFuture<XmssSignature> signAtRecordedLeaf(

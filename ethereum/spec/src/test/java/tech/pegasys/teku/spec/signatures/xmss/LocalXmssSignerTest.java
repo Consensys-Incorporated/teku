@@ -196,6 +196,46 @@ class LocalXmssSignerTest {
   }
 
   @Test
+  void signProposerPreferences_refusesSlotsAnEarlierRecordCouldHaveSigned() {
+    // As after the slashing protection directory was deleted at slot 13: preferences up to the end
+    // of the next epoch may have been signed with the lost record
+    final LocalXmssSigner signerWithNewRecord =
+        new LocalXmssSigner(
+            SPEC,
+            signingKey,
+            vrfTree,
+            new LocalXmssLeafProtector(
+                SyncDataAccessor.create(dir),
+                dir,
+                () ->
+                    SafeFuture.completedFuture(
+                        XmssLeafRecord.startingAt(SPEC, UInt64.valueOf(13)))),
+            SYNC_RUNNER);
+    final UInt64 firstAllowedSlot = SPEC.computeStartSlotAtEpoch(UInt64.valueOf(3));
+
+    assertThatSafeFuture(
+            signerWithNewRecord.signProposerPreferences(
+                preferencesForSlot(firstAllowedSlot.minus(1)), forkInfo))
+        .isCompletedExceptionallyWith(XmssLeafBeforeRecordStartException.class);
+    assertThatSafeFuture(
+            signerWithNewRecord.signProposerPreferences(
+                preferencesForSlot(firstAllowedSlot), forkInfo))
+        .isCompleted();
+  }
+
+  private ProposerPreferences preferencesForSlot(final UInt64 slot) {
+    final ProposerPreferences random = dataStructureUtil.randomProposerPreferences();
+    return random
+        .getSchema()
+        .create(
+            random.getDependentRoot(),
+            slot,
+            random.getValidatorIndex(),
+            random.getFeeRecipient(),
+            random.getTargetGasLimit());
+  }
+
+  @Test
   void signAtReservedLeaf_usesEachReservedLeafOnceInOrder() {
     final Bytes32 first = Bytes32.fromHexStringLenient("0x01");
     final Bytes32 second = Bytes32.fromHexStringLenient("0x02");

@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.spec.signatures.xmss;
 
+import java.util.Collection;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -26,12 +27,25 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
  */
 public interface XmssLeafProtector {
 
+  /** The outcome of {@link #maySign(XmssPublicKey, UInt64, Bytes32)}. */
+  enum LeafCheck {
+    /** The leaf was unused, or already recorded with this signing root, and is now recorded. */
+    ALLOWED,
+    /** The key signed a different message at the leaf, or the leaf is too old to check. */
+    ALREADY_USED,
+    /**
+     * The key's record started after the key could have signed at the leaf with an earlier record,
+     * for example one lost with a deleted slashing protection directory.
+     */
+    BEFORE_RECORD_START
+  }
+
   /**
-   * Records {@code signingRoot} at {@code leafIndex} for {@code publicKey} and completes with true
-   * if the leaf was unused or already recorded with this signing root. Completes with false, and
-   * records nothing, if signing would reuse the leaf.
+   * Records {@code signingRoot} at {@code leafIndex} for {@code publicKey} and completes with
+   * {@link LeafCheck#ALLOWED} if the leaf was unused or already recorded with this signing root.
+   * Otherwise records nothing and completes with the reason signing must not happen.
    */
-  SafeFuture<Boolean> maySign(XmssPublicKey publicKey, UInt64 leafIndex, Bytes32 signingRoot);
+  SafeFuture<LeafCheck> maySign(XmssPublicKey publicKey, UInt64 leafIndex, Bytes32 signingRoot);
 
   /**
    * Allocates the next reserved leaf for {@code publicKey}, for a message without a slot of its
@@ -39,4 +53,10 @@ public interface XmssLeafProtector {
    * used.
    */
   SafeFuture<Optional<UInt64>> allocateReservedLeaf(XmssPublicKey publicKey, Bytes32 signingRoot);
+
+  /**
+   * Starts a record for each of {@code publicKeys} that has none. Called before a validator client
+   * signs anything, so records start from when it was started rather than from its first signature.
+   */
+  SafeFuture<Void> createMissingRecords(Collection<XmssPublicKey> publicKeys);
 }

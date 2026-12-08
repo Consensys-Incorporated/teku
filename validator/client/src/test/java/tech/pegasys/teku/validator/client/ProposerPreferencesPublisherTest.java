@@ -45,8 +45,10 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
 import tech.pegasys.teku.spec.signatures.Signer;
+import tech.pegasys.teku.spec.signatures.xmss.XmssLeafBeforeRecordStartException;
 import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.api.SubmitDataError;
@@ -518,6 +520,61 @@ public class ProposerPreferencesPublisherTest {
     assertThat(published.getXmssSignature()).isEqualTo(xmssSignature.toBytes());
     assertThat(published.getMessage().getProposalSlot()).isEqualTo(slot);
     verify(signer, never()).signProposerPreferences(any(), any());
+  }
+
+  @Test
+  void shouldNotRetryPqPreferencesRefusedBeforeTheXmssLeafRecordStart() {
+    final Spec pqSpec = TestSpecFactory.createMinimalPq();
+    final DataStructureUtil pqData = new DataStructureUtil(pqSpec);
+    setUp(pqSpec, pqData);
+    final XmssSigner xmssSigner = mock(XmssSigner.class);
+    final XmssPublicKey xmssPublicKey = XmssPublicKey.fromBytes(pqData.randomBytes32());
+    when(xmssSigner.getPublicKey()).thenReturn(xmssPublicKey);
+    final UInt64 epoch = UInt64.valueOf(6);
+    final UInt64 refusedSlot = pqSpec.computeStartSlotAtEpoch(epoch);
+    final UInt64 allowedSlot = refusedSlot.plus(1);
+    final XmssSignature xmssSignature =
+        XmssSignature.fromBytes(pqData.randomXmssSignature().getBytes());
+    // As after the slashing protection directory was deleted: the new XMSS leaf record refuses
+    // preferences an earlier record could have signed
+    when(xmssSigner.signProposerPreferences(any(), any()))
+        .thenAnswer(
+            invocation -> {
+              final ProposerPreferences preferences = invocation.getArgument(0);
+              return preferences.getProposalSlot().equals(refusedSlot)
+                  ? SafeFuture.failedFuture(
+                      new XmssLeafBeforeRecordStartException(
+                          "proposer preferences", xmssPublicKey, UInt64.valueOf(40_000)))
+                  : SafeFuture.completedFuture(xmssSignature);
+            });
+    final Validator pqValidator =
+        new Validator(publicKey, signer, Optional::empty, false, Optional.of(xmssSigner));
+    publisher =
+        new ProposerPreferencesPublisher(
+            new OwnedValidators(Map.of(publicKey, pqValidator)),
+            pqSpec,
+            validatorApiChannel,
+            proposerConfigPropertiesProvider,
+            forkProvider);
+    final ProposerDuties duties =
+        new ProposerDuties(
+            pqData.randomBytes32(),
+            List.of(
+                new ProposerDuty(xmssPublicKey.toBytes(), 42, refusedSlot),
+                new ProposerDuty(xmssPublicKey.toBytes(), 42, allowedSlot)),
+            false);
+
+    publisher.onProposerDutiesLoaded(epoch, duties);
+
+    assertThat(capturePublishedPreferences())
+        .extracting(preferences -> preferences.getMessage().getProposalSlot())
+        .containsExactly(allowedSlot);
+
+    // The record's start never moves back, so a reload doesn't ask it again
+    publisher.onProposerDutiesLoaded(epoch, duties);
+
+    verify(xmssSigner, times(2)).signProposerPreferences(any(), any());
+    verify(validatorApiChannel).sendSignedProposerPreferences(anyList());
   }
 
   @Test
