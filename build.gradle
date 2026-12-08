@@ -1671,13 +1671,8 @@ def calculateVersion() {
 	return version
 }
 
+// Read by Consensys-Incorporated/github-actions/java-get-project-version in CI.
 tasks.register('printVersion') {
-	doFirst {
-		print "Specific version: ${specificVersion}  Publish version: ${project.version}"
-	}
-}
-
-tasks.register('buildPrintVersion') {
 	doFirst {
 		println "specific-version=${specificVersion}"
 		println "publish-version=${project.version}"
