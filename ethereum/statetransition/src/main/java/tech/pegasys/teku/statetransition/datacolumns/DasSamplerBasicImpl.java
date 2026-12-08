@@ -328,13 +328,15 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
         .orElse(0);
   }
 
-  private void enforceBlockByteBudget(final List<DataColumnSamplingTracker> evicted) {
+  private void enforceBlockByteBudget(
+      final Bytes32 admittedBlockRoot, final List<DataColumnSamplingTracker> evicted) {
     long retainedBytes = getRecentlySampledBlockBytes();
     if (retainedBytes <= maxRecentlySampledBlockBytes) {
       return;
     }
     final List<DataColumnSamplingTracker> oldestFirst =
         recentlySampledColumnsByRoot.values().stream()
+            .filter(tracker -> !tracker.blockRoot().equals(admittedBlockRoot))
             .filter(tracker -> tracker.getBlock().isPresent())
             .sorted(Comparator.comparingLong(DataColumnSamplingTracker::createdAtNanos))
             .toList();
@@ -509,7 +511,7 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
       synchronized (recentlySampledColumnsByRoot) {
         if (!isStaledTracker(block.getRoot(), tracker)) {
           tracker.setBlock(block);
-          enforceBlockByteBudget(evicted);
+          enforceBlockByteBudget(block.getRoot(), evicted);
         }
       }
       // DA waiters can synchronously retry; complete them outside the admission lock.

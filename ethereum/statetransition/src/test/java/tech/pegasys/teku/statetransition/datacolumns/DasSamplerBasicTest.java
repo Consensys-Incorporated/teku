@@ -1096,6 +1096,60 @@ public class DasSamplerBasicTest {
   }
 
   @Test
+  void onNewBlock_shouldRetainBlockWhenItsTrackerPredatesOtherRetainedBlocks() {
+    final SignedBeaconBlock block =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1);
+    final SignedBeaconBlock firstRetainedBlock =
+        dataStructureUtil.signedBlock(
+            dataStructureUtil.randomBeaconBlock(UInt64.ONE, block.getMessage().getBody()));
+    final SignedBeaconBlock secondRetainedBlock =
+        dataStructureUtil.signedBlock(
+            dataStructureUtil.randomBeaconBlock(UInt64.ONE, block.getMessage().getBody()));
+    final int blockBytes = block.getSchema().getSszSize(block.getBackingNode());
+    // Allow two equal-sized blocks within the 4 * maxPayloadSize budget, but not three.
+    final int maxPayloadSize = (blockBytes + 1) / 2;
+    final Spec smallBudgetSpec =
+        TestSpecFactory.createMinimalFulu(builder -> builder.maxPayloadSize(maxPayloadSize));
+    final DasSamplerBasicImpl smallSampler =
+        createSampler(smallBudgetSpec, MAX_RECENTLY_SAMPLED_BLOCKS, new StubMetricsSystem());
+    when(rpcFetchDelayProvider.calculate(block.getSlot())).thenReturn(Duration.ZERO);
+    smallSampler.onNewValidatedDataColumnSidecar(
+        new DataColumnSlotAndIdentifier(block.getSlot(), block.getRoot(), SAMPLING_INDEX_0),
+        RemoteOrigin.GOSSIP);
+    final DataColumnSamplingTracker tracker =
+        smallSampler.getRecentlySampledColumnsByRoot().get(block.getRoot());
+    smallSampler.onNewBlock(firstRetainedBlock, Optional.of(RemoteOrigin.RPC));
+    final DataColumnSamplingTracker firstRetainedTracker =
+        smallSampler.getRecentlySampledColumnsByRoot().get(firstRetainedBlock.getRoot());
+    smallSampler.onNewBlock(secondRetainedBlock, Optional.of(RemoteOrigin.RPC));
+
+    smallSampler.onNewBlock(block, Optional.of(RemoteOrigin.RPC));
+
+    assertThat(smallSampler.getBlock(block.getRoot())).contains(block);
+    assertThat(smallSampler.getRecentlySampledColumnsByRoot().get(block.getRoot()))
+        .isSameAs(tracker);
+    assertThat(tracker.completionFuture()).isNotDone();
+    assertThat(tracker.missingColumns())
+        .containsExactlyInAnyOrder(SAMPLING_INDEX_2, SAMPLING_INDEX_5);
+    assertThat(smallSampler.getBlock(firstRetainedBlock.getRoot())).isEmpty();
+    assertThat(firstRetainedTracker.getBlock()).isEmpty();
+    assertThat(firstRetainedTracker.completionFuture()).isCancelled();
+    assertThat(smallSampler.getBlock(secondRetainedBlock.getRoot())).contains(secondRetainedBlock);
+    final long retainedBytes =
+        smallSampler.getRecentlySampledColumnsByRoot().values().stream()
+            .flatMap(value -> value.getBlock().stream())
+            .mapToLong(value -> value.getSchema().getSszSize(value.getBackingNode()))
+            .sum();
+    assertThat(retainedBytes).isLessThanOrEqualTo(4L * maxPayloadSize);
+    for (final UInt64 index : Set.of(SAMPLING_INDEX_2, SAMPLING_INDEX_5)) {
+      smallSampler.onNewValidatedDataColumnSidecar(
+          new DataColumnSlotAndIdentifier(block.getSlot(), block.getRoot(), index),
+          RemoteOrigin.GOSSIP);
+    }
+    assertThat(tracker.completionFuture().isCompletedNormally()).isTrue();
+  }
+
+  @Test
   void onNewBlock_shouldNotCreateTrackerForBlockLargerThanByteBudget() {
     final Spec smallBudgetSpec =
         TestSpecFactory.createMinimalFulu(builder -> builder.maxPayloadSize(1));
