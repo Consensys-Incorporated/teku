@@ -13,20 +13,33 @@
 
 package tech.pegasys.teku.spec.signatures.xmss;
 
+import static tech.pegasys.teku.infrastructure.logging.ValidatorLogger.VALIDATOR_LOGGER;
+
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.io.SyncDataAccessor;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.signatures.xmss.XmssLeafRecord.StartLimits;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
  * Keeps each key's {@link XmssLeafRecord} in its own file, {@code <public key>.xmss-leaves}, in the
  * slashing protection directory. A record is written and synced to disk before signing is allowed.
+ *
+ * <p>A key without a record file gets one from {@code newRecords}. A validator client supplies a
+ * record with start limits from the current slot, so that a deleted record doesn't let the key sign
+ * again at leaves it already used.
  */
 public class LocalXmssLeafProtector implements XmssLeafProtector {
 
@@ -35,55 +48,127 @@ public class LocalXmssLeafProtector implements XmssLeafProtector {
   private final Map<XmssPublicKey, XmssLeafRecord> records = new HashMap<>();
   private final SyncDataAccessor dataAccessor;
   private final Path baseDir;
+  private final Supplier<SafeFuture<XmssLeafRecord>> newRecords;
 
+  /** Starts every missing record with no limits, as for keys that have never signed. */
   public LocalXmssLeafProtector(final SyncDataAccessor dataAccessor, final Path baseDir) {
+    this(dataAccessor, baseDir, () -> SafeFuture.completedFuture(XmssLeafRecord.empty()));
+  }
+
+  public LocalXmssLeafProtector(
+      final SyncDataAccessor dataAccessor,
+      final Path baseDir,
+      final Supplier<SafeFuture<XmssLeafRecord>> newRecords) {
     this.dataAccessor = dataAccessor;
     this.baseDir = baseDir;
+    this.newRecords = newRecords;
   }
 
   @Override
-  public synchronized SafeFuture<Boolean> maySign(
+  public SafeFuture<LeafCheck> maySign(
       final XmssPublicKey publicKey, final UInt64 leafIndex, final Bytes32 signingRoot) {
-    return SafeFuture.of(
-        () -> {
-          final XmssLeafRecord record = loadRecord(publicKey);
-          final Optional<XmssLeafRecord> updated = record.maySign(leafIndex, signingRoot);
-          if (updated.isEmpty()) {
-            return false;
-          }
-          writeRecord(publicKey, record, updated.get());
-          return true;
-        });
+    return createMissingRecords(List.of(publicKey))
+        .thenCompose(__ -> SafeFuture.of(() -> checkAndRecord(publicKey, leafIndex, signingRoot)));
   }
 
   @Override
-  public synchronized SafeFuture<Optional<UInt64>> allocateReservedLeaf(
+  public SafeFuture<Optional<UInt64>> allocateReservedLeaf(
       final XmssPublicKey publicKey, final Bytes32 signingRoot) {
-    return SafeFuture.of(
-        () -> {
-          final XmssLeafRecord record = loadRecord(publicKey);
-          final Optional<UInt64> leaf = record.nextReservedLeaf();
-          if (leaf.isEmpty()) {
-            return Optional.empty();
-          }
-          // The next reserved leaf is above every recorded one, so it is always unused
-          final XmssLeafRecord updated = record.maySign(leaf.get(), signingRoot).orElseThrow();
-          writeRecord(publicKey, record, updated);
-          return leaf;
-        });
+    return createMissingRecords(List.of(publicKey))
+        .thenCompose(__ -> SafeFuture.of(() -> allocateAndRecord(publicKey, signingRoot)));
   }
 
-  private XmssLeafRecord loadRecord(final XmssPublicKey publicKey) throws IOException {
+  @Override
+  public SafeFuture<Void> createMissingRecords(final Collection<XmssPublicKey> publicKeys) {
+    return SafeFuture.of(() -> findKeysWithoutRecords(publicKeys))
+        .thenCompose(
+            missing ->
+                missing.isEmpty()
+                    ? SafeFuture.COMPLETE
+                    : newRecords
+                        .get()
+                        .thenCompose(
+                            newRecord ->
+                                SafeFuture.fromRunnable(() -> createRecords(missing, newRecord))));
+  }
+
+  private synchronized LeafCheck checkAndRecord(
+      final XmssPublicKey publicKey, final UInt64 leafIndex, final Bytes32 signingRoot)
+      throws IOException {
+    final XmssLeafRecord record = loadRecord(publicKey).orElseThrow();
+    if (record.isBeforeStart(leafIndex)) {
+      return LeafCheck.BEFORE_RECORD_START;
+    }
+    final Optional<XmssLeafRecord> updated = record.maySign(leafIndex, signingRoot);
+    if (updated.isEmpty()) {
+      return LeafCheck.ALREADY_USED;
+    }
+    writeRecord(publicKey, record, updated.get());
+    return LeafCheck.ALLOWED;
+  }
+
+  private synchronized Optional<UInt64> allocateAndRecord(
+      final XmssPublicKey publicKey, final Bytes32 signingRoot) throws IOException {
+    final XmssLeafRecord record = loadRecord(publicKey).orElseThrow();
+    final Optional<UInt64> leaf = record.nextReservedLeaf();
+    if (leaf.isEmpty()) {
+      return Optional.empty();
+    }
+    // The next reserved leaf is above every recorded one, so it is always unused
+    final XmssLeafRecord updated = record.maySign(leaf.get(), signingRoot).orElseThrow();
+    writeRecord(publicKey, record, updated);
+    return leaf;
+  }
+
+  private synchronized Set<XmssPublicKey> findKeysWithoutRecords(
+      final Collection<XmssPublicKey> publicKeys) throws IOException {
+    final Set<XmssPublicKey> missing = new LinkedHashSet<>();
+    for (final XmssPublicKey publicKey : publicKeys) {
+      if (loadRecord(publicKey).isEmpty()) {
+        missing.add(publicKey);
+      }
+    }
+    return missing;
+  }
+
+  private synchronized void createRecords(
+      final Set<XmssPublicKey> publicKeys, final XmssLeafRecord newRecord) throws IOException {
+    final Set<XmssPublicKey> created = new LinkedHashSet<>();
+    for (final XmssPublicKey publicKey : publicKeys) {
+      // Another caller may have created it while the new record was being prepared
+      if (loadRecord(publicKey).isEmpty()) {
+        dataAccessor.syncedWrite(recordPath(publicKey), newRecord.toBytes());
+        records.put(publicKey, newRecord);
+        created.add(publicKey);
+      }
+    }
+    if (!created.isEmpty()) {
+      logCreatedRecords(created, newRecord.getStartLimits());
+    }
+  }
+
+  private static void logCreatedRecords(
+      final Set<XmssPublicKey> publicKeys, final Optional<StartLimits> startLimits) {
+    final Set<String> keys =
+        publicKeys.stream()
+            .map(publicKey -> publicKey.toBytes().toUnprefixedHexString().substring(0, 7))
+            .collect(Collectors.toCollection(LinkedHashSet::new));
+    startLimits.ifPresentOrElse(
+        limits ->
+            VALIDATOR_LOGGER.xmssLeafRecordsStartedAfterGenesis(
+                keys, limits.slot(), limits.firstAttestationEpoch(), limits.firstPreferencesSlot()),
+        () -> VALIDATOR_LOGGER.xmssLeafRecordsCreated(keys));
+  }
+
+  /** The key's record, from memory or its file, or empty if it has none yet. */
+  private Optional<XmssLeafRecord> loadRecord(final XmssPublicKey publicKey) throws IOException {
     final XmssLeafRecord cached = records.get(publicKey);
     if (cached != null) {
-      return cached;
+      return Optional.of(cached);
     }
-    final XmssLeafRecord record =
-        dataAccessor
-            .read(recordPath(publicKey))
-            .map(XmssLeafRecord::fromBytes)
-            .orElseGet(XmssLeafRecord::empty);
-    records.put(publicKey, record);
+    final Optional<XmssLeafRecord> record =
+        dataAccessor.read(recordPath(publicKey)).map(XmssLeafRecord::fromBytes);
+    record.ifPresent(loaded -> records.put(publicKey, loaded));
     return record;
   }
 

@@ -16,6 +16,7 @@ package tech.pegasys.teku.validator.client;
 import static com.google.common.base.Preconditions.checkArgument;
 import static tech.pegasys.teku.infrastructure.logging.ValidatorLogger.VALIDATOR_LOGGER;
 
+import com.google.common.base.Throwables;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -39,6 +40,7 @@ import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.datastructures.type.SszXmssSignature;
 import tech.pegasys.teku.spec.logic.common.util.ProposerPreferencesUtil;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.signatures.xmss.XmssLeafBeforeRecordStartException;
 import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
 import tech.pegasys.teku.validator.api.SubmitDataError;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
@@ -103,6 +105,10 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
 
     final ProposerPreferencesUtil preferencesUtil = spec.getProposerPreferencesUtil(epoch);
     final Set<PublishedPreferences> accepted = ConcurrentHashMap.newKeySet();
+    // Preferences the XMSS leaf record refuses because a previous record could have signed them.
+    // Refused for good, as a record's start limits never fall, so they stay reserved
+    final Set<PublishedPreferences> refusedBeforeRecordStart = ConcurrentHashMap.newKeySet();
+    final Set<String> validatorsRefusedBeforeRecordStart = ConcurrentHashMap.newKeySet();
 
     return forkProvider
         .getForkInfo(unpublishedDuties.getFirst().getSlot())
@@ -113,7 +119,20 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
                         .map(
                             duty ->
                                 createSignedProposerPreferences(
-                                    duty, epoch, dependentRoot, forkInfo, preferencesUtil))))
+                                    duty,
+                                    epoch,
+                                    dependentRoot,
+                                    forkInfo,
+                                    preferencesUtil,
+                                    refusedBeforeRecordStart,
+                                    validatorsRefusedBeforeRecordStart))))
+        .thenPeek(
+            __ -> {
+              if (!validatorsRefusedBeforeRecordStart.isEmpty()) {
+                VALIDATOR_LOGGER.proposerPreferencesSkippedBeforeLeafRecordStart(
+                    epoch, validatorsRefusedBeforeRecordStart);
+              }
+            })
         .thenCompose(
             signedPreferences ->
                 sendPreferences(
@@ -128,7 +147,10 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
             () ->
                 unpublishedDuties.stream()
                     .map(duty -> new PublishedPreferences(duty.getSlot(), dependentRoot))
-                    .filter(reserved -> !accepted.contains(reserved))
+                    .filter(
+                        reserved ->
+                            !accepted.contains(reserved)
+                                && !refusedBeforeRecordStart.contains(reserved))
                     // only this attempt's reservations: after onPossibleMissedEvents a later reload
                     // may have reserved the same preferences again
                     .forEach(reserved -> publishedPreferences.remove(reserved, attempt)));
@@ -184,7 +206,9 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
       final UInt64 epoch,
       final Bytes32 dependentRoot,
       final ForkInfo forkInfo,
-      final ProposerPreferencesUtil preferencesUtil) {
+      final ProposerPreferencesUtil preferencesUtil,
+      final Set<PublishedPreferences> refusedBeforeRecordStart,
+      final Set<String> validatorsRefusedBeforeRecordStart) {
     // From PQ, the duty names the validator by its XMSS key; its config is keyed by its BLS key
     final Optional<Validator> validator =
         ownedValidators.getValidatorBySigningKey(duty.getPublicKeyBytes());
@@ -218,7 +242,14 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
             validator.get(), duty.getSlot(), preferences, forkInfo, preferencesUtil)
         .exceptionally(
             error -> {
-              LOG.warn("Failed to sign proposer preferences for validator {}", publicKey, error);
+              if (Throwables.getRootCause(error) instanceof XmssLeafBeforeRecordStartException) {
+                LOG.debug("Proposer preferences refused by the XMSS leaf record", error);
+                refusedBeforeRecordStart.add(
+                    new PublishedPreferences(duty.getSlot(), dependentRoot));
+                validatorsRefusedBeforeRecordStart.add(publicKey.toAbbreviatedString());
+              } else {
+                LOG.warn("Failed to sign proposer preferences for validator {}", publicKey, error);
+              }
               return Optional.empty();
             });
   }

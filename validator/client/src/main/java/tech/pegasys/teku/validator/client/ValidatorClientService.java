@@ -53,6 +53,9 @@ import tech.pegasys.teku.spec.signatures.LocalSlashingProtector;
 import tech.pegasys.teku.spec.signatures.LocalSlashingProtectorConcurrentAccess;
 import tech.pegasys.teku.spec.signatures.SlashingProtector;
 import tech.pegasys.teku.spec.signatures.xmss.LocalXmssLeafProtector;
+import tech.pegasys.teku.spec.signatures.xmss.XmssLeafProtector;
+import tech.pegasys.teku.spec.signatures.xmss.XmssLeafRecord;
+import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
 import tech.pegasys.teku.validator.api.GraffitiManager;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.api.ValidatorConfig;
@@ -119,6 +122,7 @@ public class ValidatorClientService extends Service {
   private final SafeFuture<Void> initializationComplete = new SafeFuture<>();
 
   private final MetricsSystem metricsSystem;
+  private final Optional<XmssLeafProtector> xmssLeafProtector;
 
   private ValidatorClientService(
       final EventChannels eventChannels,
@@ -133,7 +137,8 @@ public class ValidatorClientService extends Service {
       final MetricsSystem metricsSystem,
       final SlashingRiskAction doppelgangerDetectionAction,
       final Optional<SlashingRiskAction> maybeValidatorSlashedAction,
-      final TimeProvider timeProvider) {
+      final TimeProvider timeProvider,
+      final Optional<XmssLeafProtector> xmssLeafProtector) {
     this.eventChannels = eventChannels;
     this.validatorLoader = validatorLoader;
     this.beaconNodeApi = beaconNodeApi;
@@ -147,6 +152,7 @@ public class ValidatorClientService extends Service {
     this.doppelgangerDetectionAction = doppelgangerDetectionAction;
     this.maybeValidatorSlashedAction = maybeValidatorSlashedAction;
     this.timeProvider = timeProvider;
+    this.xmssLeafProtector = xmssLeafProtector;
   }
 
   public static ValidatorClientService create(
@@ -167,6 +173,12 @@ public class ValidatorClientService extends Service {
     final GenesisDataProvider genesisDataProvider =
         new GenesisDataProvider(asyncRunner, validatorApiChannel);
     final ForkProvider forkProvider = new ForkProvider(config.getSpec(), genesisDataProvider);
+    final Optional<XmssLeafProtector> xmssLeafProtector =
+        config.getSpec().isMilestoneSupported(SpecMilestone.PQ)
+            ? Optional.of(
+                createXmssLeafProtector(
+                    services, config.getSpec(), genesisDataProvider, services.getTimeProvider()))
+            : Optional.empty();
 
     final ValidatorRestApiConfig validatorApiConfig = config.getValidatorRestApiConfig();
     final Optional<GraffitiManager> graffitiManager =
@@ -178,7 +190,8 @@ public class ValidatorClientService extends Service {
         (publicKey) -> graffitiManager.flatMap(manager -> manager.getGraffiti(publicKey));
 
     final ValidatorLoader validatorLoader =
-        createValidatorLoader(services, config, asyncRunner, updatableGraffitiProvider);
+        createValidatorLoader(
+            services, config, asyncRunner, updatableGraffitiProvider, xmssLeafProtector);
 
     final MetricsSystem metricsSystem = services.getMetricsSystem();
 
@@ -257,7 +270,8 @@ public class ValidatorClientService extends Service {
             metricsSystem,
             doppelgangerDetectionAction,
             maybeValidatorSlashedAction,
-            services.getTimeProvider());
+            services.getTimeProvider(),
+            xmssLeafProtector);
 
     asyncRunner
         .runAsync(
@@ -420,11 +434,35 @@ public class ValidatorClientService extends Service {
     return beaconNodeApi;
   }
 
+  /**
+   * PQ keys sign with leanXMSS, whose leaves are recorded next to the slashing protection data. A
+   * key without a record gets one that starts at the current slot, refusing every message an
+   * earlier record of the key could have signed, see {@link XmssLeafRecord#newRecord}.
+   */
+  private static XmssLeafProtector createXmssLeafProtector(
+      final ServiceConfig services,
+      final Spec spec,
+      final GenesisDataProvider genesisDataProvider,
+      final TimeProvider timeProvider) {
+    final Path slashingProtectionPath = getSlashingProtectionPath(services.getDataDirLayout());
+    return new LocalXmssLeafProtector(
+        SyncDataAccessor.create(slashingProtectionPath),
+        slashingProtectionPath,
+        () ->
+            genesisDataProvider
+                .getGenesisTime()
+                .thenApply(
+                    genesisTime ->
+                        XmssLeafRecord.newRecord(
+                            spec, genesisTime, timeProvider.getTimeInSeconds())));
+  }
+
   private static ValidatorLoader createValidatorLoader(
       final ServiceConfig services,
       final ValidatorClientConfiguration config,
       final AsyncRunner asyncRunner,
-      final Function<BLSPublicKey, Optional<Bytes32>> updatableGraffitiProvider) {
+      final Function<BLSPublicKey, Optional<Bytes32>> updatableGraffitiProvider,
+      final Optional<XmssLeafProtector> xmssLeafProtector) {
     final Path slashingProtectionPath = getSlashingProtectionPath(services.getDataDirLayout());
     final SlashingProtector slashingProtector =
         config.getValidatorConfig().isLocalSlashingProtectionSynchronizedModeEnabled()
@@ -432,13 +470,11 @@ public class ValidatorClientService extends Service {
                 SyncDataAccessor.create(slashingProtectionPath), slashingProtectionPath)
             : new LocalSlashingProtectorConcurrentAccess(
                 SyncDataAccessor.create(slashingProtectionPath), slashingProtectionPath);
-    // PQ keys sign with leanXMSS, whose leaves are recorded next to the slashing protection data
     final Optional<PqKeyLoadingConfig> pqKeyLoadingConfig =
-        config.getSpec().isMilestoneSupported(SpecMilestone.PQ)
-            ? Optional.of(
+        xmssLeafProtector.map(
+            leafProtector ->
                 new PqKeyLoadingConfig(
-                    new LocalXmssLeafProtector(
-                        SyncDataAccessor.create(slashingProtectionPath), slashingProtectionPath),
+                    leafProtector,
                     config.getValidatorConfig().isPqKeysDerivedFromBlsKey()
                             || config.getValidatorConfig().getPqMnemonicFile().isPresent()
                         ? Optional.of(getDerivedPqKeysVrfCachePath(services.getDataDirLayout()))
@@ -452,8 +488,7 @@ public class ValidatorClientService extends Service {
                         .map(PqKeyLoadingConfig::readMnemonicFile),
                     // ERC-8519 keystores hold only the account seed, so their keys' trees are
                     // saved with those of derived keys
-                    Optional.of(getDerivedPqKeysVrfCachePath(services.getDataDirLayout()))))
-            : Optional.empty();
+                    Optional.of(getDerivedPqKeysVrfCachePath(services.getDataDirLayout()))));
     final SlashingProtectionLogger slashingProtectionLogger =
         new SlashingProtectionLogger(
             slashingProtector, config.getSpec(), asyncRunner, VALIDATOR_LOGGER);
@@ -716,6 +751,31 @@ public class ValidatorClientService extends Service {
     versionCounter.labels(version).inc();
   }
 
+  /**
+   * Starts the XMSS leaf records of keys that have none before any duty runs, so they start from
+   * when the validator client started rather than from their first signature: a validator client
+   * started before genesis then signs from genesis on. Keys added later start theirs when they
+   * first sign.
+   */
+  private SafeFuture<Void> createMissingXmssLeafRecords() {
+    return xmssLeafProtector
+        .map(
+            protector ->
+                protector
+                    .createMissingRecords(
+                        validatorLoader.getOwnedValidators().getValidators().stream()
+                            .flatMap(validator -> validator.getXmssSigner().stream())
+                            .map(XmssSigner::getPublicKey)
+                            .toList())
+                    .exceptionally(
+                        error -> {
+                          // Each key tries again when it first signs, and signs nothing until then
+                          LOG.error("Failed to create XMSS leaf records", error);
+                          return null;
+                        }))
+        .orElse(SafeFuture.COMPLETE);
+  }
+
   @Override
   protected SafeFuture<?> doStart() {
     return initializationComplete
@@ -729,6 +789,10 @@ public class ValidatorClientService extends Service {
               maybeValidatorRestApi.ifPresent(restApi -> restApi.start().finishError(LOG));
               SystemSignalListener.registerReloadConfigListener(validatorLoader::loadValidators);
               validatorIndexProvider.lookupValidators();
+              return createMissingXmssLeafRecords();
+            })
+        .thenCompose(
+            __ -> {
               return maybeDoppelgangerDetector
                   .map(
                       doppelgangerDetector ->

@@ -22,6 +22,7 @@ import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletionException;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSPublicKey;
@@ -29,8 +30,10 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.logging.ValidatorLogger;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.signatures.xmss.XmssLeafBeforeRecordStartException;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.api.NodeSyncingException;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
 class DutyResultTest {
 
@@ -57,6 +60,20 @@ class DutyResultTest {
     DutyResult.forError(validatorKey, error).report(TYPE, SLOT, validatorLogger);
 
     verify(validatorLogger).dutyFailed(TYPE, SLOT, validatorId, error);
+    verifyNoMoreInteractions(validatorLogger);
+  }
+
+  @Test
+  void shouldReportRefusalBeforeTheXmssLeafRecordStartAsSkipped() {
+    final XmssLeafBeforeRecordStartException error =
+        new XmssLeafBeforeRecordStartException(
+            "attestation",
+            XmssPublicKey.fromBytes(dataStructureUtil.randomBytes32()),
+            UInt64.valueOf(40_000));
+    DutyResult.forError(validatorKey, new CompletionException(error))
+        .report(TYPE, SLOT, validatorLogger);
+
+    verify(validatorLogger).dutySkippedBeforeLeafRecordStart(TYPE, SLOT, validatorId);
     verifyNoMoreInteractions(validatorLogger);
   }
 

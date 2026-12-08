@@ -15,6 +15,11 @@ package tech.pegasys.teku.spec.signatures.xmss;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static tech.pegasys.teku.spec.constants.PqConstants.LEAF_OFFSET_AGGREGATE_AND_PROOF;
+import static tech.pegasys.teku.spec.constants.PqConstants.LEAF_OFFSET_BEACON_PROPOSER;
+import static tech.pegasys.teku.spec.constants.PqConstants.LEAF_OFFSET_EXECUTION_PAYLOAD_ENVELOPE;
+import static tech.pegasys.teku.spec.constants.PqConstants.LEAF_OFFSET_PROPOSER_PREFERENCES;
+import static tech.pegasys.teku.spec.constants.PqConstants.LEAF_OFFSET_PTC_ATTESTER;
 import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_ATTESTATION_LEAVES;
 import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_BUILDER_BID_LEAVES;
 import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_RESERVED_LEAVES;
@@ -24,6 +29,10 @@ import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
+import tech.pegasys.teku.spec.signatures.xmss.XmssLeafRecord.StartLimits;
 import tech.pegasys.teku.xmss.XmssConstants;
 
 class XmssLeafRecordTest {
@@ -36,6 +45,11 @@ class XmssLeafRecordTest {
 
   private static final Bytes32 ROOT_A = Bytes32.fromHexStringLenient("0xa1");
   private static final Bytes32 ROOT_B = Bytes32.fromHexStringLenient("0xb2");
+
+  // Minimal preset: 8 slots per epoch
+  private final Spec spec = TestSpecFactory.createMinimalPq();
+  private final MiscHelpersPq miscHelpers =
+      MiscHelpersPq.required(spec.getGenesisSpec().miscHelpers());
 
   @Test
   void maySign_allowsAnUnusedLeafInEveryRegion() {
@@ -163,21 +177,134 @@ class XmssLeafRecordTest {
     assertThatThrownBy(() -> XmssLeafRecord.fromBytes(Bytes.EMPTY))
         .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(
-            () -> XmssLeafRecord.fromBytes(Bytes.concatenate(Bytes.of(2), valid.slice(1))))
+            () -> XmssLeafRecord.fromBytes(Bytes.concatenate(Bytes.of(3), valid.slice(1))))
+        .isInstanceOf(IllegalArgumentException.class);
+    // A start limits flag other than 0 or 1
+    assertThatThrownBy(
+            () ->
+                XmssLeafRecord.fromBytes(
+                    Bytes.concatenate(valid.slice(0, 1), Bytes.of(2), valid.slice(2))))
         .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() -> XmssLeafRecord.fromBytes(valid.slice(0, valid.size() - 1)))
         .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() -> XmssLeafRecord.fromBytes(Bytes.concatenate(valid, Bytes.of(0))))
         .isInstanceOf(IllegalArgumentException.class);
-    // The reserved region's one leaf (after version, watermark and count) replaced by an
-    // attestation leaf
+    // The reserved region's one leaf (after version, start limits flag, watermark and count)
+    // replaced by an attestation leaf
     final Bytes leafOutsideRegion =
         Bytes.concatenate(
-            valid.slice(0, 13),
+            valid.slice(0, 14),
             Bytes.ofUnsignedLong(FIRST_ATTESTATION_LEAF.longValue(), ByteOrder.LITTLE_ENDIAN),
-            valid.slice(21));
+            valid.slice(22));
     assertThatThrownBy(() -> XmssLeafRecord.fromBytes(leafOutsideRegion))
         .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void startingAt_refusesWhatAnEarlierRecordCouldHaveSigned() {
+    // Slot 21 is in epoch 2: an earlier record could have signed attestations for epoch 2,
+    // preferences up to the end of epoch 3 and other messages up to slot 21
+    final XmssLeafRecord record = XmssLeafRecord.startingAt(spec, UInt64.valueOf(21));
+
+    assertThat(record.getStartLimits())
+        .contains(new StartLimits(UInt64.valueOf(21), UInt64.valueOf(3), UInt64.valueOf(32)));
+
+    assertRefused(record, miscHelpers.computeXmssAttestationLeafIndex(UInt64.valueOf(2)));
+    assertAllowed(record, miscHelpers.computeXmssAttestationLeafIndex(UInt64.valueOf(3)));
+
+    for (final UInt64 offset :
+        new UInt64[] {
+          LEAF_OFFSET_BEACON_PROPOSER,
+          LEAF_OFFSET_AGGREGATE_AND_PROOF,
+          LEAF_OFFSET_PTC_ATTESTER,
+          LEAF_OFFSET_EXECUTION_PAYLOAD_ENVELOPE
+        }) {
+      assertRefused(record, miscHelpers.computeXmssLeafIndex(UInt64.valueOf(21), offset));
+      assertAllowed(record, miscHelpers.computeXmssLeafIndex(UInt64.valueOf(22), offset));
+    }
+
+    assertRefused(
+        record,
+        miscHelpers.computeXmssLeafIndex(UInt64.valueOf(22), LEAF_OFFSET_PROPOSER_PREFERENCES));
+    assertRefused(
+        record,
+        miscHelpers.computeXmssLeafIndex(UInt64.valueOf(31), LEAF_OFFSET_PROPOSER_PREFERENCES));
+    assertAllowed(
+        record,
+        miscHelpers.computeXmssLeafIndex(UInt64.valueOf(32), LEAF_OFFSET_PROPOSER_PREFERENCES));
+
+    // Nothing says which reserved leaves were used, and the VC never signs builder bids
+    assertAllowed(record, UInt64.ZERO);
+    assertAllowed(record, FIRST_BUILDER_BID_LEAF);
+  }
+
+  @Test
+  void startingAt_keepsItsLimitsAfterSigning() {
+    final UInt64 attestationLeaf = miscHelpers.computeXmssAttestationLeafIndex(UInt64.valueOf(3));
+    final XmssLeafRecord record =
+        XmssLeafRecord.startingAt(spec, UInt64.valueOf(21))
+            .maySign(attestationLeaf, ROOT_A)
+            .orElseThrow();
+
+    assertThat(record.getStartLimits()).isPresent();
+    assertRefused(record, miscHelpers.computeXmssAttestationLeafIndex(UInt64.valueOf(2)));
+  }
+
+  @Test
+  void newRecord_hasNoLimitsBeforeGenesis() {
+    final UInt64 genesisTime = UInt64.valueOf(1_000);
+
+    assertThat(XmssLeafRecord.newRecord(spec, genesisTime, genesisTime.minus(1)))
+        .isEqualTo(XmssLeafRecord.empty());
+  }
+
+  @Test
+  void newRecord_startsAtTheCurrentSlotFromGenesis() {
+    final UInt64 genesisTime = UInt64.valueOf(1_000);
+
+    assertThat(XmssLeafRecord.newRecord(spec, genesisTime, genesisTime))
+        .isEqualTo(XmssLeafRecord.startingAt(spec, UInt64.ZERO));
+    assertThat(
+            XmssLeafRecord.newRecord(
+                spec, genesisTime, spec.computeTimeAtSlot(UInt64.valueOf(21), genesisTime)))
+        .isEqualTo(XmssLeafRecord.startingAt(spec, UInt64.valueOf(21)));
+  }
+
+  @Test
+  void toBytes_roundTripsStartLimits() {
+    final XmssLeafRecord record =
+        XmssLeafRecord.startingAt(spec, UInt64.valueOf(21))
+            .maySign(perSlotLeaf(UInt64.valueOf(40), 0), ROOT_A)
+            .orElseThrow();
+
+    final XmssLeafRecord decoded = XmssLeafRecord.fromBytes(record.toBytes());
+
+    assertThat(decoded).isEqualTo(record);
+    assertThat(decoded.getStartLimits()).isEqualTo(record.getStartLimits());
+  }
+
+  @Test
+  void fromBytes_readsVersion1RecordsWithoutStartLimits() {
+    final XmssLeafRecord record =
+        XmssLeafRecord.empty().maySign(UInt64.valueOf(2), ROOT_A).orElseThrow();
+    final Bytes version2 = record.toBytes();
+    // Version 1 has no start limits flag after the version
+    final Bytes version1 = Bytes.concatenate(Bytes.of(1), version2.slice(2));
+
+    final XmssLeafRecord decoded = XmssLeafRecord.fromBytes(version1);
+
+    assertThat(decoded).isEqualTo(record);
+    assertThat(decoded.getStartLimits()).isEmpty();
+  }
+
+  private static void assertRefused(final XmssLeafRecord record, final UInt64 leaf) {
+    assertThat(record.isBeforeStart(leaf)).describedAs("leaf %s before start", leaf).isTrue();
+    assertThat(record.maySign(leaf, ROOT_A)).describedAs("leaf %s", leaf).isEmpty();
+  }
+
+  private static void assertAllowed(final XmssLeafRecord record, final UInt64 leaf) {
+    assertThat(record.isBeforeStart(leaf)).describedAs("leaf %s before start", leaf).isFalse();
+    assertThat(record.maySign(leaf, ROOT_A)).describedAs("leaf %s", leaf).isPresent();
   }
 
   private static UInt64 perSlotLeaf(final UInt64 slot, final int offset) {
