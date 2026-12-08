@@ -125,6 +125,7 @@ public class ValidatorRestApi {
             new PostKeys(
                 keyManager,
                 slashingProtectionPath,
+                genesisDataProvider,
                 maybeDoppelgangerDetector,
                 doppelgangerDetectionAction))
         .endpoint(new GetRemoteKeys(keyManager))

@@ -15,6 +15,8 @@ package tech.pegasys.teku.validator.client.restapi.apis;
 
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_BAD_REQUEST;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
+import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_SERVICE_UNAVAILABLE;
+import static tech.pegasys.teku.infrastructure.json.types.CoreTypes.HTTP_ERROR_RESPONSE_TYPE;
 import static tech.pegasys.teku.validator.client.restapi.ValidatorRestApi.TAG_KEY_MANAGEMENT;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -25,11 +27,14 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Optional;
 import org.apache.commons.io.IOUtils;
+import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.api.exceptions.BadRequestException;
 import tech.pegasys.teku.data.SlashingProtectionImporter;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.EndpointMetadata;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiEndpoint;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiRequest;
+import tech.pegasys.teku.spec.datastructures.genesis.GenesisData;
+import tech.pegasys.teku.validator.beaconnode.GenesisDataProvider;
 import tech.pegasys.teku.validator.client.KeyManager;
 import tech.pegasys.teku.validator.client.doppelganger.DoppelgangerDetector;
 import tech.pegasys.teku.validator.client.restapi.ValidatorTypes;
@@ -40,12 +45,14 @@ public class PostKeys extends RestApiEndpoint {
   private final KeyManager keyManager;
   public static final String ROUTE = "/eth/v1/keystores";
   private final Path slashingProtectionPath;
+  private final GenesisDataProvider genesisDataProvider;
   private final Optional<DoppelgangerDetector> maybeDoppelgangerDetector;
   private final SlashingRiskAction doppelgangerDetectionAction;
 
   public PostKeys(
       final KeyManager keyManager,
       final Path slashingProtectionPath,
+      final GenesisDataProvider genesisDataProvider,
       final Optional<DoppelgangerDetector> maybeDoppelgangerDetector,
       final SlashingRiskAction doppelgangerDetectionAction) {
     super(
@@ -58,9 +65,14 @@ public class PostKeys extends RestApiEndpoint {
             .requestBodyType(ValidatorTypes.POST_KEYS_REQUEST)
             .response(SC_OK, "Success response", ValidatorTypes.POST_KEYS_RESPONSE)
             .withAuthenticationResponses()
+            .response(
+                SC_SERVICE_UNAVAILABLE,
+                "Genesis data is not yet available",
+                HTTP_ERROR_RESPONSE_TYPE)
             .build());
     this.keyManager = keyManager;
     this.slashingProtectionPath = slashingProtectionPath;
+    this.genesisDataProvider = genesisDataProvider;
     this.maybeDoppelgangerDetector = maybeDoppelgangerDetector;
     this.doppelgangerDetectionAction = doppelgangerDetectionAction;
   }
@@ -81,8 +93,20 @@ public class PostKeys extends RestApiEndpoint {
       return;
     }
 
-    final Optional<SlashingProtectionImporter> slashingData =
-        readSlashingProtectionDataIfPresent(body.getSlashingProtection());
+    final Optional<SlashingProtectionImporter> slashingData;
+    if (body.getSlashingProtection().isPresent()) {
+      final GenesisData genesisData = genesisDataProvider.getGenesisData().getNow(null);
+      if (genesisData == null) {
+        request.respondError(SC_SERVICE_UNAVAILABLE, "Genesis data is not yet available");
+        return;
+      }
+      slashingData =
+          Optional.of(
+              readSlashingProtectionData(
+                  body.getSlashingProtection().get(), genesisData.getGenesisValidatorsRoot()));
+    } else {
+      slashingData = Optional.empty();
+    }
 
     request.respondOk(
         keyManager.importValidators(
@@ -93,23 +117,20 @@ public class PostKeys extends RestApiEndpoint {
             doppelgangerDetectionAction));
   }
 
-  private Optional<SlashingProtectionImporter> readSlashingProtectionDataIfPresent(
-      final Optional<String> slashingData) {
-    if (slashingData.isPresent()) {
-      final InputStream slashingProtectionData =
-          IOUtils.toInputStream(slashingData.get(), StandardCharsets.UTF_8);
-      final SlashingProtectionImporter importer =
-          new SlashingProtectionImporter(slashingProtectionPath);
-      try {
-        final Optional<String> initialiseError = importer.initialise(slashingProtectionData);
-        if (initialiseError.isPresent()) {
-          throw new BadRequestException(initialiseError.get());
-        }
-        return Optional.of(importer);
-      } catch (IOException ex) {
-        throw new BadRequestException(ex.getMessage());
+  private SlashingProtectionImporter readSlashingProtectionData(
+      final String slashingData, final Bytes32 root) {
+    final InputStream slashingProtectionData =
+        IOUtils.toInputStream(slashingData, StandardCharsets.UTF_8);
+    final SlashingProtectionImporter importer =
+        new SlashingProtectionImporter(slashingProtectionPath, root);
+    try {
+      final Optional<String> initialiseError = importer.initialise(slashingProtectionData);
+      if (initialiseError.isPresent()) {
+        throw new BadRequestException(initialiseError.get());
       }
+      return importer;
+    } catch (IOException ex) {
+      throw new BadRequestException(ex.getMessage());
     }
-    return Optional.empty();
   }
 }
