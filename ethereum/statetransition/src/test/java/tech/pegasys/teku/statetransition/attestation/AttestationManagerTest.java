@@ -32,11 +32,11 @@ import static tech.pegasys.teku.spec.datastructures.util.AttestationProcessingRe
 import static tech.pegasys.teku.spec.datastructures.util.AttestationProcessingResult.UNKNOWN_EXECUTION_PAYLOAD;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ACCEPT;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import org.apache.logging.log4j.Level;
 import org.apache.tuweni.bytes.Bytes32;
@@ -421,28 +421,49 @@ class AttestationManagerTest {
                             BLSSignature.empty())))
             .toList();
     attestations.forEach(pendingAttestationPool::addForMissingBlock);
-    // Fork choice finds the payload missing for the first batch of votes. The payload is then
-    // imported while the next batch is being validated.
-    final AtomicInteger validatedCount = new AtomicInteger();
-    final AtomicBoolean payloadImported = new AtomicBoolean();
+    // As in production, each batch is applied by a fork choice task that runs after the release
+    // has queued all of them. A task finds the payload missing until it is in fork choice.
+    final List<List<ValidatableAttestation>> queuedBatches = new ArrayList<>();
+    final List<Runnable> forkChoiceTasks = new ArrayList<>();
+    final AtomicBoolean payloadInForkChoice = new AtomicBoolean();
     doAnswer(
-            invocation ->
-                invocation.<List<ValidatableAttestation>>getArgument(0).stream()
-                    .map(
-                        attestation -> {
-                          if (validatedCount.getAndIncrement()
-                              == ForkChoice.MAX_ATTESTATIONS_PER_FORK_CHOICE_TASK) {
-                            payloadImported.set(true);
-                            attestationManager.onExecutionPayloadImported(executionPayload, false);
-                          }
-                          return completedFuture(
-                              payloadImported.get() ? SUCCESSFUL : UNKNOWN_EXECUTION_PAYLOAD);
-                        })
-                    .toList())
+            invocation -> {
+              final List<ValidatableAttestation> batch = invocation.getArgument(0);
+              final List<SafeFuture<AttestationProcessingResult>> results =
+                  batch.stream()
+                      .map(attestation -> new SafeFuture<AttestationProcessingResult>())
+                      .toList();
+              queuedBatches.add(List.copyOf(batch));
+              forkChoiceTasks.add(
+                  () ->
+                      results.forEach(
+                          result ->
+                              result.complete(
+                                  payloadInForkChoice.get()
+                                      ? SUCCESSFUL
+                                      : UNKNOWN_EXECUTION_PAYLOAD)));
+              return results;
+            })
         .when(forkChoice)
         .onAttestations(any());
 
     attestationManager.onBlockImported(block, false);
+    assertThat(forkChoiceTasks).hasSize(2);
+    final List<ValidatableAttestation> firstBatch = queuedBatches.getFirst();
+    assertThat(firstBatch).hasSize(ForkChoice.MAX_ATTESTATIONS_PER_FORK_CHOICE_TASK);
+    assertThat(firstBatch).noneMatch(pendingAttestationPool::contains);
+
+    // The first batch finds the payload missing. Its votes are back in the pending pool by the time
+    // its fork choice task ends, before a later task can import the payload.
+    forkChoiceTasks.removeFirst().run();
+    assertThat(firstBatch).allMatch(pendingAttestationPool::contains);
+
+    // The next fork choice task imports the payload, and its notification releases those votes
+    payloadInForkChoice.set(true);
+    attestationManager.onExecutionPayloadImported(executionPayload, false);
+    while (!forkChoiceTasks.isEmpty()) {
+      forkChoiceTasks.removeFirst().run();
+    }
 
     // No vote is left waiting for the payload that has already been imported
     assertThat(attestations.stream().filter(pendingAttestationPool::contains).count()).isZero();

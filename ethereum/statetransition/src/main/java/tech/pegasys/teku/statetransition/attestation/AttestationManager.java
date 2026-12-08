@@ -246,9 +246,12 @@ public class AttestationManager extends Service
    * signatures verified before they were deferred, so processing them one at a time would flood the
    * fork choice thread's queue with thousands of tasks at once.
    *
-   * <p>The results of a batch are handled before the next batch is validated. Otherwise fork choice
-   * could find a payload missing for an early batch long before those attestations are put back in
-   * the pending pool, and if the payload is imported in between, nothing releases them again.
+   * <p>This runs on an event channel thread, so every batch is queued for fork choice before any of
+   * them is applied. Each result's handler is attached here, normally before fork choice completes
+   * the result, so it runs on the fork choice thread as part of the batch's task. An attestation
+   * that fork choice finds waiting for a payload is then back in the pending pool before a later
+   * fork choice task can import that payload, and the payload's import notification releases it
+   * again. See {@link #onAttestationProcessed} for when that doesn't hold.
    */
   private void onPendingAttestations(
       final List<ValidatableAttestation> releasedAttestations, final String failureDescription) {
@@ -315,10 +318,11 @@ public class AttestationManager extends Service
         LOG.trace(
             "Deferring attestation {} as required full payload is not yet present",
             attestation::hashTreeRoot);
-        // Known race: if the payload import notification is handled after fork choice found the
-        // payload missing but before the attestation is added here, nothing releases it again. It
-        // then stays pending until it expires, and this node misses the vote. The window is narrow
-        // and the risk is accepted.
+        // Known race: fork choice can complete a result before this handler is attached, for
+        // example when it starts a queued task before the caller has attached all its handlers.
+        // This then runs later on the caller's thread, and if the payload import notification is
+        // handled in between, nothing releases the attestation again. It then stays pending until
+        // it expires, and this node misses the vote. The window is narrow and the risk is accepted.
         pendingAttestationPool.addForMissingFullPayload(attestation);
       }
       case DEFER_FORK_CHOICE_PROCESSING -> {
