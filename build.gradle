@@ -335,6 +335,12 @@ allprojects {
 		}
 		mavenCentral()
 		maven { url = "https://jitpack.io" }
+		// jvm-libp2p depends on tech.pegasys:noise-java, which is only published to Cloudsmith.
+		// Remove once noise-java is available on Maven Central.
+		maven {
+			url = "https://artifacts.consensys.net/public/maven/maven/"
+			content { includeModule('tech.pegasys', 'noise-java') }
+		}
 		maven {
 			url = "https://dl.cloudsmith.io/public/libp2p/jvm-libp2p/maven/"
 			content { includeGroupByRegex('io\\.libp2p($|\\..*)') }
@@ -347,7 +353,7 @@ allprojects {
 
 	dependencies {
 		errorprone("com.google.errorprone:error_prone_core")
-		errorprone("tech.pegasys.tools.epchecks:errorprone-checks")
+		errorprone("io.consensys.protocols:errorprone-checks")
 		testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 	}
 
@@ -1580,7 +1586,7 @@ run {
 dependencies {
 	implementation project(':teku')
 	errorprone 'com.google.errorprone:error_prone_core'
-	errorprone 'tech.pegasys.tools.epchecks:errorprone-checks'
+	errorprone 'io.consensys.protocols:errorprone-checks'
 }
 
 distributions {
