@@ -16,6 +16,7 @@ package tech.pegasys.teku.storage.server;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import java.util.HashMap;
@@ -24,6 +25,7 @@ import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunnerFactory;
 import tech.pegasys.teku.infrastructure.async.eventthread.AsyncRunnerEventThread;
@@ -44,7 +46,7 @@ class BatchingVoteUpdateChannelTest {
 
   @BeforeEach
   void setUp() {
-    eventThread.start();
+    channel.start();
     stubAsyncRunner = asyncRunnerFactory.getStubAsyncRunners().get(0);
   }
 
@@ -119,6 +121,28 @@ class BatchingVoteUpdateChannelTest {
 
     // The vote in votes2 replaces the vote in votes1
     triggerBatchExecution(votes2);
+  }
+
+  @Test
+  void shouldWritePendingVotesWhenStopped() {
+    final Map<UInt64, VoteTracker> votes = Map.of(UInt64.ONE, VoteTracker.DEFAULT);
+    channel.onVotesUpdated(votes);
+
+    final SafeFuture<Void> stopped = channel.stop();
+    stubAsyncRunner.executeQueuedActions();
+
+    assertThat(stopped).isCompleted();
+    verify(delegate).onVotesUpdated(votes);
+    verifyNoMoreInteractions(delegate);
+  }
+
+  @Test
+  void shouldNotWriteAnEmptyBatchWhenStopped() {
+    final SafeFuture<Void> stopped = channel.stop();
+    stubAsyncRunner.executeQueuedActions();
+
+    assertThat(stopped).isCompleted();
+    verifyNoInteractions(delegate);
   }
 
   private void assertExecutionScheduled() {

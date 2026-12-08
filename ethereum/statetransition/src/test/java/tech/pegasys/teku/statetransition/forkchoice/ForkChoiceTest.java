@@ -1906,6 +1906,73 @@ class ForkChoiceTest {
   }
 
   @Test
+  void processHead_shouldRestoreVoteWeightsAfterRestart() {
+    assertVoteWeightsRestoredAfterRestart(false);
+  }
+
+  @Test
+  void processHead_gloasShouldRestoreVoteWeightsAfterRestart() {
+    setupWithSpec(
+        TestSpecFactory.createMinimalGloas(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+    assertVoteWeightsRestoredAfterRestart(true);
+  }
+
+  private void assertVoteWeightsRestoredAfterRestart(final boolean importPayloads) {
+    final ChainBuilder forkChain = chainBuilder.fork();
+    final SignedBlockAndState orphanedBlock =
+        forkChain.generateBlockAtSlot(
+            ONE,
+            BlockOptions.create()
+                .setEth1Data(new Eth1Data(Bytes32.ZERO, UInt64.valueOf(6), Bytes32.ZERO)));
+    final SignedBlockAndState canonicalBlock = chainBuilder.generateBlockAtSlot(ONE);
+    importBlock(orphanedBlock);
+    importBlock(canonicalBlock);
+    if (importPayloads) {
+      importPayload(canonicalBlock);
+    }
+
+    final UInt64 voteSlot = UInt64.valueOf(2);
+    storageSystem.chainUpdater().advanceCurrentSlotToAtLeast(voteSlot);
+    chainBuilder
+        .streamValidAttestationsWithTargetBlock(canonicalBlock)
+        .forEach(
+            attestation ->
+                assertThat(forkChoice.onAttestation(ValidatableAttestation.from(spec, attestation)))
+                    .isCompletedWithValue(AttestationProcessingResult.SUCCESSFUL));
+    processHead(voteSlot);
+    assertThat(recentChainData.getBestBlockRoot()).contains(canonicalBlock.getRoot());
+    final UInt64 weightBeforeRestart =
+        recentChainData
+            .getForkChoiceStrategy()
+            .orElseThrow()
+            .getWeight(canonicalBlock.getRoot())
+            .orElseThrow();
+    assertThat(weightBeforeRestart).isGreaterThan(ONE);
+
+    // The canonical root is only saved once per epoch, so the saved one can be a block that has
+    // since been orphaned
+    final StoreTransaction transaction = recentChainData.startStoreTransaction();
+    transaction.setLatestCanonicalBlockRoot(orphanedBlock.getRoot());
+    safeJoin(transaction.commit());
+
+    final StorageSystem restartedStorageSystem = storageSystem.restarted();
+    final RecentChainData restartedRecentChainData = restartedStorageSystem.recentChainData();
+    restartedStorageSystem.chainUpdater().advanceCurrentSlotToAtLeast(voteSlot);
+    final ForkChoice restartedForkChoice = createForkChoice(restartedRecentChainData);
+
+    assertThat(restartedForkChoice.processHead(voteSlot)).isCompleted();
+
+    assertThat(restartedRecentChainData.getBestBlockRoot()).contains(canonicalBlock.getRoot());
+    assertThat(
+            restartedRecentChainData
+                .getForkChoiceStrategy()
+                .orElseThrow()
+                .getWeight(canonicalBlock.getRoot()))
+        .contains(weightBeforeRestart);
+  }
+
+  @Test
   void onExecutionPayloadEnvelope_shouldReturnUnknownRootBeforeStoreInitialization() {
     setupWithSpec(TestSpecFactory.createMinimalGloas(), false);
     final SignedExecutionPayloadEnvelope envelope =
