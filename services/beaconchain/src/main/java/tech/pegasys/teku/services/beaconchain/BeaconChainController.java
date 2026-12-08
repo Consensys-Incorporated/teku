@@ -1046,7 +1046,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
           beaconConfig
               .executionPayloadBidCircuitBreakerFactory()
               .create(recentChainData::getForkChoiceStrategy);
-      stakedBuilderClientProvider = new OkHttpStakedBuilderClientProvider(spec);
+      stakedBuilderClientProvider = new OkHttpStakedBuilderClientProvider(spec, beaconAsyncRunner);
       final BuilderBidValidator bidValidator =
           new BuilderBidValidator(
               spec, proposerPreferencesManager, recentChainData, gossipValidationHelper);

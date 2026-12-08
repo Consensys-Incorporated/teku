@@ -27,6 +27,7 @@ import okhttp3.OkHttpClient;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.builder.rest.ResponseHandler;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.http.ContentTypes;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -44,11 +45,17 @@ public class GetExecutionPayloadBidRequest extends AbstractBuilderRequest {
   private static final String REQUEST_TIMEOUT_HEADER = "X-Timeout-Ms";
 
   public GetExecutionPayloadBidRequest(
-      final Spec spec, final HttpUrl baseEndpoint, final OkHttpClient httpClient) {
+      final Spec spec,
+      final HttpUrl baseEndpoint,
+      final OkHttpClient httpClient,
+      final AsyncRunner asyncRunner) {
     // A derived client scoped to bid requests only, still sharing the underlying
     // dispatcher/connection pool with other builder requests. An interceptor is used so the
     // "Date-Milliseconds" timestamp lines up with when the call's timeout starts counting.
-    super(baseEndpoint, httpClient.newBuilder().addInterceptor(createRequestInterceptor()).build());
+    super(
+        baseEndpoint,
+        httpClient.newBuilder().addInterceptor(createRequestInterceptor()).build(),
+        asyncRunner);
     this.spec = spec;
   }
 

@@ -18,7 +18,6 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_INTERNAL_SERVER_ERROR;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.HEADER_ACCEPT;
-import static tech.pegasys.teku.infrastructure.json.types.CoreTypes.HTTP_ERROR_RESPONSE_TYPE;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import io.javalin.http.Context;
@@ -45,12 +44,9 @@ import org.apache.logging.log4j.Logger;
 import org.eclipse.jetty.ee10.servlet.ServletContextRequest;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.http.HttpErrorResponse;
-import tech.pegasys.teku.infrastructure.json.JsonUtil;
 
 public class JavalinRestApiRequest implements RestApiRequest {
   private static final Logger LOG = LogManager.getLogger();
-  private static final HttpErrorResponse TIMEOUT_ERROR =
-      new HttpErrorResponse(SC_INTERNAL_SERVER_ERROR, "Request timeout");
   private final Context context;
   private final EndpointMetadata metadata;
   private final Map<String, String> pathParamMap;
@@ -195,14 +191,14 @@ public class JavalinRestApiRequest implements RestApiRequest {
     respond(statusCode, new HttpErrorResponse(statusCode, message));
   }
 
-  /**
-   * The timeout error is written as JSON without going through the endpoint's response types:
-   * content negotiation falls back to the endpoint's default type, which its error responses may
-   * not support.
-   */
   private void respondWithTimeout() throws JsonProcessingException {
-    context.status(SC_INTERNAL_SERVER_ERROR);
-    context.json(JsonUtil.serialize(TIMEOUT_ERROR, HTTP_ERROR_RESPONSE_TYPE));
+    try {
+      respondError(SC_INTERNAL_SERVER_ERROR, "Request timeout");
+    } catch (final RuntimeException e) {
+      // The endpoint's own 500 response may not take an error body
+      LOG.warn("Failed to write request timeout error for {}", context.path(), e);
+      context.status(SC_INTERNAL_SERVER_ERROR);
+    }
   }
 
   private void respondWithOptionalBody(final int statusCode, final Optional<Object> response)
