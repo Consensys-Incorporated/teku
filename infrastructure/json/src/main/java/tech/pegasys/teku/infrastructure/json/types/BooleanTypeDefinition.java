@@ -79,6 +79,6 @@ public class BooleanTypeDefinition implements StringValueTypeDefinition<Boolean>
 
   @Override
   public int hashCode() {
-    return Objects.hash(description);
+    return Objects.hashCode(description);
   }
 }

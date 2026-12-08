@@ -42,9 +42,11 @@ import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.infrastructure.http.ContentTypeNotSupportedException;
 import tech.pegasys.teku.infrastructure.http.ContentTypes;
+import tech.pegasys.teku.infrastructure.http.HttpErrorResponse;
 import tech.pegasys.teku.infrastructure.http.RestApiConstants;
 import tech.pegasys.teku.infrastructure.json.JsonUtil;
 import tech.pegasys.teku.infrastructure.json.types.CoreTypes;
@@ -128,6 +130,15 @@ class EndpointMetadataTest {
   }
 
   @Test
+  void getContentType_shouldThrowExceptionWhenStatusCodeNotDeclared() {
+    final EndpointMetadata metadata =
+        validBuilder().response(SC_OK, "Success", STRING_TYPE).build();
+    assertThatThrownBy(() -> metadata.getContentType(SC_NOT_FOUND, Optional.empty()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Status code " + SC_NOT_FOUND + " not supported");
+  }
+
+  @Test
   void
       selectResponseContentType_shouldReturnDefaultContentTypeWhenRequestedContentTypeNotSupported() {
     final String contentType = "application/foo";
@@ -172,11 +183,75 @@ class EndpointMetadataTest {
   }
 
   @Test
-  void selectResponseContentType_shouldThrowExceptionWhenDefaultContentTypeNotSupported() {
+  void selectResponseContentType_shouldThrowExceptionWhenResponseHasNoContentType() {
     final EndpointMetadata metadata =
         validBuilder().response(SC_OK, "Foo").defaultResponseType("baa").build();
     assertThatThrownBy(() -> metadata.createResponseMetadata(SC_OK, Optional.empty(), "foo"))
         .isInstanceOf(IllegalStateException.class);
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {ContentTypes.OCTET_STREAM, ContentTypes.JSON, "text/plain"})
+  void selectResponseContentType_shouldSelectJsonForErrorWhenDefaultContentTypeIsOctetStream(
+      final String acceptHeader) {
+    final EndpointMetadata metadata = octetStreamDefaultMetadata();
+    final HttpErrorResponse error = new HttpErrorResponse(SC_NOT_FOUND, "Not found");
+
+    assertThat(
+            metadata.createResponseMetadata(SC_NOT_FOUND, Optional.ofNullable(acceptHeader), error))
+        .isEqualTo(new ResponseMetadata(ContentTypes.JSON, emptyMap()));
+    assertThat(metadata.getContentType(SC_NOT_FOUND, Optional.ofNullable(acceptHeader)))
+        .isEqualTo(ContentTypes.JSON);
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {ContentTypes.OCTET_STREAM, "text/plain"})
+  void selectResponseContentType_shouldStillSelectDefaultContentTypeWhenResponseSupportsIt(
+      final String acceptHeader) {
+    final EndpointMetadata metadata = octetStreamDefaultMetadata();
+
+    assertThat(metadata.createResponseMetadata(SC_OK, Optional.ofNullable(acceptHeader), "foo"))
+        .isEqualTo(new ResponseMetadata(ContentTypes.OCTET_STREAM, emptyMap()));
+  }
+
+  @Test
+  void
+      selectResponseContentType_shouldSelectFirstSupportedTypeWhenDefaultContentTypeNotSupported() {
+    final String contentType = "application/foo";
+    final EndpointMetadata metadata =
+        validBuilder()
+            .response(SC_OK, "Success", STRING_TYPE)
+            .response(
+                SC_NOT_FOUND,
+                "Not found",
+                List.of(
+                    new CustomResponseTypeDefinition<>(contentType, STRING_TYPE),
+                    octetStream(STRING_TYPE)))
+            .build();
+
+    assertThat(metadata.createResponseMetadata(SC_NOT_FOUND, Optional.of("text/plain"), "foo"))
+        .isEqualTo(new ResponseMetadata(contentType, emptyMap()));
+  }
+
+  @Test
+  void build_shouldRejectDefaultResponseTypeNotSupportedBySuccessResponse() {
+    final EndpointMetaDataBuilder builder =
+        validBuilder()
+            .defaultResponseType(ContentTypes.OCTET_STREAM)
+            .response(SC_OK, "Success", STRING_TYPE);
+    assertThatThrownBy(builder::build)
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining(ContentTypes.OCTET_STREAM);
+  }
+
+  private EndpointMetadata octetStreamDefaultMetadata() {
+    return validBuilder()
+        .defaultResponseType(ContentTypes.OCTET_STREAM)
+        .response(SC_OK, "Success", List.of(octetStream(STRING_TYPE)))
+        .withNotFoundResponse()
+        .build();
   }
 
   @Test

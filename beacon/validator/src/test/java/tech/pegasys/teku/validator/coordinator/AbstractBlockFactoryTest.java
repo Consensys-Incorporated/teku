@@ -75,6 +75,7 @@ import tech.pegasys.teku.spec.datastructures.execution.BuilderPayloadOrFallbackD
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadHeader;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadResult;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.GetPayloadResponse;
 import tech.pegasys.teku.spec.datastructures.metadata.BlockContainerAndMetaData;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
@@ -627,14 +628,18 @@ public abstract class AbstractBlockFactoryTest {
               return executionPayloadResult;
             });
     // simulate a bid
-    when(executionPayloadBidManager.getBidForBlock(any(), any(), any(), any(), any(), any()))
+    when(executionPayloadBidManager.getBidForBlock(any(), any(), any(), any(), any(), any(), any()))
         .thenAnswer(
             args -> {
               final Bytes32 parentRoot = args.getArgument(0);
               final Bytes32 parentBlockHash = args.getArgument(1);
-              final BeaconStateGloas state = BeaconStateGloas.required(args.getArgument(2));
-              final SafeFuture<GetPayloadResponse> getPayloadResponseFuture = args.getArgument(3);
-              final BuilderConfig actualBuilderConfig = args.getArgument(4);
+              final BeaconStateGloas state = BeaconStateGloas.required(args.getArgument(3));
+              final SafeFuture<GetPayloadResponse> getPayloadResponseFuture = args.getArgument(4);
+              final BuilderConfig actualBuilderConfig = args.getArgument(5);
+              // verify bids are checked against the parent execution requests the block carries
+              final ExecutionRequests parentExecutionRequests = args.getArgument(2);
+              assertThat(parentExecutionRequests)
+                  .isEqualTo(dataStructureUtil.emptyExecutionRequests(state.getSlot()));
               // verify we pass the correct future to the bid manager
               assertThat(getPayloadResponseFuture)
                   .isEqualTo(

@@ -248,6 +248,8 @@ public class BlockManagerTest {
         .thenReturn(AvailabilityChecker.NOOP_BLOB_SIDECAR);
     when(blockValidator.initiateBroadcastValidation(any(), any()))
         .thenReturn(blockBroadcastValidator);
+    when(blockValidator.validateProposerSignature(any()))
+        .thenReturn(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
     when(blockBroadcastValidator.getResult()).thenReturn(SafeFuture.completedFuture(SUCCESS));
   }
 
@@ -835,6 +837,66 @@ public class BlockManagerTest {
     // Import next block, causing remaining blocks to be imported
     assertImportBlockSuccessfully(blocks.get(0));
     assertThat(pendingBlocks.size()).isEqualTo(0);
+  }
+
+  @Test
+  public void importBlock_withInvalidProposerSignature_shouldDropBlockWithoutMarkingItInvalid() {
+    final SignedBeaconBlock block =
+        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
+    final SignedBeaconBlock child =
+        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
+    final SignedBeaconBlock wronglySignedBlock =
+        SignedBeaconBlock.create(spec, block.getMessage(), dataStructureUtil.randomSignature());
+    when(blockValidator.validateProposerSignature(wronglySignedBlock))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                InternalValidationResult.reject("Block signature is invalid")));
+
+    assertImportBlockWithResult(child, BlockImportResult.FAILED_UNKNOWN_PARENT);
+    assertImportBlockWithResult(wronglySignedBlock, FailureReason.FAILED_STATE_TRANSITION);
+
+    // the wrongly signed copy isn't tracked and its root isn't marked as invalid
+    verify(blockEventsListenerRouter, never()).onNewBlock(eq(wronglySignedBlock), any());
+    assertThat(invalidBlockRoots).isEmpty();
+    assertThat(pendingBlocks.contains(child)).isTrue();
+
+    // so the correctly signed copy is imported, along with its child
+    assertThatBlockImport(block).isCompletedWithValueMatching(BlockImportResult::isSuccessful);
+    verify(blockValidator).validateProposerSignature(block);
+    assertThat(localRecentChainData.containsBlock(block.getRoot())).isTrue();
+    assertThat(localRecentChainData.containsBlock(child.getRoot())).isTrue();
+    assertThat(pendingBlocks.size()).isZero();
+  }
+
+  @Test
+  public void importBlock_withUnknownProposer_shouldDropBlockWithoutMarkingItInvalid() {
+    final SignedBeaconBlock block =
+        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
+    when(blockValidator.validateProposerSignature(block))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                InternalValidationResult.ignore(
+                    "Block proposer index %s is not a known validator", block.getProposerIndex())));
+
+    assertImportBlockWithResult(block, FailureReason.FAILED_STATE_TRANSITION);
+
+    verify(blockEventsListenerRouter, never()).onNewBlock(eq(block), any());
+    assertThat(invalidBlockRoots).isEmpty();
+    assertThat(localRecentChainData.containsBlock(block.getRoot())).isFalse();
+  }
+
+  @Test
+  public void validateAndImportBlock_shouldNotCheckProposerSignatureOfAcceptedBlockAgain() {
+    final SignedBeaconBlock block =
+        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
+    when(blockValidator.validateGossip(block))
+        .thenReturn(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
+
+    assertThatSafeFuture(blockManager.validateAndImportBlock(block, Optional.empty()))
+        .isCompletedWithValue(InternalValidationResult.ACCEPT);
+
+    assertThat(localRecentChainData.containsBlock(block.getRoot())).isTrue();
+    verify(blockValidator, never()).validateProposerSignature(any());
   }
 
   @Test

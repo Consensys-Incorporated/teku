@@ -29,6 +29,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.IntStream;
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -43,6 +44,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.execution.BlobAndCellProofs;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.BlobIdentifier;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.type.SszKZGCommitment;
 import tech.pegasys.teku.spec.logic.versions.deneb.helpers.MiscHelpersDeneb;
 import tech.pegasys.teku.spec.logic.versions.deneb.types.VersionedHash;
@@ -93,12 +95,13 @@ public class DataColumnSidecarELManagerImplFuluTest
                 executionLayer,
                 dataColumnSidecarPublisher,
                 dataColumnSidecarGossipValidator,
+                gossipValidationHelper,
                 custodyGroupCountManager,
                 metricsSystem,
                 timeProvider);
     final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(UInt64.ONE);
     dataColumnSidecarELRecoveryManagerCustom.onSlot(UInt64.ONE);
-    dataColumnSidecarELRecoveryManagerCustom.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELRecoveryManagerCustom.onNewBlock(block, Optional.empty(), true);
     assertThat(asyncRunner.hasDelayedActions()).isFalse();
     verifyNoInteractions(executionLayer);
 
@@ -107,7 +110,7 @@ public class DataColumnSidecarELManagerImplFuluTest
     when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
         .thenReturn(SafeFuture.completedFuture(List.of()));
     dataColumnSidecarELRecoveryManagerCustom.onSlot(UInt64.valueOf(fuluSlot));
-    dataColumnSidecarELRecoveryManagerCustom.onNewBlock(block2, Optional.empty());
+    dataColumnSidecarELRecoveryManagerCustom.onNewBlock(block2, Optional.empty(), true);
     verify(executionLayer).engineGetBlobAndCellProofsList(any(), any());
   }
 
@@ -157,7 +160,7 @@ public class DataColumnSidecarELManagerImplFuluTest
             .toList();
     when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
         .thenReturn(SafeFuture.completedFuture(blobAndCellProofs));
-    dataColumnSidecarELManager.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELManager.onNewBlock(block, Optional.empty(), true);
     assertThat(asyncRunner.hasDelayedActions()).isFalse();
 
     verifyRecovery(false);
@@ -182,7 +185,7 @@ public class DataColumnSidecarELManagerImplFuluTest
             .toList();
     when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
         .thenReturn(SafeFuture.completedFuture(blobAndCellProofs));
-    dataColumnSidecarELManager.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELManager.onNewBlock(block, Optional.empty(), true);
     verify(executionLayer).engineGetBlobAndCellProofsList(any(), any());
     verifyNoRecovery();
   }
@@ -192,7 +195,7 @@ public class DataColumnSidecarELManagerImplFuluTest
     dataColumnSidecarELManager.onSlot(currentSlot);
     when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
         .thenReturn(SafeFuture.completedFuture(blobAndCellProofs));
-    dataColumnSidecarELManager.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELManager.onNewBlock(block, Optional.empty(), true);
 
     assertThat(asyncRunner.hasDelayedActions()).isFalse();
 
@@ -200,11 +203,42 @@ public class DataColumnSidecarELManagerImplFuluTest
   }
 
   @Test
+  public void shouldStartRecovery_whenVerificationCompletesAfterSlotAdvances() {
+    final SafeFuture<Optional<BeaconState>> parentStateFuture = new SafeFuture<>();
+    when(gossipValidationHelper.getParentStateInBlockEpoch(
+            any(UInt64.class), any(Bytes32.class), any(UInt64.class)))
+        .thenReturn(parentStateFuture);
+    when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
+        .thenReturn(SafeFuture.completedFuture(blobAndCellProofs));
+    dataColumnSidecarELManager.onSlot(currentSlot);
+    dataColumnSidecarELManager.onNewBlock(block, Optional.of(RemoteOrigin.RPC), false);
+    verifyNoInteractions(executionLayer);
+
+    // the parent state only becomes available once the next slot has started
+    dataColumnSidecarELManager.onSlot(currentSlot.plus(1));
+    parentStateFuture.complete(Optional.of(parentState));
+
+    verify(executionLayer).engineGetBlobAndCellProofsList(any(), any());
+    verifyRecovery(true);
+  }
+
+  @Test
+  public void shouldNotStartRecovery_whenBlockArrivesAfterItsSlot() {
+    when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
+        .thenReturn(SafeFuture.completedFuture(blobAndCellProofs));
+    dataColumnSidecarELManager.onSlot(currentSlot.plus(1));
+    dataColumnSidecarELManager.onNewBlock(block, Optional.of(RemoteOrigin.RPC), true);
+
+    verifyNoInteractions(executionLayer);
+    verifyNoRecovery();
+  }
+
+  @Test
   public void shouldMarkForEquivocation_AllColumnsRebuiltFromRetrievedFromEL() {
     dataColumnSidecarELManager.onSlot(currentSlot);
     when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
         .thenReturn(SafeFuture.completedFuture(blobAndCellProofs));
-    dataColumnSidecarELManager.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELManager.onNewBlock(block, Optional.empty(), true);
 
     assertThat(asyncRunner.hasDelayedActions()).isFalse();
 
@@ -229,11 +263,12 @@ public class DataColumnSidecarELManagerImplFuluTest
             timeProvider,
             EL_BLOBS_FETCHING_DELAY,
             EL_BLOBS_FETCHING_MAX_RETRIES,
-            dataColumnSidecarGossipValidator);
+            dataColumnSidecarGossipValidator,
+            gossipValidationHelper);
     dataColumnSidecarELRecoveryManager.onSlot(currentSlot);
     when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
         .thenReturn(SafeFuture.failedFuture(new IllegalArgumentException("error")));
-    dataColumnSidecarELRecoveryManager.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELRecoveryManager.onNewBlock(block, Optional.empty(), true);
     verify(executionLayer).engineGetBlobAndCellProofsList(any(), any());
     for (int i = 1; i <= EL_BLOBS_FETCHING_MAX_RETRIES; i++) {
       assertThat(asyncRunner.hasDelayedActions()).isTrue();
@@ -261,7 +296,8 @@ public class DataColumnSidecarELManagerImplFuluTest
             timeProvider,
             EL_BLOBS_FETCHING_DELAY,
             EL_BLOBS_FETCHING_MAX_RETRIES,
-            dataColumnSidecarGossipValidator);
+            dataColumnSidecarGossipValidator,
+            gossipValidationHelper);
     dataColumnSidecarELRecoveryManager.onSlot(currentSlot);
     final List<BlobSidecar> blobSidecars =
         dataStructureUtil.randomBlobSidecarsForBlock(block).subList(0, 1);
@@ -277,7 +313,7 @@ public class DataColumnSidecarELManagerImplFuluTest
             .toList();
     when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
         .thenReturn(SafeFuture.completedFuture(blobAndCellProofs));
-    dataColumnSidecarELRecoveryManager.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELRecoveryManager.onNewBlock(block, Optional.empty(), true);
     final List<VersionedHash> versionedHashes =
         getVersionedHashes(dataColumnSidecarELRecoveryManager, block.getSlotAndBlockRoot());
     verify(executionLayer).engineGetBlobAndCellProofsList(versionedHashes, currentSlot);
@@ -308,11 +344,12 @@ public class DataColumnSidecarELManagerImplFuluTest
             timeProvider,
             EL_BLOBS_FETCHING_DELAY,
             EL_BLOBS_FETCHING_MAX_RETRIES,
-            dataColumnSidecarGossipValidator);
+            dataColumnSidecarGossipValidator,
+            gossipValidationHelper);
     dataColumnSidecarELRecoveryManager.onSlot(currentSlot);
     when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
         .thenReturn(SafeFuture.completedFuture(Collections.emptyList()));
-    dataColumnSidecarELRecoveryManager.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELRecoveryManager.onNewBlock(block, Optional.empty(), true);
     final List<VersionedHash> versionedHashes =
         getVersionedHashes(dataColumnSidecarELRecoveryManager, block.getSlotAndBlockRoot());
     verify(executionLayer).engineGetBlobAndCellProofsList(versionedHashes, currentSlot);
@@ -343,7 +380,8 @@ public class DataColumnSidecarELManagerImplFuluTest
             timeProvider,
             EL_BLOBS_FETCHING_DELAY,
             EL_BLOBS_FETCHING_MAX_RETRIES,
-            dataColumnSidecarGossipValidator);
+            dataColumnSidecarGossipValidator,
+            gossipValidationHelper);
     dataColumnSidecarELRecoveryManager.onSlot(currentSlot);
     // 2 first call fails and then the 3rd succeeds
     when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
@@ -351,7 +389,7 @@ public class DataColumnSidecarELManagerImplFuluTest
         .thenReturn(SafeFuture.failedFuture(new IllegalArgumentException("error")))
         .thenReturn(SafeFuture.completedFuture(blobAndCellProofs));
 
-    dataColumnSidecarELRecoveryManager.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELRecoveryManager.onNewBlock(block, Optional.empty(), true);
 
     final List<VersionedHash> versionedHashes =
         getVersionedHashes(dataColumnSidecarELRecoveryManager, block.getSlotAndBlockRoot());
@@ -389,13 +427,14 @@ public class DataColumnSidecarELManagerImplFuluTest
             timeProvider,
             EL_BLOBS_FETCHING_DELAY,
             EL_BLOBS_FETCHING_MAX_RETRIES,
-            dataColumnSidecarGossipValidator);
+            dataColumnSidecarGossipValidator,
+            gossipValidationHelper);
     dataColumnSidecarELRecoveryManager.onSlot(currentSlot);
     // all calls fail so we keep retrying
     when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
         .thenReturn(SafeFuture.failedFuture(new IllegalArgumentException("error")));
 
-    dataColumnSidecarELRecoveryManager.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELRecoveryManager.onNewBlock(block, Optional.empty(), true);
 
     final List<VersionedHash> versionedHashes =
         getVersionedHashes(dataColumnSidecarELRecoveryManager, block.getSlotAndBlockRoot());
@@ -429,7 +468,8 @@ public class DataColumnSidecarELManagerImplFuluTest
             timeProvider,
             EL_BLOBS_FETCHING_DELAY,
             EL_BLOBS_FETCHING_MAX_RETRIES,
-            dataColumnSidecarGossipValidator);
+            dataColumnSidecarGossipValidator,
+            gossipValidationHelper);
     dataColumnSidecarELRecoveryManager.onSlot(currentSlot);
     dataColumnSidecarELRecoveryManager.onSyncingStatusChanged(true);
     dataColumnSidecarELRecoveryManager.subscribeToRecoveredColumnSidecar(
@@ -439,7 +479,7 @@ public class DataColumnSidecarELManagerImplFuluTest
         .thenReturn(SafeFuture.failedFuture(new IllegalArgumentException("error")))
         .thenReturn(SafeFuture.completedFuture(blobAndCellProofs));
 
-    dataColumnSidecarELRecoveryManager.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELRecoveryManager.onNewBlock(block, Optional.empty(), true);
 
     final List<VersionedHash> versionedHashes =
         getVersionedHashes(dataColumnSidecarELRecoveryManager, block.getSlotAndBlockRoot());

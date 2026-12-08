@@ -448,6 +448,9 @@ allprojects {
 			// ignore EffectivelyPrivate for now
 			check("EffectivelyPrivate", net.ltgt.gradle.errorprone.CheckSeverity.OFF)
 
+			// ignore IfChainToSwitch for now
+			check("IfChainToSwitch", net.ltgt.gradle.errorprone.CheckSeverity.OFF)
+
 			// These are experimental checks that we want enabled
 			check('ClassName', net.ltgt.gradle.errorprone.CheckSeverity.WARN)
 			check('DeduplicateConstants', net.ltgt.gradle.errorprone.CheckSeverity.WARN)
@@ -518,6 +521,8 @@ allprojects {
 		options.addStringOption('Xdoclint:all,-missing', '-quiet')
 		options.addStringOption('Xwerror', '-html5')
 		options.encoding = 'UTF-8'
+		// JDK 23+ bundles ~4 MB of web fonts into every javadoc jar
+		options.addBooleanOption('-no-fonts', true)
 	}
 }
 
@@ -1656,13 +1661,8 @@ def calculateVersion() {
 	return version
 }
 
+// Read by Consensys-Incorporated/github-actions/java-get-project-version in CI.
 tasks.register('printVersion') {
-	doFirst {
-		print "Specific version: ${specificVersion}  Publish version: ${project.version}"
-	}
-}
-
-tasks.register('buildPrintVersion') {
 	doFirst {
 		println "specific-version=${specificVersion}"
 		println "publish-version=${project.version}"

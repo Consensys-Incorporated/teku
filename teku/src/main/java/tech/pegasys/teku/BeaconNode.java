@@ -22,7 +22,7 @@ public class BeaconNode extends AbstractNode implements BeaconNodeFacade {
   private final BeaconNodeServiceController serviceController;
 
   public BeaconNode(final TekuConfiguration tekuConfig) {
-    super(tekuConfig);
+    super(tekuConfig, "teku-bn");
 
     this.serviceController = new BeaconNodeServiceController(tekuConfig, serviceConfig);
     STATUS_LOG.beaconDataPathSet(serviceConfig.getDataDirLayout().getBeaconDataDirectory());

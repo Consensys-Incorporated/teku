@@ -47,10 +47,13 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
+import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockHeader;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.MiscHelpersFulu;
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
+import tech.pegasys.teku.statetransition.validation.DataColumnSidecarGossipValidator;
 
 public class DataColumnSidecarRecoveringCustodyImpl implements DataColumnSidecarRecoveringCustody {
   private static final Logger LOG = LogManager.getLogger();
@@ -60,6 +63,7 @@ public class DataColumnSidecarRecoveringCustodyImpl implements DataColumnSidecar
   private final Spec spec;
   private final BiConsumer<DataColumnSidecar, RemoteOrigin> dataColumnSidecarPublisher;
   private final CustodyGroupCountManager custodyGroupCountManager;
+  private final DataColumnSidecarGossipValidator dataColumnSidecarGossipValidator;
 
   private final long columnCount;
   private final int recoverColumnCount;
@@ -88,6 +92,7 @@ public class DataColumnSidecarRecoveringCustodyImpl implements DataColumnSidecar
       final Spec spec,
       final BiConsumer<DataColumnSidecar, RemoteOrigin> dataColumnSidecarPublisher,
       final CustodyGroupCountManager custodyGroupCountManager,
+      final DataColumnSidecarGossipValidator dataColumnSidecarGossipValidator,
       final int columnCount,
       final int groupCount,
       final Function<UInt64, Duration> slotToRecoveryDelay,
@@ -100,6 +105,7 @@ public class DataColumnSidecarRecoveringCustodyImpl implements DataColumnSidecar
     this.spec = spec;
     this.dataColumnSidecarPublisher = dataColumnSidecarPublisher;
     this.custodyGroupCountManager = custodyGroupCountManager;
+    this.dataColumnSidecarGossipValidator = dataColumnSidecarGossipValidator;
     this.recoveryTasksSizeTarget = recoveryTasksSizeTarget;
     this.completedSlotsSizeTarget = completedSlotsSizeTarget;
     this.slotToRecoveryDelay = slotToRecoveryDelay;
@@ -130,6 +136,7 @@ public class DataColumnSidecarRecoveringCustodyImpl implements DataColumnSidecar
       final Spec spec,
       final BiConsumer<DataColumnSidecar, RemoteOrigin> dataColumnSidecarPublisher,
       final CustodyGroupCountManager custodyGroupCountManager,
+      final DataColumnSidecarGossipValidator dataColumnSidecarGossipValidator,
       final int columnCount,
       final int groupCount,
       final Function<UInt64, Duration> slotToRecoveryDelay,
@@ -141,6 +148,7 @@ public class DataColumnSidecarRecoveringCustodyImpl implements DataColumnSidecar
         spec,
         dataColumnSidecarPublisher,
         custodyGroupCountManager,
+        dataColumnSidecarGossipValidator,
         columnCount,
         groupCount,
         slotToRecoveryDelay,
@@ -318,6 +326,16 @@ public class DataColumnSidecarRecoveringCustodyImpl implements DataColumnSidecar
     final Set<UInt64> existingSidecarsIndices =
         sidecars.stream().map(DataColumnSidecar::getIndex).collect(Collectors.toUnmodifiableSet());
     totalDataAvailabilityReconstructedColumns.inc(recoveredSidecars.size() - sidecars.size());
+    // Every column the node holds after reconstruction counts as received from the network, so a
+    // later gossip copy for the same tuple is ignored as not the first one. This includes the
+    // input columns that came over RPC and so never went through gossip validation.
+    final Optional<BeaconBlockHeader> maybeBeaconBlockHeader =
+        sidecars.stream()
+            .findFirst()
+            .flatMap(DataColumnSidecar::getMaybeSignedBlockHeader)
+            .map(SignedBeaconBlockHeader::getMessage);
+    dataColumnSidecarGossipValidator.markForEquivocation(
+        maybeBeaconBlockHeader, recoveredSidecars, recoveryTask.slotAndBlockRoot);
     recoveredSidecars.forEach(
         dataColumnSidecar -> {
           // A received column isn't necessarily stored, e.g. one sampled before custody grew to

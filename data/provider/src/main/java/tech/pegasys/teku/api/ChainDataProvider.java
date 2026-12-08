@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntPredicate;
 import java.util.function.Predicate;
@@ -67,6 +68,7 @@ import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
+import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.deneb.BeaconBlockBodyDeneb;
 import tech.pegasys.teku.spec.datastructures.execution.versions.capella.Withdrawal;
@@ -100,6 +102,7 @@ import tech.pegasys.teku.spec.schemas.api.StatePtcData;
 import tech.pegasys.teku.spec.schemas.api.StateValidatorBalanceData;
 import tech.pegasys.teku.statetransition.lightclient.LightClientBootstrapProvider;
 import tech.pegasys.teku.statetransition.lightclient.LightClientUpdateStore;
+import tech.pegasys.teku.statetransition.lightclient.NewerLightClientUpdateFilter;
 import tech.pegasys.teku.storage.client.BlobReconstructionProvider;
 import tech.pegasys.teku.storage.client.BlobSidecarReconstructionProvider;
 import tech.pegasys.teku.storage.client.ChainDataUnavailableException;
@@ -205,6 +208,18 @@ public class ChainDataProvider {
 
   public Optional<LightClientOptimisticUpdate> getLatestLightClientOptimisticUpdate() {
     return lightClientUpdateStore.getLatestOptimisticUpdate();
+  }
+
+  public void subscribeToNewLightClientFinalityUpdates(
+      final Consumer<LightClientFinalityUpdate> subscriber) {
+    lightClientUpdateStore.subscribeToPublishedFinalityUpdates(
+        NewerLightClientUpdateFilter.forFinalityUpdates(subscriber));
+  }
+
+  public void subscribeToNewLightClientOptimisticUpdates(
+      final Consumer<LightClientOptimisticUpdate> subscriber) {
+    lightClientUpdateStore.subscribeToPublishedOptimisticUpdates(
+        NewerLightClientUpdateFilter.forOptimisticUpdates(subscriber));
   }
 
   public UInt64 getCurrentEpoch(final BeaconState state) {
@@ -581,13 +596,9 @@ public class ChainDataProvider {
     final int epochsPerHistoricalVector =
         spec.atEpoch(stateEpoch).getConfig().getEpochsPerHistoricalVector();
     final UInt64 epoch = maybeEpoch.orElseGet(() -> spec.computeEpochAtSlot(state.getSlot()));
-    if (epoch.isGreaterThan(stateEpoch)) {
-      return Optional.empty();
-    } else if (epoch.isLessThan(stateEpoch)
-        && stateEpoch.minusMinZero(epochsPerHistoricalVector).isGreaterThan(0)
-        && stateEpoch.minusMinZero(epochsPerHistoricalVector).isGreaterThanOrEqualTo(epoch)) {
-      // ignoring the first period of epoch=0 to epochsPerHistoricalVector,
-      // return empty if the epoch is not within `epochsPerHistoricalVector` of the state epoch
+    // the state holds the mixes of the last `epochsPerHistoricalVector` epochs only
+    if (epoch.isGreaterThan(stateEpoch)
+        || epoch.plus(epochsPerHistoricalVector).isLessThanOrEqualTo(stateEpoch)) {
       return Optional.empty();
     }
     return Optional.of(
@@ -902,15 +913,30 @@ public class ChainDataProvider {
               }
               final BlockAndMetaData blockAndMetaData = maybeBlockAndMetadata.get();
               final BeaconBlock block = blockAndMetaData.getData().getBeaconBlock().get();
+              // The genesis block has no parent state to compute rewards on
+              if (block.getSlot().isZero()) {
+                return SafeFuture.completedFuture(Optional.empty());
+              }
 
+              // The pre-state of the block is its parent's post-state, not the state of the
+              // canonical chain, which differs when the block is not canonical. When the parent's
+              // state is not available (e.g. a finalized non-canonical block),
+              // getStateAtSlotExact falls back to the canonical chain, so a state that is not built
+              // on the parent is dropped rather than used to compute wrong rewards.
               return combinedChainDataClient
-                  .getStateAtSlotExact(block.getSlot().decrement())
+                  .getStateAtSlotExact(block.getSlot().decrement(), block.getParentRoot())
                   .thenApply(
                       maybeState ->
-                          maybeState.map(
-                              state ->
-                                  rewardCalculator.getBlockRewardDataAndMetaData(
-                                      blockAndMetaData, state)));
+                          maybeState
+                              .filter(
+                                  state ->
+                                      BeaconBlockHeader.fromState(state)
+                                          .hashTreeRoot()
+                                          .equals(block.getParentRoot()))
+                              .map(
+                                  state ->
+                                      rewardCalculator.getBlockRewardDataAndMetaData(
+                                          blockAndMetaData, state)));
             });
   }
 
