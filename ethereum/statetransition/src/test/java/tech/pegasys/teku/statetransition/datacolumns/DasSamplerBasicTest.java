@@ -848,6 +848,102 @@ public class DasSamplerBasicTest {
   }
 
   @Test
+  void enableBlockImportOnCompletion_shouldNotImportReleasedBlock() {
+    final SignedBeaconBlock block =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1);
+    sampler.onNewBlock(block, Optional.of(RemoteOrigin.RPC));
+    sampler.enableBlockImportOnCompletion(block);
+    final DataColumnSamplingTracker tracker =
+        sampler.getRecentlySampledColumnsByRoot().get(block.getRoot());
+
+    tracker.releaseBlock();
+    tracker.completionFuture().complete(List.of());
+
+    verify(blockImportChannel, never()).importBlock(any());
+  }
+
+  @Test
+  void enableBlockImportOnCompletion_shouldRetainBlockOnRecreatedTracker() {
+    final SignedBeaconBlock block =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1);
+    when(retriever.retrieve(any())).thenAnswer(__ -> new SafeFuture<DataColumnSidecar>());
+    when(blockImportChannel.importBlock(block))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                new BlockImportAndBroadcastValidationResults(
+                    SafeFuture.completedFuture(BlockImportResult.successful(block)))));
+    sampler.onNewBlock(block, Optional.of(RemoteOrigin.RPC));
+    sampler.removeAllForBlock(block.getSlotAndBlockRoot());
+    assertThat(sampler.checkDataAvailability(block.getSlot(), block.getRoot())).isNotDone();
+
+    sampler.enableBlockImportOnCompletion(block);
+    SAMPLING_INDICES.forEach(
+        columnIndex ->
+            sampler.onNewValidatedDataColumnSidecar(
+                new DataColumnSlotAndIdentifier(block.getSlot(), block.getRoot(), columnIndex),
+                RemoteOrigin.GOSSIP));
+
+    verify(blockImportChannel).importBlock(block);
+  }
+
+  @Test
+  void onBlockImported_shouldReleaseBlockButFinishRemainingSamplingAfterEarlyCompletion() {
+    assertImportFinishesRemainingSampling(false);
+  }
+
+  @Test
+  void onExecutionPayloadImported_shouldFinishRemainingSamplingAfterEarlyCompletion() {
+    assertImportFinishesRemainingSampling(true);
+  }
+
+  private void assertImportFinishesRemainingSampling(final boolean payloadImport) {
+    final DasSamplerBasicImpl samplerToUse = payloadImport ? createGloasSampler() : sampler;
+    final Set<UInt64> allColumns =
+        IntStream.range(0, 128).mapToObj(UInt64::valueOf).collect(Collectors.toUnmodifiableSet());
+    when(custodyGroupCountManager.getSamplingColumnIndices()).thenReturn(allColumns);
+    final Map<DataColumnSlotAndIdentifier, SafeFuture<DataColumnSidecar>> retrievals =
+        new HashMap<>();
+    when(retriever.retrieve(any()))
+        .thenAnswer(
+            invocation ->
+                retrievals.computeIfAbsent(invocation.getArgument(0), __ -> new SafeFuture<>()));
+    final SignedBeaconBlock block =
+        (payloadImport ? gloasDataStructureUtil : dataStructureUtil)
+            .randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1);
+    samplerToUse.onNewBlock(block, Optional.of(RemoteOrigin.RPC));
+    final DataColumnSamplingTracker tracker =
+        samplerToUse.getRecentlySampledColumnsByRoot().get(block.getRoot());
+    final SafeFuture<List<UInt64>> availability =
+        samplerToUse.checkDataAvailability(block.getSlot(), block.getRoot());
+    retrievals.forEach(
+        (id, future) -> {
+          if (id.columnIndex().isLessThan(UInt64.valueOf(64))) {
+            future.complete(mock(DataColumnSidecar.class));
+          }
+        });
+    assertThat(availability.isCompletedNormally()).isTrue();
+    assertThat(tracker.fullySampled()).isFalse();
+
+    if (payloadImport) {
+      samplerToUse.onExecutionPayloadImported(block.getSlotAndBlockRoot());
+    } else {
+      samplerToUse.onBlockImported(block);
+    }
+
+    assertThat(samplerToUse.getRecentlySampledColumnsByRoot()).doesNotContainKey(block.getRoot());
+    assertThat(tracker.getBlock()).isEmpty();
+    retrievals.forEach(
+        (id, future) -> {
+          if (id.columnIndex().isGreaterThanOrEqualTo(UInt64.valueOf(64))) {
+            assertThat(future).isNotDone();
+            future.complete(mock(DataColumnSidecar.class));
+          }
+        });
+    assertThat(tracker.fullySampled()).isTrue();
+    verify(custody, times(128)).onNewValidatedDataColumnSidecar(any(), eq(RemoteOrigin.RPC));
+  }
+
+  @Test
   void getBlock_shouldReturnEmptyWhenNoTrackerExists() {
     assertThat(sampler.getBlock(dataStructureUtil.randomBytes32())).isEmpty();
     assertThat(sampler.containsBlock(dataStructureUtil.randomBytes32())).isFalse();
@@ -886,6 +982,165 @@ public class DasSamplerBasicTest {
 
     assertThat(sampler.containsBlock(blockWithoutBlobs.getRoot())).isFalse();
     assertThat(sampler.getBlock(blockWithoutBlobs.getRoot())).isEmpty();
+  }
+
+  @Test
+  void onNewBlock_shouldBoundRetainedBlockBytesForManyDistinctBlocks() {
+    final int maxPayloadSize = 10_000;
+    final Spec smallBudgetSpec =
+        TestSpecFactory.createMinimalFulu(builder -> builder.maxPayloadSize(maxPayloadSize));
+    final DasSamplerBasicImpl smallSampler =
+        createSampler(smallBudgetSpec, MAX_RECENTLY_SAMPLED_BLOCKS, new StubMetricsSystem());
+
+    for (int i = 0; i < 1_000; i++) {
+      final SignedBeaconBlock block =
+          dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1);
+      smallSampler.onNewBlock(block, Optional.of(RemoteOrigin.RPC));
+      assertThat(smallSampler.getBlock(block.getRoot()).isPresent()).isTrue();
+      final long retainedBytes =
+          smallSampler.getRecentlySampledColumnsByRoot().values().stream()
+              .flatMap(tracker -> tracker.getBlock().stream())
+              .mapToLong(value -> value.getSchema().getSszSize(value.getBackingNode()))
+              .sum();
+      assertThat(retainedBytes).isLessThanOrEqualTo(4L * maxPayloadSize);
+    }
+  }
+
+  @Test
+  void onNewBlock_shouldNotCreateTrackerForBlockLargerThanByteBudget() {
+    final Spec smallBudgetSpec =
+        TestSpecFactory.createMinimalFulu(builder -> builder.maxPayloadSize(1));
+    final DasSamplerBasicImpl smallSampler =
+        createSampler(smallBudgetSpec, MAX_RECENTLY_SAMPLED_BLOCKS, new StubMetricsSystem());
+    final SignedBeaconBlock block =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1);
+
+    smallSampler.onNewBlock(block, Optional.of(RemoteOrigin.RPC));
+
+    assertThat(smallSampler.getRecentlySampledColumnsByRoot()).isEmpty();
+    verifyNoInteractions(retriever);
+  }
+
+  @Test
+  void onNewBlock_shouldCountDuplicateBlockOnlyOnceAndReleaseBytesOnRemoval() {
+    final SignedBeaconBlock block =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1);
+    final long blockBytes = block.getSchema().getSszSize(block.getBackingNode());
+
+    sampler.onNewBlock(block, Optional.of(RemoteOrigin.RPC));
+    sampler.onNewBlock(block, Optional.of(RemoteOrigin.RPC));
+
+    assertThat(sampler.getRecentlySampledColumnsByRoot()).hasSize(1);
+    assertThat(
+            metricsSystem
+                .getGauge(TekuMetricCategory.BEACON, "das_recently_sampled_blocks_bytes")
+                .getValue())
+        .isEqualTo((double) blockBytes);
+
+    sampler.removeAllForBlock(block.getSlotAndBlockRoot());
+
+    assertThat(
+            metricsSystem
+                .getGauge(TekuMetricCategory.BEACON, "das_recently_sampled_blocks_bytes")
+                .getValue())
+        .isZero();
+  }
+
+  @Test
+  void removeAllForBlock_shouldReleaseBlockWithoutCancellingColumnRetrievals() {
+    final SignedBeaconBlock block =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1);
+    final Map<DataColumnSlotAndIdentifier, SafeFuture<DataColumnSidecar>> retrievals =
+        new HashMap<>();
+    when(retriever.retrieve(any()))
+        .thenAnswer(
+            invocation ->
+                retrievals.computeIfAbsent(invocation.getArgument(0), __ -> new SafeFuture<>()));
+    sampler.onNewBlock(block, Optional.of(RemoteOrigin.RPC));
+    final DataColumnSamplingTracker tracker =
+        sampler.getRecentlySampledColumnsByRoot().get(block.getRoot());
+    assertThat(sampler.checkDataAvailability(block.getSlot(), block.getRoot())).isNotDone();
+    assertThat(retrievals).hasSize(SAMPLING_INDICES.size());
+
+    sampler.removeAllForBlock(block.getSlotAndBlockRoot());
+
+    assertThat(tracker.getBlock()).isEmpty();
+    assertThat(tracker.completionFuture()).isCancelled();
+    retrievals.values().forEach(future -> assertThat(future).isNotDone());
+    assertThat(tracker.setBlock(block)).isFalse();
+    assertThat(tracker.getBlock()).isEmpty();
+    sampler.onNewBlock(block, Optional.of(RemoteOrigin.RPC));
+    assertThat(tracker.getBlock()).isEmpty();
+    assertThat(sampler.getBlock(block.getRoot())).contains(block);
+  }
+
+  @Test
+  void hardCapEviction_shouldReleaseBlockWithoutCancellingColumnRetrievals() {
+    final DasSamplerBasicImpl smallSampler = createSampler(1, new StubMetricsSystem());
+    final SignedBeaconBlock first =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1);
+    final Map<DataColumnSlotAndIdentifier, SafeFuture<DataColumnSidecar>> retrievals =
+        new HashMap<>();
+    when(retriever.retrieve(any()))
+        .thenAnswer(
+            invocation ->
+                retrievals.computeIfAbsent(invocation.getArgument(0), __ -> new SafeFuture<>()));
+    smallSampler.onNewBlock(first, Optional.of(RemoteOrigin.RPC));
+    final DataColumnSamplingTracker firstTracker =
+        smallSampler.getRecentlySampledColumnsByRoot().get(first.getRoot());
+    assertThat(smallSampler.checkDataAvailability(first.getSlot(), first.getRoot())).isNotDone();
+
+    for (int i = 0; i < 4; i++) {
+      smallSampler.onNewBlock(
+          dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1),
+          Optional.of(RemoteOrigin.RPC));
+    }
+
+    assertThat(smallSampler.getRecentlySampledColumnsByRoot()).doesNotContainKey(first.getRoot());
+    assertThat(firstTracker.getBlock()).isEmpty();
+    assertThat(firstTracker.completionFuture()).isCompletedExceptionally();
+    retrievals.values().forEach(future -> assertThat(future).isNotDone());
+  }
+
+  @Test
+  void byteBudgetEviction_shouldReleaseBlockHeldByPendingRetrievals() {
+    final Spec smallBudgetSpec =
+        TestSpecFactory.createMinimalFulu(builder -> builder.maxPayloadSize(10_000));
+    final DasSamplerBasicImpl smallSampler =
+        createSampler(smallBudgetSpec, MAX_RECENTLY_SAMPLED_BLOCKS, new StubMetricsSystem());
+    final SignedBeaconBlock first =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1);
+    when(retriever.retrieve(any())).thenAnswer(__ -> new SafeFuture<DataColumnSidecar>());
+    smallSampler.onNewBlock(first, Optional.of(RemoteOrigin.RPC));
+    final DataColumnSamplingTracker tracker =
+        smallSampler.getRecentlySampledColumnsByRoot().get(first.getRoot());
+    final SafeFuture<List<UInt64>> availability =
+        smallSampler.checkDataAvailability(first.getSlot(), first.getRoot());
+
+    for (int i = 0; i < 20; i++) {
+      smallSampler.onNewBlock(
+          dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1),
+          Optional.of(RemoteOrigin.RPC));
+    }
+
+    assertThat(smallSampler.getRecentlySampledColumnsByRoot()).doesNotContainKey(first.getRoot());
+    assertThat(tracker.getBlock()).isEmpty();
+    assertThat(availability).isCompletedExceptionally();
+  }
+
+  @Test
+  void onSlot_shouldReleaseBlockHeldByExpiredTracker() {
+    final SignedBeaconBlock block =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1);
+    sampler.onNewBlock(block, Optional.of(RemoteOrigin.RPC));
+    final DataColumnSamplingTracker tracker =
+        sampler.getRecentlySampledColumnsByRoot().get(block.getRoot());
+    when(recentChainData.getFinalizedEpoch()).thenReturn(UInt64.ONE);
+
+    sampler.onSlot(UInt64.valueOf(9));
+
+    assertThat(sampler.getRecentlySampledColumnsByRoot()).doesNotContainKey(block.getRoot());
+    assertThat(tracker.getBlock()).isEmpty();
   }
 
   @Test

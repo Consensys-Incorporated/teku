@@ -387,6 +387,21 @@ public class BlockManagerTest {
     assertThat(pendingBlocks.contains(nextNextBlock)).isTrue();
   }
 
+  @Test
+  void importBlock_shouldRejectFarFutureBlockBeforeDispatchingListeners() {
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(currentSlot.plus(3));
+    final BlockManager.PreImportBlockListener preImportListener =
+        mock(BlockManager.PreImportBlockListener.class);
+    blockManager.subscribePreImportBlocks(preImportListener);
+
+    assertImportBlockWithResult(block, BlockImportResult.FAILED_BLOCK_IS_FROM_FUTURE);
+
+    verifyNoInteractions(blockEventsListenerRouter, preImportListener);
+    assertThat(pendingBlocks.size()).isZero();
+    assertThat(futureBlocks.size()).isZero();
+    assertThat(invalidBlockRoots).isEmpty();
+  }
+
   @Nested
   @TestSpecContext(
       milestone = {SpecMilestone.ELECTRA, SpecMilestone.GLOAS},
@@ -781,7 +796,8 @@ public class BlockManagerTest {
 
     assertThatSafeFuture(blockManager.validateAndImportBlock(futureBlock, Optional.empty()))
         .isCompletedWithValue(InternalValidationResult.SAVE_FOR_FUTURE);
-    Waiter.waitFor(() -> assertThat(futureBlocksResultCount("dropped")).isEqualTo(1));
+    verify(blockEventsListenerRouter, never()).onNewBlock(eq(futureBlock), any());
+    assertThat(futureBlocksResultCount("dropped")).isZero();
     assertThat(futureBlocks.size()).isZero();
     assertThat(futureBlocks.contains(futureBlock)).isFalse();
 
