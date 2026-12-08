@@ -21,12 +21,14 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
@@ -40,6 +42,8 @@ import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
@@ -201,6 +205,91 @@ public class DasSamplerBasicTest {
                 .completionFuture())
         .isSameAs(completionFuture);
     assertSamplerTrackerHasRPCFetchScheduled(slotAndBlockRoot.getBlockRoot(), true);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void checkDataAvailability_shouldHandleRemovalDuringCreation(final boolean replaceTracker)
+      throws ReflectiveOperationException {
+    final SlotAndBlockRoot block =
+        new SlotAndBlockRoot(UInt64.ONE, dataStructureUtil.randomBytes32());
+    removeTrackerDuringCreation(block, replaceTracker);
+    when(rpcFetchDelayProvider.calculate(block.getSlot())).thenReturn(Duration.ZERO);
+    when(retriever.retrieve(any())).thenReturn(new SafeFuture<>());
+
+    final SafeFuture<List<UInt64>> availability =
+        sampler.checkDataAvailability(block.getSlot(), block.getBlockRoot());
+
+    if (!replaceTracker) {
+      assertThat(availability).isCancelled();
+      assertThat(sampler.getRecentlySampledColumnsByRoot()).isEmpty();
+      return;
+    }
+    assertThat(availability).isNotDone();
+    assertThat(sampler.getRecentlySampledColumnsByRoot())
+        .hasEntrySatisfying(
+            block.getBlockRoot(),
+            tracker -> assertThat(tracker.completionFuture()).isSameAs(availability));
+    SAMPLING_INDICES.forEach(
+        index ->
+            sampler.onNewValidatedDataColumnSidecar(
+                new DataColumnSlotAndIdentifier(block.getSlot(), block.getBlockRoot(), index),
+                RemoteOrigin.GOSSIP));
+    assertThat(availability).isCompletedWithValueMatching(columns -> columns.size() == 3);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void onNewValidatedDataColumnSidecar_shouldHandleRemovalDuringCreation(
+      final boolean replaceTracker) throws ReflectiveOperationException {
+    final SlotAndBlockRoot block =
+        new SlotAndBlockRoot(UInt64.ONE, dataStructureUtil.randomBytes32());
+    removeTrackerDuringCreation(block, replaceTracker);
+    when(rpcFetchDelayProvider.calculate(block.getSlot())).thenReturn(Duration.ZERO);
+
+    sampler.onNewValidatedDataColumnSidecar(
+        new DataColumnSlotAndIdentifier(block.getSlot(), block.getBlockRoot(), SAMPLING_INDEX_0),
+        RemoteOrigin.GOSSIP);
+
+    if (!replaceTracker) {
+      assertThat(sampler.getRecentlySampledColumnsByRoot()).isEmpty();
+      return;
+    }
+    assertSamplerTracker(
+        block.getBlockRoot(), block.getSlot(), Set.of(SAMPLING_INDEX_2, SAMPLING_INDEX_5));
+  }
+
+  private void removeTrackerDuringCreation(
+      final SlotAndBlockRoot block, final boolean replaceTracker)
+      throws ReflectiveOperationException {
+    final Map<Bytes32, DataColumnSamplingTracker> trackers =
+        spy(sampler.getRecentlySampledColumnsByRoot());
+    final Field trackersField =
+        DasSamplerBasicImpl.class.getDeclaredField("recentlySampledColumnsByRoot");
+    trackersField.setAccessible(true);
+    trackersField.set(sampler, trackers);
+    final AtomicBoolean removed = new AtomicBoolean();
+    doAnswer(
+            invocation -> {
+              final DataColumnSamplingTracker tracker =
+                  (DataColumnSamplingTracker) invocation.callRealMethod();
+              // Force eviction after insertion, before getOrCreateTracker checks its identity.
+              if (removed.compareAndSet(false, true)) {
+                sampler.removeAllForBlock(block);
+                if (replaceTracker) {
+                  trackers.put(
+                      block.getBlockRoot(),
+                      DataColumnSamplingTracker.create(
+                          block.getSlot(),
+                          block.getBlockRoot(),
+                          custodyGroupCountManager,
+                          Optional.empty()));
+                }
+              }
+              return tracker;
+            })
+        .when(trackers)
+        .computeIfAbsent(eq(block.getBlockRoot()), any());
   }
 
   @Test

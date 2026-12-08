@@ -258,7 +258,7 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
     final DataColumnSamplingTracker trackerInserted =
         recentlySampledColumnsByRoot.computeIfAbsent(blockRoot, __ -> dataColumnSamplingTracker);
     if (isStaledTracker(blockRoot, trackerInserted)) {
-      return trackerInserted;
+      return recentlySampledColumnsByRoot.getOrDefault(blockRoot, trackerInserted);
     }
     makeRoomForNewTracker();
     onFirstSeen(slot, blockRoot, dataColumnSamplingTracker);
