@@ -1,4 +1,10 @@
-version: v1.7.0-beta.5
+# Pin ethspecify's nightly snapshot to consensus-specs #5927:
+# 338943591e46b6d1583bf7185d3bcd972765e980.
+# ethspecify resolves versions under main/pyspec/; traverse to the immutable
+# ethspecify commit instead of tracking the moving nightly snapshot.
+version: ../../a8c62ed826188487ce4226d65656d4e28842f324/pyspec/nightly
+# Tagged reference-test fixtures stay unchanged until a Heze release is available.
+reference_test_version: v1.7.0-beta.5
 style: full
 
 specrefs:
@@ -14,10 +20,6 @@ specrefs:
     - presets.yml
 
   exceptions:
-    configs:
-      # Not implemented: heze
-      - MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS#heze
-
     constants:
       # Not defined as a constant, unnecessary
       - BASIS_POINTS#phase0
@@ -53,13 +55,6 @@ specrefs:
       # Not implemented yet: EIP-7688 progressive SSZ transition
       - Attestation#gloas
       - IndexedAttestation#gloas
-
-      # Not implemented: heze
-      - ExecutionPayloadBid#heze
-      - SignedExecutionPayloadBid#heze
-      - InclusionListBits#heze
-      - InclusionListCommittee#heze
-      - SignedInclusionLists#heze
 
       # alpha.14 promoted pyspec List/Vector/BitList/BitVector/ByteList/Progressive*
       # type aliases to named ssz_objects. Teku models these as generic SSZ schema
@@ -195,17 +190,14 @@ specrefs:
       - Seen#electra
       - Seen#fulu
       - Seen#gloas
-      - Seen#heze
-
-      # Not implemented: heze
-      - GetInclusionListResponse#heze
-      - InclusionListStore#heze
-      - PayloadAttributes#heze
-      - InclusionListEntry#heze
 
     functions:
       # Unnecessary
       - xor#phase0
+
+      # Not implemented: BLS.aggregate does not reject an aggregate at infinity
+      # as required by the wrapper introduced between beta.5 and the pinned snapshot
+      - bls_aggregate_signatures#phase0
 
       # Implemented differently: Teku derives the time into a slot from a message's arrival
       # timestamp where it is needed (BlockTimelinessTracker), rather than reading it off the
@@ -283,32 +275,8 @@ specrefs:
       # (MiscHelpersFulu#computeCustodyColumnIndices), not the bitvector form (alpha.14)
       - get_custody_column_bits#gloas
 
-      # Not implemented: heze
-      - get_forkchoice_store#heze
-      - get_inclusion_list_bits#heze
-      - get_inclusion_list_committee#heze
-      - get_inclusion_list_committee_assignment#heze
-      - get_inclusion_list_signature#heze
-      - get_inclusion_list_store#heze
-      - get_inclusion_list_transactions#heze
-      - is_inclusion_list_bits_inclusive#heze
-      - is_payload_inclusion_list_satisfied#heze
-      - is_valid_inclusion_list_signature#heze
-      - on_execution_payload_envelope#heze
-      - on_inclusion_list#heze
-      - prepare_execution_payload#heze
-      - process_inclusion_list#heze
-      - record_payload_inclusion_list_satisfaction#heze
-      - should_extend_payload#heze
-      - get_inclusion_list_due_ms#heze
-      - get_signed_inclusion_list#heze
-      - validate_execution_payload_bid_gossip#heze
-      - validate_inclusion_list_gossip#heze
-
     presets:
       # Not implemented yet: EIP-7688 progressive SSZ sizing work
       - MAX_ATTESTER_SLASHING_SIZE#gloas
       - MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE#gloas
       - MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE#gloas
-      - MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_HEZE#heze
-      - MAX_SIGNED_INCLUSION_LIST_SIZE#heze

@@ -16,21 +16,27 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-    - name: Check version consistency
+    - name: Install ethspecify
+      run: python3 -mpip install ethspecify
+
+    - name: Check reference test version consistency
       run: |
         GRADLE_VERSION=$(grep 'def refTestVersion = nightly ?' build.gradle | sed 's/.*"\(.*\)"/\1/')
-        ETHSPECIFY_VERSION=$(grep '^version:' specrefs/.ethspecify.yml | sed 's/version: //')
+        ETHSPECIFY_VERSION=$(python3 - <<'PY'
+        from pathlib import Path
+        import yaml
+        config = yaml.safe_load(Path("specrefs/.ethspecify.yml").read_text())
+        print(config.get("reference_test_version", config["version"]))
+        PY
+        )
         if [ "$GRADLE_VERSION" != "$ETHSPECIFY_VERSION" ]; then
-          echo "Version mismatch between gradle and ethspecify"
+          echo "Reference test version mismatch between gradle and ethspecify"
           echo "  build.gradle: $GRADLE_VERSION"
           echo "  specrefs/.ethspecify.yml: $ETHSPECIFY_VERSION"
           exit 1
         else
           echo "Versions match: $GRADLE_VERSION"
         fi
-
-    - name: Install ethspecify
-      run: python3 -mpip install ethspecify
 
     - name: Update spec references
       run: ethspecify process --path=specrefs

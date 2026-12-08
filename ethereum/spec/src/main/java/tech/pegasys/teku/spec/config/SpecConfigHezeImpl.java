@@ -13,28 +13,13 @@
 
 package tech.pegasys.teku.spec.config;
 
-import java.util.Objects;
 import java.util.Optional;
 import tech.pegasys.teku.spec.SpecMilestone;
 
 public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements SpecConfigHeze {
 
-  private final int inclusionListDueBps;
-  private final int maxRequestInclusionList;
-  private final int maxTransactionsBytesPerInclusionList;
-  private final int inclusionListCommitteeSize;
-
-  public SpecConfigHezeImpl(
-      final SpecConfigGloas specConfig,
-      final int inclusionListDueBps,
-      final int maxRequestInclusionList,
-      final int maxTransactionsBytesPerInclusionList,
-      final int inclusionListCommitteeSize) {
+  public SpecConfigHezeImpl(final SpecConfigGloas specConfig) {
     super(specConfig);
-    this.inclusionListDueBps = inclusionListDueBps;
-    this.maxRequestInclusionList = maxRequestInclusionList;
-    this.maxTransactionsBytesPerInclusionList = maxTransactionsBytesPerInclusionList;
-    this.inclusionListCommitteeSize = inclusionListCommitteeSize;
   }
 
   @Override
@@ -43,52 +28,7 @@ public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements Spe
   }
 
   @Override
-  public int getInclusionListDueBps() {
-    return inclusionListDueBps;
-  }
-
-  @Override
-  public int getMaxRequestInclusionList() {
-    return maxRequestInclusionList;
-  }
-
-  @Override
-  public int getMaxTransactionsBytesPerInclusionList() {
-    return maxTransactionsBytesPerInclusionList;
-  }
-
-  @Override
-  public int getInclusionListCommitteeSize() {
-    return inclusionListCommitteeSize;
-  }
-
-  @Override
   public Optional<SpecConfigHeze> toVersionHeze() {
     return Optional.of(this);
-  }
-
-  @Override
-  public boolean equals(final Object o) {
-    if (o == null || getClass() != o.getClass()) {
-      return false;
-    }
-    if (!super.equals(o)) {
-      return false;
-    }
-    SpecConfigHezeImpl that = (SpecConfigHezeImpl) o;
-    return inclusionListDueBps == that.inclusionListDueBps
-        && maxRequestInclusionList == that.maxRequestInclusionList
-        && maxTransactionsBytesPerInclusionList == that.maxTransactionsBytesPerInclusionList
-        && inclusionListCommitteeSize == that.inclusionListCommitteeSize;
-  }
-
-  @Override
-  public int hashCode() {
-    return Objects.hash(
-        super.hashCode(),
-        inclusionListDueBps,
-        maxRequestInclusionList,
-        maxTransactionsBytesPerInclusionList,
-        inclusionListCommitteeSize);
   }
 }
