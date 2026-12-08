@@ -77,7 +77,66 @@ class TelemetryEventFamiliesTest {
     assertThat(TelemetryEventFamilies.parse("pq")).containsExactly(TelemetryEventFamilies.PQ);
     assertThat(TelemetryEventFamilies.PQ.eventNames()).hasSize(10);
     assertThatThrownBy(() -> TelemetryEventFamilies.parse("el"))
-        .hasMessageContaining("Registered families: pq,cl");
+        .hasMessageContaining("Registered families: pq,cl,cl-ptc,cl-attestation");
+  }
+
+  @Test
+  void shouldRegisterTheVoteProfilesAsExplicitClFamilies() {
+    assertThat(TelemetryEventFamilies.parse("cl,cl-ptc,cl-attestation"))
+        .containsExactly(
+            TelemetryEventFamilies.CL,
+            TelemetryEventFamilies.CL_PTC,
+            TelemetryEventFamilies.CL_ATTESTATION);
+    assertThat(TelemetryEventFamilies.CL.explicit()).isFalse();
+    assertThat(TelemetryEventFamilies.CL_PTC.explicit()).isTrue();
+    assertThat(TelemetryEventFamilies.CL_PTC.attributePrefix()).isEqualTo("eth.cl.");
+    assertThat(TelemetryEventFamilies.CL_PTC.contextEventName()).isEqualTo("eth.cl.context");
+    assertThat(TelemetryEventFamilies.CL_PTC.eventNames())
+        .containsExactlyInAnyOrder(
+            "eth.cl.context", "eth.cl.object_publication", "eth.cl.object_received");
+    assertThat(TelemetryEventFamilies.CL_ATTESTATION.eventNames())
+        .containsExactlyInAnyOrder(
+            "eth.cl.context",
+            "eth.cl.object_publication",
+            "eth.cl.object_received",
+            "eth.cl.attestation_subscription");
+  }
+
+  @Test
+  void shouldParseSlotPositionsInTheOrderGiven() {
+    assertThat(TelemetryEventFamilies.parseSlotPositions("--x", "24,04,16,8"))
+        .containsExactly(24, 4, 16, 8);
+    assertThat(TelemetryEventFamilies.parseSlotPositions("--x", "0")).containsExactly(0);
+    assertThat(TelemetryEventFamilies.parseSlotPositions("--x", "000,63")).containsExactly(0, 63);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "",
+        ",",
+        "0,",
+        ",0",
+        "0,,2",
+        "0, 2",
+        " 0",
+        "0\n",
+        "+1",
+        "-1",
+        "1.5",
+        "1e0",
+        "\uff10",
+        "64",
+        "100",
+        "0064",
+        "99999999999",
+        "0,0",
+        "1,01"
+      })
+  void shouldRejectInvalidSlotPositions(final String value) {
+    assertThatThrownBy(() -> TelemetryEventFamilies.parseSlotPositions("--x", value))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageStartingWith("--x");
   }
 
   @Test

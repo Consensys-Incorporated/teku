@@ -24,12 +24,15 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.pq.PayloadAttestationMessagePq;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
+import tech.pegasys.teku.statetransition.cl.measurement.ClVoteMeasurement;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
 /** The payload_attestation_message topic from PQ on, whose messages carry XMSS signatures. */
 public class PqPayloadAttestationMessageGossipManager
     extends AbstractGossipManager<PayloadAttestationMessagePq> {
+
+  private final Bytes4 forkDigest;
 
   public PqPayloadAttestationMessageGossipManager(
       final Spec spec,
@@ -60,9 +63,17 @@ public class PqPayloadAttestationMessageGossipManager
         GossipFailureLogger.createSuppressing(
             GossipTopicName.PAYLOAD_ATTESTATION_MESSAGE.toString()),
         debugDataDumper);
+    this.forkDigest = forkDigest;
   }
 
   public void publish(final PayloadAttestationMessagePq message) {
-    publishMessage(message);
+    final ClVoteMeasurement.Publication publication =
+        ClVoteMeasurement.publication(
+            ClVoteMeasurement.VoteKind.PAYLOAD_ATTESTATION, message, forkDigest);
+    if (!publication.isRecording()) {
+      publishMessage(message);
+      return;
+    }
+    publishMessageMeasured(message, publication::invoked, publication::returned).finishStackTrace();
   }
 }

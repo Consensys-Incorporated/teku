@@ -765,7 +765,10 @@ public class BeaconChainController extends Service implements BeaconChainControl
     eventChannels.subscribe(SlotEventsChannel.class, controller);
   }
 
-  /** Exports the CL object telemetry events when --telemetry-events selects cl. */
+  /**
+   * Exports the CL object telemetry events when --telemetry-events selects cl, and the vote
+   * profiles when it selects cl-ptc or cl-attestation.
+   */
   protected void initClMeasurement() {
     if (!ClMeasurementController.isSelected(telemetryEvents)) {
       return;
@@ -776,7 +779,9 @@ public class BeaconChainController extends Service implements BeaconChainControl
             recentChainData,
             telemetryEvents,
             VersionProvider.VERSION,
-            new ClMeasurementMetrics(metricsSystem));
+            new ClMeasurementMetrics(metricsSystem),
+            beaconConfig.getMetricsConfig().getTelemetryPtcSlots(),
+            beaconConfig.getMetricsConfig().getTelemetryAttestationSlots());
     clMeasurementController = Optional.of(controller);
     eventChannels.subscribe(SlotEventsChannel.class, controller);
   }

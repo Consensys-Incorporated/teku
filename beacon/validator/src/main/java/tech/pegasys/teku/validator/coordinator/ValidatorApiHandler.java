@@ -123,6 +123,7 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.statetransition.attestation.AggregatingAttestationPool;
 import tech.pegasys.teku.statetransition.attestation.AttestationManager;
 import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
+import tech.pegasys.teku.statetransition.cl.measurement.ClVoteMeasurement;
 import tech.pegasys.teku.statetransition.datacolumns.DataAvailabilitySampler;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager.RemoteBidOrigin;
@@ -355,7 +356,24 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
                             epoch,
                             validatorIndices,
                             combinedChainDataClient.isChainHeadOptimistic())))
-        .thenPeek(duties -> duties.ifPresent(this::noteServedAggregationDuties));
+        .thenPeek(
+            duties ->
+                duties.ifPresent(
+                    served -> {
+                      noteServedAggregationDuties(served);
+                      noteServedAttesterDuties(served);
+                    }));
+  }
+
+  /** Remembers the attester duties served, as the origin of the attestations they produce. */
+  private void noteServedAttesterDuties(final AttesterDuties duties) {
+    if (!ClVoteMeasurement.isTrackingDuties(ClVoteMeasurement.VoteKind.SINGLE_ATTESTATION)) {
+      return;
+    }
+    for (final AttesterDuty duty : duties.getDuties()) {
+      ClVoteMeasurement.dutyServed(
+          ClVoteMeasurement.VoteKind.SINGLE_ATTESTATION, duty.getSlot(), duty.getValidatorIndex());
+    }
   }
 
   /**
@@ -481,7 +499,21 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
         .thenApply(
             maybeState ->
                 maybeState.map(
-                    state -> getPtcDutiesFromIndicesAndState(state, epoch, validatorIndices)));
+                    state -> getPtcDutiesFromIndicesAndState(state, epoch, validatorIndices)))
+        .thenPeek(duties -> duties.ifPresent(this::noteServedPtcDuties));
+  }
+
+  /** Remembers the PTC duties served, as the origin of the votes they produce. */
+  private void noteServedPtcDuties(final PayloadTimelinessCommitteeDuties duties) {
+    if (!ClVoteMeasurement.isTrackingDuties(ClVoteMeasurement.VoteKind.PAYLOAD_ATTESTATION)) {
+      return;
+    }
+    for (final PtcDuty duty : duties.duties()) {
+      ClVoteMeasurement.dutyServed(
+          ClVoteMeasurement.VoteKind.PAYLOAD_ATTESTATION,
+          duty.slot(),
+          duty.validatorIndex().intValue());
+    }
   }
 
   private PayloadTimelinessCommitteeDuties getPtcDutiesFromIndicesAndState(

@@ -259,7 +259,7 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
 
   @Override
   public void publishContext(final TelemetryEvent context) {
-    final TelemetryEventFamily family = familyOf(context.name());
+    final TelemetryEventFamily family = familyOf(context);
     if (family == null) {
       return;
     }
@@ -308,7 +308,7 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
 
   @Override
   public void emit(final TelemetryEvent event) {
-    final TelemetryEventFamily family = familyOf(event.name());
+    final TelemetryEventFamily family = familyOf(event);
     if (family == null) {
       return;
     }
@@ -369,16 +369,34 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
         .setAllAttributes(attributes);
   }
 
-  /** The enabled family whose namespace the event is in, such as eth.cl for eth.cl.context. */
-  private TelemetryEventFamily familyOf(final String eventName) {
+  /**
+   * The enabled family of the event: the one it names, or else the one whose namespace it is in,
+   * such as cl's eth.cl for eth.cl.context. Null when that family isn't enabled.
+   */
+  private TelemetryEventFamily familyOf(final TelemetryEvent event) {
+    if (event.family().isPresent()) {
+      final TelemetryEventFamily family = families.get(event.family().get());
+      return family != null && event.name().startsWith(family.attributePrefix()) ? family : null;
+    }
     TelemetryEventFamily found = null;
     for (final TelemetryEventFamily family : families.values()) {
-      if (eventName.startsWith(family.attributePrefix())
+      if (!family.explicit()
+          && event.name().startsWith(family.attributePrefix())
           && (found == null || family.namespace().length() > found.namespace().length())) {
         found = family;
       }
     }
     return found;
+  }
+
+  /** The selector of the family an exported record is of, from its context id. */
+  private static String familySelectorOf(final LogRecordData log) {
+    final String contextId = log.getAttributes().get(TelemetryRecordAttributes.CONTEXT_ID_KEY);
+    if (contextId == null || contextId.lastIndexOf('-') < 0) {
+      return "";
+    }
+    // a context id is the family's selector, a dash and the context record's sequence number
+    return contextId.substring(0, contextId.lastIndexOf('-'));
   }
 
   /** Exports what is queued and stops, counting records not exported in time as dropped. */
@@ -513,8 +531,7 @@ public final class OtlpTelemetryEvents implements TelemetryEvents {
       synchronized (lock) {
         for (final LogRecordData record : records) {
           final String event = eventOf(record);
-          final TelemetryEventFamily family = familyOf(event);
-          final RetainedContext context = family == null ? null : contexts.get(family.selector());
+          final RetainedContext context = contexts.get(familySelectorOf(record));
           if (context != null && !context.acknowledged) {
             unavailable.merge(event, 1L, Long::sum);
           } else {

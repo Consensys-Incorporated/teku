@@ -41,7 +41,7 @@ import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayl
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 /**
- * The consensus-object timing events of eth.telemetry/0.6 (registry 0.12.0: spec/cl.md and
+ * The consensus-object timing events of eth.telemetry/0.6 (registry 0.16.0: spec/cl.md and
  * spec/cl-stages.md of github.com/ethDreamer/pq-measurement-spec), for signed beacon blocks and
  * signed execution payload envelopes: their gossip publication, gossip receipt and processing, and
  * the import, data availability and execution results that make them useful locally. Exported
@@ -84,7 +84,7 @@ public final class ClMeasurement {
   static final String PROTOCOL_VARIANT = "whole-object-default";
 
   /** The spec revision the records follow. */
-  static final String SPEC_REVISION = "spec-2644078-registry-0.12.0";
+  static final String SPEC_REVISION = "spec-16faded-registry-0.16.0";
 
   /** The processing outcomes that carry error.type. */
   private static final Set<String> FAILED_PROCESSING =
@@ -456,6 +456,21 @@ public final class ClMeasurement {
   }
 
   private static Map<String, Object> contextData(final Context context, final Session session) {
+    final Map<String, Object> data = commonContextData(context, session.processId);
+    data.put("coverage", ClMeasurementCoverage.coverage());
+    final Map<String, Object> limits = new LinkedHashMap<>();
+    limits.put("dedup_slots", (long) DEDUP_SLOTS);
+    limits.put("max_tracked_receipts", (long) MAX_TRACKED);
+    limits.put("summary_timeout_slots", (long) SUMMARY_TIMEOUT_SLOTS);
+    data.put("limits", limits);
+    return data;
+  }
+
+  /**
+   * The context fields every CL context of this process has: the chain, revisions, protocol and
+   * clocks.
+   */
+  static Map<String, Object> commonContextData(final Context context, final String processId) {
     final Map<String, Object> data = new LinkedHashMap<>();
     final Map<String, Object> chain = new LinkedHashMap<>();
     chain.put("genesis_validators_root", context.genesisValidatorsRoot().toHexString());
@@ -470,18 +485,12 @@ public final class ClMeasurement {
     data.put("gossip_id_rule", GOSSIP_ID_RULE);
     data.put("deployment_ref", "deployment mapping of this process's eth.node.id");
     final Map<String, Object> clock = new LinkedHashMap<>();
-    clock.put("source_process_id", session.processId);
+    clock.put("source_process_id", processId);
     // Instant.now(): microseconds on Linux and macOS
     clock.put("wall_resolution_ns", "1000");
     clock.put("monotonic_resolution_ns", "1");
     clock.put("monotonic_origin", "System.nanoTime when the process's telemetry export started");
     data.put("clock", clock);
-    data.put("coverage", ClMeasurementCoverage.coverage());
-    final Map<String, Object> limits = new LinkedHashMap<>();
-    limits.put("dedup_slots", (long) DEDUP_SLOTS);
-    limits.put("max_tracked_receipts", (long) MAX_TRACKED);
-    limits.put("summary_timeout_slots", (long) SUMMARY_TIMEOUT_SLOTS);
-    data.put("limits", limits);
     return data;
   }
 
@@ -843,12 +852,12 @@ public final class ClMeasurement {
     }
   }
 
-  private static Object point(final TimePoint point) {
+  static Object point(final TimePoint point) {
     return point == null ? missing("not_reached") : point.toData();
   }
 
   /** When and why a summary closed. */
-  private static Map<String, Object> closed(final TimePoint at, final String cause) {
+  static Map<String, Object> closed(final TimePoint at, final String cause) {
     final Map<String, Object> closed = new LinkedHashMap<>();
     closed.put("at", at.toData());
     closed.put("cause", cause);

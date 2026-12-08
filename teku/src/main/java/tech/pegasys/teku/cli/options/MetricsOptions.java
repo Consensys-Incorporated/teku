@@ -19,6 +19,7 @@ import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URL;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.hyperledger.besu.plugin.services.metrics.MetricCategory;
@@ -231,6 +232,26 @@ public class MetricsOptions {
   private String telemetryEvents = null;
 
   @Option(
+      names = {"--telemetry-ptc-slots"},
+      paramLabel = "<SLOTS>",
+      description =
+          "Comma-separated zero-based slot positions within an epoch whose PTC votes the cl-ptc"
+              + " telemetry events measure, such as 6,10,18,26. Requires cl-ptc in"
+              + " --telemetry-events. Every slot is measured when omitted",
+      arity = "1")
+  private String telemetryPtcSlots = null;
+
+  @Option(
+      names = {"--telemetry-attestation-slots"},
+      paramLabel = "<SLOTS>",
+      description =
+          "Comma-separated zero-based slot positions within an epoch whose single attestations"
+              + " the cl-attestation telemetry events measure, such as 4,8,16,24. Requires"
+              + " cl-attestation in --telemetry-events. Every slot is measured when omitted",
+      arity = "1")
+  private String telemetryAttestationSlots = null;
+
+  @Option(
       names = {"--Xtelemetry-events-heartbeat-enabled"},
       hidden = true,
       showDefaultValue = Visibility.ALWAYS,
@@ -244,6 +265,19 @@ public class MetricsOptions {
   private boolean telemetryHeartbeatEnabled = false;
 
   public void configure(final TekuConfiguration.Builder builder) {
+    final Set<String> telemetryEventFamilies = parseTelemetryEvents();
+    final Optional<List<Integer>> ptcSlots =
+        parseSlotPositions(
+            "--telemetry-ptc-slots",
+            telemetryPtcSlots,
+            TelemetryEventFamilies.CL_PTC,
+            telemetryEventFamilies);
+    final Optional<List<Integer>> attestationSlots =
+        parseSlotPositions(
+            "--telemetry-attestation-slots",
+            telemetryAttestationSlots,
+            TelemetryEventFamilies.CL_ATTESTATION,
+            telemetryEventFamilies);
     builder.metrics(
         b ->
             b.metricsEnabled(metricsEnabled)
@@ -269,8 +303,30 @@ public class MetricsOptions {
                     blockPublishingPerformanceWarningLocalThreshold)
                 .blockPublishingPerformanceWarningBuilderThreshold(
                     blockPublishingPerformanceWarningBuilderThreshold)
-                .telemetryEventFamilies(parseTelemetryEvents())
+                .telemetryEventFamilies(telemetryEventFamilies)
+                .telemetryPtcSlots(ptcSlots)
+                .telemetryAttestationSlots(attestationSlots)
                 .telemetryHeartbeatEnabled(telemetryHeartbeatEnabled));
+  }
+
+  /** A vote slot list, which is only valid with its family selected. */
+  private static Optional<List<Integer>> parseSlotPositions(
+      final String option,
+      final String value,
+      final TelemetryEventFamily family,
+      final Set<String> telemetryEventFamilies) {
+    if (value == null) {
+      return Optional.empty();
+    }
+    if (!telemetryEventFamilies.contains(family.selector())) {
+      throw new InvalidConfigurationException(
+          option + " requires " + family.selector() + " in --telemetry-events");
+    }
+    try {
+      return Optional.of(TelemetryEventFamilies.parseSlotPositions(option, value));
+    } catch (final IllegalArgumentException e) {
+      throw new InvalidConfigurationException(e.getMessage());
+    }
   }
 
   private Set<String> parseTelemetryEvents() {
