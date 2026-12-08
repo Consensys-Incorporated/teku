@@ -19,6 +19,27 @@ import org.junit.jupiter.api.Test;
 
 public class SpecConfigHezeTest {
   @Test
+  void pqLimitsLoadAndCanBeOverridden() {
+    final SpecConfigHeze defaults =
+        SpecConfigLoader.loadConfig("mainnet").specConfig().toVersionHeze().orElseThrow();
+    assertThat(defaults.getMaxValidatorPqRegistrationRequestsPerPayload()).isEqualTo(1024);
+    assertThat(defaults.getMaxBuilderPqRegistrationRequestsPerPayload()).isEqualTo(1024);
+    final SpecConfigHeze custom =
+        SpecConfigLoader.loadConfig(
+                "minimal",
+                b ->
+                    b.hezeBuilder(
+                        h ->
+                            h.maxValidatorPqRegistrationRequestsPerPayload(12)
+                                .maxBuilderPqRegistrationRequestsPerPayload(34)))
+            .specConfig()
+            .toVersionHeze()
+            .orElseThrow();
+    assertThat(custom.getMaxValidatorPqRegistrationRequestsPerPayload()).isEqualTo(12);
+    assertThat(custom.getMaxBuilderPqRegistrationRequestsPerPayload()).isEqualTo(34);
+  }
+
+  @Test
   public void equals_mainnet() {
     final SpecConfigHeze configA =
         SpecConfigLoader.loadConfig("mainnet").specConfig().toVersionHeze().orElseThrow();
@@ -33,8 +54,8 @@ public class SpecConfigHezeTest {
   public void equals_sameGloasConfig() {
     final SpecConfigGloas specConfigGloas =
         SpecConfigLoader.loadConfig("mainnet").specConfig().toVersionGloas().orElseThrow();
-    final SpecConfigHeze configA = new SpecConfigHezeImpl(specConfigGloas);
-    final SpecConfigHeze configB = new SpecConfigHezeImpl(specConfigGloas);
+    final SpecConfigHeze configA = new SpecConfigHezeImpl(specConfigGloas, 1024, 1024);
+    final SpecConfigHeze configB = new SpecConfigHezeImpl(specConfigGloas, 1024, 1024);
 
     assertThat(configA).isEqualTo(configB);
     assertThat(configA.hashCode()).isEqualTo(configB.hashCode());
@@ -54,8 +75,8 @@ public class SpecConfigHezeTest {
             .toVersionGloas()
             .orElseThrow();
 
-    final SpecConfigHeze configA = new SpecConfigHezeImpl(gloasA);
-    final SpecConfigHeze configB = new SpecConfigHezeImpl(gloasB);
+    final SpecConfigHeze configA = new SpecConfigHezeImpl(gloasA, 1024, 1024);
+    final SpecConfigHeze configB = new SpecConfigHezeImpl(gloasB, 1024, 1024);
 
     assertThat(configA).isNotEqualTo(configB);
     assertThat(configA.hashCode()).isNotEqualTo(configB.hashCode());

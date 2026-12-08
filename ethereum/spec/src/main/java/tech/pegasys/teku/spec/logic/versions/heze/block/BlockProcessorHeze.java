@@ -15,17 +15,21 @@ package tech.pegasys.teku.spec.logic.versions.heze.block;
 
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import java.util.Optional;
+import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.spec.config.SpecConfigGloas;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsDataCodec;
 import tech.pegasys.teku.spec.datastructures.operations.Deposit;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
 import tech.pegasys.teku.spec.logic.common.operations.OperationSignatureVerifier;
 import tech.pegasys.teku.spec.logic.common.operations.validation.OperationValidator;
+import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.BlockProcessingException;
 import tech.pegasys.teku.spec.logic.common.util.BeaconStateUtil;
 import tech.pegasys.teku.spec.logic.common.util.SyncCommitteeUtil;
 import tech.pegasys.teku.spec.logic.common.util.ValidatorsUtil;
@@ -38,8 +42,10 @@ import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.AttestationUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.withdrawals.WithdrawalsHelpersGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 
 public class BlockProcessorHeze extends BlockProcessorGloas {
+  private final SchemaDefinitionsHeze hezeSchemas;
 
   public BlockProcessorHeze(
       final SpecConfigGloas specConfig,
@@ -73,6 +79,31 @@ public class BlockProcessorHeze extends BlockProcessorGloas {
         withdrawalsHelpers,
         executionRequestsDataCodec,
         executionRequestsProcessor);
+    this.hezeSchemas = SchemaDefinitionsHeze.required(schemaDefinitions);
+  }
+
+  @Override
+  protected Bytes32 computeParentExecutionRequestsRoot(
+      final BeaconStateGloas state, final ExecutionRequests requests)
+      throws BlockProcessingException {
+    if (miscHelpers
+        .computeEpochAtSlot(state.getLatestExecutionPayloadBid().getSlot())
+        .isLessThan(specConfig.getHezeForkEpoch())) {
+      if (!requests.getValidatorPqRegistrations().isEmpty()
+          || !requests.getBuilderPqRegistrations().isEmpty()) {
+        throw new BlockProcessingException("Pre-Heze parent cannot contain PQ registrations");
+      }
+      return hezeSchemas
+          .getPreForkExecutionRequestsSchema()
+          .create(
+              requests.getDeposits(),
+              requests.getWithdrawals(),
+              requests.getConsolidations(),
+              requests.getBuilderDeposits(),
+              requests.getBuilderExits())
+          .hashTreeRoot();
+    }
+    return requests.hashTreeRoot();
   }
 
   /** {@code process_eth1_data} was removed in Heze (EIP-8015). */

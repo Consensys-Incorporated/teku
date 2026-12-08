@@ -228,6 +228,74 @@
         state.latest_block_hash = parent_bid.block_hash
     </spec>
 
+- name: apply_parent_execution_payload#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/block/BlockProcessorGloas.java
+      search: public void applyParentExecutionPayload(
+  spec: |
+    <spec fn="apply_parent_execution_payload" fork="heze" hash="89f041d4">
+    def apply_parent_execution_payload(
+        state: BeaconState,
+        requests: ExecutionRequests,
+    ) -> None:
+        parent_bid = state.latest_execution_payload_bid
+        parent_slot = state.latest_block_header.slot
+        parent_epoch = compute_epoch_at_slot(parent_slot)
+
+        assert len(requests.withdrawals) <= MAX_WITHDRAWAL_REQUESTS_PER_PAYLOAD
+        assert len(requests.consolidations) <= MAX_CONSOLIDATION_REQUESTS_PER_PAYLOAD
+        assert len(requests.builder_deposits) <= MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD
+        assert len(requests.builder_exits) <= MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD
+        # [New in Heze:EIP8483]
+        assert (
+            len(requests.validator_pq_registrations)
+            <= MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD
+        )
+        # [New in Heze:EIP8483]
+        assert (
+            len(requests.builder_pq_registrations) <= MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD
+        )
+
+        # Settle the builder payment before the requests so that a builder exit
+        # request is rejected while the payment is pending
+        if parent_epoch == get_current_epoch(state):
+            payment_index = SLOTS_PER_EPOCH + parent_slot % SLOTS_PER_EPOCH
+            settle_builder_payment(state, payment_index)
+        elif parent_epoch == get_previous_epoch(state):
+            payment_index = parent_slot % SLOTS_PER_EPOCH
+            settle_builder_payment(state, payment_index)
+        elif parent_bid.value > 0:
+            # Parent is older than the previous epoch, its payment entry has been
+            # evicted from builder_pending_payments. Append the withdrawal directly.
+            state.builder_pending_withdrawals.append(
+                BuilderPendingWithdrawal(
+                    fee_recipient=parent_bid.fee_recipient,
+                    amount=parent_bid.value,
+                    builder_index=parent_bid.builder_index,
+                )
+            )
+
+        # Process execution requests from parent's payload. The execution
+        # requests are processed at state.slot (child's slot), not the parent's slot.
+        def for_ops(operations: Sequence[Any], fn: Callable[[BeaconState, Any], None]) -> None:
+            for operation in operations:
+                fn(state, operation)
+
+        for_ops(requests.deposits, process_deposit_request)
+        for_ops(requests.withdrawals, process_withdrawal_request)
+        for_ops(requests.consolidations, process_consolidation_request)
+        for_ops(requests.builder_deposits, process_builder_deposit_request)
+        for_ops(requests.builder_exits, process_builder_exit_request)
+        # [New in Heze:EIP8483]
+        for_ops(requests.validator_pq_registrations, process_validator_pq_registration_request)
+        # [New in Heze:EIP8483]
+        for_ops(requests.builder_pq_registrations, process_builder_pq_registration_request)
+
+        # Update parent payload availability and latest block hash
+        state.execution_payload_availability[parent_slot % SLOTS_PER_HISTORICAL_ROOT] = Boolean(True)
+        state.latest_block_hash = parent_bid.block_hash
+    </spec>
+
 - name: apply_pending_deposit#electra
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/electra/statetransition/epoch/EpochProcessorElectra.java
@@ -4325,6 +4393,80 @@
         )
     </spec>
 
+- name: get_execution_requests#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/ExecutionRequestsDataCodec.java
+      search: public ExecutionRequests decode(
+  spec: |
+    <spec fn="get_execution_requests" fork="heze" hash="f4fd8f27">
+    def get_execution_requests(execution_requests_list: Sequence[bytes]) -> ExecutionRequests:
+        deposits = DepositRequests()
+        withdrawals = WithdrawalRequests()
+        consolidations = ConsolidationRequests()
+        builder_deposits = BuilderDepositRequests()
+        builder_exits = BuilderExitRequests()
+        # [New in Heze:EIP8483]
+        validator_pq_registrations = ValidatorPQRegistrationRequests()
+        # [New in Heze:EIP8483]
+        builder_pq_registrations = BuilderPQRegistrationRequests()
+
+        request_types = [
+            DEPOSIT_REQUEST_TYPE,
+            WITHDRAWAL_REQUEST_TYPE,
+            CONSOLIDATION_REQUEST_TYPE,
+            BUILDER_DEPOSIT_REQUEST_TYPE,
+            BUILDER_EXIT_REQUEST_TYPE,
+            # [New in Heze:EIP8483]
+            VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE,
+            # [New in Heze:EIP8483]
+            BUILDER_PQ_REGISTRATION_REQUEST_TYPE,
+        ]
+
+        prev_request_type = None
+        for request in execution_requests_list:
+            request_type, request_data = request[0:1], request[1:]
+
+            # Check that the request type is valid
+            assert request_type in request_types
+            # Check that the request data is not empty
+            assert len(request_data) != 0
+            # Check that requests are in strictly ascending order
+            # Each successive type must be greater than the last with no duplicates
+            assert prev_request_type is None or prev_request_type < request_type
+            prev_request_type = request_type
+
+            if request_type == DEPOSIT_REQUEST_TYPE:
+                deposits = ssz_deserialize(DepositRequests, request_data)
+            elif request_type == WITHDRAWAL_REQUEST_TYPE:
+                withdrawals = ssz_deserialize(WithdrawalRequests, request_data)
+            elif request_type == CONSOLIDATION_REQUEST_TYPE:
+                consolidations = ssz_deserialize(ConsolidationRequests, request_data)
+            elif request_type == BUILDER_DEPOSIT_REQUEST_TYPE:
+                builder_deposits = ssz_deserialize(BuilderDepositRequests, request_data)
+            elif request_type == BUILDER_EXIT_REQUEST_TYPE:
+                builder_exits = ssz_deserialize(BuilderExitRequests, request_data)
+            # [New in Heze:EIP8483]
+            elif request_type == VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE:
+                validator_pq_registrations = ssz_deserialize(
+                    ValidatorPQRegistrationRequests, request_data
+                )
+            # [New in Heze:EIP8483]
+            elif request_type == BUILDER_PQ_REGISTRATION_REQUEST_TYPE:
+                builder_pq_registrations = ssz_deserialize(BuilderPQRegistrationRequests, request_data)
+
+        return ExecutionRequests(
+            deposits=deposits,
+            withdrawals=withdrawals,
+            consolidations=consolidations,
+            builder_deposits=builder_deposits,
+            builder_exits=builder_exits,
+            # [New in Heze:EIP8483]
+            validator_pq_registrations=validator_pq_registrations,
+            # [New in Heze:EIP8483]
+            builder_pq_registrations=builder_pq_registrations,
+        )
+    </spec>
+
 - name: get_execution_requests_list#electra
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/ExecutionRequestsDataCodec.java
@@ -4360,6 +4502,32 @@
             (BUILDER_DEPOSIT_REQUEST_TYPE, execution_requests.builder_deposits),
             # [New in Gloas:EIP8282]
             (BUILDER_EXIT_REQUEST_TYPE, execution_requests.builder_exits),
+        ]
+
+        return [
+            request_type + ssz_serialize(request_data)
+            for request_type, request_data in requests
+            if len(request_data) != 0
+        ]
+    </spec>
+
+- name: get_execution_requests_list#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/ExecutionRequestsDataCodec.java
+      search: public List<Bytes> encode(
+  spec: |
+    <spec fn="get_execution_requests_list" fork="heze" hash="de6b5b7d">
+    def get_execution_requests_list(execution_requests: ExecutionRequests) -> Sequence[bytes]:
+        requests: Sequence[tuple[Bytes1, ProgressiveList]] = [
+            (DEPOSIT_REQUEST_TYPE, execution_requests.deposits),
+            (WITHDRAWAL_REQUEST_TYPE, execution_requests.withdrawals),
+            (CONSOLIDATION_REQUEST_TYPE, execution_requests.consolidations),
+            (BUILDER_DEPOSIT_REQUEST_TYPE, execution_requests.builder_deposits),
+            (BUILDER_EXIT_REQUEST_TYPE, execution_requests.builder_exits),
+            # [New in Heze:EIP8483]
+            (VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE, execution_requests.validator_pq_registrations),
+            # [New in Heze:EIP8483]
+            (BUILDER_PQ_REGISTRATION_REQUEST_TYPE, execution_requests.builder_pq_registrations),
         ]
 
         return [
@@ -6950,10 +7118,28 @@
         builder.withdrawable_epoch = get_current_epoch(state) + MIN_BUILDER_WITHDRAWABILITY_DELAY
     </spec>
 
+- name: initiate_builder_exit#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/helpers/BeaconStateMutatorsHeze.java
+      search: public void initiateBuilderExit(
+  spec: |
+    <spec fn="initiate_builder_exit" fork="heze" hash="e398760b">
+    def initiate_builder_exit(state: BeaconState, builder_index: BuilderIndex) -> None:
+        """
+        Initiate the exit of the builder with index ``index``.
+        """
+        # Set builder exit epoch
+        builder = state.builders[builder_index]
+        builder.withdrawable_epoch = get_current_epoch(state) + MIN_BUILDER_WITHDRAWABILITY_DELAY
+
+        # [New in Heze:EIP8483]
+        remove_builder_pq_registration(state, builder.pubkey)
+    </spec>
+
 - name: initiate_validator_consolidation#electra
   sources:
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/electra/execution/ExecutionRequestsProcessorElectra.java
-      search: private void processConsolidationRequest(
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/electra/helpers/BeaconStateMutatorsElectra.java
+      search: public void initiateValidatorConsolidation(
   spec: |
     <spec fn="initiate_validator_consolidation" fork="electra" hash="d27e800c">
     def initiate_validator_consolidation(
@@ -6973,6 +7159,34 @@
         state.pending_consolidations.append(
             PendingConsolidation(source_index=source_index, target_index=target_index)
         )
+    </spec>
+
+- name: initiate_validator_consolidation#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/helpers/BeaconStateMutatorsHeze.java
+      search: public void initiateValidatorConsolidation(
+  spec: |
+    <spec fn="initiate_validator_consolidation" fork="heze" hash="fecfd256">
+    def initiate_validator_consolidation(
+        state: BeaconState, source_index: ValidatorIndex, target_index: ValidatorIndex
+    ) -> None:
+        """
+        Initiate the consolidation of the validator with index ``source_index`` into
+        the validator with index ``target_index``.
+        """
+        source_validator = state.validators[source_index]
+        source_validator.exit_epoch = compute_consolidation_epoch_and_update_churn(
+            state, source_validator.effective_balance
+        )
+        source_validator.withdrawable_epoch = (
+            source_validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        )
+        state.pending_consolidations.append(
+            PendingConsolidation(source_index=source_index, target_index=target_index)
+        )
+
+        # [New in Heze:EIP8483]
+        remove_validator_pq_registration(state, source_index)
     </spec>
 
 - name: initiate_validator_exit#phase0
@@ -7029,6 +7243,32 @@
         # Set validator exit epoch and withdrawable epoch
         validator.exit_epoch = exit_queue_epoch
         validator.withdrawable_epoch = validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+    </spec>
+
+- name: initiate_validator_exit#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/helpers/BeaconStateMutatorsHeze.java
+      search: public void initiateValidatorExit(
+  spec: |
+    <spec fn="initiate_validator_exit" fork="heze" hash="2dccf5b9">
+    def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
+        """
+        Initiate the exit of the validator with index ``index``.
+        """
+        # Return if validator already initiated exit
+        validator = state.validators[index]
+        if validator.exit_epoch != FAR_FUTURE_EPOCH:
+            return
+
+        # Compute exit queue epoch
+        exit_queue_epoch = compute_exit_epoch_and_update_churn(state, validator.effective_balance)
+
+        # Set validator exit epoch and withdrawable epoch
+        validator.exit_epoch = exit_queue_epoch
+        validator.withdrawable_epoch = validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+
+        # [New in Heze:EIP8483]
+        remove_validator_pq_registration(state, index)
     </spec>
 
 - name: integer_squareroot#phase0
@@ -10181,6 +10421,48 @@
         state.builder_pending_payments[SLOTS_PER_EPOCH:] = new_payments
     </spec>
 
+- name: process_builder_pq_registration_request#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/execution/ExecutionRequestsProcessorHeze.java
+      search: public void processBuilderPqRegistrationRequests(
+  spec: |
+    <spec fn="process_builder_pq_registration_request" fork="heze" hash="f7d8f2c9">
+    def process_builder_pq_registration_request(
+        state: BeaconState, request: BuilderPQRegistrationRequest
+    ) -> None:
+        builder_pubkeys = [builder.pubkey for builder in state.builders]
+        if request.builder_pubkey not in builder_pubkeys:
+            return
+        builder_index = BuilderIndex(builder_pubkeys.index(request.builder_pubkey))
+        builder = state.builders[builder_index]
+
+        # Verify the builder has not initiated an exit
+        if builder.withdrawable_epoch != FAR_FUTURE_EPOCH:
+            return
+
+        # Verify the request comes from the builder's execution address
+        if builder.execution_address != request.source_address:
+            return
+
+        # Verify the PQ data is not already registered
+        for registration in state.builder_pq_registrations:
+            if registration.pq_data == request.pq_data:
+                return
+
+        # Overwrite an existing registration for this builder
+        for registration in state.builder_pq_registrations:
+            if registration.builder_pubkey == request.builder_pubkey:
+                registration.pq_data = request.pq_data
+                return
+
+        state.builder_pq_registrations.append(
+            BuilderPQRegistration(
+                builder_pubkey=request.builder_pubkey,
+                pq_data=request.pq_data,
+            )
+        )
+    </spec>
+
 - name: process_consolidation_request#electra
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/electra/execution/ExecutionRequestsProcessorElectra.java
@@ -11325,6 +11607,47 @@
         apply_parent_execution_payload(state, requests)
     </spec>
 
+- name: process_parent_execution_payload#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/block/BlockProcessorGloas.java
+      search: public void processParentExecutionPayload(
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/block/BlockProcessorHeze.java
+      search: protected Bytes32 computeParentExecutionRequestsRoot(
+  spec: |
+    <spec fn="process_parent_execution_payload" fork="heze" hash="9076f9d5">
+    def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> None:
+        bid = block.body.signed_execution_payload_bid.message
+        parent_bid = state.latest_execution_payload_bid
+        requests = block.body.parent_execution_requests
+
+        if bid.parent_block_hash != parent_bid.block_hash:
+            # Parent was EMPTY -- no execution requests expected
+            assert requests == ExecutionRequests.empty()
+            return
+
+        # [New in Heze:EIP8483]
+        if compute_epoch_at_slot(parent_bid.slot) < HEZE_FORK_EPOCH:
+            # Parent was FULL before the fork -- its bid commits to the Gloas type
+            assert len(requests.validator_pq_registrations) == 0
+            assert len(requests.builder_pq_registrations) == 0
+            requests_root = hash_tree_root(
+                gloas.ExecutionRequests(
+                    deposits=requests.deposits,
+                    withdrawals=requests.withdrawals,
+                    consolidations=requests.consolidations,
+                    builder_deposits=requests.builder_deposits,
+                    builder_exits=requests.builder_exits,
+                )
+            )
+        else:
+            requests_root = hash_tree_root(requests)
+
+        # [Modified in Heze:EIP8483]
+        # Parent was FULL -- verify the bid commitment and apply the payload
+        assert requests_root == parent_bid.execution_requests_root
+        apply_parent_execution_payload(state, requests)
+    </spec>
+
 - name: process_participation_flag_updates#altair
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/altair/statetransition/epoch/EpochProcessorAltair.java
@@ -12091,6 +12414,54 @@
             state.next_sync_committee = get_next_sync_committee(state)
     </spec>
 
+- name: process_validator_pq_registration_request#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/execution/ExecutionRequestsProcessorHeze.java
+      search: public void processValidatorPqRegistrationRequests(
+  spec: |
+    <spec fn="process_validator_pq_registration_request" fork="heze" hash="e4752807">
+    def process_validator_pq_registration_request(
+        state: BeaconState, request: ValidatorPQRegistrationRequest
+    ) -> None:
+        validator_pubkeys = [validator.pubkey for validator in state.validators]
+        if request.validator_pubkey not in validator_pubkeys:
+            return
+        validator_index = ValidatorIndex(validator_pubkeys.index(request.validator_pubkey))
+        validator = state.validators[validator_index]
+
+        # Verify the validator has not initiated an exit
+        if validator.exit_epoch != FAR_FUTURE_EPOCH:
+            return
+
+        # Verify the validator has compounding withdrawal credentials
+        if not has_compounding_withdrawal_credential(validator):
+            return
+
+        # Verify the request comes from the validator's withdrawal address
+        if validator.withdrawal_credentials[12:] != request.source_address:
+            return
+
+        # Verify the first 32 bytes of the PQ data are not already registered
+        for registration in state.validator_pq_registrations:
+            if registration.validator_index == validator_index:
+                continue
+            if registration.pq_data[:32] == request.pq_data[:32]:
+                return
+
+        # Overwrite an existing registration for this validator
+        for registration in state.validator_pq_registrations:
+            if registration.validator_index == validator_index:
+                registration.pq_data = request.pq_data
+                return
+
+        state.validator_pq_registrations.append(
+            ValidatorPQRegistration(
+                validator_index=validator_index,
+                pq_data=request.pq_data,
+            )
+        )
+    </spec>
+
 - name: process_voluntary_exit#phase0
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/block/AbstractBlockProcessor.java
@@ -12408,6 +12779,38 @@
                     )
                 )
         return matrix
+    </spec>
+
+- name: remove_builder_pq_registration#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/helpers/BeaconStateMutatorsHeze.java
+      search: public void removeBuilderPqRegistration(
+  spec: |
+    <spec fn="remove_builder_pq_registration" fork="heze" hash="010ad9c1">
+    def remove_builder_pq_registration(state: BeaconState, builder_pubkey: BLSPubkey) -> None:
+        state.builder_pq_registrations = BuilderPQRegistrations(
+            data=[
+                registration
+                for registration in state.builder_pq_registrations
+                if registration.builder_pubkey != builder_pubkey
+            ]
+        )
+    </spec>
+
+- name: remove_validator_pq_registration#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/helpers/BeaconStateMutatorsHeze.java
+      search: public void removeValidatorPqRegistration(
+  spec: |
+    <spec fn="remove_validator_pq_registration" fork="heze" hash="2b5d49f6">
+    def remove_validator_pq_registration(state: BeaconState, validator_index: ValidatorIndex) -> None:
+        state.validator_pq_registrations = ValidatorPQRegistrations(
+            data=[
+                registration
+                for registration in state.validator_pq_registrations
+                if registration.validator_index != validator_index
+            ]
+        )
     </spec>
 
 - name: saturating_sub#phase0
@@ -13933,7 +14336,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/forktransition/HezeStateUpgrade.java
       search: public BeaconStateGloas upgrade(
   spec: |
-    <spec fn="upgrade_to_heze" fork="heze" hash="f6e4eed1">
+    <spec fn="upgrade_to_heze" fork="heze" hash="f503ccfc">
     def upgrade_to_heze(pre: gloas.BeaconState) -> BeaconState:
         epoch = gloas.get_current_epoch(pre)
 
@@ -13993,6 +14396,10 @@
             latest_execution_payload_bid=pre.latest_execution_payload_bid,
             payload_expected_withdrawals=pre.payload_expected_withdrawals,
             ptc_window=pre.ptc_window,
+            # [New in Heze:EIP8483]
+            validator_pq_registrations=ValidatorPQRegistrations(),
+            # [New in Heze:EIP8483]
+            builder_pq_registrations=BuilderPQRegistrations(),
         )
 
         return post
@@ -17754,6 +18161,56 @@
         # [REJECT] The builder exit request count is within the limit
         if len(execution_requests.builder_exits) > MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD:
             raise GossipReject("too many builder exit requests")
+    </spec>
+
+- name: verify_execution_requests_limits#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/schemas/registry/SchemaRegistryBuilder.java
+      search: private static SchemaProvider<?> createWithdrawalRequestsSchemaProvider()
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/schemas/registry/SchemaRegistryBuilder.java
+      search: private static SchemaProvider<?> createConsolidationRequestsSchemaProvider()
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/schemas/registry/SchemaRegistryBuilder.java
+      search: private static SchemaProvider<?> createBuilderDepositRequestsSchemaProvider()
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/schemas/registry/SchemaRegistryBuilder.java
+      search: private static SchemaProvider<?> createBuilderExitRequestsSchemaProvider()
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/schemas/registry/SchemaRegistryBuilder.java
+      search: private static SchemaProvider<?> createValidatorPqRegistrationRequestsSchemaProvider()
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/schemas/registry/SchemaRegistryBuilder.java
+      search: private static SchemaProvider<?> createBuilderPqRegistrationRequestsSchemaProvider()
+  spec: |
+    <spec fn="verify_execution_requests_limits" fork="heze" hash="5af91715">
+    def verify_execution_requests_limits(execution_requests: ExecutionRequests) -> None:
+        """
+        Verify that each execution request count is within its limit.
+        Raises GossipReject on validation failure.
+        """
+        # [REJECT] The withdrawal request count is within the limit
+        if len(execution_requests.withdrawals) > MAX_WITHDRAWAL_REQUESTS_PER_PAYLOAD:
+            raise GossipReject("too many withdrawal requests")
+
+        # [REJECT] The consolidation request count is within the limit
+        if len(execution_requests.consolidations) > MAX_CONSOLIDATION_REQUESTS_PER_PAYLOAD:
+            raise GossipReject("too many consolidation requests")
+
+        # [REJECT] The builder deposit request count is within the limit
+        if len(execution_requests.builder_deposits) > MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD:
+            raise GossipReject("too many builder deposit requests")
+
+        # [REJECT] The builder exit request count is within the limit
+        if len(execution_requests.builder_exits) > MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD:
+            raise GossipReject("too many builder exit requests")
+
+        # [New in Heze:EIP8483]
+        # [REJECT] The validator PQ registration request count is within the limit
+        validator_pq_registrations = execution_requests.validator_pq_registrations
+        if len(validator_pq_registrations) > MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD:
+            raise GossipReject("too many validator PQ registration requests")
+
+        # [New in Heze:EIP8483]
+        # [REJECT] The builder PQ registration request count is within the limit
+        builder_pq_registrations = execution_requests.builder_pq_registrations
+        if len(builder_pq_registrations) > MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD:
+            raise GossipReject("too many builder PQ registration requests")
     </spec>
 
 - name: voting_period_start_time#phase0

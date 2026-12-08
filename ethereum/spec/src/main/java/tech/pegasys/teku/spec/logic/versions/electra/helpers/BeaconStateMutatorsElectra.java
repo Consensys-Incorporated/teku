@@ -18,6 +18,8 @@ import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 import static tech.pegasys.teku.spec.constants.WithdrawalPrefixes.COMPOUNDING_WITHDRAWAL_BYTE;
 
 import java.util.function.Supplier;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
@@ -29,6 +31,7 @@ import tech.pegasys.teku.spec.config.SpecConfigElectra;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.electra.MutableBeaconStateElectra;
+import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingConsolidation;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 import tech.pegasys.teku.spec.datastructures.type.SszSignature;
@@ -39,6 +42,8 @@ import tech.pegasys.teku.spec.logic.versions.bellatrix.helpers.BeaconStateMutato
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
 
 public class BeaconStateMutatorsElectra extends BeaconStateMutatorsBellatrix {
+
+  private static final Logger LOG = LogManager.getLogger();
 
   private final BeaconStateAccessorsElectra stateAccessorsElectra;
   private final MiscHelpersElectra miscHelpersElectra;
@@ -165,6 +170,39 @@ public class BeaconStateMutatorsElectra extends BeaconStateMutatorsBellatrix {
     stateElectra.setEarliestConsolidationEpoch(earliestConsolidationEpoch);
 
     return stateElectra.getEarliestConsolidationEpoch();
+  }
+
+  /**
+   * initiate_validator_consolidation
+   *
+   * <p>Initiate the consolidation of the validator with index {@code sourceIndex} into the
+   * validator with index {@code targetIndex}.
+   */
+  public void initiateValidatorConsolidation(
+      final MutableBeaconStateElectra state, final int sourceIndex, final int targetIndex) {
+    final Validator sourceValidator = state.getValidators().get(sourceIndex);
+    final UInt64 exitEpoch =
+        computeConsolidationEpochAndUpdateChurn(state, sourceValidator.getEffectiveBalance());
+    final UInt64 withdrawableEpoch =
+        exitEpoch.plus(specConfig.getMinValidatorWithdrawabilityDelay());
+    state
+        .getValidators()
+        .set(
+            sourceIndex,
+            sourceValidator.withExitEpoch(exitEpoch).withWithdrawableEpoch(withdrawableEpoch));
+    LOG.debug(
+        "initiate_validator_consolidation: updated validator {} with exit_epoch = {}, withdrawable_epoch = {}",
+        sourceIndex,
+        exitEpoch,
+        withdrawableEpoch);
+
+    final PendingConsolidation pendingConsolidation =
+        new PendingConsolidation(
+            schemaDefinitionsElectra.getPendingConsolidationSchema(),
+            SszUInt64.of(UInt64.valueOf(sourceIndex)),
+            SszUInt64.of(UInt64.valueOf(targetIndex)));
+    state.getPendingConsolidations().append(pendingConsolidation);
+    LOG.debug("initiate_validator_consolidation: created {}", pendingConsolidation);
   }
 
   /**

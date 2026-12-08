@@ -1,8 +1,8 @@
-# Pin ethspecify's nightly snapshot to consensus-specs #5927:
-# 338943591e46b6d1583bf7185d3bcd972765e980.
+# Pin ethspecify's nightly snapshot to the Heze PQ registration target:
+# 5b3e787519c0e1a6a09219bd3c4d47bd75874547.
 # ethspecify resolves versions under main/pyspec/; traverse to the immutable
 # ethspecify commit instead of tracking the moving nightly snapshot.
-version: ../../a8c62ed826188487ce4226d65656d4e28842f324/pyspec/nightly
+version: ../../5a076d9574fd16a890cc5c12652d567d74789ace/pyspec/nightly
 # Tagged reference-test fixtures stay unchanged until a Heze release is available.
 reference_test_version: v1.7.0-beta.5
 style: full

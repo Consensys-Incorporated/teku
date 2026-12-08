@@ -84,6 +84,15 @@
     BUILDER_PAYMENT_THRESHOLD_NUMERATOR: Uint64 = 6
     </spec>
 
+- name: BUILDER_PQ_REGISTRATION_REQUEST_TYPE#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/heze/BuilderPqRegistrationRequest.java
+      search: public static final byte REQUEST_TYPE
+  spec: |
+    <spec constant_var="BUILDER_PQ_REGISTRATION_REQUEST_TYPE" fork="heze" hash="bb69a7ad">
+    BUILDER_PQ_REGISTRATION_REQUEST_TYPE: Bytes1 = "0x06"
+    </spec>
+
 - name: BUILDER_WITHDRAWAL_PREFIX#gloas
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/constants/WithdrawalPrefixes.java
@@ -633,6 +642,15 @@
   spec: |
     <spec constant_var="UNSET_DEPOSIT_REQUESTS_START_INDEX" fork="electra" hash="8365c845">
     UNSET_DEPOSIT_REQUESTS_START_INDEX: Uint64 = 2**64 - 1
+    </spec>
+
+- name: VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/heze/ValidatorPqRegistrationRequest.java
+      search: public static final byte REQUEST_TYPE
+  spec: |
+    <spec constant_var="VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE" fork="heze" hash="c506cb0f">
+    VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE: Bytes1 = "0x05"
     </spec>
 
 - name: VERSIONED_HASH_VERSION_KZG#deneb

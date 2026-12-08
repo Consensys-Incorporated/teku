@@ -18,6 +18,10 @@ import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.ConsolidationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 
 public interface ExecutionRequestsSchema<T extends ExecutionRequests>
     extends SszContainerSchema<T> {
@@ -27,6 +31,27 @@ public interface ExecutionRequestsSchema<T extends ExecutionRequests>
   SszListSchema<WithdrawalRequest, ?> getWithdrawalRequestsSchema();
 
   SszListSchema<ConsolidationRequest, ?> getConsolidationRequestsSchema();
+
+  default SszListSchema<BuilderDepositRequest, ?> getBuilderDepositRequestsSchema() {
+    throw new UnsupportedOperationException(
+        "Builder deposit requests are not supported by " + getClass().getSimpleName());
+  }
+
+  default SszListSchema<BuilderExitRequest, ?> getBuilderExitRequestsSchema() {
+    throw new UnsupportedOperationException(
+        "Builder exit requests are not supported by " + getClass().getSimpleName());
+  }
+
+  default SszListSchema<ValidatorPqRegistrationRequest, ?>
+      getValidatorPqRegistrationRequestsSchema() {
+    throw new UnsupportedOperationException(
+        "Validator PQ registration requests are not supported by " + getClass().getSimpleName());
+  }
+
+  default SszListSchema<BuilderPqRegistrationRequest, ?> getBuilderPqRegistrationRequestsSchema() {
+    throw new UnsupportedOperationException(
+        "Builder PQ registration requests are not supported by " + getClass().getSimpleName());
+  }
 
   ExecutionRequestsBuilder createBuilder();
 }
