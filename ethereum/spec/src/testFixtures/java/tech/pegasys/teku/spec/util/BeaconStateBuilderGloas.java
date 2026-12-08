@@ -93,9 +93,8 @@ public class BeaconStateBuilderGloas
 
   @Override
   protected BeaconStateGloas getEmptyState() {
-    return BeaconStateSchemaGloas.create(
-            spec.getConfig(), spec.getSchemaDefinitions().getSchemaRegistry())
-        .createEmpty();
+    return BeaconStateGloas.required(
+        spec.getSchemaDefinitions().getBeaconStateSchema().createEmpty());
   }
 
   @Override
@@ -109,7 +108,10 @@ public class BeaconStateBuilderGloas
     state.setLatestExecutionPayloadBid(latestExecutionPayloadBid);
     state.setNextWithdrawalIndex(nextWithdrawalIndex);
     state.setNextWithdrawalValidatorIndex(nextWithdrawalValidatorIndex);
-    state.setDepositRequestsStartIndex(depositRequestsStartIndex);
+    // deposit_requests_start_index was removed in Heze (EIP-8015)
+    if (hasEth1Fields()) {
+      state.setDepositRequestsStartIndex(depositRequestsStartIndex);
+    }
     state.setDepositBalanceToConsume(depositBalanceToConsume);
     state.setExitBalanceToConsume(exitBalanceToConsume);
     state.setEarliestExitEpoch(earliestExitEpoch);
@@ -137,6 +139,20 @@ public class BeaconStateBuilderGloas
       final int defaultItemsInSSZLists) {
     return new BeaconStateBuilderGloas(
         spec.forMilestone(SpecMilestone.GLOAS),
+        dataStructureUtil,
+        defaultValidatorCount,
+        defaultBuilderCount,
+        defaultItemsInSSZLists);
+  }
+
+  public static BeaconStateBuilderGloas create(
+      final DataStructureUtil dataStructureUtil,
+      final SpecVersion spec,
+      final int defaultValidatorCount,
+      final int defaultBuilderCount,
+      final int defaultItemsInSSZLists) {
+    return new BeaconStateBuilderGloas(
+        spec,
         dataStructureUtil,
         defaultValidatorCount,
         defaultBuilderCount,
