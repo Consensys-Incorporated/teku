@@ -216,6 +216,10 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
     executionRequestsProcessorGloas.processBuilderDepositRequests(
         state, requests.getBuilderDeposits());
     executionRequestsProcessorGloas.processBuilderExitRequests(state, requests.getBuilderExits());
+    executionRequestsProcessorGloas.processValidatorPqRegistrationRequests(
+        state, requests.getValidatorPqRegistrations());
+    executionRequestsProcessorGloas.processBuilderPqRegistrationRequests(
+        state, requests.getBuilderPqRegistrations());
 
     // Update parent payload availability and latest block hash
     state.setExecutionPayloadAvailability(
