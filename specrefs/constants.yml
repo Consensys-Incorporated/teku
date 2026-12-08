@@ -219,15 +219,6 @@
     DOMAIN_DEPOSIT: DomainType = "0x03000000"
     </spec>
 
-- name: DOMAIN_INCLUSION_LIST_COMMITTEE#heze
-  sources:
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/constants/Domain.java
-      search: INCLUSION_LIST_COMMITTEE =
-  spec: |
-    <spec constant_var="DOMAIN_INCLUSION_LIST_COMMITTEE" fork="heze" hash="8346e582">
-    DOMAIN_INCLUSION_LIST_COMMITTEE: DomainType = "0x10000000"
-    </spec>
-
 - name: DOMAIN_PROPOSER_PREFERENCES#gloas
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/constants/Domain.java

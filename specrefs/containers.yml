@@ -501,7 +501,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/blocks/blockbody/versions/heze/BeaconBlockBodyBuilderHeze.java
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/blocks/blockbody/versions/heze/BeaconBlockBodySchemaHezeImpl.java
   spec: |
-    <spec container="BeaconBlockBody" fork="heze" hash="7137bf03">
+    <spec container="BeaconBlockBody" fork="heze" hash="f66374e2">
     class BeaconBlockBody(ProgressiveContainer):
         ACTIVE_FIELDS = active_fields(width=13, gaps=(1, 6))
 
@@ -517,7 +517,6 @@
         voluntary_exits: VoluntaryExits
         sync_aggregate: SyncAggregate
         bls_to_execution_changes: BLSToExecutionChanges
-        # [Modified in Heze:EIP7805]
         signed_execution_payload_bid: SignedExecutionPayloadBid
         payload_attestations: PayloadAttestations
         parent_execution_requests: ExecutionRequests
@@ -953,7 +952,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/state/beaconstate/versions/heze/MutableBeaconStateHeze.java
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/state/beaconstate/versions/heze/MutableBeaconStateHezeImpl.java
   spec: |
-    <spec container="BeaconState" fork="heze" hash="8cb5718d">
+    <spec container="BeaconState" fork="heze" hash="efc3bb00">
     class BeaconState(ProgressiveContainer):
         ACTIVE_FIELDS = active_fields(width=46, gaps=(8, 9, 10, 28))
 
@@ -1004,7 +1003,6 @@
         execution_payload_availability: ExecutionPayloadAvailability
         builder_pending_payments: BuilderPendingPayments
         builder_pending_withdrawals: BuilderPendingWithdrawals
-        # [Modified in Heze:EIP7805]
         latest_execution_payload_bid: ExecutionPayloadBid
         payload_expected_withdrawals: Withdrawals
         ptc_window: PayloadTimelinessCommitteeWindow
@@ -1237,7 +1235,7 @@
 - name: CellKZGProofs#fulu
   sources: []
   spec: |
-    <spec container="CellKZGProofs" fork="fulu" hash="d1030e89">
+    <spec version="v1.7.0-beta.5" container="CellKZGProofs" fork="fulu" hash="d1030e89">
     class CellKZGProofs(List[KZGProof]):
         """
         The KZG cell proofs for every blob in a block, one proof per cell.
@@ -2140,43 +2138,6 @@
         """
     </spec>
 
-- name: InclusionList#heze
-  sources:
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/heze/InclusionList.java
-  spec: |
-    <spec container="InclusionList" fork="heze" hash="e97e4658">
-    class InclusionList(Container):
-        slot: Slot
-        validator_index: ValidatorIndex
-        dependent_root: Root
-        transactions: Transactions
-    </spec>
-
-- name: InclusionListBits#heze
-  sources: []
-  spec: |
-    <spec container="InclusionListBits" fork="heze" hash="c3296dc8">
-    class InclusionListBits(BitVector):
-        """
-        A bitfield over the inclusion list committee, one bit per member in
-        committee order.
-        """
-
-        LENGTH = INCLUSION_LIST_COMMITTEE_SIZE
-    </spec>
-
-- name: InclusionListCommittee#heze
-  sources: []
-  spec: |
-    <spec container="InclusionListCommittee" fork="heze" hash="8eb55a4c">
-    class InclusionListCommittee(Vector[ValidatorIndex]):
-        """
-        The inclusion list committee of a slot.
-        """
-
-        LENGTH = INCLUSION_LIST_COMMITTEE_SIZE
-    </spec>
-
 - name: IndexedAttestation#phase0
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/operations/IndexedAttestation.java
@@ -3026,29 +2987,6 @@
         """
 
         LIMIT = MAX_REQUEST_PAYLOADS
-    </spec>
-
-- name: SignedInclusionList#heze
-  sources:
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/heze/SignedInclusionList.java
-  spec: |
-    <spec container="SignedInclusionList" fork="heze" hash="d1f6abde">
-    class SignedInclusionList(Container):
-        message: InclusionList
-        signature: BLSSignature
-    </spec>
-
-- name: SignedInclusionLists#heze
-  sources: []
-  spec: |
-    <spec container="SignedInclusionLists" fork="heze" hash="7c8a75df">
-    class SignedInclusionLists(List[SignedInclusionList]):
-        """
-        Signed inclusion lists returned in an ``InclusionListsByIndices``
-        response.
-        """
-
-        LIMIT = MAX_REQUEST_INCLUSION_LIST
     </spec>
 
 - name: SignedProposerPreferences#gloas

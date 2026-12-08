@@ -16,13 +16,8 @@ package tech.pegasys.teku.spec.config;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;
-import tech.pegasys.teku.spec.Spec;
-import tech.pegasys.teku.spec.TestSpecFactory;
-import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 public class SpecConfigHezeTest {
-  private final Spec spec = TestSpecFactory.createMinimalGloas();
-
   @Test
   public void equals_mainnet() {
     final SpecConfigHeze configA =
@@ -35,25 +30,14 @@ public class SpecConfigHezeTest {
   }
 
   @Test
-  public void equals_sameRandomValues() {
+  public void equals_sameGloasConfig() {
     final SpecConfigGloas specConfigGloas =
         SpecConfigLoader.loadConfig("mainnet").specConfig().toVersionGloas().orElseThrow();
-    final SpecConfigHeze configA = createRandomHezeConfig(specConfigGloas, 1);
-    final SpecConfigHeze configB = createRandomHezeConfig(specConfigGloas, 1);
+    final SpecConfigHeze configA = new SpecConfigHezeImpl(specConfigGloas);
+    final SpecConfigHeze configB = new SpecConfigHezeImpl(specConfigGloas);
 
     assertThat(configA).isEqualTo(configB);
     assertThat(configA.hashCode()).isEqualTo(configB.hashCode());
-  }
-
-  @Test
-  public void equals_differentRandomValues() {
-    final SpecConfigGloas specConfigGloas =
-        SpecConfigLoader.loadConfig("mainnet").specConfig().toVersionGloas().orElseThrow();
-    final SpecConfigHeze configA = createRandomHezeConfig(specConfigGloas, 1);
-    final SpecConfigHeze configB = createRandomHezeConfig(specConfigGloas, 2);
-
-    assertThat(configA).isNotEqualTo(configB);
-    assertThat(configA.hashCode()).isNotEqualTo(configB.hashCode());
   }
 
   @Test
@@ -70,20 +54,10 @@ public class SpecConfigHezeTest {
             .toVersionGloas()
             .orElseThrow();
 
-    final SpecConfigHeze configA = createRandomHezeConfig(gloasA, 1);
-    final SpecConfigHeze configB = createRandomHezeConfig(gloasB, 1);
+    final SpecConfigHeze configA = new SpecConfigHezeImpl(gloasA);
+    final SpecConfigHeze configB = new SpecConfigHezeImpl(gloasB);
 
     assertThat(configA).isNotEqualTo(configB);
     assertThat(configA.hashCode()).isNotEqualTo(configB.hashCode());
-  }
-
-  private SpecConfigHeze createRandomHezeConfig(final SpecConfigGloas gloasConfig, final int seed) {
-    final DataStructureUtil dataStructureUtil = new DataStructureUtil(seed, spec);
-    return new SpecConfigHezeImpl(
-        gloasConfig,
-        dataStructureUtil.randomPositiveInt(),
-        dataStructureUtil.randomPositiveInt(),
-        dataStructureUtil.randomPositiveInt(),
-        dataStructureUtil.randomPositiveInt()) {};
   }
 }

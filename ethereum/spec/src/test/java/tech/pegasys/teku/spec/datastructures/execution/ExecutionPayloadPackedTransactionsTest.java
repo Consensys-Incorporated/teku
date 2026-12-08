@@ -31,8 +31,7 @@ import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 /// Covers the {@code ExecutionPayload.transactions} hinted packed-byte-lists backing across every
-/// fork that carries a transactions list. See {@code InclusionListPackedTransactionsTest} for the
-/// equivalent heze {@code InclusionList} coverage.
+/// fork that carries a transactions list.
 @TestSpecContext(milestone = {BELLATRIX, CAPELLA, DENEB, GLOAS})
 public class ExecutionPayloadPackedTransactionsTest {
 
