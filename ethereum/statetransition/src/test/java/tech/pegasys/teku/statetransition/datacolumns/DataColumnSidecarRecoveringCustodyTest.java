@@ -30,6 +30,7 @@ import static tech.pegasys.teku.statetransition.datacolumns.DasCustodyStand.crea
 
 import java.time.Duration;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
@@ -54,13 +55,17 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.SpecConfigFulu;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
+import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
 import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
+import tech.pegasys.teku.spec.logic.common.util.FuluTrackingKey;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.MiscHelpersFulu;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
+import tech.pegasys.teku.statetransition.validation.DataColumnSidecarGossipValidator;
+import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 
 @SuppressWarnings("FutureReturnValueIgnored")
 public class DataColumnSidecarRecoveringCustodyTest {
@@ -82,6 +87,15 @@ public class DataColumnSidecarRecoveringCustodyTest {
   @SuppressWarnings("unchecked")
   private final BiConsumer<DataColumnSidecar, RemoteOrigin> dataColumnSidecarPublisher =
       mock(BiConsumer.class);
+
+  private final DataColumnSidecarGossipValidator dataColumnSidecarGossipValidator =
+      DataColumnSidecarGossipValidator.create(
+          spec,
+          new HashMap<>(),
+          mock(GossipValidationHelper.class),
+          mock(BlobKzgCommitmentsProvider.class),
+          stubMetricsSystem,
+          stubTimeProvider);
 
   private final Supplier<Stream<UInt64>> columnIndices =
       () ->
@@ -117,6 +131,7 @@ public class DataColumnSidecarRecoveringCustodyTest {
         spec,
         dataColumnSidecarPublisher,
         custodyGroupCountManager,
+        dataColumnSidecarGossipValidator,
         config.getNumberOfColumns(),
         config.getNumberOfCustodyGroups(),
         __ -> Duration.ofSeconds(2),
@@ -134,6 +149,7 @@ public class DataColumnSidecarRecoveringCustodyTest {
             spec,
             dataColumnSidecarPublisher,
             createCustodyGroupCountManager(0, config.getSamplesPerSlot()),
+            dataColumnSidecarGossipValidator,
             config.getNumberOfColumns(),
             config.getNumberOfCustodyGroups(),
             __ -> Duration.ofSeconds(2),
@@ -194,6 +210,37 @@ public class DataColumnSidecarRecoveringCustodyTest {
               verify(dataColumnSidecarPublisher)
                   .accept(eq(sidecars.get(i)), eq(RemoteOrigin.RECOVERED));
             });
+  }
+
+  @Test
+  public void shouldMarkReconstructedSidecarsAsSeenForGossip() {
+    custody.onSlot(slot);
+
+    final Map<UInt64, DataColumnSidecar> sidecars =
+        columnIndices
+            .get()
+            .map(i -> dataStructureUtil.randomDataColumnSidecar(signedBeaconBlock.asHeader(), i))
+            .collect(Collectors.toMap(DataColumnSidecar::getIndex, sidecar -> sidecar));
+    sidecars.values().stream()
+        .skip(30)
+        .limit(70)
+        .forEach(sidecar -> custody.onNewValidatedDataColumnSidecar(sidecar, RemoteOrigin.RPC));
+
+    when(miscHelpersFulu.reconstructAllDataColumnSidecars(anyCollection()))
+        .thenReturn(sidecars.values().stream().toList());
+    stubAsyncRunner.executeQueuedActions();
+    stubAsyncRunner.executeQueuedActions();
+
+    // A later gossip copy of any column held after reconstruction must be ignored as not the first
+    // one, including the input columns that came over RPC and never went through gossip
+    final BeaconBlockHeader header = signedBeaconBlock.asHeader().getMessage();
+    final Set<FuluTrackingKey> expectedKeys =
+        columnIndices
+            .get()
+            .map(i -> new FuluTrackingKey(header.getSlot(), header.getProposerIndex(), i))
+            .collect(Collectors.toSet());
+    assertThat(dataColumnSidecarGossipValidator.getReceivedValidDataColumnSidecarInfoSet())
+        .containsExactlyInAnyOrderElementsOf(expectedKeys);
   }
 
   @Test
@@ -583,6 +630,7 @@ public class DataColumnSidecarRecoveringCustodyTest {
             dataColumnSidecarPublisher,
             createCustodyGroupCountManager(
                 config.getNumberOfCustodyGroups(), config.getSamplesPerSlot()),
+            dataColumnSidecarGossipValidator,
             config.getNumberOfColumns(),
             config.getNumberOfCustodyGroups(),
             __ -> Duration.ofSeconds(2),

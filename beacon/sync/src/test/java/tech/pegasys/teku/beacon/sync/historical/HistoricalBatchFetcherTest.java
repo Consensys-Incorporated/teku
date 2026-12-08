@@ -17,8 +17,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.spec.SpecMilestone.DENEB;
@@ -35,7 +37,10 @@ import org.mockito.ArgumentCaptor;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.peers.RespondingEth2Peer;
+import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException;
+import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException.InvalidResponseType;
 import tech.pegasys.teku.networking.eth2.rpc.core.InvalidResponseException;
+import tech.pegasys.teku.networking.p2p.peer.DisconnectReason;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
@@ -285,6 +290,41 @@ public class HistoricalBatchFetcherTest {
 
     assertThat(future).isCompletedExceptionally();
     assertThatThrownBy(future::get).hasCause(error);
+    verify(storageUpdateChannel, never()).onFinalizedBlocks(any(), any(), any(), any());
+  }
+
+  @TestTemplate
+  public void run_disconnectsPeerReturningInvalidExecutionPayloadEnvelopes(
+      final SpecContext specContext) {
+    specContext.assumeGloasActive();
+    final RespondingEth2Peer peerReturningInvalidEnvelopes = spy(peer);
+    // as DefaultEth2Peer fails the request when an envelope is outside the requested slots
+    final ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException invalidResponse =
+        new ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException(
+            peerReturningInvalidEnvelopes, InvalidResponseType.ENVELOPE_SLOT_NOT_IN_RANGE);
+    doReturn(SafeFuture.failedFuture(invalidResponse))
+        .when(peerReturningInvalidEnvelopes)
+        .requestExecutionPayloadEnvelopesByRange(any(), any(), any());
+    fetcher =
+        new HistoricalBatchFetcher(
+            storageUpdateChannel,
+            signatureVerifier,
+            chainDataClient,
+            spec,
+            blobSidecarManager,
+            peerReturningInvalidEnvelopes,
+            lastBlockInBatch.getSlot(),
+            lastBlockInBatch.getRoot(),
+            UInt64.valueOf(blockBatch.size()),
+            Optional.empty(),
+            maxRequests);
+
+    final SafeFuture<SignedBeaconBlock> future = fetcher.run();
+    peerReturningInvalidEnvelopes.completePendingRequests();
+
+    assertThat(future).isCompletedExceptionally();
+    assertThatThrownBy(future::get).hasRootCause(invalidResponse);
+    verify(peerReturningInvalidEnvelopes).disconnectCleanly(DisconnectReason.REMOTE_FAULT);
     verify(storageUpdateChannel, never()).onFinalizedBlocks(any(), any(), any(), any());
   }
 
