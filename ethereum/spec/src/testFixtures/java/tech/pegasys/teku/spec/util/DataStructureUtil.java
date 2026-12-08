@@ -3823,6 +3823,27 @@ public final class DataStructureUtil {
         .create(randomExecutionPayloadEnvelope(UInt64.valueOf(slot)), randomSignature());
   }
 
+  /**
+   * An envelope at {@code slot} for the block with {@code beaconBlockRoot}, whatever that block's
+   * slot is.
+   */
+  public SignedExecutionPayloadEnvelope randomSignedExecutionPayloadEnvelope(
+      final UInt64 slot, final Bytes32 beaconBlockRoot) {
+    final SchemaDefinitionsGloas schemaDefinitions = getGloasSchemaDefinitions(slot);
+    final ExecutionPayloadEnvelope envelope =
+        schemaDefinitions
+            .getExecutionPayloadEnvelopeSchema()
+            .create(
+                randomExecutionPayload(slot),
+                randomExecutionRequests(slot),
+                randomBuilderIndex(),
+                beaconBlockRoot,
+                randomBytes32());
+    return schemaDefinitions
+        .getSignedExecutionPayloadEnvelopeSchema()
+        .create(envelope, randomSignature());
+  }
+
   /** Copies the Gloas payload, applying {@code payloadModifier} on top of the copied fields. */
   public ExecutionPayload executionPayloadWithModifications(
       final UInt64 slot,
