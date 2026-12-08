@@ -9,9 +9,11 @@
 ### Breaking Changes
 
 ### Additions and Improvements
+- Added the `clear-database` subcommand, which deletes the beacon chain database and the files recording how it was created (`db.version`, `data-storage-mode.txt`, `blob-db-mode.txt`, `metadata.yml`, `network.yml`). The node identity and validator data are kept. It refuses to run while Teku has the database open.
 - The light client server is now enabled by default. Use `--Xlight-client-server-enabled=false` to disable it. [#11811](https://github.com/Consensys-Incorporated/teku/pull/11811)
 
 ### Bug Fixes
+- `--force-clear-db` now also deletes `blob-db-mode.txt`, and the new database no longer inherits the previous data storage mode. A node whose database was removed now starts with the data storage mode of a new node (`minimal`) instead of `prune`.
 - Gossip attestations and aggregates that vote for an ancestor of a chain head are no longer validated against that head's state when the head's chain has blocks after the voted block that change the committees of the target epoch. Such attestations could be rejected although they were valid.
 - A valid block is no longer rejected after a peer served a copy of it with an invalid proposer signature. Previously the badly signed copy failed import and marked the block itself as invalid.
 - An attester slashing gossiped again after a slashing of more than 10,000 validators was accepted is now ignored. The set of seen attester slashing indices could not hold all indices of such a slashing.

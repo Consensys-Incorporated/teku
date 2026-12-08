@@ -451,6 +451,13 @@ public class StorageConfiguration {
         final DataDirLayout dataDirLayout = DataDirLayout.createFrom(dataConfig);
         final Path beaconDataDirectory = dataDirLayout.getBeaconDataDirectory();
 
+        if (forceClearDb) {
+          // The existing database is deleted before it is opened, so its recorded storage mode
+          // must not carry over: pick the mode as for a new node.
+          this.dataStorageMode = determineStorageDefault(false, Optional.empty(), dataStorageMode);
+          return;
+        }
+
         Optional<StateStorageMode> storageModeFromStoredFile;
         try {
           storageModeFromStoredFile =
@@ -466,7 +473,9 @@ public class StorageConfiguration {
 
         this.dataStorageMode =
             determineStorageDefault(
-                beaconDataDirectory.toFile().exists(), storageModeFromStoredFile, dataStorageMode);
+                BeaconDatabaseFiles.databaseExists(beaconDataDirectory),
+                storageModeFromStoredFile,
+                dataStorageMode);
       } else {
         if (dataStorageMode.equals(NOT_SET)) {
           dataStorageMode = PRUNE;

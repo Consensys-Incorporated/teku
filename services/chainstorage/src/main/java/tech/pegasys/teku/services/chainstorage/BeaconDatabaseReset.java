@@ -13,19 +13,16 @@
 
 package tech.pegasys.teku.services.chainstorage;
 
-import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.ARCHIVE_PATH;
 import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.DB_PATH;
-import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.DB_VERSION_FILENAME;
-import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.METADATA_FILENAME;
 import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.NETWORK_FILENAME;
 import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.SLASHING_PROTECTION_PATH;
-import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.STORAGE_MODE_FILENAME;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.service.serviceutils.ServiceConfig;
+import tech.pegasys.teku.storage.server.BeaconDatabaseFiles;
 import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.VersionedDatabaseFactory;
 
@@ -57,23 +54,15 @@ public class BeaconDatabaseReset {
 
   public void clearBeaconDatabase(final ServiceConfig serviceConfig) {
     try {
-      final Path beaconDataDir = serviceConfig.getDataDirLayout().getBeaconDataDirectory();
-      deleteDirectoryRecursively(beaconDataDir.resolve(DB_PATH));
-      deleteDirectoryRecursively(beaconDataDir.resolve(ARCHIVE_PATH));
-      deleteFileIfExists(beaconDataDir.resolve(NETWORK_FILENAME));
-      deleteFileIfExists(beaconDataDir.resolve(METADATA_FILENAME));
-      deleteFileIfExists(beaconDataDir.resolve(DB_VERSION_FILENAME));
-      deleteFileIfExists(beaconDataDir.resolve(STORAGE_MODE_FILENAME));
+      deleteDatabaseFiles(serviceConfig.getDataDirLayout().getBeaconDataDirectory());
     } catch (final Exception ex) {
       throw new InvalidConfigurationException(
           "Failed to clear beacon database with --force-clear-db flag.", ex);
     }
   }
 
-  private void deleteFileIfExists(final Path path) throws IOException {
-    if (Files.exists(path)) {
-      Files.delete(path);
-    }
+  void deleteDatabaseFiles(final Path beaconDataDir) throws IOException {
+    BeaconDatabaseFiles.forBeaconDataDirectory(beaconDataDir).delete();
   }
 
   void deleteDirectoryRecursively(final Path path) throws IOException {

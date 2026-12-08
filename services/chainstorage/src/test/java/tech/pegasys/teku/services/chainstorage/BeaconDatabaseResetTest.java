@@ -26,6 +26,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.ARCHIVE_PATH;
+import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.BLOB_DB_MODE_FILENAME;
 import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.DB_PATH;
 import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.DB_VERSION_FILENAME;
 import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.METADATA_FILENAME;
@@ -153,6 +154,10 @@ class BeaconDatabaseResetTest {
     Files.createFile(dbVersionFile);
     final Path storageModeFile = beaconDataDir.resolve(STORAGE_MODE_FILENAME);
     Files.createFile(storageModeFile);
+    final Path blobDbModeFile = beaconDataDir.resolve(BLOB_DB_MODE_FILENAME);
+    Files.createFile(blobDbModeFile);
+    final Path kvStoreDir = beaconDataDir.resolve("kvstore");
+    Files.createDirectory(kvStoreDir);
 
     // Create slashing protection directory (should not be deleted)
     Files.createDirectory(resolvedSlashProtectionDir);
@@ -162,18 +167,17 @@ class BeaconDatabaseResetTest {
 
     beaconDatabaseReset.clearBeaconDatabase(serviceConfig);
 
-    // Verify beacon directories are deleted
-    verify(beaconDatabaseReset).deleteDirectoryRecursively(dbDataDir);
-    verify(beaconDatabaseReset).deleteDirectoryRecursively(archiveDir);
-
-    // Verify beacon files are deleted
+    // Verify beacon database files are deleted
+    assertFalse(Files.exists(dbDataDir));
+    assertFalse(Files.exists(archiveDir));
     assertFalse(Files.exists(networkFilePath));
     assertFalse(Files.exists(metadataFile));
     assertFalse(Files.exists(dbVersionFile));
     assertFalse(Files.exists(storageModeFile));
+    assertFalse(Files.exists(blobDbModeFile));
 
-    // Verify slashing protection NOT deleted
-    verify(beaconDatabaseReset, never()).deleteDirectoryRecursively(resolvedSlashProtectionDir);
+    // Verify node identity and slashing protection NOT deleted
+    assertTrue(Files.exists(kvStoreDir));
     assertTrue(Files.exists(resolvedSlashProtectionDir));
     assertTrue(Files.exists(slashingProtectionFile));
   }
@@ -182,7 +186,7 @@ class BeaconDatabaseResetTest {
   void clearBeaconDatabase_shouldThrowExceptionOnError() throws IOException {
     doThrow(new IOException("Failed to delete directory"))
         .when(beaconDatabaseReset)
-        .deleteDirectoryRecursively(dbDataDir);
+        .deleteDatabaseFiles(beaconDataDir);
 
     final InvalidConfigurationException exception =
         assertThrows(
