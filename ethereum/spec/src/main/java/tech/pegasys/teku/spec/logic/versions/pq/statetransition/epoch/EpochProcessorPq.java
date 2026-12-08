@@ -25,6 +25,7 @@ import tech.pegasys.teku.infrastructure.ssz.schema.SszVectorSchema;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
+import tech.pegasys.teku.spec.constants.WithdrawalPrefixes;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.MutableBeaconStatePq;
@@ -160,6 +161,8 @@ public class EpochProcessorPq extends EpochProcessorGloas {
    * apply_pending_deposit, modified in PQ: deposits carry no signature, so a new validator is not
    * verified; a legacy deposit's validator is exited at once and is withdrawable after
    * MIN_VALIDATOR_WITHDRAWABILITY_DELAY.
+   *
+   * <p>A deposit that would create a validator with BLS withdrawal credentials is skipped.
    */
   @Override
   public void applyPendingDeposits(final MutableBeaconState state, final PendingDeposit deposit) {
@@ -168,6 +171,12 @@ public class EpochProcessorPq extends EpochProcessorGloas {
         beaconStateAccessorsPq.getValidatorIndexByXmssKey(state, pubkey);
     if (existing.isPresent()) {
       beaconStateMutatorsPq.increaseBalance(state, existing.get(), deposit.getAmount());
+      return;
+    }
+    // A new validator with BLS withdrawal credentials is not created.
+    // The deposit is skipped without a refund, as in EIP-8365.
+    // A legacy deposit is skipped too, before its validator would be exited.
+    if (deposit.getWithdrawalCredentials().get(0) == WithdrawalPrefixes.BLS_WITHDRAWAL_BYTE) {
       return;
     }
     final int index = state.getValidators().size();

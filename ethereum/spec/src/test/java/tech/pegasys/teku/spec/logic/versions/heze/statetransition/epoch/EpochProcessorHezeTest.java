@@ -91,20 +91,6 @@ class EpochProcessorHezeTest {
     assertThat(postState.getBalances().getElement(0)).isEqualTo(DEPOSIT_AMOUNT.times(2));
   }
 
-  @Test
-  void applyPendingDeposits_pqShouldStillCreateNewValidatorWithBlsCredentials() {
-    final EpochProcessor pqEpochProcessor =
-        TestSpecFactory.createMinimalPq().getGenesisSpec().getEpochProcessor();
-
-    final BeaconStatePq postState =
-        applyDeposits(
-            emptyState(),
-            pqEpochProcessor,
-            deposit(dataStructureUtil.randomBytes32(), blsCredentials()));
-
-    assertThat(postState.getValidators()).hasSize(1);
-  }
-
   private BeaconStatePq applyDeposits(
       final BeaconStatePq preState,
       final EpochProcessor processor,

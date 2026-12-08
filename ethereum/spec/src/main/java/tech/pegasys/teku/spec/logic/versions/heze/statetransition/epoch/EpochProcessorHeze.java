@@ -15,9 +15,6 @@ package tech.pegasys.teku.spec.logic.versions.heze.statetransition.epoch;
 
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
-import tech.pegasys.teku.spec.constants.WithdrawalPrefixes;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
-import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.status.ValidatorStatusFactory;
 import tech.pegasys.teku.spec.logic.common.util.BeaconStateUtil;
 import tech.pegasys.teku.spec.logic.common.util.ValidatorsUtil;
@@ -28,7 +25,7 @@ import tech.pegasys.teku.spec.logic.versions.pq.helpers.PredicatesPq;
 import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.EpochProcessorPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 
-/** On this branch Heze builds on PQ: PQ's epoch processing with EIP-8365's deposit rule. */
+/** On this branch Heze builds on PQ: PQ's epoch processing, which has EIP-8365's deposit rule. */
 public class EpochProcessorHeze extends EpochProcessorPq {
 
   public EpochProcessorHeze(
@@ -53,25 +50,5 @@ public class EpochProcessorHeze extends EpochProcessorPq {
         validatorStatusFactory,
         schemaDefinitions,
         timeProvider);
-  }
-
-  /**
-   * apply_pending_deposit
-   *
-   * <p>EIP-8365: deposits that would create a new validator with BLS withdrawal credentials are
-   * skipped without a refund, including deposits submitted before Heze. Top-ups to existing
-   * validators are unaffected.
-   */
-  @Override
-  public void applyPendingDeposits(final MutableBeaconState state, final PendingDeposit deposit) {
-    if (getPendingDepositValidatorIndex(state, deposit).isEmpty()
-        && hasBlsWithdrawalCredentials(deposit)) {
-      return;
-    }
-    super.applyPendingDeposits(state, deposit);
-  }
-
-  private boolean hasBlsWithdrawalCredentials(final PendingDeposit deposit) {
-    return deposit.getWithdrawalCredentials().get(0) == WithdrawalPrefixes.BLS_WITHDRAWAL_BYTE;
   }
 }

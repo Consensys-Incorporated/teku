@@ -254,7 +254,7 @@
 
 - name: apply_pending_deposit#heze
   sources:
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/statetransition/epoch/EpochProcessorHeze.java
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/pq/statetransition/epoch/EpochProcessorPq.java
       search: public void applyPendingDeposits(
   spec: |
     <spec fn="apply_pending_deposit" fork="heze" hash="bdef283e">
