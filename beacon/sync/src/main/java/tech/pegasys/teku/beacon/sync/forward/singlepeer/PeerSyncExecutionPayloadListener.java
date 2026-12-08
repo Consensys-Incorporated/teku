@@ -16,6 +16,7 @@ package tech.pegasys.teku.beacon.sync.forward.singlepeer;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.p2p.rpc.RpcResponseListener;
@@ -26,26 +27,19 @@ public class PeerSyncExecutionPayloadListener
 
   private final Map<UInt64, SignedExecutionPayloadEnvelope> executionPayloadsBySlot =
       new HashMap<>();
+  private final Map<Bytes32, SignedExecutionPayloadEnvelope> executionPayloadsByBlockRoot =
+      new HashMap<>();
 
-  private final UInt64 startSlot;
-  private final UInt64 endSlot;
-
-  public PeerSyncExecutionPayloadListener(final UInt64 startSlot, final UInt64 endSlot) {
-    this.startSlot = startSlot;
-    this.endSlot = endSlot;
-  }
-
+  // Relies on Eth2Peer.requestExecutionPayloadEnvelopesByRange to keep envelopes outside the
+  // requested slots, or out of slot order, from getting here, so that there is at most one envelope
+  // per slot. DefaultEth2Peer does so by wrapping this listener in
+  // ExecutionPayloadEnvelopesByRangeListenerValidatingProxy, which fails the request so PeerSync
+  // disconnects the peer. Other Eth2Peer implementations, such as test fixtures, may not: then a
+  // later envelope at the same slot, or for the same block, replaces the earlier one.
   @Override
   public SafeFuture<?> onResponse(final SignedExecutionPayloadEnvelope executionPayload) {
-    final UInt64 slot = executionPayload.getSlot();
-    if (slot.isLessThan(startSlot) || slot.isGreaterThan(endSlot)) {
-      final String exceptionMessage =
-          String.format(
-              "Received execution payload with slot %s is not in the requested slot range (%s - %s)",
-              slot, startSlot, endSlot);
-      return SafeFuture.failedFuture(new IllegalArgumentException(exceptionMessage));
-    }
-    executionPayloadsBySlot.put(slot, executionPayload);
+    executionPayloadsBySlot.put(executionPayload.getSlot(), executionPayload);
+    executionPayloadsByBlockRoot.put(executionPayload.getBeaconBlockRoot(), executionPayload);
     return SafeFuture.COMPLETE;
   }
 
@@ -53,7 +47,13 @@ public class PeerSyncExecutionPayloadListener
     return Optional.ofNullable(executionPayloadsBySlot.get(slot));
   }
 
+  public Optional<SignedExecutionPayloadEnvelope> getReceivedExecutionPayloadForBlock(
+      final Bytes32 blockRoot) {
+    return Optional.ofNullable(executionPayloadsByBlockRoot.get(blockRoot));
+  }
+
   public void clearReceivedExecutionPayloads() {
     executionPayloadsBySlot.clear();
+    executionPayloadsByBlockRoot.clear();
   }
 }

@@ -22,6 +22,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 
 import java.util.List;
 import java.util.Optional;
@@ -34,24 +35,32 @@ import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.peers.Eth2Peer.PeerStatusSubscriber;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.BeaconChainMethods;
+import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.MetadataMessagesFactory;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.StatusMessageFactory;
 import tech.pegasys.teku.networking.eth2.rpc.core.methods.Eth2RpcMethod;
 import tech.pegasys.teku.networking.p2p.peer.DisconnectReason;
 import tech.pegasys.teku.networking.p2p.peer.Peer;
 import tech.pegasys.teku.networking.p2p.rpc.RpcRequestHandler;
+import tech.pegasys.teku.networking.p2p.rpc.RpcResponseHandler;
+import tech.pegasys.teku.networking.p2p.rpc.RpcResponseListener;
 import tech.pegasys.teku.networking.p2p.rpc.RpcStreamController;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.SpecConfigDeneb;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.BlobIdentifier;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.BlobSidecarsByRangeRequestMessage;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.BlobSidecarsByRootRequestMessage;
+import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.ExecutionPayloadEnvelopesByRangeRequestMessage;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.RpcRequest;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.bodyselector.RpcRequestBodySelector;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.bodyselector.SingleRpcRequestBodySelector;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.datacolumns.BlobKzgCommitmentsProvider;
 
@@ -81,25 +90,28 @@ class Eth2PeerTest {
 
   private final PeerStatus randomPeerStatus = randomPeerStatus();
 
-  private final Eth2Peer peer =
-      Eth2Peer.create(
-          spec,
-          delegate,
-          Optional.empty(),
-          rpcMethods,
-          statusMessageFactory,
-          metadataMessagesFactory,
-          peerChainValidator,
-          dataColumnSidecarSignatureValidator,
-          blocksRateTracker,
-          blobSidecarsRateTracker,
-          dataColumnSidecarsRateTracker,
-          executionPayloadEnvelopesRateTracker,
-          lightClientUpdatesRateTracker,
-          rateTracker,
-          metricsSystem,
-          timeProvider,
-          blobKzgCommitmentsProvider);
+  private final Eth2Peer peer = createPeer(spec);
+
+  private Eth2Peer createPeer(final Spec peerSpec) {
+    return Eth2Peer.create(
+        peerSpec,
+        delegate,
+        Optional.empty(),
+        rpcMethods,
+        statusMessageFactory,
+        metadataMessagesFactory,
+        peerChainValidator,
+        dataColumnSidecarSignatureValidator,
+        blocksRateTracker,
+        blobSidecarsRateTracker,
+        dataColumnSidecarsRateTracker,
+        executionPayloadEnvelopesRateTracker,
+        lightClientUpdatesRateTracker,
+        rateTracker,
+        metricsSystem,
+        timeProvider,
+        blobKzgCommitmentsProvider);
+  }
 
   @Test
   void updateStatus_shouldNotUpdateUntilValidationPasses() {
@@ -346,6 +358,103 @@ class Eth2PeerTest {
     peer.requestBlobSidecarsByRange(UInt64.ONE, UInt64.valueOf(7), __ -> SafeFuture.COMPLETE);
 
     verify(delegate, never()).sendRequest(any(), any(RpcRequest.class), any());
+  }
+
+  @Test
+  @SuppressWarnings({"unchecked", "FutureReturnValueIgnored"})
+  public void shouldValidateResponsesAgainstTrimmedRequest_ExecutionPayloadEnvelopesByRange() {
+    final UInt64 gloasForkEpoch = UInt64.ONE;
+    final Spec gloasSpec = TestSpecFactory.createMinimalWithGloasForkEpoch(gloasForkEpoch);
+    final Eth2Peer gloasPeer = createPeer(gloasSpec);
+
+    final Eth2RpcMethod<
+            ExecutionPayloadEnvelopesByRangeRequestMessage, SignedExecutionPayloadEnvelope>
+        executionPayloadEnvelopesByRangeMethod = mock(Eth2RpcMethod.class);
+    final RpcStreamController<RpcRequestHandler> rpcStreamController =
+        mock(RpcStreamController.class);
+    when(rpcMethods.executionPayloadEnvelopesByRange())
+        .thenReturn(Optional.of(executionPayloadEnvelopesByRangeMethod));
+    when(gloasPeer.sendRequest(any(), any(RpcRequestBodySelector.class), any()))
+        .thenReturn(SafeFuture.completedFuture(rpcStreamController));
+    final RpcResponseListener<SignedExecutionPayloadEnvelope> listener =
+        mock(RpcResponseListener.class);
+    when(listener.onResponse(any())).thenReturn(SafeFuture.completedFuture(null));
+
+    gloasPeer.requestExecutionPayloadEnvelopesByRange(UInt64.ONE, UInt64.valueOf(13), listener);
+
+    final ArgumentCaptor<RpcRequestBodySelector<ExecutionPayloadEnvelopesByRangeRequestMessage>>
+        requestCaptor = ArgumentCaptor.forClass(RpcRequestBodySelector.class);
+    final ArgumentCaptor<RpcResponseHandler<SignedExecutionPayloadEnvelope>> responseHandlerCaptor =
+        ArgumentCaptor.forClass(RpcResponseHandler.class);
+    verify(delegate, times(1))
+        .sendRequest(any(), requestCaptor.capture(), responseHandlerCaptor.capture());
+
+    // Gloas starts from epoch 1, so request start slot should be 8 and the count should be 6
+    final ExecutionPayloadEnvelopesByRangeRequestMessage request =
+        resolveSingleRpcRequestBody(requestCaptor);
+    assertThat(request.getStartSlot()).isEqualTo(UInt64.valueOf(8));
+    assertThat(request.getCount()).isEqualTo(UInt64.valueOf(6));
+
+    // responses are checked against the trimmed request before they reach the listener
+    final RpcResponseHandler<SignedExecutionPayloadEnvelope> responseHandler =
+        responseHandlerCaptor.getValue();
+    final DataStructureUtil gloasDataStructureUtil = new DataStructureUtil(gloasSpec);
+    final UInt64 firstGloasSlot = gloasSpec.computeStartSlotAtEpoch(gloasForkEpoch);
+    // slot 7 was requested but is before the trimmed start, and slot 14 is after the end
+    assertRejectedAsNotInRange(
+        responseHandler,
+        listener,
+        envelopeAtSlot(gloasSpec, gloasDataStructureUtil, firstGloasSlot, 7));
+    final SignedExecutionPayloadEnvelope inRange =
+        envelopeAtSlot(gloasSpec, gloasDataStructureUtil, firstGloasSlot, 8);
+    assertThat(responseHandler.onResponse(inRange)).isCompleted();
+    verify(listener).onResponse(inRange);
+    assertRejectedAsNotInRange(
+        responseHandler,
+        listener,
+        envelopeAtSlot(gloasSpec, gloasDataStructureUtil, firstGloasSlot, 14));
+  }
+
+  private void assertRejectedAsNotInRange(
+      final RpcResponseHandler<SignedExecutionPayloadEnvelope> responseHandler,
+      final RpcResponseListener<SignedExecutionPayloadEnvelope> listener,
+      final SignedExecutionPayloadEnvelope envelope) {
+    assertThatSafeFuture(responseHandler.onResponse(envelope))
+        .isCompletedExceptionallyWith(
+            ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException.class)
+        .hasMessageContaining(
+            ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException.InvalidResponseType
+                .ENVELOPE_SLOT_NOT_IN_RANGE
+                .describe());
+    verify(listener, never()).onResponse(envelope);
+  }
+
+  /** An envelope whose payload claims {@code slot}, even one before the Gloas fork. */
+  private SignedExecutionPayloadEnvelope envelopeAtSlot(
+      final Spec gloasSpec,
+      final DataStructureUtil gloasDataStructureUtil,
+      final UInt64 firstGloasSlot,
+      final long slot) {
+    final ExecutionPayload payload =
+        gloasDataStructureUtil.executionPayloadWithModifications(
+            firstGloasSlot,
+            gloasDataStructureUtil.randomExecutionPayload(firstGloasSlot),
+            builder -> builder.slotNumber(() -> UInt64.valueOf(slot)));
+    final SchemaDefinitionsGloas schemaDefinitions =
+        SchemaDefinitionsGloas.required(
+            gloasSpec.forMilestone(SpecMilestone.GLOAS).getSchemaDefinitions());
+    final ExecutionPayloadEnvelope envelope =
+        schemaDefinitions
+            .getExecutionPayloadEnvelopeSchema()
+            .create(
+                payload,
+                gloasDataStructureUtil.randomExecutionRequests(firstGloasSlot),
+                gloasDataStructureUtil.randomBuilderIndex(),
+                gloasDataStructureUtil.randomBytes32(),
+                gloasDataStructureUtil.randomBytes32());
+    return schemaDefinitions
+        .getSignedExecutionPayloadEnvelopeSchema()
+        .create(envelope, gloasDataStructureUtil.randomSignature());
   }
 
   private <T extends RpcRequest> T resolveSingleRpcRequestBody(
