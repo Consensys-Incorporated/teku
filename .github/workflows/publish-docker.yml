@@ -62,7 +62,7 @@ jobs:
       # whichever finishes last would win.
       - name: Docker metadata
         id: dockerMetadata
-        uses: Consensys-Incorporated/github-actions/java-docker-metadata@12cf433a98cb1af1612fc99e9f4021ed70b8f0fd # feat/java-actions-for-teku, repin to the release
+        uses: Consensys-Incorporated/github-actions/java-docker-metadata@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
         with:
           publish-version: ${{ env.BUILD_VERSION }}
           docker-repo: consensys/teku

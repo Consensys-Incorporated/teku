@@ -31,7 +31,7 @@ jobs:
       actions: read
       contents: read
       security-events: write
-    uses: Consensys-Incorporated/github-actions/.github/workflows/trivy.yml@9f524b06cf3e6b299381fff1e40b7f73bdfe27e2 # 2.3.0
+    uses: Consensys-Incorporated/github-actions/.github/workflows/trivy.yml@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
     with:
       # Only the scheduled scan notifies Slack, so only it needs the security
       # environment (which holds SLACK_WEBHOOK). Pull request branches can't
@@ -51,7 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         tag: [develop-jdk25, develop-jdk27, latest-jdk25, latest-jdk27]
-    uses: Consensys-Incorporated/github-actions/.github/workflows/trivy.yml@9f524b06cf3e6b299381fff1e40b7f73bdfe27e2 # 2.3.0
+    uses: Consensys-Incorporated/github-actions/.github/workflows/trivy.yml@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
     with:
       scan-type: image
       image-ref: consensys/teku:${{ matrix.tag }}
