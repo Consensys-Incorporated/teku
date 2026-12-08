@@ -58,7 +58,7 @@
       }
     },
     "parent_execution_requests" : {
-      "$ref" : "#/components/schemas/ExecutionRequestsGloas"
+      "$ref" : "#/components/schemas/ExecutionRequestsHeze"
     }
   }
 }

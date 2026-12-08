@@ -24,6 +24,7 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields;
 import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 class BeaconStateHezeTest {
@@ -35,8 +36,8 @@ class BeaconStateHezeTest {
 
   @Test
   void schema_shouldLeaveGapsForRemovedFields() {
-    final boolean[] expectedActiveFields = new boolean[46];
-    IntStream.range(0, 46).forEach(i -> expectedActiveFields[i] = true);
+    final boolean[] expectedActiveFields = new boolean[48];
+    IntStream.range(0, 48).forEach(i -> expectedActiveFields[i] = true);
     expectedActiveFields[8] = false;
     expectedActiveFields[9] = false;
     expectedActiveFields[10] = false;
@@ -54,6 +55,62 @@ class BeaconStateHezeTest {
             schema.getTreePosition(
                 schema.getFieldIndex(BeaconStateFields.DEPOSIT_BALANCE_TO_CONSUME)))
         .isEqualTo(29);
+  }
+
+  @Test
+  void schema_shouldAppendPqRegistrations() {
+    assertThat(
+            schema.getTreePosition(
+                schema.getFieldIndex(BeaconStateFields.VALIDATOR_PQ_REGISTRATIONS)))
+        .isEqualTo(46);
+    assertThat(
+            schema.getTreePosition(
+                schema.getFieldIndex(BeaconStateFields.BUILDER_PQ_REGISTRATIONS)))
+        .isEqualTo(47);
+    assertThat(schema.getFieldNames())
+        .endsWith("ptc_window", "validator_pq_registrations", "builder_pq_registrations");
+    assertThat(
+            SchemaDefinitionsHeze.required(spec.getGenesisSchemaDefinitions())
+                .getExecutionRequestsSchema()
+                .getFieldNames())
+        .endsWith("builder_exits", "validator_pq_registrations", "builder_pq_registrations");
+  }
+
+  @Test
+  void storedRegistrationsAreNotLimitedByPerPayloadRequestLimits() {
+    final SchemaDefinitionsHeze definitions =
+        SchemaDefinitionsHeze.required(spec.getGenesisSchemaDefinitions());
+    final BeaconStateHeze state = schema.createEmpty();
+    final BeaconStateHeze populated =
+        BeaconStateHeze.required(
+            state.updated(
+                s -> {
+                  final MutableBeaconStateHeze mutable = MutableBeaconStateHeze.required(s);
+                  IntStream.range(0, 1025)
+                      .forEach(
+                          i -> {
+                            mutable
+                                .getValidatorPqRegistrations()
+                                .append(
+                                    definitions
+                                        .getValidatorPqRegistrationSchema()
+                                        .create(
+                                            UInt64.valueOf(i), dataStructureUtil.randomBytes(64)));
+                            mutable
+                                .getBuilderPqRegistrations()
+                                .append(
+                                    definitions
+                                        .getBuilderPqRegistrationSchema()
+                                        .create(
+                                            dataStructureUtil.randomPublicKey(),
+                                            dataStructureUtil.randomBytes32()));
+                          });
+                }));
+    final BeaconStateHeze decoded =
+        BeaconStateHeze.required(schema.sszDeserialize(populated.sszSerialize()));
+    assertThat(decoded.getValidatorPqRegistrations()).hasSize(1025);
+    assertThat(decoded.getBuilderPqRegistrations()).hasSize(1025);
+    assertThat(decoded).isEqualTo(populated);
   }
 
   @Test

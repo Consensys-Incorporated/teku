@@ -23,11 +23,14 @@ public interface SpecConfigHeze extends SpecConfigGloas {
         .orElseThrow(
             () ->
                 new IllegalArgumentException(
-                    "Expected Heze spec config but got: " + specConfig.getClass().getSimpleName()));
+                    "Expected EIP-8483 spec config but got: "
+                        + specConfig.getClass().getSimpleName()));
   }
 
+  int getMaxValidatorPqRegistrationRequestsPerPayload();
+
+  int getMaxBuilderPqRegistrationRequestsPerPayload();
+
   @Override
-  default Optional<SpecConfigHeze> toVersionHeze() {
-    return Optional.of(this);
-  }
+  Optional<SpecConfigHeze> toVersionHeze();
 }

@@ -60,6 +60,24 @@ class ReferenceTestFinderTest {
   }
 
   @Test
+  void shouldFindHezePqRegistrationOperations() throws IOException {
+    final Path hezeArchives = tmp.resolve("heze-archives");
+    zip(
+        hezeArchives.resolve("minimal.zip"),
+        List.of(
+            "minimal/heze/operations/validator_pq_registration_request/pyspec_tests/success/pre.ssz_snappy",
+            "minimal/heze/operations/builder_pq_registration_request/pyspec_tests/success/pre.ssz_snappy"));
+    try (final Stream<TestDefinition> stream =
+        ReferenceTestFinder.findReferenceTests(ReferenceTestRoot.ofArchivesDir(hezeArchives))) {
+      assertThat(stream.toList())
+          .extracting(TestDefinition::getTestType)
+          .containsExactlyInAnyOrder(
+              "operations/validator_pq_registration_request",
+              "operations/builder_pq_registration_request");
+    }
+  }
+
+  @Test
   void shouldFindEveryTestTypeInsideArchives() throws IOException {
     final List<TestDefinition> tests;
     try (Stream<TestDefinition> stream =

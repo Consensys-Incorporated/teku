@@ -21,6 +21,8 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositR
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.logic.common.helpers.BeaconStateMutators.ValidatorExitContext;
 
@@ -42,4 +44,16 @@ public interface ExecutionRequestsProcessor {
 
   void processBuilderExitRequests(
       MutableBeaconState state, List<BuilderExitRequest> builderExitRequests);
+
+  default void processValidatorPqRegistrationRequests(
+      final MutableBeaconState state,
+      final List<ValidatorPqRegistrationRequest> validatorPqRegistrationRequests) {
+    // NO-OP (until EIP-8483)
+  }
+
+  default void processBuilderPqRegistrationRequests(
+      final MutableBeaconState state,
+      final List<BuilderPqRegistrationRequest> builderPqRegistrationRequests) {
+    // NO-OP (until EIP-8483)
+  }
 }

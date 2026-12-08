@@ -51,6 +51,7 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsDeneb;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsFulu;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 
 public class SszTestExecutor<T extends SszData> implements TestExecutor {
 
@@ -355,6 +356,29 @@ public class SszTestExecutor<T extends SszData> implements TestExecutor {
               new SszTestExecutor<>(
                   schemas ->
                       SchemaDefinitionsGloas.required(schemas).getBuilderExitRequestSchema()))
+          // EIP-8483 types
+          .put(
+              "ssz_static/ValidatorPQRegistrationRequest",
+              new SszTestExecutor<>(
+                  schemas ->
+                      SchemaDefinitionsHeze.required(schemas)
+                          .getValidatorPqRegistrationRequestSchema()))
+          .put(
+              "ssz_static/BuilderPQRegistrationRequest",
+              new SszTestExecutor<>(
+                  schemas ->
+                      SchemaDefinitionsHeze.required(schemas)
+                          .getBuilderPqRegistrationRequestSchema()))
+          .put(
+              "ssz_static/ValidatorPQRegistration",
+              new SszTestExecutor<>(
+                  schemas ->
+                      SchemaDefinitionsHeze.required(schemas).getValidatorPqRegistrationSchema()))
+          .put(
+              "ssz_static/BuilderPQRegistration",
+              new SszTestExecutor<>(
+                  schemas ->
+                      SchemaDefinitionsHeze.required(schemas).getBuilderPqRegistrationSchema()))
           .put("ssz_static/ForkChoiceNode", IGNORE_TESTS)
 
           // Legacy Schemas (Not yet migrated to SchemaDefinitions)

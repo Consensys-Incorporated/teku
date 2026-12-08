@@ -15,9 +15,13 @@ package tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.heze;
 
 import static com.google.common.base.Preconditions.checkNotNull;
 
+import java.util.List;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodyBuilderGloas;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
+import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsGloas;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ExecutionRequestsSchemaHeze;
 import tech.pegasys.teku.spec.datastructures.type.SszSignature;
 
 /** Builds Heze block bodies, which have no {@code eth1_data} or {@code deposits} (EIP-8015). */
@@ -64,6 +68,23 @@ public class BeaconBlockBodyBuilderHeze extends BeaconBlockBodyBuilderGloas {
         getBlsToExecutionChanges(),
         signedExecutionPayloadBid,
         payloadAttestations,
-        parentExecutionRequests);
+        upgradeParentExecutionRequests(schema.getParentExecutionRequestsSchema()));
+  }
+
+  private ExecutionRequests upgradeParentExecutionRequests(
+      final ExecutionRequestsSchemaHeze schema) {
+    if (parentExecutionRequests.getSchema().equals(schema)) {
+      return parentExecutionRequests;
+    }
+    final ExecutionRequestsGloas gloasRequests =
+        ExecutionRequestsGloas.required(parentExecutionRequests);
+    return schema.create(
+        gloasRequests.getDeposits(),
+        gloasRequests.getWithdrawals(),
+        gloasRequests.getConsolidations(),
+        gloasRequests.getBuilderDeposits(),
+        gloasRequests.getBuilderExits(),
+        List.of(),
+        List.of());
   }
 }

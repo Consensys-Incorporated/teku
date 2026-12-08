@@ -32,6 +32,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.units.bigints.UInt256;
@@ -144,6 +145,8 @@ public abstract class AbstractBlockFactoryTest {
   protected ExecutionPayload executionPayload = null;
   protected Optional<BlobsBundle> blobsBundle = Optional.empty();
   protected ExecutionPayloadBid executionPayloadBid = null;
+  protected Optional<ExecutionRequests> storedParentExecutionRequests = Optional.empty();
+  protected UnaryOperator<BeaconState> blockSlotStateModifier = UnaryOperator.identity();
 
   // builder context
   protected ExecutionPayloadHeader executionPayloadHeader = null;
@@ -233,7 +236,10 @@ public abstract class AbstractBlockFactoryTest {
         .thenReturn(payloadAttestations);
     when(executionPayloadManager.getParentExecutionRequestsForBlock(any(), any(), any()))
         .thenAnswer(
-            __ -> SafeFuture.completedFuture(dataStructureUtil.emptyExecutionRequests(newSlot)));
+            __ ->
+                SafeFuture.completedFuture(
+                    storedParentExecutionRequests.orElseGet(
+                        () -> dataStructureUtil.emptyExecutionRequests(newSlot))));
     when(eth1DataCache.getEth1Vote(any())).thenReturn(ETH1_DATA);
     if (blinded) {
       when(forkChoiceNotifier.getPayloadId(any(), any()))
@@ -253,6 +259,7 @@ public abstract class AbstractBlockFactoryTest {
         recentChainData
             .retrieveBlockState(new SlotAndBlockRoot(UInt64.valueOf(blockSlot), bestBlockRoot))
             .join()
+            .map(blockSlotStateModifier)
             .orElseThrow();
 
     when(syncCommitteeContributionPool.createSyncAggregateForBlock(newSlot, bestBlockRoot))
@@ -316,8 +323,10 @@ public abstract class AbstractBlockFactoryTest {
     assertThat(block).isNotNull();
     assertThat(block.getSlot()).isEqualTo(newSlot);
     assertThat(block.getBody().getRandaoReveal()).isEqualTo(randaoReveal);
-    assertThat(block.getBody().getEth1Data()).isEqualTo(ETH1_DATA);
-    assertThat(block.getBody().getDeposits()).isEqualTo(deposits);
+    if (milestone.isLessThan(SpecMilestone.HEZE)) {
+      assertThat(block.getBody().getEth1Data()).isEqualTo(ETH1_DATA);
+      assertThat(block.getBody().getDeposits()).isEqualTo(deposits);
+    }
     assertThat(block.getBody().getAttestations()).isEqualTo(attestations);
     assertThat(block.getBody().getAttesterSlashings()).isEqualTo(attesterSlashings);
     assertThat(block.getBody().getProposerSlashings()).isEqualTo(proposerSlashings);
@@ -639,7 +648,9 @@ public abstract class AbstractBlockFactoryTest {
               // verify bids are checked against the parent execution requests the block carries
               final ExecutionRequests parentExecutionRequests = args.getArgument(2);
               assertThat(parentExecutionRequests)
-                  .isEqualTo(dataStructureUtil.emptyExecutionRequests(state.getSlot()));
+                  .isEqualTo(
+                      storedParentExecutionRequests.orElseGet(
+                          () -> dataStructureUtil.emptyExecutionRequests(state.getSlot())));
               // verify we pass the correct future to the bid manager
               assertThat(getPayloadResponseFuture)
                   .isEqualTo(

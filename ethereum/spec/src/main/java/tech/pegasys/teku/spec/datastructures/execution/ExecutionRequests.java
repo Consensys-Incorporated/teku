@@ -19,7 +19,12 @@ import tech.pegasys.teku.infrastructure.ssz.SszContainer;
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.ConsolidationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsGloas;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ExecutionRequestsHeze;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 
 public interface ExecutionRequests extends SszContainer {
 
@@ -29,7 +34,31 @@ public interface ExecutionRequests extends SszContainer {
 
   List<ConsolidationRequest> getConsolidations();
 
+  /** Builder deposit requests (Gloas+). Empty for earlier milestones. */
+  default List<BuilderDepositRequest> getBuilderDeposits() {
+    return List.of();
+  }
+
+  /** Builder exit requests (Gloas+). Empty for earlier milestones. */
+  default List<BuilderExitRequest> getBuilderExits() {
+    return List.of();
+  }
+
+  /** Validator PQ registration requests (EIP-8483+). Empty for earlier milestones. */
+  default List<ValidatorPqRegistrationRequest> getValidatorPqRegistrations() {
+    return List.of();
+  }
+
+  /** Builder PQ registration requests (EIP-8483+). Empty for earlier milestones. */
+  default List<BuilderPqRegistrationRequest> getBuilderPqRegistrations() {
+    return List.of();
+  }
+
   default Optional<ExecutionRequestsGloas> toVersionGloas() {
+    return Optional.empty();
+  }
+
+  default Optional<ExecutionRequestsHeze> toVersionHeze() {
     return Optional.empty();
   }
 }
