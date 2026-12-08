@@ -21,6 +21,7 @@ import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.LIBP2P
 import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.LIBP2P_GOSSIP;
 import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.NETWORK;
 
+import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -31,6 +32,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.cli.AbstractBeaconNodeCommandTest;
 import tech.pegasys.teku.config.TekuConfiguration;
 import tech.pegasys.teku.infrastructure.metrics.MetricsConfig;
@@ -156,7 +158,78 @@ public class MetricsOptionsTest extends AbstractBeaconNodeCommandTest {
     assertThat(beaconNodeCommand.parse(new String[] {"--telemetry-events", "el"})).isEqualTo(2);
     assertThat(getCommandLineOutput())
         .contains("Unknown telemetry event family 'el'")
-        .contains("Registered families: pq,cl");
+        .contains("Registered families: pq,cl,cl-ptc,cl-attestation");
+  }
+
+  @Test
+  public void telemetryVoteProfiles_shouldSampleEverySlotByDefault() {
+    final MetricsConfig config =
+        getTekuConfigurationFromArguments("--telemetry-events", "cl,cl-ptc,cl-attestation")
+            .metricsConfig();
+    assertThat(config.getTelemetryEventFamilies()).hasSize(3);
+    assertThat(config.getTelemetryPtcSlots()).isEmpty();
+    assertThat(config.getTelemetryAttestationSlots()).isEmpty();
+  }
+
+  @Test
+  public void telemetryVoteProfiles_shouldAcceptIndependentSlotSamplings() {
+    final MetricsConfig config =
+        getTekuConfigurationFromArguments(
+                "--telemetry-events",
+                "cl-ptc,cl-attestation",
+                "--telemetry-ptc-slots=6,10,18,26",
+                "--telemetry-attestation-slots=24,04,16,8")
+            .metricsConfig();
+    assertThat(config.getTelemetryPtcSlots()).contains(List.of(6, 10, 18, 26));
+    assertThat(config.getTelemetryAttestationSlots()).contains(List.of(24, 4, 16, 8));
+  }
+
+  @Test
+  public void telemetryVoteProfiles_shouldAcceptOneProfileAlone() {
+    final MetricsConfig config =
+        getTekuConfigurationFromArguments(
+                "--telemetry-events", "cl-attestation", "--telemetry-attestation-slots=4")
+            .metricsConfig();
+    assertThat(config.getTelemetryEventFamilies()).hasSize(1);
+    assertThat(config.getTelemetryAttestationSlots()).contains(List.of(4));
+  }
+
+  @Test
+  public void telemetryVoteProfiles_shouldRejectSamplingWithoutItsProfile() {
+    assertThat(
+            beaconNodeCommand.parse(
+                new String[] {
+                  "--telemetry-events", "cl,cl-ptc", "--telemetry-attestation-slots=4"
+                }))
+        .isEqualTo(2);
+    assertThat(getCommandLineOutput())
+        .contains("--telemetry-attestation-slots")
+        .contains("cl-attestation");
+  }
+
+  @Test
+  public void telemetryVoteProfiles_shouldRejectSamplingWithoutTelemetryEvents() {
+    assertThat(beaconNodeCommand.parse(new String[] {"--telemetry-ptc-slots=4"})).isEqualTo(2);
+    assertThat(getCommandLineOutput()).contains("--telemetry-ptc-slots").contains("cl-ptc");
+  }
+
+  @ParameterizedTest(name = "slots \"{0}\"")
+  @ValueSource(strings = {"", "4,", "4,4", "1,01", "64", "100", "+1", "-1", "1.5", "a"})
+  public void telemetryVoteProfiles_shouldRejectMalformedSlots(final String slots) {
+    assertThat(
+            beaconNodeCommand.parse(
+                new String[] {"--telemetry-events", "cl-ptc", "--telemetry-ptc-slots=" + slots}))
+        .isEqualTo(2);
+    assertThat(getCommandLineOutput()).contains("--telemetry-ptc-slots");
+  }
+
+  @Test
+  public void telemetryVoteProfiles_shouldRejectRepeatedSamplingOption() {
+    beaconNodeCommand.parse(
+        new String[] {
+          "--telemetry-events", "cl-ptc", "--telemetry-ptc-slots", "1", "--telemetry-ptc-slots", "2"
+        });
+    assertThat(getCommandLineOutput()).contains("--telemetry-ptc-slots").contains("only once");
   }
 
   @Test

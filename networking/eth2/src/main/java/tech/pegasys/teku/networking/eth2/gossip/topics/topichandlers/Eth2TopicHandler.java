@@ -47,6 +47,7 @@ import tech.pegasys.teku.networking.p2p.libp2p.config.LibP2PParamsFactory;
 import tech.pegasys.teku.service.serviceutils.ServiceCapacityExceededException;
 import tech.pegasys.teku.spec.config.NetworkingSpecConfig;
 import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
+import tech.pegasys.teku.statetransition.cl.measurement.ClVoteMeasurement;
 import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.pq.timing.PqTiming;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
@@ -70,6 +71,7 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
   private final Optional<PqGossipTiming<MessageT>> pqGossipTiming;
   // the CL object telemetry kind of the messages of this topic, if they're measured
   private final Optional<ClMeasurement.ObjectKind> clObjectKind;
+  private final Optional<ClVoteMeasurement.VoteTopic> clVoteTopic;
   final TimeProvider timeProvider;
 
   // every slot of mainnet config
@@ -170,6 +172,7 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
     this.timeProvider = recentChainData.getStore();
     this.topic = GossipTopics.getTopic(forkDigest, topicName, gossipEncoding);
     this.clObjectKind = ClMeasurement.ObjectKind.forTopicName(topicName);
+    this.clVoteTopic = ClVoteMeasurement.VoteTopic.forTopicName(topicName);
   }
 
   public Eth2TopicHandler(
@@ -209,6 +212,11 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
         clObjectKind.isPresent() && ClMeasurement.isEnabled()
             ? ClMeasurement.received(clObjectKind.get(), getTopic(), message.getMessageId())
             : ClMeasurement.Processing.NOOP;
+    final ClVoteMeasurement.Receipt voteReceipt =
+        clVoteTopic.isPresent()
+            ? ClVoteMeasurement.received(
+                clVoteTopic.get(), getTopic(), forkDigest, message.getMessageId())
+            : ClVoteMeasurement.Receipt.NOOP;
     // kept from computing the message id, so this doesn't uncompress the payload again
     final Optional<DecodedMessagePrefix> decodedMessagePrefix = message.getDecodedMessagePrefix();
     // a message that can't be uncompressed is still queued, so decoding rejects it
@@ -217,6 +225,7 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
       LOG.trace("Ignoring message for topic {} before decoding it", this::getTopic);
       attempt.endedEarly("precheck", "ignored", "early_gate");
       processing.ended("ignored", "none");
+      voteReceipt.notDecoded();
       return SafeFuture.completedFuture(ValidationResult.Ignore);
     }
     final long messageBytes =
@@ -239,9 +248,10 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
                   inFlightLimiter.getMaxInFlightBytes()));
       attempt.refused();
       processing.refused();
+      voteReceipt.notDecoded();
       return SafeFuture.completedFuture(ValidationResult.Ignore);
     }
-    return queueForProcessing(message, messageBytes, receipt, attempt, processing)
+    return queueForProcessing(message, messageBytes, receipt, attempt, processing, voteReceipt)
         .alwaysRun(() -> inFlightLimiter.release(messageBytes));
   }
 
@@ -250,7 +260,8 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
       final long messageBytes,
       final PqTiming.Receipt receipt,
       final PqMeasurement.AggregateAttempt attempt,
-      final ClMeasurement.Processing processing) {
+      final ClMeasurement.Processing processing,
+      final ClVoteMeasurement.Receipt voteReceipt) {
     // SSZ decode on the async runner to avoid blocking the single gossipsub event thread
     return asyncRunner
         .runAsync(
@@ -263,9 +274,11 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
               } catch (final DecodingException | RuntimeException e) {
                 attempt.endedEarly("decode", "rejected", "decode_error");
                 processing.decodeFailed();
+                voteReceipt.notDecoded();
                 throw e;
               }
               processing.decoded(deserialized);
+              voteReceipt.decoded(deserialized);
               recordReceipt(receipt, deserialized, message, messageBytes);
               describeMeasuredAggregate(attempt, deserialized, message, messageBytes);
               if (!forkValidator.isValid(deserialized)) {
@@ -293,6 +306,7 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
               if (ExceptionUtil.hasCause(error, RejectedExecutionException.class)) {
                 attempt.refused();
                 processing.refused();
+                voteReceipt.notDecoded();
               } else {
                 attempt.failed();
                 processing.ended("error", "other");

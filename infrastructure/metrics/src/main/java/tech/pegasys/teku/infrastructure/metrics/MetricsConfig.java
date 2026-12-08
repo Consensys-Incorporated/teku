@@ -72,6 +72,8 @@ public class MetricsConfig {
   private final int blockPublishingPerformanceWarningBuilderThreshold;
   private final Set<String> telemetryEventFamilies;
   private final boolean telemetryHeartbeatEnabled;
+  private final Optional<List<Integer>> telemetryPtcSlots;
+  private final Optional<List<Integer>> telemetryAttestationSlots;
 
   private MetricsConfig(
       final boolean metricsEnabled,
@@ -93,7 +95,9 @@ public class MetricsConfig {
       final int blockPublishingPerformanceWarningLocalThreshold,
       final int blockPublishingPerformanceWarningBuilderThreshold,
       final Set<String> telemetryEventFamilies,
-      final boolean telemetryHeartbeatEnabled) {
+      final boolean telemetryHeartbeatEnabled,
+      final Optional<List<Integer>> telemetryPtcSlots,
+      final Optional<List<Integer>> telemetryAttestationSlots) {
     this.metricsEnabled = metricsEnabled;
     this.metricsPort = metricsPort;
     this.metricsInterface = metricsInterface;
@@ -119,6 +123,8 @@ public class MetricsConfig {
         blockPublishingPerformanceWarningBuilderThreshold;
     this.telemetryEventFamilies = telemetryEventFamilies;
     this.telemetryHeartbeatEnabled = telemetryHeartbeatEnabled;
+    this.telemetryPtcSlots = telemetryPtcSlots;
+    this.telemetryAttestationSlots = telemetryAttestationSlots;
   }
 
   public static MetricsConfigBuilder builder() {
@@ -207,6 +213,22 @@ public class MetricsConfig {
     return telemetryHeartbeatEnabled;
   }
 
+  /**
+   * The slot positions within an epoch whose PTC votes the cl-ptc events measure, in the order
+   * given; empty to measure every slot.
+   */
+  public Optional<List<Integer>> getTelemetryPtcSlots() {
+    return telemetryPtcSlots;
+  }
+
+  /**
+   * The slot positions within an epoch whose single attestations the cl-attestation events measure,
+   * in the order given; empty to measure every slot.
+   */
+  public Optional<List<Integer>> getTelemetryAttestationSlots() {
+    return telemetryAttestationSlots;
+  }
+
   public static final class MetricsConfigBuilder {
 
     private boolean metricsEnabled = false;
@@ -237,6 +259,8 @@ public class MetricsConfig {
         DEFAULT_DATA_COLUMN_SIDECARS_STORAGE_COUNTERS_ENABLED;
     private Set<String> telemetryEventFamilies = Set.of();
     private boolean telemetryHeartbeatEnabled = false;
+    private Optional<List<Integer>> telemetryPtcSlots = Optional.empty();
+    private Optional<List<Integer>> telemetryAttestationSlots = Optional.empty();
 
     private MetricsConfigBuilder() {}
 
@@ -360,6 +384,17 @@ public class MetricsConfig {
       return this;
     }
 
+    public MetricsConfigBuilder telemetryPtcSlots(final Optional<List<Integer>> telemetryPtcSlots) {
+      this.telemetryPtcSlots = telemetryPtcSlots.map(List::copyOf);
+      return this;
+    }
+
+    public MetricsConfigBuilder telemetryAttestationSlots(
+        final Optional<List<Integer>> telemetryAttestationSlots) {
+      this.telemetryAttestationSlots = telemetryAttestationSlots.map(List::copyOf);
+      return this;
+    }
+
     public MetricsConfigBuilder telemetryHeartbeatEnabled(final boolean telemetryHeartbeatEnabled) {
       this.telemetryHeartbeatEnabled = telemetryHeartbeatEnabled;
       return this;
@@ -396,7 +431,9 @@ public class MetricsConfig {
           blockPublishingPerformanceWarningLocalThreshold,
           blockPublishingPerformanceWarningBuilderThreshold,
           telemetryEventFamilies,
-          telemetryHeartbeatEnabled);
+          telemetryHeartbeatEnabled,
+          telemetryPtcSlots,
+          telemetryAttestationSlots);
     }
   }
 }

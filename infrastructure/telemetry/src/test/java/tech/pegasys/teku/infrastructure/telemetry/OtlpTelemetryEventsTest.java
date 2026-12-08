@@ -14,6 +14,7 @@
 package tech.pegasys.teku.infrastructure.telemetry;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static tech.pegasys.teku.infrastructure.telemetry.TelemetryRecordAttributes.CONTEXT_ID_KEY;
@@ -176,6 +177,55 @@ class OtlpTelemetryEventsTest {
     final Attributes stage = exported.get(1).getAttributes();
     assertThat(stage.get(AttributeKey.stringKey("eth.cl.stage"))).isEqualTo("import");
     assertThat(stage.get(CONTEXT_ID_KEY)).isEqualTo("cl-0");
+  }
+
+  @Test
+  void shouldExportEachExplicitFamilyUnderItsOwnContext() {
+    final Set<String> names = Set.of("eth.cl.context", "eth.cl.object_received");
+    final TelemetryEventFamily cl =
+        new TelemetryEventFamily("cl", "eth.cl", "eth.cl.context", names);
+    final TelemetryEventFamily ptc =
+        new TelemetryEventFamily("cl-ptc", "eth.cl", "eth.cl.context", names, true);
+    final TelemetryEventFamily attestation =
+        new TelemetryEventFamily("cl-attestation", "eth.cl", "eth.cl.context", names, true);
+    events.close();
+    exporter.requests.clear();
+    events =
+        new OtlpTelemetryEvents(
+            List.of(cl, ptc, attestation),
+            exporter,
+            RESOURCE,
+            PROCESS_ID,
+            metricsSystem,
+            16,
+            Duration.ofMillis(100),
+            Duration.ofMillis(200));
+
+    events.publishContext(TelemetryEvent.of("eth.cl.context", 1L, Map.of("profile", "cl")));
+    events.publishContext(
+        TelemetryEvent.of("eth.cl.context", 2L, Map.of("profile", "ptc")).inFamily("cl-ptc"));
+    events.emit(
+        TelemetryEvent.of("eth.cl.object_received", 3L, Map.of("of", "ptc")).inFamily("cl-ptc"));
+    events.emit(TelemetryEvent.of("eth.cl.object_received", 4L, Map.of("of", "cl")));
+    // cl-attestation has no context yet, so its events are dropped
+    events.emit(
+        TelemetryEvent.of("eth.cl.object_received", 5L, Map.of("of", "att"))
+            .inFamily("cl-attestation"));
+    // nor does a family that isn't enabled get any
+    events.emit(TelemetryEvent.of("eth.cl.object_received", 6L, Map.of()).inFamily("other"));
+    flush();
+
+    final List<LogRecordData> exported = exporter.requests.stream().flatMap(List::stream).toList();
+    assertThat(exported)
+        .extracting(
+            record -> record.getAttributes().get(AttributeKey.stringKey("eth.cl.profile")),
+            record -> record.getAttributes().get(AttributeKey.stringKey("eth.cl.of")),
+            record -> record.getAttributes().get(CONTEXT_ID_KEY))
+        .containsExactlyInAnyOrder(
+            tuple("cl", null, "cl-0"),
+            tuple("ptc", null, "cl-ptc-1"),
+            tuple(null, "ptc", "cl-ptc-1"),
+            tuple(null, "cl", "cl-0"));
   }
 
   @Test

@@ -212,7 +212,7 @@ public abstract class AbstractGossipManager<T extends SszData> implements Gossip
   }
 
   /** Why a gossip publication failed, as the CL object telemetry contract names it. */
-  static String publicationFailure(final Throwable error) {
+  public static String publicationFailure(final Throwable error) {
     final Throwable cause = Throwables.getRootCause(error);
     if (cause instanceof MessageAlreadySeenException) {
       return "duplicate";
