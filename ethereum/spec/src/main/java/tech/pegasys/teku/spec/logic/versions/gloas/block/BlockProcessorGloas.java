@@ -20,6 +20,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.cache.IndexedAttestationCache;
@@ -35,7 +36,6 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadSummary;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsDataCodec;
-import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsGloas;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.operations.IndexedPayloadAttestationLight;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -151,7 +151,8 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
     }
 
     // Parent was FULL -- verify the bid commitment and apply the payload
-    if (!miscHelpersGloas.isExecutionRequestsRootMatchingLatestBid(stateGloas, requests)) {
+    if (!computeParentExecutionRequestsRoot(stateGloas, requests)
+        .equals(stateGloas.getLatestExecutionPayloadBid().getExecutionRequestsRoot())) {
       throw new BlockProcessingException(
           "The execution requests root in the latest committed bid does not match the parent execution requests in the block");
     }
@@ -159,13 +160,17 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
         () -> applyParentExecutionPayload(stateGloas, requests, validatorExitContextSupplier));
   }
 
+  protected Bytes32 computeParentExecutionRequestsRoot(
+      final BeaconStateGloas state, final ExecutionRequests requests)
+      throws BlockProcessingException {
+    return requests.hashTreeRoot();
+  }
+
   // apply_parent_execution_payload
   public void applyParentExecutionPayload(
       final MutableBeaconStateGloas state,
       final ExecutionRequests requests,
       final Supplier<ValidatorExitContext> validatorExitContextSupplier) {
-    final ExecutionRequestsGloas requestsGloas = ExecutionRequestsGloas.required(requests);
-
     final ExecutionPayloadBid parentBid = state.getLatestExecutionPayloadBid();
     final UInt64 parentSlot = state.getLatestBlockHeader().getSlot();
     final UInt64 parentEpoch = miscHelpers.computeEpochAtSlot(parentSlot);
@@ -209,9 +214,8 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
     executionRequestsProcessorGloas.processConsolidationRequests(
         state, requests.getConsolidations());
     executionRequestsProcessorGloas.processBuilderDepositRequests(
-        state, requestsGloas.getBuilderDeposits());
-    executionRequestsProcessorGloas.processBuilderExitRequests(
-        state, requestsGloas.getBuilderExits());
+        state, requests.getBuilderDeposits());
+    executionRequestsProcessorGloas.processBuilderExitRequests(state, requests.getBuilderExits());
 
     // Update parent payload availability and latest block hash
     state.setExecutionPayloadAvailability(

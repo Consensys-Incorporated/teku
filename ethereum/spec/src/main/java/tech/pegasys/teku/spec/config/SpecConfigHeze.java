@@ -26,8 +26,10 @@ public interface SpecConfigHeze extends SpecConfigGloas {
                     "Expected Heze spec config but got: " + specConfig.getClass().getSimpleName()));
   }
 
+  int getMaxValidatorPqRegistrationRequestsPerPayload();
+
+  int getMaxBuilderPqRegistrationRequestsPerPayload();
+
   @Override
-  default Optional<SpecConfigHeze> toVersionHeze() {
-    return Optional.of(this);
-  }
+  Optional<SpecConfigHeze> toVersionHeze();
 }

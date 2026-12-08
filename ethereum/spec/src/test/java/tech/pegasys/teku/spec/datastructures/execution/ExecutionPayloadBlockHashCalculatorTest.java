@@ -14,7 +14,9 @@
 package tech.pegasys.teku.spec.datastructures.execution;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static tech.pegasys.teku.spec.SpecMilestone.GLOAS;
+import static tech.pegasys.teku.spec.SpecMilestone.HEZE;
 
 import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
@@ -30,8 +32,10 @@ import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
+import tech.pegasys.teku.spec.util.DataStructureUtil;
 
-@TestSpecContext(milestone = {GLOAS})
+@TestSpecContext(milestone = {GLOAS, HEZE})
 class ExecutionPayloadBlockHashCalculatorTest {
 
   private static final UInt64 SLOT = UInt64.valueOf(12);
@@ -68,6 +72,53 @@ class ExecutionPayloadBlockHashCalculatorTest {
             ExecutionPayloadBlockHashCalculator.computeGloasBlockHash(
                 tamperedEnvelope, spec.getExecutionRequestsDataCodec(SLOT)))
         .isNotEqualTo(originalBlockHash);
+  }
+
+  @TestTemplate
+  void hezeBlockHashCommitsToBothPqRequestTypes() {
+    assumeTrue(schemaDefinitions.toVersionHeze().isPresent());
+    final SchemaDefinitionsHeze hezeSchemas = SchemaDefinitionsHeze.required(schemaDefinitions);
+    final DataStructureUtil data = new DataStructureUtil(spec);
+    final ExecutionRequests original = schemaDefinitions.getExecutionRequestsSchema().getDefault();
+    final ExecutionRequests validatorRequests =
+        schemaDefinitions
+            .getExecutionRequestsSchema()
+            .createBuilder()
+            .validatorPqRegistrations(
+                () ->
+                    List.of(
+                        hezeSchemas
+                            .getValidatorPqRegistrationRequestSchema()
+                            .create(
+                                data.randomEth1Address(),
+                                data.randomPublicKey(),
+                                data.randomBytes(64))))
+            .build();
+    final ExecutionRequests builderRequests =
+        schemaDefinitions
+            .getExecutionRequestsSchema()
+            .createBuilder()
+            .builderPqRegistrations(
+                () ->
+                    List.of(
+                        hezeSchemas
+                            .getBuilderPqRegistrationRequestSchema()
+                            .create(
+                                data.randomEth1Address(),
+                                data.randomPublicKey(),
+                                data.randomBytes32())))
+            .build();
+    final ExecutionPayload payload = createExecutionPayload(Bytes32.ZERO, Bytes32.ZERO);
+    final Bytes32 originalHash =
+        ExecutionPayloadBlockHashCalculator.computeGloasBlockHash(
+            createEnvelope(payload, original), spec.getExecutionRequestsDataCodec(SLOT));
+
+    for (final ExecutionRequests requests : List.of(validatorRequests, builderRequests)) {
+      assertThat(
+              ExecutionPayloadBlockHashCalculator.computeGloasBlockHash(
+                  createEnvelope(payload, requests), spec.getExecutionRequestsDataCodec(SLOT)))
+          .isNotEqualTo(originalHash);
+    }
   }
 
   private ExecutionPayloadEnvelope createEnvelope(

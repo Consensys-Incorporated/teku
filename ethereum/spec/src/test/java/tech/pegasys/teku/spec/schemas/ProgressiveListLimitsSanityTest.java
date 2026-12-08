@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.IntStream;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,9 +30,11 @@ import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.config.SpecConfigGloas;
+import tech.pegasys.teku.spec.config.SpecConfigHeze;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.common.BlockBodyFields;
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.ExecutionRequestsFields;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsFieldsGloas;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ExecutionRequestsFieldsHeze;
 
 /**
  * Every progressive list of a beacon block body or of execution requests declares the limit the
@@ -54,12 +57,14 @@ class ProgressiveListLimitsSanityTest {
 
   private SpecMilestone milestone;
   private SpecConfigGloas config;
+  private Optional<SpecConfigHeze> hezeConfig;
   private SchemaDefinitionsGloas schemaDefinitions;
 
   @BeforeEach
   void setUp(final SpecContext specContext) {
     milestone = specContext.getSpecMilestone();
     config = SpecConfigGloas.required(specContext.getSpec().getGenesisSpecConfig());
+    hezeConfig = specContext.getSpec().getGenesisSpecConfig().toVersionHeze();
     schemaDefinitions = SchemaDefinitionsGloas.required(specContext.getSchemaDefinitions());
   }
 
@@ -103,6 +108,20 @@ class ProgressiveListLimitsSanityTest {
   }
 
   private Map<SszFieldName, Long> expectedExecutionRequestsLimits() {
+    final Map<SszFieldName, Long> limits = new HashMap<>(expectedGloasExecutionRequestsLimits());
+    hezeConfig.ifPresent(
+        h -> {
+          limits.put(
+              ExecutionRequestsFieldsHeze.VALIDATOR_PQ_REGISTRATIONS,
+              (long) h.getMaxValidatorPqRegistrationRequestsPerPayload());
+          limits.put(
+              ExecutionRequestsFieldsHeze.BUILDER_PQ_REGISTRATIONS,
+              (long) h.getMaxBuilderPqRegistrationRequestsPerPayload());
+        });
+    return limits;
+  }
+
+  private Map<SszFieldName, Long> expectedGloasExecutionRequestsLimits() {
     return Map.ofEntries(
         // deposit requests are not covered by `verify_execution_requests_limits`
         Map.entry(ExecutionRequestsFields.DEPOSITS, NO_LIMIT),
