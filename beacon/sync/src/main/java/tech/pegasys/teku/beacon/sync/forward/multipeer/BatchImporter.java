@@ -135,7 +135,9 @@ public class BatchImporter {
         batch,
         lastImportResult.failureReason(),
         lastImportResult.failureCause().orElse(null));
-    return BatchImportResult.IMPORT_FAILED;
+    return lastImportResult.blockInvalid()
+        ? BatchImportResult.INVALID_BLOCK
+        : BatchImportResult.IMPORT_FAILED;
   }
 
   private SafeFuture<SingleImportResult> importBlock(
@@ -200,10 +202,15 @@ public class BatchImporter {
   }
 
   private SingleImportResult toSingleImportResult(final BlockImportResult result) {
+    final boolean blockInvalid =
+        result.getFailureReason() == BlockImportResult.FailureReason.FAILED_STATE_TRANSITION
+            || result.getFailureReason()
+                == BlockImportResult.FailureReason.DESCENDANT_OF_INVALID_BLOCK;
     return new SingleImportResult(
         result.isSuccessful(),
         result.hasFailedExecutingExecutionPayload(),
         result.isDataNotAvailable(),
+        blockInvalid,
         Optional.ofNullable(result.getFailureReason()).map(Enum::name).orElse(null),
         result.getFailureCause());
   }
@@ -213,6 +220,7 @@ public class BatchImporter {
         result.isSuccessful(),
         result.hasFailedExecution(),
         result.isDataNotAvailable(),
+        false,
         Optional.ofNullable(result.getFailureReason()).map(Enum::name).orElse(null),
         result.getFailureCause());
   }
@@ -398,17 +406,19 @@ public class BatchImporter {
       boolean isSuccessful,
       boolean failedPayloadExecution,
       boolean dataNotAvailable,
+      boolean blockInvalid,
       String failureReason,
       Optional<Throwable> failureCause) {}
 
   public enum BatchImportResult {
     IMPORTED_ALL_BLOCKS,
     IMPORT_FAILED,
+    INVALID_BLOCK,
     EXECUTION_CLIENT_OFFLINE,
     DATA_NOT_AVAILABLE;
 
     public boolean isFailure() {
-      return this == IMPORT_FAILED;
+      return this == IMPORT_FAILED || this == INVALID_BLOCK;
     }
   }
 }

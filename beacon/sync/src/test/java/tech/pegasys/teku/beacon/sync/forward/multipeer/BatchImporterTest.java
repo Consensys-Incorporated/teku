@@ -212,7 +212,7 @@ class BatchImporterTest {
 
     importResult2.complete(
         BlockImportResult.failedStateTransition(new Exception("Naughty block!")));
-    assertThat(result).isCompletedWithValue(BatchImportResult.IMPORT_FAILED);
+    assertThat(result).isCompletedWithValue(BatchImportResult.INVALID_BLOCK);
     verifyNoMoreInteractions(blockImporter);
   }
 

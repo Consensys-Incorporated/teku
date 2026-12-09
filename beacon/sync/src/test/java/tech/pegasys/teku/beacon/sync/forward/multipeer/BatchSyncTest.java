@@ -26,6 +26,7 @@ import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.beacon.sync.forward.multipeer.BatchImporter.BatchImportResult.EXECUTION_CLIENT_OFFLINE;
 import static tech.pegasys.teku.beacon.sync.forward.multipeer.BatchImporter.BatchImportResult.IMPORTED_ALL_BLOCKS;
 import static tech.pegasys.teku.beacon.sync.forward.multipeer.BatchImporter.BatchImportResult.IMPORT_FAILED;
+import static tech.pegasys.teku.beacon.sync.forward.multipeer.BatchImporter.BatchImportResult.INVALID_BLOCK;
 import static tech.pegasys.teku.beacon.sync.forward.multipeer.batches.BatchAssert.assertThatBatch;
 import static tech.pegasys.teku.beacon.sync.forward.multipeer.chains.TargetChainTestUtil.chainWith;
 import static tech.pegasys.teku.infrastructure.async.SafeFuture.completedFuture;
@@ -1154,7 +1155,7 @@ class BatchSyncTest {
     batches.receiveBlocks(
         batch3, dataStructureUtil.randomSignedBeaconBlock(BATCH_SIZE.times(3).plus(1)));
 
-    // But then it turns out that a block in batch0 was invalid
+    // But then batch0 fails to import for a reason that may come from data only its peer supplied
     batches.getImportResult(batch0).complete(IMPORT_FAILED);
 
     // batch0 contained the invalid block, so its peer is penalised as invalid
@@ -1172,6 +1173,29 @@ class BatchSyncTest {
 
     // The batches are still active because they haven't been successfully imported
     assertBatchActive(batch0);
+  }
+
+  @Test
+  void shouldMarkFollowingBatchesInvalidWhenImportedBatchContainsInvalidBlock() {
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch0 = batches.get(0);
+    final Batch batch1 = batches.get(1);
+    final Batch batch2 = batches.get(2);
+
+    batches.receiveBlocks(batch0, chainBuilder.generateBlockAtSlot(1).getBlock());
+    batches.receiveBlocks(batch1, chainBuilder.generateBlockAtSlot(BATCH_SIZE.plus(1)).getBlock());
+    batches.receiveBlocks(
+        batch2, chainBuilder.generateBlockAtSlot(BATCH_SIZE.times(2).plus(1)).getBlock());
+
+    batches.getImportResult(batch0).complete(INVALID_BLOCK);
+
+    // batches 1 and 2 build on a provably invalid block, so their peers are penalised as invalid
+    batches.assertMarkedInvalid(batch0);
+    batches.assertMarkedInvalid(batch1);
+    batches.assertNotMarkedContested(batch1);
+    batches.assertMarkedInvalid(batch2);
+    batches.assertNotMarkedContested(batch2);
   }
 
   @Test

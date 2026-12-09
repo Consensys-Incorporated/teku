@@ -511,14 +511,20 @@ public class BatchSync implements Sync {
     }
 
     if (result.isFailure()) {
-      // The imported batch contained the invalid block. Batches chained after it only extended
-      // that block, so their peers are not proven at fault: discard them with a small penalty.
+      // The imported batch failed. If a block in it is itself invalid, batches chained after it
+      // build on a provably invalid block, which an honest peer would never have. Otherwise the
+      // failure may come from data only the imported batch's peer supplied (sidecars, payload
+      // envelopes), so the chained batches' peers are not proven at fault: discard them with a
+      // small penalty.
       for (Batch batch : activeBatches.batchesAfterInclusive(importedBatch)) {
         if (!batch.isFirstBlockConfirmed()) {
           break;
         }
         if (batch.equals(importedBatch)) {
           LOG.debug("Marking batch {} as invalid because it failed to import", batch);
+          batch.markAsInvalid();
+        } else if (result == BatchImportResult.INVALID_BLOCK) {
+          LOG.debug("Marking batch {} as invalid because it extends from an invalid block", batch);
           batch.markAsInvalid();
         } else {
           LOG.debug(
