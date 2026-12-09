@@ -794,6 +794,34 @@ class BatchSyncTest {
   }
 
   @Test
+  void shouldNeverContestBatchThatIsImporting() {
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch0 = batches.get(0);
+    final Batch batch1 = batches.get(1);
+    final Batch batch2 = batches.get(2);
+
+    batches.receiveBlocks(
+        batch0, chainBuilder.generateBlockAtSlot(batch0.getLastSlot()).getBlock());
+    // batch1 chains from batch0 but stops short of its last slot, so batch0 starts importing
+    // while batch1 itself can still be contested
+    batches.receiveBlocks(
+        batch1, chainBuilder.generateBlockAtSlot(batch1.getFirstSlot()).getBlock());
+    batches.receiveBlocks(batch1);
+    assertBatchImported(batch0);
+
+    batches.receiveBlocks(batch2, dataStructureUtil.randomSignedBeaconBlock(batch2.getFirstSlot()));
+    batches.assertMarkedContested(batch1);
+
+    for (int i = 0; i <= BatchSync.MAX_EXONERATIONS; i++) {
+      batches.receiveBlocks(
+          batch1, dataStructureUtil.randomSignedBeaconBlock(batch1.getLastSlot()));
+    }
+
+    batches.assertNotMarkedContested(batch0);
+  }
+
+  @Test
   void shouldContestFirstBatchThatDoesNotFullyCoverItsRangeWhenChainBreaks() {
     // Regression (cursor bugbot): a batch is marked complete as soon as a follow-up request
     // comes back empty, even if its last received block falls short of getLastSlot(). Such a
