@@ -30,6 +30,7 @@ import tech.pegasys.teku.spec.config.SpecConfigHeze;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.MutableBeaconStateHeze;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
@@ -157,6 +158,9 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
       }
       registeredXmssPubkeys.put(xmssPubkey, validatorIndex);
     }
+    BeaconStateCache.getTransitionCaches(state)
+        .getValidatorPqRegistrationPositionCache()
+        .setPositions(registrationPositionByValidator);
   }
 
   // process_builder_pq_registration_request
@@ -221,6 +225,9 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
       }
       registeredXmssPubkeys.add(xmssPubkey);
     }
+    BeaconStateCache.getTransitionCaches(state)
+        .getBuilderPqRegistrationPositionCache()
+        .setPositions(registrationPositionByBuilder);
   }
 
   private static Bytes32 xmssPubkey(final Bytes pqData) {

@@ -15,11 +15,15 @@ package tech.pegasys.teku.spec.logic.versions.heze.helpers;
 
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 import java.util.function.Supplier;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigHeze;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.MutableBeaconStateHeze;
@@ -71,36 +75,39 @@ public class BeaconStateMutatorsHeze extends BeaconStateMutatorsGloas {
   public void removeValidatorPqRegistration(
       final MutableBeaconState state, final UInt64 validatorIndex) {
     final MutableBeaconStateHeze stateHeze = MutableBeaconStateHeze.required(state);
-    final SszList<ValidatorPqRegistration> registrations = stateHeze.getValidatorPqRegistrations();
-    if (registrations.stream()
-        .noneMatch(registration -> registration.getValidatorIndex().equals(validatorIndex))) {
+    final Optional<Integer> position =
+        BeaconStateCache.getTransitionCaches(state)
+            .getValidatorPqRegistrationPositionCache()
+            .getPosition(state, validatorIndex);
+    if (position.isEmpty()) {
       return;
     }
-    stateHeze.setValidatorPqRegistrations(
-        registrations
-            .getSchema()
-            .createFromElements(
-                registrations.stream()
-                    .filter(
-                        registration -> !registration.getValidatorIndex().equals(validatorIndex))
-                    .toList()));
+    final SszList<ValidatorPqRegistration> registrations = stateHeze.getValidatorPqRegistrations();
+    final List<ValidatorPqRegistration> remaining = new ArrayList<>(registrations.asList());
+    remaining.remove(position.orElseThrow().intValue());
+    stateHeze.setValidatorPqRegistrations(registrations.getSchema().createFromElements(remaining));
+    BeaconStateCache.getTransitionCaches(state)
+        .getValidatorPqRegistrationPositionCache()
+        .invalidate();
   }
 
   /** remove_builder_pq_registration */
   public void removeBuilderPqRegistration(
       final MutableBeaconState state, final BLSPublicKey builderPubkey) {
     final MutableBeaconStateHeze stateHeze = MutableBeaconStateHeze.required(state);
-    final SszList<BuilderPqRegistration> registrations = stateHeze.getBuilderPqRegistrations();
-    if (registrations.stream()
-        .noneMatch(registration -> registration.getBuilderPubkey().equals(builderPubkey))) {
+    final Optional<Integer> position =
+        BeaconStateCache.getTransitionCaches(state)
+            .getBuilderPqRegistrationPositionCache()
+            .getPosition(state, builderPubkey);
+    if (position.isEmpty()) {
       return;
     }
-    stateHeze.setBuilderPqRegistrations(
-        registrations
-            .getSchema()
-            .createFromElements(
-                registrations.stream()
-                    .filter(registration -> !registration.getBuilderPubkey().equals(builderPubkey))
-                    .toList()));
+    final SszList<BuilderPqRegistration> registrations = stateHeze.getBuilderPqRegistrations();
+    final List<BuilderPqRegistration> remaining = new ArrayList<>(registrations.asList());
+    remaining.remove(position.orElseThrow().intValue());
+    stateHeze.setBuilderPqRegistrations(registrations.getSchema().createFromElements(remaining));
+    BeaconStateCache.getTransitionCaches(state)
+        .getBuilderPqRegistrationPositionCache()
+        .invalidate();
   }
 }
