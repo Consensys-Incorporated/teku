@@ -313,6 +313,29 @@ final class TrackedAggregate {
       return isSet(receivedFrom, index);
     }
 
+    /**
+     * It is known to hold every chunk, as Lighthouse counts it: each one it told us it has, it sent
+     * us, or we sent it. A chunk of ours does not count while the peer may have dropped it for want
+     * of the header, see {@link #mayHaveDropped}, or will if it is written, see {@link
+     * #headerRefused}: it may still request that one from us.
+     */
+    boolean holdsAll() {
+      final long kept = sentTo & ~(mayHaveDropped | headerRefused);
+      final long held = kept | receivedFrom | (toldUsHave ? has : 0);
+      return Long.bitCount(held) == TOTAL_PROOF_CHUNKS;
+    }
+
+    /**
+     * Whether the peer is to be told that we have {@code have}: it is not banned, it is news to it,
+     * and it does not hold every chunk. What we have is of no use to a peer that holds every chunk,
+     * as it has nothing to request from us, so the note lets the announcement to it be omitted. A
+     * peer that holds the same chunks as us and no more is still told, or it could push us a chunk
+     * we already have.
+     */
+    boolean needsAnnouncement(final long have) {
+      return !banned && !holdsAll() && !(announcedTo && announced == have);
+    }
+
     boolean isBanned() {
       return banned;
     }
@@ -520,8 +543,9 @@ final class TrackedAggregate {
   }
 
   /**
-   * What we have may be announced to every peer: {@code ANNOUNCE_INTERVAL} after the last time, or
-   * right away once we have every chunk, so that peers stop sending us any.
+   * What we have may be announced to the peers that are to be told, see {@link
+   * AggregatePeer#needsAnnouncement}: {@code ANNOUNCE_INTERVAL} after the last time, or right away
+   * once we have every chunk, so that they stop sending us any.
    */
   boolean isAnnouncementDue(final long now) {
     return now >= announcementDueAt();
@@ -698,8 +722,10 @@ final class TrackedAggregate {
    * have} and request {@code request}. Returns whether there was anything to send.
    *
    * <p>The chunk carries the header unless the peer is known to hold it. The metadata is left out
-   * if it is no news to the peer: it knows that we have {@code have}, and we request nothing. A
-   * holder of no chunk has nothing to announce, and only sends metadata to request.
+   * if we request nothing and the peer need not be told what we have: it knows that we have {@code
+   * have}, it holds every chunk, or it is banned, see {@link AggregatePeer#needsAnnouncement}. A
+   * request always carries {@code have}, also to a peer that holds every chunk. A holder of no
+   * chunk has nothing to announce, and only sends metadata to request.
    */
   private boolean send(
       final NodeId peerId,
@@ -710,9 +736,7 @@ final class TrackedAggregate {
     final AggregatePeer aggregatePeer = peer(peerId);
     final boolean withChunk = chunkIndex >= 0;
     final boolean withHeader = withChunk && !aggregatePeer.knowsHeader;
-    final boolean announce =
-        request != 0
-            || (have != 0 && !(aggregatePeer.announcedTo && aggregatePeer.announced == have));
+    final boolean announce = request != 0 || (have != 0 && aggregatePeer.needsAnnouncement(have));
     if (!announce && !withChunk) {
       return false;
     }
@@ -798,7 +822,13 @@ final class TrackedAggregate {
    * undone. Requests are tried again after {@code REQUEST_RETRY_DELAY}, as Lighthouse does when a
    * peer's queue is full, and so are announcements: Lighthouse leaves those to its next news, but a
    * complete aggregate has none, and the note wants every peer told whenever our {@code have}
-   * changed since we last told it.
+   * changed since we last told it, unless it holds every chunk.
+   *
+   * <p>The announcement is made again only if the peer is to be told, see {@link
+   * AggregatePeer#needsAnnouncement}: its frame carried our metadata, or it no longer holds every
+   * chunk as its frame failed and was not told what we came to have meanwhile. A request that
+   * failed to a peer that holds every chunk, or that was banned since, leaves nothing to announce,
+   * and does not hold back what the other peers are to be told.
    */
   private void onSendFailed(
       final NodeId peerId,
@@ -815,6 +845,7 @@ final class TrackedAggregate {
       return;
     }
     final long now = context.clock().getAsLong();
+    final boolean heldAll = aggregatePeer.holdsAll();
     onHeaderFrameFailed(aggregatePeer, frame);
     if (chunkIndex >= 0) {
       aggregatePeer.sentTo &= ~bit(chunkIndex);
@@ -831,6 +862,8 @@ final class TrackedAggregate {
     }
     if (announce) {
       aggregatePeer.announcedTo = false;
+    }
+    if ((announce || heldAll) && aggregatePeer.needsAnnouncement(have())) {
       markAnnouncementPending();
       announcementRetryAt = now + REQUEST_RETRY_DELAY_MILLIS;
     }
@@ -1038,20 +1071,26 @@ final class TrackedAggregate {
     announceToAll(topicPeers);
   }
 
-  /** Announces what we have to every peer that does not know yet. */
+  /**
+   * Announces what we have to every peer that does not know yet, except those that hold every chunk
+   * and those that are banned.
+   */
   void announceToAll(final Map<NodeId, TopicPeer> topicPeers) {
     topicPeers.keySet().forEach(this::announceTo);
   }
 
+  /**
+   * Announces what we have to the peer, if it does not know yet. Not to a peer that holds every
+   * chunk, see {@link AggregatePeer#needsAnnouncement}: it learns what we have only from a request
+   * we make of it.
+   */
   void announceTo(final NodeId peerId) {
     final long have = have();
     if (invalid || have == 0) {
       return;
     }
     final AggregatePeer aggregatePeer = peers.get(peerId);
-    if (aggregatePeer != null
-        && (aggregatePeer.banned
-            || (aggregatePeer.announcedTo && aggregatePeer.announced == have))) {
+    if (aggregatePeer != null && !aggregatePeer.needsAnnouncement(have)) {
       return;
     }
     send(peerId, have, 0, -1, false);

@@ -522,7 +522,10 @@ public class AggregateTracker {
     List.copyOf(peers.keySet()).forEach(this::onPeerUnsubscribed);
   }
 
-  /** Tells a new peer what we hold, and pushes it the chunks not pushed to enough peers yet. */
+  /**
+   * Tells a new peer what we hold, unless it is one that comes back and is known to hold every
+   * chunk, and pushes it the chunks not pushed to enough peers yet.
+   */
   private void onPeerSubscribed(final NodeId peer) {
     if (!subscribed || peers.containsKey(peer)) {
       return;
