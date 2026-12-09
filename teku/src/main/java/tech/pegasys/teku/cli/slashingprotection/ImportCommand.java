@@ -18,9 +18,12 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Callable;
 import org.apache.logging.log4j.util.Strings;
+import org.apache.tuweni.bytes.Bytes32;
 import picocli.CommandLine;
 import tech.pegasys.teku.bls.BLSPublicKey;
+import tech.pegasys.teku.cli.converter.Bytes32Converter;
 import tech.pegasys.teku.cli.converter.PicoCliVersionProvider;
 import tech.pegasys.teku.cli.options.ValidatorClientDataOptions;
 import tech.pegasys.teku.cli.util.SlashingProtectionCommandUtils;
@@ -40,7 +43,7 @@ import tech.pegasys.teku.infrastructure.logging.SubCommandLogger;
     optionListHeading = "%nOptions:%n",
     footerHeading = "%n",
     footer = "Teku is licensed under the Apache License 2.0")
-public class ImportCommand implements Runnable {
+public class ImportCommand implements Callable<Integer> {
   public static final SubCommandLogger SUB_COMMAND_LOG = new SubCommandLogger();
 
   @CommandLine.Mixin(name = "Data")
@@ -54,30 +57,42 @@ public class ImportCommand implements Runnable {
       arity = "1")
   private String fromFileName = Strings.EMPTY;
 
+  @CommandLine.Option(
+      names = "--genesis-validators-root",
+      paramLabel = "<BYTES32>",
+      description =
+          "Genesis validators root of the destination network (from /eth/v1/beacon/genesis).",
+      required = true,
+      converter = Bytes32Converter.class)
+  private Bytes32 genesisValidatorsRoot;
+
   @Override
-  public void run() {
+  public Integer call() {
     final Path slashProtectionPath =
         SlashingProtectionCommandUtils.getSlashingProtectionPath(dataOptions);
-    File importFile = new File(fromFileName);
+    final File importFile = new File(fromFileName);
     verifyImportFileExists(importFile);
-    prepareOutputPath(slashProtectionPath.toFile());
 
-    SlashingProtectionImporter importer = new SlashingProtectionImporter(slashProtectionPath);
+    final SlashingProtectionImporter importer =
+        new SlashingProtectionImporter(slashProtectionPath, genesisValidatorsRoot);
 
     try {
       SUB_COMMAND_LOG.display("Reading slashing protection data from: " + importFile);
       final Optional<String> errorCondition = importer.initialise(importFile);
-      errorCondition.ifPresent(s -> SUB_COMMAND_LOG.exit(1, s));
-    } catch (IOException e) {
-      String cause = e.getCause() != null ? e.getCause().getMessage() : e.getMessage();
-      SUB_COMMAND_LOG.exit(
-          1, String.format("Failed to read from import file: %s. %s", importFile, cause));
+      if (errorCondition.isPresent()) {
+        SUB_COMMAND_LOG.error(errorCondition.get());
+        return 1;
+      }
+    } catch (final IOException e) {
+      final String cause = e.getCause() != null ? e.getCause().getMessage() : e.getMessage();
+      SUB_COMMAND_LOG.error(
+          String.format("Failed to read from import file: %s. %s", importFile, cause));
+      return 1;
     }
 
+    prepareOutputPath(slashProtectionPath.toFile());
     SUB_COMMAND_LOG.display("Writing slashing protection data to: " + slashProtectionPath);
-    if (!updateLocalRecords(importer, SUB_COMMAND_LOG)) {
-      System.exit(1);
-    }
+    return updateLocalRecords(importer, SUB_COMMAND_LOG) ? 0 : 1;
   }
 
   /**

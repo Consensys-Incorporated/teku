@@ -23,7 +23,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -46,14 +45,17 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
 public class SlashingProtectionImporter {
   private final Path slashingProtectionPath;
-  private List<SigningHistory> data = new ArrayList<>();
+  private final Bytes32 expectedGenesisValidatorsRoot;
+  private List<SigningHistory> data = List.of();
   // Problems found in the complete history, which summarising it into max values can hide
   private Map<BLSPublicKey, String> importErrors = new HashMap<>();
   private Metadata metadata;
   private final SyncDataAccessor syncDataAccessor;
 
-  public SlashingProtectionImporter(final Path slashingProtectionPath) {
+  public SlashingProtectionImporter(
+      final Path slashingProtectionPath, final Bytes32 expectedGenesisValidatorsRoot) {
     this.slashingProtectionPath = slashingProtectionPath;
+    this.expectedGenesisValidatorsRoot = Objects.requireNonNull(expectedGenesisValidatorsRoot);
     syncDataAccessor = SyncDataAccessor.create(slashingProtectionPath);
   }
 
@@ -62,6 +64,7 @@ public class SlashingProtectionImporter {
   }
 
   public Optional<String> initialise(final InputStream inputStream) throws IOException {
+    data = List.of();
     try {
       final SlashingProtectionInterchangeFormat interchangeFormat =
           JsonUtil.parse(inputStream, SlashingProtectionInterchangeFormat.getJsonTypeDefinition());
@@ -76,6 +79,14 @@ public class SlashingProtectionImporter {
             String.format(
                 "Import data has unsupported format version %s. Required version is %s",
                 metadata.interchangeFormatVersion(), INTERCHANGE_VERSION));
+      }
+
+      if (metadata.genesisValidatorsRoot().isPresent()
+          && !expectedGenesisValidatorsRoot.equals(metadata.genesisValidatorsRoot().get())) {
+        return Optional.of(
+            String.format(
+                "Interchange genesis validators root %s does not match the expected root %s.",
+                metadata.genesisValidatorsRoot().get(), expectedGenesisValidatorsRoot));
       }
 
       importErrors = findImportErrors(interchangeFormat.data());

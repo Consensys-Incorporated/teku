@@ -189,7 +189,7 @@ class OwnedKeyManagerSlashingProtectionTest {
     final Optional<SlashingProtectionImporter> importer;
     if (slashingProtection.isPresent()) {
       final SlashingProtectionImporter slashingProtectionImporter =
-          new SlashingProtectionImporter(slashingProtectionPath);
+          new SlashingProtectionImporter(slashingProtectionPath, genesisValidatorsRoot);
       assertThat(
               slashingProtectionImporter.initialise(
                   new ByteArrayInputStream(

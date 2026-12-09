@@ -20,12 +20,10 @@ import java.io.UncheckedIOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Map;
 import java.util.Optional;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
-import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.data.SlashingProtectionImporter;
 import tech.pegasys.teku.data.slashinginterchange.SlashingProtectionInterchangeFormat;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
@@ -45,15 +43,6 @@ public class SlashingProtectionInterchangeTestExecutor implements TestExecutor {
         TestDataUtils.loadJson(
             testDefinition, testDefinition.getTestName(), TestData.getJsonTypeDefinition());
 
-    // our implementation fails when importing one of the keys in an interchange, which is already
-    // in our slashprotection directory with a different genesis validators root. However, the test
-    // does not import any keys. This case is covered by
-    // SlashingProtectionImporterTest#shouldFailImportingIfValidatorExistingRecordHasDifferentGenesisValidatorsRoot()
-    if (testData.name().startsWith("wrong_genesis_validators_root")) {
-      LOG.info("Skipping {}", testData.name());
-      return;
-    }
-
     LOG.info("Running {}", testData.name());
 
     final Path slashingProtectionPath = Files.createTempDirectory("slashprotection");
@@ -66,12 +55,12 @@ public class SlashingProtectionInterchangeTestExecutor implements TestExecutor {
 
   private void runTest(final TestData testData, final Path slashingProtectionPath) {
     final SlashingProtectionImporter importer =
-        new SlashingProtectionImporter(slashingProtectionPath);
+        new SlashingProtectionImporter(slashingProtectionPath, testData.genesisValidatorsRoot());
     final LocalSlashingProtector slashingProtector =
         new LocalSlashingProtector(
             SyncDataAccessor.create(slashingProtectionPath), slashingProtectionPath);
     for (final Step step : testData.steps()) {
-      if (!runStep(step, importer, slashingProtector)) {
+      if (!runStep(step, importer, slashingProtector, testData.genesisValidatorsRoot())) {
         LOG.info("Skipping remaining steps of {} as slashable data was rejected", testData.name());
         return;
       }
@@ -87,18 +76,13 @@ public class SlashingProtectionInterchangeTestExecutor implements TestExecutor {
   private boolean runStep(
       final Step step,
       final SlashingProtectionImporter importer,
-      final LocalSlashingProtector slashingProtector) {
-    final Map<BLSPublicKey, String> importErrors = importInterchange(importer, step.interchange());
-    if (step.shouldSucceed() && step.containsSlashableData() && !importErrors.isEmpty()) {
+      final LocalSlashingProtector slashingProtector,
+      final Bytes32 genesisValidatorsRoot) {
+    final boolean imported = importInterchange(importer, step.interchange());
+    if (step.shouldSucceed() && step.containsSlashableData() && !imported) {
       return false;
     }
-    if (step.shouldSucceed()) {
-      assertThat(importErrors).isEmpty();
-    } else {
-      assertThat(importErrors).isNotEmpty();
-    }
-    final Bytes32 genesisValidatorsRoot =
-        step.interchange().metadata().genesisValidatorsRoot().orElse(null);
+    assertThat(imported).isEqualTo(step.shouldSucceed());
     step.blocks()
         .forEach(
             block ->
@@ -119,7 +103,7 @@ public class SlashingProtectionInterchangeTestExecutor implements TestExecutor {
     return true;
   }
 
-  private Map<BLSPublicKey, String> importInterchange(
+  private boolean importInterchange(
       final SlashingProtectionImporter importer,
       final SlashingProtectionInterchangeFormat interchange) {
     try {
@@ -129,13 +113,16 @@ public class SlashingProtectionInterchangeTestExecutor implements TestExecutor {
               interchange, SlashingProtectionInterchangeFormat.getJsonTypeDefinition());
       Files.writeString(importFile, data);
       final Optional<String> initialiseError = importer.initialise(importFile.toFile());
-      assertThat(initialiseError).isEmpty();
       // cleanup
       Files.delete(importFile);
+      if (initialiseError.isPresent()) {
+        LOG.info("Import rejected: {}", initialiseError.get());
+        return false;
+      }
     } catch (IOException ex) {
       throw new UncheckedIOException(ex);
     }
-    return importer.updateLocalRecords(status -> LOG.info("Import status: " + status));
+    return importer.updateLocalRecords(status -> LOG.info("Import status: " + status)).isEmpty();
   }
 
   private void deleteDirectory(final Path dir) {
