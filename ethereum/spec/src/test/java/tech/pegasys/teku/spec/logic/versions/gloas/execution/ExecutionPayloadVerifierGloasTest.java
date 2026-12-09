@@ -22,9 +22,11 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.bls.BLSPublicKey;
@@ -35,16 +37,75 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.constants.Domain;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
+import tech.pegasys.teku.spec.datastructures.execution.NewPayloadRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.state.AnchorPoint;
 import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.logic.common.execution.ExecutionPayloadVerificationException;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
+import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 class ExecutionPayloadVerifierGloasTest {
   private final Spec spec = TestSpecFactory.createMinimalGloas();
   private final ChainBuilder chainBuilder = ChainBuilder.create(spec);
+
+  @Test
+  void shouldEncodeHezePqRegistrationsInNewPayloadRequest() {
+    final Spec hezeSpec = TestSpecFactory.createMinimalHeze();
+    final DataStructureUtil dataStructureUtil = new DataStructureUtil(hezeSpec);
+    final UInt64 slot = UInt64.ONE;
+    final SchemaDefinitionsHeze schemaDefinitions =
+        SchemaDefinitionsHeze.required(hezeSpec.atSlot(slot).getSchemaDefinitions());
+    final ValidatorPqRegistrationRequest validatorRequest =
+        dataStructureUtil.randomValidatorPqRegistrationRequest();
+    final BuilderPqRegistrationRequest builderRequest =
+        dataStructureUtil.randomBuilderPqRegistrationRequest();
+    final ExecutionRequests executionRequests =
+        schemaDefinitions
+            .getExecutionRequestsSchema()
+            .createBuilder()
+            .validatorPqRegistrations(() -> List.of(validatorRequest))
+            .builderPqRegistrations(() -> List.of(builderRequest))
+            .build();
+    final ExecutionPayloadEnvelope envelope =
+        schemaDefinitions
+            .getExecutionPayloadEnvelopeSchema()
+            .create(
+                dataStructureUtil.randomExecutionPayload(slot),
+                executionRequests,
+                dataStructureUtil.randomBuilderIndex(),
+                dataStructureUtil.randomBytes32(),
+                dataStructureUtil.randomBytes32());
+    final ExecutionPayloadVerifierGloas verifier =
+        (ExecutionPayloadVerifierGloas) hezeSpec.getExecutionPayloadVerifier(slot);
+
+    final NewPayloadRequest request =
+        verifier.computeNewPayloadRequest(envelope, dataStructureUtil.emptyBlobKzgCommitments());
+
+    assertThat(request.getExecutionPayload()).isEqualTo(envelope.getPayload());
+    assertThat(request.getParentBeaconBlockRoot()).contains(envelope.getParentBeaconBlockRoot());
+    assertThat(request.getExecutionRequests())
+        .hasValueSatisfying(
+            requests ->
+                assertThat(requests)
+                    .containsExactly(
+                        Bytes.concatenate(
+                            Bytes.of(0x05),
+                            validatorRequest.getSourceAddress().getWrappedBytes(),
+                            validatorRequest.getValidatorPubkey().toBytesCompressed(),
+                            validatorRequest.getPqData()),
+                        Bytes.concatenate(
+                            Bytes.of(0x06),
+                            builderRequest.getSourceAddress().getWrappedBytes(),
+                            builderRequest.getBuilderPubkey().toBytesCompressed(),
+                            builderRequest.getPqData())));
+  }
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
