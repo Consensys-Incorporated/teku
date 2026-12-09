@@ -267,6 +267,7 @@ public class BeaconStateMutators {
                         .getWithdrawableEpoch()
                         .max(epoch.plus(specConfig.getEpochsPerSlashingsVector()))));
     BeaconStateCache.getTransitionCaches(state).getTotalActiveUnslashedBalance().clear();
+    BeaconStateCache.getTransitionCaches(state).getEffectiveBalances().clear();
 
     int index = epoch.mod(specConfig.getEpochsPerSlashingsVector()).intValue();
     state

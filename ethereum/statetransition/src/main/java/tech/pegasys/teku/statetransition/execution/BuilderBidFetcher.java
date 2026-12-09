@@ -14,10 +14,12 @@
 package tech.pegasys.teku.statetransition.execution;
 
 import static tech.pegasys.teku.infrastructure.logging.Converter.gweiToEth;
+import static tech.pegasys.teku.spec.config.Constants.BUILDER_PROPOSAL_DELAY_TOLERANCE;
 
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
@@ -27,6 +29,7 @@ import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.builder.rest.StakedBuilderClientProvider;
 import tech.pegasys.teku.ethereum.performance.trackers.BlockProductionPerformance;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.exceptions.ExceptionUtil;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -118,6 +121,17 @@ public class BuilderBidFetcher {
                                     .map(bid -> createRemoteBid(bid, builderEntry)))
                         .whenComplete(
                             (maybeBid, exception) -> {
+                              // The builder client times out the bid, and the stages after its
+                              // timeout wrap the TimeoutException in a CompletionException
+                              if (exception != null
+                                  && ExceptionUtil.hasCause(exception, TimeoutException.class)) {
+                                LOG.warn(
+                                    "No bid from {} within {} ms for block at slot {}",
+                                    builderEntry.getUrl(),
+                                    BUILDER_PROPOSAL_DELAY_TOLERANCE.toMillis(),
+                                    slot);
+                                return;
+                              }
                               if (exception != null) {
                                 LOG.error(
                                     "Error while retrieving an execution payload bid from {}",
