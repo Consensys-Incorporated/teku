@@ -25,6 +25,7 @@ import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.validator.client.PendingDuties.SlotBoundDuties;
 import tech.pegasys.teku.validator.client.duties.SlotBasedScheduledDuties;
 
 public class AttestationDutyScheduler extends AbstractDutyScheduler {
@@ -35,7 +36,10 @@ public class AttestationDutyScheduler extends AbstractDutyScheduler {
 
   public AttestationDutyScheduler(
       final MetricsSystem metricsSystem, final DutyLoader<?> dutyLoader, final Spec spec) {
-    super(metricsSystem, "attestation", dutyLoader, spec);
+    // Attestations and aggregates for a slot that has passed are still performed: they remain
+    // valid for gossip and block inclusion for many slots, and still earn source and target
+    // rewards when included within the inclusion delay limits.
+    super(metricsSystem, "attestation", dutyLoader, spec, SlotBoundDuties.NONE);
     metricsSystem.createIntegerGauge(
         TekuMetricCategory.VALIDATOR,
         "scheduled_attestation_duties_current",

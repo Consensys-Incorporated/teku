@@ -24,6 +24,7 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.constants.NetworkConstants;
 import tech.pegasys.teku.spec.logic.common.util.SyncCommitteeUtil;
 import tech.pegasys.teku.validator.api.ValidatorTimingChannel;
+import tech.pegasys.teku.validator.client.PendingDuties.SlotBoundDuties;
 import tech.pegasys.teku.validator.client.duties.synccommittee.SyncCommitteeScheduledDuties;
 
 /**
@@ -47,6 +48,7 @@ public class SyncCommitteeScheduler implements ValidatorTimingChannel {
   private Optional<SyncCommitteePeriod> currentSyncCommitteePeriod = Optional.empty();
   private Optional<SyncCommitteePeriod> nextSyncCommitteePeriod = Optional.empty();
   private UInt64 lastProductionSlot;
+  private volatile Optional<UInt64> currentSlot = Optional.empty();
 
   public SyncCommitteeScheduler(
       final MetricsSystem metricsSystem,
@@ -61,6 +63,7 @@ public class SyncCommitteeScheduler implements ValidatorTimingChannel {
 
   @Override
   public void onSlot(final UInt64 slot) {
+    currentSlot = Optional.of(slot);
     final Optional<SyncCommitteeUtil> maybeUtils = spec.getSyncCommitteeUtil(slot);
     if (maybeUtils.isEmpty()) {
       return;
@@ -210,7 +213,13 @@ public class SyncCommitteeScheduler implements ValidatorTimingChannel {
               () ->
                   Optional.of(
                       PendingDuties.calculateDuties(
-                          metricsSystem, dutyLoader, nextPeriodStartEpoch.minusMinZero(1))));
+                          metricsSystem,
+                          dutyLoader,
+                          nextPeriodStartEpoch.minusMinZero(1),
+                          () -> currentSlot,
+                          // Peers ignore sync committee messages and contributions for any slot
+                          // but the current one
+                          SlotBoundDuties.PRODUCTION_AND_AGGREGATION)));
     }
 
     public void requestSubnetSubscription() {

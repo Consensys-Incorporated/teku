@@ -127,6 +127,24 @@ class SyncCommitteeSchedulerTest {
   }
 
   @Test
+  void shouldDropDutiesWhenSlotPassedBeforeDutiesLoaded() {
+    final UInt64 slot2 = UInt64.valueOf(2);
+    scheduler.onSlot(UInt64.ONE);
+    scheduler.onSyncCommitteeCreationDue(UInt64.ONE);
+    scheduler.onContributionCreationDue(UInt64.ONE);
+    scheduler.onSlot(slot2);
+    scheduler.onSyncCommitteeCreationDue(slot2);
+    scheduler.onContributionCreationDue(slot2);
+
+    getRequestedDutiesForSyncCommitteePeriod(0).complete(Optional.of(duties));
+
+    verify(duties, never()).performProductionDuty(UInt64.ONE);
+    verify(duties, never()).performAggregationDuty(UInt64.ONE);
+    verify(duties).performProductionDuty(slot2);
+    verify(duties).performAggregationDuty(slot2);
+  }
+
+  @Test
   void shouldPerformAggregationForEachSlotWhenContributionDue() {
     scheduler.onSlot(UInt64.ONE);
 

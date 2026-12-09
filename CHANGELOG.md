@@ -23,3 +23,4 @@
 - Slashing protection import errors for an unsupported interchange format version now show the file's version instead of the `interchange_format` field.
 - Fixed a burst of verified gossip signatures (for example after a late first block of an epoch) overflowing the `beaconchain` task queue, which dropped attestations and could reject block import.
 - Fixed a REST API response header, such as `Eth-Consensus-Version`, being added to the next response on the same connection when it was set after its own request had timed out.
+- The validator client no longer performs block, sync committee or payload attestation duties for a slot that has already passed when its duties finish loading late, for example while the beacon node is still syncing after a restart. Such duties are now skipped with an info log instead of failing at the beacon node. Late attestation and aggregation duties are still performed, because they can still be included in a block.

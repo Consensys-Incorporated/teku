@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -34,6 +35,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.validator.client.PendingDuties.SlotBoundDuties;
 import tech.pegasys.teku.validator.client.duties.DutyResult;
 import tech.pegasys.teku.validator.client.duties.ScheduledDuties;
 
@@ -53,12 +55,14 @@ class PendingDutiesTest {
 
   private final Optional<ScheduledDuties> scheduledDutiesOptional = Optional.of(scheduledDuties);
 
+  private Optional<UInt64> currentSlot = Optional.empty();
+
   private PendingDuties duties;
 
   @BeforeEach
   void setUp() {
     when(dutyLoader.loadDutiesForEpoch(EPOCH)).thenReturn(scheduledDutiesFuture);
-    duties = PendingDuties.calculateDuties(metricsSystem, dutyLoader, EPOCH);
+    duties = createDuties(SlotBoundDuties.PRODUCTION_AND_AGGREGATION);
     verify(dutyLoader).loadDutiesForEpoch(EPOCH);
     when(scheduledDuties.getProductionType()).thenReturn(PRODUCTION_TYPE);
     when(scheduledDuties.getAggregationType()).thenReturn(AGGREGATION_TYPE);
@@ -240,6 +244,113 @@ class PendingDutiesTest {
     duties.onProductionDue(ZERO);
 
     validateMetrics(PRODUCTION_TYPE, 2, 1);
+  }
+
+  @Test
+  void onProductionDue_shouldDropDeferredSlotBoundDutyWhenSlotPassedBeforeDutiesLoaded() {
+    currentSlot = Optional.of(ONE);
+    duties.onProductionDue(ONE);
+
+    currentSlot = Optional.of(UInt64.valueOf(2));
+    scheduledDutiesFuture.complete(scheduledDutiesOptional);
+
+    verify(scheduledDuties, never()).performProductionDuty(any());
+    validateMetrics(PRODUCTION_TYPE, 0, 0);
+  }
+
+  @Test
+  void onProductionDue_shouldPerformDeferredSlotBoundDutyWhenDutiesLoadedWithinSlot() {
+    currentSlot = Optional.of(ONE);
+    duties.onProductionDue(ONE);
+
+    scheduledDutiesFuture.complete(scheduledDutiesOptional);
+
+    verify(scheduledDuties).performProductionDuty(ONE);
+    validateMetrics(PRODUCTION_TYPE, 1, 0);
+  }
+
+  @Test
+  void onProductionDue_shouldDropSlotBoundDutyForPassedSlotWhenDutiesAlreadyLoaded() {
+    scheduledDutiesFuture.complete(scheduledDutiesOptional);
+    currentSlot = Optional.of(UInt64.valueOf(2));
+
+    duties.onProductionDue(ONE);
+
+    verify(scheduledDuties, never()).performProductionDuty(any());
+    validateMetrics(PRODUCTION_TYPE, 0, 0);
+  }
+
+  @Test
+  void onAggregationDue_shouldDropDeferredSlotBoundDutyWhenSlotPassedBeforeDutiesLoaded() {
+    currentSlot = Optional.of(ONE);
+    duties.onAggregationDue(ONE);
+
+    currentSlot = Optional.of(UInt64.valueOf(2));
+    scheduledDutiesFuture.complete(scheduledDutiesOptional);
+
+    verify(scheduledDuties, never()).performAggregationDuty(any());
+    validateMetrics(AGGREGATION_TYPE, 0, 0);
+  }
+
+  @Test
+  void shouldOnlyDropDeferredSlotBoundDutiesForPassedSlots() {
+    final UInt64 slot2 = UInt64.valueOf(2);
+    currentSlot = Optional.of(ONE);
+    duties.onProductionDue(ONE);
+    duties.onAggregationDue(ONE);
+    currentSlot = Optional.of(slot2);
+    duties.onProductionDue(slot2);
+    duties.onAggregationDue(slot2);
+
+    scheduledDutiesFuture.complete(scheduledDutiesOptional);
+
+    verify(scheduledDuties, never()).performProductionDuty(ONE);
+    verify(scheduledDuties, never()).performAggregationDuty(ONE);
+    verify(scheduledDuties).performProductionDuty(slot2);
+    verify(scheduledDuties).performAggregationDuty(slot2);
+    validateMetrics(PRODUCTION_TYPE, 1, 0);
+    validateMetrics(AGGREGATION_TYPE, 1, 0);
+  }
+
+  @Test
+  void shouldPerformDeferredAggregationForPassedSlotWhenOnlyProductionIsSlotBound() {
+    final SafeFuture<Optional<ScheduledDuties>> loadedDuties = new SafeFuture<>();
+    when(dutyLoader.loadDutiesForEpoch(EPOCH)).thenReturn(loadedDuties);
+    final PendingDuties productionBoundDuties = createDuties(SlotBoundDuties.PRODUCTION);
+    currentSlot = Optional.of(ONE);
+    productionBoundDuties.onProductionDue(ONE);
+    productionBoundDuties.onAggregationDue(ONE);
+
+    currentSlot = Optional.of(UInt64.valueOf(2));
+    loadedDuties.complete(scheduledDutiesOptional);
+
+    verify(scheduledDuties, never()).performProductionDuty(any());
+    verify(scheduledDuties).performAggregationDuty(ONE);
+    validateMetrics(PRODUCTION_TYPE, 0, 0);
+    validateMetrics(AGGREGATION_TYPE, 1, 0);
+  }
+
+  @Test
+  void shouldPerformDeferredDutiesForPassedSlotWhenNotSlotBound() {
+    final SafeFuture<Optional<ScheduledDuties>> loadedDuties = new SafeFuture<>();
+    when(dutyLoader.loadDutiesForEpoch(EPOCH)).thenReturn(loadedDuties);
+    final PendingDuties unboundDuties = createDuties(SlotBoundDuties.NONE);
+    currentSlot = Optional.of(ONE);
+    unboundDuties.onProductionDue(ONE);
+    unboundDuties.onAggregationDue(ONE);
+
+    currentSlot = Optional.of(UInt64.valueOf(2));
+    loadedDuties.complete(scheduledDutiesOptional);
+
+    verify(scheduledDuties).performProductionDuty(ONE);
+    verify(scheduledDuties).performAggregationDuty(ONE);
+    validateMetrics(PRODUCTION_TYPE, 1, 0);
+    validateMetrics(AGGREGATION_TYPE, 1, 0);
+  }
+
+  private PendingDuties createDuties(final SlotBoundDuties slotBoundDuties) {
+    return PendingDuties.calculateDuties(
+        metricsSystem, dutyLoader, EPOCH, () -> currentSlot, slotBoundDuties);
   }
 
   private void validateMetrics(final String duty, final long successCount, final long failCount) {

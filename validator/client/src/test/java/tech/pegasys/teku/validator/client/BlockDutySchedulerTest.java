@@ -178,6 +178,26 @@ public class BlockDutySchedulerTest extends AbstractDutySchedulerTest {
   }
 
   @Test
+  public void shouldDropBlockDutyWhenSlotPassedBeforeDutiesLoaded() {
+    createDutySchedulerWithMockDuties();
+    when(scheduledDuties.performProductionDuty(any())).thenReturn(new SafeFuture<>());
+    final SafeFuture<Optional<ProposerDuties>> epoch0Duties = new SafeFuture<>();
+    when(validatorApiChannel.getProposerDuties(eq(ZERO), anyBoolean())).thenReturn(epoch0Duties);
+    final UInt64 slot2 = UInt64.valueOf(2);
+
+    dutyScheduler.onSlot(ONE);
+    dutyScheduler.onBlockProductionDue(ONE);
+    dutyScheduler.onSlot(slot2);
+    dutyScheduler.onBlockProductionDue(slot2);
+
+    epoch0Duties.complete(
+        Optional.of(new ProposerDuties(dataStructureUtil.randomBytes32(), emptyList(), false)));
+
+    verify(scheduledDuties, never()).performProductionDuty(ONE);
+    verify(scheduledDuties).performProductionDuty(slot2);
+  }
+
+  @Test
   public void shouldRefetchDutiesWhenHeadUpdateHasDifferentCurrentDependentRoot() {
     createDutySchedulerWithRealDuties();
     final UInt64 currentEpoch = UInt64.valueOf(5);

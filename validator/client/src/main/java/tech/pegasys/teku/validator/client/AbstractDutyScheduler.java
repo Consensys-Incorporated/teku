@@ -24,6 +24,7 @@ import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.validator.api.ValidatorTimingChannel;
+import tech.pegasys.teku.validator.client.PendingDuties.SlotBoundDuties;
 
 public abstract class AbstractDutyScheduler implements ValidatorTimingChannel {
   private static final Logger LOG = LogManager.getLogger();
@@ -31,8 +32,10 @@ public abstract class AbstractDutyScheduler implements ValidatorTimingChannel {
   private final String dutyType;
   protected final Spec spec;
   private final DutyLoader<?> epochDutiesScheduler;
+  private final SlotBoundDuties slotBoundDuties;
 
   private UInt64 lastProductionSlot;
+  private volatile Optional<UInt64> currentSlot = Optional.empty();
 
   protected final NavigableMap<UInt64, PendingDuties> dutiesByEpoch = new ConcurrentSkipListMap<>();
   private Optional<UInt64> currentEpoch = Optional.empty();
@@ -41,11 +44,13 @@ public abstract class AbstractDutyScheduler implements ValidatorTimingChannel {
       final MetricsSystem metricsSystem,
       final String dutyType,
       final DutyLoader<?> epochDutiesScheduler,
-      final Spec spec) {
+      final Spec spec,
+      final SlotBoundDuties slotBoundDuties) {
     this.metricsSystem = metricsSystem;
     this.dutyType = dutyType;
     this.epochDutiesScheduler = epochDutiesScheduler;
     this.spec = spec;
+    this.slotBoundDuties = slotBoundDuties;
   }
 
   protected void notifyEpochDuties(
@@ -58,6 +63,7 @@ public abstract class AbstractDutyScheduler implements ValidatorTimingChannel {
 
   @Override
   public void onSlot(final UInt64 slot) {
+    this.currentSlot = Optional.of(slot);
     final UInt64 currentEpoch = spec.computeEpochAtSlot(slot);
     this.currentEpoch = Optional.of(currentEpoch);
     removePriorEpochs(currentEpoch);
@@ -124,7 +130,8 @@ public abstract class AbstractDutyScheduler implements ValidatorTimingChannel {
 
   private PendingDuties createEpochDuties(final UInt64 epochNumber) {
     LOG.trace("Creating epoch duties for epoch {}", epochNumber);
-    return PendingDuties.calculateDuties(metricsSystem, epochDutiesScheduler, epochNumber);
+    return PendingDuties.calculateDuties(
+        metricsSystem, epochDutiesScheduler, epochNumber, this::getCurrentSlot, slotBoundDuties);
   }
 
   private void removePriorEpochs(final UInt64 epochNumber) {
@@ -139,6 +146,10 @@ public abstract class AbstractDutyScheduler implements ValidatorTimingChannel {
 
   protected Optional<UInt64> getCurrentEpoch() {
     return currentEpoch;
+  }
+
+  protected Optional<UInt64> getCurrentSlot() {
+    return currentSlot;
   }
 
   protected boolean isAbleToVerifyEpoch(final UInt64 slot) {
