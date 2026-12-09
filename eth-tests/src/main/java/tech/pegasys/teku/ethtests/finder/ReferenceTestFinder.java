@@ -35,7 +35,8 @@ public class ReferenceTestFinder {
           TestFork.DENEB,
           TestFork.ELECTRA,
           TestFork.FULU,
-          TestFork.GLOAS);
+          TestFork.GLOAS,
+          TestFork.HEZE);
 
   /** Finds every reference test in the location configured by system properties. */
   @MustBeClosed
@@ -81,6 +82,12 @@ public class ReferenceTestFinder {
               if (!Files.exists(testsPath)) {
                 return Stream.empty();
               }
+              // beta.5 Heze fixtures still use FOCIL and the pre-rescope state schema.
+              // Remove this guard after pinning a rescoped Heze release (#11925).
+              if (fork.equals(TestFork.HEZE)
+                  && Files.exists(testsPath.resolve("ssz_static/InclusionList"))) {
+                return Stream.empty();
+              }
               return Stream.of(
                       new BlsTestFinder(),
                       new KzgTestFinder(),
@@ -116,7 +123,14 @@ public class ReferenceTestFinder {
             // enable after accepting bids on the parent of a head whose proposer equivocated
             // (consensus-specs#5803)
             "gloas - mainnet - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation",
-            "gloas - minimal - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation"));
+            "gloas - minimal - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation",
+            // Heze reproductions of the same proposer-equivocation gap (#10608, #11859).
+            "heze - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_previous_epoch",
+            "heze - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_current_epoch",
+            "heze - minimal - fork_choice/reorg - include_votes_another_empty_chain_without_enough_ffg_votes_current_epoch",
+            "heze - minimal - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation",
+            // computeTimeAtSlot overflows at slot 2^63; inherited failure documented in #11859.
+            "heze - minimal - networking/gossip_beacon_aggregate_and_proof - gossip_beacon_aggregate_and_proof__ignore_far_future_slot"));
   }
 
   private static TestFinder getForkChoiceComplianceTestFinder() {

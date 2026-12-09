@@ -28,6 +28,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import tech.pegasys.teku.spec.SpecMilestone;
 
 class ReferenceTestFinderTest {
 
@@ -57,6 +60,45 @@ class ReferenceTestFinderTest {
   @AfterEach
   void clearProperties() {
     System.clearProperty(ReferenceTestRoot.ARCHIVES_DIR_PROPERTY);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void shouldFindHezePqRegistrationOperations(final boolean archived) throws IOException {
+    final ReferenceTestRoot root =
+        minimalTestRoot(
+            archived,
+            List.of(
+                "minimal/heze/operations/validator_pq_registration_request/pyspec_tests/success/pre.ssz_snappy",
+                "minimal/heze/operations/builder_pq_registration_request/pyspec_tests/success/pre.ssz_snappy"));
+    try (final Stream<TestDefinition> stream = ReferenceTestFinder.findReferenceTests(root)) {
+      final List<TestDefinition> tests = stream.toList();
+      assertThat(tests)
+          .extracting(TestDefinition::getTestType)
+          .containsExactlyInAnyOrder(
+              "operations/validator_pq_registration_request",
+              "operations/builder_pq_registration_request");
+      assertThat(tests)
+          .allSatisfy(test -> assertThat(test.getMilestone()).isEqualTo(SpecMilestone.HEZE));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void shouldSkipFocilHezeFixturesWithoutSkippingGloas(final boolean archived) throws IOException {
+    final ReferenceTestRoot root =
+        minimalTestRoot(
+            archived,
+            List.of(
+                "minimal/heze/ssz_static/InclusionList/ssz_random/case_0/serialized.ssz_snappy",
+                "minimal/heze/sanity/blocks/pyspec_tests/success/pre.ssz_snappy",
+                "minimal/gloas/sanity/blocks/pyspec_tests/success/pre.ssz_snappy"));
+    try (final Stream<TestDefinition> stream = ReferenceTestFinder.findReferenceTests(root)) {
+      assertThat(stream.toList())
+          .extracting(
+              TestDefinition::getFork, TestDefinition::getTestType, TestDefinition::getTestName)
+          .containsExactly(tuple("gloas", "sanity/blocks", "success"));
+    }
   }
 
   @Test
@@ -140,6 +182,21 @@ class ReferenceTestFinderTest {
     assertThat(pyspec.getTestType()).isEqualTo("sanity/blocks");
     assertThat(pyspec.getPathFromPhaseTestDir()).isEqualTo("sanity/blocks/pyspec_tests/case_a");
     assertThat(Files.exists(pyspec.getTestDirectory().resolve("meta.yaml"))).isTrue();
+  }
+
+  private ReferenceTestRoot minimalTestRoot(final boolean archived, final List<String> entries)
+      throws IOException {
+    final Path root = tmp.resolve("fixtures");
+    if (archived) {
+      zip(root.resolve("minimal.zip"), entries);
+      return ReferenceTestRoot.ofArchivesDir(root);
+    }
+    for (final String entry : entries) {
+      final Path file = root.resolve(entry);
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, "{}");
+    }
+    return ReferenceTestRoot.ofDirectory(root);
   }
 
   private static void zip(final Path zipFile, final List<String> entries) throws IOException {
