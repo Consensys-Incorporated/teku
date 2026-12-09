@@ -216,6 +216,24 @@ public class BatchSync implements Sync {
 
     syncPreImportBlockChannel.onNewPreImportBlocks(List.copyOf(batch.getBlocks()));
 
+    checkBatchLinksToPrevious(batch);
+
+    activeBatches
+        .nextNonEmptyBatch(batch)
+        .ifPresentOrElse(
+            followingBatch -> {
+              if (batch.isEmpty()) {
+                checkBatchLinksToPrevious(followingBatch);
+              } else {
+                checkBatchesFormChain(batch, followingBatch);
+              }
+            },
+            () -> checkAgainstTargetHead(batch));
+
+    progressSync();
+  }
+
+  private void checkBatchLinksToPrevious(final Batch batch) {
     activeBatches
         .previousNonEmptyBatch(batch)
         .ifPresentOrElse(
@@ -227,14 +245,6 @@ public class BatchSync implements Sync {
                   .getFirstBlock()
                   .ifPresent(firstBlock -> checkBatchMatchesStartingPoint(batch, firstBlock));
             });
-
-    activeBatches
-        .nextNonEmptyBatch(batch)
-        .ifPresentOrElse(
-            followingBatch -> checkBatchesFormChain(batch, followingBatch),
-            () -> checkAgainstTargetHead(batch));
-
-    progressSync();
   }
 
   private void checkAgainstTargetHead(final Batch batch) {

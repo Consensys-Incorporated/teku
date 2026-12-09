@@ -769,6 +769,31 @@ class BatchSyncTest {
   }
 
   @Test
+  void shouldContestAnchoredFirstBatchAfterTooManyExonerationsWhenEmptyBatchArrivesLast() {
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch0 = batches.get(0);
+    final Batch batch1 = batches.get(1);
+    final Batch batch2 = batches.get(2);
+
+    batches.receiveBlocks(
+        batch0, chainBuilder.generateBlockAtSlot(batch0.getLastSlot()).getBlock());
+
+    for (int i = 0; i < BatchSync.MAX_EXONERATIONS; i++) {
+      batches.receiveBlocks(
+          batch2, dataStructureUtil.randomSignedBeaconBlock(batch2.getFirstSlot()));
+      batches.receiveBlocks(batch1);
+      batches.assertMarkedContested(batch2);
+      batches.assertNotMarkedContested(batch0);
+    }
+
+    batches.receiveBlocks(batch2, dataStructureUtil.randomSignedBeaconBlock(batch2.getFirstSlot()));
+    batches.receiveBlocks(batch1);
+
+    batches.assertMarkedContested(batch0);
+  }
+
+  @Test
   void shouldContestFirstBatchThatDoesNotFullyCoverItsRangeWhenChainBreaks() {
     // Regression (cursor bugbot): a batch is marked complete as soon as a follow-up request
     // comes back empty, even if its last received block falls short of getLastSlot(). Such a
