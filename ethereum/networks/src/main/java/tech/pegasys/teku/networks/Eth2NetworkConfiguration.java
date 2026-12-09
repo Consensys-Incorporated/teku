@@ -45,6 +45,7 @@ import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.units.bigints.UInt256;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
+import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.http.UrlSanitizer;
 import tech.pegasys.teku.infrastructure.io.MultilineEntriesReader;
@@ -124,6 +125,18 @@ public class Eth2NetworkConfiguration {
 
   private static final String MAINNET_TRUSTED_SETUP_FILENAME = "mainnet-trusted-setup.txt";
   private static final String MINIMAL_TRUSTED_SETUP_FILENAME = "minimal-trusted-setup.txt";
+
+  private static final Bytes4 HOLESKY_GENESIS_FORK_VERSION = Bytes4.fromHexString("0x01017000");
+
+  // Bad blocks from the Holesky Electra upgrade incident
+  private static final List<Bytes32> HOLESKY_DENIED_BLOCK_ROOTS =
+      List.of(
+          // slot 3712292
+          Bytes32.fromHexString(
+              "0xbdca18a873aec3c8d4b4461c4de229a36211175af8277d14ed287f913723712d"),
+          // slot 3711006
+          Bytes32.fromHexString(
+              "0x2db899881ed8546476d0b92c6aa9110bea9a4cd0dbeb5519eb0ea69575f1f359"));
 
   private final Spec spec;
   private final StateBoostrapConfig stateBoostrapConfig;
@@ -690,7 +703,21 @@ public class Eth2NetworkConfiguration {
           attestationWaitLimitMillis,
           dataColumnSidecarExtensionRetentionEpochs,
           pendingPayloadAttestationsMaxQueue.orElse(DEFAULT_MAX_QUEUE_PENDING_PAYLOAD_ATTESTATIONS),
-          Set.copyOf(blockRootDenylist));
+          resolveBlockRootDenylist());
+    }
+
+    /**
+     * Adds Holesky's incident roots by genesis fork version rather than in the named preset, so a
+     * Holesky config loaded from a file is covered too.
+     */
+    private Set<Bytes32> resolveBlockRootDenylist() {
+      final Set<Bytes32> resolved = new LinkedHashSet<>(blockRootDenylist);
+      if (spec.getGenesisSpecConfig()
+          .getGenesisForkVersion()
+          .equals(HOLESKY_GENESIS_FORK_VERSION)) {
+        resolved.addAll(HOLESKY_DENIED_BLOCK_ROOTS);
+      }
+      return Set.copyOf(resolved);
     }
 
     private boolean resolvePrepareBlockProductionAbility(
@@ -1251,15 +1278,6 @@ public class Eth2NetworkConfiguration {
               "https://checkpoint-sync.holesky.ethpandaops.io/eth/v2/debug/beacon/states/finalized")
           .customGenesisState(
               "https://github.com/eth-clients/holesky/raw/59cb4fcbc8b39e431c1d737937ae8188f4a19a98/custom_config_data/genesis.ssz")
-          .blockRootDenylist(
-              // Bad blocks from the Electra upgrade incident
-              List.of(
-                  // slot 3712292
-                  Bytes32.fromHexString(
-                      "0xbdca18a873aec3c8d4b4461c4de229a36211175af8277d14ed287f913723712d"),
-                  // slot 3711006
-                  Bytes32.fromHexString(
-                      "0x2db899881ed8546476d0b92c6aa9110bea9a4cd0dbeb5519eb0ea69575f1f359")))
           .discoveryBootnodes(
               // EF bootnodes
               "enr:-Ku4QFo-9q73SspYI8cac_4kTX7yF800VXqJW4Lj3HkIkb5CMqFLxciNHePmMt4XdJzHvhrCC5ADI4D_GkAsxGJRLnQBh2F0dG5ldHOIAAAAAAAAAACEZXRoMpAhnTT-AQFwAP__________gmlkgnY0gmlwhLKAiOmJc2VjcDI1NmsxoQORcM6e19T1T9gi7jxEZjk_sjVLGFscUNqAY9obgZaxbIN1ZHCCIyk",
