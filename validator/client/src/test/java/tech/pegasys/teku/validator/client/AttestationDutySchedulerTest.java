@@ -385,6 +385,25 @@ public class AttestationDutySchedulerTest extends AbstractDutySchedulerTest {
   }
 
   @Test
+  public void shouldPerformAttestationDutiesForPassedSlotWhenDutiesLoadedLate() {
+    createDutySchedulerWithMockDuties();
+    final SafeFuture<Optional<AttesterDuties>> epoch0Duties = new SafeFuture<>();
+    when(validatorApiChannel.getAttestationDuties(eq(ZERO), any())).thenReturn(epoch0Duties);
+
+    dutyScheduler.onSlot(ONE);
+    dutyScheduler.onAttestationCreationDue(ONE);
+    dutyScheduler.onAttestationAggregationDue(ONE);
+    dutyScheduler.onSlot(UInt64.valueOf(2));
+
+    epoch0Duties.complete(
+        Optional.of(new AttesterDuties(false, dataStructureUtil.randomBytes32(), emptyList())));
+
+    // Attestations and aggregates for a passed slot can still be included in a block
+    verify(scheduledDuties).performProductionDuty(ONE);
+    verify(scheduledDuties).performAggregationDuty(ONE);
+  }
+
+  @Test
   public void shouldNotPerformDutiesForSameSlotTwice() {
     createDutySchedulerWithRealDuties();
     final UInt64 attestationProductionSlot = UInt64.valueOf(5);

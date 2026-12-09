@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
@@ -37,6 +38,25 @@ import tech.pegasys.teku.validator.client.duties.ScheduledDuties;
 class PendingDuties {
   private static final Logger LOG = LogManager.getLogger();
 
+  /**
+   * Which duties are only useful within their own slot. Duties for a slot that has already passed
+   * when they are performed, for example because loading duties took several slots after a beacon
+   * node restart, are dropped instead of performed.
+   */
+  enum SlotBoundDuties {
+    NONE(false, false),
+    PRODUCTION(true, false),
+    PRODUCTION_AND_AGGREGATION(true, true);
+
+    private final boolean production;
+    private final boolean aggregation;
+
+    SlotBoundDuties(final boolean production, final boolean aggregation) {
+      this.production = production;
+      this.aggregation = aggregation;
+    }
+  }
+
   private final List<Consumer<ScheduledDuties>> pendingActions = new ArrayList<>();
   private final DutyLoader<?> dutyLoader;
   private final UInt64 epoch;
@@ -44,13 +64,19 @@ class PendingDuties {
       new SafeFuture<>();
   private Optional<Bytes32> pendingHeadUpdate = Optional.empty();
   private final LabelledMetric<Counter> dutiesPerformedCounter;
+  private final Supplier<Optional<UInt64>> currentSlotProvider;
+  private final SlotBoundDuties slotBoundDuties;
 
   private PendingDuties(
       final MetricsSystem metricsSystem,
       final DutyLoader<? extends ScheduledDuties> dutyLoader,
-      final UInt64 epoch) {
+      final UInt64 epoch,
+      final Supplier<Optional<UInt64>> currentSlotProvider,
+      final SlotBoundDuties slotBoundDuties) {
     this.dutyLoader = dutyLoader;
     this.epoch = epoch;
+    this.currentSlotProvider = currentSlotProvider;
+    this.slotBoundDuties = slotBoundDuties;
     dutiesPerformedCounter =
         metricsSystem.createLabelledCounter(
             TekuMetricCategory.VALIDATOR,
@@ -61,30 +87,57 @@ class PendingDuties {
   }
 
   public static <T extends ScheduledDuties> PendingDuties calculateDuties(
-      final MetricsSystem metricsSystem, final DutyLoader<T> dutyLoader, final UInt64 epoch) {
-    final PendingDuties duties = new PendingDuties(metricsSystem, dutyLoader, epoch);
+      final MetricsSystem metricsSystem,
+      final DutyLoader<T> dutyLoader,
+      final UInt64 epoch,
+      final Supplier<Optional<UInt64>> currentSlotProvider,
+      final SlotBoundDuties slotBoundDuties) {
+    final PendingDuties duties =
+        new PendingDuties(metricsSystem, dutyLoader, epoch, currentSlotProvider, slotBoundDuties);
     duties.recalculate();
     return duties;
   }
 
   public void onProductionDue(final UInt64 slot) {
     execute(
-        duties ->
-            duties
-                .performProductionDuty(slot)
-                .finish(
-                    result -> reportDutySuccess(result, duties.getProductionType(), slot),
-                    error -> reportDutyFailure(error, duties.getProductionType(), slot)));
+        duties -> {
+          if (slotBoundDuties.production && hasSlotPassed(slot, duties.getProductionType())) {
+            return;
+          }
+          duties
+              .performProductionDuty(slot)
+              .finish(
+                  result -> reportDutySuccess(result, duties.getProductionType(), slot),
+                  error -> reportDutyFailure(error, duties.getProductionType(), slot));
+        });
   }
 
   public void onAggregationDue(final UInt64 slot) {
     execute(
-        duties ->
-            duties
-                .performAggregationDuty(slot)
-                .finish(
-                    result -> reportDutySuccess(result, duties.getAggregationType(), slot),
-                    error -> reportDutyFailure(error, duties.getAggregationType(), slot)));
+        duties -> {
+          if (slotBoundDuties.aggregation && hasSlotPassed(slot, duties.getAggregationType())) {
+            return;
+          }
+          duties
+              .performAggregationDuty(slot)
+              .finish(
+                  result -> reportDutySuccess(result, duties.getAggregationType(), slot),
+                  error -> reportDutyFailure(error, duties.getAggregationType(), slot));
+        });
+  }
+
+  private boolean hasSlotPassed(final UInt64 slot, final String dutyType) {
+    final Optional<UInt64> currentSlot = currentSlotProvider.get();
+    if (currentSlot.isEmpty() || !slot.isLessThan(currentSlot.get())) {
+      return false;
+    }
+    LOG.info(
+        "Skipping {} duty for slot {} because the slot has already passed (current slot {}). "
+            + "Duties were probably loaded late, for example while the beacon node was syncing.",
+        dutyType,
+        slot,
+        currentSlot.get());
+    return true;
   }
 
   private void reportDutyFailure(

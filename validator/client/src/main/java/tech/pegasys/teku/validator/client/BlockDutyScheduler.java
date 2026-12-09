@@ -20,13 +20,15 @@ import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.validator.client.PendingDuties.SlotBoundDuties;
 
 public class BlockDutyScheduler extends AbstractDutyScheduler {
   private static final Logger LOG = LogManager.getLogger();
 
   public BlockDutyScheduler(
       final MetricsSystem metricsSystem, final DutyLoader<?> dutyLoader, final Spec spec) {
-    super(metricsSystem, "block", dutyLoader, spec);
+    // A block for a slot that has passed can no longer be produced
+    super(metricsSystem, "block", dutyLoader, spec, SlotBoundDuties.PRODUCTION);
 
     metricsSystem.createIntegerGauge(
         TekuMetricCategory.VALIDATOR,

@@ -15,7 +15,6 @@ package tech.pegasys.teku.validator.client;
 
 import static com.google.common.base.Preconditions.checkArgument;
 
-import java.util.Optional;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
@@ -24,29 +23,23 @@ import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.validator.client.PendingDuties.SlotBoundDuties;
 
 public class PayloadTimelinessCommitteeDutyScheduler extends AbstractDutyScheduler {
 
   private static final Logger LOG = LogManager.getLogger();
   private static final int LOOKAHEAD_EPOCHS = 1;
 
-  private Optional<UInt64> currentSlot = Optional.empty();
-
   public PayloadTimelinessCommitteeDutyScheduler(
       final MetricsSystem metricsSystem, final DutyLoader<?> dutyLoader, final Spec spec) {
-    super(metricsSystem, "payload_attestation", dutyLoader, spec);
+    // Peers ignore payload attestations for any slot but the current one
+    super(metricsSystem, "payload_attestation", dutyLoader, spec, SlotBoundDuties.PRODUCTION);
 
     metricsSystem.createIntegerGauge(
         TekuMetricCategory.VALIDATOR,
         "scheduled_payload_attestation_duties_current",
         "Current number of pending payload attestation duties that have been scheduled",
         () -> dutiesByEpoch.values().stream().mapToInt(PendingDuties::countDuties).sum());
-  }
-
-  @Override
-  public void onSlot(final UInt64 slot) {
-    currentSlot = Optional.of(slot);
-    super.onSlot(slot);
   }
 
   /**
@@ -56,7 +49,7 @@ public class PayloadTimelinessCommitteeDutyScheduler extends AbstractDutySchedul
    */
   @Override
   public void onPayloadAttestationCreationDue(final UInt64 slot) {
-    if (currentSlot.map(slot::equals).orElse(false)) {
+    if (getCurrentSlot().map(slot::equals).orElse(false)) {
       onProductionDue(slot);
     }
   }
