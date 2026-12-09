@@ -86,23 +86,7 @@ public class StorageBackedRecentChainDataTest {
 
     final StoreConfig storeConfig =
         StoreConfig.builder().hotStatePersistenceFrequencyInEpochs(5).build();
-    final SafeFuture<RecentChainData> client =
-        StorageBackedRecentChainData.create(
-            new StubMetricsSystem(),
-            storeConfig,
-            asyncRunner,
-            SingleBlockProvider.NOOP,
-            SingleBlobSidecarProvider.NOOP,
-            RecentlyValidatedDataColumnSlotProvider.NOOP,
-            ExecutionPayloadProvider.NOOP,
-            BlindedExecutionPayloadProvider.NOOP,
-            storageQueryChannel,
-            storageUpdateChannel,
-            voteUpdateChannel,
-            finalizedCheckpointChannel,
-            chainHeadChannel,
-            validatorIsConnectedProvider,
-            spec);
+    final SafeFuture<RecentChainData> client = createWithStoreConfig(storeConfig);
 
     // We should have posted a request to get the store from storage
     verify(storageQueryChannel).onStoreRequest();
@@ -136,23 +120,7 @@ public class StorageBackedRecentChainDataTest {
     SafeFuture<Optional<OnDiskStoreData>> storeRequestFuture = new SafeFuture<>();
     when(storageQueryChannel.onStoreRequest()).thenReturn(storeRequestFuture);
 
-    final SafeFuture<RecentChainData> client =
-        StorageBackedRecentChainData.create(
-            new StubMetricsSystem(),
-            StoreConfig.createDefault(),
-            asyncRunner,
-            SingleBlockProvider.NOOP,
-            SingleBlobSidecarProvider.NOOP,
-            RecentlyValidatedDataColumnSlotProvider.NOOP,
-            ExecutionPayloadProvider.NOOP,
-            BlindedExecutionPayloadProvider.NOOP,
-            storageQueryChannel,
-            storageUpdateChannel,
-            voteUpdateChannel,
-            finalizedCheckpointChannel,
-            chainHeadChannel,
-            validatorIsConnectedProvider,
-            spec);
+    final SafeFuture<RecentChainData> client = createWithStoreConfig(StoreConfig.createDefault());
 
     final ChainBuilder chainBuilder = ChainBuilder.create(spec);
     chainBuilder.generateGenesis();
@@ -190,23 +158,7 @@ public class StorageBackedRecentChainDataTest {
 
     final StoreConfig storeConfig =
         StoreConfig.builder().hotStatePersistenceFrequencyInEpochs(5).build();
-    final SafeFuture<RecentChainData> client =
-        StorageBackedRecentChainData.create(
-            new StubMetricsSystem(),
-            storeConfig,
-            asyncRunner,
-            SingleBlockProvider.NOOP,
-            SingleBlobSidecarProvider.NOOP,
-            RecentlyValidatedDataColumnSlotProvider.NOOP,
-            ExecutionPayloadProvider.NOOP,
-            BlindedExecutionPayloadProvider.NOOP,
-            storageQueryChannel,
-            storageUpdateChannel,
-            voteUpdateChannel,
-            finalizedCheckpointChannel,
-            chainHeadChannel,
-            validatorIsConnectedProvider,
-            spec);
+    final SafeFuture<RecentChainData> client = createWithStoreConfig(storeConfig);
 
     // We should have posted a request to get the store from storage
     verify(storageQueryChannel).onStoreRequest();
@@ -246,23 +198,7 @@ public class StorageBackedRecentChainDataTest {
         .thenReturn(SafeFuture.failedFuture(new TimeoutException()))
         .thenReturn(storeRequestFuture);
 
-    final SafeFuture<RecentChainData> client =
-        StorageBackedRecentChainData.create(
-            new StubMetricsSystem(),
-            StoreConfig.createDefault(),
-            asyncRunner,
-            SingleBlockProvider.NOOP,
-            SingleBlobSidecarProvider.NOOP,
-            RecentlyValidatedDataColumnSlotProvider.NOOP,
-            ExecutionPayloadProvider.NOOP,
-            BlindedExecutionPayloadProvider.NOOP,
-            storageQueryChannel,
-            storageUpdateChannel,
-            voteUpdateChannel,
-            finalizedCheckpointChannel,
-            chainHeadChannel,
-            validatorIsConnectedProvider,
-            spec);
+    final SafeFuture<RecentChainData> client = createWithStoreConfig(StoreConfig.createDefault());
 
     // We should have posted a request to get the store from storage
     verify(storageQueryChannel).onStoreRequest();
@@ -298,23 +234,7 @@ public class StorageBackedRecentChainDataTest {
         .thenReturn(SafeFuture.failedFuture(new IOException()))
         .thenReturn(storeRequestFuture);
 
-    final SafeFuture<RecentChainData> client =
-        StorageBackedRecentChainData.create(
-            new StubMetricsSystem(),
-            StoreConfig.createDefault(),
-            asyncRunner,
-            SingleBlockProvider.NOOP,
-            SingleBlobSidecarProvider.NOOP,
-            RecentlyValidatedDataColumnSlotProvider.NOOP,
-            ExecutionPayloadProvider.NOOP,
-            BlindedExecutionPayloadProvider.NOOP,
-            storageQueryChannel,
-            storageUpdateChannel,
-            voteUpdateChannel,
-            finalizedCheckpointChannel,
-            chainHeadChannel,
-            validatorIsConnectedProvider,
-            spec);
+    final SafeFuture<RecentChainData> client = createWithStoreConfig(StoreConfig.createDefault());
 
     // We should have posted a request to get the store from storage
     verify(storageQueryChannel).onStoreRequest();
@@ -324,19 +244,8 @@ public class StorageBackedRecentChainDataTest {
 
   @Test
   public void storageBackedClient_shouldFailWhenDenylistedBlockIsFinalized() {
-    final Bytes32 denylistedRoot = Bytes32.fromHexString("0x01");
-    when(storageQueryChannel.onStoreRequest())
-        .thenReturn(
-            SafeFuture.completedFuture(
-                Optional.of(
-                    StoreBuilder.forkChoiceStoreBuilder(
-                        spec, AnchorPoint.fromGenesisState(spec, initialState), UInt64.ZERO))));
-    when(storageQueryChannel.getFinalizedSlotByBlockRoot(denylistedRoot))
-        .thenReturn(SafeFuture.completedFuture(Optional.of(UInt64.valueOf(5))));
-
     final SafeFuture<RecentChainData> client =
-        createWithStoreConfig(
-            StoreConfig.builder().blockRootDenylist(Set.of(denylistedRoot)).build());
+        restoreWithDenylistedRoot(Optional.of(UInt64.valueOf(5)));
 
     assertThatSafeFuture(client)
         .isCompletedExceptionallyWith(InvalidConfigurationException.class)
@@ -345,6 +254,12 @@ public class StorageBackedRecentChainDataTest {
 
   @Test
   public void storageBackedClient_shouldInitializeWhenDenylistedBlockIsNotFinalized() {
+    final SafeFuture<RecentChainData> client = restoreWithDenylistedRoot(Optional.empty());
+    assertStoreInitialized(assertThatSafeFuture(client).joinsImmediately());
+  }
+
+  private SafeFuture<RecentChainData> restoreWithDenylistedRoot(
+      final Optional<UInt64> finalizedSlot) {
     final Bytes32 denylistedRoot = Bytes32.fromHexString("0x01");
     when(storageQueryChannel.onStoreRequest())
         .thenReturn(
@@ -353,14 +268,10 @@ public class StorageBackedRecentChainDataTest {
                     StoreBuilder.forkChoiceStoreBuilder(
                         spec, AnchorPoint.fromGenesisState(spec, initialState), UInt64.ZERO))));
     when(storageQueryChannel.getFinalizedSlotByBlockRoot(denylistedRoot))
-        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+        .thenReturn(SafeFuture.completedFuture(finalizedSlot));
 
-    final SafeFuture<RecentChainData> client =
-        createWithStoreConfig(
-            StoreConfig.builder().blockRootDenylist(Set.of(denylistedRoot)).build());
-
-    assertThat(client).isCompleted();
-    assertStoreInitialized(client.join());
+    return createWithStoreConfig(
+        StoreConfig.builder().blockRootDenylist(Set.of(denylistedRoot)).build());
   }
 
   private SafeFuture<RecentChainData> createWithStoreConfig(final StoreConfig storeConfig) {

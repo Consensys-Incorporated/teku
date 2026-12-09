@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.concurrent.TimeoutException;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.dataproviders.lookup.BlindedExecutionPayloadProvider;
 import tech.pegasys.teku.dataproviders.lookup.BlockProvider;
@@ -183,37 +184,34 @@ public class StorageBackedRecentChainData extends RecentChainData {
 
   private SafeFuture<RecentChainData> processStoreFuture(
       final SafeFuture<Optional<OnDiskStoreData>> storeFuture) {
-    return storeFuture
-        .thenCompose(
-            maybeData ->
-                maybeData.isEmpty()
-                    ? SafeFuture.completedFuture(maybeData)
-                    : checkDenylistedBlocksNotFinalized().thenApply(__ -> maybeData))
-        .thenApply(
-            maybeData -> {
-              if (maybeData.isEmpty()) {
-                STATUS_LOG.emptyChainData();
-                return this;
-              }
+    return storeFuture.thenCompose(
+        maybeData -> {
+          if (maybeData.isEmpty()) {
+            STATUS_LOG.emptyChainData();
+            return SafeFuture.completedFuture(this);
+          }
+          return SafeFuture.allOfFailFast(
+                  storeConfig.getBlockRootDenylist().stream().map(this::checkBlockNotFinalized))
+              .thenApply(__ -> restoreStore(maybeData.orElseThrow()));
+        });
+  }
 
-              final OnDiskStoreData data = maybeData.get();
-
-              final UpdatableStore store =
-                  StoreBuilder.create()
-                      .metricsSystem(metricsSystem)
-                      .specProvider(spec)
-                      .onDiskStoreData(data)
-                      .asyncRunner(asyncRunner)
-                      .blockProvider(blockProvider)
-                      .executionPayloadProvider(executionPayloadProvider)
-                      .blindedExecutionPayloadProvider(blindedExecutionPayloadProvider)
-                      .stateProvider(stateProvider)
-                      .storeConfig(storeConfig)
-                      .build();
-              setStore(store);
-              STATUS_LOG.finishInitializingChainData();
-              return this;
-            });
+  private RecentChainData restoreStore(final OnDiskStoreData data) {
+    final UpdatableStore store =
+        StoreBuilder.create()
+            .metricsSystem(metricsSystem)
+            .specProvider(spec)
+            .onDiskStoreData(data)
+            .asyncRunner(asyncRunner)
+            .blockProvider(blockProvider)
+            .executionPayloadProvider(executionPayloadProvider)
+            .blindedExecutionPayloadProvider(blindedExecutionPayloadProvider)
+            .stateProvider(stateProvider)
+            .storeConfig(storeConfig)
+            .build();
+    setStore(store);
+    STATUS_LOG.finishInitializingChainData();
+    return this;
   }
 
   /**
@@ -221,24 +219,17 @@ public class StorageBackedRecentChainData extends RecentChainData {
    * the wrong chain. Blocks the database no longer indexes (pruned, or before a checkpoint sync
    * anchor) can't be checked here.
    */
-  private SafeFuture<Void> checkDenylistedBlocksNotFinalized() {
-    return SafeFuture.allOfFailFast(
-        storeConfig.getBlockRootDenylist().stream()
-            .<SafeFuture<?>>map(
-                blockRoot ->
-                    storageQueryChannel
-                        .getFinalizedSlotByBlockRoot(blockRoot)
-                        .thenAccept(
-                            maybeSlot ->
-                                maybeSlot.ifPresent(
-                                    slot -> {
-                                      throw new InvalidConfigurationException(
-                                          String.format(
-                                              "Denylisted block %s at slot %s is already"
-                                                  + " finalized. Resync from a checkpoint that"
-                                                  + " does not include it.",
-                                              blockRoot, slot));
-                                    }))));
+  private SafeFuture<Void> checkBlockNotFinalized(final Bytes32 blockRoot) {
+    return storageQueryChannel
+        .getFinalizedSlotByBlockRoot(blockRoot)
+        .thenAccept(
+            slot -> {
+              if (slot.isPresent()) {
+                throw new InvalidConfigurationException(
+                    "Denylisted block %s at slot %s is already finalized. Resync from a checkpoint that does not include it."
+                        .formatted(blockRoot, slot.orElseThrow()));
+              }
+            });
   }
 
   private SafeFuture<Optional<OnDiskStoreData>> requestInitialStore() {

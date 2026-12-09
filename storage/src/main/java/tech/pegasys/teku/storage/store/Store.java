@@ -472,10 +472,10 @@ class Store extends CacheableStore {
       }
     }
 
-    // A checkpoint-synced anchor's parent is neither replayed nor, until backfill reaches it, in
-    // the finalized index, so check it directly. Older ancestors are not caught here; a restart
-    // detects them once backfill has indexed them. Genesis has no parent: its zero parent root is
-    // only a placeholder.
+    // Checkpoint sync trusts the supplied checkpoint to be on a chain with no denylisted ancestor;
+    // we don't scan the checkpoint state's historical block roots to establish that. Check the
+    // anchor's parent directly because its root is known even before backfill indexes it.
+    // Genesis has no parent: its zero parent root is only a placeholder.
     if (!finalizedAnchor.isGenesis()
         && blockRootDenylist.contains(finalizedAnchor.getParentRoot())) {
       throw new InvalidConfigurationException(

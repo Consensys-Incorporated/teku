@@ -24,6 +24,7 @@ import java.util.Optional;
 import java.util.Set;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.dataproviders.lookup.BlockProvider;
 import tech.pegasys.teku.dataproviders.lookup.EarliestBlobSidecarSlotProvider;
 import tech.pegasys.teku.dataproviders.lookup.StateAndBlockSummaryProvider;
@@ -31,7 +32,10 @@ import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.StateAndBlockSummary;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
@@ -45,6 +49,7 @@ import tech.pegasys.teku.storage.api.GloasForkChoiceRebuildData;
 import tech.pegasys.teku.storage.api.OnDiskStoreData;
 import tech.pegasys.teku.storage.api.StoredBlockMetadata;
 
+@TestSpecContext(milestone = {SpecMilestone.DENEB, SpecMilestone.GLOAS})
 class StoreBuilderTest {
 
   private final Spec spec = TestSpecFactory.createMinimalDeneb();
@@ -176,19 +181,20 @@ class StoreBuilderTest {
         .isEqualTo(latestBid.getParentBlockHash());
   }
 
-  @Test
-  void build_shouldLeaveOutDenylistedBlockAndDescendants() {
-    final SignedBlockAndState genesis = chainBuilder.generateGenesis();
-    final ChainBuilder forkBuilder = chainBuilder.fork();
-    final SignedBlockAndState block1 = chainBuilder.generateBlockAtSlot(1);
-    final SignedBlockAndState block2 = chainBuilder.generateBlockAtSlot(2);
+  @TestTemplate
+  void build_shouldLeaveOutDenylistedBlockAndDescendants(final SpecContext context) {
+    final ChainBuilder canonicalBuilder = ChainBuilder.create(context.getSpec());
+    final SignedBlockAndState genesis = canonicalBuilder.generateGenesis();
+    final ChainBuilder forkBuilder = canonicalBuilder.fork();
+    final SignedBlockAndState block1 = canonicalBuilder.generateBlockAtSlot(1);
+    final SignedBlockAndState block2 = canonicalBuilder.generateBlockAtSlot(2);
     final SignedBlockAndState forkBlock2 = forkBuilder.generateBlockAtSlot(2);
     final SignedBlockAndState forkBlock3 = forkBuilder.generateBlockAtSlot(3);
     final Checkpoint genesisCheckpoint = new Checkpoint(UInt64.ZERO, genesis.getRoot());
 
     final UpdatableStore store =
         restoreStore(
-            spec,
+            context.getSpec(),
             genesis,
             genesisCheckpoint,
             Set.of(forkBlock2.getRoot()),
@@ -199,29 +205,6 @@ class StoreBuilderTest {
     assertThat(store.containsBlock(block2.getRoot())).isTrue();
     assertThat(store.containsBlock(forkBlock2.getRoot())).isFalse();
     assertThat(store.containsBlock(forkBlock3.getRoot())).isFalse();
-  }
-
-  @Test
-  void build_shouldLeaveOutAllGloasNodesOfDenylistedBlockAndDescendants() {
-    final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
-    final ChainBuilder gloasChainBuilder = ChainBuilder.create(gloasSpec);
-    final SignedBlockAndState genesis = gloasChainBuilder.generateGenesis();
-    final SignedBlockAndState block1 = gloasChainBuilder.generateBlockAtSlot(1);
-    final SignedBlockAndState block2 = gloasChainBuilder.generateBlockAtSlot(2);
-    final SignedBlockAndState block3 = gloasChainBuilder.generateBlockAtSlot(3);
-    final Checkpoint genesisCheckpoint = new Checkpoint(UInt64.ZERO, genesis.getRoot());
-
-    final UpdatableStore store =
-        restoreStore(
-            gloasSpec,
-            genesis,
-            genesisCheckpoint,
-            Set.of(block2.getRoot()),
-            List.of(block1, block2, block3));
-
-    assertThat(store.containsBlock(block1.getRoot())).isTrue();
-    assertThat(store.containsBlock(block2.getRoot())).isFalse();
-    assertThat(store.containsBlock(block3.getRoot())).isFalse();
   }
 
   @Test

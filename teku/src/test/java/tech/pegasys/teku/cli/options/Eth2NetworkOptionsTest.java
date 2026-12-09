@@ -265,16 +265,7 @@ class Eth2NetworkOptionsTest extends AbstractBeaconNodeCommandTest {
 
   @Test
   void shouldAddBlockRootDenylistToNetworkDefaults() {
-    final Bytes32 root = Bytes32.fromHexString("0x01");
-    final TekuConfiguration config =
-        getTekuConfigurationFromArguments(
-            "--network", "holesky", "--Xblock-root-denylist", root.toHexString());
-    assertThat(config.eth2NetworkConfiguration().getBlockRootDenylist())
-        .hasSize(3)
-        .contains(
-            root,
-            Bytes32.fromHexString(
-                "0xbdca18a873aec3c8d4b4461c4de229a36211175af8277d14ed287f913723712d"));
+    assertHoleskyDenylistWithAdditionalRoot("holesky");
   }
 
   @Test
@@ -285,10 +276,14 @@ class Eth2NetworkOptionsTest extends AbstractBeaconNodeCommandTest {
         getClass().getResourceAsStream("/tech/pegasys/teku/spec/config/configs/holesky.yaml")) {
       Files.copy(holeskyConfig, configFile);
     }
+    assertHoleskyDenylistWithAdditionalRoot(configFile.toString());
+  }
+
+  private void assertHoleskyDenylistWithAdditionalRoot(final String network) {
     final Bytes32 root = Bytes32.fromHexString("0x01");
     final TekuConfiguration config =
         getTekuConfigurationFromArguments(
-            "--network", configFile.toString(), "--Xblock-root-denylist", root.toHexString());
+            "--network", network, "--Xblock-root-denylist", root.toHexString());
     final Bytes32[] expected = {
       root,
       Bytes32.fromHexString("0xbdca18a873aec3c8d4b4461c4de229a36211175af8277d14ed287f913723712d"),
