@@ -16,10 +16,7 @@ package tech.pegasys.teku.cli.subcommand;
 import static tech.pegasys.teku.infrastructure.logging.SubCommandLogger.SUB_COMMAND_LOG;
 import static tech.pegasys.teku.service.serviceutils.layout.DataConfig.DEFAULT_DATA_PATH;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.Charset;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,7 +24,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Callable;
 import picocli.CommandLine;
-import picocli.CommandLine.Help.Visibility;
 import tech.pegasys.teku.cli.converter.PicoCliVersionProvider;
 import tech.pegasys.teku.service.serviceutils.layout.DataConfig;
 import tech.pegasys.teku.service.serviceutils.layout.DataDirLayout;
@@ -64,15 +60,6 @@ public class ClearDatabaseCommand implements Callable<Integer> {
       arity = "1")
   private Path dataBeaconPath;
 
-  @CommandLine.Option(
-      names = {"--yes"},
-      paramLabel = "<BOOLEAN>",
-      showDefaultValue = Visibility.ALWAYS,
-      description = "Delete without asking for confirmation",
-      fallbackValue = "true",
-      arity = "0..1")
-  private boolean yes = false;
-
   @Override
   public Integer call() {
     final Path beaconDataDirectory =
@@ -95,22 +82,15 @@ public class ClearDatabaseCommand implements Callable<Integer> {
       if (isInUse(databaseFiles)) {
         return 1;
       }
-
       displayFiles(files);
-      if (!yes && !confirm()) {
-        SUB_COMMAND_LOG.display("Operation cancelled. Nothing was deleted.");
-        return 0;
-      }
-      // Teku may have been started while waiting for confirmation
-      if (isInUse(databaseFiles)) {
-        return 1;
-      }
-
-      databaseFiles.delete();
-    } catch (final AccessDeniedException e) {
-      SUB_COMMAND_LOG.error(
-          "Permission denied: " + e.getFile() + ". Run clear-database as the user that runs Teku.");
+    } catch (final IOException e) {
+      SUB_COMMAND_LOG.error(describeFailure(e));
+      SUB_COMMAND_LOG.error("Nothing was deleted.");
       return 1;
+    }
+
+    try {
+      databaseFiles.delete();
     } catch (final IOException e) {
       SUB_COMMAND_LOG.error(describeFailure(e));
       SUB_COMMAND_LOG.error(
@@ -136,7 +116,7 @@ public class ClearDatabaseCommand implements Callable<Integer> {
   }
 
   private void displayFiles(final List<Path> files) throws IOException {
-    SUB_COMMAND_LOG.display("The following will be deleted:");
+    SUB_COMMAND_LOG.display("Deleting:");
     for (final Path file : files) {
       SUB_COMMAND_LOG.display(" - " + file);
     }
@@ -157,10 +137,14 @@ public class ClearDatabaseCommand implements Callable<Integer> {
     SUB_COMMAND_LOG.display(
         "Kept: the node identity (kvstore), a generated execution engine JWT secret, "
             + "validator data and slashing protection.");
-    SUB_COMMAND_LOG.display("Teku must not be running while the database is cleared.");
   }
 
   private static String describeFailure(final IOException e) {
+    if (e instanceof AccessDeniedException accessDenied) {
+      return "Permission denied: "
+          + accessDenied.getFile()
+          + ". Run clear-database as the user that runs Teku.";
+    }
     // Deletion reports each file it could not delete as a suppressed exception
     final StringBuilder message =
         new StringBuilder("Failed to clear the database: ").append(e.getMessage());
@@ -168,13 +152,5 @@ public class ClearDatabaseCommand implements Callable<Integer> {
       message.append(System.lineSeparator()).append("  ").append(suppressed);
     }
     return message.toString();
-  }
-
-  private boolean confirm() throws IOException {
-    SUB_COMMAND_LOG.display("Delete these files (yes/no)?");
-    final BufferedReader reader =
-        new BufferedReader(new InputStreamReader(System.in, Charset.defaultCharset()));
-    final String answer = reader.readLine();
-    return answer != null && answer.trim().equalsIgnoreCase("yes");
   }
 }

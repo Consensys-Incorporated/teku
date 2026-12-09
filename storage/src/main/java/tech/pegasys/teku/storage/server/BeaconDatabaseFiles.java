@@ -30,6 +30,7 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
@@ -115,11 +116,13 @@ public class BeaconDatabaseFiles {
    * the file behind when they close it.
    *
    * @return the {@code LOCK} file of the first database directory that is in use
+   * @throws AccessDeniedException if a {@code LOCK} file cannot be reached or opened, so it cannot
+   *     be determined whether its database is in use
    */
   public Optional<Path> findLockedDatabase() throws IOException {
     for (final String databaseDirectory : DATABASE_DIRECTORIES) {
       final Path lockFile = beaconDataDirectory.resolve(databaseDirectory).resolve(LOCK_FILENAME);
-      if (Files.exists(lockFile) && isLocked(lockFile)) {
+      if (isLocked(lockFile)) {
         return Optional.of(lockFile);
       }
     }
@@ -168,6 +171,8 @@ public class BeaconDatabaseFiles {
   }
 
   private static boolean isLocked(final Path lockFile) throws IOException {
+    // Opened without checking first that it exists: an existence check reports false when the
+    // database directory cannot be searched, which would let a database in use be deleted.
     // The lock is released before returning: an open file cannot be deleted on Windows.
     try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.WRITE)) {
       final FileLock lock = channel.tryLock();
@@ -175,6 +180,9 @@ public class BeaconDatabaseFiles {
         return true;
       }
       lock.release();
+      return false;
+    } catch (final NoSuchFileException e) {
+      // No database directory, or a database that has never been opened
       return false;
     } catch (final OverlappingFileLockException e) {
       // Held by this process

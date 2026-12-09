@@ -175,6 +175,26 @@ class BeaconDatabaseFilesTest {
   }
 
   @Test
+  @DisabledOnOs(WINDOWS)
+  void findLockedDatabase_shouldFailWhenDatabaseDirectoryCannotBeSearched() throws IOException {
+    final Path lockFile = createLockFile("db");
+    final Path dbDir = beaconDir.resolve("db");
+    final Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(dbDir);
+    Files.setPosixFilePermissions(dbDir, Set.of());
+    try {
+      assumeFalse(Files.exists(lockFile), "permissions are not enforced");
+      final BeaconDatabaseFiles databaseFiles =
+          BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir);
+
+      assertThatThrownBy(databaseFiles::findLockedDatabase)
+          .isInstanceOf(AccessDeniedException.class)
+          .hasMessageContaining(lockFile.toString());
+    } finally {
+      Files.setPosixFilePermissions(dbDir, permissions);
+    }
+  }
+
+  @Test
   void findLockedDatabase_shouldBeEmptyWithoutDatabase() throws IOException {
     Files.createDirectory(beaconDir.resolve("db"));
 
