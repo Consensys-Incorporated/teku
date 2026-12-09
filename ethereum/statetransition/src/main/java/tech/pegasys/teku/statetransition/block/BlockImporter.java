@@ -14,10 +14,9 @@
 package tech.pegasys.teku.statetransition.block;
 
 import com.google.common.annotations.VisibleForTesting;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.CheckReturnValue;
 import org.apache.logging.log4j.LogManager;
@@ -25,7 +24,6 @@ import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
-import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.logging.EventLogger;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.subscribers.Subscribers;
@@ -55,6 +53,7 @@ public class BlockImporter {
   private final ForkChoice forkChoice;
   private final WeakSubjectivityValidator weakSubjectivityValidator;
   private final ExecutionLayerChannel executionLayer;
+  private final Set<Bytes32> blockRootDenylist;
 
   private final Subscribers<VerifiedBlockAttestationListener> attestationSubscribers =
       Subscribers.create(true);
@@ -80,6 +79,26 @@ public class BlockImporter {
       final ForkChoice forkChoice,
       final WeakSubjectivityValidator weakSubjectivityValidator,
       final ExecutionLayerChannel executionLayer) {
+    this(
+        asyncRunner,
+        spec,
+        receivedBlockEventsChannelPublisher,
+        recentChainData,
+        forkChoice,
+        weakSubjectivityValidator,
+        executionLayer,
+        Set.of());
+  }
+
+  public BlockImporter(
+      final AsyncRunner asyncRunner,
+      final Spec spec,
+      final ReceivedBlockEventsChannel receivedBlockEventsChannelPublisher,
+      final RecentChainData recentChainData,
+      final ForkChoice forkChoice,
+      final WeakSubjectivityValidator weakSubjectivityValidator,
+      final ExecutionLayerChannel executionLayer,
+      final Set<Bytes32> blockRootDenylist) {
     this.asyncRunner = asyncRunner;
     this.spec = spec;
     this.receivedBlockEventsChannelPublisher = receivedBlockEventsChannelPublisher;
@@ -87,27 +106,15 @@ public class BlockImporter {
     this.forkChoice = forkChoice;
     this.weakSubjectivityValidator = weakSubjectivityValidator;
     this.executionLayer = executionLayer;
-    if (spec.getGenesisSpecConfig()
-        .getGenesisForkVersion()
-        .equals(Bytes4.fromHexString("0x01017000"))) {
-      BAD_BLOCKS.addAll(
-          List.of(
-              // 3712292
-              Bytes32.fromHexString(
-                  "0xbdca18a873aec3c8d4b4461c4de229a36211175af8277d14ed287f913723712d"),
-              // 3711006
-              Bytes32.fromHexString(
-                  "0x2db899881ed8546476d0b92c6aa9110bea9a4cd0dbeb5519eb0ea69575f1f359")));
-      BAD_BLOCKS.forEach(badBlock -> LOG.warn("Bad block has been blacklisted: {}", badBlock));
-    }
+    this.blockRootDenylist = Set.copyOf(blockRootDenylist);
+    this.blockRootDenylist.forEach(
+        root -> LOG.warn("Block root {} is on the denylist and will not be imported", root));
   }
 
   @CheckReturnValue
   public SafeFuture<BlockImportResult> importBlock(final SignedBeaconBlock block) {
     return importBlock(block, Optional.empty(), BlockBroadcastValidator.NOOP);
   }
-
-  private static final List<Bytes32> BAD_BLOCKS = new ArrayList<>();
 
   @CheckReturnValue
   public SafeFuture<BlockImportResult> importBlock(
@@ -121,11 +128,11 @@ public class BlockImporter {
           block::toLogString);
       return SafeFuture.completedFuture(BlockImportResult.knownBlock(block, knownOptimistic.get()));
     }
-    if (BAD_BLOCKS.contains(block.getRoot())) {
-      LOG.info("Avoiding bad block from Electra holesky upgrade.");
+    if (blockRootDenylist.contains(block.getRoot())) {
+      LOG.warn("Refusing to import denylisted block {}", block.toLogString());
       return SafeFuture.completedFuture(
           BlockImportResult.failedStateTransition(
-              new Exception("Block was on blacklist and will not be imported.")));
+              new IllegalStateException("Block root is on the denylist and will not be imported")));
     }
 
     if (!weakSubjectivityValidator.isBlockValid(block, getForkChoiceStrategy())) {

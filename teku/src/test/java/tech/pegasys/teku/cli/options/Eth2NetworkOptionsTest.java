@@ -240,6 +240,44 @@ class Eth2NetworkOptionsTest extends AbstractBeaconNodeCommandTest {
   }
 
   @Test
+  void shouldHaveEmptyBlockRootDenylistByDefault() {
+    final TekuConfiguration config = getTekuConfigurationFromArguments();
+    assertThat(config.eth2NetworkConfiguration().getBlockRootDenylist()).isEmpty();
+  }
+
+  @Test
+  void shouldLoadBlockRootDenylist() {
+    final Bytes32 root1 = Bytes32.fromHexString("0x01");
+    final Bytes32 root2 = Bytes32.fromHexString("0x02");
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments(
+            "--Xblock-root-denylist", root1.toHexString() + "," + root2.toHexString());
+    assertThat(config.eth2NetworkConfiguration().getBlockRootDenylist())
+        .containsExactlyInAnyOrder(root1, root2);
+  }
+
+  @Test
+  void shouldAddBlockRootDenylistToNetworkDefaults() {
+    final Bytes32 root = Bytes32.fromHexString("0x01");
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments(
+            "--network", "holesky", "--Xblock-root-denylist", root.toHexString());
+    assertThat(config.eth2NetworkConfiguration().getBlockRootDenylist())
+        .hasSize(3)
+        .contains(
+            root,
+            Bytes32.fromHexString(
+                "0xbdca18a873aec3c8d4b4461c4de229a36211175af8277d14ed287f913723712d"));
+  }
+
+  @Test
+  void shouldRejectInvalidBlockRootDenylistEntry() {
+    assertThrows(
+        AssertionError.class,
+        () -> getTekuConfigurationFromArguments("--Xblock-root-denylist", "0x1234"));
+  }
+
+  @Test
   void shouldMergeTransitionsOverrideContainsMainnetTransitionByDefault() {
     final TekuConfiguration config = getTekuConfigurationFromArguments();
     assertThat(config.eth2NetworkConfiguration().getTotalTerminalDifficultyOverride())

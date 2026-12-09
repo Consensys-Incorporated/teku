@@ -25,6 +25,7 @@ import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.junit.jupiter.api.BeforeEach;
@@ -143,6 +144,26 @@ public class BlockImporterTest {
     final BlockImportResult result = blockImporter.importBlock(block.getBlock()).get();
     assertWeakSubjectivityWasChecked();
     assertSuccessfulResult(result);
+  }
+
+  @Test
+  public void importBlock_denylistedBlockIsRefused() throws Exception {
+    final SignedBlockAndState block = otherChainBuilder.generateBlockAtSlot(UInt64.ONE);
+    localChainUpdater.setCurrentSlot(UInt64.ONE);
+    final BlockImporter blockImporter =
+        new BlockImporter(
+            asyncRunner,
+            spec,
+            receivedBlockEventsChannelPublisher,
+            recentChainData,
+            forkChoice,
+            weakSubjectivityValidator,
+            ExecutionLayerChannel.NOOP,
+            Set.of(block.getRoot()));
+
+    final BlockImportResult result = blockImporter.importBlock(block.getBlock()).get();
+    assertImportFailed(result, FailureReason.FAILED_STATE_TRANSITION);
+    assertThat(recentChainData.containsBlock(block.getRoot())).isFalse();
   }
 
   @Test
