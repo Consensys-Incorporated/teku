@@ -505,6 +505,24 @@ public class StatusLogger {
             Color.YELLOW));
   }
 
+  public void warnUnfinalizedInitialState(final UInt64 anchorEpoch, final UInt64 currentEpoch) {
+    log.warn(
+        print(
+            String.format(
+                "The initial state at epoch %s is too recent to be finalized (current epoch %s). Starting from it "
+                    + "as if it was finalized (--Xinitial-state-unfinalized-enabled), which is considered UNSAFE.",
+                anchorEpoch, currentEpoch),
+            Color.YELLOW));
+    if (anchorEpoch.isGreaterThanOrEqualTo(currentEpoch)) {
+      log.warn(
+          print(
+              String.format(
+                  "Until epoch %s starts, Teku peers will reject the finalized checkpoint of this node and ban it.",
+                  anchorEpoch.plus(1)),
+              Color.YELLOW));
+    }
+  }
+
   public void warnJwtSecretFileReadableByOthers(final Path jwtSecretFile) {
     log.warn(
         print(

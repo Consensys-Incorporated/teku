@@ -2701,7 +2701,12 @@ public class BeaconChainController extends Service implements BeaconChainControl
     initialAnchor.ifPresent(
         anchor -> {
           final UInt64 currentSlot = getCurrentSlot(anchor.getState().getGenesisTime());
-          wsInitializer.validateInitialAnchor(anchor, currentSlot, spec, maybeWsCalculator);
+          wsInitializer.validateInitialAnchor(
+              anchor,
+              currentSlot,
+              spec,
+              maybeWsCalculator,
+              networkConfiguration.getNetworkBoostrapConfig().isAllowUnfinalizedInitialState());
         });
 
     if (initialAnchor.isPresent()) {
