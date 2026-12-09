@@ -475,9 +475,9 @@ public class BatchSync implements Sync {
 
   /**
    * Handles an import which completed exceptionally, for example because it failed unexpectedly.
-   * The batch didn't import, so it is handled as any other failed import - importing state has to
-   * be released either way, otherwise the sync would wait forever for an import that already
-   * finished.
+   * The batch didn't import, so importing state has to be released, otherwise the sync would wait
+   * forever for an import that already finished. An exception may be a local bug, so it does not
+   * prove the peer sent bad data: the batches are contested and re-downloaded, not marked invalid.
    */
   private void onImportFailed(final Batch importedBatch, final Throwable error) {
     eventThread.checkOnEventThread();
@@ -487,7 +487,7 @@ public class BatchSync implements Sync {
     }
     // an import should never fail exceptionally, so make it visible rather than only retrying
     LOG.warn("Import of batch {} failed unexpectedly", importedBatch, error);
-    onImportComplete(BatchImportResult.IMPORT_FAILED, importedBatch);
+    onImportComplete(BatchImportResult.IMPORT_ERRORED, importedBatch);
   }
 
   private void onImportComplete(
@@ -510,17 +510,22 @@ public class BatchSync implements Sync {
       return;
     }
 
-    if (result.isFailure()) {
+    if (result.isFailure() || result == BatchImportResult.IMPORT_ERRORED) {
       // The imported batch failed. If a block in it is itself invalid, batches chained after it
       // build on a provably invalid block, which an honest peer would never have. Otherwise the
       // failure may come from data only the imported batch's peer supplied (sidecars, payload
       // envelopes), so the chained batches' peers are not proven at fault: discard them with a
-      // small penalty.
+      // small penalty. If the import threw, no peer is proven at fault, so every chained batch,
+      // the imported one included, is contested; leaving the followers confirmed would let them
+      // import ahead of the re-downloaded batch and fail on an unknown parent.
       for (Batch batch : activeBatches.batchesAfterInclusive(importedBatch)) {
         if (!batch.isFirstBlockConfirmed()) {
           break;
         }
-        if (batch.equals(importedBatch)) {
+        if (result == BatchImportResult.IMPORT_ERRORED) {
+          LOG.debug("Marking batch {} as contested because its import errored", batch);
+          batch.markAsContested();
+        } else if (batch.equals(importedBatch)) {
           LOG.debug("Marking batch {} as invalid because it failed to import", batch);
           batch.markAsInvalid();
         } else if (result == BatchImportResult.INVALID_BLOCK) {

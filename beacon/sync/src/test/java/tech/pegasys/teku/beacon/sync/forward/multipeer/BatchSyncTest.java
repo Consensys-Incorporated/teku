@@ -173,7 +173,7 @@ class BatchSyncTest {
   }
 
   @Test
-  void shouldHandleImportCompletingExceptionallyAsFailedImport() {
+  void shouldContestBatchesWhenImportCompletesExceptionally() {
     final SignedBlockAndState block5 = chainBuilder.generateBlockAtSlot(5);
     final SignedBlockAndState block26 = chainBuilder.generateBlockAtSlot(26);
     final SafeFuture<SyncResult> syncResult = sync.syncToChain(targetChain);
@@ -186,9 +186,10 @@ class BatchSyncTest {
 
     importResult.completeExceptionally(new RuntimeException("Import blew up"));
 
-    // Treated as a failed import: the imported batch is invalid and the batch chained after it is
-    // contested, and both get re-requested
-    batches.assertMarkedInvalid(batch0);
+    // An exception may be a local bug, so no peer is proven at fault: both batches are contested
+    // and re-requested, and neither is marked invalid
+    batches.assertNotMarkedInvalid(batch0);
+    batches.assertMarkedContested(batch0);
     batches.assertNotMarkedInvalid(batch1);
     batches.assertMarkedContested(batch1);
     assertThat(syncResult).isNotDone();
