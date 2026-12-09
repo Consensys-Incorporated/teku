@@ -247,7 +247,8 @@ public class StorageService extends Service implements StorageServiceFacade {
                   new BatchingVoteUpdateChannel(
                       chainStorage,
                       new AsyncRunnerEventThread(
-                          "batch-vote-updater", serviceConfig.getAsyncRunnerFactory()));
+                          "batch_vote_updater", serviceConfig.getAsyncRunnerFactory()));
+              batchingVoteUpdateChannel.start();
 
               eventChannels.subscribe(
                   CombinedStorageChannel.class,
@@ -331,6 +332,10 @@ public class StorageService extends Service implements StorageServiceFacade {
   @Override
   protected SafeFuture<?> doStop() {
     return SafeFuture.allOf(
+            // Write the latest votes before the database closes, for fork choice after a restart
+            Optional.ofNullable(batchingVoteUpdateChannel)
+                .map(BatchingVoteUpdateChannel::stop)
+                .orElse(SafeFuture.COMPLETE),
             blockPruner.map(BlockPruner::stop).map(SafeFuture::toVoid).orElse(SafeFuture.COMPLETE),
             blobsPruner
                 .map(BlobSidecarPruner::stop)

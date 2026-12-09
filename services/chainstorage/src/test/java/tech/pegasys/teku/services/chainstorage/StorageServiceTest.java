@@ -25,6 +25,7 @@ import static org.mockito.Mockito.when;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Optional;
 import org.hyperledger.besu.metrics.noop.NoOpMetricsSystem;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
@@ -33,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -45,7 +47,9 @@ import tech.pegasys.teku.service.serviceutils.layout.DataDirLayout;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
+import tech.pegasys.teku.spec.datastructures.forkchoice.VoteTracker;
 import tech.pegasys.teku.storage.api.SidecarArchivePrunableChannel;
+import tech.pegasys.teku.storage.api.VoteUpdateChannel;
 import tech.pegasys.teku.storage.server.DatabaseVersion;
 import tech.pegasys.teku.storage.server.StateStorageMode;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
@@ -61,6 +65,7 @@ class StorageServiceTest {
   private final Eth1Address eth1DepositContract = mock(Eth1Address.class);
   private final Spec spec = mock(Spec.class);
   private final EventChannels eventChannels = mock(EventChannels.class);
+  private final StubAsyncRunnerFactory asyncRunnerFactory = new StubAsyncRunnerFactory();
   private StorageService storageService;
 
   @BeforeEach
@@ -84,7 +89,6 @@ class StorageServiceTest {
     when(eventChannels.subscribe(any(), any())).thenReturn(eventChannels);
     when(serviceConfig.getEventChannels()).thenReturn(eventChannels);
 
-    final StubAsyncRunnerFactory asyncRunnerFactory = new StubAsyncRunnerFactory();
     when(serviceConfig.getAsyncRunnerFactory()).thenReturn(asyncRunnerFactory);
 
     final StubAsyncRunner stubAsyncRunner = new StubAsyncRunner();
@@ -179,6 +183,23 @@ class StorageServiceTest {
         .subscribe(
             eq(SidecarArchivePrunableChannel.class),
             eq(storageService.getDataColumnSidecarPruner().get()));
+  }
+
+  @Test
+  void shouldWriteVoteUpdates() {
+    when(storageConfiguration.getDataStorageMode()).thenReturn(StateStorageMode.PRUNE);
+    assertThat(storageService.doStart()).isCompleted();
+    final ArgumentCaptor<VoteUpdateChannel> voteUpdateChannel =
+        ArgumentCaptor.forClass(VoteUpdateChannel.class);
+    verify(eventChannels).subscribe(eq(VoteUpdateChannel.class), voteUpdateChannel.capture());
+    assertThat(asyncRunnerFactory.getStubAsyncRunners())
+        .noneMatch(StubAsyncRunner::hasDelayedActions);
+
+    voteUpdateChannel.getValue().onVotesUpdated(Map.of(UInt64.ONE, VoteTracker.DEFAULT));
+
+    // The write is queued on the vote thread, which drops it if it was never started
+    assertThat(asyncRunnerFactory.getStubAsyncRunners())
+        .anyMatch(StubAsyncRunner::hasDelayedActions);
   }
 
   @Test
