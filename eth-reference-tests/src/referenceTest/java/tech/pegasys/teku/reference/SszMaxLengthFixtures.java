@@ -117,7 +117,32 @@ public class SszMaxLengthFixtures {
               "gloas - mainnet - sanity/blocks - invalid_too_many_deposits",
               "gloas - mainnet - sanity/blocks - invalid_too_many_payload_attestations",
               "gloas - mainnet - sanity/blocks - invalid_too_many_proposer_slashings",
-              "gloas - mainnet - sanity/blocks - invalid_too_many_voluntary_exits"));
+              "gloas - mainnet - sanity/blocks - invalid_too_many_voluntary_exits",
+              "heze - mainnet - networking/gossip_beacon_block - gossip_beacon_block__reject_too_many_attestations",
+              "heze - mainnet - networking/gossip_beacon_block - gossip_beacon_block__reject_too_many_attester_slashings",
+              "heze - mainnet - networking/gossip_beacon_block - gossip_beacon_block__reject_too_many_bls_to_execution_changes",
+              "heze - mainnet - networking/gossip_beacon_block - gossip_beacon_block__reject_too_many_parent_builder_deposit_requests",
+              "heze - mainnet - networking/gossip_beacon_block - gossip_beacon_block__reject_too_many_parent_builder_exit_requests",
+              "heze - mainnet - networking/gossip_beacon_block - gossip_beacon_block__reject_too_many_parent_consolidation_requests",
+              "heze - mainnet - networking/gossip_beacon_block - gossip_beacon_block__reject_too_many_parent_withdrawal_requests",
+              "heze - mainnet - networking/gossip_beacon_block - gossip_beacon_block__reject_too_many_payload_attestations",
+              "heze - mainnet - networking/gossip_beacon_block - gossip_beacon_block__reject_too_many_proposer_slashings",
+              "heze - mainnet - networking/gossip_beacon_block - gossip_beacon_block__reject_too_many_voluntary_exits",
+              "heze - mainnet - networking/gossip_execution_payload_envelope - gossip_execution_payload_envelope__reject_too_many_builder_deposit_requests",
+              "heze - mainnet - networking/gossip_execution_payload_envelope - gossip_execution_payload_envelope__reject_too_many_builder_exit_requests",
+              "heze - mainnet - networking/gossip_execution_payload_envelope - gossip_execution_payload_envelope__reject_too_many_consolidation_requests",
+              "heze - mainnet - networking/gossip_execution_payload_envelope - gossip_execution_payload_envelope__reject_too_many_withdrawal_requests",
+              "heze - mainnet - networking/gossip_execution_payload_envelope - gossip_execution_payload_envelope__reject_too_many_withdrawals",
+              "heze - mainnet - operations/parent_execution_payload - invalid_too_many_builder_deposit_requests",
+              "heze - mainnet - operations/parent_execution_payload - invalid_too_many_builder_exit_requests",
+              "heze - mainnet - operations/parent_execution_payload - invalid_too_many_consolidation_requests",
+              "heze - mainnet - operations/parent_execution_payload - invalid_too_many_withdrawal_requests",
+              "heze - mainnet - sanity/blocks - invalid_too_many_attestations",
+              "heze - mainnet - sanity/blocks - invalid_too_many_attester_slashings",
+              "heze - mainnet - sanity/blocks - invalid_too_many_bls_to_execution_changes",
+              "heze - mainnet - sanity/blocks - invalid_too_many_payload_attestations",
+              "heze - mainnet - sanity/blocks - invalid_too_many_proposer_slashings",
+              "heze - mainnet - sanity/blocks - invalid_too_many_voluntary_exits"));
 
   private final Set<String> fixtures;
 
