@@ -254,6 +254,8 @@ class Eth2NetworkOptionsTest extends AbstractBeaconNodeCommandTest {
             "--Xblock-root-denylist", root1.toHexString() + "," + root2.toHexString());
     assertThat(config.eth2NetworkConfiguration().getBlockRootDenylist())
         .containsExactlyInAnyOrder(root1, root2);
+    assertThat(config.beaconChain().storeConfig().getBlockRootDenylist())
+        .containsExactlyInAnyOrder(root1, root2);
   }
 
   @Test

@@ -18,13 +18,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 import static tech.pegasys.teku.infrastructure.async.SyncAsyncRunner.SYNC_RUNNER;
 
 import java.io.IOException;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.dataproviders.lookup.BlindedExecutionPayloadProvider;
 import tech.pegasys.teku.dataproviders.lookup.BlockProvider;
@@ -35,6 +38,7 @@ import tech.pegasys.teku.dataproviders.lookup.SingleBlockProvider;
 import tech.pegasys.teku.dataproviders.lookup.StateAndBlockSummaryProvider;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -316,6 +320,66 @@ public class StorageBackedRecentChainDataTest {
     verify(storageQueryChannel).onStoreRequest();
 
     assertThat(client).isCompletedExceptionally();
+  }
+
+  @Test
+  public void storageBackedClient_shouldFailWhenDenylistedBlockIsFinalized() {
+    final Bytes32 denylistedRoot = Bytes32.fromHexString("0x01");
+    when(storageQueryChannel.onStoreRequest())
+        .thenReturn(
+            SafeFuture.completedFuture(
+                Optional.of(
+                    StoreBuilder.forkChoiceStoreBuilder(
+                        spec, AnchorPoint.fromGenesisState(spec, initialState), UInt64.ZERO))));
+    when(storageQueryChannel.getFinalizedSlotByBlockRoot(denylistedRoot))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(UInt64.valueOf(5))));
+
+    final SafeFuture<RecentChainData> client =
+        createWithStoreConfig(
+            StoreConfig.builder().blockRootDenylist(Set.of(denylistedRoot)).build());
+
+    assertThatSafeFuture(client)
+        .isCompletedExceptionallyWith(InvalidConfigurationException.class)
+        .hasMessageContaining("already finalized");
+  }
+
+  @Test
+  public void storageBackedClient_shouldInitializeWhenDenylistedBlockIsNotFinalized() {
+    final Bytes32 denylistedRoot = Bytes32.fromHexString("0x01");
+    when(storageQueryChannel.onStoreRequest())
+        .thenReturn(
+            SafeFuture.completedFuture(
+                Optional.of(
+                    StoreBuilder.forkChoiceStoreBuilder(
+                        spec, AnchorPoint.fromGenesisState(spec, initialState), UInt64.ZERO))));
+    when(storageQueryChannel.getFinalizedSlotByBlockRoot(denylistedRoot))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+
+    final SafeFuture<RecentChainData> client =
+        createWithStoreConfig(
+            StoreConfig.builder().blockRootDenylist(Set.of(denylistedRoot)).build());
+
+    assertThat(client).isCompleted();
+    assertStoreInitialized(client.join());
+  }
+
+  private SafeFuture<RecentChainData> createWithStoreConfig(final StoreConfig storeConfig) {
+    return StorageBackedRecentChainData.create(
+        new StubMetricsSystem(),
+        storeConfig,
+        asyncRunner,
+        SingleBlockProvider.NOOP,
+        SingleBlobSidecarProvider.NOOP,
+        RecentlyValidatedDataColumnSlotProvider.NOOP,
+        ExecutionPayloadProvider.NOOP,
+        BlindedExecutionPayloadProvider.NOOP,
+        storageQueryChannel,
+        storageUpdateChannel,
+        voteUpdateChannel,
+        finalizedCheckpointChannel,
+        chainHeadChannel,
+        validatorIsConnectedProvider,
+        spec);
   }
 
   private void assertStoreInitialized(final RecentChainData client) {

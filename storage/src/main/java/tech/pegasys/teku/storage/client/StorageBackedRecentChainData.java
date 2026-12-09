@@ -31,6 +31,7 @@ import tech.pegasys.teku.dataproviders.lookup.SingleBlockProvider;
 import tech.pegasys.teku.dataproviders.lookup.StateAndBlockSummaryProvider;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.config.Constants;
 import tech.pegasys.teku.storage.api.ChainHeadChannel;
@@ -182,31 +183,62 @@ public class StorageBackedRecentChainData extends RecentChainData {
 
   private SafeFuture<RecentChainData> processStoreFuture(
       final SafeFuture<Optional<OnDiskStoreData>> storeFuture) {
-    return storeFuture.thenApply(
-        maybeData -> {
-          if (maybeData.isEmpty()) {
-            STATUS_LOG.emptyChainData();
-            return this;
-          }
+    return storeFuture
+        .thenCompose(
+            maybeData ->
+                maybeData.isEmpty()
+                    ? SafeFuture.completedFuture(maybeData)
+                    : checkDenylistedBlocksNotFinalized().thenApply(__ -> maybeData))
+        .thenApply(
+            maybeData -> {
+              if (maybeData.isEmpty()) {
+                STATUS_LOG.emptyChainData();
+                return this;
+              }
 
-          final OnDiskStoreData data = maybeData.get();
+              final OnDiskStoreData data = maybeData.get();
 
-          final UpdatableStore store =
-              StoreBuilder.create()
-                  .metricsSystem(metricsSystem)
-                  .specProvider(spec)
-                  .onDiskStoreData(data)
-                  .asyncRunner(asyncRunner)
-                  .blockProvider(blockProvider)
-                  .executionPayloadProvider(executionPayloadProvider)
-                  .blindedExecutionPayloadProvider(blindedExecutionPayloadProvider)
-                  .stateProvider(stateProvider)
-                  .storeConfig(storeConfig)
-                  .build();
-          setStore(store);
-          STATUS_LOG.finishInitializingChainData();
-          return this;
-        });
+              final UpdatableStore store =
+                  StoreBuilder.create()
+                      .metricsSystem(metricsSystem)
+                      .specProvider(spec)
+                      .onDiskStoreData(data)
+                      .asyncRunner(asyncRunner)
+                      .blockProvider(blockProvider)
+                      .executionPayloadProvider(executionPayloadProvider)
+                      .blindedExecutionPayloadProvider(blindedExecutionPayloadProvider)
+                      .stateProvider(stateProvider)
+                      .storeConfig(storeConfig)
+                      .build();
+              setStore(store);
+              STATUS_LOG.finishInitializingChainData();
+              return this;
+            });
+  }
+
+  /**
+   * A finalized block can't be left out of fork choice, so a denylisted one means the node is on
+   * the wrong chain. Blocks the database no longer indexes (pruned, or before a checkpoint sync
+   * anchor) can't be checked here.
+   */
+  private SafeFuture<Void> checkDenylistedBlocksNotFinalized() {
+    return SafeFuture.allOfFailFast(
+        storeConfig.getBlockRootDenylist().stream()
+            .<SafeFuture<?>>map(
+                blockRoot ->
+                    storageQueryChannel
+                        .getFinalizedSlotByBlockRoot(blockRoot)
+                        .thenAccept(
+                            maybeSlot ->
+                                maybeSlot.ifPresent(
+                                    slot -> {
+                                      throw new InvalidConfigurationException(
+                                          String.format(
+                                              "Denylisted block %s at slot %s is already"
+                                                  + " finalized. Resync from a checkpoint that"
+                                                  + " does not include it.",
+                                              blockRoot, slot));
+                                    }))));
   }
 
   private SafeFuture<Optional<OnDiskStoreData>> requestInitialStore() {

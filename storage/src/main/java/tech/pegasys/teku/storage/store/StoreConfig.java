@@ -17,6 +17,7 @@ import static com.google.common.base.Preconditions.checkArgument;
 
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 
@@ -37,6 +38,7 @@ public class StoreConfig {
   private final int checkpointStateCacheSize;
   private final int hotStatePersistenceFrequencyInEpochs;
   private final Optional<Bytes32> initialCanonicalBlockRoot;
+  private final Set<Bytes32> blockRootDenylist;
 
   private StoreConfig(
       final int stateCacheSize,
@@ -44,13 +46,15 @@ public class StoreConfig {
       final int checkpointStateCacheSize,
       final int hotStatePersistenceFrequencyInEpochs,
       final int epochStateCacheSize,
-      final Optional<Bytes32> initialCanonicalBlockRoot) {
+      final Optional<Bytes32> initialCanonicalBlockRoot,
+      final Set<Bytes32> blockRootDenylist) {
     this.stateCacheSize = stateCacheSize;
     this.blockCacheSize = blockCacheSize;
     this.checkpointStateCacheSize = checkpointStateCacheSize;
     this.hotStatePersistenceFrequencyInEpochs = hotStatePersistenceFrequencyInEpochs;
     this.epochStateCacheSize = epochStateCacheSize;
     this.initialCanonicalBlockRoot = initialCanonicalBlockRoot;
+    this.blockRootDenylist = blockRootDenylist;
   }
 
   public static Builder builder() {
@@ -85,6 +89,11 @@ public class StoreConfig {
     return initialCanonicalBlockRoot;
   }
 
+  /** Blocks that, with everything built on them, are left out when the store is restored. */
+  public Set<Bytes32> getBlockRootDenylist() {
+    return blockRootDenylist;
+  }
+
   @Override
   public boolean equals(final Object o) {
     if (this == o) {
@@ -99,7 +108,8 @@ public class StoreConfig {
         && blockCacheSize == that.blockCacheSize
         && checkpointStateCacheSize == that.checkpointStateCacheSize
         && hotStatePersistenceFrequencyInEpochs == that.hotStatePersistenceFrequencyInEpochs
-        && Objects.equals(initialCanonicalBlockRoot, that.initialCanonicalBlockRoot);
+        && Objects.equals(initialCanonicalBlockRoot, that.initialCanonicalBlockRoot)
+        && Objects.equals(blockRootDenylist, that.blockRootDenylist);
   }
 
   @Override
@@ -110,7 +120,8 @@ public class StoreConfig {
         blockCacheSize,
         checkpointStateCacheSize,
         hotStatePersistenceFrequencyInEpochs,
-        initialCanonicalBlockRoot);
+        initialCanonicalBlockRoot,
+        blockRootDenylist);
   }
 
   public static class Builder {
@@ -122,6 +133,7 @@ public class StoreConfig {
     private int hotStatePersistenceFrequencyInEpochs =
         DEFAULT_HOT_STATE_PERSISTENCE_FREQUENCY_IN_EPOCHS;
     private Optional<Bytes32> initialCanonicalBlockRoot = Optional.empty();
+    private Set<Bytes32> blockRootDenylist = Set.of();
 
     private Builder() {}
 
@@ -132,7 +144,13 @@ public class StoreConfig {
           checkpointStateCacheSize,
           hotStatePersistenceFrequencyInEpochs,
           epochStateCacheSize,
-          initialCanonicalBlockRoot);
+          initialCanonicalBlockRoot,
+          blockRootDenylist);
+    }
+
+    public Builder blockRootDenylist(final Set<Bytes32> blockRootDenylist) {
+      this.blockRootDenylist = Set.copyOf(blockRootDenylist);
+      return this;
     }
 
     public Builder stateCacheSize(final int stateCacheSize) {

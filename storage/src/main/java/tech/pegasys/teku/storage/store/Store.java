@@ -25,9 +25,11 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReadWriteLock;
@@ -51,6 +53,7 @@ import tech.pegasys.teku.dataproviders.lookup.StateAndBlockSummaryProvider;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.collections.LimitedMap;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.metrics.SettableGauge;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -374,7 +377,8 @@ class Store extends CacheableStore {
                 currentEpoch,
                 justifiedCheckpoint,
                 finalizedAnchor,
-                getInitialCanonicalBlockRoot(config, initialCanonicalBlockRoot)));
+                getInitialCanonicalBlockRoot(config, initialCanonicalBlockRoot),
+                config.getBlockRootDenylist()));
     return create(
         asyncRunner,
         metricsSystem,
@@ -417,9 +421,11 @@ class Store extends CacheableStore {
       final UInt64 currentEpoch,
       final Checkpoint justifiedCheckpoint,
       final AnchorPoint finalizedAnchor,
-      final Optional<Bytes32> initialCanonicalBlockRoot) {
+      final Optional<Bytes32> initialCanonicalBlockRoot,
+      final Set<Bytes32> blockRootDenylist) {
     final List<StoredBlockMetadata> blocks = new ArrayList<>(blockInfoByRoot.values());
     blocks.sort(Comparator.comparing(StoredBlockMetadata::getBlockSlot));
+    final Set<Bytes32> skippedBlockRoots = new HashSet<>();
     final ForkChoiceModelFactory forkChoiceModelFactory = new ForkChoiceModelFactory(spec);
     final BlockNodeVariantsIndex blockNodeIndex = new BlockNodeVariantsIndex();
     final ProtoArray protoArray =
@@ -434,6 +440,18 @@ class Store extends CacheableStore {
       if (block.getCheckpointEpochs().isEmpty()) {
         throw new IllegalStateException(
             "Incompatible database version detected. The data in this database is too old to be read by Teku. A re-sync will be required.");
+      }
+      // Blocks are sorted by slot, so a parent is always seen before its children
+      if (blockRootDenylist.contains(block.getBlockRoot())
+          || skippedBlockRoots.contains(block.getParentRoot())) {
+        skippedBlockRoots.add(block.getBlockRoot());
+        if (blockRootDenylist.contains(block.getBlockRoot())) {
+          LOG.warn(
+              "Leaving denylisted block {} at slot {} and its descendants out of fork choice",
+              block.getBlockRoot(),
+              block.getBlockSlot());
+        }
+        continue;
       }
       if (block.getBlockRoot().equals(finalizedAnchor.getRoot())) {
         // The finalized root is the rebuild anchor, not a normal replayed block. In Gloas there is
@@ -452,6 +470,25 @@ class Store extends CacheableStore {
             block,
             spec.isBlockProcessorOptimistic(block.getBlockSlot()));
       }
+    }
+
+    // A checkpoint-synced anchor's parent is neither replayed nor, until backfill reaches it, in
+    // the finalized index, so check it directly. Older ancestors are not caught here; a restart
+    // detects them once backfill has indexed them. Genesis has no parent: its zero parent root is
+    // only a placeholder.
+    if (!finalizedAnchor.isGenesis()
+        && blockRootDenylist.contains(finalizedAnchor.getParentRoot())) {
+      throw new InvalidConfigurationException(
+          String.format(
+              "The finalized anchor %s is a child of denylisted block %s. Resync from a checkpoint"
+                  + " that does not include it.",
+              finalizedAnchor.getRoot(), finalizedAnchor.getParentRoot()));
+    }
+    if (skippedBlockRoots.contains(finalizedAnchor.getRoot())
+        || skippedBlockRoots.contains(justifiedCheckpoint.getRoot())) {
+      throw new InvalidConfigurationException(
+          "A denylisted block is the finalized or justified block, or one of their ancestors, so it"
+              + " can't be left out. Resync from a checkpoint that does not include it.");
     }
 
     initialCanonicalBlockRoot.ifPresent(
