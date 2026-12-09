@@ -412,6 +412,14 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     if (!result.isAccept()) {
       return;
     }
+    // Gossip permits clock disparity, but only current-slot standalone votes affect fork choice.
+    if (!validatableMessage.isFromBlock()
+        && !validatableMessage
+            .getData()
+            .getSlot()
+            .equals(spec.getCurrentSlot(recentChainData.getStore()))) {
+      return;
+    }
     final IntSet ptcPositions =
         validatableMessage
             .getPayloadTimelinessCommitteePositions()

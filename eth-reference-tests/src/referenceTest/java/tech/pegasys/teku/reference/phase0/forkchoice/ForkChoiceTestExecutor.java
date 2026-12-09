@@ -82,6 +82,7 @@ import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyStore;
 import tech.pegasys.teku.spec.datastructures.forkchoice.VoteUpdater;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
+import tech.pegasys.teku.spec.datastructures.operations.IndexedPayloadAttestationLight;
 import tech.pegasys.teku.spec.datastructures.state.AnchorPoint;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -94,6 +95,7 @@ import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportRe
 import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayloadImportResult;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.logic.common.util.AttestationUtil;
+import tech.pegasys.teku.spec.logic.versions.gloas.util.AttestationUtilGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.statetransition.datacolumns.CurrentSlotProvider;
 import tech.pegasys.teku.statetransition.datacolumns.DasCustodyStand;
@@ -586,29 +588,50 @@ public class ForkChoiceTestExecutor implements TestExecutor {
                 .getPayloadAttestationMessageSchema());
     final ValidatablePayloadAttestationMessage validatablePayloadAttestationMessage =
         ValidatablePayloadAttestationMessage.fromNetwork(payloadAttestationMessage);
-    if (valid) {
-      final BeaconState state =
-          safeJoin(
-                  recentChainData.retrieveBlockState(
-                      new SlotAndBlockRoot(
-                          payloadAttestationMessage.getData().getSlot(),
-                          payloadAttestationMessage.getData().getBeaconBlockRoot())))
-              .orElseThrow(
-                  () ->
-                      new IllegalStateException(
-                          "State is unavailable for payload attestation slot "
-                              + payloadAttestationMessage.getData().getSlot()
-                              + " and block root "
-                              + payloadAttestationMessage.getData().getBeaconBlockRoot()));
-      validatablePayloadAttestationMessage.calculatePayloadTimelinessCommitteePositions(
-          spec, state);
+    final Optional<BeaconState> maybeState =
+        safeJoin(
+            recentChainData.retrieveBlockState(
+                payloadAttestationMessage.getData().getBeaconBlockRoot()));
+    if (maybeState.isEmpty()) {
+      assertThat(valid).describedAs("Unknown payload attestation block").isFalse();
+      return;
     }
+    final BeaconState state = maybeState.get();
+    if (!state.getSlot().equals(payloadAttestationMessage.getData().getSlot())) {
+      // The fork-choice spec silently drops votes for a different block slot.
+      assertThat(valid).describedAs("Payload attestation block slot mismatch").isTrue();
+      return;
+    }
+    if (validatablePayloadAttestationMessage
+        .calculatePayloadTimelinessCommitteePositions(spec, state)
+        .isEmpty()) {
+      assertThat(valid).describedAs("Payload attester is not in the PTC").isFalse();
+      return;
+    }
+    final AttestationUtilGloas attestationUtil =
+        (AttestationUtilGloas) spec.atSlot(state.getSlot()).getAttestationUtil();
+    if (!attestationUtil.isValidIndexedPayloadAttestation(
+        state,
+        new IndexedPayloadAttestationLight(
+            List.of(payloadAttestationMessage.getValidatorIndex()),
+            payloadAttestationMessage.getData(),
+            payloadAttestationMessage.getSignature()))) {
+      assertThat(valid).describedAs("Invalid payload attestation signature").isFalse();
+      return;
+    }
+    // Only upstream validation is performed here. Stale, otherwise valid votes must reach fork
+    // choice, and the subsequent vote-array checks must verify that they were not recorded.
+    assertThat(
+            payloadAttestationMessage
+                .getData()
+                .getSlot()
+                .equals(spec.getCurrentSlot(recentChainData.getStore())))
+        .describedAs("Payload attestation is for the current slot")
+        .isEqualTo(valid);
     assertDoesNotThrow(
         () ->
             forkChoice.onPayloadAttestationMessage(
-                validatablePayloadAttestationMessage,
-                valid ? InternalValidationResult.ACCEPT : InternalValidationResult.IGNORE,
-                true));
+                validatablePayloadAttestationMessage, InternalValidationResult.ACCEPT, true));
   }
 
   private void applyExecutionPayloadEnvelope(
