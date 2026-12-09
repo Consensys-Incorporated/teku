@@ -14,6 +14,7 @@
 package tech.pegasys.teku.beaconrestapi.v1.beacon;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_NOT_FOUND;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.HEADER_CONSENSUS_VERSION;
 
@@ -21,8 +22,10 @@ import java.io.IOException;
 import java.util.concurrent.ExecutionException;
 import okhttp3.Response;
 import org.apache.tuweni.bytes.Bytes;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.beaconrestapi.AbstractDataBackedRestAPIIntegrationTest;
 import tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.GetFinalizedCheckpointState;
 import tech.pegasys.teku.infrastructure.http.ContentTypes;
@@ -31,14 +34,10 @@ import tech.pegasys.teku.spec.SpecMilestone;
 public class GetFinalizedCheckpointStateIntegrationTest
     extends AbstractDataBackedRestAPIIntegrationTest {
 
-  @BeforeEach
-  public void setup() {
-    startRestAPIAtGenesis(SpecMilestone.BELLATRIX);
-  }
-
   @Test
   public void shouldGetBellatrixStateAsSsz()
       throws IOException, ExecutionException, InterruptedException {
+    startRestAPIAtGenesis(SpecMilestone.BELLATRIX);
     final Response response =
         getResponse(GetFinalizedCheckpointState.ROUTE, ContentTypes.OCTET_STREAM);
     assertThat(response.code()).isEqualTo(SC_OK);
@@ -47,5 +46,22 @@ public class GetFinalizedCheckpointStateIntegrationTest
     final Bytes actualResponse = Bytes.wrap(response.body().bytes());
     assertThat(actualResponse)
         .isEqualTo(combinedChainDataClient.getBestState().get().get().sszSerialize());
+  }
+
+  // Before genesis there is no finalized state
+  @ParameterizedTest(name = "accept={0}")
+  @NullSource
+  @ValueSource(strings = {ContentTypes.OCTET_STREAM, ContentTypes.JSON, "text/plain"})
+  public void shouldReturnNotFoundAsJsonWhateverTheAcceptHeader(final String accept)
+      throws IOException {
+    startPreGenesisRestAPI();
+    try (final Response response =
+        accept == null
+            ? getResponse(GetFinalizedCheckpointState.ROUTE)
+            : getResponse(GetFinalizedCheckpointState.ROUTE, accept)) {
+      assertThat(response.code()).isEqualTo(SC_NOT_FOUND);
+      assertThat(response.header("Content-Type")).startsWith(ContentTypes.JSON);
+      assertThat(response.body().string()).isEqualTo("{\"code\":404,\"message\":\"Not found\"}");
+    }
   }
 }
