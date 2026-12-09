@@ -4,10 +4,7 @@
   "required" : [ "index", "message" ],
   "properties" : {
     "index" : {
-      "type" : "string",
-      "description" : "unsigned 64 bit integer",
-      "example" : "1",
-      "format" : "uint64"
+      "type" : "number"
     },
     "message" : {
       "type" : "string"

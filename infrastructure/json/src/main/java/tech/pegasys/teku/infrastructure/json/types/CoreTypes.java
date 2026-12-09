@@ -70,6 +70,9 @@ public class CoreTypes {
           .format("uint256")
           .build();
 
+  public static final StringValueTypeDefinition<UInt64> RAW_UINT64_TYPE =
+      new RawUInt64TypeDefinition();
+
   public static final StringValueTypeDefinition<Integer> RAW_INTEGER_TYPE =
       new IntegerTypeDefinition();
 

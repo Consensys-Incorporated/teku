@@ -39,6 +39,25 @@ class CoreTypesTest {
   }
 
   @Test
+  void rawUint64_shouldRoundTrip() throws Exception {
+    assertRoundTrip(UInt64.valueOf(200), CoreTypes.RAW_UINT64_TYPE);
+    assertRoundTrip(UInt64.MAX_VALUE, CoreTypes.RAW_UINT64_TYPE);
+  }
+
+  @Test
+  void rawUint64_shouldSerializeAsNumber() throws Exception {
+    assertThat(serialize(UInt64.valueOf(3), CoreTypes.RAW_UINT64_TYPE)).isEqualTo("3");
+    assertThat(serialize(UInt64.MAX_VALUE, CoreTypes.RAW_UINT64_TYPE))
+        .isEqualTo("18446744073709551615");
+  }
+
+  @Test
+  void rawUint64_shouldDeserializeFromNumberOrString() throws Exception {
+    assertThat(JsonUtil.parse("3", CoreTypes.RAW_UINT64_TYPE)).isEqualTo(UInt64.valueOf(3));
+    assertThat(JsonUtil.parse("\"3\"", CoreTypes.RAW_UINT64_TYPE)).isEqualTo(UInt64.valueOf(3));
+  }
+
+  @Test
   void string_shouldRoundTrip() throws Exception {
     assertRoundTrip("some string", CoreTypes.STRING_TYPE);
   }

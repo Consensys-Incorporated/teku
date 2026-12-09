@@ -12,6 +12,7 @@
 - The light client server is now enabled by default. Use `--Xlight-client-server-enabled=false` to disable it. [#11811](https://github.com/Consensys-Incorporated/teku/pull/11811)
 
 ### Bug Fixes
+- Beacon API error responses that list failed items (for example `POST /eth/v1/beacon/pool/bls_to_execution_changes` and `POST /eth/v2/beacon/pool/attestations`) now return each failure `index` as a number instead of a string, as the beacon API spec requires. [#9569](https://github.com/Consensys-Incorporated/teku/issues/9569)
 - Gossip attestations and aggregates that vote for an ancestor of a chain head are no longer validated against that head's state when the head's chain has blocks after the voted block that change the committees of the target epoch. Such attestations could be rejected although they were valid.
 - A valid block is no longer rejected after a peer served a copy of it with an invalid proposer signature. Previously the badly signed copy failed import and marked the block itself as invalid.
 - An attester slashing gossiped again after a slashing of more than 10,000 validators was accepted is now ignored. The set of seen attester slashing indices could not hold all indices of such a slashing.
