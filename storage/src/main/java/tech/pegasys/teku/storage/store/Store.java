@@ -425,7 +425,7 @@ class Store extends CacheableStore {
       final Set<Bytes32> blockRootDenylist) {
     final List<StoredBlockMetadata> blocks = new ArrayList<>(blockInfoByRoot.values());
     blocks.sort(Comparator.comparing(StoredBlockMetadata::getBlockSlot));
-    final Set<Bytes32> skippedBlockRoots = new HashSet<>();
+    final Set<Bytes32> deniedBranchRoots = new HashSet<>();
     final ForkChoiceModelFactory forkChoiceModelFactory = new ForkChoiceModelFactory(spec);
     final BlockNodeVariantsIndex blockNodeIndex = new BlockNodeVariantsIndex();
     final ProtoArray protoArray =
@@ -443,8 +443,8 @@ class Store extends CacheableStore {
       }
       // Blocks are sorted by slot, so a parent is always seen before its children
       if (blockRootDenylist.contains(block.getBlockRoot())
-          || skippedBlockRoots.contains(block.getParentRoot())) {
-        skippedBlockRoots.add(block.getBlockRoot());
+          || deniedBranchRoots.contains(block.getParentRoot())) {
+        deniedBranchRoots.add(block.getBlockRoot());
         if (blockRootDenylist.contains(block.getBlockRoot())) {
           LOG.warn(
               "Leaving denylisted block {} at slot {} and its descendants out of fork choice",
@@ -484,8 +484,8 @@ class Store extends CacheableStore {
                   + " that does not include it.",
               finalizedAnchor.getRoot(), finalizedAnchor.getParentRoot()));
     }
-    if (skippedBlockRoots.contains(finalizedAnchor.getRoot())
-        || skippedBlockRoots.contains(justifiedCheckpoint.getRoot())) {
+    if (deniedBranchRoots.contains(finalizedAnchor.getRoot())
+        || deniedBranchRoots.contains(justifiedCheckpoint.getRoot())) {
       throw new InvalidConfigurationException(
           "A denylisted block is the finalized or justified block, or one of their ancestors, so it"
               + " can't be left out. Resync from a checkpoint that does not include it.");
