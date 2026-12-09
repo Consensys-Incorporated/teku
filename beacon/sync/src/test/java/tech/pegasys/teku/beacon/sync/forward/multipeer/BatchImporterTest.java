@@ -489,6 +489,69 @@ class BatchImporterTest {
   }
 
   @Test
+  void shouldReportImportErroredWhenBlockImportHasInternalError() {
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(1);
+    when(batch.getBlocks()).thenReturn(List.of(block));
+    when(blockImporter.importBlock(block))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                BlockImportResult.internalError(new IllegalStateException("bug"))));
+
+    final SafeFuture<BatchImportResult> result = importer.importBatch(batch);
+    asyncRunner.executeQueuedActions();
+
+    assertThat(result).isCompletedWithValue(BatchImportResult.IMPORT_ERRORED);
+  }
+
+  @Test
+  void shouldReportImportErroredWhenExecutionPayloadImportHasInternalError() {
+    final UInt64 gloasFirstSlot = spec.computeStartSlotAtEpoch(gloasForkEpoch);
+    final SignedBeaconBlock block =
+        dataStructureUtil.randomSignedBeaconBlock(gloasFirstSlot.plus(1));
+    final SignedExecutionPayloadEnvelope executionPayload =
+        dataStructureUtil.randomSignedExecutionPayloadEnvelopeForBlock(block);
+    when(batch.getBlocks()).thenReturn(List.of(block));
+    when(batch.getExecutionPayloadsByBlockRoot())
+        .thenReturn(Map.of(block.getRoot(), executionPayload));
+    when(blockImporter.importBlock(block))
+        .thenReturn(SafeFuture.completedFuture(BlockImportResult.successful(block)));
+    when(executionPayloadManager.importExecutionPayload(executionPayload, false))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                ExecutionPayloadImportResult.internalError(new IllegalStateException("bug"))));
+
+    final SafeFuture<BatchImportResult> result = importer.importBatch(batch);
+    asyncRunner.executeQueuedActions();
+
+    assertThat(result).isCompletedWithValue(BatchImportResult.IMPORT_ERRORED);
+  }
+
+  @Test
+  void shouldReportImportErroredWhenRecoveredParentExecutionPayloadHasInternalError() {
+    final UInt64 gloasFirstSlot = spec.computeStartSlotAtEpoch(gloasForkEpoch);
+    final SignedBeaconBlock block =
+        dataStructureUtil.randomSignedBeaconBlock(gloasFirstSlot.plus(2));
+    final SignedExecutionPayloadEnvelope parentExecutionPayload =
+        dataStructureUtil.randomSignedExecutionPayloadEnvelope(gloasFirstSlot.plus(1).longValue());
+    when(batch.getBlocks()).thenReturn(List.of(block));
+    when(blockImporter.importBlock(block))
+        .thenReturn(
+            SafeFuture.completedFuture(BlockImportResult.FAILED_UNKNOWN_PARENT_EXECUTION_PAYLOAD));
+    when(syncSource.requestExecutionPayloadEnvelopeByRoot(block.getParentRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(parentExecutionPayload)));
+    when(executionPayloadManager.importExecutionPayload(parentExecutionPayload, false))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                ExecutionPayloadImportResult.internalError(new IllegalStateException("bug"))));
+
+    final SafeFuture<BatchImportResult> result = importer.importBatch(batch);
+    asyncRunner.executeQueuedActions();
+
+    ignoreFuture(verify(blockImporter, times(1)).importBlock(block));
+    assertThat(result).isCompletedWithValue(BatchImportResult.IMPORT_ERRORED);
+  }
+
+  @Test
   void shouldForwardRecoveredParentExecutionPayloadExecutionFailure() {
     final UInt64 gloasFirstSlot = spec.computeStartSlotAtEpoch(gloasForkEpoch);
     final SignedBeaconBlock block =
