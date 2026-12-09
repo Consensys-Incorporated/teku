@@ -208,6 +208,8 @@ public class BatchImporter {
         final boolean blockInvalid =
                 result.getFailureReason() == BlockImportResult.FailureReason.FAILED_STATE_TRANSITION
                         || result.getFailureReason()
+                        == BlockImportResult.FailureReason.DOES_NOT_DESCEND_FROM_LATEST_FINALIZED
+                        || result.getFailureReason()
                         == BlockImportResult.FailureReason.DESCENDANT_OF_INVALID_BLOCK;
         return new SingleImportResult(
                 result.isSuccessful(),

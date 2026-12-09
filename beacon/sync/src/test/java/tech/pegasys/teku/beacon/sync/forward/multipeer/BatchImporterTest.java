@@ -217,6 +217,19 @@ class BatchImporterTest {
   }
 
   @Test
+  void shouldReportInvalidBlockWhenBlockDoesNotDescendFromFinalized() {
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(1);
+    when(batch.getBlocks()).thenReturn(List.of(block));
+    when(blockImporter.importBlock(block))
+        .thenReturn(SafeFuture.completedFuture(BlockImportResult.FAILED_INVALID_ANCESTRY));
+
+    final SafeFuture<BatchImportResult> result = importer.importBatch(batch);
+    asyncRunner.executeQueuedActions();
+
+    assertThat(result).isCompletedWithValue(BatchImportResult.INVALID_BLOCK);
+  }
+
+  @Test
   void shouldDisconnectPeersForWeakSubjectivityViolation() {
     when(syncSource.disconnectCleanly(any())).thenReturn(SafeFuture.COMPLETE);
 
