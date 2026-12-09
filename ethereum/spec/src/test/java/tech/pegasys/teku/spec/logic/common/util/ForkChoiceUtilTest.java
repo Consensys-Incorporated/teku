@@ -121,6 +121,21 @@ class ForkChoiceUtilTest {
   }
 
   @Test
+  void getAncestors_shouldGetEmptyMapWhenCountIsZero() {
+    chainBuilder.generateBlocksUpToSlot(10);
+
+    final NavigableMap<UInt64, Bytes32> rootsBySlot =
+        forkChoiceUtil.getAncestors(
+            forkChoiceStrategy,
+            chainBuilder.getChainHead().orElseThrow().getRoot(),
+            UInt64.ZERO,
+            UInt64.ONE,
+            UInt64.ZERO);
+
+    assertThat(rootsBySlot).isEmpty();
+  }
+
+  @Test
   void getAncestors_shouldGetSimpleSequenceOfAncestors() {
     chainBuilder.generateBlocksUpToSlot(10);
 
