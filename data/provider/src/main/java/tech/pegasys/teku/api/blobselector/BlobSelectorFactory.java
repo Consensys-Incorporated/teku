@@ -26,6 +26,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.api.AbstractSelectorFactory;
+import tech.pegasys.teku.api.exceptions.BlobsNotAvailableException;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.kzg.KZGCommitment;
@@ -137,21 +138,14 @@ public class BlobSelectorFactory extends AbstractSelectorFactory<BlobSelector> {
           addMetaData(
               Optional.of(List.of()), block.getSlot(), isOptimistic, isCanonical, isFinalized));
     } else {
+      // in block order, so that the first blob found to be missing is the first one in the block
+      final List<UInt64> blobIndices =
+          identifiers.stream().map(SlotAndBlockRootAndBlobIndex::getBlobIndex).sorted().toList();
       final SafeFuture<List<Blob>> blobsFuture;
       if (spec.atSlot(block.getSlot()).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.FULU)) {
-        blobsFuture =
-            blobReconstructionProvider.reconstructBlobs(
-                block.getSlotAndBlockRoot(),
-                identifiers.stream().map(SlotAndBlockRootAndBlobIndex::getBlobIndex).toList(),
-                isCanonical);
+        blobsFuture = reconstructBlobs(block, blobIndices, isCanonical);
       } else {
-        blobsFuture =
-            client
-                .getBlobSidecars(
-                    block.getSlotAndBlockRoot(),
-                    identifiers.stream().map(SlotAndBlockRootAndBlobIndex::getBlobIndex).toList())
-                .thenApply(
-                    blobSidecars -> blobSidecars.stream().map(BlobSidecar::getBlob).toList());
+        blobsFuture = getBlobsFromBlobSidecars(block, blobIndices);
       }
       return blobsFuture.thenApply(
           blobs ->
@@ -232,5 +226,57 @@ public class BlobSelectorFactory extends AbstractSelectorFactory<BlobSelector> {
                 executionOptimistic,
                 canonical,
                 finalized));
+  }
+
+  private SafeFuture<List<Blob>> getBlobsFromBlobSidecars(
+      final BeaconBlock block, final List<UInt64> blobIndices) {
+    return client
+        .getBlobSidecars(block.getSlotAndBlockRoot(), blobIndices)
+        .thenApply(
+            blobSidecars -> {
+              if (blobSidecars.size() < blobIndices.size()) {
+                final List<UInt64> storedIndices =
+                    blobSidecars.stream().map(BlobSidecar::getIndex).toList();
+                throw blobsNotAvailable(
+                    block,
+                    blobIndices.stream()
+                        .filter(blobIndex -> !storedIndices.contains(blobIndex))
+                        .findFirst()
+                        .orElseThrow());
+              }
+              return blobSidecars.stream().map(BlobSidecar::getBlob).toList();
+            });
+  }
+
+  private SafeFuture<List<Blob>> reconstructBlobs(
+      final BeaconBlock block, final List<UInt64> blobIndices, final boolean isCanonical) {
+    return blobReconstructionProvider
+        .reconstructBlobs(block.getSlotAndBlockRoot(), blobIndices, isCanonical)
+        .thenPeek(
+            blobs -> {
+              if (blobs.size() < blobIndices.size()) {
+                // Blobs are reconstructed in index order, so the first one missing is the one after
+                // those returned. None is returned when the blobs cannot be reconstructed.
+                throw blobsNotAvailable(block, blobIndices.get(blobs.size()));
+              }
+            });
+  }
+
+  /**
+   * A list with fewer blobs than requested must not be served: blobs carry no index and are matched
+   * to their commitments by position, so the client could not tell which ones are missing.
+   */
+  private BlobsNotAvailableException blobsNotAvailable(
+      final BeaconBlock block, final UInt64 firstMissingBlobIndex) {
+    final Bytes32 firstMissingVersionedHash =
+        commitmentToVersionedHash.apply(
+            BeaconBlockBodyDeneb.required(block.getBody())
+                .getBlobKzgCommitments()
+                .get(firstMissingBlobIndex.intValue())
+                .getKZGCommitment());
+    return new BlobsNotAvailableException(
+        String.format(
+            "Blobs not available for block %s, first missing versioned hash: %s",
+            block.getRoot().toHexString(), firstMissingVersionedHash.toHexString()));
   }
 }

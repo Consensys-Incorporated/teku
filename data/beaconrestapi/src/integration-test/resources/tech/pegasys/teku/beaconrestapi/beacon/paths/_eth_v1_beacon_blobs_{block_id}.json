@@ -44,7 +44,7 @@
         }
       },
       "404" : {
-        "description" : "Not found",
+        "description" : "Block not found, or the node does not have all of the requested blobs",
         "content" : {
           "application/json" : {
             "schema" : {

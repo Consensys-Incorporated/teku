@@ -30,18 +30,23 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.io.Resources;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.ExecutionException;
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.beaconrestapi.AbstractMigratedBeaconHandlerWithChainDataProviderTest;
+import tech.pegasys.teku.infrastructure.http.HttpErrorResponse;
 import tech.pegasys.teku.infrastructure.json.JsonTestUtil;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.Blob;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.metadata.BlobsAndMetaData;
 import tech.pegasys.teku.spec.datastructures.metadata.ObjectAndMetaData;
+import tech.pegasys.teku.spec.logic.versions.deneb.helpers.MiscHelpersDeneb;
 
 class GetBlobsTest extends AbstractMigratedBeaconHandlerWithChainDataProviderTest {
 
@@ -70,6 +75,36 @@ class GetBlobsTest extends AbstractMigratedBeaconHandlerWithChainDataProviderTes
     assertThat(request.getResponseCode()).isEqualTo(SC_OK);
     assertThat(((BlobsAndMetaData) request.getResponseBody()).getData())
         .isEqualTo(blobSidecars.stream().map(BlobSidecar::getBlob).toList());
+  }
+
+  @Test
+  void shouldRespondNotFoundWhenBlobsAreNotAvailable() throws JsonProcessingException {
+    chainUpdater.blockOptions.setGenerateRandomBlobs(true);
+    chainUpdater.blockOptions.setGenerateRandomBlobsCount(Optional.of(2));
+    final SignedBlockAndState blockAndState =
+        chainBuilder.generateNextBlock(chainUpdater.blockOptions);
+    // the block is stored without its blob sidecars
+    chainUpdater.saveBlock(blockAndState);
+    chainUpdater.updateBestBlock(blockAndState);
+    final Bytes32 firstVersionedHash =
+        MiscHelpersDeneb.required(spec.forMilestone(SpecMilestone.DENEB).miscHelpers())
+            .kzgCommitmentToVersionedHash(
+                blockAndState
+                    .getBlock()
+                    .getMessage()
+                    .getBody()
+                    .getOptionalBlobKzgCommitments()
+                    .orElseThrow()
+                    .get(0)
+                    .getKZGCommitment())
+            .get();
+
+    handler.handleRequest(request);
+
+    assertThat(request.getResponseCode()).isEqualTo(SC_NOT_FOUND);
+    assertThat(request.getResponseBody()).isInstanceOf(HttpErrorResponse.class);
+    assertThat(((HttpErrorResponse) request.getResponseBody()).getMessage())
+        .contains(firstVersionedHash.toHexString());
   }
 
   @Test
