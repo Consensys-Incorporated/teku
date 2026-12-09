@@ -37,10 +37,7 @@ jobs:
           cache-key: teku-ci
           cache-read-only: 'true'
 
-      - name: Install python deps for cloudsmith
-        run: |
-          sudo apt update
-          sudo apt install python3 python3-pip python3-venv
+
 
       - name: Validate signing key
         env:
@@ -57,13 +54,6 @@ jobs:
           ORG_GRADLE_PROJECT_signingPassword: ${{ secrets.JRELEASER_GPG_PASSPHRASE }}
         run: |
           ./gradlew --no-daemon --parallel ${{ inputs.debug == true && '--debug' || '--info' }} publishAllPublicationsToStagingRepository
-
-      - name: Publish to Cloudsmith
-        env:
-          CLOUDSMITH_USER: ${{ secrets.CLOUDSMITH_USER }}
-          CLOUDSMITH_API_KEY: ${{ secrets.CLOUDSMITH_API_KEY }}
-        run: |
-          ./gradlew --no-daemon --parallel ${{ inputs.debug == true && '--debug' || '--info' }} cloudsmithUpload publishAllPublicationsToCloudsmithRepository
 
       - name: Publish to Maven Central
         id: maven-central
