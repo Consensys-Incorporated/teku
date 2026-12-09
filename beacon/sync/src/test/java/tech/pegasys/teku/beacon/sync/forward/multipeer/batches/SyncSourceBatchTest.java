@@ -209,6 +209,17 @@ public class SyncSourceBatchTest {
   }
 
   @Test
+  void markLastBlockConfirmed_shouldClearExonerationCount() {
+    final Batch batch = createBatch(1, 3);
+    batch.markExonerated();
+    batch.markExonerated();
+
+    batch.markLastBlockConfirmed();
+
+    assertThat(batch.getExonerationCount()).isZero();
+  }
+
+  @Test
   void shouldBeInvalidWhenInconsistentResponseReceived() {
     final Runnable callback = mock(Runnable.class);
     final Batch batch = createBatch(10, 10);

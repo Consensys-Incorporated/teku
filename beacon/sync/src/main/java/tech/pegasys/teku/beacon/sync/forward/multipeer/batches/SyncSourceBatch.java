@@ -193,6 +193,7 @@ public class SyncSourceBatch implements Batch {
   public void markLastBlockConfirmed() {
     final boolean wasConfirmed = isConfirmed();
     lastBlockConfirmed = true;
+    exonerationCount = 0;
     checkIfNewlyConfirmed(wasConfirmed);
   }
 
