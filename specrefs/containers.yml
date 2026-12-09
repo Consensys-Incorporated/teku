@@ -952,9 +952,9 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/state/beaconstate/versions/heze/MutableBeaconStateHeze.java
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/state/beaconstate/versions/heze/MutableBeaconStateHezeImpl.java
   spec: |
-    <spec container="BeaconState" fork="heze" hash="efc3bb00">
+    <spec container="BeaconState" fork="heze" hash="4364833a">
     class BeaconState(ProgressiveContainer):
-        ACTIVE_FIELDS = active_fields(width=46, gaps=(8, 9, 10, 28))
+        ACTIVE_FIELDS = active_fields(width=48, gaps=(8, 9, 10, 28))
 
         genesis_time: Uint64
         genesis_validators_root: Root
@@ -1006,6 +1006,10 @@
         latest_execution_payload_bid: ExecutionPayloadBid
         payload_expected_withdrawals: Withdrawals
         ptc_window: PayloadTimelinessCommitteeWindow
+        # [New in Heze:EIP8483]
+        validator_pq_registrations: ValidatorPQRegistrations
+        # [New in Heze:EIP8483]
+        builder_pq_registrations: BuilderPQRegistrations
     </spec>
 
 - name: Blob#deneb
@@ -1159,6 +1163,53 @@
     class BuilderExitRequests(ProgressiveList[BuilderExitRequest]):
         """
         The builder exit requests pertaining to a single execution payload.
+        """
+    </spec>
+
+- name: BuilderPQRegistration#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/state/versions/heze/BuilderPqRegistration.java
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/state/versions/heze/BuilderPqRegistrationSchema.java
+  spec: |
+    <spec container="BuilderPQRegistration" fork="heze" hash="18c9b723">
+    class BuilderPQRegistration(Container):
+        builder_pubkey: BLSPubkey
+        pq_data: Bytes32
+    </spec>
+
+- name: BuilderPQRegistrationRequest#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/heze/BuilderPqRegistrationRequest.java
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/heze/BuilderPqRegistrationRequestSchema.java
+  spec: |
+    <spec container="BuilderPQRegistrationRequest" fork="heze" hash="217e8252">
+    class BuilderPQRegistrationRequest(Container):
+        source_address: ExecutionAddress
+        builder_pubkey: BLSPubkey
+        pq_data: Bytes32
+    </spec>
+
+- name: BuilderPQRegistrationRequests#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/schemas/registry/SchemaRegistryBuilder.java
+      search: private static SchemaProvider<?> createBuilderPqRegistrationRequestsSchemaProvider()
+  spec: |
+    <spec container="BuilderPQRegistrationRequests" fork="heze" hash="eb546981">
+    class BuilderPQRegistrationRequests(ProgressiveList[BuilderPQRegistrationRequest]):
+        """
+        The builder PQ registration requests pertaining to a single execution payload.
+        """
+    </spec>
+
+- name: BuilderPQRegistrations#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/schemas/registry/SchemaRegistryBuilder.java
+      search: private static SchemaProvider<?> createBuilderPqRegistrationsSchemaProvider()
+  spec: |
+    <spec container="BuilderPQRegistrations" fork="heze" hash="323e405d">
+    class BuilderPQRegistrations(ProgressiveList[BuilderPQRegistration]):
+        """
+        The registered builder PQ material, at most one entry per builder.
         """
     </spec>
 
@@ -1998,6 +2049,26 @@
         builder_deposits: BuilderDepositRequests
         # [New in Gloas:EIP8282]
         builder_exits: BuilderExitRequests
+    </spec>
+
+- name: ExecutionRequests#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/heze/ExecutionRequestsHeze.java
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/heze/ExecutionRequestsSchemaHeze.java
+  spec: |
+    <spec container="ExecutionRequests" fork="heze" hash="3f544ee3">
+    class ExecutionRequests(ProgressiveContainer):
+        ACTIVE_FIELDS = active_fields(width=7)
+
+        deposits: DepositRequests
+        withdrawals: WithdrawalRequests
+        consolidations: ConsolidationRequests
+        builder_deposits: BuilderDepositRequests
+        builder_exits: BuilderExitRequests
+        # [New in Heze:EIP8483]
+        validator_pq_registrations: ValidatorPQRegistrationRequests
+        # [New in Heze:EIP8483]
+        builder_pq_registrations: BuilderPQRegistrationRequests
     </spec>
 
 - name: ExtraData#bellatrix
@@ -3232,6 +3303,53 @@
         activation_epoch: Epoch
         exit_epoch: Epoch
         withdrawable_epoch: Epoch
+    </spec>
+
+- name: ValidatorPQRegistration#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/state/versions/heze/ValidatorPqRegistration.java
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/state/versions/heze/ValidatorPqRegistrationSchema.java
+  spec: |
+    <spec container="ValidatorPQRegistration" fork="heze" hash="9027224a">
+    class ValidatorPQRegistration(Container):
+        validator_index: ValidatorIndex
+        pq_data: Bytes64
+    </spec>
+
+- name: ValidatorPQRegistrationRequest#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/heze/ValidatorPqRegistrationRequest.java
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/heze/ValidatorPqRegistrationRequestSchema.java
+  spec: |
+    <spec container="ValidatorPQRegistrationRequest" fork="heze" hash="1342ba91">
+    class ValidatorPQRegistrationRequest(Container):
+        source_address: ExecutionAddress
+        validator_pubkey: BLSPubkey
+        pq_data: Bytes64
+    </spec>
+
+- name: ValidatorPQRegistrationRequests#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/schemas/registry/SchemaRegistryBuilder.java
+      search: private static SchemaProvider<?> createValidatorPqRegistrationRequestsSchemaProvider()
+  spec: |
+    <spec container="ValidatorPQRegistrationRequests" fork="heze" hash="a90a529a">
+    class ValidatorPQRegistrationRequests(ProgressiveList[ValidatorPQRegistrationRequest]):
+        """
+        The validator PQ registration requests pertaining to a single execution payload.
+        """
+    </spec>
+
+- name: ValidatorPQRegistrations#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/schemas/registry/SchemaRegistryBuilder.java
+      search: private static SchemaProvider<?> createValidatorPqRegistrationsSchemaProvider()
+  spec: |
+    <spec container="ValidatorPQRegistrations" fork="heze" hash="059fab93">
+    class ValidatorPQRegistrations(ProgressiveList[ValidatorPQRegistration]):
+        """
+        The registered validator PQ material, at most one entry per validator.
+        """
     </spec>
 
 - name: Validators#phase0

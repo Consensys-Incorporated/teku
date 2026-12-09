@@ -28,6 +28,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tech.pegasys.teku.spec.SpecMilestone;
 
 class ReferenceTestFinderTest {
 
@@ -57,6 +58,27 @@ class ReferenceTestFinderTest {
   @AfterEach
   void clearProperties() {
     System.clearProperty(ReferenceTestRoot.ARCHIVES_DIR_PROPERTY);
+  }
+
+  @Test
+  void shouldFindHezePqRegistrationOperations() throws IOException {
+    final Path hezeArchives = tmp.resolve("heze-archives");
+    zip(
+        hezeArchives.resolve("minimal.zip"),
+        List.of(
+            "minimal/heze/operations/validator_pq_registration_request/pyspec_tests/success/pre.ssz_snappy",
+            "minimal/heze/operations/builder_pq_registration_request/pyspec_tests/success/pre.ssz_snappy"));
+    try (final Stream<TestDefinition> stream =
+        ReferenceTestFinder.findReferenceTests(ReferenceTestRoot.ofArchivesDir(hezeArchives))) {
+      final List<TestDefinition> tests = stream.toList();
+      assertThat(tests)
+          .extracting(TestDefinition::getTestType)
+          .containsExactlyInAnyOrder(
+              "operations/validator_pq_registration_request",
+              "operations/builder_pq_registration_request");
+      assertThat(tests)
+          .allSatisfy(test -> assertThat(test.getMilestone()).isEqualTo(SpecMilestone.HEZE));
+    }
   }
 
   @Test
