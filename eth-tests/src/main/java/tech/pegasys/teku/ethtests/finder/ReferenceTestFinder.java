@@ -82,6 +82,12 @@ public class ReferenceTestFinder {
               if (!Files.exists(testsPath)) {
                 return Stream.empty();
               }
+              // beta.5 Heze fixtures still use FOCIL and the pre-rescope state schema.
+              // Remove this guard after pinning a rescoped Heze release (#11925).
+              if (fork.equals(TestFork.HEZE)
+                  && Files.exists(testsPath.resolve("ssz_static/InclusionList"))) {
+                return Stream.empty();
+              }
               return Stream.of(
                       new BlsTestFinder(),
                       new KzgTestFinder(),
