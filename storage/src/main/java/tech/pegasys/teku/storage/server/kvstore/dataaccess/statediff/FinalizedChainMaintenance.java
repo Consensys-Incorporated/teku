@@ -16,12 +16,14 @@ package tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff;
 import static com.google.common.base.Preconditions.checkState;
 
 import java.util.Collection;
-import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -30,9 +32,10 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDa
 
 /**
  * Anchor recovery and finalized retention of one {@link StateDiffDagTransaction}: creating the
- * anchor node late, repairing it, and deleting the finalized-chain nodes that the anchor no longer
- * needs. It reads and changes nodes only through the transaction, so it sees the transaction's own
- * writes and its deletions release supernode references like any other.
+ * anchor node late, checking the anchor's chain by metadata and repairing the anchor when that
+ * chain is broken, then applying the {@link FinalizedRetention} of the database's mode. It reads
+ * and changes nodes only through the transaction, so it sees the transaction's own writes and its
+ * deletions release supernode references like any other.
  */
 class FinalizedChainMaintenance {
 
@@ -41,8 +44,8 @@ class FinalizedChainMaintenance {
   private static final String ENSURE_FAILURE =
       "its stored node cannot be decoded, or its missing node cannot be created because an ancestor"
           + " node or its diff base cannot be read";
-  private static final String RETAIN_FAILURE =
-      "its chain or the previous anchor's cannot be loaded";
+  private static final String CHAIN_FAILURE =
+      "its chain cannot be loaded: a node of it is missing or its metadata cannot be decoded";
 
   private final StateDiffDag dag;
   private final StateDiffDagTransaction transaction;
@@ -52,48 +55,152 @@ class FinalizedChainMaintenance {
     this.transaction = transaction;
   }
 
-  /** See {@link StateDiffDagTransaction#onAnchorFinalized}. */
+  /**
+   * Moves the finalized anchor to {@code anchorRoot}, in this order:
+   *
+   * <ol>
+   *   <li>creates the anchor's node late when it has none (see {@link #ensureNode}), counted as
+   *       {@code anchor_created_late};
+   *   <li>checks the anchor's chain by metadata alone, down to its snapshot: no payload is read;
+   *   <li>when either step fails, repairs the anchor instead of failing the transaction, which
+   *       would fail every retry and every restart: logs at ERROR, counts {@code anchor_repaired},
+   *       and rewrites the anchor's node as a snapshot of {@code anchorState} (see {@link
+   *       #repairAnchor}). The anchor's chain is then the anchor alone;
+   *   <li>applies {@code retention}, after a repair too:
+   *       <ul>
+   *         <li>{@link FinalizedRetention.AnchorAndHotChains}, prune and minimal mode: scans every
+   *             stored node, as this transaction would leave them, and deletes each one outside the
+   *             anchor's chain and the chains of the hot roots. After a repair that deletes what no
+   *             walk from the anchor or a hot root reaches: the nodes below the hole go, and a hot
+   *             node whose chain passed through it keeps only what its own walk reached and stays
+   *             unreadable.
+   *         <li>{@link FinalizedRetention.History}, archive mode: deletes nothing but the nodes of
+   *             the pruned fork roots. Puts the anchor and each newly finalized root that has a
+   *             node in the slot index, by the slot of its state. A newly finalized root whose
+   *             metadata cannot be decoded is logged at ERROR and gets no entry. After a repair the
+   *             nodes below the hole stay: they still serve the history below it.
+   *       </ul>
+   * </ol>
+   *
+   * <p>A payload missing under intact metadata on the anchor's chain is neither seen nor repaired
+   * here: a read through it fails naming the node.
+   *
+   * @param anchorEpoch the epoch served by the anchor node when it has to be written
+   * @param finalizedAncestorRoots the anchor's ancestors finalized by this move, nearest first,
+   *     followed by the previous anchor: the ancestors a node created late is chained through
+   * @throws IllegalStateException when the anchor's node cannot be written, as when this
+   *     transaction deleted it
+   */
   void onAnchorFinalized(
-      final Optional<Bytes32> previousAnchorRoot,
       final Bytes32 anchorRoot,
       final BeaconState anchorState,
       final UInt64 anchorEpoch,
       final List<Bytes32> finalizedAncestorRoots,
-      final Collection<Bytes32> newlyFinalizedRoots,
       final FinalizedRetention retention) {
+    final Set<Bytes32> anchorChain =
+        checkedAnchorChain(anchorRoot, anchorState, anchorEpoch, finalizedAncestorRoots);
+    switch (retention) {
+      case FinalizedRetention.AnchorAndHotChains prune ->
+          retainAnchorAndHotChains(anchorChain, prune.hotRoots());
+      case FinalizedRetention.History archive ->
+          retainHistory(anchorRoot, archive.newlyFinalizedRoots(), archive.prunedForkRoots());
+    }
+  }
+
+  /**
+   * The roots of the anchor's chain once the anchor has a node whose chain loads by metadata:
+   * creates the node late or repairs it as needed.
+   */
+  private Set<Bytes32> checkedAnchorChain(
+      final Bytes32 anchorRoot,
+      final BeaconState anchorState,
+      final UInt64 anchorEpoch,
+      final List<Bytes32> finalizedAncestorRoots) {
     String failure = ENSURE_FAILURE;
     try {
       if (ensureNode(anchorRoot, anchorState, anchorEpoch, finalizedAncestorRoots)) {
         transaction.recordAnchorCreatedLate();
       }
-      failure = RETAIN_FAILURE;
-      retainFinalizedChain(previousAnchorRoot, anchorRoot, newlyFinalizedRoots, retention);
+      failure = CHAIN_FAILURE;
+      final List<ChainLink> chain = dag.loadChain(transaction.reader(), anchorRoot);
+      // Without the anchor's node, prune retention would delete every stored node
+      checkState(!chain.isEmpty(), "No state diff node for the finalized anchor %s", anchorRoot);
+      final Set<Bytes32> roots = new HashSet<>();
+      chain.forEach(link -> roots.add(link.root()));
+      return roots;
     } catch (final StateDiffVerificationException e) {
       LOG.error(
-          "Repairing the state diff node of the finalized anchor {} at epoch {} (previous anchor"
-              + " {}): {}; writing the anchor node as a snapshot",
+          "Repairing the state diff node of the finalized anchor {} at epoch {}: {}; writing the"
+              + " anchor node as a snapshot",
           anchorRoot,
           anchorEpoch,
-          previousAnchorRoot.map(Bytes32::toHexString).orElse("none"),
           failure,
           e);
       transaction.recordAnchorRepaired();
       repairAnchor(anchorRoot, anchorState, anchorEpoch);
+      return Set.of(anchorRoot);
     }
+  }
+
+  /**
+   * Deletes every stored node outside {@code anchorChain} and the chains of {@code hotRoots}. The
+   * stored nodes and their metadata come from one scan, and the hot chains are walked over that
+   * scan: no metadata is read again, by key, for a node it returned, nor for a hot root without a
+   * node. Each node is deleted with the metadata the scan gave, by the delete rule of {@link
+   * StateDiffDagTransaction#deleteNodes}, which reads its reference list, and its payload only when
+   * that list is unusable.
+   */
+  private void retainAnchorAndHotChains(
+      final Set<Bytes32> anchorChain, final Set<Bytes32> hotRoots) {
+    final Map<Bytes32, Bytes> nodes = transaction.scanNodes();
+    final NodeReader scanned = new ScannedNodeReader(nodes, transaction.reader());
+    final Set<Bytes32> retained = new HashSet<>(anchorChain);
+    for (final Bytes32 hotRoot : hotRoots) {
+      dag.loadChainPrefix(scanned, hotRoot).forEach(link -> retained.add(link.root()));
+    }
+    nodes.forEach(
+        (root, encodedMeta) -> {
+          if (!retained.contains(root)) {
+            transaction.deleteNodeWithMeta(root, encodedMeta);
+          }
+        });
+  }
+
+  /**
+   * Puts the anchor and each of {@code newlyFinalizedRoots} that has a node in the slot index, then
+   * deletes the nodes of {@code prunedForkRoots}, each probed by its reference list and metadata.
+   */
+  private void retainHistory(
+      final Bytes32 anchorRoot,
+      final Collection<Bytes32> newlyFinalizedRoots,
+      final Collection<Bytes32> prunedForkRoots) {
+    checkState(
+        transaction.indexFinalizedNode(anchorRoot),
+        "No state diff node for the finalized anchor %s",
+        anchorRoot);
+    for (final Bytes32 root : newlyFinalizedRoots) {
+      if (root.equals(anchorRoot)) {
+        continue;
+      }
+      try {
+        transaction.indexFinalizedNode(root);
+      } catch (final StateDiffVerificationException e) {
+        LOG.error(
+            "Not indexing the state diff node of the finalized block {}: its metadata cannot be"
+                + " decoded, so its state slot is unknown and no read by slot is served from it",
+            root,
+            e);
+      }
+    }
+    prunedForkRoots.forEach(transaction::deleteNodeIfStored);
   }
 
   /**
    * Rewrites the node of the finalized anchor {@code anchorRoot} as a snapshot of {@code state}, at
    * the level of the node it replaces when that node's metadata can be decoded, and otherwise at
    * the level {@link StateDiffDagTransaction#writeNode(Bytes32, BeaconState, UInt64, UInt64, List,
-   * boolean)} computes for {@code anchorEpoch}.
-   *
-   * <p>Retaining the anchor chain, a repair deletes no finalized-chain node. The chain the anchor
-   * had before the repair is what told the diff bases of the nodes above the anchor from garbage,
-   * and it can no longer be read: deleting the previous anchor's chain and the newly finalized
-   * nodes, none of which the snapshot needs, would break the nodes above the anchor that diff
-   * against one of them. The nodes kept here are deleted by a later finalization once they are in a
-   * later anchor's chain and then leave it.
+   * boolean)} computes for {@code anchorEpoch}. The old node's supernode references are released by
+   * the delete rule, and its three values put over.
    *
    * @param anchorEpoch the epoch served by the anchor node, which chooses its level when it has no
    *     readable metadata
@@ -125,14 +232,13 @@ class FinalizedChainMaintenance {
    * Writes the node of {@code blockRoot} serving only {@code epoch}, unless it already exists.
    *
    * <p>An existing node's metadata is decoded, so that an anchor whose metadata cannot be decoded
-   * is repaired from the state at hand even when retention reads no chain, as in an archive
-   * database. Nothing else of the node is checked: neither its payload nor its parent chain is
-   * read.
+   * is repaired from the state at hand. Nothing else of the node is checked here: neither its
+   * payload nor its parent chain is read.
    *
    * <p>A node written here is written late, after nodes of later epochs may already diff against
    * its ancestors. It is therefore written at the finest level whatever its epoch: its parent is
-   * its previous node, so its reconstruction chain contains the previous node's and retention keeps
-   * every node a later node may depend on. Coarse nodes written later walk past it through parent
+   * its previous node, so its reconstruction chain contains the previous node's, and with it every
+   * node a later node may depend on. Coarse nodes written later walk past it through parent
    * pointers.
    *
    * @return whether the node was written
@@ -158,65 +264,32 @@ class FinalizedChainMaintenance {
   }
 
   /**
-   * Deletes the finalized-chain nodes no longer needed once the finalized anchor moves from {@code
-   * previousAnchorRoot} to {@code newAnchorRoot}, as {@code retention} selects. For {@link
-   * FinalizedRetention#anchorChain()}: the nodes of the previous anchor's reconstruction chain, of
-   * the newly finalized blocks and of the new anchor, except those in the new anchor's
-   * reconstruction chain.
-   *
-   * <p>The newly finalized blocks are given rather than found by following previous-node pointers
-   * from the new anchor: a node created late for the anchor points straight at the previous anchor
-   * and would hide the nodes written in between.
-   *
-   * <p>A candidate is deleted by the delete rule of {@link StateDiffDagTransaction#deleteNodes}:
-   * one whose reference list and payload are both unusable is deleted without releasing its
-   * supernode references (counted as {@code deleted_corrupt} and logged at ERROR), since it is
-   * garbage either way and a repair would not recover it. Only the chains of the two anchors must
-   * load.
-   *
-   * @param previousAnchorRoot the previous anchor; when empty there is no previous chain
-   * @param newlyFinalizedRoots the roots of the blocks finalized by this anchor move; roots without
-   *     a node are ignored
-   * @param retention which finalized nodes to keep
-   * @throws StateDiffVerificationException when, retaining the anchor chain, the chain of the new
-   *     anchor or that of the previous one cannot be loaded; nothing is deleted in that case
+   * The stored nodes of one scan, as the transaction would leave them, for the walks of prune
+   * retention: a root the scan did not return has no node, and its metadata is not read again.
+   * Payloads, reference lists and supernodes, which no walk reads, are read through the
+   * transaction.
    */
-  void retainFinalizedChain(
-      final Optional<Bytes32> previousAnchorRoot,
-      final Bytes32 newAnchorRoot,
-      final Collection<Bytes32> newlyFinalizedRoots,
-      final FinalizedRetention retention) {
-    switch (retention) {
-      case FinalizedRetention.AnchorChain.INSTANCE ->
-          deleteFinalizedNodesOutsideChain(previousAnchorRoot, newAnchorRoot, newlyFinalizedRoots);
-      case FinalizedRetention.All.INSTANCE -> {}
+  private record ScannedNodeReader(Map<Bytes32, Bytes> nodes, NodeReader transactionReader)
+      implements NodeReader {
+
+    @Override
+    public Optional<Bytes> getEncodedMeta(final Bytes32 blockRoot) {
+      return Optional.ofNullable(nodes.get(blockRoot));
     }
-  }
 
-  /**
-   * Deletes the nodes of the reconstruction chain of the previous retained node {@code
-   * previousRoot} and the nodes of {@code candidateRoots}, except those in the reconstruction chain
-   * of the new retained node {@code retainedRoot}, the anchor. Both chains are loaded before
-   * anything is deleted.
-   *
-   * @param candidateRoots roots whose nodes are garbage unless in the retained chain; roots without
-   *     a node are ignored
-   */
-  private void deleteFinalizedNodesOutsideChain(
-      final Optional<Bytes32> previousRoot,
-      final Bytes32 retainedRoot,
-      final Collection<Bytes32> candidateRoots) {
-    final NodeReader reader = transaction.reader();
-    final Set<Bytes32> candidates = new LinkedHashSet<>();
-    previousRoot.ifPresent(
-        root -> dag.loadChain(reader, root).forEach(link -> candidates.add(link.root())));
-    candidates.addAll(candidateRoots);
+    @Override
+    public Optional<Bytes> getPayload(final Bytes32 blockRoot) {
+      return transactionReader.getPayload(blockRoot);
+    }
 
-    final List<ChainLink> retainedChain = dag.loadChain(reader, retainedRoot);
-    // Without the retained node every candidate would be deleted, the previous chain included
-    checkState(
-        !retainedChain.isEmpty(), "No state diff node for the retained root %s", retainedRoot);
-    retainedChain.forEach(link -> candidates.remove(link.root()));
-    transaction.deleteNodes(candidates);
+    @Override
+    public Optional<Bytes> getRefs(final Bytes32 blockRoot) {
+      return transactionReader.getRefs(blockRoot);
+    }
+
+    @Override
+    public Map<Bytes32, Bytes> loadAll(final Collection<Bytes32> hashes) {
+      return transactionReader.loadAll(hashes);
+    }
   }
 }
