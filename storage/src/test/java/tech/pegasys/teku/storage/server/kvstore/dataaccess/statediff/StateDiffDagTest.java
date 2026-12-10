@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -1087,6 +1088,37 @@ class StateDiffDagTest {
     assertThat(nodeCount("deleted")).isEqualTo(1);
     assertThat(nodeCount("deleted_corrupt")).isZero();
     assertDagConsistent();
+  }
+
+  @Test
+  void uncheckedReleaseOfARepairIsNotTakenFromTheReferenceOfItsOwnSnapshot() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Set<Bytes32> onlyInSnapshot = new HashSet<>(supernodeHashes(nodes.snapshot()));
+    onlyInSnapshot.removeAll(supernodeHashes(nodes.otherSnapshot()));
+    final Bytes32 lost = onlyInSnapshot.iterator().next();
+    // The anchor's metadata cannot be decoded, and one supernode of its list is gone with its
+    // count: the new snapshot references it again, which the old list must not release
+    corruptMeta(nodes.snapshot());
+    updateDao(updater -> updater.deleteStateSupernode(lost));
+
+    try (final LogCaptor logCaptor = LogCaptor.forClass(StateDiffDagTransaction.class)) {
+      update(tx -> tx.replaceNodeWithSnapshot(nodes.snapshot(), nodes.firstState(), 0));
+
+      assertThat(logCaptor.getErrorLogs())
+          .filteredOn(log -> log.contains("no reference left to release"))
+          .singleElement()
+          .satisfies(
+              log ->
+                  assertThat(log)
+                      .contains(nodes.snapshot().toHexString())
+                      .contains(lost.toHexString()));
+    }
+
+    assertThat(dao.getStateSupernode(lost)).isPresent();
+    assertThat(dao.getStateSupernodeRefCount(lost)).contains(UInt64.ONE);
+    assertThat(nodeCount("deleted_corrupt")).isEqualTo(1);
+    assertDagConsistent();
+    assertReconstructs(nodes.snapshot(), nodes.firstState());
   }
 
   @Test
@@ -3125,6 +3157,22 @@ class StateDiffDagTest {
     for (final Bytes32 root : retained) {
       assertReconstructs(root, states.get(roots.indexOf(root)));
     }
+
+    // Run again on the drained database: the marker is put and cleared, nothing else changes
+    final StoreContent drained = storeContent(db);
+    final AtomicInteger commits = new AtomicInteger();
+    final List<StateDiffPruneReport> rerunProgress = new ArrayList<>();
+    assertThat(
+            dag.drain(
+                dao,
+                observedUpdaters(updater -> commits.incrementAndGet()),
+                roots.get(30),
+                hotRoots,
+                rerunProgress::add))
+        .isEqualTo(new StateDiffPruneReport(retained.size(), 0, 0));
+    assertThat(commits.get()).isEqualTo(2);
+    assertThat(rerunProgress).isEmpty();
+    assertThat(storeContent(db)).isEqualTo(drained);
   }
 
   @Test
@@ -3163,31 +3211,79 @@ class StateDiffDagTest {
                 UInt64.valueOf(1_000_000 + i), roots.get(i % roots.size()));
           }
         });
+    // Nodes that hold supernode references, of states with 600 validators: a hot snapshot of a
+    // first state, retained, and two snapshots of a second state, deleted, whose roots put one
+    // first and one last in the scan order, so in the first and the last batch of nodes. The two
+    // share one supernode with the retained snapshot and hold two only they hold
+    final BeaconState first = withValidators(states.get(0), 600, UInt64::valueOf);
+    final BeaconState second =
+        withValidators(states.get(0), 600, i -> UInt64.valueOf(i < 256 ? i : i + 1));
+    final Bytes32 hotSnapshot = dataStructureUtil.randomBytes32();
+    final Bytes32 firstDeleted = Bytes32.fromHexString("0x" + "00".repeat(31) + "02");
+    final Bytes32 lastDeleted = Bytes32.fromHexString("0x" + "ff".repeat(31) + "fe");
+    update(
+        tx -> {
+          tx.writeNode(hotSnapshot, first, epoch(0), epoch(0), List.of(), true);
+          tx.writeNode(firstDeleted, second, epoch(0), epoch(0), List.of(), true);
+          tx.writeNode(lastDeleted, second, epoch(0), epoch(0), List.of(), true);
+        });
+    final Set<Bytes32> shared = new HashSet<>(supernodeHashes(firstDeleted));
+    shared.retainAll(supernodeHashes(hotSnapshot));
+    final Set<Bytes32> deletedOnly = new HashSet<>(supernodeHashes(firstDeleted));
+    deletedOnly.removeAll(shared);
+    assertThat(shared).hasSize(1);
+    assertThat(deletedOnly).hasSize(2);
+    assertThat(supernodeHashes(lastDeleted)).isEqualTo(supernodeHashes(firstDeleted));
+    for (final Bytes32 root : List.of(firstDeleted, lastDeleted)) {
+      assertThat(dao.getStateDiffNodeRefs(root).orElseThrow().size()).isEqualTo(3 * Bytes32.SIZE);
+    }
+
     final Bytes32 anchorRoot = roots.get(149);
-    final Set<Bytes32> hotRoots = Set.of(roots.get(100));
+    final Set<Bytes32> hotRoots = Set.of(roots.get(100), hotSnapshot);
     final Set<Bytes32> retained = new HashSet<>(dag.reconstructionChain(dao, anchorRoot));
     retained.addAll(dag.reconstructionChain(dao, roots.get(100)));
-    assertThat(roots.size() - retained.size())
+    retained.add(hotSnapshot);
+    final List<Bytes32> deletionOrder;
+    try (final Stream<ColumnEntry<Bytes32, Bytes>> nodes = dao.streamStateDiffNodeMeta()) {
+      deletionOrder =
+          nodes.map(ColumnEntry::getKey).filter(root -> !retained.contains(root)).toList();
+    }
+    final int deletable = deletionOrder.size();
+    assertThat(deletable)
         .isGreaterThan(2 * StateDiffDag.DELETION_BATCH_NODES)
         .isLessThanOrEqualTo(3 * StateDiffDag.DELETION_BATCH_NODES);
-    assertThat(indexEntries())
-        .hasSizeGreaterThan(StateDiffDag.INDEX_DELETION_BATCH_ENTRIES)
-        .hasSizeLessThanOrEqualTo(2 * StateDiffDag.INDEX_DELETION_BATCH_ENTRIES);
+    assertThat(deletionOrder.indexOf(firstDeleted) / StateDiffDag.DELETION_BATCH_NODES).isZero();
+    assertThat(deletionOrder.indexOf(lastDeleted) / StateDiffDag.DELETION_BATCH_NODES).isEqualTo(2);
+    final int indexed = indexEntries().size();
+    assertThat(indexed)
+        .isGreaterThan(StateDiffDag.INDEX_DELETION_BATCH_ENTRIES)
+        .isLessThanOrEqualTo(2 * StateDiffDag.INDEX_DELETION_BATCH_ENTRIES);
+    assertSupernodesOfTheDeletedSnapshots(shared, deletedOnly, 2);
     final KvStoreAccessor fixture = copyOf(db);
     final AtomicInteger commits = new AtomicInteger();
+    final List<StateDiffPruneReport> progress = new ArrayList<>();
 
     dag.drain(
         dao,
         observedUpdaters(updater -> commits.incrementAndGet()),
         anchorRoot,
         hotRoots,
-        __ -> {});
+        progress::add);
 
     // The marker, three batches of nodes, two of index entries, the marker cleared
     assertThat(commits.get()).isEqualTo(7);
+    final long scanned = (long) retained.size() + deletable;
+    assertThat(progress)
+        .containsExactly(
+            new StateDiffPruneReport(scanned, StateDiffDag.DELETION_BATCH_NODES, 0),
+            new StateDiffPruneReport(scanned, 2L * StateDiffDag.DELETION_BATCH_NODES, 0),
+            new StateDiffPruneReport(scanned, deletable, 0),
+            new StateDiffPruneReport(scanned, deletable, StateDiffDag.INDEX_DELETION_BATCH_ENTRIES),
+            new StateDiffPruneReport(scanned, deletable, indexed));
     assertThat(storedNodeRoots()).isEqualTo(retained);
     assertThat(indexEntries()).isEmpty();
     assertThat(dao.isStateDiffDraining()).isFalse();
+    assertSupernodesOfTheDeletedSnapshots(shared, deletedOnly, 0);
     assertDagConsistent();
     final StoreContent uninterrupted = storeContent(db);
 
@@ -3205,7 +3301,12 @@ class StateDiffDagTest {
           .hasMessage("interrupted");
       // Only a stop at the first commit, which puts it, leaves no marker
       assertThat(dao.isStateDiffDraining()).isEqualTo(failing > 1);
-      // Whole nodes are gone, with their references
+      // Commit 2 deletes the first batch of nodes, commit 4 the last: whole nodes are gone, with
+      // their references, and a supernode a stored node references is stored
+      final int stillStored = (failing <= 2 ? 1 : 0) + (failing <= 4 ? 1 : 0);
+      assertThat(storedNodeRoots().contains(firstDeleted)).isEqualTo(failing <= 2);
+      assertThat(storedNodeRoots().contains(lastDeleted)).isEqualTo(failing <= 4);
+      assertSupernodesOfTheDeletedSnapshots(shared, deletedOnly, stillStored);
       assertCountsExact();
 
       dag.drain(dao, dao::hotUpdater, anchorRoot, hotRoots, __ -> {});
@@ -3215,6 +3316,157 @@ class StateDiffDagTest {
           .isEqualTo(uninterrupted);
       assertDagConsistent();
     }
+  }
+
+  /**
+   * Checks the supernodes of the two deleted snapshots of the interruption fixture when {@code
+   * stored} of them are still stored: the one they share with the retained snapshot has one
+   * reference more, and the two only they hold are stored exactly while one of them is.
+   */
+  private void assertSupernodesOfTheDeletedSnapshots(
+      final Set<Bytes32> shared, final Set<Bytes32> deletedOnly, final int stored) {
+    for (final Bytes32 hash : shared) {
+      assertThat(dao.getStateSupernodeRefCount(hash)).contains(UInt64.valueOf(1 + stored));
+      assertThat(dao.getStateSupernode(hash)).isPresent();
+    }
+    for (final Bytes32 hash : deletedOnly) {
+      assertThat(dao.getStateSupernodeRefCount(hash))
+          .isEqualTo(stored == 0 ? Optional.empty() : Optional.of(UInt64.valueOf(stored)));
+      assertThat(dao.getStateSupernode(hash).isPresent()).isEqualTo(stored > 0);
+    }
+  }
+
+  @Test
+  void drainDeletesTheNodesWhoseMetadataDecodesFirst() {
+    buildChain(1);
+    final BeaconState first = withValidators(states.get(0), 600, UInt64::valueOf);
+    final BeaconState second =
+        withValidators(states.get(0), 600, i -> UInt64.valueOf(i < 256 ? i : i + 1));
+    final Bytes32 anchor = dataStructureUtil.randomBytes32();
+    // The lowest and the highest key: first and last in the scan order, with more than a batch of
+    // deletable nodes between them
+    final Bytes32 unchecked = Bytes32.fromHexString("0x" + "00".repeat(31) + "01");
+    final Bytes32 checked = Bytes32.fromHexString("0x" + "ff".repeat(32));
+    update(
+        tx -> {
+          tx.writeNode(anchor, second, epoch(0), epoch(0), List.of(), true);
+          tx.writeNode(unchecked, second, epoch(0), epoch(0), List.of(), true);
+          tx.writeNode(checked, first, epoch(0), epoch(0), List.of(), true);
+          for (int i = 0; i < StateDiffDag.DELETION_BATCH_NODES + 6; i++) {
+            tx.writeNode(
+                dataStructureUtil.randomBytes32(),
+                states.get(0),
+                epoch(0),
+                epoch(0),
+                List.of(),
+                true);
+          }
+        });
+    final Set<Bytes32> checkedOnly = new HashSet<>(supernodeHashes(checked));
+    checkedOnly.removeAll(supernodeHashes(unchecked));
+    final Bytes32 taken = checkedOnly.iterator().next();
+    assertThat(dao.getStateSupernodeRefCount(taken)).contains(UInt64.ONE);
+    // The unchecked node's list names a supernode only the checked node holds
+    corruptMeta(unchecked);
+    final Set<Bytes32> uncheckedList = new HashSet<>(supernodeHashes(unchecked));
+    uncheckedList.add(taken);
+    putRefs(unchecked, StateDiffNodeRefs.canonical(uncheckedList));
+    final List<Bytes32> scanOrder;
+    try (final Stream<ColumnEntry<Bytes32, Bytes>> nodes = dao.streamStateDiffNodeMeta()) {
+      scanOrder = nodes.map(ColumnEntry::getKey).filter(root -> !root.equals(anchor)).toList();
+    }
+    assertThat(scanOrder.getFirst()).isEqualTo(unchecked);
+    assertThat(scanOrder.getLast()).isEqualTo(checked);
+    assertThat(scanOrder).hasSizeGreaterThan(StateDiffDag.DELETION_BATCH_NODES + 1);
+
+    try (final LogCaptor logCaptor = LogCaptor.forClass(StateDiffDagTransaction.class)) {
+      final StateDiffPruneReport report =
+          dag.drain(dao, dao::hotUpdater, anchor, Set.of(), __ -> {});
+
+      assertThat(report.deletedNodes()).isEqualTo(scanOrder.size());
+      assertThat(logCaptor.getErrorLogs())
+          .filteredOn(log -> log.contains("no reference left to release"))
+          .singleElement()
+          .satisfies(
+              log ->
+                  assertThat(log).contains(unchecked.toHexString()).contains(taken.toHexString()));
+    }
+
+    // The checked node's reference is released once, by the checked node
+    assertThat(storedNodeRoots()).containsExactly(anchor);
+    assertThat(dao.getStateSupernodeRefCount(taken)).isEmpty();
+    assertThat(dao.getStateSupernode(taken)).isEmpty();
+    assertThat(nodeCount("deleted_corrupt")).isEqualTo(1);
+    assertThat(dao.isStateDiffDraining()).isFalse();
+    assertDagConsistent();
+    assertReconstructs(anchor, second);
+  }
+
+  @Test
+  void drainWrapsAFailureOfAnotherTypeOfTheAnchorRebuild() {
+    buildChain(3);
+    writeEpochs(0, 2);
+    indexEveryNode();
+    final ParallelSupernodeHasher hasher = spy(new ParallelSupernodeHasher(1, 2));
+    final IllegalStateException failure = new IllegalStateException("hasher failed");
+    doThrow(failure).when(hasher).hash(any());
+    final StateDiffDag drainer = new StateDiffDag(spec, dag.levels(), metricsSystem, hasher);
+    final StoreContent before = storeContent(db);
+    final long failures = verificationFailures();
+
+    assertThatThrownBy(() -> drainer.drain(dao, dao::hotUpdater, roots.get(2), Set.of(), __ -> {}))
+        .isInstanceOf(StateDiffVerificationException.class)
+        .hasMessageContaining(roots.get(2).toHexString())
+        .hasCause(failure);
+
+    assertThat(storeContent(db)).isEqualTo(before);
+    assertThat(dao.isStateDiffDraining()).isFalse();
+    assertThat(verificationFailures()).isEqualTo(failures + 1);
+  }
+
+  @Test
+  void retainedSetOfAHotChainWithAParentCycleEnds() {
+    buildChain(4);
+    writeEpochs(0, 3);
+    pointParentAt(1, 2);
+    final Map<Bytes32, Bytes> scan = new LinkedHashMap<>();
+    try (final Stream<ColumnEntry<Bytes32, Bytes>> nodes = dao.streamStateDiffNodeMeta()) {
+      nodes.forEach(node -> scan.put(node.getKey(), node.getValue()));
+    }
+
+    // Node 3's walk goes round nodes 2 and 1 until its length bound
+    assertThat(dag.retainedRoots(scan, roots.get(0), Set.of(roots.get(3))))
+        .isEqualTo(rootsOf(range(0, 3)));
+  }
+
+  @Test
+  void drainWritesNothingWhenTheAnchorChainHasAParentCycle() {
+    buildChain(4);
+    writeEpochs(0, 3);
+    indexEveryNode();
+    pointParentAt(1, 2);
+    final StoreContent before = storeContent(db);
+
+    assertThatThrownBy(() -> dag.drain(dao, dao::hotUpdater, roots.get(3), Set.of(), __ -> {}))
+        .isInstanceOf(StateDiffVerificationException.class)
+        .hasMessageContaining(roots.get(3).toHexString())
+        .hasMessageContaining("exceeds");
+
+    assertThat(storeContent(db)).isEqualTo(before);
+    assertThat(dao.isStateDiffDraining()).isFalse();
+  }
+
+  /** Points the parent of the node of {@code epoch} at the node of {@code parentEpoch}. */
+  private void pointParentAt(final int epoch, final int parentEpoch) {
+    final StateDiffNodeMeta meta = meta(roots.get(epoch));
+    overwriteMeta(
+        roots.get(epoch),
+        new StateDiffNodeMeta(
+            meta.stateSlot(),
+            meta.stateRoot(),
+            meta.level(),
+            roots.get(parentEpoch),
+            meta.refsChecksum()));
   }
 
   @Test
@@ -3280,11 +3532,18 @@ class StateDiffDagTest {
   @Test
   void drainGoesOnPastAHotChainWithAHole() {
     buildChain(40);
-    writeEpochs(0, 39);
+    writeEpochs(0, 33);
+    // Node 34 is a snapshot, so the list its unchecked deletion releases is not empty
+    update(
+        tx ->
+            tx.writeNode(
+                roots.get(34), states.get(34), epoch(34), epoch(34), ancestorsBefore(34), true));
+    writeEpochs(35, 39);
     indexEveryNode();
-    // Node 39's chain runs through 38..33 to 32, 16 and 0: its walk stops before node 34, whose
-    // metadata cannot be decoded, and node 33's reaches 32 below the hole. Node 27's walk stops
-    // before node 26, which is missing
+    assertThat(dao.getStateDiffNodeRefs(roots.get(34)).orElseThrow().isEmpty()).isFalse();
+    // Node 39's chain runs through 38..35 to node 34: its walk stops before node 34, whose
+    // metadata cannot be decoded. Node 33's chain runs through 32 and 16 to 0. Node 27's walk
+    // stops before node 26, which is missing
     corruptMeta(roots.get(34));
     update(tx -> tx.deleteNodes(List.of(roots.get(26))));
     final Set<Bytes32> hotRoots = rootsOf(Set.of(39, 33, 27));
@@ -3294,6 +3553,7 @@ class StateDiffDagTest {
 
     final Set<Integer> kept = union(range(16, 20), range(35, 39));
     kept.addAll(Set.of(0, 27, 32, 33));
+    assertThat(nodeCount("deleted_corrupt")).isZero();
     assertStoredEpochs(kept);
     // Node 26 is deleted, its index entry is not
     assertThat(report).isEqualTo(new StateDiffPruneReport(39, 39 - kept.size(), 40));
