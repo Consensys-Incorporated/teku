@@ -420,8 +420,8 @@ public class StateDiffDagTransaction {
    *
    * @param anchorEpoch the epoch served by the anchor node when it has to be written
    * @param finalizedAncestorRoots the anchor's ancestors finalized by this move, nearest first,
-   *     followed by the previous anchor: the ancestors a node created late is chained through, so
-   *     that it keeps the nodes written between the two anchors that later nodes may depend on
+   *     followed by the previous anchor: the ancestors a node created late is chained through, its
+   *     parent being the nearest of them that has a node
    * @param retention the retention rule of the database's mode
    */
   public void onAnchorFinalized(

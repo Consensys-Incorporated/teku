@@ -45,7 +45,8 @@ public sealed interface FinalizedRetention {
    *
    * <p>The anchor and each of {@code newlyFinalizedRoots} that has a node get an entry of the slot
    * index, under the slot of the node's state. The node of each of {@code prunedForkRoots}, if any,
-   * is deleted. No other node is deleted.
+   * is deleted, unless the root is also the anchor or newly finalized, which is logged at ERROR and
+   * keeps the node. No other node is deleted.
    *
    * @param newlyFinalizedRoots the roots of the blocks this finalization finalizes; most have no
    *     node
