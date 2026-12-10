@@ -13,8 +13,6 @@
 
 package tech.pegasys.teku.services.chainstorage;
 
-import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.DB_PATH;
-import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.NETWORK_FILENAME;
 import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.SLASHING_PROTECTION_PATH;
 
 import java.io.IOException;
@@ -28,13 +26,15 @@ import tech.pegasys.teku.storage.server.VersionedDatabaseFactory;
 
 public class BeaconDatabaseReset {
 
-  /** This method is called only on Ephemery network when reset is due. */
+  /**
+   * This method is called only on Ephemery network when reset is due. The whole database is
+   * deleted, as for {@code --force-clear-db}, so nothing of the previous period's chain is reused.
+   * The new database keeps the storage mode the node runs with, which was read before the reset.
+   */
   Database resetStorageForEphemeryAndCreate(
       final ServiceConfig serviceConfig, final VersionedDatabaseFactory dbFactory) {
     try {
       final Path beaconDataDir = serviceConfig.getDataDirLayout().getBeaconDataDirectory();
-      final Path dbDataDir = beaconDataDir.resolve(DB_PATH);
-      final Path networkFile = beaconDataDir.resolve(NETWORK_FILENAME);
       final Path validatorDataDir = serviceConfig.getDataDirLayout().getValidatorDataDirectory();
       final Path slashProtectionDir;
       if (validatorDataDir.endsWith(SLASHING_PROTECTION_PATH)) {
@@ -42,8 +42,7 @@ public class BeaconDatabaseReset {
       } else {
         slashProtectionDir = validatorDataDir.resolve(SLASHING_PROTECTION_PATH);
       }
-      deleteDirectoryRecursively(dbDataDir);
-      deleteDirectoryRecursively(networkFile);
+      deleteDatabaseFiles(beaconDataDir);
       deleteDirectoryRecursively(slashProtectionDir);
       return dbFactory.createDatabase();
     } catch (final Exception ex) {
