@@ -7,6 +7,7 @@
 ## Unreleased Changes
 
 ### Breaking Changes
+- `GET /eth/v1/beacon/blobs/{block_id}` now returns `404` when the node does not have every requested blob, instead of `200` with a shortened or empty list. A block without blobs still returns `200` with an empty list. [#11923](https://github.com/Consensys-Incorporated/teku/issues/11923)
 
 ### Additions and Improvements
 - The light client server is now enabled by default. Use `--Xlight-client-server-enabled=false` to disable it. [#11811](https://github.com/Consensys-Incorporated/teku/pull/11811)

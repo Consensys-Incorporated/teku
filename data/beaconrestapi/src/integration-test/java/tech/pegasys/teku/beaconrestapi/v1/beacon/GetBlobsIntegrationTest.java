@@ -15,6 +15,7 @@ package tech.pegasys.teku.beaconrestapi.v1.beacon;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.VERSIONED_HASHES_PARAMETER;
+import static tech.pegasys.teku.infrastructure.http.ContentTypes.JSON;
 import static tech.pegasys.teku.infrastructure.http.ContentTypes.OCTET_STREAM;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_NOT_FOUND;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
@@ -26,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import okhttp3.Response;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
@@ -126,6 +128,54 @@ public class GetBlobsIntegrationTest extends AbstractDataBackedRestAPIIntegratio
   }
 
   @Test
+  public void shouldGetNotFoundWhenBlobSidecarIsMissing() throws Exception {
+    final SignedBlockAndState headBlock = saveHeadBlockWithBlobSidecars(0, 2, 3);
+
+    final Response response = get("head");
+    final String responseBody = response.body().string();
+
+    assertThat(response.code()).isEqualTo(SC_NOT_FOUND);
+    assertThat(responseBody).contains(versionedHash(headBlock, 1).toHexString());
+  }
+
+  @Test
+  public void shouldGetNotFoundWhenAllBlobSidecarsAreMissing() throws Exception {
+    final SignedBlockAndState headBlock = saveHeadBlockWithBlobSidecars();
+
+    final Response response = get("head");
+    final String responseBody = response.body().string();
+
+    assertThat(response.code()).isEqualTo(SC_NOT_FOUND);
+    assertThat(responseBody).contains(versionedHash(headBlock, 0).toHexString());
+  }
+
+  @Test
+  public void shouldGetNotFoundAsJsonWhenBlobSidecarIsMissingAndSszIsRequested() throws Exception {
+    final SignedBlockAndState headBlock = saveHeadBlockWithBlobSidecars(0, 2, 3);
+
+    final Response response = get("head", OCTET_STREAM);
+    final String responseBody = response.body().string();
+
+    assertThat(response.code()).isEqualTo(SC_NOT_FOUND);
+    assertThat(response.header("Content-Type")).contains(JSON);
+    assertThat(responseBody).contains(versionedHash(headBlock, 1).toHexString());
+  }
+
+  @Test
+  public void shouldGetBlobsByVersionedHashesWhenOnlyOtherBlobSidecarsAreMissing()
+      throws Exception {
+    final SignedBlockAndState headBlock = saveHeadBlockWithBlobSidecars(0, 2, 3);
+    final List<BlobSidecar> blobSidecars = chainBuilder.getBlobSidecars(headBlock.getRoot());
+
+    final Response response =
+        get("head", List.of(versionedHash(headBlock, 0), versionedHash(headBlock, 2)));
+
+    assertThat(response.code()).isEqualTo(SC_OK);
+    assertThat(parseBlobs(response))
+        .isEqualTo(List.of(blobSidecars.get(0).getBlob(), blobSidecars.get(2).getBlob()));
+  }
+
+  @Test
   public void shouldGetBlobsAsSsz() throws Exception {
     // generate 4 blobs per block
     chainUpdater.blockOptions.setGenerateRandomBlobs(true);
@@ -207,6 +257,28 @@ public class GetBlobsIntegrationTest extends AbstractDataBackedRestAPIIntegratio
                 commitmentToVersionedHash.apply(sszKZGCommitments.get(3))));
 
     assertThat(bySlotResponse.code()).isEqualTo(SC_NOT_FOUND);
+  }
+
+  /** Makes a block with 4 blobs the head, storing only its blob sidecars at the given indices. */
+  private SignedBlockAndState saveHeadBlockWithBlobSidecars(final int... storedIndices) {
+    chainUpdater.blockOptions.setGenerateRandomBlobs(true);
+    chainUpdater.blockOptions.setGenerateRandomBlobsCount(Optional.of(4));
+    final SignedBlockAndState block = chainBuilder.generateNextBlock(chainUpdater.blockOptions);
+    final List<BlobSidecar> blobSidecars = chainBuilder.getBlobSidecars(block.getRoot());
+    chainUpdater.saveBlock(block, IntStream.of(storedIndices).mapToObj(blobSidecars::get).toList());
+    chainUpdater.updateBestBlock(block);
+    return block;
+  }
+
+  private Bytes32 versionedHash(final SignedBlockAndState block, final int blobIndex) {
+    return commitmentToVersionedHash.apply(
+        block
+            .getBlock()
+            .getMessage()
+            .getBody()
+            .getOptionalBlobKzgCommitments()
+            .get()
+            .get(blobIndex));
   }
 
   public Response get(final String blockIdString, final String contentType) throws IOException {
