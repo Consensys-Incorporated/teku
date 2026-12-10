@@ -1442,6 +1442,17 @@ class StateDiffDagTest {
         .count();
   }
 
+  /** The number of key-only streams opened over {@code column} of {@code db}, ranged or not. */
+  private static long keyStreams(final KvStoreAccessor db, final KvStoreColumn<?, ?> column) {
+    return mockingDetails(db).getInvocations().stream()
+        .filter(
+            invocation ->
+                invocation.getMethod().getName().startsWith("streamKeys")
+                    && invocation.getArguments().length >= 1
+                    && invocation.getArgument(0).equals(column))
+        .count();
+  }
+
   /** The chain of {@code root} as {@link StateDiffDag#loadChain} loads it. */
   private List<ChainLink> loadChain(final Bytes32 root) {
     try (final HotUpdater updater = dao.hotUpdater()) {
@@ -4356,11 +4367,28 @@ class StateDiffDagTest {
   void verifyOfASoundArchiveReportsNothing() {
     buildChain(21);
     writeEpochs(0, 20);
-    retainHistory(10, List.copyOf(range(1, 10)), List.of());
+    // A fork node, deleted by the first archive finalization
+    final Bytes32 forkRoot = dataStructureUtil.randomBytes32();
+    update(
+        tx ->
+            tx.writeNode(
+                forkRoot,
+                withChangedValidator(states.get(5)),
+                epoch(5),
+                epoch(5),
+                ancestorsBefore(5),
+                false));
+    retainHistory(10, List.copyOf(range(1, 10)), List.of(forkRoot));
+    assertThat(isStored(forkRoot)).isFalse();
+    // The anchor of the second loses its parent, the only node above which is the anchor: the
+    // finalization repairs the anchor
+    update(tx -> tx.deleteNodes(List.of(roots.get(19))));
     retainHistory(20, List.copyOf(range(11, 20)), List.of());
+    assertThat(nodeCount("anchor_repaired")).isEqualTo(1);
     setFinalizedCheckpoint(20);
     final Map<UInt64, Bytes32> index = indexEntries();
-    assertThat(index).hasSize(20);
+    // Every finalized root with a node, node 19 deleted
+    assertThat(index).hasSize(19);
     final Set<Bytes32> seeds = new HashSet<>(index.values());
     seeds.add(roots.get(20));
 
@@ -4370,7 +4398,8 @@ class StateDiffDagTest {
     assertThat(report.nodeValueProblems()).isEmpty();
     assertThat(report.indexProblems()).isEmpty();
     assertThat(report.draining()).isFalse();
-    assertThat(report.nodeCount()).isEqualTo(21).isEqualTo(storedNodeCount());
+    assertThat(report.unretainedNodes()).isEqualTo(Optional.of(List.of()));
+    assertThat(report.nodeCount()).isEqualTo(20).isEqualTo(storedNodeCount());
   }
 
   @Test
@@ -4426,6 +4455,164 @@ class StateDiffDagTest {
   }
 
   @Test
+  void verifyReportsTheMissingPayloadOfASnapshotBelowTheAnchor() {
+    buildChain(2);
+    writeEpochs(0, 1);
+    setFinalizedCheckpoint(1);
+    assertThat(dag.reconstructionChain(dao, roots.get(1)))
+        .containsExactly(roots.get(1), roots.get(0));
+    deleteRaw(schema.getColumnStateDiffNodePayloads(), roots.get(0));
+
+    final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
+
+    assertOnlyNodeValueProblems(
+        report, new NodeValueProblem(roots.get(0), NodeValueProblem.Kind.NO_PAYLOAD));
+    assertThat(report.corruptNodes()).isEmpty();
+    assertThat(report.nodesWithMissingParent()).isEmpty();
+    assertThat(report.anchorReconstructionError())
+        .hasValueSatisfying(
+            error ->
+                assertThat(error)
+                    .contains("State diff node " + roots.get(0) + " has metadata and no payload"));
+  }
+
+  @Test
+  void verifyReportsANodeWithUndecodableMetadataAndNoPayloadAsBoth() {
+    buildChain(3);
+    writeEpochs(0, 2);
+    setFinalizedCheckpoint(2);
+    corruptMeta(roots.get(1));
+    deleteRaw(schema.getColumnStateDiffNodePayloads(), roots.get(1));
+
+    final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
+
+    assertOnlyNodeValueProblems(
+        report, new NodeValueProblem(roots.get(1), NodeValueProblem.Kind.NO_PAYLOAD));
+    assertThat(report.corruptNodes())
+        .singleElement()
+        .satisfies(
+            node -> {
+              assertThat(node.root()).isEqualTo(roots.get(1));
+              assertThat(node.reason()).contains("Unknown state diff node metadata version 255");
+            });
+  }
+
+  @Test
+  void verifyReportsANodeWithMetadataAloneAsMissingItsPayloadAndItsList() {
+    buildChain(3);
+    writeEpochs(0, 2);
+    setFinalizedCheckpoint(2);
+    deleteRaw(schema.getColumnStateDiffNodePayloads(), roots.get(1));
+    deleteRaw(schema.getColumnStateDiffNodeRefs(), roots.get(1));
+
+    final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
+
+    assertOnlyNodeValueProblems(
+        report,
+        new NodeValueProblem(roots.get(1), NodeValueProblem.Kind.NO_PAYLOAD),
+        new NodeValueProblem(roots.get(1), NodeValueProblem.Kind.NO_REFS));
+    assertThat(report.corruptNodes()).isEmpty();
+  }
+
+  @Test
+  void verifyReportsAListOfThePayloadsHashesOutOfOrderAsDifferingFromThePayload() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final List<Bytes32> hashes =
+        StateDiffNodeRefs.hashes(dao.getStateDiffNodeRefs(nodes.diff()).orElseThrow());
+    assertThat(hashes).hasSize(2);
+
+    assertListMatchingItsChecksumDiffersFromThePayload(
+        nodes.diff(), Bytes.concatenate(hashes.get(1), hashes.get(0)));
+  }
+
+  @Test
+  void verifyReportsAListWithARepeatedHashAsDifferingFromThePayload() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final List<Bytes32> hashes =
+        StateDiffNodeRefs.hashes(dao.getStateDiffNodeRefs(nodes.diff()).orElseThrow());
+    assertThat(hashes).hasSize(2);
+
+    assertListMatchingItsChecksumDiffersFromThePayload(
+        nodes.diff(), Bytes.concatenate(hashes.get(0), hashes.get(0), hashes.get(1)));
+  }
+
+  /**
+   * Replaces the reference list of {@code root} with {@code refs}, which holds the same hashes as
+   * the payload, and the checksum of its metadata with that of {@code refs}; checks that verify
+   * reports the list as differing from the payload, and nothing else of the node.
+   */
+  private void assertListMatchingItsChecksumDiffersFromThePayload(
+      final Bytes32 root, final Bytes refs) {
+    assertThat(new HashSet<>(StateDiffNodeRefs.hashes(refs)))
+        .isEqualTo(new HashSet<>(StateDiffNodeRefs.hashes(payloadRefs(root))));
+    putRefs(root, refs);
+    final StateDiffNodeMeta meta = meta(root);
+    overwriteMeta(
+        root,
+        new StateDiffNodeMeta(
+            meta.stateSlot(),
+            meta.stateRoot(),
+            meta.level(),
+            meta.parentNodeRoot(),
+            StateDiffNodeRefs.checksum(refs)));
+
+    final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
+
+    assertOnlyNodeValueProblems(
+        report, new NodeValueProblem(root, NodeValueProblem.Kind.REFS_DIFFER_FROM_PAYLOAD));
+    assertThat(report.refCountMismatches()).isEmpty();
+    assertThat(report.corruptNodes()).isEmpty();
+  }
+
+  /** The canonical reference list of the payload of {@code root}. */
+  private Bytes payloadRefs(final Bytes32 root) {
+    return StateDiffNodeRefs.ofPayload(payload(root));
+  }
+
+  @Test
+  void verifyReportsAnIndexEntryNamingTheLeftoverOfALostMetadataAsNamingNoNode() {
+    buildChain(3);
+    writeEpochs(0, 2);
+    setFinalizedCheckpoint(2);
+    indexEveryNode();
+    // Node 2 has no child: losing its metadata leaves its payload and its list, and no hole
+    final UInt64 slot = meta(roots.get(2)).stateSlot();
+    deleteRaw(schema.getColumnStateDiffNodeMeta(), roots.get(2));
+
+    final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
+
+    assertThat(report.indexProblems())
+        .containsExactly(new IndexProblem(slot, roots.get(2), IndexProblem.Kind.NO_NODE));
+    assertThat(report.nodeValueProblems())
+        .containsExactly(
+            new NodeValueProblem(roots.get(2), NodeValueProblem.Kind.PAYLOAD_WITHOUT_METADATA),
+            new NodeValueProblem(roots.get(2), NodeValueProblem.Kind.REFS_WITHOUT_METADATA));
+    assertThat(report.nodesWithMissingParent()).isEmpty();
+  }
+
+  @Test
+  void verifyReadsEachPayloadOnceInItsScanAndAgainOnlyForTheAnchorsChain() {
+    useEmptyDb(true);
+    buildChain(6);
+    writeEpochs(0, 5);
+    setFinalizedCheckpoint(3);
+    final List<Bytes32> anchorChain = dag.reconstructionChain(dao, roots.get(3));
+    // Nodes off the anchor's chain too
+    assertThat(anchorChain).hasSizeLessThan(roots.size());
+    clearInvocations(db);
+
+    final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
+
+    assertThat(report.hasProblems()).describedAs("%s", report).isFalse();
+    assertThat(report.nodeCount()).isEqualTo(roots.size());
+    final KvStoreColumn<Bytes32, Bytes> payloads = schema.getColumnStateDiffNodePayloads();
+    assertThat(streams(db, payloads)).isEqualTo(1);
+    assertThat(keyStreams(db, payloads)).isZero();
+    // Read by key only by the anchor's reconstruction, each link once
+    assertThat(valueReads(db, payloads)).containsExactlyInAnyOrderElementsOf(anchorChain);
+  }
+
+  @Test
   void verifyReportsMissingAnchorNode() {
     buildChain(1);
     writeEpochs(0, 0);
@@ -4462,8 +4649,9 @@ class StateDiffDagTest {
 
   /**
    * Checks the stored nodes and supernodes with {@link StateDiffDag#verify}: reference counts,
-   * supernode content and parent pointers. Its anchor reconstruction is not asserted: most tests
-   * store no finalized checkpoint.
+   * supernode content, parent pointers, the three values of every node, the slot index and the
+   * draining marker. Its anchor reconstruction is not asserted: most tests store no finalized
+   * checkpoint.
    */
   private void assertDagConsistent() {
     final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
@@ -4474,9 +4662,12 @@ class StateDiffDagTest {
                 report.unreferencedSupernodes(),
                 report.supernodeHashMismatches(),
                 report.nodesWithMissingParent(),
-                report.corruptNodes()))
+                report.corruptNodes(),
+                report.nodeValueProblems(),
+                report.indexProblems()))
         .describedAs("%s", report)
         .allSatisfy(problems -> assertThat(problems).isEmpty());
+    assertThat(report.draining()).describedAs("%s", report).isFalse();
   }
 
   private void setFinalizedCheckpoint(final int epoch) {

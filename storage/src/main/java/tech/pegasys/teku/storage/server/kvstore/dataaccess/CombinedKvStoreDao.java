@@ -210,8 +210,8 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
 
   @Override
   @MustBeClosed
-  public Stream<Bytes32> streamStateDiffNodePayloadRoots() {
-    return db.streamKeys(schema.getColumnStateDiffNodePayloads());
+  public Stream<ColumnEntry<Bytes32, Bytes>> streamStateDiffNodePayloads() {
+    return db.stream(schema.getColumnStateDiffNodePayloads());
   }
 
   @Override
