@@ -41,6 +41,7 @@ import static tech.pegasys.teku.statetransition.forkchoice.ForkChoice.BLOCK_CREA
 import it.unimi.dsi.fastutil.ints.IntList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -55,6 +56,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestTemplate;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
@@ -2625,6 +2627,61 @@ class ForkChoiceTest {
     assertThat(
             checkpointStorageSystem.database().getBlindedExecutionPayloadEnvelope(anchor.getRoot()))
         .isEmpty();
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = SpecMilestone.class,
+      names = {"FULU", "GLOAS"})
+  void initializeFromAnchorPoint_shouldApplyForkChoiceUpdatedResultOfInitialHead(
+      final SpecMilestone milestone) {
+    setupWithSpec(TestSpecFactory.createMinimal(milestone));
+    storageSystem.chainUpdater().advanceChainUntil(spec.computeStartSlotAtEpoch(UInt64.valueOf(3)));
+    final AnchorPoint anchor =
+        AnchorPoint.fromInitialState(
+            spec, chainBuilder.getLatestBlockAndStateAtEpochBoundary(UInt64.valueOf(2)).getState());
+    final RecentChainData checkpointRecentChainData =
+        InMemoryStorageSystemBuilder.create()
+            .storageMode(StateStorageMode.PRUNE)
+            .specProvider(spec)
+            .numberOfValidators(16)
+            .build()
+            .recentChainData();
+    checkpointRecentChainData.initializeFromAnchorPoint(
+        anchor, spec.computeTimeAtSlot(anchor.getBlockSlot(), genesis.getState().getGenesisTime()));
+    final ReadOnlyForkChoiceStrategy forkChoiceStrategy =
+        checkpointRecentChainData.getForkChoiceStrategy().orElseThrow();
+    assertThat(forkChoiceStrategy.isFullyValidated(anchor.getRoot())).isFalse();
+
+    // As ForkChoiceNotifierImpl, a result only reaches those subscribed when the update is sent
+    final List<ForkChoiceUpdatedResultSubscriber> resultSubscribers = new ArrayList<>();
+    doAnswer(
+            invocation -> {
+              resultSubscribers.add(invocation.getArgument(0));
+              return null;
+            })
+        .when(forkChoiceNotifier)
+        .subscribeToForkChoiceUpdatedResult(any());
+    doAnswer(
+            invocation -> {
+              final ForkChoiceUpdatedResultNotification notification =
+                  new ForkChoiceUpdatedResultNotification(
+                      invocation.getArgument(0),
+                      Optional.empty(),
+                      false,
+                      SafeFuture.completedFuture(
+                          new ForkChoiceUpdatedResult(PayloadStatus.VALID, Optional.empty())));
+              resultSubscribers.forEach(
+                  subscriber -> subscriber.onForkChoiceUpdatedResult(notification));
+              return null;
+            })
+        .when(forkChoiceNotifier)
+        .onForkChoiceUpdated(any(), any());
+
+    // As in BeaconChainController, the head is selected while fork choice is constructed
+    createForkChoice(checkpointRecentChainData);
+
+    assertThat(forkChoiceStrategy.isFullyValidated(anchor.getRoot())).isTrue();
   }
 
   private ForkChoice createForkChoice(final RecentChainData recentChainData) {

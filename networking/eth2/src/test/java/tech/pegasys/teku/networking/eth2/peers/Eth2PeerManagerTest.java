@@ -213,6 +213,19 @@ public class Eth2PeerManagerTest {
     verify(eth2Peer, never()).disconnectCleanly(DisconnectReason.REMOTE_FAULT);
   }
 
+  @Test
+  void onConnect_shouldPingPeerWhenInitialStatusIsReceived() {
+    final Peer peer = createPeer(1);
+    final Eth2Peer eth2Peer = getEth2Peer(peer);
+    when(eth2Peer.sendPing()).thenReturn(new SafeFuture<>());
+
+    peerManager.onConnect(peer);
+    setInitialPeerStatus(peer);
+    asyncRunner.executeDueActions();
+
+    verify(eth2Peer).sendPing();
+  }
+
   private Peer createPeer(final int id) {
     final Peer peer = mock(Peer.class);
     final Eth2Peer eth2Peer = createEth2Peer(peer);

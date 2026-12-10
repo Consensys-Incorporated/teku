@@ -513,14 +513,6 @@ public class StatusLogger {
                     + "as if it was finalized (--Xinitial-state-unfinalized-enabled), which is considered UNSAFE.",
                 anchorEpoch, currentEpoch),
             Color.YELLOW));
-    if (anchorEpoch.isGreaterThanOrEqualTo(currentEpoch)) {
-      log.warn(
-          print(
-              String.format(
-                  "Until epoch %s starts, Teku peers will reject the finalized checkpoint of this node and ban it.",
-                  anchorEpoch.plus(1)),
-              Color.YELLOW));
-    }
   }
 
   public void warnJwtSecretFileReadableByOthers(final Path jwtSecretFile) {

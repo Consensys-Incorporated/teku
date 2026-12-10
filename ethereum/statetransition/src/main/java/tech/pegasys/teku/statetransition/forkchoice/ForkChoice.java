@@ -176,8 +176,9 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
             "get_proposer_head_selection_total",
             "when late_block_reorg is enabled, counts based on the proposer parent being based on fork choice, head, or parent of head.",
             "selected_source");
-    recentChainData.subscribeStoreInitialized(this::onStoreInitialized);
+    // subscribed first, an initialized store sends a forkchoiceUpdated from the line below
     forkChoiceNotifier.subscribeToForkChoiceUpdatedResult(this);
+    recentChainData.subscribeStoreInitialized(this::onStoreInitialized);
   }
 
   @VisibleForTesting

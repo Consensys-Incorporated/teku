@@ -257,6 +257,15 @@ public class PeerChainValidator {
     final UInt64 localFinalizedEpoch = localFinalized.getEpoch();
     final UInt64 currentEpoch = chainDataClient.getCurrentEpoch();
 
+    // Compare with our own checkpoint first, it may not be behind the current epoch
+    if (localFinalizedEpoch.equals(remoteFinalizedEpoch)) {
+      LOG.trace(
+          "Finalized epoch for peer {} matches our own finalized epoch {}, verify blocks roots match",
+          peer.getId(),
+          localFinalizedEpoch);
+      return verifyFinalizedCheckpointsAreTheSame(localFinalized, status);
+    }
+
     // Make sure remote finalized epoch is reasonable
     if (remoteEpochIsInvalid(currentEpoch, remoteFinalizedEpoch)) {
       LOG.debug(
@@ -268,13 +277,7 @@ public class PeerChainValidator {
     }
 
     // Check whether finalized checkpoints are compatible
-    if (localFinalizedEpoch.equals(remoteFinalizedEpoch)) {
-      LOG.trace(
-          "Finalized epoch for peer {} matches our own finalized epoch {}, verify blocks roots match",
-          peer.getId(),
-          localFinalizedEpoch);
-      return verifyFinalizedCheckpointsAreTheSame(localFinalized, status);
-    } else if (localFinalizedEpoch.isGreaterThan(remoteFinalizedEpoch)) {
+    if (localFinalizedEpoch.isGreaterThan(remoteFinalizedEpoch)) {
       // We're ahead of our peer, check that we agree with our peer's finalized epoch
       LOG.trace(
           "Our finalized epoch {} is ahead of our peer's ({}) finalized epoch {}, check that we consider our peer's finalized block to be canonical.",
