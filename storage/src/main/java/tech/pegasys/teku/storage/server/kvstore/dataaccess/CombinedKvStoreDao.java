@@ -63,6 +63,9 @@ import tech.pegasys.teku.storage.server.kvstore.schema.SchemaCombined;
 
 public class CombinedKvStoreDao<S extends SchemaCombined>
     implements KvStoreCombinedDao, V4MigratableSourceDao {
+  /** The value of the draining marker: only its presence is read. */
+  private static final Bytes STATE_DIFF_DRAINING_MARKER = Bytes.of(1);
+
   // Persistent data
   private final KvStoreAccessor db;
   private final S schema;
@@ -165,6 +168,21 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
   }
 
   @Override
+  public Optional<Bytes> getStateDiffNodeMeta(final Bytes32 blockRoot) {
+    return db.get(schema.getColumnStateDiffNodeMeta(), blockRoot);
+  }
+
+  @Override
+  public Optional<Bytes> getStateDiffNodePayload(final Bytes32 blockRoot) {
+    return db.get(schema.getColumnStateDiffNodePayloads(), blockRoot);
+  }
+
+  @Override
+  public Optional<Bytes> getStateDiffNodeRefs(final Bytes32 blockRoot) {
+    return db.get(schema.getColumnStateDiffNodeRefs(), blockRoot);
+  }
+
+  @Override
   public Optional<Bytes> getStateSupernode(final Bytes32 hash) {
     return db.get(schema.getColumnStateSupernodes(), hash);
   }
@@ -193,6 +211,46 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
   @MustBeClosed
   public Stream<ColumnEntry<Bytes32, Bytes>> streamStateDiffNodes() {
     return db.stream(schema.getColumnStateDiffNodePayloads());
+  }
+
+  @Override
+  @MustBeClosed
+  public Stream<ColumnEntry<Bytes32, Bytes>> streamStateDiffNodeMeta() {
+    return db.stream(schema.getColumnStateDiffNodeMeta());
+  }
+
+  @Override
+  @MustBeClosed
+  public Stream<Bytes32> streamStateDiffNodePayloadRoots() {
+    return db.streamKeys(schema.getColumnStateDiffNodePayloads());
+  }
+
+  @Override
+  @MustBeClosed
+  public Stream<ColumnEntry<Bytes32, Bytes>> streamStateDiffNodeRefs() {
+    return db.stream(schema.getColumnStateDiffNodeRefs());
+  }
+
+  @Override
+  public Optional<ColumnEntry<UInt64, Bytes32>> getStateDiffFinalizedNodeAtOrBefore(
+      final UInt64 slot) {
+    return db.getFloorEntry(schema.getColumnStateDiffFinalizedNodesBySlot(), slot);
+  }
+
+  @Override
+  public Optional<ColumnEntry<UInt64, Bytes32>> getEarliestStateDiffFinalizedNode() {
+    return db.getFirstEntry(schema.getColumnStateDiffFinalizedNodesBySlot());
+  }
+
+  @Override
+  @MustBeClosed
+  public Stream<ColumnEntry<UInt64, Bytes32>> streamStateDiffFinalizedNodesBySlot() {
+    return db.stream(schema.getColumnStateDiffFinalizedNodesBySlot());
+  }
+
+  @Override
+  public boolean isStateDiffDraining() {
+    return db.get(schema.getVariableStateDiffDraining()).isPresent();
   }
 
   @Override
@@ -1034,8 +1092,38 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
     }
 
     @Override
+    public void putStateDiffNode(
+        final Bytes32 blockRoot, final Bytes meta, final Bytes payload, final Bytes refs) {
+      transaction.put(schema.getColumnStateDiffNodeMeta(), blockRoot, meta);
+      transaction.put(schema.getColumnStateDiffNodePayloads(), blockRoot, payload);
+      transaction.put(schema.getColumnStateDiffNodeRefs(), blockRoot, refs);
+    }
+
+    @Override
     public void deleteStateDiffNode(final Bytes32 blockRoot) {
+      transaction.delete(schema.getColumnStateDiffNodeMeta(), blockRoot);
       transaction.delete(schema.getColumnStateDiffNodePayloads(), blockRoot);
+      transaction.delete(schema.getColumnStateDiffNodeRefs(), blockRoot);
+    }
+
+    @Override
+    public void putStateDiffFinalizedNodeBySlot(final UInt64 stateSlot, final Bytes32 blockRoot) {
+      transaction.put(schema.getColumnStateDiffFinalizedNodesBySlot(), stateSlot, blockRoot);
+    }
+
+    @Override
+    public void deleteStateDiffFinalizedNodeBySlot(final UInt64 stateSlot) {
+      transaction.delete(schema.getColumnStateDiffFinalizedNodesBySlot(), stateSlot);
+    }
+
+    @Override
+    public void setStateDiffDraining() {
+      transaction.put(schema.getVariableStateDiffDraining(), STATE_DIFF_DRAINING_MARKER);
+    }
+
+    @Override
+    public void clearStateDiffDraining() {
+      transaction.delete(schema.getVariableStateDiffDraining());
     }
 
     @Override

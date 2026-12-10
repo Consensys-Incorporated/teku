@@ -20,6 +20,9 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.STORAGE;
+import static tech.pegasys.teku.storage.server.kvstore.serialization.KvStoreSerializer.BYTES32_SERIALIZER;
+import static tech.pegasys.teku.storage.server.kvstore.serialization.KvStoreSerializer.BYTES_SERIALIZER;
 import static tech.pegasys.teku.storage.server.kvstore.serialization.KvStoreSerializer.UINT64_SERIALIZER;
 
 import com.google.common.collect.ImmutableMap;
@@ -34,6 +37,8 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
+import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,11 +61,14 @@ import org.rocksdb.SstFileMetaData;
 import org.rocksdb.SstFileWriter;
 import org.rocksdb.TransactionDB;
 import org.rocksdb.TransactionDBOptions;
+import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.storage.server.ShuttingDownException;
 import tech.pegasys.teku.storage.server.kvstore.ColumnEntry;
+import tech.pegasys.teku.storage.server.kvstore.KvStoreAccessor;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreAccessor.DataFile;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreAccessor.KvStoreTransaction;
+import tech.pegasys.teku.storage.server.kvstore.KvStoreConfiguration;
 import tech.pegasys.teku.storage.server.kvstore.schema.KvStoreColumn;
 import tech.pegasys.teku.storage.server.kvstore.schema.Schema;
 import tech.pegasys.teku.storage.server.rocksdb.RocksDbInstance.IteratorWithResources;
@@ -504,6 +512,41 @@ class RocksDbInstanceTest {
       readOptions.set(options);
       return newIterator.get();
     };
+  }
+
+  @Test
+  void emptyValueIsReadBackAsPresent() throws Exception {
+    // The factory enables blob files for a column holding static data when BlobDB is enabled
+    final KvStoreColumn<Bytes32, Bytes> blobColumn =
+        KvStoreColumn.create(3, BYTES32_SERIALIZER, BYTES_SERIALIZER, true);
+    final KvStoreColumn<Bytes32, Bytes> plainColumn =
+        KvStoreColumn.create(4, BYTES32_SERIALIZER, BYTES_SERIALIZER, false);
+    final Bytes32 key = Bytes32.fromHexStringLenient("0x01");
+    try (final KvStoreAccessor blobInstance =
+        RocksDbInstanceFactory.create(
+            new StubMetricsSystem(),
+            STORAGE,
+            KvStoreConfiguration.v6SingleDefaults()
+                .withDatabaseDir(databaseDir.resolve("blob"))
+                .withBlobDbEnabled(true),
+            List.of(blobColumn, plainColumn),
+            List.of(),
+            List.of(),
+            List.of())) {
+      try (final KvStoreTransaction transaction = blobInstance.startTransaction()) {
+        transaction.put(blobColumn, key, Bytes.EMPTY);
+        transaction.put(plainColumn, key, Bytes.EMPTY);
+        transaction.commit();
+      }
+
+      assertThat(blobInstance.get(blobColumn, key)).contains(Bytes.EMPTY);
+      assertThat(blobInstance.get(plainColumn, key)).contains(Bytes.EMPTY);
+
+      // Again once the values are in data files rather than in memory
+      blobInstance.compact();
+      assertThat(blobInstance.get(blobColumn, key)).contains(Bytes.EMPTY);
+      assertThat(blobInstance.get(plainColumn, key)).contains(Bytes.EMPTY);
+    }
   }
 
   private void flush() throws Exception {
