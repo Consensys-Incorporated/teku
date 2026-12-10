@@ -15,6 +15,7 @@ package tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
@@ -605,6 +606,42 @@ class StateDiffDagTest {
         .hasMessageContaining(roots.get(1).toHexString())
         .hasMessageContaining(roots.get(0).toHexString());
     assertThat(verificationFailures()).isEqualTo(1);
+  }
+
+  @Test
+  void unreportedReconstructionLeavesTheReportToItsCaller() {
+    buildChain(2);
+    writeEpochs(0, 1);
+    final Bytes32 corrupt = roots.get(1);
+    final byte[] corruptedRoot = meta(corrupt).stateRoot().toArrayUnsafe().clone();
+    corruptedRoot[0] ^= 1;
+    overwriteStateRoot(corrupt, Bytes32.wrap(corruptedRoot));
+
+    try (final LogCaptor logCaptor = LogCaptor.forClass(StateDiffDag.class)) {
+      final StateDiffVerificationException failure =
+          catchThrowableOfType(
+              StateDiffVerificationException.class, () -> dag.reconstructUnreported(dao, corrupt));
+
+      // Neither counted nor logged, as the same failure of reconstruct would be counted
+      assertThat(failure).hasMessageContaining(corrupt.toHexString());
+      assertThat(dag.reconstructUnreported(dao, dataStructureUtil.randomBytes32())).isEmpty();
+      assertThat(dag.reconstructUnreported(dao, roots.get(0)).orElseThrow().hashTreeRoot())
+          .isEqualTo(states.get(0).hashTreeRoot());
+      assertThat(verificationFailures()).isZero();
+      assertThat(logCaptor.getErrorLogs()).isEmpty();
+
+      // A failure the caller keeps and raises is counted
+      dag.reportVerificationFailure();
+      assertThat(verificationFailures()).isEqualTo(1);
+      assertThat(logCaptor.getErrorLogs()).isEmpty();
+      // A failure the caller keeps and answers as no state is counted and logged
+      dag.reportReconstructionFailure(corrupt, failure);
+      assertThat(verificationFailures()).isEqualTo(2);
+      assertThat(logCaptor.getErrorLogs())
+          .singleElement()
+          .asString()
+          .contains(corrupt.toHexString());
+    }
   }
 
   @Test
