@@ -142,7 +142,7 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
     forkChoiceStrategy.onExecutionPayloadResult(
         dataStructureUtil.randomBytes32(), PayloadStatus.failedExecution(new Error()), true);
     verify(protoArray, never()).markNodeInvalid(any(), any(), any());
-    verify(protoArray, never()).markNodeValid(any());
+    verify(protoArray, never()).markNodeValid(any(), any());
   }
 
   @Test
@@ -157,7 +157,7 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
         PayloadStatus.invalid(Optional.of(dataStructureUtil.randomBytes32()), Optional.empty()),
         false);
     verify(protoArray, times(1)).markParentChainInvalid(any(), any(), any());
-    verify(protoArray, never()).markNodeValid(any());
+    verify(protoArray, never()).markNodeValid(any(), any());
   }
 
   @Test
@@ -1940,7 +1940,7 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
           block.getExecutionBlockHash().orElse(dataStructureUtil.randomBytes32()),
           true);
       if (fullyValidateFullNode) {
-        protoArray.markNodeValid(ForkChoiceNode.createFull(block.getRoot()));
+        protoArray.markNodeValid(ForkChoiceNode.createFull(block.getRoot()), ProtoNode::markValid);
       }
     }
 
