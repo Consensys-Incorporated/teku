@@ -120,11 +120,6 @@ public interface KvStoreCombinedDao extends AutoCloseable {
   // State diff storage requires a V6 database: the defaults below serve the V4 adapter, which
   // never stores state diff data
 
-  /** The encoded state diff DAG node record stored for {@code blockRoot}. */
-  default Optional<Bytes> getStateDiffNode(final Bytes32 blockRoot) {
-    return Optional.empty();
-  }
-
   /** The metadata of the state diff DAG node stored for {@code blockRoot}. */
   default Optional<Bytes> getStateDiffNodeMeta(final Bytes32 blockRoot) {
     return Optional.empty();
@@ -172,12 +167,6 @@ public interface KvStoreCombinedDao extends AutoCloseable {
   /** The marker recording that hot states are stored in the state diff DAG. */
   default Optional<Bytes> getStateDiffMode() {
     return Optional.empty();
-  }
-
-  /** All encoded state diff DAG node records, by block root. */
-  @MustBeClosed
-  default Stream<ColumnEntry<Bytes32, Bytes>> streamStateDiffNodes() {
-    return Stream.empty();
   }
 
   /** The metadata of all state diff DAG nodes, by block root. */
@@ -452,10 +441,6 @@ public interface KvStoreCombinedDao extends AutoCloseable {
     void deleteHotState(Bytes32 blockRoot);
 
     // State diff storage requires a V6 database: the defaults below serve the V4 adapter
-
-    default void putStateDiffNode(final Bytes32 blockRoot, final Bytes record) {
-      throw stateDiffStorageUnsupported();
-    }
 
     /** Writes the three values of a state diff DAG node in this transaction. */
     default void putStateDiffNode(

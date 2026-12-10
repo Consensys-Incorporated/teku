@@ -74,12 +74,15 @@ import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport.CorruptNode;
 import tech.pegasys.teku.storage.server.kvstore.ColumnEntry;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreAccessor;
+import tech.pegasys.teku.storage.server.kvstore.KvStoreAccessor.KvStoreTransaction;
 import tech.pegasys.teku.storage.server.kvstore.MockKvStoreInstance;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.CombinedKvStoreDao;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.HotUpdater;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.V4FinalizedStateSnapshotStorageLogic;
+import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag.ChainLink;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffMetrics.WritePhase;
+import tech.pegasys.teku.storage.server.kvstore.schema.KvStoreColumn;
 import tech.pegasys.teku.storage.server.kvstore.schema.V6SchemaCombinedSnapshot;
 
 class StateDiffDagTest {
@@ -92,7 +95,12 @@ class StateDiffDagTest {
 
   private Spec spec = TestSpecFactory.createMinimalElectra();
   private DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
-  private KvStoreCombinedDao dao = createDao(spec);
+  private V6SchemaCombinedSnapshot schema = V6SchemaCombinedSnapshot.createV6(spec);
+
+  /** The store under {@link #dao}, for damage to a single value of a node. */
+  private KvStoreAccessor db = createDb(schema);
+
+  private KvStoreCombinedDao dao = createDao(db, schema);
   private final StubMetricsSystem metricsSystem = new StubMetricsSystem();
   private StateDiffDag dag = new StateDiffDag(spec, StateDiffDag.DEFAULT_LEVELS, metricsSystem);
 
@@ -105,14 +113,12 @@ class StateDiffDagTest {
 
     writeEpochs(0, 0);
 
-    final StateDiffNodeRecord record = record(roots.get(0));
-    assertThat(record.snapshot()).isTrue();
-    assertThat(record.parentNodeRoot()).isEqualTo(Bytes32.ZERO);
-    assertThat(record.blockSlot()).isEqualTo(states.get(0).getSlot());
-    assertThat(record.stateRoot()).isEqualTo(states.get(0).hashTreeRoot());
-    assertThat(record.firstEpoch()).isEqualTo(UInt64.ZERO);
-    assertThat(record.lastEpoch()).isEqualTo(UInt64.ZERO);
-    assertThat(record.level()).isZero();
+    final StateDiffNodeMeta meta = meta(roots.get(0));
+    assertThat(meta.snapshot()).isTrue();
+    assertThat(meta.parentNodeRoot()).isEqualTo(Bytes32.ZERO);
+    assertThat(meta.stateSlot()).isEqualTo(states.get(0).getSlot());
+    assertThat(meta.stateRoot()).isEqualTo(states.get(0).hashTreeRoot());
+    assertThat(meta.level()).isZero();
     assertReconstructs(0);
     assertThat(nodeCount("written")).isEqualTo(1);
   }
@@ -123,11 +129,11 @@ class StateDiffDagTest {
 
     writeEpochs(0, 1);
 
-    final StateDiffNodeRecord record = record(roots.get(1));
-    assertThat(record.snapshot()).isFalse();
-    assertThat(record.parentNodeRoot()).isEqualTo(roots.get(0));
-    assertThat(record.level()).isEqualTo(3);
-    assertThat(record.payload().size()).isLessThan(record(roots.get(0)).payload().size());
+    final StateDiffNodeMeta meta = meta(roots.get(1));
+    assertThat(meta.snapshot()).isFalse();
+    assertThat(meta.parentNodeRoot()).isEqualTo(roots.get(0));
+    assertThat(meta.level()).isEqualTo(3);
+    assertThat(payload(roots.get(1)).size()).isLessThan(payload(roots.get(0)).size());
     assertReconstructs(1);
     assertThat(dag.reconstructionChain(dao, roots.get(1)))
         .containsExactly(roots.get(1), roots.get(0));
@@ -142,14 +148,14 @@ class StateDiffDagTest {
     for (int epoch = 0; epoch < 40; epoch++) {
       assertReconstructs(epoch);
     }
-    assertThat(record(roots.get(0)).level()).isZero();
-    assertThat(record(roots.get(16)).level()).isEqualTo(2);
-    assertThat(record(roots.get(32)).level()).isEqualTo(2);
-    assertThat(record(roots.get(31)).level()).isEqualTo(3);
+    assertThat(meta(roots.get(0)).level()).isZero();
+    assertThat(meta(roots.get(16)).level()).isEqualTo(2);
+    assertThat(meta(roots.get(32)).level()).isEqualTo(2);
+    assertThat(meta(roots.get(31)).level()).isEqualTo(3);
     // A level 16 node diffs against the previous level 16 (or coarser) node
-    assertThat(record(roots.get(32)).parentNodeRoot()).isEqualTo(roots.get(16));
-    assertThat(record(roots.get(16)).parentNodeRoot()).isEqualTo(roots.get(0));
-    assertThat(record(roots.get(33)).parentNodeRoot()).isEqualTo(roots.get(32));
+    assertThat(meta(roots.get(32)).parentNodeRoot()).isEqualTo(roots.get(16));
+    assertThat(meta(roots.get(16)).parentNodeRoot()).isEqualTo(roots.get(0));
+    assertThat(meta(roots.get(33)).parentNodeRoot()).isEqualTo(roots.get(32));
 
     final List<Bytes32> chain = dag.reconstructionChain(dao, roots.get(39));
     assertThat(chain).hasSizeLessThanOrEqualTo(1 + 3 + 7);
@@ -180,7 +186,7 @@ class StateDiffDagTest {
     dag = new StateDiffDag(spec, StateDiffDag.DEFAULT_LEVELS, restartedMetrics);
     writeEpochs(41, 42);
 
-    assertThat(record(roots.get(41)).parentNodeRoot()).isEqualTo(roots.get(40));
+    assertThat(meta(roots.get(41)).parentNodeRoot()).isEqualTo(roots.get(40));
     assertReconstructs(41);
     assertReconstructs(42);
     assertThat(baseCache(restartedMetrics, "miss")).isEqualTo(1);
@@ -221,10 +227,10 @@ class StateDiffDagTest {
         tx ->
             tx.writeNode(
                 rootB17, stateB17, epoch(17), epoch(17), prepend(rootB16, ancestorsB), false));
-    assertThat(record(rootA16).parentNodeRoot()).isEqualTo(roots.get(0));
-    assertThat(record(rootB16).parentNodeRoot()).isEqualTo(roots.get(0));
-    assertThat(record(rootA17).parentNodeRoot()).isEqualTo(rootA16);
-    assertThat(record(rootB17).parentNodeRoot()).isEqualTo(rootB16);
+    assertThat(meta(rootA16).parentNodeRoot()).isEqualTo(roots.get(0));
+    assertThat(meta(rootB16).parentNodeRoot()).isEqualTo(roots.get(0));
+    assertThat(meta(rootA17).parentNodeRoot()).isEqualTo(rootA16);
+    assertThat(meta(rootB17).parentNodeRoot()).isEqualTo(rootB16);
     assertReconstructs(rootA16, stateA16);
     assertReconstructs(rootB16, stateB16);
     assertReconstructs(rootA17, stateA17);
@@ -232,41 +238,208 @@ class StateDiffDagTest {
   }
 
   @Test
-  void extendsServedEpochsAcrossEmptyEpochs() {
+  void checkpointAfterEmptyEpochsDiffsAgainstTheNodeBeforeThem() {
     buildChain(16);
     writeEpochs(0, 15);
     final Bytes32 root15 = roots.get(15);
-    final StateDiffNodeRecord original = record(root15);
+    final List<Optional<Bytes>> original = storedValues(root15);
 
+    // The checkpoint block of epoch 15 is also that of the empty epochs 16 and 17: written again,
+    // its node is left as it is
     update(
         tx ->
             tx.writeNode(root15, states.get(15), epoch(15), epoch(17), ancestorsBefore(15), false));
-
-    final StateDiffNodeRecord extended = record(root15);
-    assertThat(extended.firstEpoch()).isEqualTo(epoch(15));
-    assertThat(extended.lastEpoch()).isEqualTo(epoch(17));
-    assertThat(extended)
-        .isEqualTo(
-            StateDiffNodeRecordCodec.decode(
-                StateDiffNodeRecordCodec.patchLastEpoch(
-                    TestNodeRecords.encode(original), epoch(17))));
-
-    // A smaller last epoch never lowers the stored one
-    update(
-        tx ->
-            tx.writeNode(root15, states.get(15), epoch(15), epoch(16), ancestorsBefore(15), false));
-    assertThat(record(root15).lastEpoch()).isEqualTo(epoch(17));
+    assertThat(storedValues(root15)).isEqualTo(original);
 
     // The next checkpoint block, after the empty epochs 16 and 17, is served at epoch 18
     final Bytes32 root18 = dataStructureUtil.randomBytes32();
     final BeaconState state18 = processToEpoch(states.get(15), 18);
     update(tx -> tx.writeNode(root18, state18, epoch(18), epoch(18), ancestorsBefore(16), false));
 
-    final StateDiffNodeRecord record18 = record(root18);
-    assertThat(record18.parentNodeRoot()).isEqualTo(root15);
-    assertThat(record18.level()).isEqualTo(3);
+    final StateDiffNodeMeta meta18 = meta(root18);
+    assertThat(meta18.parentNodeRoot()).isEqualTo(root15);
+    assertThat(meta18.level()).isEqualTo(3);
     assertReconstructs(root18, state18);
     assertReconstructs(15);
+  }
+
+  @Test
+  void writesMetadataPayloadAndTheCanonicalReferenceList() {
+    buildChain(2);
+
+    writeEpochs(0, 1);
+
+    for (final Bytes32 root : roots) {
+      final Bytes payload = payload(root);
+      final Bytes refs = dao.getStateDiffNodeRefs(root).orElseThrow();
+      assertThat(dao.getStateDiffNodeMeta(root))
+          .hasValueSatisfying(meta -> assertThat(meta.size()).isEqualTo(78));
+      assertThat(refs).isEqualTo(StateDiffNodeRefs.ofPayload(payload));
+      assertThat(meta(root).refsChecksum()).isEqualTo(StateDiffNodeRefs.checksum(refs));
+      assertThat(TreeDiffCodec.deserialize(payload)).isNotNull();
+    }
+    // The snapshot references supernodes, one entry of 32 bytes per distinct hash
+    assertThat(dao.getStateDiffNodeRefs(roots.get(0)))
+        .hasValueSatisfying(
+            refs ->
+                assertThat(refs.size())
+                    .isEqualTo(supernodeHashes(roots.get(0)).size() * Bytes32.SIZE)
+                    .isPositive());
+  }
+
+  @Test
+  void nodeSizeMetricCountsTheThreeValues() {
+    final Map<String, List<Double>> histograms = new HashMap<>();
+    dag = new StateDiffDag(spec, StateDiffDag.DEFAULT_LEVELS, recordingMetrics(histograms));
+    buildChain(2);
+
+    writeEpochs(0, 1);
+
+    assertThat(histograms.get("state_diff_node_bytes"))
+        .containsExactlyElementsOf(
+            roots.stream()
+                .map(
+                    root ->
+                        (double)
+                            storedValues(root).stream()
+                                .mapToInt(value -> value.orElseThrow().size())
+                                .sum())
+                .toList());
+  }
+
+  @Test
+  void nodeWithoutSupernodesStoresAnEmptyReferenceList() {
+    buildChain(2);
+    writeEpochs(0, 0);
+    // A changed validator is patched inline: the diff references no supernode
+    final BeaconState changed = withChangedValidator(states.get(1));
+    final Bytes32 changedRoot = roots.get(1);
+
+    update(tx -> tx.writeNode(changedRoot, changed, epoch(1), epoch(1), ancestorsBefore(1), false));
+
+    assertThat(TreeDiffCodec.deserialize(payload(changedRoot)).supernodes()).isEmpty();
+    assertThat(dao.getStateDiffNodeRefs(changedRoot)).contains(Bytes.EMPTY);
+    assertThat(meta(changedRoot).refsChecksum()).isEqualTo(StateDiffNodeRefs.checksum(Bytes.EMPTY));
+    assertReconstructs(changedRoot, changed);
+    assertDagConsistent();
+  }
+
+  @Test
+  void writingAnExistingNodeAgainChangesNoValue() {
+    buildChain(2);
+    writeEpochs(0, 1);
+    final Bytes32 root = roots.get(1);
+    final List<Optional<Bytes>> original = storedValues(root);
+    final Map<Bytes32, Optional<UInt64>> countsBefore = new HashMap<>();
+    supernodeHashes(root)
+        .forEach(hash -> countsBefore.put(hash, dao.getStateSupernodeRefCount(hash)));
+    final long written = nodeCount("written");
+
+    update(tx -> tx.writeNode(root, states.get(1), epoch(1), epoch(5), ancestorsBefore(1), false));
+
+    assertThat(storedValues(root)).isEqualTo(original);
+    countsBefore.forEach(
+        (hash, count) -> assertThat(dao.getStateSupernodeRefCount(hash)).isEqualTo(count));
+    assertThat(nodeCount("written")).isEqualTo(written);
+    assertDagConsistent();
+  }
+
+  @Test
+  void reconstructionFailsNamingANodeWithMetadataAndNoPayload() {
+    buildChain(8);
+    writeEpochs(0, 7);
+    deleteRaw(schema.getColumnStateDiffNodePayloads(), roots.get(3));
+
+    assertThatThrownBy(() -> uncachedDag().reconstruct(dao, roots.get(7)))
+        .isInstanceOf(StateDiffVerificationException.class)
+        .hasMessageContaining(roots.get(3).toHexString())
+        .hasMessageContaining("has metadata and no payload");
+  }
+
+  @Test
+  void chainWalkReadsNoPayload() {
+    useEmptyDb(true);
+    buildChain(21);
+    writeEpochs(0, 19);
+    // A node whose payload alone is lost is walked through like any other
+    deleteRaw(schema.getColumnStateDiffNodePayloads(), roots.get(17));
+    clearInvocations(db);
+
+    assertThat(dag.reconstructionChain(dao, roots.get(19)))
+        .containsExactly(roots.get(19), roots.get(18), roots.get(17), roots.get(16), roots.get(0));
+    assertThat(dag.chainRoots(dao, List.of(roots.get(19), roots.get(5))))
+        .contains(roots.get(17), roots.get(5));
+    update(
+        tx ->
+            assertThat(dag.loadChainPrefix(tx.reader(), roots.get(19)))
+                .extracting(ChainLink::root)
+                .contains(roots.get(17)));
+    // The diff base of node 20, node 19, is cached: the previous node and parent are found by
+    // metadata alone
+    writeEpochs(20, 20);
+
+    assertThat(valueReads(db, schema.getColumnStateDiffNodeMeta())).isNotEmpty();
+    assertThat(valueReads(db, schema.getColumnStateDiffNodePayloads())).isEmpty();
+    assertThat(valueReads(db, schema.getColumnStateDiffNodeRefs())).isEmpty();
+  }
+
+  @Test
+  void nodeWriteWhoseDiffBaseCannotBeRebuiltIsWrittenAsSnapshot() {
+    buildChain(5);
+    writeEpochs(0, 3);
+    // Node 1 is on the chain of node 3, the parent of node 4, whose state is not cached
+    deleteRaw(schema.getColumnStateDiffNodePayloads(), roots.get(1));
+    dag = uncachedDag();
+
+    updateLoggingOneError(
+        roots.get(4),
+        "writing it as a snapshot",
+        tx ->
+            tx.writeNodeOrSnapshot(
+                roots.get(4), states.get(4), epoch(4), epoch(4), ancestorsBefore(4)));
+
+    assertThat(meta(roots.get(4)).snapshot()).isTrue();
+    assertThat(snapshots("forced")).isEqualTo(1);
+    assertReconstructs(4);
+  }
+
+  @Test
+  void loadChainPrefixOfAnIntactChainIsItsChain() {
+    buildChain(8);
+    writeEpochs(0, 7);
+
+    update(
+        tx ->
+            assertThat(dag.loadChainPrefix(tx.reader(), roots.get(7)))
+                .isEqualTo(dag.loadChain(tx.reader(), roots.get(7)))
+                .hasSize(8));
+  }
+
+  @Test
+  void loadChainPrefixStopsBeforeAMissingNode() {
+    buildChain(8);
+    writeEpochs(0, 7);
+    final List<ChainLink> chain = loadChain(roots.get(7));
+    assertThat(chain).extracting(ChainLink::root).containsExactlyElementsOf(roots.reversed());
+    updateDao(updater -> updater.deleteStateDiffNode(roots.get(3)));
+
+    update(
+        tx ->
+            assertThat(dag.loadChainPrefix(tx.reader(), roots.get(7)))
+                .isEqualTo(chain.subList(0, 4)));
+  }
+
+  @Test
+  void loadChainPrefixStopsBeforeANodeWhoseMetadataCannotBeDecoded() {
+    buildChain(8);
+    writeEpochs(0, 7);
+    final List<ChainLink> chain = loadChain(roots.get(7));
+    corruptMeta(roots.get(3));
+
+    update(
+        tx ->
+            assertThat(dag.loadChainPrefix(tx.reader(), roots.get(7)))
+                .isEqualTo(chain.subList(0, 4)));
   }
 
   @Test
@@ -279,11 +452,11 @@ class StateDiffDagTest {
     assertThat(spec.atSlot(states.get(3).getSlot()).getMilestone())
         .isEqualTo(SpecMilestone.ELECTRA);
     assertThat(spec.atSlot(states.get(4).getSlot()).getMilestone()).isEqualTo(SpecMilestone.FULU);
-    assertThat(record(roots.get(3)).snapshot()).isFalse();
-    final StateDiffNodeRecord forkNode = record(roots.get(4));
+    assertThat(meta(roots.get(3)).snapshot()).isFalse();
+    final StateDiffNodeMeta forkNode = meta(roots.get(4));
     assertThat(forkNode.snapshot()).isTrue();
     assertThat(forkNode.parentNodeRoot()).isEqualTo(Bytes32.ZERO);
-    assertThat(record(roots.get(5)).parentNodeRoot()).isEqualTo(roots.get(4));
+    assertThat(meta(roots.get(5)).parentNodeRoot()).isEqualTo(roots.get(4));
     for (int epoch = 0; epoch < 6; epoch++) {
       assertReconstructs(epoch);
     }
@@ -298,18 +471,18 @@ class StateDiffDagTest {
     writeEpochs(0, 64);
 
     for (int epoch = 0; epoch <= 64; epoch++) {
-      assertThat(record(roots.get(epoch)).snapshot())
+      assertThat(meta(roots.get(epoch)).snapshot())
           .describedAs("epoch %s", epoch)
           .isEqualTo(epoch == 0 || epoch == 20);
       assertReconstructs(epoch);
     }
-    assertThat(record(roots.get(20)).level()).isEqualTo(3);
+    assertThat(meta(roots.get(20)).level()).isEqualTo(3);
     // The first nodes of the coarser levels after the fork stop at its snapshot instead of
     // reaching for the node of their own level before it
-    assertThat(record(roots.get(16)).parentNodeRoot()).isEqualTo(roots.get(0));
-    assertThat(record(roots.get(32)).parentNodeRoot()).isEqualTo(roots.get(20));
-    assertThat(record(roots.get(48)).parentNodeRoot()).isEqualTo(roots.get(32));
-    assertThat(record(roots.get(64)).parentNodeRoot()).isEqualTo(roots.get(20));
+    assertThat(meta(roots.get(16)).parentNodeRoot()).isEqualTo(roots.get(0));
+    assertThat(meta(roots.get(32)).parentNodeRoot()).isEqualTo(roots.get(20));
+    assertThat(meta(roots.get(48)).parentNodeRoot()).isEqualTo(roots.get(32));
+    assertThat(meta(roots.get(64)).parentNodeRoot()).isEqualTo(roots.get(20));
     assertThat(snapshots("milestone")).isEqualTo(1);
   }
 
@@ -335,13 +508,13 @@ class StateDiffDagTest {
         .isEqualTo(SpecMilestone.ELECTRA);
     assertThat(spec.atSlot(states.get(21).getSlot()).getMilestone()).isEqualTo(SpecMilestone.FULU);
     for (int epoch = 0; epoch <= 32; epoch++) {
-      assertThat(record(roots.get(epoch)).snapshot())
+      assertThat(meta(roots.get(epoch)).snapshot())
           .describedAs("epoch %s", epoch)
           .isEqualTo(epoch == 0 || epoch == 21);
       assertReconstructs(epoch);
     }
-    assertThat(record(roots.get(20)).parentNodeRoot()).isEqualTo(roots.get(19));
-    assertThat(record(roots.get(32)).parentNodeRoot()).isEqualTo(roots.get(21));
+    assertThat(meta(roots.get(20)).parentNodeRoot()).isEqualTo(roots.get(19));
+    assertThat(meta(roots.get(32)).parentNodeRoot()).isEqualTo(roots.get(21));
     assertThat(snapshots("milestone")).isEqualTo(1);
   }
 
@@ -349,7 +522,7 @@ class StateDiffDagTest {
   void verificationFailureThrows() {
     buildChain(2);
     writeEpochs(0, 1);
-    final byte[] corruptedRoot = record(roots.get(1)).stateRoot().toArrayUnsafe().clone();
+    final byte[] corruptedRoot = meta(roots.get(1)).stateRoot().toArrayUnsafe().clone();
     corruptedRoot[0] ^= 1;
     overwriteStateRoot(roots.get(1), Bytes32.wrap(corruptedRoot));
 
@@ -407,11 +580,16 @@ class StateDiffDagTest {
     final Set<Bytes32> hashes = supernodeHashes(roots.get(0));
 
     update(
-        tx ->
-            tx.deleteNodes(List.of(roots.get(1), roots.get(0), dataStructureUtil.randomBytes32())));
+        tx -> {
+          tx.deleteNodes(List.of(roots.get(1), roots.get(0), dataStructureUtil.randomBytes32()));
+          // Each of the three values of a committed node the transaction deleted reads as absent
+          assertThat(tx.reader().getMeta(roots.get(0))).isEmpty();
+          assertThat(tx.reader().getPayload(roots.get(0))).isEmpty();
+          assertThat(tx.reader().getRefs(roots.get(0))).isEmpty();
+        });
 
-    assertThat(dao.getStateDiffNode(roots.get(0))).isEmpty();
-    assertThat(dao.getStateDiffNode(roots.get(1))).isEmpty();
+    assertThat(isStored(roots.get(0))).isFalse();
+    assertThat(isStored(roots.get(1))).isFalse();
     for (final Bytes32 hash : hashes) {
       assertThat(dao.getStateSupernode(hash)).isEmpty();
       assertThat(dao.getStateSupernodeRefCount(hash)).isEmpty();
@@ -435,8 +613,8 @@ class StateDiffDagTest {
 
     update(tx -> tx.deleteNodes(List.of(roots.get(1), roots.get(2))));
 
-    assertThat(dao.getStateDiffNode(roots.get(1))).isEmpty();
-    assertThat(dao.getStateDiffNode(roots.get(2))).isEmpty();
+    assertThat(isStored(roots.get(1))).isFalse();
+    assertThat(isStored(roots.get(2))).isFalse();
     assertThat(nodeCount("deleted_corrupt")).isEqualTo(1);
     assertThat(nodeCount("deleted")).isEqualTo(deletedBefore + 1);
     // The corrupt node keeps its supernode references: a leak, never a missing supernode
@@ -460,7 +638,7 @@ class StateDiffDagTest {
 
     update(tx -> tx.deleteNodes(List.of(rootA)));
 
-    assertThat(dao.getStateDiffNode(rootA)).isEmpty();
+    assertThat(isStored(rootA)).isFalse();
     for (final Bytes32 hash : hashes) {
       assertThat(dao.getStateSupernodeRefCount(hash)).contains(UInt64.ONE);
       assertThat(dao.getStateSupernode(hash)).isPresent();
@@ -494,15 +672,27 @@ class StateDiffDagTest {
           sharedHashes.addAll(supernodeHashes(tx, sharing));
           unsharedHashes.addAll(supernodeHashes(tx, alone));
           unsharedHashes.removeAll(sharedHashes);
+          // The transaction reads the three values it wrote, none of which is committed
+          assertThat(dao.getStateDiffNodeMeta(alone)).isEmpty();
+          assertThat(tx.reader().getMeta(alone).orElseThrow().stateRoot())
+              .isEqualTo(withChangedValidator(states.get(0)).hashTreeRoot());
+          assertThat(tx.reader().getRefs(alone))
+              .contains(StateDiffNodeRefs.ofPayload(tx.reader().getPayload(alone).orElseThrow()));
 
           tx.deleteNodes(List.of(sharing, alone));
 
           assertThat(tx.hasNode(sharing)).isFalse();
           assertThat(tx.hasNode(alone)).isFalse();
+          // Each of the three values of a node the transaction deleted reads as absent
+          for (final Bytes32 root : List.of(sharing, alone)) {
+            assertThat(tx.reader().getEncodedMeta(root)).isEmpty();
+            assertThat(tx.reader().getPayload(root)).isEmpty();
+            assertThat(tx.reader().getRefs(root)).isEmpty();
+          }
         });
 
-    assertThat(dao.getStateDiffNode(sharing)).isEmpty();
-    assertThat(dao.getStateDiffNode(alone)).isEmpty();
+    assertThat(isStored(sharing)).isFalse();
+    assertThat(isStored(alone)).isFalse();
     assertThat(dag.baseCache().find(sharing)).isEmpty();
     assertThat(dag.baseCache().find(alone)).isEmpty();
     // The retained node keeps the one reference to each supernode it shared
@@ -549,13 +739,8 @@ class StateDiffDagTest {
   }
 
   @Test
-  void retainFinalizedChainReadsEachNodeRecordOnce() {
-    final V6SchemaCombinedSnapshot schema = V6SchemaCombinedSnapshot.createV6(spec);
-    final KvStoreAccessor db =
-        spy(MockKvStoreInstance.createEmpty(schema.getAllColumns(), schema.getAllVariables()));
-    dao =
-        new CombinedKvStoreDao<>(
-            db, schema, new V4FinalizedStateSnapshotStorageLogic<>(1), new StubMetricsSystem());
+  void retainFinalizedChainReadsEachNodeValueOnce() {
+    useEmptyDb(true);
     buildChain(21);
     writeEpochs(0, 20);
     retain(Optional.empty(), 5);
@@ -570,23 +755,34 @@ class StateDiffDagTest {
                 roots.subList(6, 21),
                 FinalizedRetention.anchorChain()));
 
-    final List<Object> nodeReads = nodeRecordReads(db, schema);
-    assertThat(nodeReads).contains(roots.get(0), roots.get(5), roots.get(20));
-    assertThat(nodeReads).doesNotHaveDuplicates();
+    final List<Object> metaReads = valueReads(db, schema.getColumnStateDiffNodeMeta());
+    assertThat(metaReads).contains(roots.get(0), roots.get(5), roots.get(20));
+    assertThat(metaReads).doesNotHaveDuplicates();
+    // Each deleted node's payload is read once, to release its references; a retained one's never
+    final List<Object> payloadReads = valueReads(db, schema.getColumnStateDiffNodePayloads());
+    assertThat(payloadReads)
+        .containsExactlyInAnyOrderElementsOf(range(1, 15).stream().map(roots::get).toList());
     assertStoredEpochs(union(Set.of(0), range(16, 20)));
   }
 
-  /** The block roots whose node records were read from {@code db}, one entry per read. */
-  private static List<Object> nodeRecordReads(
-      final KvStoreAccessor db, final V6SchemaCombinedSnapshot schema) {
+  /** The keys whose values were read from {@code column} of {@code db} by key, one per read. */
+  private static List<Object> valueReads(
+      final KvStoreAccessor db, final KvStoreColumn<Bytes32, Bytes> column) {
     return mockingDetails(db).getInvocations().stream()
         .filter(
             invocation ->
                 invocation.getMethod().getName().equals("get")
                     && invocation.getArguments().length == 2
-                    && invocation.getArgument(0).equals(schema.getColumnStateDiffNodePayloads()))
+                    && invocation.getArgument(0).equals(column))
         .map(invocation -> invocation.getArgument(1))
         .toList();
+  }
+
+  /** The chain of {@code root} as {@link StateDiffDag#loadChain} loads it. */
+  private List<ChainLink> loadChain(final Bytes32 root) {
+    try (final HotUpdater updater = dao.hotUpdater()) {
+      return dag.loadChain(dag.begin(dao, updater).reader(), root);
+    }
   }
 
   @Test
@@ -600,10 +796,10 @@ class StateDiffDagTest {
             tx.writeNode(
                 roots.get(6), states.get(6), epoch(6), epoch(6), ancestorsBefore(6), true));
     writeEpochs(7, 9);
-    assertThat(record(roots.get(6)).snapshot()).isTrue();
+    assertThat(meta(roots.get(6)).snapshot()).isTrue();
     // The snapshot is a valid base for every level; epoch 8, the coarsest level, is a snapshot
-    assertThat(record(roots.get(7)).parentNodeRoot()).isEqualTo(roots.get(6));
-    assertThat(record(roots.get(8)).snapshot()).isTrue();
+    assertThat(meta(roots.get(7)).parentNodeRoot()).isEqualTo(roots.get(6));
+    assertThat(meta(roots.get(8)).snapshot()).isTrue();
 
     retain(Optional.of(roots.get(0)), 3);
     assertStoredEpochs(Set.of(0, 2, 3, 4, 5, 6, 7, 8, 9));
@@ -611,7 +807,7 @@ class StateDiffDagTest {
     retain(Optional.of(roots.get(3)), 7);
 
     assertStoredEpochs(Set.of(6, 7, 8, 9));
-    assertThat(dao.getStateDiffNode(roots.get(0))).isEmpty();
+    assertThat(isStored(roots.get(0))).isFalse();
     for (int epoch = 6; epoch < 10; epoch++) {
       assertReconstructs(epoch);
     }
@@ -659,7 +855,7 @@ class StateDiffDagTest {
         tx ->
             tx.writeNode(
                 roots.get(6), states.get(6), epoch(6), epoch(6), ancestorsBefore(6), false));
-    assertThat(record(roots.get(6)).parentNodeRoot()).isEqualTo(roots.get(4));
+    assertThat(meta(roots.get(6)).parentNodeRoot()).isEqualTo(roots.get(4));
 
     // Finalizing epoch 5 creates its node from its finalized ancestors, down to the previous anchor
     update(
@@ -676,7 +872,7 @@ class StateDiffDagTest {
               FinalizedRetention.anchorChain());
         });
 
-    assertThat(record(roots.get(5)).parentNodeRoot()).isEqualTo(roots.get(4));
+    assertThat(meta(roots.get(5)).parentNodeRoot()).isEqualTo(roots.get(4));
     assertStoredEpochs(range(0, 6));
     assertReconstructs(6);
     assertDagConsistent();
@@ -697,7 +893,7 @@ class StateDiffDagTest {
         tx ->
             tx.writeNode(
                 roots.get(17), states.get(17), epoch(17), epoch(17), ancestorsBefore(17), false));
-    assertThat(record(roots.get(17)).parentNodeRoot()).isEqualTo(roots.get(15));
+    assertThat(meta(roots.get(17)).parentNodeRoot()).isEqualTo(roots.get(15));
 
     // Finalizing epoch 16, a coarse epoch, creates its node late. At level 16 its parent would be
     // the genesis snapshot and retention would delete node 15, the parent of node 17
@@ -711,7 +907,7 @@ class StateDiffDagTest {
               FinalizedRetention.anchorChain());
         });
 
-    final StateDiffNodeRecord late = record(roots.get(16));
+    final StateDiffNodeMeta late = meta(roots.get(16));
     assertThat(late.snapshot()).isFalse();
     assertThat(late.level()).isEqualTo(3);
     assertThat(late.parentNodeRoot()).isEqualTo(roots.get(15));
@@ -724,7 +920,7 @@ class StateDiffDagTest {
     assertStoredEpochs(union(range(0, 15), Set.of(17)));
     assertReconstructs(17);
     writeEpochs(18, 18);
-    assertThat(record(roots.get(18)).parentNodeRoot()).isEqualTo(roots.get(17));
+    assertThat(meta(roots.get(18)).parentNodeRoot()).isEqualTo(roots.get(17));
     retain(Optional.of(roots.get(17)), 18);
     assertStoredEpochs(union(range(0, 15), Set.of(17, 18)));
     assertReconstructs(18);
@@ -755,10 +951,10 @@ class StateDiffDagTest {
 
     assertThat(nodeCount("anchor_repaired")).isEqualTo(1);
     assertThat(nodeCount("anchor_created_late")).isZero();
-    final StateDiffNodeRecord repaired = record(roots.get(7));
+    final StateDiffNodeMeta repaired = meta(roots.get(7));
     assertThat(repaired.snapshot()).isTrue();
-    assertThat(repaired.firstEpoch()).isEqualTo(epoch(7));
-    assertThat(repaired.lastEpoch()).isEqualTo(epoch(7));
+    // The level of the node it replaces
+    assertThat(repaired.level()).isEqualTo(3);
     assertThat(snapshots("forced")).isEqualTo(1);
     // Nothing is deleted: without the anchor's chain, the previous anchor's chain and the newly
     // finalized nodes cannot be told from the diff bases of the nodes above the anchor
@@ -773,7 +969,7 @@ class StateDiffDagTest {
   void reconstructsAndCachesANodeWhoseLevelIsPastTheConfiguredLevels() {
     buildChain(2);
     writeEpochs(0, 1);
-    assertThat(record(roots.get(1)).level()).isEqualTo(3);
+    assertThat(meta(roots.get(1)).level()).isEqualTo(3);
     // The same database opened with fewer levels than it was written with
     final StateDiffDag fewerLevels =
         new StateDiffDag(spec, DiffLevels.of(List.of(1L)), new StubMetricsSystem());
@@ -786,23 +982,25 @@ class StateDiffDagTest {
   }
 
   @Test
-  void corruptRecordFailsWithVerificationException() {
+  void corruptMetadataFailsWithVerificationException() {
     buildChain(2);
     writeEpochs(0, 1);
-    updateDao(updater -> updater.putStateDiffNode(roots.get(1), Bytes.of(2, 2, 3)));
+    // Metadata of the current version cut short
+    putRaw(schema.getColumnStateDiffNodeMeta(), roots.get(1), Bytes.of(3, 2, 3));
 
     assertThatThrownBy(() -> dag.reconstruct(dao, roots.get(1)))
         .isInstanceOf(StateDiffVerificationException.class)
         .hasMessageContaining(roots.get(1).toHexString())
-        .hasCauseInstanceOf(IllegalArgumentException.class);
+        .hasMessageContaining("3 bytes instead of 78")
+        .hasCauseInstanceOf(StateDiffVerificationException.class);
     assertThat(verificationFailures()).isEqualTo(1);
   }
 
   @Test
-  void writeNodeOrSnapshotWritesSnapshotWhenPreviousNodeRecordIsUnreadable() {
+  void writeNodeOrSnapshotWritesSnapshotWhenPreviousNodeMetadataIsUnreadable() {
     buildChain(3);
     writeEpochs(0, 1);
-    updateDao(updater -> updater.putStateDiffNode(roots.get(1), Bytes.of(2, 2, 3)));
+    putRaw(schema.getColumnStateDiffNodeMeta(), roots.get(1), Bytes.of(3, 2, 3));
 
     updateLoggingOneError(
         roots.get(2),
@@ -811,17 +1009,17 @@ class StateDiffDagTest {
             tx.writeNodeOrSnapshot(
                 roots.get(2), states.get(2), epoch(2), epoch(2), ancestorsBefore(2)));
 
-    assertThat(record(roots.get(2)).snapshot()).isTrue();
+    assertThat(meta(roots.get(2)).snapshot()).isTrue();
     assertThat(snapshots("forced")).isEqualTo(1);
     assertReconstructs(2);
   }
 
   @Test
-  void periodicSnapshotIsWrittenWhenPreviousNodeRecordIsUnreadable() {
+  void periodicSnapshotIsWrittenWhenPreviousNodeMetadataIsUnreadable() {
     dag = new StateDiffDag(spec, DiffLevels.of(List.of(4L, 2L, 1L)), metricsSystem);
     buildChain(5);
     writeEpochs(0, 3);
-    updateDao(updater -> updater.putStateDiffNode(roots.get(3), Bytes.of(2, 2, 3)));
+    putRaw(schema.getColumnStateDiffNodeMeta(), roots.get(3), Bytes.of(3, 2, 3));
     final long periodicBefore = snapshots("periodic");
 
     update(
@@ -829,7 +1027,7 @@ class StateDiffDagTest {
             tx.writeNode(
                 roots.get(4), states.get(4), epoch(4), epoch(4), ancestorsBefore(4), false));
 
-    assertThat(record(roots.get(4)).snapshot()).isTrue();
+    assertThat(meta(roots.get(4)).snapshot()).isTrue();
     assertThat(snapshots("periodic")).isEqualTo(periodicBefore + 1);
     assertReconstructs(4);
   }
@@ -872,7 +1070,7 @@ class StateDiffDagTest {
     TreeNode perLink = schema.getDefaultTree();
     int deltaSections = 0;
     for (final Bytes32 root : chain.reversed()) {
-      final TreeDiff diff = TreeDiffCodec.deserialize(record(root).payload());
+      final TreeDiff diff = TreeDiffCodec.deserialize(payload(root));
       deltaSections += diff.deltas().size();
       perLink = TestTreeDiffs.apply(applier, perLink, diff, dao::getStateSupernodes);
     }
@@ -908,7 +1106,7 @@ class StateDiffDagTest {
     // Node 17 is lost: the chain of node 18 is broken, that of node 32, which diffs against node
     // 16, is not
     updateDao(updater -> updater.deleteStateDiffNode(roots.get(17)));
-    assertThat(record(roots.get(32)).parentNodeRoot()).isEqualTo(roots.get(16));
+    assertThat(meta(roots.get(32)).parentNodeRoot()).isEqualTo(roots.get(16));
 
     updateLoggingOneError(
         roots.get(18),
@@ -923,7 +1121,7 @@ class StateDiffDagTest {
                 List.of(roots.get(17), roots.get(18)),
                 FinalizedRetention.anchorChain()));
 
-    assertThat(record(roots.get(18)).snapshot()).isTrue();
+    assertThat(meta(roots.get(18)).snapshot()).isTrue();
     assertReconstructs(19);
     // Nodes 16 and 0 are still there: node 32 loads through them, and node 33 through node 32
     assertReconstructs(32);
@@ -957,10 +1155,10 @@ class StateDiffDagTest {
 
     assertThat(nodeCount("anchor_created_late")).isEqualTo(1);
     assertThat(nodeCount("anchor_repaired")).isEqualTo(1);
-    assertThat(record(roots.get(2)).snapshot()).isTrue();
+    assertThat(meta(roots.get(2)).snapshot()).isTrue();
     assertThat(nodeCount("written")).isEqualTo(3);
     assertThat(snapshots("forced")).isEqualTo(1);
-    final TreeDiff repaired = TreeDiffCodec.deserialize(record(roots.get(2)).payload());
+    final TreeDiff repaired = TreeDiffCodec.deserialize(payload(roots.get(2)));
     assertThat(sectionEntries("leaves") + sectionEntries("deltas") - sectionEntriesBefore)
         .isEqualTo(repaired.leaves().size() + repaired.deltas().size());
     assertReconstructs(2);
@@ -990,20 +1188,20 @@ class StateDiffDagTest {
 
     assertThat(nodeCount("anchor_created_late")).isZero();
     assertThat(nodeCount("anchor_repaired")).isEqualTo(1);
-    final StateDiffNodeRecord repaired = record(roots.get(2));
+    final StateDiffNodeMeta repaired = meta(roots.get(2));
     assertThat(repaired.snapshot()).isTrue();
-    assertThat(repaired.firstEpoch()).isEqualTo(epoch(2));
-    assertThat(repaired.lastEpoch()).isEqualTo(epoch(2));
+    // Without a node to take it from, the level of the anchor's epoch
+    assertThat(repaired.level()).isEqualTo(3);
     // The repair deletes nothing: the readable part of the previous anchor's chain stays
     assertStoredEpochs(Set.of(1, 2));
     assertReconstructs(2);
   }
 
   @Test
-  void archiveAnchorWithUnreadableHeaderIsRepairedFromTheSuppliedState() {
+  void archiveAnchorWithUnreadableMetadataIsRepairedFromTheSuppliedState() {
     buildChain(3);
     writeEpochs(0, 2);
-    corruptHeader(roots.get(2));
+    corruptMeta(roots.get(2));
 
     // Retaining every node loads no chain: only the ensure step reads the anchor
     try (final LogCaptor logCaptor = LogCaptor.forClass(FinalizedChainMaintenance.class)) {
@@ -1028,22 +1226,23 @@ class StateDiffDagTest {
 
     assertThat(nodeCount("anchor_repaired")).isEqualTo(1);
     assertThat(nodeCount("anchor_created_late")).isZero();
-    final StateDiffNodeRecord repaired = record(roots.get(2));
+    final StateDiffNodeMeta repaired = meta(roots.get(2));
     assertThat(repaired.snapshot()).isTrue();
-    assertThat(repaired.firstEpoch()).isEqualTo(epoch(2));
-    assertThat(repaired.lastEpoch()).isEqualTo(epoch(2));
+    // The old metadata cannot be decoded: the level of the anchor's epoch
+    assertThat(repaired.level()).isEqualTo(3);
     assertStoredEpochs(range(0, 2));
     assertReconstructs(2);
   }
 
   @Test
-  void archiveAnchorWithReadableHeaderIsKeptWithoutCheckingItsPayloadOrChain() {
+  void archiveAnchorWithReadableMetadataIsKeptWithoutCheckingItsPayloadOrChain() {
     buildChain(3);
     writeEpochs(0, 2);
-    // Only the anchor's header is checked: neither its corrupt payload nor its lost parent is seen
+    // Only the anchor's metadata is checked: neither its corrupt payload nor its lost parent is
+    // seen
     overwritePayload(roots.get(2), Bytes.of(9, 9, 9));
     updateDao(updater -> updater.deleteStateDiffNode(roots.get(1)));
-    final Bytes stored = dao.getStateDiffNode(roots.get(2)).orElseThrow();
+    final List<Optional<Bytes>> stored = storedValues(roots.get(2));
 
     update(
         tx ->
@@ -1056,7 +1255,7 @@ class StateDiffDagTest {
                 List.of(roots.get(2)),
                 FinalizedRetention.all()));
 
-    assertThat(dao.getStateDiffNode(roots.get(2))).contains(stored);
+    assertThat(storedValues(roots.get(2))).isEqualTo(stored);
     assertThat(nodeCount("anchor_repaired")).isZero();
     assertThat(nodeCount("anchor_created_late")).isZero();
   }
@@ -1082,7 +1281,7 @@ class StateDiffDagTest {
     // Nodes 1..5 of the previous chain and 6..15 but the corrupt one
     assertThat(nodeCount("deleted")).isEqualTo(deletedBefore + 14);
     assertStoredEpochs(Set.of(0, 16, 17, 18, 19, 20, 21));
-    assertThat(record(roots.get(20)).snapshot()).isFalse();
+    assertThat(meta(roots.get(20)).snapshot()).isFalse();
     assertReconstructs(20);
     assertReconstructs(21);
   }
@@ -1095,10 +1294,10 @@ class StateDiffDagTest {
     writeEpochs(0, 20);
 
     for (final int epoch : List.of(4, 8, 12, 16, 20)) {
-      final StateDiffNodeRecord record = record(roots.get(epoch));
-      assertThat(record.snapshot()).describedAs("snapshot at epoch %s", epoch).isTrue();
-      assertThat(record.level()).isZero();
-      assertThat(record.parentNodeRoot()).isEqualTo(Bytes32.ZERO);
+      final StateDiffNodeMeta meta = meta(roots.get(epoch));
+      assertThat(meta.snapshot()).describedAs("snapshot at epoch %s", epoch).isTrue();
+      assertThat(meta.level()).isZero();
+      assertThat(meta.parentNodeRoot()).isEqualTo(Bytes32.ZERO);
     }
     // The first node, at epoch 0, is a periodic snapshot too
     assertThat(snapshots("periodic")).isEqualTo(6);
@@ -1141,8 +1340,8 @@ class StateDiffDagTest {
     update(tx -> tx.writeNode(rootA16, stateA16, epoch(16), epoch(16), ancestorsBefore(16), false));
     update(tx -> tx.writeNode(rootB16, stateB16, epoch(16), epoch(16), ancestorsBefore(16), false));
 
-    assertThat(record(rootA16).parentNodeRoot()).isEqualTo(roots.get(0));
-    assertThat(record(rootB16).parentNodeRoot()).isEqualTo(roots.get(0));
+    assertThat(meta(rootA16).parentNodeRoot()).isEqualTo(roots.get(0));
+    assertThat(meta(rootB16).parentNodeRoot()).isEqualTo(roots.get(0));
     assertThat(baseCache(metricsSystem, "hit")).isEqualTo(hitsBefore + 2);
     assertThat(baseCache(metricsSystem, "miss")).isEqualTo(missesBefore);
     assertReconstructs(rootA16, stateA16);
@@ -1197,7 +1396,7 @@ class StateDiffDagTest {
 
     writeEpochs(11, 11);
 
-    assertThat(record(roots.get(11)).parentNodeRoot()).isEqualTo(roots.get(10));
+    assertThat(meta(roots.get(11)).parentNodeRoot()).isEqualTo(roots.get(10));
     assertThat(baseCache(restartedMetrics, "hit")).isEqualTo(1);
     assertThat(baseCache(restartedMetrics, "miss")).isZero();
     assertThat(histograms.get("state_diff_reconstruct_chain_length")).hasSize(reconstructions);
@@ -1218,7 +1417,7 @@ class StateDiffDagTest {
     // The parent, node 12, is not cached: nodes 9 to 12 are applied to the cached node 8
     writeEpochs(13, 13);
 
-    assertThat(record(roots.get(13)).parentNodeRoot()).isEqualTo(roots.get(12));
+    assertThat(meta(roots.get(13)).parentNodeRoot()).isEqualTo(roots.get(12));
     assertThat(baseCache(restartedMetrics, "miss")).isEqualTo(1);
     assertThat(histograms.get("state_diff_reconstruct_chain_length")).containsExactly(9.0, 4.0);
     assertReconstructs(13);
@@ -1247,7 +1446,7 @@ class StateDiffDagTest {
           .isInstanceOf(IllegalStateException.class);
     }
 
-    assertThat(dao.getStateDiffNode(roots.get(1))).isEmpty();
+    assertThat(isStored(roots.get(1))).isFalse();
     assertThat(nodeCount("written")).isEqualTo(written);
     assertThat(snapshots("periodic")).isEqualTo(periodic);
     assertThat(sectionEntries("leaves")).isEqualTo(leafEntries);
@@ -1273,7 +1472,7 @@ class StateDiffDagTest {
       // The enclosing commit fails: the updater is closed without committing
     }
 
-    assertThat(dao.getStateDiffNode(roots.get(1))).isEmpty();
+    assertThat(isStored(roots.get(1))).isFalse();
     assertThat(nodeCount("written")).isEqualTo(written);
     assertThat(supernodeOps("inserted")).isEqualTo(inserted);
     assertThat(supernodeOps("incremented")).isEqualTo(incremented);
@@ -1296,7 +1495,7 @@ class StateDiffDagTest {
       updater.commit();
 
       // Durable, but not published yet
-      assertThat(dao.getStateDiffNode(roots.get(0))).isPresent();
+      assertThat(isStored(roots.get(0))).isTrue();
       assertThat(nodeCount("written")).isZero();
       assertThat(snapshots("periodic")).isZero();
       assertThat(sectionEntries("leaves")).isZero();
@@ -1330,8 +1529,8 @@ class StateDiffDagTest {
       // The enclosing commit fails: the updater is closed without committing
     }
 
-    assertThat(dao.getStateDiffNode(roots.get(0))).isPresent();
-    assertThat(dao.getStateDiffNode(corruptRoot)).isPresent();
+    assertThat(isStored(roots.get(0))).isTrue();
+    assertThat(isStored(corruptRoot)).isTrue();
     for (final Bytes32 hash : hashes) {
       assertThat(dao.getStateSupernodeRefCount(hash)).contains(UInt64.ONE);
       assertThat(dao.getStateSupernode(hash)).isPresent();
@@ -1355,7 +1554,7 @@ class StateDiffDagTest {
       updater.commit();
 
       // Durable, but not published yet
-      assertThat(dao.getStateDiffNode(roots.get(0))).isEmpty();
+      assertThat(isStored(roots.get(0))).isFalse();
       assertThat(nodeCount("deleted")).isZero();
       assertThat(nodeCount("deleted_corrupt")).isZero();
       assertThat(supernodeOps("deleted")).isZero();
@@ -1363,7 +1562,7 @@ class StateDiffDagTest {
       transaction.publishAfterCommit();
     }
 
-    assertThat(dao.getStateDiffNode(corruptRoot)).isEmpty();
+    assertThat(isStored(corruptRoot)).isFalse();
     for (final Bytes32 hash : hashes) {
       assertThat(dao.getStateSupernodeRefCount(hash)).isEmpty();
       assertThat(dao.getStateSupernode(hash)).isEmpty();
@@ -1396,7 +1595,7 @@ class StateDiffDagTest {
       // The enclosing commit fails: the updater is closed without committing
     }
 
-    assertThat(dao.getStateDiffNode(roots.get(2))).isEmpty();
+    assertThat(isStored(roots.get(2))).isFalse();
     assertThat(nodeCount("anchor_created_late")).isZero();
     assertThat(nodeCount("anchor_repaired")).isZero();
     assertThat(nodeCount("written")).isEqualTo(written);
@@ -1433,9 +1632,8 @@ class StateDiffDagTest {
 
     writeEpochs(0, 1);
 
-    final List<StateDiffNodeRecord> nodes = List.of(record(roots.get(0)), record(roots.get(1)));
-    final List<TreeDiff> diffs =
-        nodes.stream().map(node -> TreeDiffCodec.deserialize(node.payload())).toList();
+    final List<Bytes> nodes = List.of(payload(roots.get(0)), payload(roots.get(1)));
+    final List<TreeDiff> diffs = nodes.stream().map(TreeDiffCodec::deserialize).toList();
     final List<TreeDiffCodec.SectionBytes> spans = nodes.stream().map(this::sectionBytes).toList();
     assertThat(sectionEntries("supernodes"))
         .isEqualTo(diffs.stream().mapToLong(diff -> diff.supernodes().size()).sum())
@@ -1466,7 +1664,7 @@ class StateDiffDagTest {
                 + sectionBytes("zeroed")
                 + sectionBytes("copied")
                 + sectionBytes("deltas_compressed"))
-        .isEqualTo(nodes.stream().mapToLong(node -> node.payload().size() - 1).sum());
+        .isEqualTo(nodes.stream().mapToLong(node -> node.size() - 1).sum());
   }
 
   @Test
@@ -1482,9 +1680,8 @@ class StateDiffDagTest {
 
     update(tx -> tx.writeNode(changedRoot, changed, epoch(1), epoch(1), ancestorsBefore(1), false));
 
-    final StateDiffNodeRecord record = record(changedRoot);
-    assertThat(record.snapshot()).isFalse();
-    final TreeDiff diff = TreeDiffCodec.deserialize(record.payload());
+    assertThat(meta(changedRoot).snapshot()).isFalse();
+    final TreeDiff diff = TreeDiffCodec.deserialize(payload(changedRoot));
     assertThat(diff.supernodes()).isEmpty();
     assertThat(diff.patches())
         .singleElement()
@@ -1496,7 +1693,9 @@ class StateDiffDagTest {
     assertThat(sectionEntries("patches")).isEqualTo(1);
     // The patch section of the changed node, and the empty one of the snapshot below it
     assertThat(sectionBytes("patches"))
-        .isEqualTo(sectionBytes(record).patches() + sectionBytes(record(roots.get(0))).patches())
+        .isEqualTo(
+            sectionBytes(payload(changedRoot)).patches()
+                + sectionBytes(payload(roots.get(0))).patches())
         .isGreaterThan(diff.patches().getFirst().elements().size());
     assertReconstructs(changedRoot, changed);
     setFinalizedCheckpoint(0);
@@ -1518,13 +1717,13 @@ class StateDiffDagTest {
 
     writeEpochs(40, 48);
 
-    assertThat(record(roots.get(48)).snapshot()).isFalse();
-    assertThat(record(roots.get(48)).parentNodeRoot()).isEqualTo(roots.get(32));
+    assertThat(meta(roots.get(48)).snapshot()).isFalse();
+    assertThat(meta(roots.get(48)).parentNodeRoot()).isEqualTo(roots.get(32));
 
     // The walk from 63 must cross 47..33, whose predecessors 31..17 were deleted
     writeEpochs(49, 64);
 
-    final StateDiffNodeRecord record64 = record(roots.get(64));
+    final StateDiffNodeMeta record64 = meta(roots.get(64));
     assertThat(record64.level()).isEqualTo(1);
     assertThat(record64.snapshot()).isFalse();
     assertThat(record64.parentNodeRoot()).isEqualTo(roots.get(0));
@@ -1576,18 +1775,15 @@ class StateDiffDagTest {
     buildChain(4);
     writeEpochs(0, 3);
     // Node 1 points back at node 2, its child: node 3's chain never reaches a snapshot
-    final StateDiffNodeRecord node1 = record(roots.get(1));
-    final StateDiffNodeRecord cyclic =
-        new StateDiffNodeRecord(
-            node1.blockSlot(),
+    final StateDiffNodeMeta node1 = meta(roots.get(1));
+    overwriteMeta(
+        roots.get(1),
+        new StateDiffNodeMeta(
+            node1.stateSlot(),
             node1.stateRoot(),
-            node1.firstEpoch(),
-            node1.lastEpoch(),
             node1.level(),
-            false,
             roots.get(2),
-            node1.payload());
-    updateDao(updater -> updater.putStateDiffNode(roots.get(1), TestNodeRecords.encode(cyclic)));
+            node1.refsChecksum()));
 
     // The snapshot's completed chain, seeded first, does not hide the cycle
     assertThatThrownBy(() -> dag.chainRoots(dao, List.of(roots.get(0), roots.get(3))))
@@ -1639,32 +1835,39 @@ class StateDiffDagTest {
   }
 
   @Test
-  void deleteNodesExceptReadsEachDeletedRecordOnlyThroughItsPass() {
-    final V6SchemaCombinedSnapshot schema = V6SchemaCombinedSnapshot.createV6(spec);
-    final KvStoreAccessor db =
-        spy(MockKvStoreInstance.createEmpty(schema.getAllColumns(), schema.getAllVariables()));
-    dao =
-        new CombinedKvStoreDao<>(
-            db, schema, new V4FinalizedStateSnapshotStorageLogic<>(1), new StubMetricsSystem());
+  void deleteNodesExceptReadsEachDeletedNodeOnlyThroughItsPass() {
+    useEmptyDb(true);
     // Past epoch 16, so the chain of the last node skips the fine nodes below it
     buildChain(20);
     writeEpochs(0, 19);
     final Set<Bytes32> retained = dag.chainRoots(dao, List.of(roots.get(19)));
     assertThat(retained).hasSizeLessThan(10);
+    final List<Bytes32> deleted = roots.stream().filter(root -> !retained.contains(root)).toList();
+    final long deletedBytes =
+        deleted.stream()
+            .flatMap(root -> storedValues(root).stream())
+            .mapToLong(value -> value.orElseThrow().size())
+            .sum();
     clearInvocations(db);
 
     final StateDiffPruneReport report =
         dag.deleteNodesExcept(dao, dao::hotUpdater, retained, __ -> {});
 
-    // The pass streams every record once and releases references from the bytes it read: a node
-    // record is never read again by key, which on a large database would read it a second time
-    assertThat(report.deletedNodes()).isEqualTo(20 - retained.size()).isPositive();
-    assertThat(nodeRecordReads(db, schema)).isEmpty();
+    // The pass streams every metadata once: it is never read again by key. A deleted node's
+    // payload, which releases its references, and its reference list, which is counted, are read
+    // once; a retained node's never
+    assertThat(report.deletedNodes()).isEqualTo(deleted.size()).isPositive();
+    assertThat(report.deletedNodeBytes()).isEqualTo(deletedBytes);
+    assertThat(valueReads(db, schema.getColumnStateDiffNodeMeta())).isEmpty();
+    assertThat(valueReads(db, schema.getColumnStateDiffNodePayloads()))
+        .containsExactlyInAnyOrderElementsOf(deleted);
+    assertThat(valueReads(db, schema.getColumnStateDiffNodeRefs()))
+        .containsExactlyInAnyOrderElementsOf(deleted);
     assertDagConsistent();
   }
 
   private long storedNodeCount() {
-    try (final Stream<ColumnEntry<Bytes32, Bytes>> nodes = dao.streamStateDiffNodes()) {
+    try (final Stream<ColumnEntry<Bytes32, Bytes>> nodes = dao.streamStateDiffNodeMeta()) {
       return nodes.count();
     }
   }
@@ -1673,7 +1876,7 @@ class StateDiffDagTest {
   void ensureNodeWritesOnlyWhenAbsent() {
     buildChain(2);
     writeEpochs(0, 0);
-    final StateDiffNodeRecord original = record(roots.get(0));
+    final StateDiffNodeMeta original = meta(roots.get(0));
 
     update(
         tx -> {
@@ -1682,8 +1885,8 @@ class StateDiffDagTest {
               .isTrue();
         });
 
-    assertThat(record(roots.get(0))).isEqualTo(original);
-    assertThat(record(roots.get(1)).parentNodeRoot()).isEqualTo(roots.get(0));
+    assertThat(meta(roots.get(0))).isEqualTo(original);
+    assertThat(meta(roots.get(1)).parentNodeRoot()).isEqualTo(roots.get(0));
     assertReconstructs(1);
   }
 
@@ -1705,7 +1908,7 @@ class StateDiffDagTest {
           .hasMessageNotContaining(hash.toHexString());
       assertThatThrownBy(transaction::publishAfterCommit).isInstanceOf(IllegalStateException.class);
     }
-    assertThat(dao.getStateDiffNode(roots.get(0))).isPresent();
+    assertThat(isStored(roots.get(0))).isTrue();
     assertThat(nodeCount("deleted")).isZero();
   }
 
@@ -1787,7 +1990,7 @@ class StateDiffDagTest {
     final List<Bytes32> anchorChain = dag.reconstructionChain(dao, roots.get(2));
     assertThat(anchorChain).hasSize(3);
 
-    updateDao(updater -> updater.putStateDiffNode(anchorChain.get(1), Bytes.of(2, 2, 3)));
+    putRaw(schema.getColumnStateDiffNodeMeta(), anchorChain.get(1), Bytes.of(3, 2, 3));
 
     // The corrupt node is reported as such, not as unretained; the chain below it is cut off
     final StateDiffVerificationReport report =
@@ -1942,7 +2145,7 @@ class StateDiffDagTest {
 
   @Test
   void reconstructionLoadsTheSupernodesOfEachLinkInOneBatch() {
-    dao = spy(createDao(spec));
+    dao = spy(createDao(db, schema));
     buildChain(3);
     writeEpochs(0, 2);
     final List<Bytes32> chain = dag.reconstructionChain(dao, roots.get(2));
@@ -2035,8 +2238,8 @@ class StateDiffDagTest {
     writeEpochs(0, 2);
     setFinalizedCheckpoint(2);
 
-    // A record of the current version cut short in its header
-    updateDao(updater -> updater.putStateDiffNode(roots.get(1), Bytes.of(2, 2, 3)));
+    // Metadata of the current version cut short
+    putRaw(schema.getColumnStateDiffNodeMeta(), roots.get(1), Bytes.of(3, 2, 3));
 
     final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
     assertThat(report.corruptNodes())
@@ -2044,9 +2247,31 @@ class StateDiffDagTest {
         .satisfies(
             node -> {
               assertThat(node.root()).isEqualTo(roots.get(1));
-              assertThat(node.reason()).contains("shorter than its");
+              assertThat(node.reason()).contains("3 bytes instead of 78");
             });
     assertThat(report.nodesWithMissingParent()).isEmpty();
+    assertThat(report.anchorReconstructionOk()).isFalse();
+    assertThat(report.anchorReconstructionError())
+        .hasValueSatisfying(error -> assertThat(error).contains(roots.get(1).toHexString()));
+    assertThat(report.hasProblems()).isTrue();
+  }
+
+  @Test
+  void verifyReportsANodeWithMetadataAndNoPayloadAsCorrupt() {
+    buildChain(3);
+    writeEpochs(0, 2);
+    setFinalizedCheckpoint(2);
+    deleteRaw(schema.getColumnStateDiffNodePayloads(), roots.get(1));
+
+    final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
+    assertThat(report.nodeCount()).isEqualTo(3);
+    assertThat(report.corruptNodes())
+        .singleElement()
+        .satisfies(
+            node -> {
+              assertThat(node.root()).isEqualTo(roots.get(1));
+              assertThat(node.reason()).contains("has metadata and no payload");
+            });
     assertThat(report.anchorReconstructionOk()).isFalse();
     assertThat(report.anchorReconstructionError())
         .hasValueSatisfying(error -> assertThat(error).contains(roots.get(1).toHexString()));
@@ -2074,8 +2299,18 @@ class StateDiffDagTest {
   private void useSpec(final Spec newSpec) {
     spec = newSpec;
     dataStructureUtil = new DataStructureUtil(spec);
-    dao = createDao(spec);
+    useEmptyDb(false);
     dag = new StateDiffDag(spec, StateDiffDag.DEFAULT_LEVELS, metricsSystem);
+  }
+
+  /**
+   * Replaces the store, and the DAO over it, by an empty store of the current spec, spied when
+   * {@code spied}, for the tests that count its reads.
+   */
+  private void useEmptyDb(final boolean spied) {
+    schema = V6SchemaCombinedSnapshot.createV6(spec);
+    db = spied ? spy(createDb(schema)) : createDb(schema);
+    dao = createDao(db, schema);
   }
 
   /**
@@ -2108,10 +2343,12 @@ class StateDiffDagTest {
     return hashes;
   }
 
-  private static KvStoreCombinedDao createDao(final Spec spec) {
-    final V6SchemaCombinedSnapshot schema = V6SchemaCombinedSnapshot.createV6(spec);
-    final KvStoreAccessor db =
-        MockKvStoreInstance.createEmpty(schema.getAllColumns(), schema.getAllVariables());
+  private static KvStoreAccessor createDb(final V6SchemaCombinedSnapshot schema) {
+    return MockKvStoreInstance.createEmpty(schema.getAllColumns(), schema.getAllVariables());
+  }
+
+  private static KvStoreCombinedDao createDao(
+      final KvStoreAccessor db, final V6SchemaCombinedSnapshot schema) {
     return new CombinedKvStoreDao<>(
         db, schema, new V4FinalizedStateSnapshotStorageLogic<>(1), new StubMetricsSystem());
   }
@@ -2151,7 +2388,7 @@ class StateDiffDagTest {
   private void setUpWithFuluForkEpoch(final int epoch) {
     spec = TestSpecFactory.createMinimalWithFuluForkEpoch(UInt64.valueOf(epoch));
     dataStructureUtil = new DataStructureUtil(spec);
-    dao = createDao(spec);
+    useEmptyDb(false);
     dag = new StateDiffDag(spec, StateDiffDag.DEFAULT_LEVELS, metricsSystem);
   }
 
@@ -2202,7 +2439,7 @@ class StateDiffDagTest {
             tx.retainFinalizedChain(
                 previousAnchor, roots.get(newAnchorEpoch), newlyFinalizedRoots, retention));
     for (final Bytes32 root : dag.reconstructionChain(dao, roots.get(newAnchorEpoch))) {
-      assertThat(dao.getStateDiffNode(root)).isPresent();
+      assertThat(isStored(root)).isTrue();
     }
     assertDagConsistent();
   }
@@ -2210,7 +2447,7 @@ class StateDiffDagTest {
   private void assertStoredEpochs(final Set<Integer> expected) {
     final Set<Integer> stored = new HashSet<>();
     for (int epoch = 0; epoch < roots.size(); epoch++) {
-      if (dao.getStateDiffNode(roots.get(epoch)).isPresent()) {
+      if (isStored(roots.get(epoch))) {
         stored.add(epoch);
       }
     }
@@ -2259,68 +2496,104 @@ class StateDiffDagTest {
     }
   }
 
-  /** Stores the record of {@code root} again with {@code payload}, which may be any bytes. */
+  /** Replaces the payload of {@code root} alone with {@code payload}, which may be any bytes. */
   private void overwritePayload(final Bytes32 root, final Bytes payload) {
-    overwriteNode(root, record(root).stateRoot(), payload);
+    putRaw(schema.getColumnStateDiffNodePayloads(), root, payload);
   }
 
-  /** Stores the record of {@code root} again with {@code stateRoot}. */
+  /** Replaces the metadata of {@code root} alone with a copy naming {@code stateRoot}. */
   private void overwriteStateRoot(final Bytes32 root, final Bytes32 stateRoot) {
-    overwriteNode(root, stateRoot, record(root).payload());
+    final StateDiffNodeMeta meta = meta(root);
+    overwriteMeta(
+        root,
+        new StateDiffNodeMeta(
+            meta.stateSlot(), stateRoot, meta.level(), meta.parentNodeRoot(), meta.refsChecksum()));
   }
 
-  private void overwriteNode(final Bytes32 root, final Bytes32 stateRoot, final Bytes payload) {
-    final StateDiffNodeRecord record = record(root);
-    final StateDiffNodeRecord rewritten =
-        new StateDiffNodeRecord(
-            record.blockSlot(),
-            stateRoot,
-            record.firstEpoch(),
-            record.lastEpoch(),
-            record.level(),
-            record.snapshot(),
-            record.parentNodeRoot(),
-            payload);
-    updateDao(updater -> updater.putStateDiffNode(root, TestNodeRecords.encode(rewritten)));
+  /** Replaces the metadata of {@code root} alone with {@code meta}. */
+  private void overwriteMeta(final Bytes32 root, final StateDiffNodeMeta meta) {
+    putRaw(schema.getColumnStateDiffNodeMeta(), root, StateDiffNodeMetaCodec.encode(meta));
   }
 
   /**
-   * Stores the record of {@code root} again with an unknown version: its header cannot be decoded,
-   * its payload is intact.
+   * Replaces the metadata of {@code root} alone with a copy of an unknown version: it cannot be
+   * decoded, the payload and the reference list are intact.
    */
-  private void corruptHeader(final Bytes32 root) {
-    final MutableBytes corrupt = dao.getStateDiffNode(root).orElseThrow().mutableCopy();
+  private void corruptMeta(final Bytes32 root) {
+    final MutableBytes corrupt = dao.getStateDiffNodeMeta(root).orElseThrow().mutableCopy();
     corrupt.set(0, (byte) 0xFF);
-    updateDao(updater -> updater.putStateDiffNode(root, corrupt));
+    putRaw(schema.getColumnStateDiffNodeMeta(), root, corrupt);
+  }
+
+  /** Removes one value of the node of {@code root} from the store, leaving the other two. */
+  private void deleteRaw(final KvStoreColumn<Bytes32, Bytes> column, final Bytes32 root) {
+    try (final KvStoreTransaction transaction = db.startTransaction()) {
+      transaction.delete(column, root);
+      transaction.commit();
+    }
+  }
+
+  /** Writes one value of the node of {@code root} to the store, past the DAO. */
+  private void putRaw(
+      final KvStoreColumn<Bytes32, Bytes> column, final Bytes32 root, final Bytes value) {
+    try (final KvStoreTransaction transaction = db.startTransaction()) {
+      transaction.put(column, root, value);
+      transaction.commit();
+    }
   }
 
   /**
-   * Stores, under a new root, the header of the node of {@code root} with a payload that cannot be
-   * decoded and references no supernode.
+   * Stores, under a new root, the metadata of the node of {@code root} with a payload that cannot
+   * be decoded and an empty reference list.
    */
   private Bytes32 storeCorruptNode(final Bytes32 root) {
-    final StateDiffNodeRecord record = record(root);
+    final StateDiffNodeMeta meta = meta(root);
     final Bytes32 corruptRoot = dataStructureUtil.randomBytes32();
-    final StateDiffNodeRecord corrupt =
-        new StateDiffNodeRecord(
-            record.blockSlot(),
-            record.stateRoot(),
-            record.firstEpoch(),
-            record.lastEpoch(),
-            record.level(),
-            record.snapshot(),
-            record.parentNodeRoot(),
-            Bytes.of(9, 9, 9));
-    updateDao(updater -> updater.putStateDiffNode(corruptRoot, TestNodeRecords.encode(corrupt)));
+    final StateDiffNodeMeta corrupt =
+        new StateDiffNodeMeta(
+            meta.stateSlot(),
+            meta.stateRoot(),
+            meta.level(),
+            meta.parentNodeRoot(),
+            StateDiffNodeRefs.checksum(Bytes.EMPTY));
+    updateDao(
+        updater ->
+            updater.putStateDiffNode(
+                corruptRoot,
+                StateDiffNodeMetaCodec.encode(corrupt),
+                Bytes.of(9, 9, 9),
+                Bytes.EMPTY));
     return corruptRoot;
   }
 
-  private StateDiffNodeRecord record(final Bytes32 root) {
-    return StateDiffNodeRecordCodec.decode(dao.getStateDiffNode(root).orElseThrow());
+  private StateDiffNodeMeta meta(final Bytes32 root) {
+    return StateDiffNodeMetaCodec.decode(dao.getStateDiffNodeMeta(root).orElseThrow());
+  }
+
+  private Bytes payload(final Bytes32 root) {
+    return dao.getStateDiffNodePayload(root).orElseThrow();
+  }
+
+  /** The three stored values of the node of {@code root}, each empty when absent. */
+  private List<Optional<Bytes>> storedValues(final Bytes32 root) {
+    return List.of(
+        dao.getStateDiffNodeMeta(root),
+        dao.getStateDiffNodePayload(root),
+        dao.getStateDiffNodeRefs(root));
+  }
+
+  /** Whether {@code root} has a node, checking that its three values are stored or not together. */
+  private boolean isStored(final Bytes32 root) {
+    final List<Optional<Bytes>> values = storedValues(root);
+    final boolean stored = values.getFirst().isPresent();
+    assertThat(values)
+        .describedAs("values of node %s", root)
+        .allSatisfy(value -> assertThat(value.isPresent()).isEqualTo(stored));
+    return stored;
   }
 
   private Set<Bytes32> supernodeHashes(final Bytes32 root) {
-    return TreeDiffCodec.deserialize(record(root).payload()).supernodes().stream()
+    return TreeDiffCodec.deserialize(payload(root)).supernodes().stream()
         .map(SupernodeEntry::hash)
         .collect(Collectors.toSet());
   }
@@ -2339,7 +2612,7 @@ class StateDiffDagTest {
 
   private static Set<Bytes32> supernodeHashes(
       final StateDiffDagTransaction transaction, final Bytes32 root) {
-    return TreeDiffCodec.deserialize(transaction.reader().getNode(root).orElseThrow().payload())
+    return TreeDiffCodec.deserialize(transaction.reader().getPayload(root).orElseThrow())
         .supernodes()
         .stream()
         .map(SupernodeEntry::hash)
@@ -2397,6 +2670,17 @@ class StateDiffDagTest {
         final List<Double> observations = histograms.computeIfAbsent(name, __ -> new ArrayList<>());
         return observations::add;
       }
+
+      @Override
+      public LabelledMetric<Histogram> createLabelledHistogram(
+          final MetricCategory category,
+          final String name,
+          final String help,
+          final double[] buckets,
+          final String... labelNames) {
+        final List<Double> observations = histograms.computeIfAbsent(name, __ -> new ArrayList<>());
+        return labels -> observations::add;
+      }
     };
   }
 
@@ -2426,10 +2710,10 @@ class StateDiffDagTest {
   }
 
   /** The section spans of a stored payload, which re-encodes to the same bytes. */
-  private TreeDiffCodec.SectionBytes sectionBytes(final StateDiffNodeRecord record) {
+  private TreeDiffCodec.SectionBytes sectionBytes(final Bytes payload) {
     final TreeDiffCodec.Encoded encoded =
-        TreeDiffCodec.encode(TreeDiffCodec.deserialize(record.payload()), 0);
-    assertThat(encoded.payload()).isEqualTo(record.payload());
+        TreeDiffCodec.encode(TreeDiffCodec.deserialize(payload), 0);
+    assertThat(encoded.payload()).isEqualTo(payload);
     return encoded.sectionBytes();
   }
 
