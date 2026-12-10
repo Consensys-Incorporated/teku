@@ -92,6 +92,7 @@ public class FileBackedStorageSystemBuilder {
         .version(version)
         .dataDir(dataDir)
         .storageMode(storageMode)
+        .storeNonCanonicalBlocks(storeNonCanonicalBlocks)
         .stateStorageFrequency(stateStorageFrequency)
         .storeConfig(storeConfig)
         .numberOfValidators(numberOfValidators);
@@ -156,7 +157,11 @@ public class FileBackedStorageSystemBuilder {
   }
 
   private StorageSystem.RestartedStorageSupplier createRestartSupplier() {
-    return (mode) -> copy().storageMode(mode).build();
+    return (mode, storeConfig) -> {
+      final FileBackedStorageSystemBuilder copy = copy().storageMode(mode);
+      storeConfig.ifPresent(copy::storeConfig);
+      return copy.build();
+    };
   }
 
   private Database createLevelDb1Database() {

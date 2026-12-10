@@ -15,13 +15,18 @@ package tech.pegasys.teku.storage.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 import static tech.pegasys.teku.infrastructure.async.SyncAsyncRunner.SYNC_RUNNER;
 
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
@@ -29,6 +34,8 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestTemplate;
+import org.mockito.ArgumentCaptor;
 import tech.pegasys.teku.dataproviders.lookup.BlindedExecutionPayloadProvider;
 import tech.pegasys.teku.dataproviders.lookup.BlockProvider;
 import tech.pegasys.teku.dataproviders.lookup.ExecutionPayloadProvider;
@@ -42,7 +49,10 @@ import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.state.AnchorPoint;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
@@ -53,15 +63,19 @@ import tech.pegasys.teku.storage.api.ChainHeadChannel;
 import tech.pegasys.teku.storage.api.FinalizedCheckpointChannel;
 import tech.pegasys.teku.storage.api.OnDiskStoreData;
 import tech.pegasys.teku.storage.api.StorageQueryChannel;
+import tech.pegasys.teku.storage.api.StorageUpdate;
 import tech.pegasys.teku.storage.api.StorageUpdateChannel;
+import tech.pegasys.teku.storage.api.StoredBlockMetadata;
 import tech.pegasys.teku.storage.api.StubChainHeadChannel;
 import tech.pegasys.teku.storage.api.StubFinalizedCheckpointChannel;
+import tech.pegasys.teku.storage.api.UpdateResult;
 import tech.pegasys.teku.storage.api.VoteUpdateChannel;
 import tech.pegasys.teku.storage.store.StoreAssertions;
 import tech.pegasys.teku.storage.store.StoreBuilder;
 import tech.pegasys.teku.storage.store.StoreConfig;
 import tech.pegasys.teku.storage.store.UpdatableStore;
 
+@TestSpecContext(milestone = {SpecMilestone.DENEB, SpecMilestone.GLOAS})
 public class StorageBackedRecentChainDataTest {
   private final Spec spec = TestSpecFactory.createMinimalPhase0();
   private final BeaconState initialState =
@@ -258,6 +272,233 @@ public class StorageBackedRecentChainDataTest {
     assertStoreInitialized(assertThatSafeFuture(client).joinsImmediately());
   }
 
+  @TestTemplate
+  public void storageBackedClient_shouldRemoveDenylistedBlockAndDescendants(
+      final SpecContext context) {
+    final Spec spec = context.getSpec();
+    final ChainBuilder canonicalBuilder = ChainBuilder.create(spec);
+    final SignedBlockAndState genesis = canonicalBuilder.generateGenesis();
+    final ChainBuilder forkBuilder = canonicalBuilder.fork();
+    final SignedBlockAndState block1 = canonicalBuilder.generateBlockAtSlot(1);
+    final SignedBlockAndState block2 = canonicalBuilder.generateBlockAtSlot(2);
+    final SignedBlockAndState forkBlock2 = forkBuilder.generateBlockAtSlot(2);
+    final SignedBlockAndState forkBlock3 = forkBuilder.generateBlockAtSlot(3);
+    final Checkpoint genesisCheckpoint = new Checkpoint(UInt64.ZERO, genesis.getRoot());
+
+    final SafeFuture<RecentChainData> client =
+        restoreWithDenylist(
+            spec,
+            storeData(
+                spec, genesis, genesisCheckpoint, List.of(block1, block2, forkBlock2, forkBlock3)),
+            Set.of(forkBlock2.getRoot()));
+
+    final UpdatableStore store = assertThatSafeFuture(client).joinsImmediately().getStore();
+    assertThat(store.containsBlock(genesis.getRoot())).isTrue();
+    assertThat(store.containsBlock(block1.getRoot())).isTrue();
+    assertThat(store.containsBlock(block2.getRoot())).isTrue();
+    assertThat(store.containsBlock(forkBlock2.getRoot())).isFalse();
+    assertThat(store.containsBlock(forkBlock3.getRoot())).isFalse();
+
+    final ArgumentCaptor<StorageUpdate> update = ArgumentCaptor.forClass(StorageUpdate.class);
+    verify(storageUpdateChannel).onStorageUpdate(update.capture());
+    assertThat(update.getValue().getDeletedHotBlocks())
+        .containsExactlyInAnyOrderEntriesOf(
+            Map.of(
+                forkBlock2.getRoot(), forkBlock2.getSlot(),
+                forkBlock3.getRoot(), forkBlock3.getSlot()));
+    assertThat(update.getValue().getHotBlocks()).isEmpty();
+    assertThat(update.getValue().getFinalizedCheckpoint()).isEmpty();
+  }
+
+  @TestTemplate
+  public void storageBackedClient_shouldFailWhenDenylistedBlockIsFinalizedAnchor(
+      final SpecContext context) {
+    final Spec spec = context.getSpec();
+    final ChainBuilder chainBuilder = ChainBuilder.create(spec);
+    final SignedBlockAndState genesis = chainBuilder.generateGenesis();
+    final SignedBlockAndState block1 = chainBuilder.generateBlockAtSlot(1);
+    final Checkpoint genesisCheckpoint = new Checkpoint(UInt64.ZERO, genesis.getRoot());
+
+    final SafeFuture<RecentChainData> client =
+        restoreWithDenylist(
+            spec,
+            storeData(spec, genesis, genesisCheckpoint, List.of(block1)),
+            Set.of(genesis.getRoot()));
+
+    assertThatSafeFuture(client).isCompletedExceptionallyWith(InvalidConfigurationException.class);
+    verify(storageUpdateChannel, never()).onStorageUpdate(any());
+  }
+
+  @TestTemplate
+  public void storageBackedClient_shouldFailWhenCheckpointAnchorParentIsDenylisted(
+      final SpecContext context) {
+    final Spec spec = context.getSpec();
+    final ChainBuilder chainBuilder = ChainBuilder.create(spec);
+    chainBuilder.generateGenesis();
+    final UInt64 anchorSlot = spec.computeStartSlotAtEpoch(UInt64.ONE);
+    final SignedBlockAndState parent = chainBuilder.generateBlockAtSlot(anchorSlot.minus(1));
+    final SignedBlockAndState anchorBlock = chainBuilder.generateBlockAtSlot(anchorSlot);
+    final Checkpoint anchorCheckpoint = new Checkpoint(UInt64.ONE, anchorBlock.getRoot());
+
+    // Only the anchor is restored: its parent is neither replayed nor finalized-indexed
+    final SafeFuture<RecentChainData> client =
+        restoreWithDenylist(
+            spec,
+            storeData(spec, anchorBlock, anchorCheckpoint, List.of()),
+            Set.of(parent.getRoot()));
+
+    assertThatSafeFuture(client)
+        .isCompletedExceptionallyWith(InvalidConfigurationException.class)
+        .hasMessageContaining(anchorBlock.getRoot().toHexString())
+        .hasMessageContaining(parent.getRoot().toHexString());
+    verify(storageUpdateChannel, never()).onStorageUpdate(any());
+  }
+
+  @TestTemplate
+  public void storageBackedClient_shouldNotRejectGenesisWhenZeroRootIsDenylisted(
+      final SpecContext context) {
+    final Spec spec = context.getSpec();
+    final ChainBuilder chainBuilder = ChainBuilder.create(spec);
+    final SignedBlockAndState genesis = chainBuilder.generateGenesis();
+    final SignedBlockAndState block1 = chainBuilder.generateBlockAtSlot(1);
+    final Checkpoint genesisCheckpoint = new Checkpoint(UInt64.ZERO, genesis.getRoot());
+    assertThat(genesis.getParentRoot()).isEqualTo(Bytes32.ZERO);
+
+    final SafeFuture<RecentChainData> client =
+        restoreWithDenylist(
+            spec,
+            storeData(spec, genesis, genesisCheckpoint, List.of(block1)),
+            Set.of(Bytes32.ZERO));
+
+    final UpdatableStore store = assertThatSafeFuture(client).joinsImmediately().getStore();
+    assertThat(store.containsBlock(genesis.getRoot())).isTrue();
+    assertThat(store.containsBlock(block1.getRoot())).isTrue();
+    verify(storageUpdateChannel, never()).onStorageUpdate(any());
+  }
+
+  @TestTemplate
+  public void storageBackedClient_shouldFailWhenDenylistedBlockIsAncestorOfJustified(
+      final SpecContext context) {
+    final Spec spec = context.getSpec();
+    final ChainBuilder chainBuilder = ChainBuilder.create(spec);
+    final SignedBlockAndState genesis = chainBuilder.generateGenesis();
+    final SignedBlockAndState block1 = chainBuilder.generateBlockAtSlot(1);
+    final SignedBlockAndState block2 = chainBuilder.generateBlockAtSlot(2);
+    final Checkpoint justifiedCheckpoint = new Checkpoint(UInt64.ZERO, block2.getRoot());
+
+    final SafeFuture<RecentChainData> client =
+        restoreWithDenylist(
+            spec,
+            storeData(spec, genesis, justifiedCheckpoint, List.of(block1, block2)),
+            Set.of(block1.getRoot()));
+
+    assertThatSafeFuture(client).isCompletedExceptionallyWith(InvalidConfigurationException.class);
+    verify(storageUpdateChannel, never()).onStorageUpdate(any());
+  }
+
+  @TestTemplate
+  public void storageBackedClient_shouldRejectFreshStartFromDenylistedAnchor(
+      final SpecContext context) {
+    final Spec spec = context.getSpec();
+    final ChainBuilder chainBuilder = ChainBuilder.create(spec);
+    chainBuilder.generateGenesis();
+    final SignedBlockAndState anchorBlock =
+        chainBuilder.generateBlockAtSlot(spec.computeStartSlotAtEpoch(UInt64.ONE));
+    final AnchorPoint anchor = AnchorPoint.fromInitialBlockAndState(spec, anchorBlock);
+    final RecentChainData client = freshStartWithDenylist(spec, Set.of(anchorBlock.getRoot()));
+
+    assertThatThrownBy(() -> client.initializeFromAnchorPoint(anchor, UInt64.ZERO))
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining(anchorBlock.getRoot().toHexString());
+    assertStoreNotInitialized(client);
+    verify(storageUpdateChannel, never()).onChainInitialized(any());
+  }
+
+  @TestTemplate
+  public void storageBackedClient_shouldRejectFreshStartFromChildOfDenylistedBlock(
+      final SpecContext context) {
+    final Spec spec = context.getSpec();
+    final ChainBuilder chainBuilder = ChainBuilder.create(spec);
+    chainBuilder.generateGenesis();
+    final UInt64 anchorSlot = spec.computeStartSlotAtEpoch(UInt64.ONE);
+    final SignedBlockAndState parent = chainBuilder.generateBlockAtSlot(anchorSlot.minus(1));
+    final SignedBlockAndState anchorBlock = chainBuilder.generateBlockAtSlot(anchorSlot);
+    final AnchorPoint anchor = AnchorPoint.fromInitialBlockAndState(spec, anchorBlock);
+    final RecentChainData client = freshStartWithDenylist(spec, Set.of(parent.getRoot()));
+
+    assertThatThrownBy(() -> client.initializeFromAnchorPoint(anchor, UInt64.ZERO))
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining(anchorBlock.getRoot().toHexString())
+        .hasMessageContaining(parent.getRoot().toHexString());
+    assertStoreNotInitialized(client);
+    verify(storageUpdateChannel, never()).onChainInitialized(any());
+  }
+
+  @TestTemplate
+  public void storageBackedClient_shouldAcceptFreshStartFromGenesisWhenZeroRootIsDenylisted(
+      final SpecContext context) {
+    final Spec spec = context.getSpec();
+    final SignedBlockAndState genesis = ChainBuilder.create(spec).generateGenesis();
+    final RecentChainData client = freshStartWithDenylist(spec, Set.of(Bytes32.ZERO));
+
+    client.initializeFromGenesis(genesis.getState(), UInt64.ZERO);
+
+    assertStoreInitialized(client);
+    assertThat(client.getStore().containsBlock(genesis.getRoot())).isTrue();
+  }
+
+  private RecentChainData freshStartWithDenylist(
+      final Spec spec, final Set<Bytes32> blockRootDenylist) {
+    when(storageQueryChannel.onStoreRequest())
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+    return assertThatSafeFuture(
+            createWithStoreConfig(
+                spec, StoreConfig.builder().blockRootDenylist(blockRootDenylist).build()))
+        .joinsImmediately();
+  }
+
+  private SafeFuture<RecentChainData> restoreWithDenylist(
+      final Spec spec, final OnDiskStoreData storeData, final Set<Bytes32> blockRootDenylist) {
+    when(storageQueryChannel.onStoreRequest())
+        .thenReturn(SafeFuture.completedFuture(Optional.of(storeData)));
+    when(storageQueryChannel.getFinalizedSlotByBlockRoot(any()))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+    when(storageUpdateChannel.onStorageUpdate(any()))
+        .thenReturn(SafeFuture.completedFuture(UpdateResult.EMPTY));
+    return createWithStoreConfig(
+        spec, StoreConfig.builder().blockRootDenylist(blockRootDenylist).build());
+  }
+
+  private OnDiskStoreData storeData(
+      final Spec spec,
+      final SignedBlockAndState anchorBlock,
+      final Checkpoint justifiedCheckpoint,
+      final List<SignedBlockAndState> blocks) {
+    final AnchorPoint anchor = AnchorPoint.fromInitialBlockAndState(spec, anchorBlock);
+    final Map<Bytes32, StoredBlockMetadata> blockInformation = new HashMap<>();
+    blockInformation.put(
+        anchorBlock.getRoot(), StoredBlockMetadata.fromBlockAndState(spec, anchorBlock));
+    blocks.forEach(
+        block ->
+            blockInformation.put(
+                block.getRoot(), StoredBlockMetadata.fromBlockAndState(spec, block)));
+    final UInt64 latestSlot = blocks.isEmpty() ? anchorBlock.getSlot() : blocks.getLast().getSlot();
+    final UInt64 genesisTime = anchorBlock.getState().getGenesisTime();
+    return new OnDiskStoreData(
+        spec.computeTimeAtSlot(latestSlot, genesisTime),
+        anchor.isGenesis() ? Optional.empty() : Optional.of(anchor.getCheckpoint()),
+        genesisTime,
+        anchor,
+        Optional.empty(),
+        justifiedCheckpoint,
+        justifiedCheckpoint,
+        blockInformation,
+        new HashMap<>(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty());
+  }
+
   private SafeFuture<RecentChainData> restoreWithDenylistedRoot(
       final Optional<UInt64> finalizedSlot) {
     final Bytes32 denylistedRoot = Bytes32.fromHexString("0x01");
@@ -275,6 +516,11 @@ public class StorageBackedRecentChainDataTest {
   }
 
   private SafeFuture<RecentChainData> createWithStoreConfig(final StoreConfig storeConfig) {
+    return createWithStoreConfig(spec, storeConfig);
+  }
+
+  private SafeFuture<RecentChainData> createWithStoreConfig(
+      final Spec spec, final StoreConfig storeConfig) {
     return StorageBackedRecentChainData.create(
         new StubMetricsSystem(),
         storeConfig,

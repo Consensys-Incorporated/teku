@@ -14,28 +14,18 @@
 package tech.pegasys.teku.storage.store;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static tech.pegasys.teku.infrastructure.async.SyncAsyncRunner.SYNC_RUNNER;
 
-import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
-import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.dataproviders.lookup.BlockProvider;
 import tech.pegasys.teku.dataproviders.lookup.EarliestBlobSidecarSlotProvider;
 import tech.pegasys.teku.dataproviders.lookup.StateAndBlockSummaryProvider;
-import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
-import tech.pegasys.teku.spec.SpecMilestone;
-import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecFactory;
-import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.StateAndBlockSummary;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
@@ -49,7 +39,6 @@ import tech.pegasys.teku.storage.api.GloasForkChoiceRebuildData;
 import tech.pegasys.teku.storage.api.OnDiskStoreData;
 import tech.pegasys.teku.storage.api.StoredBlockMetadata;
 
-@TestSpecContext(milestone = {SpecMilestone.DENEB, SpecMilestone.GLOAS})
 class StoreBuilderTest {
 
   private final Spec spec = TestSpecFactory.createMinimalDeneb();
@@ -179,130 +168,5 @@ class StoreBuilderTest {
     assertThat(forkChoiceState.safeExecutionBlockHash()).isEqualTo(latestBid.getParentBlockHash());
     assertThat(forkChoiceState.finalizedExecutionBlockHash())
         .isEqualTo(latestBid.getParentBlockHash());
-  }
-
-  @TestTemplate
-  void build_shouldLeaveOutDenylistedBlockAndDescendants(final SpecContext context) {
-    final ChainBuilder canonicalBuilder = ChainBuilder.create(context.getSpec());
-    final SignedBlockAndState genesis = canonicalBuilder.generateGenesis();
-    final ChainBuilder forkBuilder = canonicalBuilder.fork();
-    final SignedBlockAndState block1 = canonicalBuilder.generateBlockAtSlot(1);
-    final SignedBlockAndState block2 = canonicalBuilder.generateBlockAtSlot(2);
-    final SignedBlockAndState forkBlock2 = forkBuilder.generateBlockAtSlot(2);
-    final SignedBlockAndState forkBlock3 = forkBuilder.generateBlockAtSlot(3);
-    final Checkpoint genesisCheckpoint = new Checkpoint(UInt64.ZERO, genesis.getRoot());
-
-    final UpdatableStore store =
-        restoreStore(
-            context.getSpec(),
-            genesis,
-            genesisCheckpoint,
-            Set.of(forkBlock2.getRoot()),
-            List.of(block1, block2, forkBlock2, forkBlock3));
-
-    assertThat(store.containsBlock(genesis.getRoot())).isTrue();
-    assertThat(store.containsBlock(block1.getRoot())).isTrue();
-    assertThat(store.containsBlock(block2.getRoot())).isTrue();
-    assertThat(store.containsBlock(forkBlock2.getRoot())).isFalse();
-    assertThat(store.containsBlock(forkBlock3.getRoot())).isFalse();
-  }
-
-  @Test
-  void build_shouldFailWhenDenylistedBlockIsFinalized() {
-    final SignedBlockAndState genesis = chainBuilder.generateGenesis();
-    final SignedBlockAndState block1 = chainBuilder.generateBlockAtSlot(1);
-    final Checkpoint genesisCheckpoint = new Checkpoint(UInt64.ZERO, genesis.getRoot());
-
-    assertThatThrownBy(
-            () ->
-                restoreStore(
-                    spec, genesis, genesisCheckpoint, Set.of(genesis.getRoot()), List.of(block1)))
-        .isInstanceOf(InvalidConfigurationException.class);
-  }
-
-  @Test
-  void build_shouldFailWhenCheckpointAnchorParentIsDenylisted() {
-    chainBuilder.generateGenesis();
-    final UInt64 anchorSlot = spec.computeStartSlotAtEpoch(UInt64.ONE);
-    final SignedBlockAndState parent = chainBuilder.generateBlockAtSlot(anchorSlot.minus(1));
-    final SignedBlockAndState anchorBlock = chainBuilder.generateBlockAtSlot(anchorSlot);
-    final Checkpoint anchorCheckpoint = new Checkpoint(UInt64.ONE, anchorBlock.getRoot());
-
-    // Only the anchor is restored: its parent is neither replayed nor finalized-indexed
-    assertThatThrownBy(
-            () ->
-                restoreStore(
-                    spec, anchorBlock, anchorCheckpoint, Set.of(parent.getRoot()), List.of()))
-        .isInstanceOf(InvalidConfigurationException.class)
-        .hasMessageContaining(anchorBlock.getRoot().toHexString())
-        .hasMessageContaining(parent.getRoot().toHexString());
-  }
-
-  @Test
-  void build_shouldNotRejectGenesisWhenZeroRootIsDenylisted() {
-    final SignedBlockAndState genesis = chainBuilder.generateGenesis();
-    final SignedBlockAndState block1 = chainBuilder.generateBlockAtSlot(1);
-    final Checkpoint genesisCheckpoint = new Checkpoint(UInt64.ZERO, genesis.getRoot());
-    assertThat(genesis.getParentRoot()).isEqualTo(Bytes32.ZERO);
-
-    final UpdatableStore store =
-        restoreStore(spec, genesis, genesisCheckpoint, Set.of(Bytes32.ZERO), List.of(block1));
-
-    assertThat(store.containsBlock(genesis.getRoot())).isTrue();
-    assertThat(store.containsBlock(block1.getRoot())).isTrue();
-  }
-
-  @Test
-  void build_shouldFailWhenDenylistedBlockIsAncestorOfJustified() {
-    final SignedBlockAndState genesis = chainBuilder.generateGenesis();
-    final SignedBlockAndState block1 = chainBuilder.generateBlockAtSlot(1);
-    final SignedBlockAndState block2 = chainBuilder.generateBlockAtSlot(2);
-    final Checkpoint justifiedCheckpoint = new Checkpoint(UInt64.ZERO, block2.getRoot());
-
-    assertThatThrownBy(
-            () ->
-                restoreStore(
-                    spec,
-                    genesis,
-                    justifiedCheckpoint,
-                    Set.of(block1.getRoot()),
-                    List.of(block1, block2)))
-        .isInstanceOf(InvalidConfigurationException.class);
-  }
-
-  private UpdatableStore restoreStore(
-      final Spec spec,
-      final SignedBlockAndState anchorBlock,
-      final Checkpoint justifiedCheckpoint,
-      final Set<Bytes32> blockRootDenylist,
-      final List<SignedBlockAndState> blocks) {
-    final AnchorPoint anchor = AnchorPoint.fromInitialBlockAndState(spec, anchorBlock);
-    final Map<Bytes32, StoredBlockMetadata> blockInformation = new HashMap<>();
-    blockInformation.put(
-        anchorBlock.getRoot(), StoredBlockMetadata.fromBlockAndState(spec, anchorBlock));
-    blocks.forEach(
-        block ->
-            blockInformation.put(
-                block.getRoot(), StoredBlockMetadata.fromBlockAndState(spec, block)));
-    final UInt64 latestSlot = blocks.isEmpty() ? anchorBlock.getSlot() : blocks.getLast().getSlot();
-    final UInt64 genesisTime = anchorBlock.getState().getGenesisTime();
-    return StoreBuilder.create()
-        .asyncRunner(SYNC_RUNNER)
-        .metricsSystem(new StubMetricsSystem())
-        .specProvider(spec)
-        .blockProvider(BlockProvider.NOOP)
-        .earliestBlobSidecarSlotProvider(EarliestBlobSidecarSlotProvider.NOOP)
-        .stateProvider(StateAndBlockSummaryProvider.NOOP)
-        .anchor(anchor.isGenesis() ? Optional.empty() : Optional.of(anchor.getCheckpoint()))
-        .genesisTime(genesisTime)
-        .time(spec.computeTimeAtSlot(latestSlot, genesisTime))
-        .latestFinalized(anchor)
-        .justifiedCheckpoint(justifiedCheckpoint)
-        .bestJustifiedCheckpoint(justifiedCheckpoint)
-        .blockInformation(blockInformation)
-        .storeConfig(StoreConfig.builder().blockRootDenylist(blockRootDenylist).build())
-        .votes(Map.of())
-        .latestCanonicalBlockRoot(Optional.empty())
-        .build();
   }
 }

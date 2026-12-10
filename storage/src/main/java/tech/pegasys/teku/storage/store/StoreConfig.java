@@ -89,7 +89,10 @@ public class StoreConfig {
     return initialCanonicalBlockRoot;
   }
 
-  /** Blocks that, with everything built on them, are left out when the store is restored. */
+  /**
+   * Blocks that, with everything built on them, are removed from fork choice and hot storage when
+   * the store is restored.
+   */
   public Set<Bytes32> getBlockRootDenylist() {
     return blockRootDenylist;
   }

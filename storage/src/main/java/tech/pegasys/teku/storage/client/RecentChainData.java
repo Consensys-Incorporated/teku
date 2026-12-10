@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -41,6 +42,7 @@ import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.collections.LimitedMap;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -198,6 +200,7 @@ public abstract class RecentChainData
   }
 
   public void initializeFromAnchorPoint(final AnchorPoint anchorPoint, final UInt64 currentTime) {
+    checkAnchorNotDenylisted(anchorPoint, storeConfig.getBlockRootDenylist());
     final UpdatableStore store =
         StoreBuilder.create()
             .onDiskStoreData(StoreBuilder.forkChoiceStoreBuilder(spec, anchorPoint, currentTime))
@@ -221,6 +224,30 @@ public abstract class RecentChainData
     // Set the head to the anchor point
     updateHead(anchorPoint.getRoot(), anchorPoint.getEpochStartSlot());
     storageUpdateChannel.onChainInitialized(anchorPoint);
+  }
+
+  /**
+   * Fails when the finalized anchor is denylisted or is the child of a denylisted block, on a fresh
+   * start and on a restart alike.
+   *
+   * <p>Checkpoint sync trusts the supplied checkpoint to be on a chain with no denylisted ancestor;
+   * we don't scan the checkpoint state's historical block roots to establish that. The anchor's
+   * parent is checked directly because its root is known even before backfill indexes it. Genesis
+   * has no parent: its zero parent root is only a placeholder.
+   */
+  static void checkAnchorNotDenylisted(
+      final AnchorPoint anchor, final Set<Bytes32> blockRootDenylist) {
+    if (blockRootDenylist.contains(anchor.getRoot())) {
+      throw new InvalidConfigurationException(
+          "The finalized anchor %s is denylisted. Resync from a checkpoint that does not include it."
+              .formatted(anchor.getRoot()));
+    }
+    if (!anchor.isGenesis() && blockRootDenylist.contains(anchor.getParentRoot())) {
+      throw new InvalidConfigurationException(
+          ("The finalized anchor %s is a child of denylisted block %s. Resync from a checkpoint"
+                  + " that does not include it.")
+              .formatted(anchor.getRoot(), anchor.getParentRoot()));
+    }
   }
 
   public UInt64 getGenesisTime() {

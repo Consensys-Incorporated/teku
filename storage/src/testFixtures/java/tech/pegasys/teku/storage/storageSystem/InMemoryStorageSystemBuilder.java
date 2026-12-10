@@ -112,6 +112,7 @@ public class InMemoryStorageSystemBuilder {
         create()
             .version(version)
             .storageMode(storageMode)
+            .storeNonCanonicalBlocks(storeNonCanonicalBlocks)
             .stateStorageFrequency(stateStorageFrequency)
             .storeConfig(storeConfig)
             .numberOfValidators(numberOfValidators);
@@ -165,8 +166,9 @@ public class InMemoryStorageSystemBuilder {
   }
 
   private StorageSystem.RestartedStorageSupplier createRestartSupplier() {
-    return (mode) -> {
+    return (mode, storeConfig) -> {
       final InMemoryStorageSystemBuilder copy = copy().storageMode(mode);
+      storeConfig.ifPresent(copy::storeConfig);
       copy.reopenDatabases();
       return copy.build();
     };

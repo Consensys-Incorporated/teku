@@ -117,6 +117,37 @@ public class StorageUpdate {
             && !optimisticTransitionBlockRootSet;
   }
 
+  /**
+   * An update that only removes hot blocks, along with their states, sidecars and execution payload
+   * envelopes. Nothing is finalized by it.
+   */
+  public static StorageUpdate deleteHotBlocks(
+      final Map<Bytes32, UInt64> deletedHotBlocks,
+      final boolean blobSidecarsEnabled,
+      final boolean sidecarsEnabled,
+      final boolean executionPayloadEnvelopesEnabled) {
+    return new StorageUpdate(
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Map.of(),
+        Map.of(),
+        Map.of(),
+        Map.of(),
+        Optional.empty(),
+        deletedHotBlocks,
+        Map.of(),
+        false,
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        blobSidecarsEnabled,
+        sidecarsEnabled,
+        executionPayloadEnvelopesEnabled);
+  }
+
   public boolean isEmpty() {
     return isEmpty;
   }
