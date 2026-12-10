@@ -30,9 +30,9 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDa
 
 /**
  * Anchor recovery and finalized retention of one {@link StateDiffDagTransaction}: creating the
- * anchor node late, repairing it, and deleting the finalized-chain nodes that the anchor or the
- * archive window no longer needs. It reads and changes nodes only through the transaction, so it
- * sees the transaction's own writes and its deletions release supernode references like any other.
+ * anchor node late, repairing it, and deleting the finalized-chain nodes that the anchor no longer
+ * needs. It reads and changes nodes only through the transaction, so it sees the transaction's own
+ * writes and its deletions release supernode references like any other.
  */
 class FinalizedChainMaintenance {
 
@@ -78,7 +78,7 @@ class FinalizedChainMaintenance {
           failure,
           e);
       transaction.recordAnchorRepaired();
-      repairAnchor(anchorRoot, anchorState, anchorEpoch, retention);
+      repairAnchor(anchorRoot, anchorState, anchorEpoch);
     }
   }
 
@@ -90,16 +90,12 @@ class FinalizedChainMaintenance {
    * and it can no longer be read: deleting the previous anchor's chain and the newly finalized
    * nodes, none of which the snapshot needs, would break the nodes above the anchor that diff
    * against one of them. The nodes kept here are deleted by a later finalization once they are in a
-   * later anchor's chain and then leave it. An archive window is retained as usual: it reads no
-   * anchor chain.
+   * later anchor's chain and then leave it.
    *
    * @param anchorEpoch the epoch served by the anchor node when it has no readable node
    */
   private void repairAnchor(
-      final Bytes32 anchorRoot,
-      final BeaconState state,
-      final UInt64 anchorEpoch,
-      final FinalizedRetention retention) {
+      final Bytes32 anchorRoot, final BeaconState state, final UInt64 anchorEpoch) {
     UInt64 firstEpoch = anchorEpoch;
     UInt64 lastEpoch = anchorEpoch;
     try {
@@ -112,9 +108,6 @@ class FinalizedChainMaintenance {
       LOG.debug("Anchor node {} is unreadable, rewriting it for epoch {}", anchorRoot, anchorEpoch);
     }
     transaction.replaceNodeWithSnapshot(anchorRoot, state, firstEpoch, lastEpoch);
-    if (retention instanceof FinalizedRetention.Window window) {
-      retainWindow(window);
-    }
   }
 
   /**
@@ -158,7 +151,7 @@ class FinalizedChainMaintenance {
    * previousAnchorRoot} to {@code newAnchorRoot}, as {@code retention} selects. For {@link
    * FinalizedRetention#anchorChain()}: the nodes of the previous anchor's reconstruction chain, of
    * the newly finalized blocks and of the new anchor, except those in the new anchor's
-   * reconstruction chain. For a {@link FinalizedRetention.Window}, see {@link #retainWindow}.
+   * reconstruction chain.
    *
    * <p>The newly finalized blocks are given rather than found by following previous-node pointers
    * from the new anchor: a node created late for the anchor points straight at the previous anchor
@@ -182,78 +175,28 @@ class FinalizedChainMaintenance {
       final FinalizedRetention retention) {
     switch (retention) {
       case FinalizedRetention.AnchorChain.INSTANCE ->
-          deleteFinalizedNodesOutsideChain(
-              previousAnchorRoot, newAnchorRoot, newlyFinalizedRoots, false);
+          deleteFinalizedNodesOutsideChain(previousAnchorRoot, newAnchorRoot, newlyFinalizedRoots);
       case FinalizedRetention.All.INSTANCE -> {}
-      case FinalizedRetention.Window window -> retainWindow(window);
     }
-  }
-
-  /**
-   * Moves the retention window to {@code window}'s start: deletes the nodes that left it and the
-   * part of the previous oldest node's chain the new oldest node {@code O} does not need, never a
-   * node of {@code O}'s chain, then records the new start. {@code O} is the last of the window's
-   * checkpoint roots that has a node: the node of the start epoch's checkpoint block, or the latest
-   * node before it when that one was skipped. A node inside the window resolves its coarse parents
-   * to the nearest coarser node at or before {@code O}, which {@code O}'s chain passes through
-   * (decision 43), so the window keeps everything its nodes and the hot nodes above them need.
-   *
-   * <p>When none of the checkpoint roots has a node, or {@code O}'s chain cannot be loaded (logged
-   * at ERROR), nothing is deleted and the start is not moved: a later finalization retries. The
-   * previous oldest node's chain is read only as far as it can be, a broken part of it being left
-   * on disk. Neither case concerns the anchor, which needs no repair.
-   */
-  private void retainWindow(final FinalizedRetention.Window window) {
-    final Optional<Bytes32> oldestRoot =
-        window.checkpointRoots().reversed().stream()
-            .filter(root -> transaction.reader().getEncodedNode(root).isPresent())
-            .findFirst();
-    if (oldestRoot.isEmpty()) {
-      LOG.debug(
-          "No state diff node at or before the checkpoint of epoch {}: keeping the window start",
-          window.startEpoch());
-      return;
-    }
-    try {
-      deleteFinalizedNodesOutsideChain(
-          window.previousOldestRoot(), oldestRoot.get(), window.checkpointRoots(), true);
-    } catch (final StateDiffVerificationException e) {
-      LOG.error(
-          "Cannot load the reconstruction chain of the oldest retained state diff node {} for the"
-              + " window starting at epoch {}; keeping every finalized node until a later"
-              + " finalization",
-          oldestRoot.get(),
-          window.startEpoch(),
-          e);
-      return;
-    }
-    transaction.setWindowStart(window.startEpoch());
   }
 
   /**
    * Deletes the nodes of the reconstruction chain of the previous retained node {@code
    * previousRoot} and the nodes of {@code candidateRoots}, except those in the reconstruction chain
-   * of the new retained node {@code retainedRoot}: the anchor in prune mode, the oldest node of the
-   * window in an archive window. Both chains are loaded before anything is deleted.
+   * of the new retained node {@code retainedRoot}, the anchor. Both chains are loaded before
+   * anything is deleted.
    *
    * @param candidateRoots roots whose nodes are garbage unless in the retained chain; roots without
    *     a node are ignored
-   * @param previousChainPrefixOnly read only the part of the previous chain that can be read;
-   *     otherwise a previous chain that cannot be loaded fails
    */
   private void deleteFinalizedNodesOutsideChain(
       final Optional<Bytes32> previousRoot,
       final Bytes32 retainedRoot,
-      final Collection<Bytes32> candidateRoots,
-      final boolean previousChainPrefixOnly) {
+      final Collection<Bytes32> candidateRoots) {
     final NodeReader reader = transaction.reader();
     final Set<Bytes32> candidates = new LinkedHashSet<>();
     previousRoot.ifPresent(
-        root ->
-            (previousChainPrefixOnly
-                    ? dag.loadChainPrefix(reader, root)
-                    : dag.loadChain(reader, root))
-                .forEach(link -> candidates.add(link.root())));
+        root -> dag.loadChain(reader, root).forEach(link -> candidates.add(link.root())));
     candidates.addAll(candidateRoots);
 
     final List<ChainLink> retainedChain = dag.loadChain(reader, retainedRoot);

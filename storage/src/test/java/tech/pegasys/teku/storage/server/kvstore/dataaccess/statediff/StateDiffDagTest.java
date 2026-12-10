@@ -576,36 +576,6 @@ class StateDiffDagTest {
     assertStoredEpochs(union(Set.of(0), range(16, 20)));
   }
 
-  @Test
-  void windowRetentionAfterLookingUpThePreviousOldestNodeReadsEachNodeRecordOnce() {
-    final V6SchemaCombinedSnapshot schema = V6SchemaCombinedSnapshot.createV6(spec);
-    final KvStoreAccessor db =
-        spy(MockKvStoreInstance.createEmpty(schema.getAllColumns(), schema.getAllVariables()));
-    dao =
-        new CombinedKvStoreDao<>(
-            db, schema, new V4FinalizedStateSnapshotStorageLogic<>(1), new StubMetricsSystem());
-    buildChain(10);
-    writeEpochs(0, 9);
-    retainWindow(Optional.empty(), 3);
-    clearInvocations(db);
-
-    // As a finalization that moves the window does: the previous oldest node is looked up, then
-    // its chain is loaded to delete what the new oldest node does not need
-    update(
-        tx -> {
-          assertThat(tx.hasNode(roots.get(3))).isTrue();
-          tx.retainFinalizedChain(
-              Optional.empty(),
-              roots.get(5),
-              List.of(),
-              FinalizedRetention.window(epoch(5), Optional.of(roots.get(3)), roots.subList(3, 6)));
-        });
-
-    final List<Object> nodeReads = nodeRecordReads(db, schema);
-    assertThat(nodeReads).contains(roots.get(3), roots.get(5));
-    assertThat(nodeReads).doesNotHaveDuplicates();
-  }
-
   /** The block roots whose node records were read from {@code db}, one entry per read. */
   private static List<Object> nodeRecordReads(
       final KvStoreAccessor db, final V6SchemaCombinedSnapshot schema) {
@@ -1067,36 +1037,6 @@ class StateDiffDagTest {
   }
 
   @Test
-  void windowAnchorWithUnreadableHeaderIsRepairedFromTheSuppliedState() {
-    buildChain(40);
-    writeEpochs(0, 39);
-    retainWindow(Optional.empty(), 20);
-    corruptHeader(roots.get(39));
-
-    // The window's oldest node is node 33, not the anchor: retention does not read the anchor
-    update(
-        tx ->
-            tx.onAnchorFinalized(
-                Optional.of(roots.get(38)),
-                roots.get(39),
-                states.get(39),
-                epoch(39),
-                ancestorsBefore(39),
-                List.of(roots.get(39)),
-                FinalizedRetention.window(
-                    epoch(33), Optional.of(roots.get(20)), roots.subList(20, 34))));
-
-    assertThat(nodeCount("anchor_repaired")).isEqualTo(1);
-    assertThat(record(roots.get(39)).snapshot()).isTrue();
-    // The window moves as it does for a readable anchor
-    assertStoredEpochs(union(Set.of(0, 16), range(32, 39)));
-    assertThat(dao.getStateDiffWindowStart()).contains(epoch(33));
-    assertThat(windowStartGauge()).isEqualTo(33);
-    assertReconstructs(39);
-    assertReconstructs(33);
-  }
-
-  @Test
   void archiveAnchorWithReadableHeaderIsKeptWithoutCheckingItsPayloadOrChain() {
     buildChain(3);
     writeEpochs(0, 2);
@@ -1348,25 +1288,21 @@ class StateDiffDagTest {
   @Test
   void publishesAWrittenNodeOnlyAfterTheCommit() {
     buildChain(1);
-    dag.recordWindowStart(epoch(0));
 
     try (final HotUpdater updater = dao.hotUpdater()) {
       final StateDiffDagTransaction transaction = dag.begin(dao, updater);
       transaction.writeNode(roots.get(0), states.get(0), epoch(0), epoch(0), List.of(), false);
-      transaction.setWindowStart(epoch(3));
       transaction.flushToUpdater();
       updater.commit();
 
       // Durable, but not published yet
       assertThat(dao.getStateDiffNode(roots.get(0))).isPresent();
-      assertThat(dao.getStateDiffWindowStart()).contains(epoch(3));
       assertThat(nodeCount("written")).isZero();
       assertThat(snapshots("periodic")).isZero();
       assertThat(sectionEntries("leaves")).isZero();
       assertThat(supernodeOps("inserted")).isZero();
       assertThat(dag.metrics().writePhaseSeconds(WritePhase.WALK)).isZero();
       assertThat(dag.baseCache().find(roots.get(0))).isEmpty();
-      assertThat(windowStartGauge()).isZero();
 
       transaction.publishAfterCommit();
     }
@@ -1377,7 +1313,6 @@ class StateDiffDagTest {
     assertThat(supernodeOps("inserted")).isEqualTo(supernodeHashes(roots.get(0)).size());
     assertThat(dag.metrics().writePhaseSeconds(WritePhase.WALK)).isPositive();
     assertThat(dag.baseCache().find(roots.get(0))).isPresent();
-    assertThat(windowStartGauge()).isEqualTo(3);
   }
 
   @Test
@@ -1611,107 +1546,6 @@ class StateDiffDagTest {
   }
 
   @Test
-  void windowKeepsTheWindowNodesAndTheChainOfTheOldestOne() {
-    buildChain(40);
-    writeEpochs(0, 39);
-
-    // Node 20's chain runs through nodes 19..16 to the snapshot: nodes 1..15 left the window
-    retainWindow(Optional.empty(), 20);
-    assertStoredEpochs(union(Set.of(0), range(16, 39)));
-    assertThat(dao.getStateDiffWindowStart()).contains(epoch(20));
-
-    // Node 33's chain is 32, 16 and the snapshot: nodes 17..31 left, the previous chain with them
-    retainWindow(Optional.of(20), 33);
-    final Set<Integer> retained = union(Set.of(0, 16), range(32, 39));
-    assertStoredEpochs(retained);
-    assertThat(dao.getStateDiffWindowStart()).contains(epoch(33));
-    assertThat(windowStartGauge()).isEqualTo(33);
-    assertThat(nodeCount("deleted")).isEqualTo(30);
-    for (final int epoch : retained) {
-      assertReconstructs(epoch);
-    }
-  }
-
-  @Test
-  void windowKeepsTheSnapshotThatStartsTheNewOldestChain() {
-    dag = new StateDiffDag(spec, DiffLevels.of(List.of(4L, 2L, 1L)), metricsSystem);
-    buildChain(12);
-    writeEpochs(0, 11);
-    // Epochs 0, 4 and 8, the coarsest level, are snapshots
-    assertThat(record(roots.get(4)).snapshot()).isTrue();
-    assertThat(record(roots.get(8)).snapshot()).isTrue();
-
-    retainWindow(Optional.empty(), 3);
-    assertStoredEpochs(union(Set.of(0, 2), range(3, 11)));
-
-    // Node 4 left the window range of the previous start, but it is the snapshot of node 5's chain
-    retainWindow(Optional.of(3), 5);
-    assertStoredEpochs(range(4, 11));
-
-    retainWindow(Optional.of(5), 9);
-    assertStoredEpochs(range(8, 11));
-    for (int epoch = 8; epoch < 12; epoch++) {
-      assertReconstructs(epoch);
-    }
-  }
-
-  @Test
-  void windowKeepsTheParentOfAHotNodeWhenItsOldestNodeWasCreatedLate() {
-    buildChain(19);
-    writeEpochs(0, 15);
-    // Node 14's chain is every node down to the snapshot: nothing leaves
-    retainWindow(Optional.empty(), 14);
-    assertStoredEpochs(range(0, 15));
-    // The node of epoch 16 was skipped, so the node of epoch 17 diffs against epoch 15
-    update(
-        tx ->
-            tx.writeNode(
-                roots.get(17), states.get(17), epoch(17), epoch(17), ancestorsBefore(17), false));
-
-    // Finalizing epoch 16 with the window starting there creates node 16 late, at the finest
-    // level: its chain contains node 15, the parent of node 17
-    update(
-        tx ->
-            tx.onAnchorFinalized(
-                Optional.of(roots.get(15)),
-                roots.get(16),
-                states.get(16),
-                epoch(16),
-                ancestorsBefore(16),
-                List.of(roots.get(16)),
-                FinalizedRetention.window(
-                    epoch(16), Optional.of(roots.get(14)), roots.subList(14, 17))));
-
-    assertThat(nodeCount("anchor_created_late")).isEqualTo(1);
-    assertThat(record(roots.get(16)).parentNodeRoot()).isEqualTo(roots.get(15));
-    assertStoredEpochs(range(0, 17));
-    assertThat(dao.getStateDiffWindowStart()).contains(epoch(16));
-    assertReconstructs(16);
-    assertReconstructs(17);
-    assertDagConsistent();
-
-    // The next window move drops node 16 alone
-    retainWindow(Optional.of(16), 17);
-    assertStoredEpochs(union(range(0, 15), Set.of(17)));
-    assertReconstructs(17);
-  }
-
-  @Test
-  void windowStartsAtTheLatestNodeBeforeASkippedCheckpointNode() {
-    buildChain(22);
-    writeEpochs(0, 19);
-    // The node of epoch 20 was skipped
-    writeEpochs(21, 21);
-
-    retainWindow(Optional.empty(), 20);
-
-    // The oldest retained node is node 19, whose chain runs through 16 to the snapshot
-    assertStoredEpochs(union(Set.of(0), Set.of(16, 17, 18, 19, 21)));
-    assertThat(dao.getStateDiffWindowStart()).contains(epoch(20));
-    assertReconstructs(21);
-  }
-
-  @Test
   void chainRootsAreTheChainsOfTheSeedsThatHaveANode() {
     buildChain(40);
     writeEpochs(0, 39);
@@ -1833,109 +1667,6 @@ class StateDiffDagTest {
     try (final Stream<ColumnEntry<Bytes32, Bytes>> nodes = dao.streamStateDiffNodes()) {
       return nodes.count();
     }
-  }
-
-  @Test
-  void windowWithoutAnyNodeKeepsEverything() {
-    buildChain(4);
-    writeEpochs(0, 3);
-
-    update(
-        tx ->
-            tx.retainFinalizedChain(
-                Optional.empty(),
-                roots.get(3),
-                List.of(),
-                FinalizedRetention.window(
-                    epoch(3),
-                    Optional.of(roots.get(0)),
-                    List.of(
-                        dataStructureUtil.randomBytes32(), dataStructureUtil.randomBytes32()))));
-
-    assertStoredEpochs(range(0, 3));
-    assertThat(dao.getStateDiffWindowStart()).isEmpty();
-  }
-
-  @Test
-  void windowWhoseOldestChainCannotBeLoadedKeepsEverythingUntilALaterOldestChainLoads() {
-    buildChain(33);
-    writeEpochs(0, 32);
-    retainWindow(Optional.empty(), 5);
-    // Node 17 is lost: node 20's chain cannot be loaded
-    updateDao(updater -> updater.deleteStateDiffNode(roots.get(17)));
-
-    try (final LogCaptor logCaptor = LogCaptor.forClass(StateDiffDagTransaction.class)) {
-      update(
-          tx ->
-              tx.retainFinalizedChain(
-                  Optional.empty(),
-                  roots.get(20),
-                  List.of(),
-                  FinalizedRetention.window(
-                      epoch(20), Optional.of(roots.get(5)), roots.subList(5, 21))));
-
-      assertThat(logCaptor.getErrorLogs())
-          .singleElement()
-          .asString()
-          .contains("oldest retained state diff node " + roots.get(20));
-    }
-    assertStoredEpochs(union(range(0, 16), range(18, 32)));
-    assertThat(dao.getStateDiffWindowStart()).contains(epoch(5));
-
-    // A later finalization moves the window to epoch 32, whose chain 32 -> 16 -> 0 does not lead
-    // through the lost node: everything the failed move kept is deleted now
-    update(
-        tx ->
-            tx.retainFinalizedChain(
-                Optional.empty(),
-                roots.get(32),
-                List.of(),
-                FinalizedRetention.window(
-                    epoch(32), Optional.of(roots.get(5)), roots.subList(5, 33))));
-
-    assertThat(dag.reconstructionChain(dao, roots.get(32)))
-        .containsExactly(roots.get(32), roots.get(16), roots.get(0));
-    assertStoredEpochs(Set.of(0, 16, 32));
-    assertThat(dao.getStateDiffWindowStart()).contains(epoch(32));
-    assertThat(dag.verify(dao, NOT_CHECKED).nodesWithMissingParent()).isEmpty();
-    assertReconstructs(32);
-  }
-
-  @Test
-  void windowWhoseOldestNodeCannotBeDecodedDeletesItOnceALaterOldestChainLoads() {
-    buildChain(33);
-    writeEpochs(0, 32);
-    retainWindow(Optional.empty(), 5);
-    corruptHeader(roots.get(20));
-
-    // The oldest retained node itself cannot be decoded, then the node of a chain through it
-    for (final int start : List.of(20, 21)) {
-      update(
-          tx ->
-              tx.retainFinalizedChain(
-                  Optional.empty(),
-                  roots.get(start),
-                  List.of(),
-                  FinalizedRetention.window(
-                      epoch(start), Optional.of(roots.get(5)), roots.subList(5, start + 1))));
-
-      assertStoredEpochs(range(0, 32));
-      assertThat(dao.getStateDiffWindowStart()).contains(epoch(5));
-    }
-
-    update(
-        tx ->
-            tx.retainFinalizedChain(
-                Optional.empty(),
-                roots.get(32),
-                List.of(),
-                FinalizedRetention.window(
-                    epoch(32), Optional.of(roots.get(5)), roots.subList(5, 33))));
-
-    assertStoredEpochs(Set.of(0, 16, 32));
-    assertThat(dao.getStateDiffWindowStart()).contains(epoch(32));
-    assertThat(nodeCount("deleted_corrupt")).isEqualTo(1);
-    assertReconstructs(32);
   }
 
   @Test
@@ -2474,32 +2205,6 @@ class StateDiffDagTest {
       assertThat(dao.getStateDiffNode(root)).isPresent();
     }
     assertDagConsistent();
-  }
-
-  /**
-   * Moves the retention window start from {@code previousStart} (the history from epoch 0 when
-   * empty) to {@code newStart}, every epoch's checkpoint block being the block of its own node.
-   */
-  private void retainWindow(final Optional<Integer> previousStart, final int newStart) {
-    final int from = previousStart.orElse(0);
-    update(
-        tx ->
-            tx.retainFinalizedChain(
-                Optional.empty(),
-                roots.get(newStart),
-                List.of(),
-                FinalizedRetention.window(
-                    epoch(newStart),
-                    previousStart.map(roots::get),
-                    roots.subList(from, newStart + 1))));
-    assertDagConsistent();
-  }
-
-  private double windowStartGauge() {
-    return metricsSystem
-        .getLabelledGauge(TekuMetricCategory.STORAGE, "state_diff_window_start_epoch")
-        .getValue()
-        .orElseThrow();
   }
 
   private void assertStoredEpochs(final Set<Integer> expected) {
