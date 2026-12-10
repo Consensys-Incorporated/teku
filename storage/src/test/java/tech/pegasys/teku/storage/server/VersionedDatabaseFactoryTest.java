@@ -34,6 +34,8 @@ import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.networks.Eth2Network;
+import tech.pegasys.teku.storage.server.network.EphemeryException;
 import tech.pegasys.teku.storage.storageSystem.SupportedDatabaseVersionArgumentsProvider;
 
 public class VersionedDatabaseFactoryTest {
@@ -128,6 +130,22 @@ public class VersionedDatabaseFactoryTest {
     assertThatThrownBy(dbFactory::createDatabase)
         .isInstanceOf(DatabaseStorageException.class)
         .hasMessageContaining("No database version file was found");
+  }
+
+  @Test
+  public void createDatabase_shouldDetectEarlierEphemeryPeriodBeforeCheckingDatabaseVersion()
+      throws Exception {
+    createAndCloseDatabase(ephemeryFactory());
+    final Path networkFile = dataDir.resolve(VersionedDatabaseFactory.NETWORK_FILENAME);
+    final String network = Files.readString(networkFile);
+    final String earlierPeriod =
+        network.replaceFirst("deposit_chain_id: .*", "deposit_chain_id: 39438000");
+    assertThat(earlierPeriod).isNotEqualTo(network);
+    Files.writeString(networkFile, earlierPeriod);
+    // As an Ephemery reset that stopped part way leaves it
+    Files.delete(dataDir.resolve(VersionedDatabaseFactory.DB_VERSION_FILENAME));
+
+    assertThatThrownBy(ephemeryFactory()::createDatabase).isInstanceOf(EphemeryException.class);
   }
 
   @ParameterizedTest
@@ -247,6 +265,14 @@ public class VersionedDatabaseFactoryTest {
             .rocksdbBlobDbEnabled(blobDbEnabled)
             .build(),
         Optional.empty());
+  }
+
+  private VersionedDatabaseFactory ephemeryFactory() {
+    return new VersionedDatabaseFactory(
+        new StubMetricsSystem(),
+        dataDir,
+        StorageConfiguration.builder().specProvider(spec).eth1DepositContract(eth1Address).build(),
+        Optional.of(Eth2Network.EPHEMERY));
   }
 
   private void createAndCloseDatabase(final DatabaseFactory dbFactory) throws Exception {

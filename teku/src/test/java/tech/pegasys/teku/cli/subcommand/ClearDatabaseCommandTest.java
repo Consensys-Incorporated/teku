@@ -290,8 +290,8 @@ class ClearDatabaseCommandTest extends AbstractBeaconNodeCommandTest {
     }
 
     assertThat(exitCode).isEqualTo(1);
-    // Kept until the database directories are deleted
-    assertThat(beaconDir.resolve("db.version")).exists();
+    // Deleted first, so the next start refuses what is left of the database
+    assertThat(beaconDir.resolve("db.version")).doesNotExist();
     assertThat(stdErr.toString(StandardCharsets.UTF_8))
         .contains("Permission denied: " + dbDir)
         .contains("partially deleted")

@@ -53,19 +53,25 @@ public class BeaconDatabaseFiles {
   private static final String LOCK_FILENAME = "LOCK";
 
   /**
-   * Database members in deletion order. A deletion that stops part way must leave what the next
-   * start needs to repeat it, so the database directories go first and the side files describing
-   * them after: {@code db.version} (a database directory without it stops the node before an
-   * Ephemery reset can be detected), then {@code network.yml}, which triggers the Ephemery reset,
-   * and last the storage mode the node was run with.
+   * Database members in deletion order, chosen so that a deletion that stops part way neither lets
+   * the next start run on what is left nor keeps an Ephemery reset from being done again:
+   *
+   * <ul>
+   *   <li>{@code db.version} goes first: from then on the next start refuses the database directory
+   *       left without it.
+   *   <li>{@code db} is the last database directory, so it is there for as long as any data is.
+   *   <li>{@code network.yml}, which is how an Ephemery reset is detected, outlives the data; an
+   *       earlier Ephemery period is detected before the database version is checked.
+   *   <li>The storage mode goes last, so a repeated Ephemery reset keeps the node's mode.
+   * </ul>
    */
   private static final List<String> MEMBERS =
       List.of(
-          DB_PATH,
-          ARCHIVE_PATH,
           DB_VERSION_FILENAME,
           BLOB_DB_MODE_FILENAME,
           METADATA_FILENAME,
+          ARCHIVE_PATH,
+          DB_PATH,
           NETWORK_FILENAME,
           STORAGE_MODE_FILENAME);
 

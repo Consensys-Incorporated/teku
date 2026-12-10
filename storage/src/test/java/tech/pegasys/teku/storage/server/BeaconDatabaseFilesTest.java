@@ -15,6 +15,7 @@ package tech.pegasys.teku.storage.server;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.condition.OS.WINDOWS;
 
@@ -31,12 +32,16 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
+import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.storage.server.BeaconDatabaseFiles.DatabaseLock;
 
 class BeaconDatabaseFilesTest {
@@ -57,13 +62,13 @@ class BeaconDatabaseFilesTest {
 
     assertThat(BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir).existingFiles())
         .containsExactly(
-            beaconDir.resolve("db"),
             beaconDir.resolve("db.version"),
-            beaconDir.resolve("blob-db-mode.txt"));
+            beaconDir.resolve("blob-db-mode.txt"),
+            beaconDir.resolve("db"));
   }
 
   @Test
-  void existingFiles_shouldListDatabaseDirectoriesFirstAndNetworkAndStorageModeLast()
+  void existingFiles_shouldListDatabaseVersionFirstAndNetworkAndStorageModeAfterDatabase()
       throws IOException {
     for (final String file : SIDE_FILES) {
       Files.createFile(beaconDir.resolve(file));
@@ -71,15 +76,16 @@ class BeaconDatabaseFilesTest {
     Files.createDirectory(beaconDir.resolve("db"));
     Files.createDirectory(beaconDir.resolve("archive"));
 
-    // A deletion that stops part way keeps what the next start needs to repeat it: the database
-    // version, the network that triggers an Ephemery reset and the storage mode
+    // A deletion that stops part way leaves a database directory without its version, which the
+    // next start refuses, and keeps the network that triggers an Ephemery reset and the storage
+    // mode until the database directories are gone
     assertThat(BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir).existingFiles())
         .containsExactly(
-            beaconDir.resolve("db"),
-            beaconDir.resolve("archive"),
             beaconDir.resolve("db.version"),
             beaconDir.resolve("blob-db-mode.txt"),
             beaconDir.resolve("metadata.yml"),
+            beaconDir.resolve("archive"),
+            beaconDir.resolve("db"),
             beaconDir.resolve("network.yml"),
             beaconDir.resolve("data-storage-mode.txt"));
   }
@@ -87,7 +93,7 @@ class BeaconDatabaseFilesTest {
   @ParameterizedTest
   @ValueSource(strings = {"db", "archive"})
   @DisabledOnOs(WINDOWS)
-  void delete_shouldKeepSideFilesWhenDatabaseDirectoryCannotBeDeleted(
+  void delete_shouldKeepNetworkAndStorageModeWhenDatabaseDirectoryCannotBeDeleted(
       final String undeletableDirectory) throws IOException {
     for (final String file : SIDE_FILES) {
       Files.createFile(beaconDir.resolve(file));
@@ -97,22 +103,34 @@ class BeaconDatabaseFilesTest {
       Files.writeString(beaconDir.resolve(directory).resolve("CURRENT"), "x");
     }
     final Path directory = beaconDir.resolve(undeletableDirectory);
-    final Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(directory);
-    Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("r-x------"));
-    try {
-      assumeFalse(Files.isWritable(directory), "permissions are not enforced");
-      final BeaconDatabaseFiles databaseFiles =
-          BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir);
+    final BeaconDatabaseFiles databaseFiles = BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir);
 
-      assertThatThrownBy(databaseFiles::delete).isInstanceOf(FileSystemException.class);
-    } finally {
-      Files.setPosixFilePermissions(directory, permissions);
-    }
+    assertThat(deleteWhileUndeletable(databaseFiles, directory))
+        .isInstanceOf(FileSystemException.class);
 
     assertThat(directory.resolve("CURRENT")).exists();
-    for (final String file : SIDE_FILES) {
-      assertThat(beaconDir.resolve(file)).exists();
+    assertThat(beaconDir.resolve("db.version")).doesNotExist();
+    assertThat(beaconDir.resolve("network.yml")).exists();
+    assertThat(beaconDir.resolve("data-storage-mode.txt")).exists();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"db", "archive"})
+  @DisabledOnOs(WINDOWS)
+  void delete_thatStopsPartWayShouldKeepNextStartFromOpeningWhatIsLeft(
+      final String undeletableDirectory) throws Exception {
+    // V5 keeps its finalized data in a separate archive database
+    try (Database ignored = databaseFactory(DatabaseVersion.V5).createDatabase()) {
+      assertThat(beaconDir.resolve("archive").resolve("CURRENT")).exists();
     }
+    final BeaconDatabaseFiles databaseFiles = BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir);
+
+    assertThat(deleteWhileUndeletable(databaseFiles, beaconDir.resolve(undeletableDirectory)))
+        .isInstanceOf(FileSystemException.class);
+
+    assertThatThrownBy(() -> databaseFactory(DatabaseVersion.V5).createDatabase())
+        .isInstanceOf(DatabaseStorageException.class)
+        .hasMessageContaining("No database version file was found");
   }
 
   @Test
@@ -129,7 +147,7 @@ class BeaconDatabaseFilesTest {
 
       assertThatThrownBy(databaseFiles::existingFiles)
           .isInstanceOf(AccessDeniedException.class)
-          .hasMessageStartingWith(beaconDir.resolve("db") + ": ");
+          .hasMessageContaining(beaconDir.resolve("db.version").toString());
     } finally {
       Files.setPosixFilePermissions(beaconDir, permissions);
     }
@@ -339,5 +357,35 @@ class BeaconDatabaseFilesTest {
   private Path createLockFile(final String databaseDirectory) throws IOException {
     final Path directory = Files.createDirectories(beaconDir.resolve(databaseDirectory));
     return Files.createFile(directory.resolve("LOCK"));
+  }
+
+  /**
+   * Deletes the database while nothing in {@code directory} can be deleted.
+   *
+   * @return what the deletion threw
+   */
+  private static Throwable deleteWhileUndeletable(
+      final BeaconDatabaseFiles databaseFiles, final Path directory) throws IOException {
+    final Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(directory);
+    Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("r-x------"));
+    try {
+      assumeFalse(Files.isWritable(directory), "permissions are not enforced");
+      return catchThrowable(databaseFiles::delete);
+    } finally {
+      Files.setPosixFilePermissions(directory, permissions);
+    }
+  }
+
+  private VersionedDatabaseFactory databaseFactory(final DatabaseVersion version) {
+    return new VersionedDatabaseFactory(
+        new StubMetricsSystem(),
+        beaconDir,
+        StorageConfiguration.builder()
+            .specProvider(TestSpecFactory.createMinimalPhase0())
+            .eth1DepositContract(
+                Eth1Address.fromHexString("0x77f7bED277449F51505a4C54550B074030d989bC"))
+            .dataStorageCreateDbVersion(version)
+            .build(),
+        Optional.empty());
   }
 }
