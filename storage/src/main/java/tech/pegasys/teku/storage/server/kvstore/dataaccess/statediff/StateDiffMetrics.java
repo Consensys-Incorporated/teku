@@ -231,7 +231,10 @@ class StateDiffMetrics {
     WALK("walk"),
     /** Serializing the diff payload, compressing its delta entries. */
     ENCODE("encode"),
-    /** Encoding the node record and putting it and its supernode references. */
+    /**
+     * Building the node's reference list and metadata, and putting its three values and its
+     * supernode references.
+     */
     STORE("store");
 
     private final String label;

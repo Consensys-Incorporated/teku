@@ -56,34 +56,6 @@ class StateDiffDaoTest {
           db, schema, new V4FinalizedStateSnapshotStorageLogic<>(1), new NoOpMetricsSystem());
 
   @Test
-  void putAndGetNode() {
-    final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
-    final Bytes record = dataStructureUtil.randomBytes(200);
-
-    update(dao, updater -> updater.putStateDiffNode(blockRoot, record));
-
-    assertThat(dao.getStateDiffNode(blockRoot)).contains(record);
-    assertThat(dao.getStateDiffNode(dataStructureUtil.randomBytes32())).isEmpty();
-  }
-
-  @Test
-  void deleteNode() {
-    final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
-    final Bytes32 otherRoot = dataStructureUtil.randomBytes32();
-    update(
-        dao,
-        updater -> {
-          updater.putStateDiffNode(blockRoot, dataStructureUtil.randomBytes(10));
-          updater.putStateDiffNode(otherRoot, dataStructureUtil.randomBytes(10));
-        });
-
-    update(dao, updater -> updater.deleteStateDiffNode(blockRoot));
-
-    assertThat(dao.getStateDiffNode(blockRoot)).isEmpty();
-    assertThat(dao.getStateDiffNode(otherRoot)).isPresent();
-  }
-
-  @Test
   void putNodeWritesThreeValuesAndDeleteRemovesThem() {
     final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
     final Bytes32 otherRoot = dataStructureUtil.randomBytes32();
@@ -380,7 +352,6 @@ class StateDiffDaoTest {
     final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
     final Bytes32 hash = dataStructureUtil.randomBytes32();
 
-    assertThat(v4Dao.getStateDiffNode(blockRoot)).isEmpty();
     assertThat(v4Dao.getStateSupernode(hash)).isEmpty();
     assertThat(v4Dao.getStateSupernodeRefCount(hash)).isEmpty();
     assertThat(v4Dao.getStateSupernodeRefCounts(List.of(hash))).isEmpty();
@@ -392,9 +363,6 @@ class StateDiffDaoTest {
     assertThat(v4Dao.getStateDiffFinalizedNodeAtOrBefore(UInt64.MAX_VALUE)).isEmpty();
     assertThat(v4Dao.getEarliestStateDiffFinalizedNode()).isEmpty();
     assertThat(v4Dao.isStateDiffDraining()).isFalse();
-    try (final Stream<?> nodes = v4Dao.streamStateDiffNodes()) {
-      assertThat(nodes).isEmpty();
-    }
     try (final Stream<?> metas = v4Dao.streamStateDiffNodeMeta()) {
       assertThat(metas).isEmpty();
     }
@@ -416,7 +384,6 @@ class StateDiffDaoTest {
 
     final List<Consumer<HotUpdater>> writes =
         List.of(
-            updater -> updater.putStateDiffNode(blockRoot, Bytes.of(1)),
             updater -> updater.putStateDiffNode(blockRoot, Bytes.of(1), Bytes.of(2), Bytes.EMPTY),
             updater -> updater.deleteStateDiffNode(blockRoot),
             updater -> updater.putStateDiffFinalizedNodeBySlot(UInt64.ONE, blockRoot),

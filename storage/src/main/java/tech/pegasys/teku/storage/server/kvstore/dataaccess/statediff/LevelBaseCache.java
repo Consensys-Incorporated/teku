@@ -60,8 +60,8 @@ class LevelBaseCache {
   }
 
   /** The level a node's state is cached at: a snapshot is a valid base for every level. */
-  static int cacheLevel(final StateDiffNodeRecord record) {
-    return record.snapshot() ? 0 : record.level();
+  static int cacheLevel(final StateDiffNodeMeta meta) {
+    return meta.snapshot() ? 0 : meta.level();
   }
 
   /** The state tree of the node of {@code root}, from whichever slot holds it. */

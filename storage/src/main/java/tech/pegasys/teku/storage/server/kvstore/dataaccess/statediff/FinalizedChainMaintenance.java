@@ -83,7 +83,10 @@ class FinalizedChainMaintenance {
   }
 
   /**
-   * Rewrites the node of the finalized anchor {@code anchorRoot} as a snapshot of {@code state}.
+   * Rewrites the node of the finalized anchor {@code anchorRoot} as a snapshot of {@code state}, at
+   * the level of the node it replaces when that node's metadata can be decoded, and otherwise at
+   * the level {@link StateDiffDagTransaction#writeNode(Bytes32, BeaconState, UInt64, UInt64, List,
+   * boolean)} computes for {@code anchorEpoch}.
    *
    * <p>Retaining the anchor chain, a repair deletes no finalized-chain node. The chain the anchor
    * had before the repair is what told the diff bases of the nodes above the anchor from garbage,
@@ -92,30 +95,39 @@ class FinalizedChainMaintenance {
    * against one of them. The nodes kept here are deleted by a later finalization once they are in a
    * later anchor's chain and then leave it.
    *
-   * @param anchorEpoch the epoch served by the anchor node when it has no readable node
+   * @param anchorEpoch the epoch served by the anchor node, which chooses its level when it has no
+   *     readable metadata
    */
   private void repairAnchor(
       final Bytes32 anchorRoot, final BeaconState state, final UInt64 anchorEpoch) {
-    UInt64 firstEpoch = anchorEpoch;
-    UInt64 lastEpoch = anchorEpoch;
+    final int level =
+        existingLevel(anchorRoot, anchorEpoch)
+            .orElseGet(() -> dag.levels().maxLevelInRange(anchorEpoch, anchorEpoch));
+    transaction.replaceNodeWithSnapshot(anchorRoot, state, level);
+  }
+
+  /**
+   * The level of the node of {@code anchorRoot}, empty when it has none or it cannot be decoded.
+   */
+  private Optional<Integer> existingLevel(final Bytes32 anchorRoot, final UInt64 anchorEpoch) {
     try {
-      final Optional<StateDiffNodeRecord> existing = transaction.reader().getNode(anchorRoot);
-      if (existing.isPresent()) {
-        firstEpoch = existing.get().firstEpoch();
-        lastEpoch = existing.get().lastEpoch();
-      }
+      return transaction.reader().getMeta(anchorRoot).map(StateDiffNodeMeta::level);
     } catch (final StateDiffVerificationException e) {
-      LOG.debug("Anchor node {} is unreadable, rewriting it for epoch {}", anchorRoot, anchorEpoch);
+      LOG.debug(
+          "Anchor node {} has unreadable metadata, rewriting it at the level of epoch {}",
+          anchorRoot,
+          anchorEpoch);
+      return Optional.empty();
     }
-    transaction.replaceNodeWithSnapshot(anchorRoot, state, firstEpoch, lastEpoch);
   }
 
   /**
    * Writes the node of {@code blockRoot} serving only {@code epoch}, unless it already exists.
    *
-   * <p>An existing node's header is decoded, so that an anchor whose header cannot be decoded is
-   * repaired from the state at hand even when retention reads no chain, as in an archive database.
-   * Nothing else of the node is checked: neither its payload nor its parent chain is read.
+   * <p>An existing node's metadata is decoded, so that an anchor whose metadata cannot be decoded
+   * is repaired from the state at hand even when retention reads no chain, as in an archive
+   * database. Nothing else of the node is checked: neither its payload nor its parent chain is
+   * read.
    *
    * <p>A node written here is written late, after nodes of later epochs may already diff against
    * its ancestors. It is therefore written at the finest level whatever its epoch: its parent is
@@ -124,7 +136,7 @@ class FinalizedChainMaintenance {
    * pointers.
    *
    * @return whether the node was written
-   * @throws StateDiffVerificationException when the existing node's header cannot be decoded, or
+   * @throws StateDiffVerificationException when the existing node's metadata cannot be decoded, or
    *     the missing node's ancestor node or diff base cannot be read
    */
   boolean ensureNode(
@@ -132,14 +144,13 @@ class FinalizedChainMaintenance {
       final BeaconState state,
       final UInt64 epoch,
       final List<Bytes32> ancestorCheckpointRoots) {
-    if (transaction.reader().getNode(blockRoot).isPresent()) {
+    if (transaction.reader().getMeta(blockRoot).isPresent()) {
       return false;
     }
     transaction.writeNode(
         blockRoot,
         state,
-        epoch,
-        epoch,
+        epoch + ".." + epoch,
         dag.levels().levelCount() - 1,
         ancestorCheckpointRoots,
         false);
@@ -157,7 +168,7 @@ class FinalizedChainMaintenance {
    * from the new anchor: a node created late for the anchor points straight at the previous anchor
    * and would hide the nodes written in between.
    *
-   * <p>A candidate whose record or payload cannot be decoded is deleted without releasing its
+   * <p>A candidate whose payload is missing or cannot be decoded is deleted without releasing its
    * supernode references (counted as {@code deleted_corrupt} and logged at ERROR): it is garbage
    * either way and a repair would not recover it. Only the chains of the two anchors must load.
    *

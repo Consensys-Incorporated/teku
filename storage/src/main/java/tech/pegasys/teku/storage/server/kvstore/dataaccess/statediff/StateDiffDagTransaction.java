@@ -21,11 +21,9 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes;
@@ -44,9 +42,11 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffMe
 /**
  * The state diff DAG changes made within one {@link KvStoreCombinedDao.HotUpdater} transaction.
  *
- * <p>Node records are written to the updater immediately and mirrored in memory, so later
- * operations of the same transaction see them although the DAO only reads committed data. Supernode
- * reference count changes are accumulated in memory per hash.
+ * <p>A node is written as three values, its metadata, its payload and its reference list, and
+ * deleted as three. Node writes and deletions go to the updater immediately and are mirrored in
+ * memory, so later operations of the same transaction see them, for each of the three values,
+ * although the DAO only reads committed data. Supernode reference count changes are accumulated in
+ * memory per hash.
  *
  * <p>The transaction ends in two phases around the commit of the updater, which its caller owns:
  *
@@ -83,17 +83,23 @@ public class StateDiffDagTransaction {
   private final FinalizedChainMaintenance maintenance;
 
   /**
-   * Node records by block root as this transaction sees them: written (present) or deleted (empty)
-   * in it, or else read from the committed store, absent ones included.
+   * The nodes written (present) or deleted (empty) in this transaction by block root, with their
+   * three values: what this transaction reads for those roots, whatever is committed.
    */
-  private final Map<Bytes32, Optional<Bytes>> nodes = new HashMap<>();
+  private final Map<Bytes32, Optional<NodeValues>> changedNodes = new HashMap<>();
 
   /**
-   * Node records read and decoded in this transaction, absent ones included, so that a record of
-   * several MB is read and decoded once however many operations of the transaction visit it. An
-   * entry is dropped when this transaction writes or deletes its node.
+   * Committed metadata read in this transaction for roots it has not changed, absent ones included,
+   * so that a chain walked by several operations is read once. Payloads and reference lists are not
+   * kept: each is read when needed.
    */
-  private final Map<Bytes32, Optional<StateDiffNodeRecord>> decodedNodes = new HashMap<>();
+  private final Map<Bytes32, Optional<Bytes>> committedMeta = new HashMap<>();
+
+  /**
+   * Metadata decoded in this transaction, absent ones included. An entry is dropped when this
+   * transaction writes or deletes its node.
+   */
+  private final Map<Bytes32, Optional<StateDiffNodeMeta>> decodedMeta = new HashMap<>();
 
   /** SSZ of the supernodes referenced by nodes written in this transaction. */
   private final Map<Bytes32, Bytes> pendingSupernodes = new HashMap<>();
@@ -132,21 +138,43 @@ public class StateDiffDagTransaction {
     this.reader =
         new NodeReader() {
           @Override
-          public Optional<Bytes> getEncodedNode(final Bytes32 blockRoot) {
-            return nodes.computeIfAbsent(blockRoot, dao::getStateDiffNode);
+          public Optional<Bytes> getEncodedMeta(final Bytes32 blockRoot) {
+            final Optional<NodeValues> changed = changedNodes.get(blockRoot);
+            if (changed != null) {
+              return changed.map(NodeValues::meta);
+            }
+            return committedMeta.computeIfAbsent(blockRoot, dao::getStateDiffNodeMeta);
           }
 
           @Override
-          public Optional<StateDiffNodeRecord> getNode(final Bytes32 blockRoot) {
-            final Optional<StateDiffNodeRecord> decoded = decodedNodes.get(blockRoot);
+          public Optional<Bytes> getPayload(final Bytes32 blockRoot) {
+            final Optional<NodeValues> changed = changedNodes.get(blockRoot);
+            if (changed != null) {
+              return changed.map(NodeValues::payload);
+            }
+            return dao.getStateDiffNodePayload(blockRoot);
+          }
+
+          @Override
+          public Optional<Bytes> getRefs(final Bytes32 blockRoot) {
+            final Optional<NodeValues> changed = changedNodes.get(blockRoot);
+            if (changed != null) {
+              return changed.map(NodeValues::refs);
+            }
+            return dao.getStateDiffNodeRefs(blockRoot);
+          }
+
+          @Override
+          public Optional<StateDiffNodeMeta> getMeta(final Bytes32 blockRoot) {
+            final Optional<StateDiffNodeMeta> decoded = decodedMeta.get(blockRoot);
             if (decoded != null) {
               return decoded;
             }
             // Not memoized when decoding throws, so a later read fails the same way
-            final Optional<StateDiffNodeRecord> record =
-                getEncodedNode(blockRoot).map(encoded -> NodeReader.decode(blockRoot, encoded));
-            decodedNodes.put(blockRoot, record);
-            return record;
+            final Optional<StateDiffNodeMeta> meta =
+                getEncodedMeta(blockRoot).map(encoded -> NodeReader.decodeMeta(blockRoot, encoded));
+            decodedMeta.put(blockRoot, meta);
+            return meta;
           }
 
           @Override
@@ -174,13 +202,14 @@ public class StateDiffDagTransaction {
    * Writes the node of the checkpoint block {@code blockRoot}, whose post-state is {@code state},
    * serving epochs {@code firstEpoch..lastEpoch}.
    *
-   * <p>If a node for {@code blockRoot} already exists only its last epoch is raised, when {@code
-   * lastEpoch} is greater. Otherwise the node's level is the coarsest level of its served epochs;
-   * its previous node is the first of {@code ancestorCheckpointRoots} that has a node; its parent
-   * is the nearest node reached from the previous node (inclusive) through parent pointers that is
-   * a snapshot or has a level at least as coarse. With {@code forceSnapshot}, at the coarsest level
-   * (a periodic snapshot, which bounds every reconstruction chain), without such a parent, or when
-   * the parent's state is from another milestone, the node is a snapshot.
+   * <p>If a node for {@code blockRoot} already exists, that is if its metadata does, nothing is
+   * written: the epochs a node serves are not stored. Otherwise the node's level is the coarsest
+   * level of its served epochs; its previous node is the first of {@code ancestorCheckpointRoots}
+   * that has a node; its parent is the nearest node reached from the previous node (inclusive)
+   * through parent pointers that is a snapshot or has a level at least as coarse. With {@code
+   * forceSnapshot}, at the coarsest level (a periodic snapshot, which bounds every reconstruction
+   * chain), without such a parent, or when the parent's state is from another milestone, the node
+   * is a snapshot.
    *
    * @param ancestorCheckpointRoots checkpoint block roots of the ancestors, nearest first
    */
@@ -200,8 +229,7 @@ public class StateDiffDagTransaction {
     writeNode(
         blockRoot,
         state,
-        firstEpoch,
-        lastEpoch,
+        firstEpoch + ".." + lastEpoch,
         dag.levels().maxLevelInRange(firstEpoch, lastEpoch),
         ancestorCheckpointRoots,
         forceSnapshot);
@@ -210,7 +238,7 @@ public class StateDiffDagTransaction {
   /**
    * Writes the node of the checkpoint block {@code blockRoot} as {@link #writeNode} does without
    * forcing a snapshot, but writes it as a snapshot, logging at ERROR, when an earlier node's
-   * record cannot be read or its diff base, an earlier node, cannot be reconstructed. Failing
+   * metadata cannot be read or its diff base, an earlier node, cannot be reconstructed. Failing
    * instead would fail block import on every retry; a snapshot reads no earlier node and later
    * nodes chain to it.
    *
@@ -238,31 +266,26 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Writes the node of {@code blockRoot} at {@code level}, or raises its last epoch when it already
-   * exists, as {@link #writeNode(Bytes32, BeaconState, UInt64, UInt64, List, boolean)} does.
+   * Writes the node of {@code blockRoot} at {@code level}, unless it already exists, as {@link
+   * #writeNode(Bytes32, BeaconState, UInt64, UInt64, List, boolean)} does.
+   *
+   * @param servedEpochs the epochs the node serves, for the logs only
    */
   void writeNode(
       final Bytes32 blockRoot,
       final BeaconState state,
-      final UInt64 firstEpoch,
-      final UInt64 lastEpoch,
+      final String servedEpochs,
       final int level,
       final List<Bytes32> ancestorCheckpointRoots,
       final boolean forceSnapshot) {
-    final Optional<StateDiffNodeRecord> existing = reader.getNode(blockRoot);
-    if (existing.isPresent()) {
-      if (lastEpoch.isGreaterThan(existing.get().lastEpoch())) {
-        putNode(
-            blockRoot,
-            StateDiffNodeRecordCodec.patchLastEpoch(
-                reader.getEncodedNode(blockRoot).orElseThrow(), lastEpoch));
-      }
+    // A node that exists is left as it is: nothing of it changes, nothing is counted
+    if (hasNode(blockRoot)) {
       return;
     }
 
     final long start = System.nanoTime();
     final boolean periodic = dag.levels().isCoarsest(level);
-    // A snapshot needs no parent, so no earlier node is read for it: an unreadable earlier record
+    // A snapshot needs no parent, so no earlier node is read for it: unreadable earlier metadata
     // must not fail a write that does not depend on it
     final Optional<ChainLink> prev =
         forceSnapshot || periodic ? Optional.empty() : findPrev(ancestorCheckpointRoots);
@@ -276,15 +299,14 @@ public class StateDiffDagTransaction {
       snapshotReason = Optional.of(SnapshotReason.NO_PARENT);
       if (!ancestorCheckpointRoots.isEmpty()) {
         LOG.warn(
-            "Writing state diff node {} at epochs {}..{} as a snapshot: no parent node could be"
+            "Writing state diff node {} at epochs {} as a snapshot: no parent node could be"
                 + " resolved from its {} ancestor checkpoint roots (previous node {})",
             blockRoot,
-            firstEpoch,
-            lastEpoch,
+            servedEpochs,
             ancestorCheckpointRoots.size(),
             prev.map(link -> link.root().toHexString()).orElse("none"));
       }
-    } else if (!dag.support().sameMilestone(state.getSlot(), parent.get().record().blockSlot())) {
+    } else if (!dag.support().sameMilestone(state.getSlot(), parent.get().meta().stateSlot())) {
       snapshotReason = Optional.of(SnapshotReason.MILESTONE);
     } else {
       snapshotReason = Optional.empty();
@@ -302,21 +324,22 @@ public class StateDiffDagTransaction {
             .differFor(state.getSlot())
             .diff(base, state.getBackingNode(), referencedSupernodes::putIfAbsent);
     final long encodeStart = System.nanoTime();
-    final TreeDiffCodec.Encoded encodedDiff = StateDiffNodeRecordCodec.encodePayload(diff);
+    final TreeDiffCodec.Encoded encodedDiff = TreeDiffCodec.encode(diff, 0);
 
     final long storeStart = System.nanoTime();
-    final StateDiffNodeRecord record =
-        new StateDiffNodeRecord(
+    // With no prefix the encoded bytes are the payload, an array of its exact size
+    final Bytes payload = encodedDiff.bytes();
+    final Bytes refs = StateDiffNodeRefs.canonical(referencedSupernodes.keySet());
+    final StateDiffNodeMeta meta =
+        new StateDiffNodeMeta(
             state.getSlot(),
             state.hashTreeRoot(),
-            firstEpoch,
-            lastEpoch,
             level,
-            snapshot,
             snapshot ? Bytes32.ZERO : parent.get().root(),
-            encodedDiff.payload());
-    final Bytes encoded = StateDiffNodeRecordCodec.encode(record, encodedDiff);
-    putNode(blockRoot, encoded);
+            StateDiffNodeRefs.checksum(refs));
+    final NodeValues values = new NodeValues(StateDiffNodeMetaCodec.encode(meta), payload, refs);
+    putNode(blockRoot, values);
+    decodedMeta.put(blockRoot, Optional.of(meta));
     referencedSupernodes.forEach(
         (hash, ssz) -> {
           pendingSupernodes.putIfAbsent(hash, ssz);
@@ -331,9 +354,10 @@ public class StateDiffDagTransaction {
         blockRoot,
         new WrittenNode(
             state,
-            record,
+            meta,
+            servedEpochs,
             snapshotReason,
-            encoded.size(),
+            values.size(),
             DiffSectionSizes.of(diff, encodedDiff.sectionBytes()),
             new WritePhaseNanos(
                 walkStart - start,
@@ -350,14 +374,15 @@ public class StateDiffDagTransaction {
    *
    * <p>When either step cannot load a chain, the anchor is repaired instead of failing the
    * transaction, which would fail every retry and every restart: the failed step is logged at ERROR
-   * and the anchor node is rewritten as a snapshot of {@code anchorState}, overwriting a node
-   * {@code ensureNode} may have written. Each node change is complete before the next one is read,
-   * so the transaction is consistent when the repair starts. A repair retaining the anchor chain
-   * deletes no finalized-chain node, so the nodes above the anchor that diff against one of them
-   * keep loading. Only the nodes above the anchor whose chains led through an unreadable node stay
-   * broken: reading them fails, their states are regenerated by replay instead, and each is
-   * repaired in turn if it becomes the anchor. The nodes a repair keeps that no later anchor's
-   * chain passes through stay on disk, as the nodes below a lost node do.
+   * and the anchor node is rewritten as a snapshot of {@code anchorState} at the level of the node
+   * it replaces, or when that node's metadata cannot be decoded at the level of {@code
+   * anchorEpoch}, overwriting a node {@code ensureNode} may have written. Each node change is
+   * complete before the next one is read, so the transaction is consistent when the repair starts.
+   * A repair retaining the anchor chain deletes no finalized-chain node, so the nodes above the
+   * anchor that diff against one of them keep loading. Only the nodes above the anchor whose chains
+   * led through an unreadable node stay broken: reading them fails, their states are regenerated by
+   * replay instead, and each is repaired in turn if it becomes the anchor. The nodes a repair keeps
+   * that no later anchor's chain passes through stay on disk, as the nodes below a lost node do.
    *
    * <p>Counts {@code nodes_total{state=anchor_created_late}} when the anchor node is created here
    * and {@code nodes_total{state=anchor_repaired}} when it is repaired, on publication.
@@ -404,50 +429,77 @@ public class StateDiffDagTransaction {
    * Deletes the nodes stored for {@code blockRoots}, releasing their supernode references. Roots
    * without a node are ignored.
    *
-   * <p>A node whose record or payload cannot be decoded is deleted without releasing its supernode
-   * references (counted as {@code deleted_corrupt} and logged at ERROR) rather than failing the
-   * transaction: a pruned node is garbage either way, and throwing would fail every retry of the
-   * storage update that prunes it. Its supernodes keep a reference too many: a leak, never a
-   * missing supernode.
+   * <p>A node's references are those of its payload, which is read for that: its three values are
+   * deleted. A node whose payload is missing or cannot be decoded is deleted without releasing its
+   * supernode references (counted as {@code deleted_corrupt} and logged at ERROR) rather than
+   * failing the transaction: a pruned node is garbage either way, and throwing would fail every
+   * retry of the storage update that prunes it. Its supernodes keep a reference too many: a leak,
+   * never a missing supernode.
    *
-   * <p>A node this transaction wrote can be deleted too: its put is followed by a delete of the
-   * same key, which every store resolves as deleted, and the references it added are released, so a
-   * supernode only it referenced is never stored.
+   * <p>A node this transaction wrote can be deleted too: its puts are followed by deletes of the
+   * same keys, which every store resolves as deleted, and the references it added are released, so
+   * a supernode only it referenced is never stored.
    */
   public void deleteNodes(final Collection<Bytes32> blockRoots) {
     checkOpen();
     for (final Bytes32 blockRoot : blockRoots) {
-      if (reader.getEncodedNode(blockRoot).isEmpty()) {
-        continue;
-      }
-      final boolean released = releaseReferencesTolerantly(blockRoot);
-      setNode(blockRoot, Optional.empty());
-      updater.deleteStateDiffNode(blockRoot);
-      if (released) {
-        deletedNodes++;
-      } else {
-        deletedCorruptNodes++;
+      if (hasNode(blockRoot)) {
+        deleteExistingNode(blockRoot);
       }
     }
   }
 
   /**
-   * Deletes the stored node of {@code blockRoot} as {@link #deleteNodes} does, given its record
-   * {@code encoded} as the caller has just read it, so it is not read again.
+   * Deletes the stored node of {@code blockRoot} as {@link #deleteNodes} does, given its metadata
+   * {@code encodedMeta} as the caller has just read it, so it is not read again.
+   *
+   * @return the bytes of the three values deleted, those of a missing payload or reference list
+   *     counted as none; reads the reference list to count it
    */
-  void deleteNode(final Bytes32 blockRoot, final Bytes encoded) {
-    nodes.putIfAbsent(blockRoot, Optional.of(encoded));
-    deleteNodes(List.of(blockRoot));
+  long deleteNode(final Bytes32 blockRoot, final Bytes encodedMeta) {
+    checkOpen();
+    if (!changedNodes.containsKey(blockRoot)) {
+      committedMeta.putIfAbsent(blockRoot, Optional.of(encodedMeta));
+    }
+    final Optional<Bytes> encoded = reader.getEncodedMeta(blockRoot);
+    if (encoded.isEmpty()) {
+      return 0;
+    }
+    final long refsBytes = reader.getRefs(blockRoot).map(Bytes::size).orElse(0);
+    return encoded.get().size() + deleteExistingNode(blockRoot) + refsBytes;
   }
 
   /**
-   * Releases the supernode references of a stored node, unless it cannot be decoded.
+   * Deletes the three values of the node of {@code blockRoot}, which exists, releasing the
+   * references of its payload, unless it is missing or cannot be decoded.
+   *
+   * @return the size of the payload, 0 when it is missing
+   */
+  private int deleteExistingNode(final Bytes32 blockRoot) {
+    final Optional<Bytes> payload = reader.getPayload(blockRoot);
+    final boolean released = releaseReferencesTolerantly(blockRoot, payload);
+    setNode(blockRoot, Optional.empty());
+    updater.deleteStateDiffNode(blockRoot);
+    if (released) {
+      deletedNodes++;
+    } else {
+      deletedCorruptNodes++;
+    }
+    return payload.map(Bytes::size).orElse(0);
+  }
+
+  /**
+   * Releases the supernode references of {@code payload}, the payload of the stored node of {@code
+   * blockRoot}, unless it is missing or cannot be decoded.
    *
    * @return whether the references were released
    */
-  private boolean releaseReferencesTolerantly(final Bytes32 blockRoot) {
+  private boolean releaseReferencesTolerantly(
+      final Bytes32 blockRoot, final Optional<Bytes> payload) {
     try {
-      supernodeHashes(blockRoot, reader.getNode(blockRoot).orElseThrow())
+      StateDiffNodeRefs.hashes(
+              StateDiffNodeRefs.ofPayload(
+                  payload.orElseThrow(() -> StateDiffDag.missingPayload(blockRoot))))
           .forEach(hash -> addRefCountDelta(hash, -1));
       return true;
     } catch (final StateDiffVerificationException e) {
@@ -471,30 +523,19 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Rewrites the node of {@code blockRoot} as a snapshot of {@code state} serving {@code
-   * firstEpoch..lastEpoch}, at the coarsest level of those epochs. The supernode references of the
-   * node it replaces are released, unless that node cannot be decoded (logged at ERROR).
+   * Rewrites the node of {@code blockRoot} as a snapshot of {@code state} at {@code level}. The
+   * supernode references of the node it replaces are released, unless its payload is missing or
+   * cannot be decoded (logged at ERROR).
    */
-  void replaceNodeWithSnapshot(
-      final Bytes32 blockRoot,
-      final BeaconState state,
-      final UInt64 firstEpoch,
-      final UInt64 lastEpoch) {
-    if (reader.getEncodedNode(blockRoot).isPresent()) {
-      releaseReferencesTolerantly(blockRoot);
-      // Forgotten rather than deleted, since it is put again below: a delete followed by a put of
-      // one key in one batch loses the put in the in-memory store, which applies its deletes last
-      // (RocksDB and LevelDB apply a batch in order)
+  void replaceNodeWithSnapshot(final Bytes32 blockRoot, final BeaconState state, final int level) {
+    if (hasNode(blockRoot)) {
+      releaseReferencesTolerantly(blockRoot, reader.getPayload(blockRoot));
+      // Forgotten rather than deleted, since its three values are put again below, each over its
+      // key: a delete followed by a put of one key in one batch loses the put in the in-memory
+      // store, which applies its deletes last (RocksDB and LevelDB apply a batch in order)
       setNode(blockRoot, Optional.empty());
     }
-    writeNode(
-        blockRoot,
-        state,
-        firstEpoch,
-        lastEpoch,
-        dag.levels().maxLevelInRange(firstEpoch, lastEpoch),
-        List.of(),
-        true);
+    writeNode(blockRoot, state, "unknown (repair)", level, List.of(), true);
   }
 
   /**
@@ -614,13 +655,13 @@ public class StateDiffDagTransaction {
   }
 
   private void recordWritten(final Bytes32 blockRoot, final WrittenNode node) {
-    final StateDiffNodeRecord record = node.record();
+    final StateDiffNodeMeta meta = node.meta();
     // A node deleted later in this transaction is not cached. One rewritten, as by an anchor
     // repair, is recorded once as last written and has the same state either way
-    if (nodes.getOrDefault(blockRoot, Optional.empty()).isPresent()) {
-      dag.baseCache().put(LevelBaseCache.cacheLevel(record), blockRoot, node.state());
+    if (changedNodes.getOrDefault(blockRoot, Optional.empty()).isPresent()) {
+      dag.baseCache().put(LevelBaseCache.cacheLevel(meta), blockRoot, node.state());
     }
-    dag.metrics().onNodeWritten(record.level(), record.snapshot(), node.encodedBytes());
+    dag.metrics().onNodeWritten(meta.level(), meta.snapshot(), node.storedBytes());
     node.snapshotReason().ifPresent(reason -> dag.metrics().onSnapshotWritten(reason));
     dag.metrics().onSections(node.sections());
     dag.metrics().onWrite(node.phaseNanos().total());
@@ -628,15 +669,14 @@ public class StateDiffDagTransaction {
     if (LOG.isDebugEnabled()) {
       final DiffSectionSizes sections = node.sections();
       LOG.debug(
-          "Wrote state diff node {} for epochs {}..{} at level {} as {}: {} bytes, section bytes"
+          "Wrote state diff node {} for epochs {} at level {} as {}: {} bytes, section bytes"
               + " leaves {}, supernodes {}, patches {}, zeroed {}, copied {}, deltas {} ({}"
               + " compressed)",
           blockRoot,
-          record.firstEpoch(),
-          record.lastEpoch(),
-          record.level(),
+          node.servedEpochs(),
+          meta.level(),
           node.snapshotReason().map(reason -> "snapshot (" + reason.label() + ")").orElse("diff"),
-          node.encodedBytes(),
+          node.storedBytes(),
           sections.leaves().bytes(),
           sections.supernodes().bytes(),
           sections.patches().bytes(),
@@ -659,15 +699,17 @@ public class StateDiffDagTransaction {
         phase.description);
   }
 
-  private void putNode(final Bytes32 blockRoot, final Bytes encoded) {
-    setNode(blockRoot, Optional.of(encoded));
-    updater.putStateDiffNode(blockRoot, encoded);
+  /** Puts the three values of a node, each over its key. */
+  private void putNode(final Bytes32 blockRoot, final NodeValues values) {
+    setNode(blockRoot, Optional.of(values));
+    updater.putStateDiffNode(blockRoot, values.meta(), values.payload(), values.refs());
   }
 
-  /** Records a write (present) or deletion (empty) of a node, superseding any record read. */
-  private void setNode(final Bytes32 blockRoot, final Optional<Bytes> encoded) {
-    nodes.put(blockRoot, encoded);
-    decodedNodes.remove(blockRoot);
+  /** Records a write (present) or deletion (empty) of a node, superseding any value read. */
+  private void setNode(final Bytes32 blockRoot, final Optional<NodeValues> values) {
+    changedNodes.put(blockRoot, values);
+    committedMeta.remove(blockRoot);
+    decodedMeta.remove(blockRoot);
   }
 
   private void addRefCountDelta(final Bytes32 hash, final long delta) {
@@ -676,9 +718,9 @@ public class StateDiffDagTransaction {
 
   private Optional<ChainLink> findPrev(final List<Bytes32> ancestorCheckpointRoots) {
     for (final Bytes32 root : ancestorCheckpointRoots) {
-      final Optional<StateDiffNodeRecord> record = reader.getNode(root);
-      if (record.isPresent()) {
-        return Optional.of(new ChainLink(root, record.get()));
+      final Optional<StateDiffNodeMeta> meta = reader.getMeta(root);
+      if (meta.isPresent()) {
+        return Optional.of(new ChainLink(root, meta.get()));
       }
     }
     return Optional.empty();
@@ -693,26 +735,26 @@ public class StateDiffDagTransaction {
    * the same nearest qualifying ancestor. It also stays inside reconstruction chains, which
    * retention keeps, whereas the finer nodes between them are deleted and would dead-end a
    * previous-node walk. The walk ends at a snapshot, which always qualifies, so it fails only on a
-   * missing parent node.
+   * missing parent node. Reads metadata only.
    */
   private Optional<ChainLink> resolveParent(final ChainLink prev, final int level) {
     ChainLink link = prev;
     for (int steps = 0; steps < StateDiffDag.MAX_WALK_LENGTH; steps++) {
-      if (isParentCandidate(link.record(), level)) {
+      if (isParentCandidate(link.meta(), level)) {
         return Optional.of(link);
       }
-      final Bytes32 parentRoot = link.record().parentNodeRoot();
-      final Optional<StateDiffNodeRecord> record = reader.getNode(parentRoot);
-      if (record.isEmpty()) {
+      final Bytes32 parentRoot = link.meta().parentNodeRoot();
+      final Optional<StateDiffNodeMeta> meta = reader.getMeta(parentRoot);
+      if (meta.isEmpty()) {
         return Optional.empty();
       }
-      link = new ChainLink(parentRoot, record.get());
+      link = new ChainLink(parentRoot, meta.get());
     }
     return Optional.empty();
   }
 
-  private static boolean isParentCandidate(final StateDiffNodeRecord record, final int level) {
-    return record.snapshot() || record.level() <= level;
+  private static boolean isParentCandidate(final StateDiffNodeMeta meta, final int level) {
+    return meta.snapshot() || meta.level() <= level;
   }
 
   /**
@@ -731,7 +773,7 @@ public class StateDiffDagTransaction {
         dag.reconstruct(reader, parent.root(), this::writtenTree)
             .orElseThrow(
                 () -> new StateDiffVerificationException("Missing parent node " + parent.root()));
-    dag.baseCache().put(LevelBaseCache.cacheLevel(parent.record()), parent.root(), parentState);
+    dag.baseCache().put(LevelBaseCache.cacheLevel(parent.meta()), parent.root(), parentState);
     return parentState.getBackingNode();
   }
 
@@ -741,26 +783,12 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * The distinct supernode hashes referenced by the payload of the node of {@code blockRoot}.
-   *
-   * @throws StateDiffVerificationException when the payload cannot be decoded
-   */
-  private static Set<Bytes32> supernodeHashes(
-      final Bytes32 blockRoot, final StateDiffNodeRecord record) {
-    try {
-      return new LinkedHashSet<>(TreeDiffCodec.supernodeHashes(record.payload()));
-    } catch (final IllegalArgumentException e) {
-      throw new StateDiffVerificationException(
-          "Corrupt payload of state diff node " + blockRoot + ": " + e.getMessage(), e);
-    }
-  }
-
-  /**
-   * Whether {@code blockRoot} has a node as this transaction sees it. The record is read through
-   * the transaction, so a later operation of the transaction on that node does not read it again.
+   * Whether {@code blockRoot} has a node as this transaction sees it: whether its metadata exists.
+   * The metadata is read through the transaction, so a later operation of the transaction on that
+   * node does not read it again.
    */
   public boolean hasNode(final Bytes32 blockRoot) {
-    return reader.getEncodedNode(blockRoot).isPresent();
+    return reader.getEncodedMeta(blockRoot).isPresent();
   }
 
   /** Reads nodes and supernodes as this transaction sees them, its own writes included. */
@@ -786,11 +814,27 @@ public class StateDiffDagTransaction {
     static final SupernodeChanges NONE = new SupernodeChanges(List.of(), 0, 0);
   }
 
+  /** The three values of a node as written. */
+  private record NodeValues(Bytes meta, Bytes payload, Bytes refs) {
+
+    /** The bytes of the three values together. */
+    int size() {
+      return meta.size() + payload.size() + refs.size();
+    }
+  }
+
+  /**
+   * A node written in this transaction.
+   *
+   * @param servedEpochs the epochs the node serves, for the logs only
+   * @param storedBytes the bytes of its three values together
+   */
   private record WrittenNode(
       BeaconState state,
-      StateDiffNodeRecord record,
+      StateDiffNodeMeta meta,
+      String servedEpochs,
       Optional<SnapshotReason> snapshotReason,
-      int encodedBytes,
+      int storedBytes,
       DiffSectionSizes sections,
       WritePhaseNanos phaseNanos) {}
 }

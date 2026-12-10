@@ -60,9 +60,11 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao;
  * states, down to a snapshot (a diff against the default state tree).
  *
  * <p>Writes go through a {@link StateDiffDagTransaction} bound to one {@link
- * KvStoreCombinedDao.HotUpdater}. Reads follow each node's parent pointer to its snapshot, or to
- * the nearest ancestor whose state is in the base cache, and apply the payloads above it in order;
- * they never consult the level configuration.
+ * KvStoreCombinedDao.HotUpdater}. A node is stored as three values under its block root: its
+ * metadata, its payload and its reference list; it exists when its metadata does. Reads follow each
+ * node's parent pointer, from its metadata, to its snapshot, or to the nearest ancestor whose state
+ * is in the base cache, then read the payloads above it and apply them in order; they never consult
+ * the level configuration.
  *
  * <p>The instance holds the per-level diff base cache, so one instance should live as long as the
  * database it writes to. It is meant to be used from the storage thread. A reconstruction that
@@ -130,9 +132,9 @@ public class StateDiffDag {
    * Reconstructs the state of the node stored for {@code blockRoot}.
    *
    * @return empty when there is no node for {@code blockRoot}
-   * @throws StateDiffVerificationException when the chain is broken, a node record or payload is
-   *     corrupt, a referenced supernode is absent, or the reconstructed state root differs from the
-   *     recorded one
+   * @throws StateDiffVerificationException when the chain is broken, a node's metadata or payload
+   *     is missing or corrupt, a referenced supernode is absent, or the reconstructed state root
+   *     differs from the recorded one
    */
   public Optional<BeaconState> reconstruct(final KvStoreCombinedDao dao, final Bytes32 blockRoot) {
     return reconstruct(new CommittedNodeReader(dao), blockRoot, NO_KNOWN_TREES);
@@ -149,7 +151,7 @@ public class StateDiffDag {
     return reconstructChain(new CommittedNodeReader(dao), blockRoot, NO_KNOWN_TREES)
         .map(
             node -> {
-              baseCache.put(LevelBaseCache.cacheLevel(node.record()), blockRoot, node.state());
+              baseCache.put(LevelBaseCache.cacheLevel(node.meta()), blockRoot, node.state());
               return node.state();
             });
   }
@@ -219,29 +221,33 @@ public class StateDiffDag {
     final Set<Bytes32> nodeRoots = new HashSet<>();
     final Set<Bytes32> decodedRoots = new HashSet<>();
     final List<CorruptNode> corruptNodes = new ArrayList<>();
-    try (final Stream<ColumnEntry<Bytes32, Bytes>> nodes = dao.streamStateDiffNodes()) {
+    try (final Stream<ColumnEntry<Bytes32, Bytes>> nodes = dao.streamStateDiffNodeMeta()) {
       nodes.forEach(
           entry -> {
-            nodeRoots.add(entry.getKey());
-            final StateDiffNodeRecord record;
+            final Bytes32 root = entry.getKey();
+            nodeRoots.add(root);
+            final StateDiffNodeMeta meta;
             final List<SupernodeEntry> supernodes;
             try {
-              record = StateDiffNodeRecordCodec.decode(entry.getValue());
-              supernodes = TreeDiffCodec.supernodeEntries(record.payload());
-            } catch (final IllegalArgumentException e) {
-              corruptNodes.add(new CorruptNode(entry.getKey(), e.getMessage()));
+              meta = StateDiffNodeMetaCodec.decode(entry.getValue());
+              // Counted from the payload, as a reconstruction reads it; only the entries are kept
+              supernodes =
+                  TreeDiffCodec.supernodeEntries(
+                      dao.getStateDiffNodePayload(root).orElseThrow(() -> missingPayload(root)));
+            } catch (final StateDiffVerificationException | IllegalArgumentException e) {
+              corruptNodes.add(new CorruptNode(root, e.getMessage()));
               return;
             }
-            decodedRoots.add(entry.getKey());
-            if (!record.snapshot()) {
-              parentRoots.put(entry.getKey(), record.parentNodeRoot());
+            decodedRoots.add(root);
+            if (!meta.snapshot()) {
+              parentRoots.put(root, meta.parentNodeRoot());
             }
             final Set<Bytes32> hashes = new HashSet<>();
             for (final SupernodeEntry supernode : supernodes) {
               if (hashes.add(supernode.hash())) {
                 referencingNodes.merge(supernode.hash(), 1L, Long::sum);
                 supernodeReferences.putIfAbsent(
-                    supernode.hash(), new SupernodeReference(record.blockSlot(), supernode));
+                    supernode.hash(), new SupernodeReference(meta.stateSlot(), supernode));
               }
             }
           });
@@ -394,7 +400,7 @@ public class StateDiffDag {
   private boolean contentMatches(final SupernodeReference reference, final Bytes content) {
     try {
       return support
-          .applierFor(reference.blockSlot())
+          .applierFor(reference.stateSlot())
           .computeSupernodeRoot(reference.entry(), content)
           .equals(reference.entry().hash());
     } catch (final IllegalArgumentException e) {
@@ -406,8 +412,8 @@ public class StateDiffDag {
    * The roots of the nodes in the reconstruction chains of {@code seeds}: each seed's node, then
    * each parent up to and including the snapshot. Seeds without a node are ignored.
    *
-   * @throws StateDiffVerificationException when a node of a chain is missing or cannot be decoded,
-   *     or parent pointers form a cycle
+   * @throws StateDiffVerificationException when a node of a chain is missing or its metadata cannot
+   *     be decoded, or parent pointers form a cycle
    */
   public Set<Bytes32> chainRoots(final KvStoreCombinedDao dao, final Collection<Bytes32> seeds) {
     final NodeReader reader = new CommittedNodeReader(dao);
@@ -418,7 +424,7 @@ public class StateDiffDag {
         // On the chain of an earlier seed: its chain is collected already
         continue;
       }
-      Optional<StateDiffNodeRecord> node = reader.getNode(seed);
+      Optional<StateDiffNodeMeta> node = reader.getMeta(seed);
       if (node.isEmpty()) {
         continue;
       }
@@ -442,7 +448,7 @@ public class StateDiffDag {
                   + seed
                   + ": the parent pointers form a cycle");
         }
-        node = reader.getNode(root);
+        node = reader.getMeta(root);
         if (node.isEmpty()) {
           throw new StateDiffVerificationException(
               "Missing parent node "
@@ -460,10 +466,11 @@ public class StateDiffDag {
 
   /**
    * Deletes every stored node whose root is not in {@code retainedRoots}, releasing its supernode
-   * references, in one pass over the stored nodes: each record is read once, by the pass, and
-   * deleted from it. The deletions are committed in transactions of {@value #DELETION_BATCH_NODES}
-   * nodes, so an interrupted run has deleted whole nodes with their references and can be run
-   * again. Reads every node, so it is meant for offline use.
+   * references, in one pass over the stored metadata: each node's metadata is read once, by the
+   * pass, and a deleted node's payload and reference list once each, to release its references and
+   * to count its bytes. The deletions are committed in transactions of {@value
+   * #DELETION_BATCH_NODES} nodes, so an interrupted run has deleted whole nodes with their
+   * references and can be run again. Reads every node, so it is meant for offline use.
    *
    * @param hotUpdaters opens the transaction of each batch
    * @param progress told the running totals after each batch
@@ -477,7 +484,7 @@ public class StateDiffDag {
     long nodeCount = 0;
     long deletedNodes = 0;
     long deletedNodeBytes = 0;
-    try (final Stream<ColumnEntry<Bytes32, Bytes>> nodes = dao.streamStateDiffNodes()) {
+    try (final Stream<ColumnEntry<Bytes32, Bytes>> nodes = dao.streamStateDiffNodeMeta()) {
       final Iterator<ColumnEntry<Bytes32, Bytes>> iterator = nodes.iterator();
       while (iterator.hasNext()) {
         try (final KvStoreCombinedDao.HotUpdater updater = hotUpdaters.hotUpdater()) {
@@ -489,10 +496,9 @@ public class StateDiffDag {
             if (retainedRoots.contains(node.getKey())) {
               continue;
             }
-            transaction.deleteNode(node.getKey(), node.getValue());
+            deletedNodeBytes += transaction.deleteNode(node.getKey(), node.getValue());
             batchNodes++;
             deletedNodes++;
-            deletedNodeBytes += node.getValue().size();
           }
           transaction.flushToUpdater();
           updater.commit();
@@ -528,9 +534,10 @@ public class StateDiffDag {
   /**
    * Reconstructs the state of {@code blockRoot}, counting any failure as a verification failure,
    * also starting from a state tree of {@code knownTrees}, such as one written in the running
-   * transaction, when its node is in the chain. Codec errors in a node record or payload and a
-   * missing supernode are reported as a {@link StateDiffVerificationException} naming the node, so
-   * that one type carries every reason the DAG cannot serve a state.
+   * transaction, when its node is in the chain. Codec errors in a node's metadata or payload, a
+   * missing payload and a missing supernode are reported as a {@link
+   * StateDiffVerificationException} naming the node, so that one type carries every reason the DAG
+   * cannot serve a state.
    */
   Optional<BeaconState> reconstruct(
       final NodeReader reader,
@@ -541,10 +548,10 @@ public class StateDiffDag {
 
   /**
    * Loads the chain of {@code blockRoot} down to its snapshot or to the first link below the node
-   * whose state tree is known, from {@code knownTrees} or the base cache, and applies the payloads
-   * above it. The node's own payload is always applied, so a read never skips the record it asks
-   * for. The state root of the result is checked against the node's record either way. Any failure
-   * is counted as a verification failure.
+   * whose state tree is known, from {@code knownTrees} or the base cache, by metadata alone, then
+   * reads the payloads above it, each once, and applies them. The node's own payload is always
+   * applied, so a read never skips the node it asks for. The state root of the result is checked
+   * against the node's metadata either way. Any failure is counted as a verification failure.
    */
   private Optional<ReconstructedNode> reconstructChain(
       final NodeReader reader,
@@ -561,9 +568,9 @@ public class StateDiffDag {
               link -> {
                 final Optional<TreeNode> tree =
                     knownTrees.apply(link.root()).or(() -> baseCache.find(link.root()));
-                // A cached tree of another state than the record's never starts a chain
+                // A cached tree of another state than the metadata's never starts a chain
                 final boolean usable =
-                    tree.map(known -> known.hashTreeRoot().equals(link.record().stateRoot()))
+                    tree.map(known -> known.hashTreeRoot().equals(link.meta().stateRoot()))
                         .orElse(false);
                 if (usable) {
                   knownStartTree.set(tree.get());
@@ -584,7 +591,8 @@ public class StateDiffDag {
   /**
    * Applies the payloads of {@code chain}, the loaded chain of {@code blockRoot} (node first), on
    * {@code startTree}, the state tree of its last link, or when empty on the default tree of the
-   * last link, its snapshot. Checks the state root of the result against the node's record.
+   * last link, its snapshot, reading the payload of each link applied as it is applied. Checks the
+   * state root of the result against the node's metadata.
    *
    * @param startNanos when the reconstruction started, for the reconstruction time metric
    */
@@ -598,38 +606,41 @@ public class StateDiffDag {
     // another milestone is written as a snapshot; the folded delta fields rely on one schema
     final ChainLink last = chain.getLast();
     final int appliedLinks = startTree.isPresent() ? chain.size() - 1 : chain.size();
-    final StateDiffNodeRecord bottom = last.record();
+    final StateDiffNodeMeta bottom = last.meta();
     final TreeDiffApplier.ChainApplication application =
         support
-            .applierFor(bottom.blockSlot())
+            .applierFor(bottom.stateSlot())
             .startChain(
-                startTree.orElseGet(() -> support.schemaFor(bottom.blockSlot()).getDefaultTree()),
+                startTree.orElseGet(() -> support.schemaFor(bottom.stateSlot()).getDefaultTree()),
                 reader);
     for (int i = appliedLinks - 1; i >= 0; i--) {
-      final StateDiffNodeRecord record = chain.get(i).record();
-      if (!support.sameMilestone(record.blockSlot(), bottom.blockSlot())) {
+      final Bytes32 root = chain.get(i).root();
+      final StateDiffNodeMeta meta = chain.get(i).meta();
+      if (!support.sameMilestone(meta.stateSlot(), bottom.stateSlot())) {
         throw new StateDiffVerificationException(
             "Node "
-                + chain.get(i).root()
+                + root
                 + " at slot "
-                + record.blockSlot()
+                + meta.stateSlot()
                 + " is from another milestone than node "
                 + last.root()
                 + " at slot "
-                + bottom.blockSlot()
+                + bottom.stateSlot()
                 + " below it"
                 + describeChainSuffix(chain));
       }
+      // Read when applied, so that no more than one payload of the chain is held at a time
+      final Bytes payload = reader.getPayload(root).orElseThrow(() -> missingPayload(root));
       try {
-        application.apply(TreeDiffCodec.deserialize(record.payload()));
+        application.apply(TreeDiffCodec.deserialize(payload));
       } catch (final IllegalArgumentException e) {
-        throw corruptPayload(chain.get(i).root(), blockRoot, chain, e);
+        throw corruptPayload(root, blockRoot, chain, e);
       } catch (final MissingSupernodeException e) {
         throw new StateDiffVerificationException(
             "Missing supernode "
                 + e.getHash()
                 + " referenced by node "
-                + chain.get(i).root()
+                + root
                 + " in the reconstruction chain of node "
                 + blockRoot
                 + describeChainSuffix(chain),
@@ -645,8 +656,8 @@ public class StateDiffDag {
     // The supernodes the chain rebuilt have no root yet and are most of what the root check below
     // hashes: when there are enough of them, they are hashed on several threads first
     supernodeHasher.hash(application.rebuiltSupernodes());
-    final StateDiffNodeRecord head = chain.getFirst().record();
-    final BeaconState state = support.schemaFor(head.blockSlot()).createFromBackingNode(tree);
+    final StateDiffNodeMeta head = chain.getFirst().meta();
+    final BeaconState state = support.schemaFor(head.stateSlot()).createFromBackingNode(tree);
     final Bytes32 actualRoot = state.hashTreeRoot();
     if (!actualRoot.equals(head.stateRoot())) {
       throw new StateDiffVerificationException(
@@ -660,6 +671,12 @@ public class StateDiffDag {
     }
     metrics.onReconstruct(System.nanoTime() - startNanos, appliedLinks);
     return new ReconstructedNode(head, state);
+  }
+
+  /** The failure of a read that finds a node's metadata and not its payload. */
+  static StateDiffVerificationException missingPayload(final Bytes32 blockRoot) {
+    return new StateDiffVerificationException(
+        "State diff node " + blockRoot + " has metadata and no payload");
   }
 
   private static StateDiffVerificationException corruptPayload(
@@ -678,31 +695,31 @@ public class StateDiffDag {
         cause);
   }
 
-  /** Loads the chain from {@code blockRoot} to its snapshot, node first. */
+  /** Loads the chain from {@code blockRoot} to its snapshot, node first, by metadata alone. */
   List<ChainLink> loadChain(final NodeReader reader, final Bytes32 blockRoot) {
     return loadChain(reader, blockRoot, link -> false);
   }
 
   /**
-   * Loads the chain from {@code blockRoot} towards its snapshot, node first, ending at the snapshot
-   * or at the first link after the node that {@code isLast} accepts.
+   * Loads the chain from {@code blockRoot} towards its snapshot, node first, by metadata alone,
+   * ending at the snapshot or at the first link after the node that {@code isLast} accepts.
    */
   private List<ChainLink> loadChain(
       final NodeReader reader, final Bytes32 blockRoot, final Predicate<ChainLink> isLast) {
-    final Optional<StateDiffNodeRecord> head = reader.getNode(blockRoot);
+    final Optional<StateDiffNodeMeta> head = reader.getMeta(blockRoot);
     if (head.isEmpty()) {
       return List.of();
     }
     final List<ChainLink> chain = new ArrayList<>();
     ChainLink link = new ChainLink(blockRoot, head.get());
     chain.add(link);
-    while (!link.record().snapshot()) {
+    while (!link.meta().snapshot()) {
       if (chain.size() >= MAX_WALK_LENGTH) {
         throw new StateDiffVerificationException(
             "Reconstruction chain of node " + blockRoot + " exceeds " + MAX_WALK_LENGTH + " nodes");
       }
-      final Bytes32 parentRoot = link.record().parentNodeRoot();
-      final Optional<StateDiffNodeRecord> parent = reader.getNode(parentRoot);
+      final Bytes32 parentRoot = link.meta().parentNodeRoot();
+      final Optional<StateDiffNodeMeta> parent = reader.getMeta(parentRoot);
       if (parent.isEmpty()) {
         throw new StateDiffVerificationException(
             "Missing parent node "
@@ -722,28 +739,28 @@ public class StateDiffDag {
   }
 
   /**
-   * Loads as much of the chain from {@code blockRoot} towards its snapshot as can be read: stops
-   * before a missing or undecodable node instead of failing, for a caller that deletes what it can
-   * of a chain that is broken.
+   * Loads as much of the chain from {@code blockRoot} towards its snapshot as can be read, by
+   * metadata alone: stops before a node whose metadata is missing or cannot be decoded instead of
+   * failing.
    */
   List<ChainLink> loadChainPrefix(final NodeReader reader, final Bytes32 blockRoot) {
     final List<ChainLink> chain = new ArrayList<>();
     Bytes32 root = blockRoot;
     while (chain.size() < MAX_WALK_LENGTH) {
-      final Optional<StateDiffNodeRecord> record;
+      final Optional<StateDiffNodeMeta> meta;
       try {
-        record = reader.getNode(root);
+        meta = reader.getMeta(root);
       } catch (final StateDiffVerificationException e) {
         break;
       }
-      if (record.isEmpty()) {
+      if (meta.isEmpty()) {
         break;
       }
-      chain.add(new ChainLink(root, record.get()));
-      if (record.get().snapshot()) {
+      chain.add(new ChainLink(root, meta.get()));
+      if (meta.get().snapshot()) {
         break;
       }
-      root = record.get().parentNodeRoot();
+      root = meta.get().parentNodeRoot();
     }
     return chain;
   }
@@ -759,36 +776,49 @@ public class StateDiffDag {
         .collect(Collectors.joining(" -> ", "[", "]"));
   }
 
-  record ChainLink(Bytes32 root, StateDiffNodeRecord record) {}
+  /** A link of a chain: the root of a node and its decoded metadata. */
+  record ChainLink(Bytes32 root, StateDiffNodeMeta meta) {}
 
-  private record ReconstructedNode(StateDiffNodeRecord record, BeaconState state) {}
+  private record ReconstructedNode(StateDiffNodeMeta meta, BeaconState state) {}
 
-  /** A supernode entry of a stored node, with the slot of that node's block. */
-  private record SupernodeReference(UInt64 blockSlot, SupernodeEntry entry) {}
+  /** A supernode entry of a stored node, with the slot of that node's state. */
+  private record SupernodeReference(UInt64 stateSlot, SupernodeEntry entry) {}
 
   /**
-   * Read access to nodes and supernodes, either committed or as seen inside a transaction. A reader
-   * is the {@link SupernodeSource} of the reconstructions it serves.
+   * Read access to the three values of nodes and to supernodes, either committed or as seen inside
+   * a transaction. A reader is the {@link SupernodeSource} of the reconstructions it serves.
    */
   interface NodeReader extends SupernodeSource {
 
-    Optional<Bytes> getEncodedNode(Bytes32 blockRoot);
+    /** The encoded metadata of the node of {@code blockRoot}: present exactly when it exists. */
+    Optional<Bytes> getEncodedMeta(Bytes32 blockRoot);
+
+    /** The payload of the node of {@code blockRoot}. */
+    Optional<Bytes> getPayload(Bytes32 blockRoot);
+
+    /** The reference list of the node of {@code blockRoot}. */
+    Optional<Bytes> getRefs(Bytes32 blockRoot);
 
     /**
-     * Reads and decodes the node of {@code blockRoot}.
+     * Reads and decodes the metadata of the node of {@code blockRoot}.
      *
-     * @throws StateDiffVerificationException when the stored record cannot be decoded
+     * @throws StateDiffVerificationException when the stored metadata cannot be decoded
      */
-    default Optional<StateDiffNodeRecord> getNode(final Bytes32 blockRoot) {
-      return getEncodedNode(blockRoot).map(encoded -> decode(blockRoot, encoded));
+    default Optional<StateDiffNodeMeta> getMeta(final Bytes32 blockRoot) {
+      return getEncodedMeta(blockRoot).map(encoded -> decodeMeta(blockRoot, encoded));
     }
 
-    static StateDiffNodeRecord decode(final Bytes32 blockRoot, final Bytes encoded) {
+    /**
+     * Decodes the metadata {@code encoded} of the node of {@code blockRoot}.
+     *
+     * @throws StateDiffVerificationException naming the node when it cannot be decoded
+     */
+    static StateDiffNodeMeta decodeMeta(final Bytes32 blockRoot, final Bytes encoded) {
       try {
-        return StateDiffNodeRecordCodec.decode(encoded);
-      } catch (final IllegalArgumentException e) {
+        return StateDiffNodeMetaCodec.decode(encoded);
+      } catch (final StateDiffVerificationException e) {
         throw new StateDiffVerificationException(
-            "Corrupt state diff node record " + blockRoot + ": " + e.getMessage(), e);
+            "Corrupt state diff node metadata " + blockRoot + ": " + e.getMessage(), e);
       }
     }
   }
@@ -796,8 +826,18 @@ public class StateDiffDag {
   private record CommittedNodeReader(KvStoreCombinedDao dao) implements NodeReader {
 
     @Override
-    public Optional<Bytes> getEncodedNode(final Bytes32 blockRoot) {
-      return dao.getStateDiffNode(blockRoot);
+    public Optional<Bytes> getEncodedMeta(final Bytes32 blockRoot) {
+      return dao.getStateDiffNodeMeta(blockRoot);
+    }
+
+    @Override
+    public Optional<Bytes> getPayload(final Bytes32 blockRoot) {
+      return dao.getStateDiffNodePayload(blockRoot);
+    }
+
+    @Override
+    public Optional<Bytes> getRefs(final Bytes32 blockRoot) {
+      return dao.getStateDiffNodeRefs(blockRoot);
     }
 
     @Override
