@@ -53,19 +53,21 @@ public class BeaconDatabaseFiles {
   private static final String LOCK_FILENAME = "LOCK";
 
   /**
-   * Database members in deletion order. Side files go before the database directories, so a
-   * deletion that stops part way leaves the database directory without {@code db.version} and the
-   * node refuses to start, rather than opening a partially deleted database.
+   * Database members in deletion order. A deletion that stops part way must leave what the next
+   * start needs to repeat it, so the database directories go first and the side files describing
+   * them after: {@code db.version} (a database directory without it stops the node before an
+   * Ephemery reset can be detected), then {@code network.yml}, which triggers the Ephemery reset,
+   * and last the storage mode the node was run with.
    */
   private static final List<String> MEMBERS =
       List.of(
+          DB_PATH,
+          ARCHIVE_PATH,
           DB_VERSION_FILENAME,
-          STORAGE_MODE_FILENAME,
           BLOB_DB_MODE_FILENAME,
           METADATA_FILENAME,
           NETWORK_FILENAME,
-          ARCHIVE_PATH,
-          DB_PATH);
+          STORAGE_MODE_FILENAME);
 
   private static final List<String> DATABASE_DIRECTORIES = List.of(DB_PATH, ARCHIVE_PATH);
 
@@ -140,9 +142,10 @@ public class BeaconDatabaseFiles {
   }
 
   /**
-   * Deletes every database member. Nothing outside the beacon data directory is deleted: a member
-   * that is a symbolic link, for example a database directory moved to another disk, is removed as
-   * a link and its target is left untouched.
+   * Deletes every database member, in order, stopping at the first that cannot be deleted. Nothing
+   * outside the beacon data directory is deleted: a member that is a symbolic link, for example a
+   * database directory moved to another disk, is removed as a link and its target is left
+   * untouched.
    */
   public void delete() throws IOException {
     for (final Path member : existingFiles()) {

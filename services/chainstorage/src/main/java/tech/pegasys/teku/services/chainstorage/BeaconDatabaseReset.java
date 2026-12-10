@@ -30,6 +30,9 @@ public class BeaconDatabaseReset {
    * This method is called only on Ephemery network when reset is due. The whole database is
    * deleted, as for {@code --force-clear-db}, so nothing of the previous period's chain is reused.
    * The new database keeps the storage mode the node runs with, which was read before the reset.
+   *
+   * <p>The database goes last, and its network file, which is how a reset is detected, goes after
+   * its data: a reset that stops part way is detected and done again on the next start.
    */
   Database resetStorageForEphemeryAndCreate(
       final ServiceConfig serviceConfig, final VersionedDatabaseFactory dbFactory) {
@@ -42,8 +45,8 @@ public class BeaconDatabaseReset {
       } else {
         slashProtectionDir = validatorDataDir.resolve(SLASHING_PROTECTION_PATH);
       }
-      deleteDatabaseFiles(beaconDataDir);
       deleteDirectoryRecursively(slashProtectionDir);
+      deleteDatabaseFiles(beaconDataDir);
       return dbFactory.createDatabase();
     } catch (final Exception ex) {
       throw new InvalidConfigurationException(

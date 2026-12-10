@@ -290,10 +290,12 @@ class ClearDatabaseCommandTest extends AbstractBeaconNodeCommandTest {
     }
 
     assertThat(exitCode).isEqualTo(1);
-    assertThat(beaconDir.resolve("db.version")).doesNotExist();
+    // Kept until the database directories are deleted
+    assertThat(beaconDir.resolve("db.version")).exists();
     assertThat(stdErr.toString(StandardCharsets.UTF_8))
         .contains("Permission denied: " + dbDir)
-        .contains("partially deleted");
+        .contains("partially deleted")
+        .contains("run clear-database again before starting Teku");
   }
 
   @Test

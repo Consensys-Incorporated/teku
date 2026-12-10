@@ -125,8 +125,8 @@ public class ClearDatabaseCommand implements Callable<Integer> {
       } catch (final IOException e) {
         SUB_COMMAND_LOG.error(describeFailure(e));
         SUB_COMMAND_LOG.error(
-            "The database may be partially deleted and Teku will not start until it is cleared. "
-                + "Fix the cause and run clear-database again.");
+            "The database may be partially deleted. "
+                + "Fix the cause and run clear-database again before starting Teku.");
         return 1;
       }
     }
