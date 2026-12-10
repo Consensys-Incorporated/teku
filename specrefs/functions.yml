@@ -8617,7 +8617,7 @@
 - name: latest_verified_ancestor#bellatrix
   sources:
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ProtoArray.java
-      search: public void markNodeValid(final ForkChoiceNode nodeIdentity) {
+      search: public void markNodeValid(
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ProtoNode.java
       search: public boolean isFullyValidated() {
   spec: |
@@ -8633,7 +8633,7 @@
 - name: latest_verified_ancestor#gloas
   sources:
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ProtoArray.java
-      search: public void markNodeValid(final ForkChoiceNode nodeIdentity) {
+      search: public void markNodeValid(
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ProtoNode.java
       search: public boolean isFullyValidated() {
   spec: |
