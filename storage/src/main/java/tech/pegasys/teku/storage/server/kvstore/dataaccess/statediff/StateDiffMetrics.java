@@ -87,7 +87,8 @@ class StateDiffMetrics {
         metricsSystem.createLabelledCounter(
             TekuMetricCategory.STORAGE,
             "state_diff_nodes_total",
-            "State diff DAG nodes written, deleted, or created or repaired on finalization",
+            "State diff DAG nodes written, deleted, or created or repaired on finalization, and"
+                + " nodes whose supernode references were taken from their payload",
             "state");
     this.snapshots =
         metricsSystem.createLabelledCounter(
@@ -110,8 +111,8 @@ class StateDiffMetrics {
         metricsSystem.createCounter(
             TekuMetricCategory.STORAGE,
             "state_diff_verification_failures_total",
-            "State reconstructions that failed: state root mismatch, broken chain, corrupt record or"
-                + " missing supernode");
+            "State reconstructions that failed: state root mismatch, broken chain, missing or"
+                + " corrupt node metadata or payload, or missing supernode");
     this.sectionBytes =
         metricsSystem.createLabelledCounter(
             TekuMetricCategory.STORAGE,
@@ -132,7 +133,7 @@ class StateDiffMetrics {
             "state_diff_write_phase_seconds_total",
             "Time spent writing state diff DAG nodes by phase: base (parent and diff base"
                 + " resolution), walk (tree diff), encode (payload serialization and delta"
-                + " compression), store (record encoding and puts)",
+                + " compression), store (reference list and metadata encoding, and the puts)",
             "phase");
     for (final WritePhase phase : WritePhase.values()) {
       final DoubleAdder seconds = new DoubleAdder();
@@ -156,9 +157,25 @@ class StateDiffMetrics {
     nodes.labels("deleted").inc();
   }
 
-  /** For a node deleted on retention or repair whose record or payload could not be decoded. */
+  /**
+   * For a node deleted, or replaced by an anchor repair, whose supernode references nothing tells:
+   * its reference list is missing or fails the checksum of its metadata, and its payload is
+   * missing, cannot be decoded or gives a list failing that checksum too (or, with no decodable
+   * metadata, its list is missing or not a whole number of hashes and its payload is missing or
+   * cannot be decoded). None of its references is released: they leak.
+   */
   void onNodeDeletedCorrupt() {
     nodes.labels("deleted_corrupt").inc();
+  }
+
+  /**
+   * For a node deleted, or replaced by an anchor repair, whose supernode references were taken from
+   * the list rebuilt from its payload, because its stored reference list was missing or failed the
+   * checksum of its metadata (or, with no decodable metadata, was missing or not a whole number of
+   * hashes).
+   */
+  void onNodeRefsRebuilt() {
+    nodes.labels("refs_rebuilt").inc();
   }
 
   /** For a finalized anchor rewritten as a snapshot because its chain could not be loaded. */

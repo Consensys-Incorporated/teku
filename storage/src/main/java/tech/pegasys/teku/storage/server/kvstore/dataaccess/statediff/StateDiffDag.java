@@ -131,6 +131,10 @@ public class StateDiffDag {
   /**
    * Reconstructs the state of the node stored for {@code blockRoot}.
    *
+   * <p>Its reads are not one atomic view of the store: a caller racing a finalization, which may
+   * delete or overwrite nodes of the chain between two of them, must check the finalized checkpoint
+   * before and after the read.
+   *
    * @return empty when there is no node for {@code blockRoot}
    * @throws StateDiffVerificationException when the chain is broken, a node's metadata or payload
    *     is missing or corrupt, a referenced supernode is absent, or the reconstructed state root
@@ -466,11 +470,13 @@ public class StateDiffDag {
 
   /**
    * Deletes every stored node whose root is not in {@code retainedRoots}, releasing its supernode
-   * references, in one pass over the stored metadata: each node's metadata is read once, by the
-   * pass, and a deleted node's payload and reference list once each, to release its references and
-   * to count its bytes. The deletions are committed in transactions of {@value
-   * #DELETION_BATCH_NODES} nodes, so an interrupted run has deleted whole nodes with their
-   * references and can be run again. Reads every node, so it is meant for offline use.
+   * references by the delete rule of {@link StateDiffDagTransaction#deleteNodes}, in one pass over
+   * the stored metadata: each node's metadata is read once, by the pass, and a deleted node's
+   * reference list once, to release its references and to count its bytes, and its payload once,
+   * only to count its bytes (again by the rule when its list is unusable). The deletions are
+   * committed in transactions of {@value #DELETION_BATCH_NODES} nodes, so an interrupted run has
+   * deleted whole nodes with their references and can be run again. Reads every node, so it is
+   * meant for offline use.
    *
    * @param hotUpdaters opens the transaction of each batch
    * @param progress told the running totals after each batch

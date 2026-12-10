@@ -20,10 +20,12 @@ import com.google.common.annotations.VisibleForTesting;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes;
@@ -96,10 +98,17 @@ public class StateDiffDagTransaction {
   private final Map<Bytes32, Optional<Bytes>> committedMeta = new HashMap<>();
 
   /**
-   * Metadata decoded in this transaction, absent ones included. An entry is dropped when this
-   * transaction writes or deletes its node.
+   * Metadata decoded in this transaction, absent ones included. When this transaction writes a
+   * node, its entry is replaced by the metadata written; when it deletes one, its entry is dropped,
+   * so the next read finds the node absent.
    */
   private final Map<Bytes32, Optional<StateDiffNodeMeta>> decodedMeta = new HashMap<>();
+
+  /**
+   * The roots whose node deletion this transaction has sent to the updater. None of them may be
+   * written again in this transaction: a delete and a put of one key in one batch are refused.
+   */
+  private final Set<Bytes32> deletedRoots = new HashSet<>();
 
   /** SSZ of the supernodes referenced by nodes written in this transaction. */
   private final Map<Bytes32, Bytes> pendingSupernodes = new HashMap<>();
@@ -120,6 +129,7 @@ public class StateDiffDagTransaction {
   // Outcomes of this transaction, counted by publishAfterCommit
   private int deletedNodes;
   private int deletedCorruptNodes;
+  private int refsRebuiltNodes;
   private int anchorsCreatedLate;
   private int anchorsRepaired;
 
@@ -229,7 +239,7 @@ public class StateDiffDagTransaction {
     writeNode(
         blockRoot,
         state,
-        firstEpoch + ".." + lastEpoch,
+        Optional.of(firstEpoch + ".." + lastEpoch),
         dag.levels().maxLevelInRange(firstEpoch, lastEpoch),
         ancestorCheckpointRoots,
         forceSnapshot);
@@ -267,19 +277,31 @@ public class StateDiffDagTransaction {
 
   /**
    * Writes the node of {@code blockRoot} at {@code level}, unless it already exists, as {@link
-   * #writeNode(Bytes32, BeaconState, UInt64, UInt64, List, boolean)} does.
+   * #writeNode(Bytes32, BeaconState, UInt64, UInt64, List, boolean)} does. A node whose metadata
+   * cannot be decoded exists too: it is left alone, logged at ERROR.
    *
-   * @param servedEpochs the epochs the node serves, for the logs only
+   * @param servedEpochs the epochs the node serves, for the logs only; empty when unknown
+   * @throws IllegalStateException when this transaction has deleted the node of {@code blockRoot}
    */
   void writeNode(
       final Bytes32 blockRoot,
       final BeaconState state,
-      final String servedEpochs,
+      final Optional<String> servedEpochs,
       final int level,
       final List<Bytes32> ancestorCheckpointRoots,
       final boolean forceSnapshot) {
     // A node that exists is left as it is: nothing of it changes, nothing is counted
     if (hasNode(blockRoot)) {
+      try {
+        reader.getMeta(blockRoot);
+      } catch (final StateDiffVerificationException e) {
+        LOG.error(
+            "Leaving the state diff node of block {} at slot {} as it is although its metadata"
+                + " cannot be decoded",
+            blockRoot,
+            state.getSlot(),
+            e);
+      }
       return;
     }
 
@@ -299,10 +321,10 @@ public class StateDiffDagTransaction {
       snapshotReason = Optional.of(SnapshotReason.NO_PARENT);
       if (!ancestorCheckpointRoots.isEmpty()) {
         LOG.warn(
-            "Writing state diff node {} at epochs {} as a snapshot: no parent node could be"
-                + " resolved from its {} ancestor checkpoint roots (previous node {})",
+            "Writing state diff node {}{} as a snapshot: no parent node could be resolved from its"
+                + " {} ancestor checkpoint roots (previous node {})",
             blockRoot,
-            servedEpochs,
+            describeEpochs(servedEpochs),
             ancestorCheckpointRoots.size(),
             prev.map(link -> link.root().toHexString()).orElse("none"));
       }
@@ -426,27 +448,46 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Deletes the nodes stored for {@code blockRoots}, releasing their supernode references. Roots
-   * without a node are ignored.
+   * Deletes the nodes stored for {@code blockRoots}, releasing their supernode references, each by
+   * the delete rule of {@link #resolveReferences}. Roots without a node, that is without metadata,
+   * are ignored: each costs one read, of its metadata.
    *
-   * <p>A node's references are those of its payload, which is read for that: its three values are
-   * deleted. A node whose payload is missing or cannot be decoded is deleted without releasing its
-   * supernode references (counted as {@code deleted_corrupt} and logged at ERROR) rather than
-   * failing the transaction: a pruned node is garbage either way, and throwing would fail every
-   * retry of the storage update that prunes it. Its supernodes keep a reference too many: a leak,
-   * never a missing supernode.
+   * <p>A node is deleted even when nothing tells its references, its reference list and its payload
+   * both unusable: it is then deleted without releasing them (counted as {@code deleted_corrupt}
+   * and logged at ERROR) rather than failing the transaction, since a pruned node is garbage either
+   * way and throwing would fail every retry of the storage update that prunes it. Its supernodes
+   * keep a reference too many: a leak, never a missing supernode.
    *
    * <p>A node this transaction wrote can be deleted too: its puts are followed by deletes of the
    * same keys, which every store resolves as deleted, and the references it added are released, so
-   * a supernode only it referenced is never stored.
+   * a supernode only it referenced is never stored. A node this transaction deleted cannot be
+   * written again in it.
    */
   public void deleteNodes(final Collection<Bytes32> blockRoots) {
     checkOpen();
     for (final Bytes32 blockRoot : blockRoots) {
       if (hasNode(blockRoot)) {
-        deleteExistingNode(blockRoot);
+        deleteExistingNode(blockRoot, reader.getRefs(blockRoot));
       }
     }
+  }
+
+  /**
+   * Deletes the node of {@code blockRoot} as {@link #deleteNodes} does if anything says there is
+   * one: its reference list or its metadata, so that a node whose metadata alone was lost is found
+   * too. Reads the reference list, then the metadata; when neither exists there is no node and the
+   * payload is not read.
+   *
+   * @return whether a node was deleted
+   */
+  public boolean deleteNodeIfStored(final Bytes32 blockRoot) {
+    checkOpen();
+    final Optional<Bytes> refs = reader.getRefs(blockRoot);
+    if (refs.isEmpty() && reader.getEncodedMeta(blockRoot).isEmpty()) {
+      return false;
+    }
+    deleteExistingNode(blockRoot, refs);
+    return true;
   }
 
   /**
@@ -454,7 +495,7 @@ public class StateDiffDagTransaction {
    * {@code encodedMeta} as the caller has just read it, so it is not read again.
    *
    * @return the bytes of the three values deleted, those of a missing payload or reference list
-   *     counted as none; reads the reference list to count it
+   *     counted as none; reads the payload to count it, which the delete itself does not need
    */
   long deleteNode(final Bytes32 blockRoot, final Bytes encodedMeta) {
     checkOpen();
@@ -465,50 +506,148 @@ public class StateDiffDagTransaction {
     if (encoded.isEmpty()) {
       return 0;
     }
-    final long refsBytes = reader.getRefs(blockRoot).map(Bytes::size).orElse(0);
-    return encoded.get().size() + deleteExistingNode(blockRoot) + refsBytes;
+    final Optional<Bytes> refs = reader.getRefs(blockRoot);
+    // Only for the byte count, outside the delete rule
+    final long payloadBytes = reader.getPayload(blockRoot).map(Bytes::size).orElse(0);
+    deleteExistingNode(blockRoot, refs);
+    return encoded.get().size() + payloadBytes + refs.map(Bytes::size).orElse(0);
   }
 
   /**
-   * Deletes the three values of the node of {@code blockRoot}, which exists, releasing the
-   * references of its payload, unless it is missing or cannot be decoded.
+   * Deletes the three values of the node of {@code blockRoot}, releasing the references {@link
+   * #resolveReferences} finds for it.
    *
-   * @return the size of the payload, 0 when it is missing
+   * @param refs the node's reference list, as read by the caller
    */
-  private int deleteExistingNode(final Bytes32 blockRoot) {
-    final Optional<Bytes> payload = reader.getPayload(blockRoot);
-    final boolean released = releaseReferencesTolerantly(blockRoot, payload);
+  private void deleteExistingNode(final Bytes32 blockRoot, final Optional<Bytes> refs) {
+    final boolean released = releaseReferences(blockRoot, refs);
     setNode(blockRoot, Optional.empty());
     updater.deleteStateDiffNode(blockRoot);
+    deletedRoots.add(blockRoot);
     if (released) {
       deletedNodes++;
-    } else {
-      deletedCorruptNodes++;
     }
-    return payload.map(Bytes::size).orElse(0);
   }
 
   /**
-   * Releases the supernode references of {@code payload}, the payload of the stored node of {@code
-   * blockRoot}, unless it is missing or cannot be decoded.
+   * Releases one reference of each supernode hash {@link #resolveReferences} finds for the node of
+   * {@code blockRoot}, if any.
    *
+   * @param refs the node's reference list, as read by the caller
    * @return whether the references were released
    */
-  private boolean releaseReferencesTolerantly(
-      final Bytes32 blockRoot, final Optional<Bytes> payload) {
+  private boolean releaseReferences(final Bytes32 blockRoot, final Optional<Bytes> refs) {
+    final Optional<List<Bytes32>> hashes = resolveReferences(blockRoot, refs);
+    hashes.ifPresent(found -> found.forEach(hash -> addRefCountDelta(hash, -1)));
+    return hashes.isPresent();
+  }
+
+  /**
+   * The delete rule: the supernode hashes the node of {@code blockRoot} holds, one reference each,
+   * as every path that deletes or replaces a node releases them.
+   *
+   * <ul>
+   *   <li>When its metadata decodes: its reference list if present and matching the checksum of the
+   *       metadata; otherwise the list rebuilt from its payload, the only payload read, if that
+   *       matches the checksum.
+   *   <li>When its metadata is missing or cannot be decoded, so there is no checksum: its reference
+   *       list if present and a whole number of hashes; otherwise the list rebuilt from its
+   *       payload, if the payload decodes.
+   * </ul>
+   *
+   * <p>A list taken from the payload counts {@code refs_rebuilt} and is logged at ERROR. When
+   * neither the list nor the payload can be used, a double fault, nothing is released: counted as
+   * {@code deleted_corrupt} and logged at ERROR. Its supernodes then keep a reference too many, a
+   * leak, but none goes below the number of stored nodes referencing it.
+   *
+   * @param refs the node's reference list, as read by the caller
+   * @return empty when nothing tells the node's references
+   */
+  private Optional<List<Bytes32>> resolveReferences(
+      final Bytes32 blockRoot, final Optional<Bytes> refs) {
+    Optional<StateDiffNodeMeta> meta;
+    String metaProblem = "metadata missing";
     try {
-      StateDiffNodeRefs.hashes(
-              StateDiffNodeRefs.ofPayload(
-                  payload.orElseThrow(() -> StateDiffDag.missingPayload(blockRoot))))
-          .forEach(hash -> addRefCountDelta(hash, -1));
-      return true;
+      meta = reader.getMeta(blockRoot);
     } catch (final StateDiffVerificationException e) {
-      LOG.error(
-          "Dropping unreadable state diff node {} without releasing its supernode references",
-          blockRoot,
-          e);
-      return false;
+      meta = Optional.empty();
+      metaProblem = "metadata undecodable (" + e.getMessage() + ")";
     }
+
+    final String listProblem;
+    if (meta.isPresent()) {
+      if (refs.isPresent()
+          && isWholeHashes(refs.get())
+          && StateDiffNodeRefs.checksum(refs.get()) == meta.get().refsChecksum()) {
+        return Optional.of(StateDiffNodeRefs.hashes(refs.get()));
+      }
+      listProblem =
+          refs.isEmpty()
+              ? "reference list missing"
+              : "reference list fails the checksum of its metadata";
+    } else {
+      if (refs.isPresent() && isWholeHashes(refs.get())) {
+        LOG.error(
+            "State diff node {}: {}; releasing the references of its stored reference list"
+                + " unchecked",
+            blockRoot,
+            metaProblem);
+        return Optional.of(StateDiffNodeRefs.hashes(refs.get()));
+      }
+      listProblem =
+          metaProblem
+              + ", "
+              + refs.map(
+                      list ->
+                          "reference list of "
+                              + list.size()
+                              + " bytes not a whole number of hashes")
+                  .orElse("reference list missing");
+    }
+
+    final Optional<Bytes> payload = reader.getPayload(blockRoot);
+    final String payloadProblem;
+    if (payload.isEmpty()) {
+      payloadProblem = "payload missing";
+    } else {
+      final Optional<Bytes> rebuilt = refsOfPayload(payload.get());
+      if (rebuilt.isPresent()
+          && meta.map(m -> m.refsChecksum() == StateDiffNodeRefs.checksum(rebuilt.get()))
+              .orElse(true)) {
+        refsRebuiltNodes++;
+        LOG.error(
+            "State diff node {}: {}; releasing the references of the list rebuilt from its"
+                + " payload",
+            blockRoot,
+            listProblem);
+        return Optional.of(StateDiffNodeRefs.hashes(rebuilt.get()));
+      }
+      payloadProblem =
+          rebuilt.isEmpty()
+              ? "payload undecodable"
+              : "the list rebuilt from its payload fails the checksum of its metadata too";
+    }
+    deletedCorruptNodes++;
+    LOG.error(
+        "State diff node {}: {}, {}; releasing none of its supernode references, which keep one"
+            + " reference too many",
+        blockRoot,
+        listProblem,
+        payloadProblem);
+    return Optional.empty();
+  }
+
+  /** The canonical reference list of {@code payload}, empty when it cannot be decoded. */
+  private static Optional<Bytes> refsOfPayload(final Bytes payload) {
+    try {
+      return Optional.of(StateDiffNodeRefs.ofPayload(payload));
+    } catch (final StateDiffVerificationException e) {
+      return Optional.empty();
+    }
+  }
+
+  private static boolean isWholeHashes(final Bytes refs) {
+    return refs.size() % Bytes32.SIZE == 0;
   }
 
   /** See {@link FinalizedChainMaintenance#retainFinalizedChain}. */
@@ -524,18 +663,21 @@ public class StateDiffDagTransaction {
 
   /**
    * Rewrites the node of {@code blockRoot} as a snapshot of {@code state} at {@code level}. The
-   * supernode references of the node it replaces are released, unless its payload is missing or
-   * cannot be decoded (logged at ERROR).
+   * supernode references of the node it replaces are released by the delete rule of {@link
+   * #resolveReferences}, which counts a node whose references nothing tells as {@code
+   * deleted_corrupt}; its three values are not deleted but put over.
+   *
+   * @throws IllegalStateException when this transaction has deleted the node of {@code blockRoot}
    */
   void replaceNodeWithSnapshot(final Bytes32 blockRoot, final BeaconState state, final int level) {
     if (hasNode(blockRoot)) {
-      releaseReferencesTolerantly(blockRoot, reader.getPayload(blockRoot));
+      releaseReferences(blockRoot, reader.getRefs(blockRoot));
       // Forgotten rather than deleted, since its three values are put again below, each over its
       // key: a delete followed by a put of one key in one batch loses the put in the in-memory
       // store, which applies its deletes last (RocksDB and LevelDB apply a batch in order)
       setNode(blockRoot, Optional.empty());
     }
-    writeNode(blockRoot, state, "unknown (repair)", level, List.of(), true);
+    writeNode(blockRoot, state, Optional.empty(), level, List.of(), true);
   }
 
   /**
@@ -635,6 +777,9 @@ public class StateDiffDagTransaction {
     for (int i = 0; i < deletedCorruptNodes; i++) {
       metrics.onNodeDeletedCorrupt();
     }
+    for (int i = 0; i < refsRebuiltNodes; i++) {
+      metrics.onNodeRefsRebuilt();
+    }
     writtenNodes.forEach(this::recordWritten);
     for (int i = 0; i < anchorsCreatedLate; i++) {
       metrics.onAnchorCreatedLate();
@@ -669,11 +814,10 @@ public class StateDiffDagTransaction {
     if (LOG.isDebugEnabled()) {
       final DiffSectionSizes sections = node.sections();
       LOG.debug(
-          "Wrote state diff node {} for epochs {} at level {} as {}: {} bytes, section bytes"
-              + " leaves {}, supernodes {}, patches {}, zeroed {}, copied {}, deltas {} ({}"
-              + " compressed)",
+          "Wrote state diff node {}{} at level {} as {}: {} bytes, section bytes leaves {},"
+              + " supernodes {}, patches {}, zeroed {}, copied {}, deltas {} ({} compressed)",
           blockRoot,
-          node.servedEpochs(),
+          describeEpochs(node.servedEpochs()),
           meta.level(),
           node.snapshotReason().map(reason -> "snapshot (" + reason.label() + ")").orElse("diff"),
           node.storedBytes(),
@@ -699,8 +843,22 @@ public class StateDiffDagTransaction {
         phase.description);
   }
 
-  /** Puts the three values of a node, each over its key. */
+  /** The served epochs for a log line, nothing when they are unknown. */
+  private static String describeEpochs(final Optional<String> servedEpochs) {
+    return servedEpochs.map(epochs -> " for epochs " + epochs).orElse("");
+  }
+
+  /**
+   * Puts the three values of a node, each over its key.
+   *
+   * @throws IllegalStateException when this transaction has sent the deletion of that node
+   */
   private void putNode(final Bytes32 blockRoot, final NodeValues values) {
+    checkState(
+        !deletedRoots.contains(blockRoot),
+        "Cannot write state diff node %s: this transaction has deleted it, and a delete and a put"
+            + " of one key in one batch are refused",
+        blockRoot);
     setNode(blockRoot, Optional.of(values));
     updater.putStateDiffNode(blockRoot, values.meta(), values.payload(), values.refs());
   }
@@ -826,13 +984,13 @@ public class StateDiffDagTransaction {
   /**
    * A node written in this transaction.
    *
-   * @param servedEpochs the epochs the node serves, for the logs only
+   * @param servedEpochs the epochs the node serves, for the logs only; empty when unknown
    * @param storedBytes the bytes of its three values together
    */
   private record WrittenNode(
       BeaconState state,
       StateDiffNodeMeta meta,
-      String servedEpochs,
+      Optional<String> servedEpochs,
       Optional<SnapshotReason> snapshotReason,
       int storedBytes,
       DiffSectionSizes sections,
