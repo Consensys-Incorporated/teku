@@ -10,6 +10,7 @@ dependencies {
 	implementation project(':infrastructure:bls')
 	implementation project(':infrastructure:bytes')
 	implementation project(':infrastructure:collections')
+	implementation project(':infrastructure:crypto')
 	implementation project(':infrastructure:events')
 	implementation project(':infrastructure:exceptions')
 	implementation project(':infrastructure:io')
@@ -36,7 +37,6 @@ dependencies {
 
 	testImplementation testFixtures(project(':beacon:pow'))
 	testImplementation testFixtures(project(':infrastructure:bls'))
-	testImplementation project(':infrastructure:crypto')
 	testImplementation project(':infrastructure:state-diff')
 	testImplementation testFixtures(project(':infrastructure:metrics'))
 	testImplementation testFixtures(project(':infrastructure:ssz'))
