@@ -509,11 +509,6 @@ public class StateDiffDag {
     return new StateDiffDagTransaction(this, dao, updater);
   }
 
-  /** Publishes the window start of a database opened with one, which transactions then update. */
-  public void recordWindowStart(final UInt64 epoch) {
-    metrics.onWindowStart(epoch);
-  }
-
   DiffLevels levels() {
     return levels;
   }
@@ -728,8 +723,8 @@ public class StateDiffDag {
 
   /**
    * Loads as much of the chain from {@code blockRoot} towards its snapshot as can be read: stops
-   * before a missing or undecodable node instead of failing. For the retention of an archive
-   * window, which deletes what it can of a previous chain that is broken.
+   * before a missing or undecodable node instead of failing, for a caller that deletes what it can
+   * of a chain that is broken.
    */
   List<ChainLink> loadChainPrefix(final NodeReader reader, final Bytes32 blockRoot) {
     final List<ChainLink> chain = new ArrayList<>();

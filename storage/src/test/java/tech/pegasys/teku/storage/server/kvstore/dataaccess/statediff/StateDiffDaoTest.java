@@ -181,17 +181,6 @@ class StateDiffDaoTest {
   }
 
   @Test
-  void windowStartVariableRoundTrip() {
-    assertThat(dao.getStateDiffWindowStart()).isEmpty();
-
-    update(dao, updater -> updater.setStateDiffWindowStart(UInt64.valueOf(42)));
-    assertThat(dao.getStateDiffWindowStart()).contains(UInt64.valueOf(42));
-
-    update(dao, HotUpdater::deleteStateDiffWindowStart);
-    assertThat(dao.getStateDiffWindowStart()).isEmpty();
-  }
-
-  @Test
   void deleteLatestFinalizedStateRemovesVariable() {
     update(
         dao, updater -> updater.setLatestFinalizedState(dataStructureUtil.randomBeaconState(16)));
