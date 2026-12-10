@@ -557,6 +557,59 @@ class RocksDbInstanceTest {
         List.of());
   }
 
+  @Test
+  void floorEntryStaysInsideItsColumn() throws Exception {
+    // Each column is its own column family here, so this pins the floor semantics: empty below
+    // the first key, the last key above the range, empty on an empty column
+    final KvStoreColumn<UInt64, UInt64> lowerColumn =
+        KvStoreColumn.create(3, UINT64_SERIALIZER, UINT64_SERIALIZER);
+    final KvStoreColumn<UInt64, Bytes32> floorColumn =
+        KvStoreColumn.create(4, UINT64_SERIALIZER, BYTES32_SERIALIZER);
+    final KvStoreColumn<UInt64, Bytes> upperColumn =
+        KvStoreColumn.create(5, UINT64_SERIALIZER, BYTES_SERIALIZER);
+    final Bytes32 rootAt64 = Bytes32.fromHexStringLenient("0x40");
+    final Bytes32 rootAt96 = Bytes32.fromHexStringLenient("0x60");
+    try (final KvStoreAccessor floorInstance =
+        RocksDbInstanceFactory.create(
+            new StubMetricsSystem(),
+            STORAGE,
+            KvStoreConfiguration.v6SingleDefaults().withDatabaseDir(databaseDir.resolve("floor")),
+            List.of(lowerColumn, floorColumn, upperColumn),
+            List.of(),
+            List.of(),
+            List.of())) {
+      try (final KvStoreTransaction transaction = floorInstance.startTransaction()) {
+        transaction.put(lowerColumn, UInt64.valueOf(10), UInt64.ONE);
+        transaction.put(lowerColumn, UInt64.valueOf(1_000), UInt64.ONE);
+        transaction.put(upperColumn, UInt64.ZERO, Bytes.of(1));
+        transaction.put(upperColumn, UInt64.valueOf(1_000), Bytes.of(1));
+        transaction.commit();
+      }
+
+      // An empty column between two populated ones
+      assertThat(floorInstance.getFirstEntry(floorColumn)).isEmpty();
+      assertThat(floorInstance.getFloorEntry(floorColumn, UInt64.ZERO)).isEmpty();
+      assertThat(floorInstance.getFloorEntry(floorColumn, UInt64.valueOf(63))).isEmpty();
+      assertThat(floorInstance.getFloorEntry(floorColumn, UInt64.valueOf(200))).isEmpty();
+
+      try (final KvStoreTransaction transaction = floorInstance.startTransaction()) {
+        transaction.put(floorColumn, UInt64.valueOf(64), rootAt64);
+        transaction.put(floorColumn, UInt64.valueOf(96), rootAt96);
+        transaction.commit();
+      }
+
+      assertThat(floorInstance.getFloorEntry(floorColumn, UInt64.valueOf(63))).isEmpty();
+      assertThat(floorInstance.getFloorEntry(floorColumn, UInt64.valueOf(64)))
+          .contains(ColumnEntry.create(UInt64.valueOf(64), rootAt64));
+      assertThat(floorInstance.getFloorEntry(floorColumn, UInt64.valueOf(95)))
+          .contains(ColumnEntry.create(UInt64.valueOf(64), rootAt64));
+      assertThat(floorInstance.getFloorEntry(floorColumn, UInt64.valueOf(200)))
+          .contains(ColumnEntry.create(UInt64.valueOf(96), rootAt96));
+      assertThat(floorInstance.getFirstEntry(floorColumn))
+          .contains(ColumnEntry.create(UInt64.valueOf(64), rootAt64));
+    }
+  }
+
   private void flush() throws Exception {
     try (final FlushOptions flushOptions = new FlushOptions().setWaitForFlush(true)) {
       db.flush(flushOptions, columnHandle);

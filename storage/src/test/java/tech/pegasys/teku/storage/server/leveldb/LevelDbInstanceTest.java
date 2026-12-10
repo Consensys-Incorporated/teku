@@ -24,6 +24,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.Waiter.waitFor;
+import static tech.pegasys.teku.storage.server.kvstore.serialization.KvStoreSerializer.BYTES32_SERIALIZER;
+import static tech.pegasys.teku.storage.server.kvstore.serialization.KvStoreSerializer.BYTES_SERIALIZER;
 import static tech.pegasys.teku.storage.server.kvstore.serialization.KvStoreSerializer.UINT64_SERIALIZER;
 
 import java.nio.file.Path;
@@ -38,6 +40,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.stream.Stream;
+import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
 import org.iq80.leveldb.DB;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -175,6 +179,76 @@ class LevelDbInstanceTest {
     }
   }
 
+  @Test
+  void emptyValueIsReadBackAsPresent() throws Exception {
+    final KvStoreColumn<Bytes32, Bytes> firstColumn =
+        KvStoreColumn.create(2, BYTES32_SERIALIZER, BYTES_SERIALIZER);
+    final KvStoreColumn<Bytes32, Bytes> secondColumn =
+        KvStoreColumn.create(3, BYTES32_SERIALIZER, BYTES_SERIALIZER);
+    final List<KvStoreColumn<?, ?>> columns = List.of(firstColumn, secondColumn);
+    final Path databaseDir = tempDir.resolve("empty");
+    final Bytes32 key = Bytes32.fromHexStringLenient("0x01");
+    openDatabase(databaseDir, columns);
+    try (final KvStoreTransaction transaction = instance.startTransaction()) {
+      transaction.put(firstColumn, key, Bytes.EMPTY);
+      transaction.put(secondColumn, key, Bytes.EMPTY);
+      transaction.commit();
+    }
+
+    assertThat(instance.get(firstColumn, key)).contains(Bytes.EMPTY);
+    assertThat(instance.get(secondColumn, key)).contains(Bytes.EMPTY);
+
+    // Again once the values are read from disk rather than from this instance
+    instance.close();
+    openDatabase(databaseDir, columns);
+    assertThat(instance.get(firstColumn, key)).contains(Bytes.EMPTY);
+    assertThat(instance.get(secondColumn, key)).contains(Bytes.EMPTY);
+  }
+
+  @Test
+  void floorEntryStaysInsideItsColumn() {
+    // LevelDB keeps every column in one key space: the lower column's keys sort just before these
+    // and the upper column's just after
+    final KvStoreColumn<UInt64, UInt64> lowerColumn =
+        KvStoreColumn.create(2, UINT64_SERIALIZER, UINT64_SERIALIZER);
+    final KvStoreColumn<UInt64, Bytes32> column =
+        KvStoreColumn.create(3, UINT64_SERIALIZER, BYTES32_SERIALIZER);
+    final KvStoreColumn<UInt64, Bytes> upperColumn =
+        KvStoreColumn.create(4, UINT64_SERIALIZER, BYTES_SERIALIZER);
+    final Bytes32 rootAt64 = Bytes32.fromHexStringLenient("0x40");
+    final Bytes32 rootAt96 = Bytes32.fromHexStringLenient("0x60");
+    openDatabase(tempDir.resolve("floor"), List.of(lowerColumn, column, upperColumn));
+    try (final KvStoreTransaction transaction = instance.startTransaction()) {
+      transaction.put(lowerColumn, UInt64.valueOf(10), UInt64.ONE);
+      transaction.put(lowerColumn, UInt64.valueOf(1_000), UInt64.ONE);
+      transaction.put(upperColumn, UInt64.ZERO, Bytes.of(1));
+      transaction.put(upperColumn, UInt64.valueOf(1_000), Bytes.of(1));
+      transaction.commit();
+    }
+
+    // An empty column between two populated ones
+    assertThat(instance.getFirstEntry(column)).isEmpty();
+    assertThat(instance.getFloorEntry(column, UInt64.ZERO)).isEmpty();
+    assertThat(instance.getFloorEntry(column, UInt64.valueOf(63))).isEmpty();
+    assertThat(instance.getFloorEntry(column, UInt64.valueOf(200))).isEmpty();
+
+    try (final KvStoreTransaction transaction = instance.startTransaction()) {
+      transaction.put(column, UInt64.valueOf(64), rootAt64);
+      transaction.put(column, UInt64.valueOf(96), rootAt96);
+      transaction.commit();
+    }
+
+    assertThat(instance.getFloorEntry(column, UInt64.valueOf(63))).isEmpty();
+    assertThat(instance.getFloorEntry(column, UInt64.valueOf(64)))
+        .contains(ColumnEntry.create(UInt64.valueOf(64), rootAt64));
+    assertThat(instance.getFloorEntry(column, UInt64.valueOf(95)))
+        .contains(ColumnEntry.create(UInt64.valueOf(64), rootAt64));
+    assertThat(instance.getFloorEntry(column, UInt64.valueOf(200)))
+        .contains(ColumnEntry.create(UInt64.valueOf(96), rootAt96));
+    assertThat(instance.getFirstEntry(column))
+        .contains(ColumnEntry.create(UInt64.valueOf(64), rootAt64));
+  }
+
   // The tests close the streams these open
   @SuppressWarnings("MustBeClosedChecker")
   static Stream<Arguments> streamOpeners() {
@@ -184,6 +258,16 @@ class LevelDbInstanceTest {
   }
 
   private void openDatabase(final Path databaseDir) {
+    openDatabase(databaseDir, List.of(COLUMN));
+    try (final KvStoreTransaction transaction = instance.startTransaction()) {
+      for (int i = 0; i < KEY_COUNT; i++) {
+        transaction.put(COLUMN, UInt64.valueOf(i), valueFor(UInt64.valueOf(i)));
+      }
+      transaction.commit();
+    }
+  }
+
+  private void openDatabase(final Path databaseDir, final List<KvStoreColumn<?, ?>> columns) {
     assumeThat(DatabaseVersion.tryLoadLeveldbNativeLibrary())
         .describedAs("LevelDB is supported on this platform")
         .isTrue();
@@ -193,16 +277,10 @@ class LevelDbInstanceTest {
             metricsSystem,
             TekuMetricCategory.STORAGE,
             KvStoreConfiguration.v6SingleDefaults().withDatabaseDir(databaseDir),
-            List.of(COLUMN),
+            columns,
             List.of(),
             List.of(),
             List.of());
-    try (final KvStoreTransaction transaction = instance.startTransaction()) {
-      for (int i = 0; i < KEY_COUNT; i++) {
-        transaction.put(COLUMN, UInt64.valueOf(i), valueFor(UInt64.valueOf(i)));
-      }
-      transaction.commit();
-    }
   }
 
   /**
