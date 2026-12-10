@@ -581,8 +581,11 @@ class ForkChoiceModelGloas implements ForkChoiceModel {
       final boolean verifiedInvalidTransition,
       final HeadSelectionContext headSelectionContext) {
     if (status.isValid()) {
-      // Only the FULL node needs validation marking — base/EMPTY are already VALID from block
-      // import
+      // Marks this FULL node and its ancestors valid. Nodes that copied an optimistic status from
+      // an ancestor but are off this path (EMPTY variants, other branches) stay optimistic until a
+      // VALID forkchoice update on a head building on them. One is sent after every import, so in
+      // practice that is only an EL round trip and block production and attestations aren't
+      // affected.
       blockNodeIndex.getFullNode(blockRoot).ifPresent(protoArray::markNodeValid);
     } else if (status.isInvalid()) {
       // Block-root invalidation in Gloas is upstream-oriented. Exact node verdicts are handled by
