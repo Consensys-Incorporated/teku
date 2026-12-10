@@ -138,9 +138,15 @@ public class BlobSelectorFactory extends AbstractSelectorFactory<BlobSelector> {
           addMetaData(
               Optional.of(List.of()), block.getSlot(), isOptimistic, isCanonical, isFinalized));
     } else {
-      // in block order, so that the first blob found to be missing is the first one in the block
+      // Each blob once, however often it was requested: the node returns it once, and the blobs
+      // returned are counted against these. In block order, so that the first blob found to be
+      // missing is the first one in the block.
       final List<UInt64> blobIndices =
-          identifiers.stream().map(SlotAndBlockRootAndBlobIndex::getBlobIndex).sorted().toList();
+          identifiers.stream()
+              .map(SlotAndBlockRootAndBlobIndex::getBlobIndex)
+              .distinct()
+              .sorted()
+              .toList();
       final SafeFuture<List<Blob>> blobsFuture;
       if (spec.atSlot(block.getSlot()).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.FULU)) {
         blobsFuture = reconstructBlobs(block, blobIndices, isCanonical);
@@ -255,8 +261,8 @@ public class BlobSelectorFactory extends AbstractSelectorFactory<BlobSelector> {
         .thenPeek(
             blobs -> {
               if (blobs.size() < blobIndices.size()) {
-                // Blobs are reconstructed in index order, so the first one missing is the one after
-                // those returned. None is returned when the blobs cannot be reconstructed.
+                // Reconstruction yields either every blob or none. Should it ever yield only some,
+                // they are the first ones in index order, so the first one missing follows them.
                 throw blobsNotAvailable(block, blobIndices.get(blobs.size()));
               }
             });
