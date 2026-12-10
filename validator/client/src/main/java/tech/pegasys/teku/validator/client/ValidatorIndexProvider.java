@@ -15,13 +15,13 @@ package tech.pegasys.teku.validator.client;
 
 import static java.util.stream.Collectors.joining;
 
-import com.google.common.collect.Sets;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntCollection;
 import java.time.Duration;
-import java.util.Collection;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -33,6 +33,7 @@ import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
+import tech.pegasys.teku.validator.api.ValidatorTimingChannel;
 import tech.pegasys.teku.validator.client.loader.OwnedValidators;
 
 public class ValidatorIndexProvider {
@@ -42,6 +43,7 @@ public class ValidatorIndexProvider {
   private final OwnedValidators ownedValidators;
   private final ValidatorApiChannel validatorApiChannel;
   private final AsyncRunner asyncRunner;
+  private final ValidatorTimingChannel validatorTimingChannel;
   private final Map<BLSPublicKey, Integer> validatorIndicesByPublicKey = new ConcurrentHashMap<>();
 
   private final AtomicBoolean requestInProgress = new AtomicBoolean(false);
@@ -50,31 +52,36 @@ public class ValidatorIndexProvider {
   public ValidatorIndexProvider(
       final OwnedValidators ownedValidators,
       final ValidatorApiChannel validatorApiChannel,
-      final AsyncRunner asyncRunner) {
+      final AsyncRunner asyncRunner,
+      final ValidatorTimingChannel validatorTimingChannel) {
     this.ownedValidators = ownedValidators;
     this.validatorApiChannel = validatorApiChannel;
     this.asyncRunner = asyncRunner;
+    this.validatorTimingChannel = validatorTimingChannel;
   }
 
+  /**
+   * Looks up the indices of all owned validators, including the known ones, so an index the beacon
+   * node got wrong is corrected by a later lookup, and the duties loaded with it are reloaded.
+   */
   public void lookupValidators() {
-    final Collection<BLSPublicKey> unknownValidators = getUnknownValidators();
-    if (unknownValidators.isEmpty()) {
+    final Set<BLSPublicKey> publicKeys = ownedValidators.getPublicKeys();
+    if (publicKeys.isEmpty()) {
       return;
     }
 
     if (!requestInProgress.compareAndSet(false, true)) {
       return;
     }
-    LOG.trace("Looking up {} unknown validators", unknownValidators.size());
+    LOG.trace("Looking up {} validators", publicKeys.size());
     validatorApiChannel
-        .getValidatorIndices(unknownValidators)
+        .getValidatorIndices(publicKeys)
         .thenCompose(
             maybeKnownValidators ->
                 maybeKnownValidators
                     .map(
                         knownValidators -> {
-                          logNewValidatorIndices(knownValidators);
-                          validatorIndicesByPublicKey.putAll(knownValidators);
+                          updateValidatorIndices(knownValidators);
                           firstSuccessfulRequest.complete(null);
                           return SafeFuture.COMPLETE;
                         })
@@ -92,16 +99,33 @@ public class ValidatorIndexProvider {
             });
   }
 
-  private Collection<BLSPublicKey> getUnknownValidators() {
-    return Sets.difference(ownedValidators.getPublicKeys(), validatorIndicesByPublicKey.keySet());
-  }
-
-  private void logNewValidatorIndices(final Map<BLSPublicKey, Integer> knownValidators) {
-    if (!knownValidators.isEmpty()) {
+  private void updateValidatorIndices(final Map<BLSPublicKey, Integer> knownValidators) {
+    final Map<BLSPublicKey, Integer> newIndices = new HashMap<>();
+    final AtomicBoolean correctedIndex = new AtomicBoolean(false);
+    knownValidators.forEach(
+        (publicKey, index) -> {
+          final Integer previousIndex = validatorIndicesByPublicKey.put(publicKey, index);
+          if (previousIndex == null) {
+            newIndices.put(publicKey, index);
+          } else if (!previousIndex.equals(index)) {
+            correctedIndex.set(true);
+            LOG.warn(
+                "Validator {} had a wrong cached index {}, updated it to {} as returned by the beacon node",
+                publicKey,
+                previousIndex,
+                index);
+          }
+        });
+    if (correctedIndex.get()) {
+      // The duties already loaded were requested with the wrong index, so reload them all, as for
+      // added validators
+      validatorTimingChannel.onValidatorsAdded();
+    }
+    if (!newIndices.isEmpty()) {
       LOG.debug(
           "Discovered new indices for validators: {}",
           () ->
-              knownValidators.entrySet().stream()
+              newIndices.entrySet().stream()
                   .map(entry -> entry.getKey().toString() + "=" + entry.getValue())
                   .collect(joining(", ")));
     }

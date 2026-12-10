@@ -35,10 +35,8 @@ the #teku channel on [Discord](https://discord.gg/teku) if you've got questions 
 ## Binary Releases
 
 Binary releases are available from the [releases page](https://github.com/Consensys-Incorporated/teku/releases).
-Binary builds that track the latest changes on the master branch are available on
-[Dockerhub](https://hub.docker.com/r/consensys/teku) using the `develop` version or as binary
-downloads ([tar.gz format](https://artifacts.consensys.net/public/teku/raw/names/teku.tar.gz/versions/develop/teku-develop.tar.gz)
-or [zip format](https://artifacts.consensys.net/public/teku/raw/names/teku.zip/versions/develop/teku-develop.zip)).
+Builds that track the latest changes on the master branch are available on
+[Dockerhub](https://hub.docker.com/r/consensys/teku) using the `develop` version.
 
 We recommend only using release versions for Mainnet, but `develop` builds are useful for testing
 the latest changes on testnets.
