@@ -14,6 +14,7 @@
 package tech.pegasys.teku.networking.eth2.gossip.waggle;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.ANNOUNCE_INTERVAL_MILLIS;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.allChunks;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.bits;
@@ -1565,6 +1566,135 @@ class AggregateTrackerTest {
   }
 
   @Test
+  void refusedRequestsToAPeerThatKnewWhatWeHoldDoNotHoldBackTheNextAnnouncement() {
+    sendPiece(peer1, aggregate, 0, true);
+    network.advance(AggregateTracker.PUSH_PHASE_MILLIS);
+    assertThat(announcementsTo(peer2)).containsExactly(bits(0));
+    assertThat(announcementsTo(peer3)).containsExactly(bits(0));
+    // Every request made of peer2 is refused, each telling it what it was told already
+    final AtomicInteger refused = new AtomicInteger();
+    network.hub.refuseFrames(
+        frame ->
+            frame.to().equals(peer2)
+                && network.util.decode(frame).request().isPresent()
+                && refused.incrementAndGet() > 0);
+    announce(peer2, bits(1), 0);
+    assertThat(refused).hasValue(1);
+    // The request is made again, and refused again, half of REQUEST_RETRY_DELAY ago
+    network.advance(AggregateTracker.REQUEST_RETRY_DELAY_MILLIS + ANNOUNCE_INTERVAL_MILLIS);
+    assertThat(refused).hasValue(2);
+
+    sendPiece(peer1, aggregate, 2, false);
+
+    // peer2 knew what we held, so there is no announcement to make again and to wait for
+    assertThat(announcementsTo(peer3)).containsExactly(bits(0), bits(0, 2));
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void aPeerThatARefusedRequestToldNothingNewIsNotToldWhatItKnowsAgain() {
+    sendPiece(peer1, aggregate, 0, true);
+    network.advance(AggregateTracker.PUSH_PHASE_MILLIS);
+    assertThat(announcementsTo(peer2)).containsExactly(bits(0));
+    // Every request made of peer2 is refused, each telling it what it was told already
+    final AtomicInteger refused = new AtomicInteger();
+    network.hub.refuseFrames(
+        frame ->
+            frame.to().equals(peer2)
+                && network.util.decode(frame).request().isPresent()
+                && refused.incrementAndGet() > 0);
+    announce(peer2, bits(1), 0);
+    assertThat(refused).hasValue(1);
+
+    // Its announcement is answered with ours only if it does not know what we hold
+    announce(peer2, bits(1), 0);
+
+    assertThat(refused).hasValue(2);
+    assertThat(announcementsTo(peer2)).containsExactly(bits(0));
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void aRefusedRequestWhileWeHoldNothingDoesNotHoldBackTheFirstAnnouncement() {
+    final List<Long> refused = new ArrayList<>();
+    network.hub.refuseFrames(
+        frame ->
+            frame.to().equals(peer1)
+                && network.util.decode(frame).request().isPresent()
+                && refused.add(network.util.decode(frame).have().orElseThrow()));
+    announce(peer1, bits(0), 0);
+    network.advance(AggregateTracker.REQUEST_DELAY_MILLIS);
+    // The request tells peer1 that we hold nothing, which is nothing to announce
+    assertThat(refused).containsExactly(0L);
+
+    sendPiece(peer2, aggregate, 0, true);
+
+    assertThat(announcementsTo(peer1)).containsExactly(bits(0));
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void aPeerThatARefusedRequestDidNotTellWhatWeHoldIsToldOnceItNoLongerHoldsEveryChunk() {
+    network.disconnect(us, peer2);
+    IntStream.range(0, 62).forEach(i -> sendPiece(peer1, aggregate, i, i == 0));
+    final long held = allChunks() & ~bits(62, 63);
+    // Past the push phase peer2 is not pushed the chunks, only told that we hold them
+    network.advance(AggregateTracker.PUSH_PHASE_MILLIS);
+    network.connect(us, peer2);
+    assertThat(announcementsTo(peer2)).containsExactly(held);
+    assertThat(chunksTo(peer2)).isEmpty();
+
+    // What we send peer2 stays in flight: chunk 0, which it asks for, and our request for chunk 62
+    network.hub.stall(peer2);
+    announce(peer2, allChunks() & ~bits(0, 63), bits(0));
+    // It sends us chunk 62 and tells us it has chunk 63: with chunk 0 in flight, it holds every
+    // chunk, and is not told that we hold chunk 62. Our request for chunk 63 tells it
+    send(
+        peer2,
+        Optional.of(network.util.metadata(allChunks() & ~bits(0), 0)),
+        Optional.of(network.util.piece(aggregate, 62, false)));
+    final long have = allChunks() & ~bits(63);
+    assertThat(sentTo(peer2))
+        .filteredOn(decoded -> decoded.request().isPresent())
+        .extracting(Decoded::have, Decoded::request)
+        .containsExactly(
+            tuple(Optional.of(held), Optional.of(bits(62))),
+            tuple(Optional.of(have), Optional.of(bits(63))));
+    // Once that request timed out, chunk 63 is requested of peer3
+    announce(peer3, bits(63), 0);
+    network.advance(
+        AggregateTracker.REQUEST_TIMEOUT_MILLIS + AggregateTracker.REQUEST_RETRY_DELAY_MILLIS);
+    assertThat(requestsTo(peer3)).containsExactly(bits(63));
+
+    // The request for chunk 63 is refused while peer2 still holds every chunk, so there is
+    // nothing to announce to it yet
+    final AtomicInteger refusedRequests = new AtomicInteger();
+    network.hub.failQueued(
+        frame ->
+            frame.to().equals(peer2)
+                && network.util.decode(frame).request().equals(Optional.of(bits(63)))
+                && refusedRequests.incrementAndGet() > 0);
+    network.pump();
+    assertThat(refusedRequests).hasValue(1);
+    // Only then chunk 0 is refused: peer2 no longer holds every chunk, and was not told that we
+    // hold chunk 62
+    final AtomicInteger refusedChunks = new AtomicInteger();
+    network.hub.failQueued(
+        frame ->
+            frame.to().equals(peer2)
+                && network.util.decode(frame).chunkIndex().isPresent()
+                && refusedChunks.incrementAndGet() > 0);
+    assertThat(refusedChunks).hasValue(1);
+    network.hub.release(peer2);
+    network.pump();
+    network.advance(AggregateTracker.REQUEST_RETRY_DELAY_MILLIS);
+
+    assertThat(chunksTo(peer2)).isEmpty();
+    assertThat(announcementsTo(peer2)).containsExactly(held, have);
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
   void anUnsubscribedTrackerListensForPeersOnlyOnceSubscribedAgain() {
     assertThat(network.hub.endpoint(us).getListenerCount()).isEqualTo(1);
 
@@ -1677,6 +1807,15 @@ class AggregateTrackerTest {
 
   private List<Decoded> framesTo(final NodeId peer) {
     return network.framesTo(peer).stream()
+        .filter(decoded -> decoded.id().equals(aggregate.id()))
+        .toList();
+  }
+
+  /** What was handed to the network for the peer, also the frames that did not reach it yet. */
+  private List<Decoded> sentTo(final NodeId peer) {
+    return network.hub.getSent().stream()
+        .filter(frame -> frame.to().equals(peer))
+        .map(network.util::decode)
         .filter(decoded -> decoded.id().equals(aggregate.id()))
         .toList();
   }

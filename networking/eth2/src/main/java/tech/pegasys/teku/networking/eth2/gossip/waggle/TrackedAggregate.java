@@ -745,6 +745,11 @@ final class TrackedAggregate {
     final Optional<Bytes> metadata =
         announce ? Optional.of(encodedMetadata(have, request)) : Optional.empty();
 
+    // Whether the frame tells the peer a have it was not told, taken before we mark it as told: a
+    // failure undoes only that
+    final boolean tellsNews =
+        announce && !(aggregatePeer.announcedTo && aggregatePeer.announced == have);
+
     final int frame = ++frames;
     if (withChunk) {
       aggregatePeer.sentTo |= bit(chunkIndex);
@@ -765,7 +770,7 @@ final class TrackedAggregate {
         .send(peerId, objectId, metadata, pieces)
         .finish(
             () -> onSendWritten(peerId, frame, chunkIndex),
-            error -> onSendFailed(peerId, frame, chunkIndex, push, request, announce, error));
+            error -> onSendFailed(peerId, frame, chunkIndex, push, request, tellsNews, error));
     return true;
   }
 
@@ -825,10 +830,11 @@ final class TrackedAggregate {
    * changed since we last told it, unless it holds every chunk.
    *
    * <p>The announcement is made again only if the peer is to be told, see {@link
-   * AggregatePeer#needsAnnouncement}: its frame carried our metadata, or it no longer holds every
-   * chunk as its frame failed and was not told what we came to have meanwhile. A request that
-   * failed to a peer that holds every chunk, or that was banned since, leaves nothing to announce,
-   * and does not hold back what the other peers are to be told.
+   * AggregatePeer#needsAnnouncement}: its frame told it a {@code have} it had not been told, or it
+   * no longer holds every chunk as its frame failed and was not told what we came to have
+   * meanwhile. A request that failed to a peer that had been told the {@code have} it carried, that
+   * holds every chunk, or that was banned since, leaves nothing to announce, and neither does one
+   * that failed while we hold no chunk: it does not hold back what the other peers are to be told.
    */
   private void onSendFailed(
       final NodeId peerId,
@@ -836,7 +842,7 @@ final class TrackedAggregate {
       final int chunkIndex,
       final boolean push,
       final long request,
-      final boolean announce,
+      final boolean toldNews,
       final Throwable error) {
     LOG.debug(
         "Unable to send a message about aggregate {} to {}: {}", id, peerId, error.getMessage());
@@ -860,10 +866,11 @@ final class TrackedAggregate {
       pushRetry |= bit(chunkIndex);
       pushRetryAt = now + REQUEST_RETRY_DELAY_MILLIS;
     }
-    if (announce) {
+    if (toldNews) {
       aggregatePeer.announcedTo = false;
     }
-    if ((announce || heldAll) && aggregatePeer.needsAnnouncement(have())) {
+    final long have = have();
+    if ((toldNews || heldAll) && have != 0 && aggregatePeer.needsAnnouncement(have)) {
       markAnnouncementPending();
       announcementRetryAt = now + REQUEST_RETRY_DELAY_MILLIS;
     }
