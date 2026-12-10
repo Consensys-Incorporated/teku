@@ -162,7 +162,9 @@ class StateDiffMetrics {
    * its reference list is missing or fails the checksum of its metadata, and its payload is
    * missing, cannot be decoded or gives a list failing that checksum too (or, with no decodable
    * metadata, its list is missing or not a whole number of hashes and its payload is missing or
-   * cannot be decoded). None of its references is released: they leak.
+   * cannot be decoded). None of its references is released: they leak. Also for such a node whose
+   * list, taken unchecked when its metadata is missing or cannot be decoded, names a supernode that
+   * has no reference left to release: that hash is skipped, the others are released.
    */
   void onNodeDeletedCorrupt() {
     nodes.labels("deleted_corrupt").inc();

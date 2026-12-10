@@ -16,7 +16,6 @@ package tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff;
 import static com.google.common.base.Preconditions.checkState;
 
 import java.util.Collection;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -28,7 +27,6 @@ import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag.ChainLink;
-import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag.NodeReader;
 
 /**
  * Anchor recovery and finalized retention of one {@link StateDiffDagTransaction}: creating the
@@ -97,21 +95,20 @@ class FinalizedChainMaintenance {
       final UInt64 anchorEpoch,
       final List<Bytes32> finalizedAncestorRoots,
       final FinalizedRetention retention) {
-    final Set<Bytes32> anchorChain =
-        checkedAnchorChain(anchorRoot, anchorState, anchorEpoch, finalizedAncestorRoots);
+    checkAnchorChain(anchorRoot, anchorState, anchorEpoch, finalizedAncestorRoots);
     switch (retention) {
       case FinalizedRetention.AnchorAndHotChains prune ->
-          retainAnchorAndHotChains(anchorChain, prune.hotRoots());
+          retainAnchorAndHotChains(anchorRoot, prune.hotRoots());
       case FinalizedRetention.History archive ->
           retainHistory(anchorRoot, archive.newlyFinalizedRoots(), archive.prunedForkRoots());
     }
   }
 
   /**
-   * The roots of the anchor's chain once the anchor has a node whose chain loads by metadata:
-   * creates the node late or repairs it as needed.
+   * Makes sure the anchor has a node whose chain loads by metadata: creates the node late or
+   * repairs it as needed. After a repair the anchor's chain is the anchor alone.
    */
-  private Set<Bytes32> checkedAnchorChain(
+  private void checkAnchorChain(
       final Bytes32 anchorRoot,
       final BeaconState anchorState,
       final UInt64 anchorEpoch,
@@ -125,9 +122,6 @@ class FinalizedChainMaintenance {
       final List<ChainLink> chain = dag.loadChain(transaction.reader(), anchorRoot);
       // Without the anchor's node, prune retention would delete every stored node
       checkState(!chain.isEmpty(), "No state diff node for the finalized anchor %s", anchorRoot);
-      final Set<Bytes32> roots = new HashSet<>();
-      chain.forEach(link -> roots.add(link.root()));
-      return roots;
     } catch (final StateDiffVerificationException e) {
       LOG.error(
           "Repairing the state diff node of the finalized anchor {} at epoch {}: {}; writing the"
@@ -138,26 +132,21 @@ class FinalizedChainMaintenance {
           e);
       transaction.recordAnchorRepaired();
       repairAnchor(anchorRoot, anchorState, anchorEpoch);
-      return Set.of(anchorRoot);
     }
   }
 
   /**
-   * Deletes every stored node outside {@code anchorChain} and the chains of {@code hotRoots}. The
-   * stored nodes and their metadata come from one scan, and the hot chains are walked over that
-   * scan: no metadata is read again, by key, for a node it returned, nor for a hot root without a
-   * node. Each node is deleted with the metadata the scan gave, by the delete rule of {@link
+   * Deletes every stored node outside the retained set of {@link StateDiffDag#retainedRoots}: the
+   * chain of {@code anchorRoot} and the chains of {@code hotRoots}. The stored nodes and their
+   * metadata come from one scan, and the chains are walked over that scan: no metadata is read
+   * again, by key, for a node it returned, nor for a hot root without a node. Each node is deleted
+   * with the metadata the scan gave, by the delete rule of {@link
    * StateDiffDagTransaction#deleteNodes}, which reads its reference list, and its payload only when
    * that list is unusable.
    */
-  private void retainAnchorAndHotChains(
-      final Set<Bytes32> anchorChain, final Set<Bytes32> hotRoots) {
+  private void retainAnchorAndHotChains(final Bytes32 anchorRoot, final Set<Bytes32> hotRoots) {
     final Map<Bytes32, Bytes> nodes = transaction.scanNodes();
-    final NodeReader scanned = new ScannedNodeReader(nodes, transaction.reader());
-    final Set<Bytes32> retained = new HashSet<>(anchorChain);
-    for (final Bytes32 hotRoot : hotRoots) {
-      dag.loadChainPrefix(scanned, hotRoot).forEach(link -> retained.add(link.root()));
-    }
+    final Set<Bytes32> retained = dag.retainedRoots(nodes, anchorRoot, hotRoots);
     nodes.forEach(
         (root, encodedMeta) -> {
           if (!retained.contains(root)) {
@@ -261,35 +250,5 @@ class FinalizedChainMaintenance {
         ancestorCheckpointRoots,
         false);
     return true;
-  }
-
-  /**
-   * The stored nodes of one scan, as the transaction would leave them, for the walks of prune
-   * retention: a root the scan did not return has no node, and its metadata is not read again.
-   * Payloads, reference lists and supernodes, which no walk reads, are read through the
-   * transaction.
-   */
-  private record ScannedNodeReader(Map<Bytes32, Bytes> nodes, NodeReader transactionReader)
-      implements NodeReader {
-
-    @Override
-    public Optional<Bytes> getEncodedMeta(final Bytes32 blockRoot) {
-      return Optional.ofNullable(nodes.get(blockRoot));
-    }
-
-    @Override
-    public Optional<Bytes> getPayload(final Bytes32 blockRoot) {
-      return transactionReader.getPayload(blockRoot);
-    }
-
-    @Override
-    public Optional<Bytes> getRefs(final Bytes32 blockRoot) {
-      return transactionReader.getRefs(blockRoot);
-    }
-
-    @Override
-    public Map<Bytes32, Bytes> loadAll(final Collection<Bytes32> hashes) {
-      return transactionReader.loadAll(hashes);
-    }
   }
 }
