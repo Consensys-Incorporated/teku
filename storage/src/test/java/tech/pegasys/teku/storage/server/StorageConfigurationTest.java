@@ -15,6 +15,8 @@ package tech.pegasys.teku.storage.server;
 
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import static org.assertj.core.api.AssertionsForInterfaceTypes.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.condition.OS.WINDOWS;
 import static tech.pegasys.teku.storage.server.StateStorageMode.ARCHIVE;
 import static tech.pegasys.teku.storage.server.StateStorageMode.MINIMAL;
 import static tech.pegasys.teku.storage.server.StateStorageMode.NOT_SET;
@@ -28,8 +30,10 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -172,6 +176,20 @@ public class StorageConfigurationTest {
 
       logCaptor.assertWarnLog("--data-storage-mode=archive");
     }
+  }
+
+  @Test
+  @DisabledOnOs(WINDOWS)
+  public void shouldIgnoreUnreadableStoredStorageModeWhenForceClearDb(@TempDir final Path dir)
+      throws IOException {
+    Files.createDirectory(dir.resolve(DB_PATH));
+    final Path storageModeFile =
+        Files.writeString(dir.resolve(STORAGE_MODE_FILENAME), ARCHIVE.name());
+    Files.setPosixFilePermissions(storageModeFile, Set.of());
+    assumeFalse(Files.isReadable(storageModeFile), "permissions are not enforced");
+
+    assertThat(storageConfigBuilder(dir).forceClearDb(true).build().getDataStorageMode())
+        .isEqualTo(MINIMAL);
   }
 
   @Test

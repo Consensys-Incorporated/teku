@@ -20,6 +20,7 @@ import static tech.pegasys.teku.storage.server.StateStorageMode.PRUNE;
 import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.STORAGE_MODE_FILENAME;
 
 import java.io.File;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Locale;
@@ -496,8 +497,9 @@ public class StorageConfiguration {
         storedMode =
             DatabaseStorageModeFileHelper.readStateStorageMode(
                 beaconDataDirectory.resolve(STORAGE_MODE_FILENAME));
-      } catch (final DatabaseStorageException e) {
-        // The file is deleted with the database, whatever it holds
+      } catch (final DatabaseStorageException | UncheckedIOException e) {
+        // Only a hint: the file is deleted with the database, even when it is invalid or
+        // unreadable, so failing to read it must not stop the database being cleared
         return;
       }
       storedMode
