@@ -161,7 +161,7 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
 
   @Override
   public Optional<Bytes> getStateDiffNode(final Bytes32 blockRoot) {
-    return db.get(schema.getColumnStateDiffNodes(), blockRoot);
+    return db.get(schema.getColumnStateDiffNodePayloads(), blockRoot);
   }
 
   @Override
@@ -192,7 +192,7 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
   @Override
   @MustBeClosed
   public Stream<ColumnEntry<Bytes32, Bytes>> streamStateDiffNodes() {
-    return db.stream(schema.getColumnStateDiffNodes());
+    return db.stream(schema.getColumnStateDiffNodePayloads());
   }
 
   @Override
@@ -1030,12 +1030,12 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
 
     @Override
     public void putStateDiffNode(final Bytes32 blockRoot, final Bytes record) {
-      transaction.put(schema.getColumnStateDiffNodes(), blockRoot, record);
+      transaction.put(schema.getColumnStateDiffNodePayloads(), blockRoot, record);
     }
 
     @Override
     public void deleteStateDiffNode(final Bytes32 blockRoot) {
-      transaction.delete(schema.getColumnStateDiffNodes(), blockRoot);
+      transaction.delete(schema.getColumnStateDiffNodePayloads(), blockRoot);
     }
 
     @Override

@@ -192,24 +192,31 @@ class StateDiffDaoTest {
   }
 
   @Test
-  void columnIdsAreFourteenFifteenThirteen() {
-    // 10 and 11 are the light client bootstrap and sync committee columns,
-    // 12 is the hot blob sidecar column of V4 databases (finalized offset 0)
-    assertThat(schema.getColumnStateDiffNodes().getId()).isEqualTo(KvStoreColumn.asColumnId(14));
+  void identifiersOfTheStateDiffLayout() {
+    assertThat(schema.getColumnStateDiffNodeMeta().getId()).isEqualTo(KvStoreColumn.asColumnId(16));
+    assertThat(schema.getColumnStateDiffNodePayloads().getId())
+        .isEqualTo(KvStoreColumn.asColumnId(14));
+    assertThat(schema.getColumnStateDiffNodeRefs().getId()).isEqualTo(KvStoreColumn.asColumnId(17));
+    assertThat(schema.getColumnStateDiffFinalizedNodesBySlot().getId())
+        .isEqualTo(KvStoreColumn.asColumnId(18));
     assertThat(schema.getColumnStateSupernodes().getId()).isEqualTo(KvStoreColumn.asColumnId(15));
     assertThat(schema.getColumnStateSupernodeRefCounts().getId())
         .isEqualTo(KvStoreColumn.asColumnId(13));
     assertThat(schema.getVariableStateDiffMode().getId())
         .isEqualTo(KvStoreVariable.asVariableId(15));
-    assertThat(schema.getVariableStateDiffWindowStart().getId())
-        .isEqualTo(KvStoreVariable.asVariableId(14));
+    assertThat(schema.getVariableStateDiffDraining().getId())
+        .isEqualTo(KvStoreVariable.asVariableId(16));
     assertThat(schema.getColumnMap())
-        .containsEntry("STATE_DIFF_NODES", schema.getColumnStateDiffNodes())
-        .containsEntry("STATE_SUPERNODES", schema.getColumnStateSupernodes())
-        .containsEntry("STATE_SUPERNODE_REFCOUNTS", schema.getColumnStateSupernodeRefCounts());
+        .containsEntry("STATE_DIFF_NODE_META", schema.getColumnStateDiffNodeMeta())
+        .containsEntry("STATE_DIFF_NODE_PAYLOADS", schema.getColumnStateDiffNodePayloads())
+        .containsEntry("STATE_DIFF_NODE_REFS", schema.getColumnStateDiffNodeRefs())
+        .containsEntry(
+            "STATE_DIFF_FINALIZED_NODES_BY_SLOT", schema.getColumnStateDiffFinalizedNodesBySlot());
     assertThat(schema.getVariableMap())
-        .containsEntry("STATE_DIFF_MODE", schema.getVariableStateDiffMode())
-        .containsEntry("STATE_DIFF_WINDOW_START", schema.getVariableStateDiffWindowStart());
+        .containsEntry("STATE_DIFF_DRAINING", schema.getVariableStateDiffDraining())
+        .doesNotContainKey("STATE_DIFF_WINDOW_START");
+    assertThat(schema.getAllVariables().stream().map(KvStoreVariable::getId))
+        .doesNotContain(KvStoreVariable.asVariableId(14));
     assertThat(schema.getAllColumns().stream().map(KvStoreColumn::getId))
         .doesNotHaveDuplicates()
         .doesNotContainAnyElementsOf(schema.getDeletedColumnIds());
@@ -220,7 +227,10 @@ class StateDiffDaoTest {
 
   @Test
   void columnsAreStaticData() {
-    assertThat(schema.getColumnStateDiffNodes().containsStaticData()).isTrue();
+    assertThat(schema.getColumnStateDiffNodeMeta().containsStaticData()).isFalse();
+    assertThat(schema.getColumnStateDiffNodePayloads().containsStaticData()).isTrue();
+    assertThat(schema.getColumnStateDiffNodeRefs().containsStaticData()).isTrue();
+    assertThat(schema.getColumnStateDiffFinalizedNodesBySlot().containsStaticData()).isFalse();
     assertThat(schema.getColumnStateSupernodes().containsStaticData()).isTrue();
     assertThat(schema.getColumnStateSupernodeRefCounts().containsStaticData()).isFalse();
   }
@@ -232,12 +242,16 @@ class StateDiffDaoTest {
     final SchemaFinalizedSnapshotStateAdapter finalizedSchema = v4Schema.asSchemaFinalized();
     // The columns stay declared: the column families of opened databases must not change
     assertThat(hotSchema.getColumnMap())
-        .containsEntry("STATE_DIFF_NODES", v4Schema.getColumnStateDiffNodes())
+        .containsEntry("STATE_DIFF_NODE_META", v4Schema.getColumnStateDiffNodeMeta())
+        .containsEntry("STATE_DIFF_NODE_PAYLOADS", v4Schema.getColumnStateDiffNodePayloads())
+        .containsEntry("STATE_DIFF_NODE_REFS", v4Schema.getColumnStateDiffNodeRefs())
+        .containsEntry(
+            "STATE_DIFF_FINALIZED_NODES_BY_SLOT", v4Schema.getColumnStateDiffFinalizedNodesBySlot())
         .containsEntry("STATE_SUPERNODES", v4Schema.getColumnStateSupernodes())
         .containsEntry("STATE_SUPERNODE_REFCOUNTS", v4Schema.getColumnStateSupernodeRefCounts());
     assertThat(hotSchema.getVariableMap())
         .containsEntry("STATE_DIFF_MODE", v4Schema.getVariableStateDiffMode())
-        .containsEntry("STATE_DIFF_WINDOW_START", v4Schema.getVariableStateDiffWindowStart());
+        .containsEntry("STATE_DIFF_DRAINING", v4Schema.getVariableStateDiffDraining());
     // The V4 hot store is opened with these ids alone (the hot adapter declares no deleted ids)
     assertThat(hotSchema.getDeletedColumnIds()).isEmpty();
     assertThat(hotSchema.getAllColumns().stream().map(KvStoreColumn::getId))

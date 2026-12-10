@@ -584,7 +584,7 @@ class StateDiffDagTest {
             invocation ->
                 invocation.getMethod().getName().equals("get")
                     && invocation.getArguments().length == 2
-                    && invocation.getArgument(0).equals(schema.getColumnStateDiffNodes()))
+                    && invocation.getArgument(0).equals(schema.getColumnStateDiffNodePayloads()))
         .map(invocation -> invocation.getArgument(1))
         .toList();
   }
