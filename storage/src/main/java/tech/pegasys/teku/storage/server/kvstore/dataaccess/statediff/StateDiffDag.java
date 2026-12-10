@@ -53,6 +53,8 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.storage.server.StateDiffPruneReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport.CorruptNode;
+import tech.pegasys.teku.storage.server.StateDiffVerificationReport.IndexProblem;
+import tech.pegasys.teku.storage.server.StateDiffVerificationReport.NodeValueProblem;
 import tech.pegasys.teku.storage.server.kvstore.ColumnEntry;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao;
 
@@ -209,57 +211,58 @@ public class StateDiffDag {
   }
 
   /**
-   * Checks the stored DAG: recounts the supernode references of every stored node against the
-   * stored counts and supernodes, checks that the content of every referenced supernode hashes to
-   * the hash it is stored under, checks that the parent of every node other than a snapshot is
-   * stored, reconstructs the state of the finalized checkpoint, and lists the decodable nodes
+   * Checks the stored DAG: the three values of every node, the supernode references of every stored
+   * node, recounted from its payload, against the stored counts and supernodes, that the content of
+   * every referenced supernode hashes to the hash it is stored under, that the parent of every node
+   * other than a snapshot is stored, every entry of the slot index against the node it names, and
+   * the draining marker; reconstructs the state of the finalized checkpoint, and lists the nodes
    * outside the reconstruction chains of the nodes {@code retentionSeeds} selects. Reads every node
    * and supernode, so it is meant for offline use.
    *
-   * @param retentionSeeds selects, from the roots of the decodable stored nodes, those the
-   *     finalized retention keeps for themselves; empty when the retained nodes are not defined
+   * <p>Streams the metadata column once, reading the payload and the reference list of each node by
+   * key while it is visited, then the keys of the payload column, then the reference list column,
+   * of which only the keys are used, then the counts, the supernode hashes and the slot index,
+   * reading the metadata each index entry names by key; each stream is closed before the next
+   * opens. Holds one payload at a time and reads each once; holds no reference list beyond its
+   * node's visit or its stream entry.
+   *
+   * @param retentionSeeds selects, from the roots of the stored nodes that are not corrupt, those
+   *     the finalized retention keeps for themselves; empty when the retained nodes are not defined
    */
   public StateDiffVerificationReport verify(
       final KvStoreCombinedDao dao,
       final Function<Set<Bytes32>, Optional<Set<Bytes32>>> retentionSeeds) {
-    final Map<Bytes32, Long> referencingNodes = new HashMap<>();
-    // One referencing entry per hash, with the slot of its node: what hashing the content needs
-    final Map<Bytes32, SupernodeReference> supernodeReferences = new HashMap<>();
-    final Map<Bytes32, Bytes32> parentRoots = new HashMap<>();
-    final Set<Bytes32> nodeRoots = new HashSet<>();
-    final Set<Bytes32> decodedRoots = new HashSet<>();
-    final List<CorruptNode> corruptNodes = new ArrayList<>();
+    final NodeScan scan = new NodeScan();
     try (final Stream<ColumnEntry<Bytes32, Bytes>> nodes = dao.streamStateDiffNodeMeta()) {
-      nodes.forEach(
-          entry -> {
-            final Bytes32 root = entry.getKey();
-            nodeRoots.add(root);
-            final StateDiffNodeMeta meta;
-            final List<SupernodeEntry> supernodes;
-            try {
-              meta = StateDiffNodeMetaCodec.decode(entry.getValue());
-              // Counted from the payload, as a reconstruction reads it; only the entries are kept
-              supernodes =
-                  TreeDiffCodec.supernodeEntries(
-                      dao.getStateDiffNodePayload(root).orElseThrow(() -> missingPayload(root)));
-            } catch (final StateDiffVerificationException | IllegalArgumentException e) {
-              corruptNodes.add(new CorruptNode(root, e.getMessage()));
-              return;
-            }
-            decodedRoots.add(root);
-            if (!meta.snapshot()) {
-              parentRoots.put(root, meta.parentNodeRoot());
-            }
-            final Set<Bytes32> hashes = new HashSet<>();
-            for (final SupernodeEntry supernode : supernodes) {
-              if (hashes.add(supernode.hash())) {
-                referencingNodes.merge(supernode.hash(), 1L, Long::sum);
-                supernodeReferences.putIfAbsent(
-                    supernode.hash(), new SupernodeReference(meta.stateSlot(), supernode));
-              }
-            }
-          });
+      nodes.forEach(entry -> scan.visit(dao, entry.getKey(), entry.getValue()));
     }
+    final Set<Bytes32> nodeRoots = scan.nodeRoots;
+    final List<NodeValueProblem> nodeValueProblems = scan.nodeValueProblems;
+    // The values a lost metadata left behind
+    try (final Stream<Bytes32> payloadRoots = dao.streamStateDiffNodePayloadRoots()) {
+      payloadRoots
+          .filter(root -> !nodeRoots.contains(root))
+          .forEach(
+              root ->
+                  nodeValueProblems.add(
+                      new NodeValueProblem(root, NodeValueProblem.Kind.PAYLOAD_WITHOUT_METADATA)));
+    }
+    try (final Stream<ColumnEntry<Bytes32, Bytes>> refLists = dao.streamStateDiffNodeRefs()) {
+      refLists
+          .map(ColumnEntry::getKey)
+          .filter(root -> !nodeRoots.contains(root))
+          .forEach(
+              root ->
+                  nodeValueProblems.add(
+                      new NodeValueProblem(root, NodeValueProblem.Kind.REFS_WITHOUT_METADATA)));
+    }
+    nodeValueProblems.sort(
+        Comparator.comparing(NodeValueProblem::root).thenComparing(NodeValueProblem::kind));
+    final Map<Bytes32, Long> referencingNodes = scan.referencingNodes;
+    final Map<Bytes32, SupernodeReference> supernodeReferences = scan.supernodeReferences;
+    final Map<Bytes32, Bytes32> parentRoots = scan.parentRoots;
+    final Set<Bytes32> decodedRoots = scan.decodedRoots;
+    final List<CorruptNode> corruptNodes = scan.corruptNodes;
     corruptNodes.sort(Comparator.comparing(CorruptNode::root));
     final Map<Bytes32, UInt64> storedCounts = new HashMap<>();
     try (final Stream<ColumnEntry<Bytes32, UInt64>> counts = dao.streamStateSupernodeRefCounts()) {
@@ -341,6 +344,12 @@ public class StateDiffDag {
     }
     final long anchorReconstructionMillis = (System.nanoTime() - start) / 1_000_000;
 
+    final List<IndexProblem> indexProblems = new ArrayList<>();
+    try (final Stream<ColumnEntry<UInt64, Bytes32>> index =
+        dao.streamStateDiffFinalizedNodesBySlot()) {
+      index.forEach(entry -> checkIndexEntry(dao, entry).ifPresent(indexProblems::add));
+    }
+
     return new StateDiffVerificationReport(
         nodeRoots.size(),
         storedSupernodes.size(),
@@ -357,7 +366,34 @@ public class StateDiffDag {
         anchorReconstructionError,
         retentionSeeds
             .apply(decodedRoots)
-            .map(seeds -> findUnretainedNodes(seeds, decodedRoots, parentRoots)));
+            .map(seeds -> findUnretainedNodes(seeds, decodedRoots, parentRoots)),
+        nodeValueProblems,
+        indexProblems,
+        dao.isStateDiffDraining());
+  }
+
+  /**
+   * The problem of the slot index entry {@code entry}, if any: no stored metadata under its root,
+   * or decodable metadata of another state slot. An entry naming a node whose metadata cannot be
+   * decoded has none of its own: the node is reported as corrupt.
+   */
+  private static Optional<IndexProblem> checkIndexEntry(
+      final KvStoreCombinedDao dao, final ColumnEntry<UInt64, Bytes32> entry) {
+    final UInt64 slot = entry.getKey();
+    final Bytes32 root = entry.getValue();
+    final Optional<Bytes> encodedMeta = dao.getStateDiffNodeMeta(root);
+    if (encodedMeta.isEmpty()) {
+      return Optional.of(new IndexProblem(slot, root, IndexProblem.Kind.NO_NODE));
+    }
+    final StateDiffNodeMeta meta;
+    try {
+      meta = StateDiffNodeMetaCodec.decode(encodedMeta.get());
+    } catch (final StateDiffVerificationException e) {
+      return Optional.empty();
+    }
+    return meta.stateSlot().equals(slot)
+        ? Optional.empty()
+        : Optional.of(new IndexProblem(slot, root, IndexProblem.Kind.SLOT_MISMATCH));
   }
 
   /**
@@ -828,6 +864,100 @@ public class StateDiffDag {
     return chain.stream()
         .map(link -> link.root().toHexString())
         .collect(Collectors.joining(" -> ", "[", "]"));
+  }
+
+  /**
+   * What {@link #verify} gathers from the stored metadata, visiting one node at a time: each node's
+   * payload and reference list are read by key during its visit and not kept.
+   */
+  private static class NodeScan {
+    private final Set<Bytes32> nodeRoots = new HashSet<>();
+    // The nodes that are not corrupt: the parents and the retention walks pass through them
+    private final Set<Bytes32> decodedRoots = new HashSet<>();
+    private final Map<Bytes32, Bytes32> parentRoots = new HashMap<>();
+    private final Map<Bytes32, Long> referencingNodes = new HashMap<>();
+    // One referencing entry per hash, with the slot of its node: what hashing the content needs
+    private final Map<Bytes32, SupernodeReference> supernodeReferences = new HashMap<>();
+    private final List<CorruptNode> corruptNodes = new ArrayList<>();
+    private final List<NodeValueProblem> nodeValueProblems = new ArrayList<>();
+
+    /**
+     * Visits the node of {@code root}, whose stored metadata is {@code encodedMeta}. A missing
+     * payload is a value problem, not a corruption: a node with decodable metadata and no payload
+     * still links its parent and its children, and references nothing that can be counted.
+     */
+    void visit(final KvStoreCombinedDao dao, final Bytes32 root, final Bytes encodedMeta) {
+      nodeRoots.add(root);
+      Optional<String> corruption = Optional.empty();
+      Optional<StateDiffNodeMeta> meta = Optional.empty();
+      try {
+        meta = Optional.of(StateDiffNodeMetaCodec.decode(encodedMeta));
+      } catch (final StateDiffVerificationException | IllegalArgumentException e) {
+        corruption = Optional.of(e.getMessage());
+      }
+      // Counted from the payload, as a reconstruction reads it; only the entries are kept
+      final Optional<Bytes> payload = dao.getStateDiffNodePayload(root);
+      Optional<List<SupernodeEntry>> supernodes = Optional.empty();
+      if (payload.isEmpty()) {
+        nodeValueProblems.add(new NodeValueProblem(root, NodeValueProblem.Kind.NO_PAYLOAD));
+      } else {
+        try {
+          supernodes = Optional.of(TreeDiffCodec.supernodeEntries(payload.get()));
+        } catch (final IllegalArgumentException e) {
+          corruption = corruption.or(() -> Optional.of(e.getMessage()));
+        }
+      }
+      checkRefs(root, dao.getStateDiffNodeRefs(root), meta, supernodes);
+      if (corruption.isPresent()) {
+        corruptNodes.add(new CorruptNode(root, corruption.get()));
+        return;
+      }
+      final StateDiffNodeMeta decoded = meta.orElseThrow();
+      decodedRoots.add(root);
+      if (!decoded.snapshot()) {
+        parentRoots.put(root, decoded.parentNodeRoot());
+      }
+      supernodes.ifPresent(entries -> count(decoded, entries));
+    }
+
+    /**
+     * Checks the reference list {@code refs} of the node of {@code root} against the checksum of
+     * its metadata and against the hashes of its payload, each when it decodes.
+     */
+    private void checkRefs(
+        final Bytes32 root,
+        final Optional<Bytes> refs,
+        final Optional<StateDiffNodeMeta> meta,
+        final Optional<List<SupernodeEntry>> supernodes) {
+      if (refs.isEmpty()) {
+        nodeValueProblems.add(new NodeValueProblem(root, NodeValueProblem.Kind.NO_REFS));
+        return;
+      }
+      if (meta.isPresent() && StateDiffNodeRefs.checksum(refs.get()) != meta.get().refsChecksum()) {
+        nodeValueProblems.add(
+            new NodeValueProblem(root, NodeValueProblem.Kind.REFS_CHECKSUM_MISMATCH));
+      }
+      // The canonical list of the payload's hashes, as StateDiffNodeRefs.ofPayload builds it
+      if (supernodes.isPresent()
+          && !StateDiffNodeRefs.canonical(
+                  supernodes.get().stream().map(SupernodeEntry::hash).toList())
+              .equals(refs.get())) {
+        nodeValueProblems.add(
+            new NodeValueProblem(root, NodeValueProblem.Kind.REFS_DIFFER_FROM_PAYLOAD));
+      }
+    }
+
+    /** Counts one reference to each distinct supernode of {@code entries}. */
+    private void count(final StateDiffNodeMeta meta, final List<SupernodeEntry> entries) {
+      final Set<Bytes32> hashes = new HashSet<>();
+      for (final SupernodeEntry supernode : entries) {
+        if (hashes.add(supernode.hash())) {
+          referencingNodes.merge(supernode.hash(), 1L, Long::sum);
+          supernodeReferences.putIfAbsent(
+              supernode.hash(), new SupernodeReference(meta.stateSlot(), supernode));
+        }
+      }
+    }
   }
 
   /** A link of a chain: the root of a node and its decoded metadata. */
