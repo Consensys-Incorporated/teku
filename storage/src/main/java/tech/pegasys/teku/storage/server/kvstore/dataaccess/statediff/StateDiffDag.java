@@ -183,6 +183,42 @@ public class StateDiffDag {
     }
   }
 
+  /**
+   * Reconstructs the state of the node stored for {@code blockRoot} as {@link
+   * #reconstruct(KvStoreCombinedDao, Bytes32)} does, but neither counts nor logs a failure: the
+   * caller reports it with {@link #reportVerificationFailure} or {@link
+   * #reportReconstructionFailure} once it knows the failure stands. For a read that drops a failure
+   * seen while a finalization changed the nodes under it, which is no fault of the stored DAG.
+   *
+   * @return empty when there is no node for {@code blockRoot}
+   * @throws StateDiffVerificationException as {@link #reconstruct(KvStoreCombinedDao, Bytes32)}
+   *     does, uncounted
+   */
+  public Optional<BeaconState> reconstructUnreported(
+      final KvStoreCombinedDao dao, final Bytes32 blockRoot) {
+    return reconstructChainUnreported(new CommittedNodeReader(dao), blockRoot, NO_KNOWN_TREES)
+        .map(ReconstructedNode::state);
+  }
+
+  /**
+   * Counts a failure of {@link #reconstructUnreported} that the caller keeps and raises, as {@link
+   * #reconstruct(KvStoreCombinedDao, Bytes32)} counts its own.
+   */
+  public void reportVerificationFailure() {
+    metrics.onVerificationFailure();
+  }
+
+  /**
+   * Counts and logs a failure of {@link #reconstructUnreported} that the caller keeps and answers
+   * as no state, as {@link #reconstructOrEmpty} does with its own: logged at ERROR at most once a
+   * minute, with the count of the failures not logged since.
+   */
+  public void reportReconstructionFailure(
+      final Bytes32 blockRoot, final StateDiffVerificationException e) {
+    metrics.onVerificationFailure();
+    logReconstructionFailure(blockRoot, e);
+  }
+
   /** Logs a reconstruction failure at most once per interval, counting the others. */
   private void logReconstructionFailure(
       final Bytes32 blockRoot, final StateDiffVerificationException e) {
@@ -689,35 +725,43 @@ public class StateDiffDag {
       final NodeReader reader,
       final Bytes32 blockRoot,
       final Function<Bytes32, Optional<TreeNode>> knownTrees) {
-    final long start = System.nanoTime();
     try {
-      // Set by the link that ends the chain when its state tree is known
-      final AtomicReference<TreeNode> knownStartTree = new AtomicReference<>();
-      final List<ChainLink> chain =
-          loadChain(
-              reader,
-              blockRoot,
-              link -> {
-                final Optional<TreeNode> tree =
-                    knownTrees.apply(link.root()).or(() -> baseCache.find(link.root()));
-                // A cached tree of another state than the metadata's never starts a chain
-                final boolean usable =
-                    tree.map(known -> known.hashTreeRoot().equals(link.meta().stateRoot()))
-                        .orElse(false);
-                if (usable) {
-                  knownStartTree.set(tree.get());
-                }
-                return usable;
-              });
-      if (chain.isEmpty()) {
-        return Optional.empty();
-      }
-      return Optional.of(
-          applyChain(reader, blockRoot, chain, Optional.ofNullable(knownStartTree.get()), start));
+      return reconstructChainUnreported(reader, blockRoot, knownTrees);
     } catch (final StateDiffVerificationException e) {
       metrics.onVerificationFailure();
       throw e;
     }
+  }
+
+  /** {@link #reconstructChain}, without counting a failure. */
+  private Optional<ReconstructedNode> reconstructChainUnreported(
+      final NodeReader reader,
+      final Bytes32 blockRoot,
+      final Function<Bytes32, Optional<TreeNode>> knownTrees) {
+    final long start = System.nanoTime();
+    // Set by the link that ends the chain when its state tree is known
+    final AtomicReference<TreeNode> knownStartTree = new AtomicReference<>();
+    final List<ChainLink> chain =
+        loadChain(
+            reader,
+            blockRoot,
+            link -> {
+              final Optional<TreeNode> tree =
+                  knownTrees.apply(link.root()).or(() -> baseCache.find(link.root()));
+              // A cached tree of another state than the metadata's never starts a chain
+              final boolean usable =
+                  tree.map(known -> known.hashTreeRoot().equals(link.meta().stateRoot()))
+                      .orElse(false);
+              if (usable) {
+                knownStartTree.set(tree.get());
+              }
+              return usable;
+            });
+    if (chain.isEmpty()) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        applyChain(reader, blockRoot, chain, Optional.ofNullable(knownStartTree.get()), start));
   }
 
   /**
