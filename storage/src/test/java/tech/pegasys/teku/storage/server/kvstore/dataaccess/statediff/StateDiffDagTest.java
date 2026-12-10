@@ -1329,7 +1329,7 @@ class StateDiffDagTest {
   }
 
   @Test
-  void retainFinalizedChainKeepsOnlyAnchorChain() {
+  void pruneRetentionAlongOneChainKeepsTheAnchorChainAndTheNodesAboveIt() {
     buildChain(40);
     writeEpochs(0, 39);
 
@@ -1353,7 +1353,7 @@ class StateDiffDagTest {
   }
 
   @Test
-  void retainFinalizedChainReadsEachNodeValueOnce() {
+  void pruneRetentionReadsTheAnchorChainByKeyAndEveryOtherNodeFromOneScan() {
     useEmptyDb(true);
     buildChain(21);
     writeEpochs(0, 20);
@@ -1416,7 +1416,7 @@ class StateDiffDagTest {
   }
 
   @Test
-  void retainFinalizedChainDropsOldSnapshotAfterNewOne() {
+  void pruneRetentionDropsTheOldSnapshotOnceTheAnchorChainEndsAtANewOne() {
     dag = new StateDiffDag(spec, DiffLevels.of(List.of(4L, 2L, 1L)), metricsSystem);
     buildChain(10);
     writeEpochs(0, 5);
@@ -1444,7 +1444,7 @@ class StateDiffDagTest {
   }
 
   @Test
-  void retainFinalizedChainDropsNodesWhenAnchorNodeWasCreatedLate() {
+  void pruneRetentionDropsTheNodesALateAnchorNodeSkips() {
     buildChain(11);
     writeEpochs(0, 9);
     retain(5, hotAbove(5));
@@ -1476,7 +1476,7 @@ class StateDiffDagTest {
   }
 
   @Test
-  void retainFinalizedChainKeepsParentOfHotNodeWhenAnchorNodeWasCreatedLate() {
+  void pruneRetentionKeepsTheParentOfAHotNodeWhenTheAnchorNodeIsCreatedLate() {
     buildChain(7);
     writeEpochs(0, 4);
     retain(2, hotAbove(2));
@@ -1510,7 +1510,7 @@ class StateDiffDagTest {
   }
 
   @Test
-  void retainFinalizedChainKeepsParentOfHotNodeWhenCoarseAnchorNodeWasCreatedLate() {
+  void pruneRetentionKeepsTheParentOfAHotNodeWhenACoarseAnchorNodeIsCreatedLate() {
     buildChain(19);
     writeEpochs(0, 15);
     retain(14, hotAbove(14));
@@ -1802,6 +1802,33 @@ class StateDiffDagTest {
 
   @Test
   void anchorWithAMissingLinkIsRepairedAsSnapshotAtItsOldLevel() {
+    final Bytes32 anchor = writeAnchorNodeAtLevelOne();
+    // The snapshot below it is lost
+    update(tx -> tx.deleteNodes(List.of(roots.get(0))));
+
+    updateLoggingOneError(
+        anchor,
+        "its chain cannot be loaded",
+        tx ->
+            tx.onAnchorFinalized(
+                anchor,
+                states.get(1),
+                epoch(48),
+                List.of(),
+                FinalizedRetention.anchorAndHotChains(Set.of())));
+
+    assertThat(nodeCount("anchor_repaired")).isEqualTo(1);
+    assertThat(nodeCount("anchor_created_late")).isZero();
+    final StateDiffNodeMeta repaired = meta(anchor);
+    assertThat(repaired.snapshot()).isTrue();
+    // The level of the node it replaces: neither the finest level nor that of epoch 48
+    assertThat(repaired.level()).isEqualTo(1);
+    assertReconstructs(anchor, states.get(1));
+    assertDagConsistent();
+  }
+
+  @Test
+  void anchorCreatedLateWithAMissingLinkIsRepairedAtTheFinestLevelItWasWrittenAt() {
     buildChain(17);
     writeEpochs(0, 15);
     final int finestLevel = dag.levels().levelCount() - 1;
@@ -1843,43 +1870,60 @@ class StateDiffDagTest {
 
   @Test
   void anchorWithUndecodableMetadataIsRepairedAtTheLevelOfItsEpoch() {
-    buildChain(17);
-    writeEpochs(0, 15);
-    final int finestLevel = dag.levels().levelCount() - 1;
-    final int levelOfEpoch16 = dag.levels().maxLevelInRange(epoch(16), epoch(16));
-    assertThat(levelOfEpoch16).isEqualTo(2).isNotEqualTo(finestLevel);
-    // The node of epoch 16 created late, at the finest level; then its metadata becomes undecodable
-    update(tx -> tx.ensureNode(roots.get(16), states.get(16), epoch(16), ancestorsBefore(16)));
-    assertThat(meta(roots.get(16)).level()).isEqualTo(finestLevel);
-    corruptMeta(roots.get(16));
+    final Bytes32 anchor = writeAnchorNodeAtLevelOne();
+    corruptMeta(anchor);
 
     try (final LogCaptor logCaptor = LogCaptor.forClass(FinalizedChainMaintenance.class)) {
       update(
           tx ->
               tx.onAnchorFinalized(
-                  roots.get(16),
-                  states.get(16),
-                  epoch(16),
-                  ancestorsBefore(16),
+                  anchor,
+                  states.get(1),
+                  epoch(48),
+                  List.of(roots.get(0)),
                   FinalizedRetention.history(List.of(), List.of())));
 
       assertThat(logCaptor.getErrorLogs())
           .anySatisfy(
               log ->
                   assertThat(log)
-                      .contains(roots.get(16).toHexString())
+                      .contains(anchor.toHexString())
                       .contains("its stored node cannot be decoded"));
     }
 
     assertThat(nodeCount("anchor_repaired")).isEqualTo(1);
     assertThat(nodeCount("anchor_created_late")).isZero();
-    final StateDiffNodeMeta repaired = meta(roots.get(16));
+    final StateDiffNodeMeta repaired = meta(anchor);
     assertThat(repaired.snapshot()).isTrue();
-    assertThat(repaired.level()).isEqualTo(levelOfEpoch16);
-    assertStoredEpochs(range(0, 16));
-    assertThat(indexEntries()).containsExactly(entry(states.get(16).getSlot(), roots.get(16)));
-    assertReconstructs(16);
+    // The level of epoch 48: neither the old node's level, which cannot be read, nor the finest
+    assertThat(repaired.level()).isEqualTo(2);
+    assertStoredEpochs(range(0, 1));
+    assertThat(indexEntries()).containsExactly(entry(states.get(1).getSlot(), anchor));
+    assertReconstructs(anchor, states.get(1));
     assertDagConsistent();
+  }
+
+  /**
+   * Writes the snapshot of epoch 0 and, under the root of epoch 1, a node serving epochs 48 to 64
+   * that diffs against it: a stored node at level 1, which is neither the finest level, 3, nor the
+   * level of epoch 48, 2.
+   */
+  private Bytes32 writeAnchorNodeAtLevelOne() {
+    buildChain(2);
+    writeEpochs(0, 0);
+    final DiffLevels levels = dag.levels();
+    assertThat(levels.levelCount() - 1).isEqualTo(3);
+    assertThat(levels.maxLevelInRange(epoch(48), epoch(64))).isEqualTo(1);
+    assertThat(levels.maxLevelInRange(epoch(48), epoch(48))).isEqualTo(2);
+    final Bytes32 anchor = roots.get(1);
+    update(
+        tx ->
+            tx.writeNode(
+                anchor, states.get(1), epoch(48), epoch(64), List.of(roots.get(0)), false));
+    final StateDiffNodeMeta stored = meta(anchor);
+    assertThat(stored.level()).isEqualTo(1);
+    assertThat(stored.parentNodeRoot()).isEqualTo(roots.get(0));
+    return anchor;
   }
 
   @Test
@@ -2268,7 +2312,7 @@ class StateDiffDagTest {
   }
 
   @Test
-  void retainFinalizedChainDeletesCorruptCandidateWithoutRepair() {
+  void pruneRetentionDeletesANodeWhoseReferencesNothingTellsWithoutRepair() {
     buildChain(22);
     writeEpochs(0, 21);
     retain(5, hotAbove(5));
@@ -2747,7 +2791,7 @@ class StateDiffDagTest {
   }
 
   @Test
-  void retainAllKeepsEverything() {
+  void historyRetentionKeepsEveryNode() {
     buildChain(21);
     writeEpochs(0, 20);
 
@@ -2763,6 +2807,8 @@ class StateDiffDagTest {
     writeEpochs(0, 20);
     final long written = nodeCount("written");
     final List<Bytes32> pruneAnchorChain = dag.reconstructionChain(dao, roots.get(18));
+    // Most hot blocks have no node
+    final Bytes32 hotWithoutNode = dataStructureUtil.randomBytes32();
     clearInvocations(db);
 
     // Prune mode: nodes 1 to 15 leave the retained set
@@ -2773,7 +2819,19 @@ class StateDiffDagTest {
                 states.get(18),
                 epoch(18),
                 ancestorsBefore(18),
-                FinalizedRetention.anchorAndHotChains(rootsOf(Set.of(19, 20)))));
+                FinalizedRetention.anchorAndHotChains(
+                    union(rootsOf(Set.of(19, 20)), Set.of(hotWithoutNode)))));
+
+    // A hot root without a node is read by key from no column
+    final List<Object> keysRead =
+        mockingDetails(db).getInvocations().stream()
+            .filter(
+                invocation ->
+                    invocation.getMethod().getName().equals("get")
+                        && invocation.getArguments().length == 2)
+            .map(invocation -> invocation.getArguments()[1])
+            .toList();
+    assertThat(keysRead).isNotEmpty().doesNotContain(hotWithoutNode);
 
     assertThat(valueReads(db, schema.getColumnStateDiffNodePayloads())).isEmpty();
     // The anchor's chain by key, each metadata once; the other metadata from one stream
@@ -2921,6 +2979,72 @@ class StateDiffDagTest {
     assertThat(nodeCount("deleted")).isEqualTo(1);
     assertStoredEpochs(range(0, 5));
     assertReconstructs(5);
+    assertDagConsistent();
+  }
+
+  @Test
+  void historyRetentionKeepsANewlyFinalizedNodeAlsoGivenAsAPrunedFork() {
+    buildChain(6);
+    writeEpochs(0, 5);
+
+    try (final LogCaptor logCaptor = LogCaptor.forClass(FinalizedChainMaintenance.class)) {
+      update(
+          tx ->
+              tx.onAnchorFinalized(
+                  roots.get(4),
+                  states.get(4),
+                  epoch(4),
+                  ancestorsBefore(4),
+                  FinalizedRetention.history(
+                      List.of(roots.get(3)), List.of(roots.get(3), roots.get(5)))));
+
+      assertThat(logCaptor.getErrorLogs())
+          .singleElement()
+          .satisfies(
+              log ->
+                  assertThat(log)
+                      .contains(roots.get(3).toHexString())
+                      .contains("both as a pruned fork block and as finalized"));
+    }
+
+    // Node 3 stays stored and indexed; node 5, a pruned fork only, is deleted
+    assertStoredEpochs(range(0, 4));
+    assertThat(indexEntries())
+        .containsExactly(
+            entry(states.get(3).getSlot(), roots.get(3)),
+            entry(states.get(4).getSlot(), roots.get(4)));
+    assertThat(nodeCount("deleted")).isEqualTo(1);
+    assertDagConsistent();
+  }
+
+  @Test
+  void historyRetentionKeepsTheAnchorNodeAlsoGivenAsAPrunedFork() {
+    buildChain(5);
+    writeEpochs(0, 4);
+
+    try (final LogCaptor logCaptor = LogCaptor.forClass(FinalizedChainMaintenance.class)) {
+      update(
+          tx ->
+              tx.onAnchorFinalized(
+                  roots.get(4),
+                  states.get(4),
+                  epoch(4),
+                  ancestorsBefore(4),
+                  FinalizedRetention.history(List.of(), List.of(roots.get(4)))));
+
+      assertThat(logCaptor.getErrorLogs())
+          .singleElement()
+          .satisfies(
+              log ->
+                  assertThat(log)
+                      .contains(roots.get(4).toHexString())
+                      .contains("both as a pruned fork block and as finalized"));
+    }
+
+    assertStoredEpochs(range(0, 4));
+    assertThat(indexEntries()).containsExactly(entry(states.get(4).getSlot(), roots.get(4)));
+    assertThat(nodeCount("deleted")).isZero();
+    assertReconstructs(4);
     assertDagConsistent();
   }
 

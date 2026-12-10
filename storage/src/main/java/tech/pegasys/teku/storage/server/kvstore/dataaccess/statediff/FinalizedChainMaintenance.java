@@ -16,6 +16,7 @@ package tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff;
 import static com.google.common.base.Preconditions.checkState;
 
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -158,15 +159,17 @@ class FinalizedChainMaintenance {
   /**
    * Puts the anchor and each of {@code newlyFinalizedRoots} that has a node in the slot index, then
    * deletes the nodes of {@code prunedForkRoots}, each probed by its reference list and metadata.
+   *
+   * <p>A pruned fork root that is also the anchor or a newly finalized root is a contradiction in
+   * the inputs: its node is left stored, and indexed, and the root is logged at ERROR, rather than
+   * deleting the anchor's node or leaving an index entry that names no node.
    */
   private void retainHistory(
       final Bytes32 anchorRoot,
       final Collection<Bytes32> newlyFinalizedRoots,
       final Collection<Bytes32> prunedForkRoots) {
-    checkState(
-        transaction.indexFinalizedNode(anchorRoot),
-        "No state diff node for the finalized anchor %s",
-        anchorRoot);
+    final boolean anchorIndexed = transaction.indexFinalizedNode(anchorRoot);
+    checkState(anchorIndexed, "No state diff node for the finalized anchor %s", anchorRoot);
     for (final Bytes32 root : newlyFinalizedRoots) {
       if (root.equals(anchorRoot)) {
         continue;
@@ -181,7 +184,19 @@ class FinalizedChainMaintenance {
             e);
       }
     }
-    prunedForkRoots.forEach(transaction::deleteNodeIfStored);
+    final Set<Bytes32> finalizedRoots = new HashSet<>(newlyFinalizedRoots);
+    finalizedRoots.add(anchorRoot);
+    for (final Bytes32 root : prunedForkRoots) {
+      if (finalizedRoots.contains(root)) {
+        LOG.error(
+            "Not deleting the state diff node of block {}: it is given both as a pruned fork block"
+                + " and as finalized by the move to anchor {}; keeping it",
+            root,
+            anchorRoot);
+        continue;
+      }
+      transaction.deleteNodeIfStored(root);
+    }
   }
 
   /**
@@ -224,11 +239,11 @@ class FinalizedChainMaintenance {
    * is repaired from the state at hand. Nothing else of the node is checked here: neither its
    * payload nor its parent chain is read.
    *
-   * <p>A node written here is written late, after nodes of later epochs may already diff against
-   * its ancestors. It is therefore written at the finest level whatever its epoch: its parent is
-   * its previous node, so its reconstruction chain contains the previous node's, and with it every
-   * node a later node may depend on. Coarse nodes written later walk past it through parent
-   * pointers.
+   * <p>A node written here is written late, after nodes of later epochs may already have been
+   * written against its ancestors. It is written at the finest level whatever its epoch, so that
+   * its parent is its previous node, the nearest stored node of its ancestors, and its diff stays
+   * small. Coarse nodes written later walk past it through parent pointers. Retention does not
+   * depend on it: each hot node keeps its own chain.
    *
    * @return whether the node was written
    * @throws StateDiffVerificationException when the existing node's metadata cannot be decoded, or
