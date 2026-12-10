@@ -175,9 +175,9 @@ public interface KvStoreCombinedDao extends AutoCloseable {
     return Stream.empty();
   }
 
-  /** The block roots of all stored state diff DAG node payloads, without reading the payloads. */
+  /** The payloads of all state diff DAG nodes, by block root. */
   @MustBeClosed
-  default Stream<Bytes32> streamStateDiffNodePayloadRoots() {
+  default Stream<ColumnEntry<Bytes32, Bytes>> streamStateDiffNodePayloads() {
     return Stream.empty();
   }
 

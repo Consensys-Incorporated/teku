@@ -81,8 +81,10 @@ class StateDiffDaoTest {
           .containsExactlyInAnyOrder(
               ColumnEntry.create(blockRoot, meta), ColumnEntry.create(otherRoot, otherMeta));
     }
-    try (final Stream<Bytes32> payloadRoots = dao.streamStateDiffNodePayloadRoots()) {
-      assertThat(payloadRoots).containsExactlyInAnyOrder(blockRoot, otherRoot);
+    try (final Stream<ColumnEntry<Bytes32, Bytes>> payloads = dao.streamStateDiffNodePayloads()) {
+      assertThat(payloads)
+          .containsExactlyInAnyOrder(
+              ColumnEntry.create(blockRoot, payload), ColumnEntry.create(otherRoot, otherPayload));
     }
     try (final Stream<ColumnEntry<Bytes32, Bytes>> refLists = dao.streamStateDiffNodeRefs()) {
       assertThat(refLists)
@@ -366,8 +368,8 @@ class StateDiffDaoTest {
     try (final Stream<?> metas = v4Dao.streamStateDiffNodeMeta()) {
       assertThat(metas).isEmpty();
     }
-    try (final Stream<?> payloadRoots = v4Dao.streamStateDiffNodePayloadRoots()) {
-      assertThat(payloadRoots).isEmpty();
+    try (final Stream<?> payloads = v4Dao.streamStateDiffNodePayloads()) {
+      assertThat(payloads).isEmpty();
     }
     try (final Stream<?> refLists = v4Dao.streamStateDiffNodeRefs()) {
       assertThat(refLists).isEmpty();
