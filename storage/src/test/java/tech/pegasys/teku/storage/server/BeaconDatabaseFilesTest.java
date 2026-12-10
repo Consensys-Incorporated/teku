@@ -21,17 +21,21 @@ import static org.junit.jupiter.api.condition.OS.WINDOWS;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.AccessDeniedException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.io.TempDir;
+import tech.pegasys.teku.storage.server.BeaconDatabaseFiles.DatabaseLock;
 
 class BeaconDatabaseFilesTest {
 
@@ -143,40 +147,46 @@ class BeaconDatabaseFilesTest {
   }
 
   @Test
-  void findLockedDatabase_shouldBeEmptyForStaleLockFile() throws IOException {
-    Files.createDirectory(beaconDir.resolve("db"));
-    Files.createFile(beaconDir.resolve("db").resolve("LOCK"));
+  void lock_shouldHoldStaleLockFileUntilClosed() throws IOException {
+    final Path lockFile = createLockFile("db");
 
-    assertThat(BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir).findLockedDatabase())
-        .isEmpty();
+    try (DatabaseLock ignored = BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir).lock()) {
+      assertThat(isLockedByThisProcess(lockFile)).isTrue();
+    }
+    assertThat(isLockedByThisProcess(lockFile)).isFalse();
   }
 
   @Test
-  void findLockedDatabase_shouldReportHeldHotDatabaseLock() throws IOException {
+  void lock_shouldFailWhenHotDatabaseInUse() throws IOException {
     final Path lockFile = createLockFile("db");
+    final BeaconDatabaseFiles databaseFiles = BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir);
 
     try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.WRITE);
         FileLock ignored = channel.lock()) {
-      assertThat(BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir).findLockedDatabase())
-          .contains(lockFile);
+      assertThatThrownBy(databaseFiles::lock)
+          .isInstanceOf(DatabaseInUseException.class)
+          .hasMessageContaining(lockFile.toString());
     }
   }
 
   @Test
-  void findLockedDatabase_shouldReportHeldArchiveDatabaseLock() throws IOException {
-    createLockFile("db");
+  void lock_shouldReleaseHotDatabaseWhenArchiveDatabaseInUse() throws IOException {
+    final Path hotLockFile = createLockFile("db");
     final Path archiveLockFile = createLockFile("archive");
+    final BeaconDatabaseFiles databaseFiles = BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir);
 
     try (FileChannel channel = FileChannel.open(archiveLockFile, StandardOpenOption.WRITE);
         FileLock ignored = channel.lock()) {
-      assertThat(BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir).findLockedDatabase())
-          .contains(archiveLockFile);
+      assertThatThrownBy(databaseFiles::lock)
+          .isInstanceOf(DatabaseInUseException.class)
+          .hasMessageContaining(archiveLockFile.toString());
     }
+    assertThat(isLockedByThisProcess(hotLockFile)).isFalse();
   }
 
   @Test
   @DisabledOnOs(WINDOWS)
-  void findLockedDatabase_shouldFailWhenDatabaseDirectoryCannotBeSearched() throws IOException {
+  void lock_shouldFailWhenDatabaseDirectoryCannotBeSearched() throws IOException {
     final Path lockFile = createLockFile("db");
     final Path dbDir = beaconDir.resolve("db");
     final Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(dbDir);
@@ -186,7 +196,7 @@ class BeaconDatabaseFilesTest {
       final BeaconDatabaseFiles databaseFiles =
           BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir);
 
-      assertThatThrownBy(databaseFiles::findLockedDatabase)
+      assertThatThrownBy(databaseFiles::lock)
           .isInstanceOf(AccessDeniedException.class)
           .hasMessageContaining(lockFile.toString());
     } finally {
@@ -195,12 +205,54 @@ class BeaconDatabaseFilesTest {
   }
 
   @Test
-  void findLockedDatabase_shouldBeEmptyWithoutDatabase() throws IOException {
+  void lock_shouldNotCreateLockFile() throws IOException {
     Files.createDirectory(beaconDir.resolve("db"));
 
-    assertThat(BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir).findLockedDatabase())
-        .isEmpty();
-    assertThat(beaconDir.resolve("db").resolve("LOCK")).doesNotExist();
+    try (DatabaseLock ignored = BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir).lock()) {
+      assertThat(beaconDir.resolve("db").resolve("LOCK")).doesNotExist();
+    }
+  }
+
+  @Test
+  @DisabledOnOs(WINDOWS)
+  void delete_shouldKeepDatabaseLockedUntilLockIsClosed(@TempDir final Path otherDisk)
+      throws IOException {
+    // A database directory that is a link keeps its LOCK file reachable after the deletion
+    final Path target = Files.createDirectory(otherDisk.resolve("db"));
+    final Path lockFile = Files.createFile(target.resolve("LOCK"));
+    Files.createSymbolicLink(beaconDir.resolve("db"), target);
+    final BeaconDatabaseFiles databaseFiles = BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir);
+
+    try (DatabaseLock lock = databaseFiles.lock()) {
+      databaseFiles.delete(lock);
+
+      assertThat(databaseFiles.existingFiles()).isEmpty();
+      assertThat(isLockedByThisProcess(lockFile)).isTrue();
+    }
+    assertThat(isLockedByThisProcess(lockFile)).isFalse();
+  }
+
+  @Test
+  @DisabledOnOs(WINDOWS)
+  void delete_shouldReportFailedFilesButNotTheDirectoriesHoldingThem() throws IOException {
+    final Path subDir = Files.createDirectories(beaconDir.resolve("db").resolve("sub"));
+    Files.createFile(subDir.resolve("a"));
+    final Path firstFailure = Files.createFile(subDir.resolve("b"));
+    final Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(subDir);
+    Files.setPosixFilePermissions(subDir, PosixFilePermissions.fromString("r-x------"));
+    try {
+      assumeFalse(Files.isWritable(subDir), "permissions are not enforced");
+      final BeaconDatabaseFiles databaseFiles =
+          BeaconDatabaseFiles.forBeaconDataDirectory(beaconDir);
+
+      assertThatThrownBy(databaseFiles::delete)
+          .isInstanceOf(FileSystemException.class)
+          .hasMessageContaining("failed to delete 2 files")
+          .hasMessageContaining(firstFailure.toString())
+          .satisfies(e -> assertThat(e.getSuppressed()).hasSize(2));
+    } finally {
+      Files.setPosixFilePermissions(subDir, permissions);
+    }
   }
 
   @Test
@@ -210,6 +262,19 @@ class BeaconDatabaseFilesTest {
 
     Files.createDirectory(beaconDir.resolve("db"));
     assertThat(BeaconDatabaseFiles.databaseExists(beaconDir)).isTrue();
+  }
+
+  /** Whether this JVM holds a lock on the file: any other lock this JVM takes on it overlaps. */
+  private static boolean isLockedByThisProcess(final Path lockFile) throws IOException {
+    try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.WRITE)) {
+      final FileLock lock = channel.tryLock();
+      if (lock != null) {
+        lock.release();
+      }
+      return false;
+    } catch (final OverlappingFileLockException e) {
+      return true;
+    }
   }
 
   private Path createLockFile(final String databaseDirectory) throws IOException {

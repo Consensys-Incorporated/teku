@@ -22,6 +22,7 @@ import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.STORAGE_
 import java.io.File;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Optional;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -454,7 +455,12 @@ public class StorageConfiguration {
         if (forceClearDb) {
           // The existing database is deleted before it is opened, so its recorded storage mode
           // must not carry over: pick the mode as for a new node.
-          this.dataStorageMode = determineStorageDefault(false, Optional.empty(), dataStorageMode);
+          final StateStorageMode newMode =
+              determineStorageDefault(false, Optional.empty(), dataStorageMode);
+          if (dataStorageMode == NOT_SET) {
+            warnIfStoredStorageModeDropped(beaconDataDirectory, newMode);
+          }
+          this.dataStorageMode = newMode;
           return;
         }
 
@@ -481,6 +487,31 @@ public class StorageConfiguration {
           dataStorageMode = PRUNE;
         }
       }
+    }
+
+    private void warnIfStoredStorageModeDropped(
+        final Path beaconDataDirectory, final StateStorageMode newMode) {
+      final Optional<StateStorageMode> storedMode;
+      try {
+        storedMode =
+            DatabaseStorageModeFileHelper.readStateStorageMode(
+                beaconDataDirectory.resolve(STORAGE_MODE_FILENAME));
+      } catch (final DatabaseStorageException e) {
+        // The file is deleted with the database, whatever it holds
+        return;
+      }
+      storedMode
+          .filter(mode -> mode != newMode)
+          .ifPresent(
+              mode ->
+                  LOG.warn(
+                      "--force-clear-db creates the new database with data storage mode {} instead"
+                          + " of {}, the mode of the database it deletes. Set"
+                          + " --data-storage-mode={} to keep {}.",
+                      newMode.name().toLowerCase(Locale.ROOT),
+                      mode.name().toLowerCase(Locale.ROOT),
+                      mode.name().toLowerCase(Locale.ROOT),
+                      mode.name().toLowerCase(Locale.ROOT)));
     }
 
     private void validateStatePruningConfiguration() {

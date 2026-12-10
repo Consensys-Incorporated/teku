@@ -34,6 +34,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.service.serviceutils.layout.DataConfig;
@@ -158,6 +159,32 @@ public class StorageConfigurationTest {
                 .build()
                 .getDataStorageMode())
         .isEqualTo(PRUNE);
+  }
+
+  @Test
+  public void shouldWarnWhenForceClearDbDropsStoredStorageMode(@TempDir final Path dir)
+      throws IOException {
+    Files.createDirectory(dir.resolve(DB_PATH));
+    Files.writeString(dir.resolve(STORAGE_MODE_FILENAME), ARCHIVE.name());
+
+    try (LogCaptor logCaptor = LogCaptor.forClass(StorageConfiguration.Builder.class)) {
+      storageConfigBuilder(dir).forceClearDb(true).build();
+
+      logCaptor.assertWarnLog("--data-storage-mode=archive");
+    }
+  }
+
+  @Test
+  public void shouldNotWarnWhenForceClearDbIsGivenStorageMode(@TempDir final Path dir)
+      throws IOException {
+    Files.createDirectory(dir.resolve(DB_PATH));
+    Files.writeString(dir.resolve(STORAGE_MODE_FILENAME), ARCHIVE.name());
+
+    try (LogCaptor logCaptor = LogCaptor.forClass(StorageConfiguration.Builder.class)) {
+      storageConfigBuilder(dir).forceClearDb(true).dataStorageMode(PRUNE).build();
+
+      assertThat(logCaptor.getWarnLogs()).isEmpty();
+    }
   }
 
   private StorageConfiguration.Builder storageConfigBuilder(final Path beaconDataDirectory) {

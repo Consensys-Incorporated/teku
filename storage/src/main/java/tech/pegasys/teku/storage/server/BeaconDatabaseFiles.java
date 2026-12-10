@@ -24,7 +24,6 @@ import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.STORAGE_
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileSystemException;
@@ -35,8 +34,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -66,6 +68,9 @@ public class BeaconDatabaseFiles {
           DB_PATH);
 
   private static final List<String> DATABASE_DIRECTORIES = List.of(DB_PATH, ARCHIVE_PATH);
+
+  private static final boolean IS_WINDOWS =
+      System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
 
   private final Path beaconDataDirectory;
 
@@ -111,22 +116,27 @@ public class BeaconDatabaseFiles {
   }
 
   /**
-   * Checks whether a running node has the database open. RocksDB and LevelDB hold an exclusive lock
-   * on the {@code LOCK} file of every open database directory for as long as it is open, and leave
-   * the file behind when they close it.
+   * Takes the lock that RocksDB and LevelDB hold on the {@code LOCK} file of a database directory
+   * for as long as they have the database open, on every database directory that has one. While the
+   * returned lock is held, a node cannot open the database. A database leaves its {@code LOCK} file
+   * behind when it is closed; none is created here.
    *
-   * @return the {@code LOCK} file of the first database directory that is in use
+   * @throws DatabaseInUseException if a node has the database open
    * @throws AccessDeniedException if a {@code LOCK} file cannot be reached or opened, so it cannot
    *     be determined whether its database is in use
    */
-  public Optional<Path> findLockedDatabase() throws IOException {
-    for (final String databaseDirectory : DATABASE_DIRECTORIES) {
-      final Path lockFile = beaconDataDirectory.resolve(databaseDirectory).resolve(LOCK_FILENAME);
-      if (isLocked(lockFile)) {
-        return Optional.of(lockFile);
+  public DatabaseLock lock() throws IOException {
+    final List<FileChannel> channels = new ArrayList<>();
+    try {
+      for (final String databaseDirectory : DATABASE_DIRECTORIES) {
+        final Path lockFile = beaconDataDirectory.resolve(databaseDirectory).resolve(LOCK_FILENAME);
+        lockIfPresent(lockFile).ifPresent(channels::add);
       }
+    } catch (final IOException | RuntimeException e) {
+      closeAll(channels).ifPresent(e::addSuppressed);
+      throw e;
     }
-    return Optional.empty();
+    return new DatabaseLock(channels);
   }
 
   /**
@@ -141,10 +151,24 @@ public class BeaconDatabaseFiles {
   }
 
   /**
-   * Deletes a file or directory tree without following symbolic links.
+   * Deletes every database member, as {@link #delete()} does, while {@code lock} keeps nodes from
+   * opening the database: a node that starts meanwhile fails to open it instead of running on files
+   * that are being deleted. On Windows, where a file held open cannot be deleted, the lock is
+   * released first.
+   */
+  public void delete(final DatabaseLock lock) throws IOException {
+    if (IS_WINDOWS) {
+      lock.close();
+    }
+    delete();
+  }
+
+  /**
+   * Deletes a file or directory tree without following symbolic links. A directory holding a file
+   * that could not be deleted is not empty, so it is not tried.
    *
-   * @throws FileSystemException naming {@code path}, with every file that could not be deleted
-   *     attached as a suppressed exception
+   * @throws FileSystemException naming {@code path}, the number of files that could not be deleted
+   *     and the first of them, with every failure attached as a suppressed exception
    */
   private static void deleteRecursively(final Path path) throws IOException {
     final List<Path> paths;
@@ -153,40 +177,102 @@ public class BeaconDatabaseFiles {
     } catch (final UncheckedIOException e) {
       throw e.getCause();
     }
-    FileSystemException failure = null;
+    final List<IOException> failures = new ArrayList<>();
+    final Set<Path> keptDirectories = new HashSet<>();
     for (final Path file : paths) {
+      if (keptDirectories.contains(file)) {
+        continue;
+      }
       try {
         Files.delete(file);
       } catch (final IOException e) {
-        if (failure == null) {
-          failure =
-              new FileSystemException(path.toString(), null, "failed to delete one or more files");
+        failures.add(e);
+        for (Path directory = file.getParent();
+            directory != null && directory.startsWith(path);
+            directory = directory.getParent()) {
+          keptDirectories.add(directory);
         }
-        failure.addSuppressed(e);
       }
     }
-    if (failure != null) {
+    if (!failures.isEmpty()) {
+      final FileSystemException failure =
+          new FileSystemException(
+              path.toString(),
+              null,
+              "failed to delete "
+                  + failures.size()
+                  + (failures.size() == 1 ? " file" : " files")
+                  + ", first "
+                  + failures.getFirst());
+      failures.forEach(failure::addSuppressed);
       throw failure;
     }
   }
 
-  private static boolean isLocked(final Path lockFile) throws IOException {
+  /**
+   * @return the channel holding the lock, or empty if there is no {@code LOCK} file
+   */
+  private static Optional<FileChannel> lockIfPresent(final Path lockFile) throws IOException {
     // Opened without checking first that it exists: an existence check reports false when the
     // database directory cannot be searched, which would let a database in use be deleted.
-    // The lock is released before returning: an open file cannot be deleted on Windows.
-    try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.WRITE)) {
-      final FileLock lock = channel.tryLock();
-      if (lock == null) {
-        return true;
-      }
-      lock.release();
-      return false;
+    final FileChannel channel;
+    try {
+      channel = FileChannel.open(lockFile, StandardOpenOption.WRITE);
     } catch (final NoSuchFileException e) {
       // No database directory, or a database that has never been opened
-      return false;
+      return Optional.empty();
+    }
+    try {
+      if (channel.tryLock() != null) {
+        return Optional.of(channel);
+      }
     } catch (final OverlappingFileLockException e) {
       // Held by this process
-      return true;
+    } catch (final IOException | RuntimeException e) {
+      closeAll(List.of(channel)).ifPresent(e::addSuppressed);
+      throw e;
+    }
+    channel.close();
+    throw new DatabaseInUseException(lockFile);
+  }
+
+  /**
+   * Closes every channel, which releases the locks taken through them.
+   *
+   * @return the first failure, with any later ones suppressed
+   */
+  private static Optional<IOException> closeAll(final List<FileChannel> channels) {
+    IOException failure = null;
+    for (final FileChannel channel : channels) {
+      try {
+        channel.close();
+      } catch (final IOException e) {
+        if (failure == null) {
+          failure = e;
+        } else {
+          failure.addSuppressed(e);
+        }
+      }
+    }
+    return Optional.ofNullable(failure);
+  }
+
+  /** The locks on the {@code LOCK} files of a database, as a node holds them while it is open. */
+  public static final class DatabaseLock implements AutoCloseable {
+    private final List<FileChannel> channels;
+
+    private DatabaseLock(final List<FileChannel> channels) {
+      this.channels = channels;
+    }
+
+    /** Releases the locks. Closing again has no effect. */
+    @Override
+    public void close() {
+      closeAll(channels)
+          .ifPresent(
+              e -> {
+                throw new UncheckedIOException("Failed to release the database lock", e);
+              });
     }
   }
 }

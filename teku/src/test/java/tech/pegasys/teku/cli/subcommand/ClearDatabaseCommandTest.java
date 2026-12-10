@@ -16,14 +16,18 @@ package tech.pegasys.teku.cli.subcommand;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.condition.OS.WINDOWS;
+import static org.mockito.Mockito.mock;
 import static tech.pegasys.teku.storage.server.StateStorageMode.ARCHIVE;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -31,9 +35,12 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.hyperledger.besu.metrics.noop.NoOpMetricsSystem;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,6 +48,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.io.TempDir;
 import tech.pegasys.teku.cli.AbstractBeaconNodeCommandTest;
+import tech.pegasys.teku.cli.BeaconNodeCommand;
+import tech.pegasys.teku.cli.StartAction;
 import tech.pegasys.teku.networks.Eth2NetworkConfiguration;
 import tech.pegasys.teku.service.serviceutils.layout.DataConfig;
 import tech.pegasys.teku.spec.networks.Eth2Network;
@@ -51,6 +60,7 @@ import tech.pegasys.teku.storage.server.VersionedDatabaseFactory;
 
 class ClearDatabaseCommandTest extends AbstractBeaconNodeCommandTest {
 
+  private final InputStream originalIn = System.in;
   private final PrintStream originalOut = System.out;
   private final PrintStream originalErr = System.err;
   private final ByteArrayOutputStream stdOut = new ByteArrayOutputStream();
@@ -73,13 +83,14 @@ class ClearDatabaseCommandTest extends AbstractBeaconNodeCommandTest {
 
   @AfterEach
   void tearDown() {
+    System.setIn(originalIn);
     System.setOut(originalOut);
     System.setErr(originalErr);
   }
 
   @Test
-  void shouldClearDatabaseWithoutAskingForConfirmation() {
-    final int exitCode = run("--data-path=" + tempDir);
+  void shouldClearDatabaseWithYes() {
+    final int exitCode = run("--data-path=" + tempDir, "--yes");
 
     assertThat(exitCode).isZero();
     assertThat(databaseFiles(beaconDir)).isEmpty();
@@ -87,10 +98,72 @@ class ClearDatabaseCommandTest extends AbstractBeaconNodeCommandTest {
   }
 
   @Test
+  void shouldClearDatabaseWhenConfirmed() {
+    setStdIn(" YES \n");
+
+    final int exitCode = run("--data-path=" + tempDir);
+
+    assertThat(exitCode).isZero();
+    assertThat(stdOut.toString(StandardCharsets.UTF_8)).contains("(yes/no)");
+    assertThat(databaseFiles(beaconDir)).isEmpty();
+    assertThat(nodeKey).exists();
+  }
+
+  @Test
+  void shouldKeepDatabaseWhenNotConfirmed() {
+    final List<Path> before = databaseFiles(beaconDir);
+    setStdIn("no\n");
+
+    final int exitCode = run("--data-path=" + tempDir);
+
+    assertThat(exitCode).isZero();
+    assertThat(stdOut.toString(StandardCharsets.UTF_8)).contains("Nothing was deleted");
+    assertThat(databaseFiles(beaconDir)).isNotEmpty().isEqualTo(before);
+  }
+
+  @Test
+  void shouldKeepDatabaseWhenStdinIsEmpty() {
+    final List<Path> before = databaseFiles(beaconDir);
+    setStdIn("");
+
+    final int exitCode = run("--data-path=" + tempDir);
+
+    assertThat(exitCode).isZero();
+    assertThat(databaseFiles(beaconDir)).isNotEmpty().isEqualTo(before);
+  }
+
+  @Test
+  void shouldReadDataPathFromEnvironment() {
+    beaconNodeCommand =
+        new BeaconNodeCommand(
+            outputWriter,
+            errorWriter,
+            Map.of("TEKU_DATA_PATH", tempDir.toString()),
+            mock(StartAction.class),
+            loggingConfigurator);
+
+    final int exitCode = run("--yes");
+
+    assertThat(exitCode).isZero();
+    assertThat(databaseFiles(beaconDir)).isEmpty();
+  }
+
+  @Test
+  void shouldReadDataPathFromNodeConfigFile() throws Exception {
+    final Path configFile = tempDir.resolve("config.yaml");
+    Files.writeString(configFile, "network: 'minimal'\ndata-path: '" + tempDir + "'\n");
+
+    final int exitCode = run("--config-file=" + configFile, "--yes");
+
+    assertThat(exitCode).isZero();
+    assertThat(databaseFiles(beaconDir)).isEmpty();
+  }
+
+  @Test
   void shouldReportNothingToClearForMissingDirectory() {
     final Path missing = tempDir.resolve("missing");
 
-    final int exitCode = run("--data-path=" + missing);
+    final int exitCode = run("--data-path=" + missing, "--yes");
 
     assertThat(exitCode).isZero();
     assertThat(stdOut.toString(StandardCharsets.UTF_8)).contains("Nothing to clear");
@@ -104,7 +177,8 @@ class ClearDatabaseCommandTest extends AbstractBeaconNodeCommandTest {
         DataConfig.builder().dataBasePath(tempDir).beaconDataPath(customBeaconDir).build(),
         customBeaconDir);
 
-    final int exitCode = run("--data-path=" + tempDir, "--data-beacon-path=" + customBeaconDir);
+    final int exitCode =
+        run("--data-path=" + tempDir, "--data-beacon-path=" + customBeaconDir, "--yes");
 
     assertThat(exitCode).isZero();
     assertThat(databaseFiles(customBeaconDir)).isEmpty();
@@ -119,11 +193,25 @@ class ClearDatabaseCommandTest extends AbstractBeaconNodeCommandTest {
     final int exitCode;
     try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.WRITE);
         FileLock ignored = channel.lock()) {
-      exitCode = run("--data-path=" + tempDir);
+      exitCode = run("--data-path=" + tempDir, "--yes");
     }
 
     assertThat(exitCode).isEqualTo(1);
+    assertThat(stdErr.toString(StandardCharsets.UTF_8)).contains("The database is in use");
     assertThat(databaseFiles(beaconDir)).isEqualTo(before);
+  }
+
+  @Test
+  void shouldKeepNodesFromOpeningDatabaseWhileWaitingForConfirmation() {
+    final NodeStartingInputStream stdin =
+        new NodeStartingInputStream(beaconDir.resolve("db").resolve("LOCK"), "yes\n");
+    System.setIn(stdin);
+
+    final int exitCode = run("--data-path=" + tempDir);
+
+    assertThat(stdin.wasLockRefused()).isTrue();
+    assertThat(exitCode).isZero();
+    assertThat(databaseFiles(beaconDir)).isEmpty();
   }
 
   @Test
@@ -135,7 +223,7 @@ class ClearDatabaseCommandTest extends AbstractBeaconNodeCommandTest {
     final int exitCode;
     try {
       assumeFalse(Files.exists(beaconDir.resolve("db")), "permissions are not enforced");
-      exitCode = run("--data-path=" + tempDir);
+      exitCode = run("--data-path=" + tempDir, "--yes");
     } finally {
       Files.setPosixFilePermissions(beaconDir, permissions);
     }
@@ -159,7 +247,7 @@ class ClearDatabaseCommandTest extends AbstractBeaconNodeCommandTest {
     final int exitCode;
     try {
       assumeFalse(Files.exists(lockFile), "permissions are not enforced");
-      exitCode = run("--data-path=" + tempDir);
+      exitCode = run("--data-path=" + tempDir, "--yes");
     } finally {
       Files.setPosixFilePermissions(dbDir, permissions);
     }
@@ -178,7 +266,7 @@ class ClearDatabaseCommandTest extends AbstractBeaconNodeCommandTest {
     Files.createDirectory(lockFile);
     final List<Path> before = databaseFiles(beaconDir);
 
-    final int exitCode = run("--data-path=" + tempDir);
+    final int exitCode = run("--data-path=" + tempDir, "--yes");
 
     assertThat(exitCode).isEqualTo(1);
     assertThat(databaseFiles(beaconDir)).isEqualTo(before);
@@ -196,7 +284,7 @@ class ClearDatabaseCommandTest extends AbstractBeaconNodeCommandTest {
     final int exitCode;
     try {
       assumeFalse(Files.isReadable(dbDir), "permissions are not enforced");
-      exitCode = run("--data-path=" + tempDir);
+      exitCode = run("--data-path=" + tempDir, "--yes");
     } finally {
       Files.setPosixFilePermissions(dbDir, permissions);
     }
@@ -210,21 +298,38 @@ class ClearDatabaseCommandTest extends AbstractBeaconNodeCommandTest {
 
   @Test
   @DisabledOnOs(WINDOWS)
-  void shouldNameFileThatCouldNotBeDeleted() throws Exception {
+  void shouldNameFirstFilesThatCouldNotBeDeleted() throws Exception {
     final Path dbDir = beaconDir.resolve("db");
+    for (int i = 0; i < 20; i++) {
+      Files.writeString(dbDir.resolve(String.format("extra-%02d", i)), "x");
+    }
+    final List<String> undeletable;
+    try (Stream<Path> files = Files.walk(dbDir)) {
+      undeletable =
+          files
+              .filter(file -> !file.equals(dbDir))
+              .sorted(Comparator.reverseOrder())
+              .map(Path::toString)
+              .toList();
+    }
     final Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(dbDir);
     Files.setPosixFilePermissions(dbDir, PosixFilePermissions.fromString("r-x------"));
     final int exitCode;
     try {
       assumeFalse(Files.isWritable(dbDir), "permissions are not enforced");
-      exitCode = run("--data-path=" + tempDir);
+      exitCode = run("--data-path=" + tempDir, "--yes");
     } finally {
       Files.setPosixFilePermissions(dbDir, permissions);
     }
 
     assertThat(exitCode).isEqualTo(1);
     assertThat(stdErr.toString(StandardCharsets.UTF_8))
-        .contains(dbDir.resolve("CURRENT").toString());
+        .contains(undeletable.get(0))
+        .contains(undeletable.get(9))
+        .doesNotContain(undeletable.get(10))
+        .contains("and " + (undeletable.size() - 10) + " more")
+        .doesNotContain("DirectoryNotEmptyException")
+        .contains("partially deleted");
   }
 
   @Test
@@ -234,7 +339,7 @@ class ClearDatabaseCommandTest extends AbstractBeaconNodeCommandTest {
     final Path target = Files.move(beaconDir.resolve("db"), otherDisk.resolve("db"));
     final Path link = Files.createSymbolicLink(beaconDir.resolve("db"), target);
 
-    final int exitCode = run("--data-path=" + tempDir);
+    final int exitCode = run("--data-path=" + tempDir, "--yes");
 
     assertThat(exitCode).isZero();
     assertThat(Files.exists(link, LinkOption.NOFOLLOW_LINKS)).isFalse();
@@ -249,6 +354,10 @@ class ClearDatabaseCommandTest extends AbstractBeaconNodeCommandTest {
     fullArgs[0] = "clear-database";
     System.arraycopy(args, 0, fullArgs, 1, args.length);
     return beaconNodeCommand.parse(fullArgs);
+  }
+
+  private void setStdIn(final String input) {
+    System.setIn(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)));
   }
 
   private static List<Path> databaseFiles(final Path beaconDataDirectory) {
@@ -278,5 +387,52 @@ class ClearDatabaseCommandTest extends AbstractBeaconNodeCommandTest {
       assertThat(database).isNotNull();
     }
     assertThat(BeaconDatabaseFiles.databaseExists(beaconDataDirectory)).isTrue();
+  }
+
+  /**
+   * Answers the confirmation prompt, but first tries to take the database lock as a starting node
+   * would.
+   */
+  private static class NodeStartingInputStream extends InputStream {
+    private final Path lockFile;
+    private final InputStream answer;
+    private Boolean lockRefused;
+
+    NodeStartingInputStream(final Path lockFile, final String answer) {
+      this.lockFile = lockFile;
+      this.answer = new ByteArrayInputStream(answer.getBytes(StandardCharsets.UTF_8));
+    }
+
+    boolean wasLockRefused() {
+      return Boolean.TRUE.equals(lockRefused);
+    }
+
+    @Override
+    public int read() throws IOException {
+      tryLockOnce();
+      return answer.read();
+    }
+
+    @Override
+    public int read(final byte[] buffer, final int offset, final int length) throws IOException {
+      tryLockOnce();
+      return answer.read(buffer, offset, length);
+    }
+
+    private void tryLockOnce() throws IOException {
+      if (lockRefused != null) {
+        return;
+      }
+      try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.WRITE)) {
+        final FileLock lock = channel.tryLock();
+        lockRefused = lock == null;
+        if (lock != null) {
+          lock.release();
+        }
+      } catch (final OverlappingFileLockException e) {
+        // Held by the command, which runs in this process
+        lockRefused = true;
+      }
+    }
   }
 }

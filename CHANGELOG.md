@@ -7,13 +7,14 @@
 ## Unreleased Changes
 
 ### Breaking Changes
+- `--force-clear-db` no longer keeps the data storage mode recorded by the database it deletes. Unless `--data-storage-mode` is set, the new database uses the mode of a new node (`minimal`), and a warning names the mode that was dropped. An `archive` or `prune` node that relied on the recorded mode must set `--data-storage-mode` to keep it. Likewise, a node whose database was removed by hand now starts in `minimal` instead of `prune`. [#11810](https://github.com/Consensys-Incorporated/teku/issues/11810)
 
 ### Additions and Improvements
-- Added the `clear-database` subcommand, which deletes the beacon chain database and the files recording how it was created (`db.version`, `data-storage-mode.txt`, `blob-db-mode.txt`, `metadata.yml`, `network.yml`). The node identity and validator data are kept. It refuses to run while Teku has the database open.
+- Added the `clear-database` subcommand, which deletes the beacon chain database and the files recording how it was created (`db.version`, `data-storage-mode.txt`, `blob-db-mode.txt`, `metadata.yml`, `network.yml`). The node identity and validator data are kept. It asks for confirmation unless `--yes` is given, refuses to run while Teku has the database open, and keeps Teku from opening the database until it has finished. [#11810](https://github.com/Consensys-Incorporated/teku/issues/11810)
 - The light client server is now enabled by default. Use `--Xlight-client-server-enabled=false` to disable it. [#11811](https://github.com/Consensys-Incorporated/teku/pull/11811)
 
 ### Bug Fixes
-- `--force-clear-db` now also deletes `blob-db-mode.txt`, and the new database no longer inherits the previous data storage mode. A node whose database was removed now starts with the data storage mode of a new node (`minimal`) instead of `prune`.
+- `--force-clear-db` now also deletes `blob-db-mode.txt`. [#11810](https://github.com/Consensys-Incorporated/teku/issues/11810)
 - Gossip attestations and aggregates that vote for an ancestor of a chain head are no longer validated against that head's state when the head's chain has blocks after the voted block that change the committees of the target epoch. Such attestations could be rejected although they were valid.
 - A valid block is no longer rejected after a peer served a copy of it with an invalid proposer signature. Previously the badly signed copy failed import and marked the block itself as invalid.
 - An attester slashing gossiped again after a slashing of more than 10,000 validators was accepted is now ignored. The set of seen attester slashing indices could not hold all indices of such a slashing.
