@@ -471,6 +471,10 @@ public class StateDiffDag {
    *   <li>Deletes the draining marker.
    * </ol>
    *
+   * <p>Nodes whose metadata decodes are deleted before nodes whose metadata does not, so that an
+   * unchecked list never takes a reference a checked release of a later batch needs (see {@link
+   * #deletionOrder}).
+   *
    * <p>A run interrupted at any commit is run again from the first step, with the marker present or
    * not, which changes nothing it computes, and ends as an uninterrupted run does. A hot chain with
    * a hole does not stop it: the part its walk reached is retained. The keys each step deletes are
@@ -503,8 +507,7 @@ public class StateDiffDag {
       transaction.publishAfterCommit();
     }
 
-    final List<Map.Entry<Bytes32, Bytes>> deletable =
-        nodes.entrySet().stream().filter(node -> !retained.contains(node.getKey())).toList();
+    final List<Map.Entry<Bytes32, Bytes>> deletable = deletionOrder(nodes, retained);
     long deletedNodes = 0;
     for (int start = 0; start < deletable.size(); start += DELETION_BATCH_NODES) {
       final List<Map.Entry<Bytes32, Bytes>> batch =
@@ -549,6 +552,38 @@ public class StateDiffDag {
   }
 
   /**
+   * The scanned nodes outside {@code retained}, in the order the drain deletes them: every node
+   * whose metadata decodes, then every node whose metadata does not, each group in scan order, so a
+   * rerun cuts the same batches. A node whose metadata does not decode releases the references of
+   * its list unchecked, and such a list may name a supernode another deleted node holds: with this
+   * order, every checked release is committed before, or made in the same transaction as, any
+   * unchecked one, so an unchecked hash with no reference left is skipped (see {@link
+   * StateDiffDagTransaction#flushToUpdater}) instead of taking the reference a checked release of a
+   * later batch needs, whose flush would then fail on every rerun.
+   */
+  private static List<Map.Entry<Bytes32, Bytes>> deletionOrder(
+      final Map<Bytes32, Bytes> nodes, final Set<Bytes32> retained) {
+    final List<Map.Entry<Bytes32, Bytes>> decodable = new ArrayList<>();
+    final List<Map.Entry<Bytes32, Bytes>> undecodable = new ArrayList<>();
+    for (final Map.Entry<Bytes32, Bytes> node : nodes.entrySet()) {
+      if (!retained.contains(node.getKey())) {
+        (isDecodable(node.getValue()) ? decodable : undecodable).add(node);
+      }
+    }
+    decodable.addAll(undecodable);
+    return decodable;
+  }
+
+  private static boolean isDecodable(final Bytes encodedMeta) {
+    try {
+      StateDiffNodeMetaCodec.decode(encodedMeta);
+      return true;
+    } catch (final StateDiffVerificationException e) {
+      return false;
+    }
+  }
+
+  /**
    * The nodes prune retention keeps, for a finalization in prune or minimal mode and for {@link
    * #drain}: the chain of the anchor {@code anchorRoot}, and the chain of each of {@code hotRoots}
    * as far as its walk reaches, which stops before a node that is missing or whose metadata cannot
@@ -583,7 +618,8 @@ public class StateDiffDag {
    * the state root. Caches nothing. A failure is counted as a verification failure.
    *
    * @throws StateDiffVerificationException when the anchor has no node or its state cannot be
-   *     rebuilt, naming the node at fault
+   *     rebuilt, naming the node at fault, or naming the anchor and keeping the cause when the
+   *     failure is of another type
    */
   private void rebuildAnchorFromSnapshot(final NodeReader reader, final Bytes32 anchorRoot) {
     final long start = System.nanoTime();
@@ -597,6 +633,10 @@ public class StateDiffDag {
     } catch (final StateDiffVerificationException e) {
       metrics.onVerificationFailure();
       throw e;
+    } catch (final RuntimeException e) {
+      metrics.onVerificationFailure();
+      throw new StateDiffVerificationException(
+          "Cannot rebuild the state of the finalized anchor " + anchorRoot + ": " + e, e);
     }
   }
 

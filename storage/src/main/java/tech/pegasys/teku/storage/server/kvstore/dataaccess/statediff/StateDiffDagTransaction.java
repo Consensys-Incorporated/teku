@@ -83,6 +83,9 @@ public class StateDiffDagTransaction {
 
   private static final Logger LOG = LogManager.getLogger();
 
+  /** The most skipped hashes an ERROR of an unchecked release names. */
+  private static final int LOGGED_SKIPPED_HASHES = 8;
+
   private final StateDiffDag dag;
   private final KvStoreCombinedDao dao;
   private final KvStoreCombinedDao.HotUpdater updater;
@@ -126,6 +129,12 @@ public class StateDiffDagTransaction {
    * #flushToUpdater()} after every other change.
    */
   private final List<UncheckedRelease> uncheckedReleases = new ArrayList<>();
+
+  /**
+   * The references released by this transaction per supernode hash, checked or unchecked: what an
+   * unchecked release is judged against, with the committed count.
+   */
+  private final Map<Bytes32, Long> releasedReferences = new HashMap<>();
 
   /**
    * Nodes written in this transaction by root, in the order of their latest write. Their state
@@ -524,8 +533,12 @@ public class StateDiffDagTransaction {
 
   /**
    * Deletes the stored node of {@code blockRoot} as {@link #deleteNodes} does, given its metadata
-   * {@code encodedMeta} as the caller has just read it, so it is not read again: reads its
-   * reference list, and its payload only when the delete rule needs it.
+   * {@code encodedMeta} as the caller has read it, so it is not read again: reads its reference
+   * list, and its payload only when the delete rule needs it.
+   *
+   * <p>The metadata must still be the stored one. A finalization passes what its own scan read; the
+   * offline drain passes what its scan read before earlier batches committed, which holds only
+   * because nothing else writes the database while it runs.
    *
    * @return whether a node was deleted: false when this transaction has deleted it already
    */
@@ -581,7 +594,7 @@ public class StateDiffDagTransaction {
       return;
     }
     if (resolved.get().checked()) {
-      resolved.get().hashes().forEach(hash -> addRefCountDelta(hash, -1));
+      resolved.get().hashes().forEach(this::releaseReference);
       if (deleting) {
         deletedNodes++;
       }
@@ -714,11 +727,14 @@ public class StateDiffDagTransaction {
 
   /**
    * Releases the references taken unchecked, after every other change of this transaction: each
-   * hash only if its count, as this transaction leaves it with {@code currentCounts} committed, has
-   * a reference left to give. A node with a hash skipped is counted as {@code deleted_corrupt} and
-   * logged at ERROR, naming the hashes: its list named a supernode it cannot have held, so the list
-   * is wrong and its other references may leak. Without this, such a hash would make the flush
-   * fail, and so every retry of the storage update.
+   * hash only if its committed count in {@code currentCounts}, less the references of it this
+   * transaction has released already, checked or unchecked, has one left to give. The references
+   * this transaction's own writes add are left out: a stored node cannot have held a reference a
+   * write of this transaction created. A node with a hash skipped is counted as {@code
+   * deleted_corrupt} and logged at ERROR, naming the hashes: its list named a supernode it cannot
+   * have held, so the list is wrong and its other references may leak. Without this, such a hash
+   * would make the flush fail, and so every retry of the storage update, or take a reference the
+   * transaction's own write needs.
    */
   private void releaseUncheckedReferences(final Map<Bytes32, UInt64> currentCounts) {
     for (final UncheckedRelease release : uncheckedReleases) {
@@ -726,9 +742,9 @@ public class StateDiffDagTransaction {
       for (final Bytes32 hash : release.hashes()) {
         final long available =
             Optional.ofNullable(currentCounts.get(hash)).map(UInt64::longValue).orElse(0L)
-                + refCountDeltas.getOrDefault(hash, 0L);
+                - releasedReferences.getOrDefault(hash, 0L);
         if (available > 0) {
-          addRefCountDelta(hash, -1);
+          releaseReference(hash);
         } else {
           skipped.add(hash);
         }
@@ -740,12 +756,20 @@ public class StateDiffDagTransaction {
       } else {
         deletedCorruptNodes++;
         LOG.error(
-            "State diff node {}: its unchecked reference list names supernodes {} that have no"
-                + " reference left to release; releasing none for them",
+            "State diff node {}: its unchecked reference list names {} supernodes that have no"
+                + " reference left to release, releasing none for them: {}{}",
             release.blockRoot(),
-            skipped);
+            skipped.size(),
+            skipped.subList(0, Math.min(skipped.size(), LOGGED_SKIPPED_HASHES)),
+            skipped.size() > LOGGED_SKIPPED_HASHES ? " and more" : "");
       }
     }
+  }
+
+  /** Releases one reference of the supernode {@code hash}, counting it as released. */
+  private void releaseReference(final Bytes32 hash) {
+    addRefCountDelta(hash, -1);
+    releasedReferences.merge(hash, 1L, Long::sum);
   }
 
   /**
