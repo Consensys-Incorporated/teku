@@ -360,7 +360,8 @@ public class BlobSelectorFactoryTest {
     final BlobSelectorFactory blobSelectorFactory =
         new BlobSelectorFactory(fuluSpec, client, blobReconstructionProvider);
     mockBlockByRoot(blockWithBlobs);
-    // blobs are reconstructed in index order, so this is the blob at index 0
+    // not expected from the real provider, which reconstructs every blob or none; if it happened,
+    // this would be the blob at index 0, as blobs are reconstructed in index order
     when(blobReconstructionProvider.reconstructBlobs(
             eq(blockWithBlobs.getSlotAndBlockRoot()), anyList(), anyBoolean()))
         .thenReturn(
@@ -373,6 +374,44 @@ public class BlobSelectorFactoryTest {
     assertThatSafeFuture(result)
         .isCompletedExceptionallyWith(BlobsNotAvailableException.class)
         .hasMessageContaining(versionedHash(blockWithBlobs, 1).toHexString());
+  }
+
+  @Test
+  public void shouldGetBlobOnceWhenVersionedHashIsRepeated() {
+    final SignedBeaconBlock blockWithBlobs =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(3);
+    final List<BlobSidecar> allBlobSidecars =
+        dataStructureUtil.randomBlobSidecarsForBlock(blockWithBlobs);
+    mockBlockByRoot(blockWithBlobs);
+    mockStoredBlobSidecars(blockWithBlobs, allBlobSidecars);
+
+    final SafeFuture<Optional<BlobsAndMetaData>> result =
+        blobSelectorFactory
+            .blockRootSelector(blockWithBlobs.getRoot())
+            .getBlobs(List.of(versionedHash(blockWithBlobs, 1), versionedHash(blockWithBlobs, 1)));
+
+    assertThat(safeJoin(result).orElseThrow().getData())
+        .containsExactly(allBlobSidecars.get(1).getBlob());
+  }
+
+  @Test
+  public void shouldGetReconstructedBlobOnceWhenVersionedHashIsRepeated() {
+    final Spec fuluSpec = TestSpecFactory.createMinimalFulu();
+    final DataStructureUtil fuluDataStructureUtil = new DataStructureUtil(fuluSpec);
+    final SignedBeaconBlock blockWithBlobs =
+        fuluDataStructureUtil.randomSignedBeaconBlockWithCommitments(3);
+    final List<Blob> allBlobs = fuluDataStructureUtil.randomBlobs(3, blockWithBlobs.getSlot());
+    final BlobSelectorFactory blobSelectorFactory =
+        new BlobSelectorFactory(fuluSpec, client, blobReconstructionProvider);
+    mockBlockByRoot(blockWithBlobs);
+    mockReconstructedBlobs(blockWithBlobs, allBlobs);
+
+    final SafeFuture<Optional<BlobsAndMetaData>> result =
+        blobSelectorFactory
+            .blockRootSelector(blockWithBlobs.getRoot())
+            .getBlobs(List.of(versionedHash(blockWithBlobs, 1), versionedHash(blockWithBlobs, 1)));
+
+    assertThat(safeJoin(result).orElseThrow().getData()).containsExactly(allBlobs.get(1));
   }
 
   private void mockBlockByRoot(final SignedBeaconBlock block) {
@@ -393,6 +432,21 @@ public class BlobSelectorFactoryTest {
               return SafeFuture.completedFuture(
                   storedBlobSidecars.stream()
                       .filter(blobSidecar -> requestedIndices.contains(blobSidecar.getIndex()))
+                      .toList());
+            });
+  }
+
+  /** Answers like the real provider: the blobs of the block at the given indices, each once. */
+  private void mockReconstructedBlobs(final SignedBeaconBlock block, final List<Blob> allBlobs) {
+    when(blobReconstructionProvider.reconstructBlobs(
+            eq(block.getSlotAndBlockRoot()), anyList(), anyBoolean()))
+        .thenAnswer(
+            invocation -> {
+              final List<UInt64> requestedIndices = invocation.getArgument(1);
+              return SafeFuture.completedFuture(
+                  IntStream.range(0, allBlobs.size())
+                      .filter(index -> requestedIndices.contains(UInt64.valueOf(index)))
+                      .mapToObj(allBlobs::get)
                       .toList());
             });
   }
@@ -598,8 +652,9 @@ public class BlobSelectorFactoryTest {
         .thenReturn(Optional.of(ChainHead.create(dataStructureUtil.randomBlockAndState(123))));
     when(client.getBlockByBlockRoot(blockWithRepeatedCommitment.getRoot()))
         .thenReturn(SafeFuture.completedFuture(Optional.of(blockWithRepeatedCommitment)));
-    when(client.getBlobSidecars(any(SlotAndBlockRoot.class), anyList()))
-        .thenReturn(SafeFuture.completedFuture(List.of()));
+    mockStoredBlobSidecars(
+        blockWithRepeatedCommitment,
+        dataStructureUtil.randomBlobSidecarsForBlock(blockWithRepeatedCommitment));
 
     blobSelectorFactory
         .blockRootSelector(blockWithRepeatedCommitment.getRoot())
@@ -623,8 +678,9 @@ public class BlobSelectorFactoryTest {
         .thenReturn(Optional.of(ChainHead.create(dataStructureUtil.randomBlockAndState(123))));
     when(client.getBlockByBlockRoot(blockWithRepeatedCommitment.getRoot()))
         .thenReturn(SafeFuture.completedFuture(Optional.of(blockWithRepeatedCommitment)));
-    when(client.getBlobSidecars(any(SlotAndBlockRoot.class), anyList()))
-        .thenReturn(SafeFuture.completedFuture(List.of()));
+    mockStoredBlobSidecars(
+        blockWithRepeatedCommitment,
+        dataStructureUtil.randomBlobSidecarsForBlock(blockWithRepeatedCommitment));
 
     blobSelectorFactory
         .blockRootSelector(blockWithRepeatedCommitment.getRoot())
