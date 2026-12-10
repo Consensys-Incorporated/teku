@@ -125,6 +125,24 @@ public interface KvStoreCombinedDao extends AutoCloseable {
     return Optional.empty();
   }
 
+  /** The metadata of the state diff DAG node stored for {@code blockRoot}. */
+  default Optional<Bytes> getStateDiffNodeMeta(final Bytes32 blockRoot) {
+    return Optional.empty();
+  }
+
+  /** The payload of the state diff DAG node stored for {@code blockRoot}. */
+  default Optional<Bytes> getStateDiffNodePayload(final Bytes32 blockRoot) {
+    return Optional.empty();
+  }
+
+  /**
+   * The reference list of the state diff DAG node stored for {@code blockRoot}. A node referencing
+   * no supernode has an empty list, which is present.
+   */
+  default Optional<Bytes> getStateDiffNodeRefs(final Bytes32 blockRoot) {
+    return Optional.empty();
+  }
+
   /** The supernode SSZ stored for {@code hash}. */
   default Optional<Bytes> getStateSupernode(final Bytes32 hash) {
     return Optional.empty();
@@ -160,6 +178,48 @@ public interface KvStoreCombinedDao extends AutoCloseable {
   @MustBeClosed
   default Stream<ColumnEntry<Bytes32, Bytes>> streamStateDiffNodes() {
     return Stream.empty();
+  }
+
+  /** The metadata of all state diff DAG nodes, by block root. */
+  @MustBeClosed
+  default Stream<ColumnEntry<Bytes32, Bytes>> streamStateDiffNodeMeta() {
+    return Stream.empty();
+  }
+
+  /** The block roots of all stored state diff DAG node payloads, without reading the payloads. */
+  @MustBeClosed
+  default Stream<Bytes32> streamStateDiffNodePayloadRoots() {
+    return Stream.empty();
+  }
+
+  /** The reference lists of all state diff DAG nodes, by block root. */
+  @MustBeClosed
+  default Stream<ColumnEntry<Bytes32, Bytes>> streamStateDiffNodeRefs() {
+    return Stream.empty();
+  }
+
+  /**
+   * The entry of the finalized node index with the greatest state slot at or before {@code slot}.
+   */
+  default Optional<ColumnEntry<UInt64, Bytes32>> getStateDiffFinalizedNodeAtOrBefore(
+      final UInt64 slot) {
+    return Optional.empty();
+  }
+
+  /** The entry of the finalized node index with the smallest state slot. */
+  default Optional<ColumnEntry<UInt64, Bytes32>> getEarliestStateDiffFinalizedNode() {
+    return Optional.empty();
+  }
+
+  /** All entries of the finalized node index, block roots by state slot, in slot order. */
+  @MustBeClosed
+  default Stream<ColumnEntry<UInt64, Bytes32>> streamStateDiffFinalizedNodesBySlot() {
+    return Stream.empty();
+  }
+
+  /** Whether the marker recording that the state diff DAG is being drained is set. */
+  default boolean isStateDiffDraining() {
+    return false;
   }
 
   /** All supernode reference counts, by supernode hash. */
@@ -397,7 +457,30 @@ public interface KvStoreCombinedDao extends AutoCloseable {
       throw stateDiffStorageUnsupported();
     }
 
+    /** Writes the three values of a state diff DAG node in this transaction. */
+    default void putStateDiffNode(
+        final Bytes32 blockRoot, final Bytes meta, final Bytes payload, final Bytes refs) {
+      throw stateDiffStorageUnsupported();
+    }
+
+    /** Deletes the three values of a state diff DAG node in this transaction. */
     default void deleteStateDiffNode(final Bytes32 blockRoot) {
+      throw stateDiffStorageUnsupported();
+    }
+
+    default void putStateDiffFinalizedNodeBySlot(final UInt64 stateSlot, final Bytes32 blockRoot) {
+      throw stateDiffStorageUnsupported();
+    }
+
+    default void deleteStateDiffFinalizedNodeBySlot(final UInt64 stateSlot) {
+      throw stateDiffStorageUnsupported();
+    }
+
+    default void setStateDiffDraining() {
+      throw stateDiffStorageUnsupported();
+    }
+
+    default void clearStateDiffDraining() {
       throw stateDiffStorageUnsupported();
     }
 

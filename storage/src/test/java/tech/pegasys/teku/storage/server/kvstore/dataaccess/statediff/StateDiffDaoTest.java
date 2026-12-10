@@ -28,6 +28,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.storage.server.kvstore.ColumnEntry;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreAccessor;
 import tech.pegasys.teku.storage.server.kvstore.MockKvStoreInstance;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.CombinedKvStoreDao;
@@ -80,6 +81,112 @@ class StateDiffDaoTest {
 
     assertThat(dao.getStateDiffNode(blockRoot)).isEmpty();
     assertThat(dao.getStateDiffNode(otherRoot)).isPresent();
+  }
+
+  @Test
+  void putNodeWritesThreeValuesAndDeleteRemovesThem() {
+    final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 otherRoot = dataStructureUtil.randomBytes32();
+    final Bytes meta = dataStructureUtil.randomBytes(78);
+    final Bytes payload = dataStructureUtil.randomBytes(200);
+    final Bytes refs = dataStructureUtil.randomBytes(64);
+    final Bytes otherMeta = dataStructureUtil.randomBytes(78);
+    final Bytes otherPayload = dataStructureUtil.randomBytes(100);
+    final Bytes otherRefs = dataStructureUtil.randomBytes(32);
+
+    update(
+        dao,
+        updater -> {
+          updater.putStateDiffNode(blockRoot, meta, payload, refs);
+          updater.putStateDiffNode(otherRoot, otherMeta, otherPayload, otherRefs);
+        });
+
+    assertThat(dao.getStateDiffNodeMeta(blockRoot)).contains(meta);
+    assertThat(dao.getStateDiffNodePayload(blockRoot)).contains(payload);
+    assertThat(dao.getStateDiffNodeRefs(blockRoot)).contains(refs);
+    try (final Stream<ColumnEntry<Bytes32, Bytes>> metas = dao.streamStateDiffNodeMeta()) {
+      assertThat(metas)
+          .containsExactlyInAnyOrder(
+              ColumnEntry.create(blockRoot, meta), ColumnEntry.create(otherRoot, otherMeta));
+    }
+    try (final Stream<Bytes32> payloadRoots = dao.streamStateDiffNodePayloadRoots()) {
+      assertThat(payloadRoots).containsExactlyInAnyOrder(blockRoot, otherRoot);
+    }
+    try (final Stream<ColumnEntry<Bytes32, Bytes>> refLists = dao.streamStateDiffNodeRefs()) {
+      assertThat(refLists)
+          .containsExactlyInAnyOrder(
+              ColumnEntry.create(blockRoot, refs), ColumnEntry.create(otherRoot, otherRefs));
+    }
+
+    update(dao, updater -> updater.deleteStateDiffNode(blockRoot));
+
+    assertThat(dao.getStateDiffNodeMeta(blockRoot)).isEmpty();
+    assertThat(dao.getStateDiffNodePayload(blockRoot)).isEmpty();
+    assertThat(dao.getStateDiffNodeRefs(blockRoot)).isEmpty();
+    assertThat(dao.getStateDiffNodeMeta(otherRoot)).contains(otherMeta);
+    assertThat(dao.getStateDiffNodePayload(otherRoot)).contains(otherPayload);
+    assertThat(dao.getStateDiffNodeRefs(otherRoot)).contains(otherRefs);
+  }
+
+  @Test
+  void emptyReferenceListIsStoredAsPresent() {
+    final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
+
+    update(
+        dao,
+        updater ->
+            updater.putStateDiffNode(
+                blockRoot,
+                dataStructureUtil.randomBytes(78),
+                dataStructureUtil.randomBytes(200),
+                Bytes.EMPTY));
+
+    assertThat(dao.getStateDiffNodeRefs(blockRoot)).contains(Bytes.EMPTY);
+  }
+
+  @Test
+  void finalizedNodesBySlotFloorAndFirst() {
+    final UInt64 slot64 = UInt64.valueOf(64);
+    final UInt64 slot96 = UInt64.valueOf(96);
+    final Bytes32 root64 = dataStructureUtil.randomBytes32();
+    final Bytes32 root96 = dataStructureUtil.randomBytes32();
+    update(
+        dao,
+        updater -> {
+          updater.putStateDiffFinalizedNodeBySlot(slot64, root64);
+          updater.putStateDiffFinalizedNodeBySlot(slot96, root96);
+        });
+    final ColumnEntry<UInt64, Bytes32> entry64 = ColumnEntry.create(slot64, root64);
+    final ColumnEntry<UInt64, Bytes32> entry96 = ColumnEntry.create(slot96, root96);
+
+    assertThat(dao.getStateDiffFinalizedNodeAtOrBefore(UInt64.valueOf(63))).isEmpty();
+    assertThat(dao.getStateDiffFinalizedNodeAtOrBefore(slot64)).contains(entry64);
+    assertThat(dao.getStateDiffFinalizedNodeAtOrBefore(UInt64.valueOf(95))).contains(entry64);
+    assertThat(dao.getStateDiffFinalizedNodeAtOrBefore(UInt64.valueOf(200))).contains(entry96);
+    assertThat(dao.getEarliestStateDiffFinalizedNode()).contains(entry64);
+    try (final Stream<ColumnEntry<UInt64, Bytes32>> entries =
+        dao.streamStateDiffFinalizedNodesBySlot()) {
+      assertThat(entries).containsExactly(entry64, entry96);
+    }
+
+    update(dao, updater -> updater.deleteStateDiffFinalizedNodeBySlot(slot64));
+
+    assertThat(dao.getEarliestStateDiffFinalizedNode()).contains(entry96);
+    assertThat(dao.getStateDiffFinalizedNodeAtOrBefore(UInt64.valueOf(95))).isEmpty();
+  }
+
+  @Test
+  void drainingMarkerRoundTrip() {
+    assertThat(dao.isStateDiffDraining()).isFalse();
+
+    update(dao, HotUpdater::setStateDiffDraining);
+
+    assertThat(dao.isStateDiffDraining()).isTrue();
+    assertThat(db.get(schema.getVariableStateDiffDraining())).contains(Bytes.of(1));
+
+    update(dao, HotUpdater::clearStateDiffDraining);
+
+    assertThat(dao.isStateDiffDraining()).isFalse();
   }
 
   @Test
@@ -279,8 +386,26 @@ class StateDiffDaoTest {
     assertThat(v4Dao.getStateSupernodeRefCounts(List.of(hash))).isEmpty();
     assertThat(v4Dao.getStateSupernodes(List.of(hash))).isEmpty();
     assertThat(v4Dao.getStateDiffMode()).isEmpty();
+    assertThat(v4Dao.getStateDiffNodeMeta(blockRoot)).isEmpty();
+    assertThat(v4Dao.getStateDiffNodePayload(blockRoot)).isEmpty();
+    assertThat(v4Dao.getStateDiffNodeRefs(blockRoot)).isEmpty();
+    assertThat(v4Dao.getStateDiffFinalizedNodeAtOrBefore(UInt64.MAX_VALUE)).isEmpty();
+    assertThat(v4Dao.getEarliestStateDiffFinalizedNode()).isEmpty();
+    assertThat(v4Dao.isStateDiffDraining()).isFalse();
     try (final Stream<?> nodes = v4Dao.streamStateDiffNodes()) {
       assertThat(nodes).isEmpty();
+    }
+    try (final Stream<?> metas = v4Dao.streamStateDiffNodeMeta()) {
+      assertThat(metas).isEmpty();
+    }
+    try (final Stream<?> payloadRoots = v4Dao.streamStateDiffNodePayloadRoots()) {
+      assertThat(payloadRoots).isEmpty();
+    }
+    try (final Stream<?> refLists = v4Dao.streamStateDiffNodeRefs()) {
+      assertThat(refLists).isEmpty();
+    }
+    try (final Stream<?> slotIndex = v4Dao.streamStateDiffFinalizedNodesBySlot()) {
+      assertThat(slotIndex).isEmpty();
     }
     try (final Stream<?> counts = v4Dao.streamStateSupernodeRefCounts()) {
       assertThat(counts).isEmpty();
@@ -292,7 +417,12 @@ class StateDiffDaoTest {
     final List<Consumer<HotUpdater>> writes =
         List.of(
             updater -> updater.putStateDiffNode(blockRoot, Bytes.of(1)),
+            updater -> updater.putStateDiffNode(blockRoot, Bytes.of(1), Bytes.of(2), Bytes.EMPTY),
             updater -> updater.deleteStateDiffNode(blockRoot),
+            updater -> updater.putStateDiffFinalizedNodeBySlot(UInt64.ONE, blockRoot),
+            updater -> updater.deleteStateDiffFinalizedNodeBySlot(UInt64.ONE),
+            HotUpdater::setStateDiffDraining,
+            HotUpdater::clearStateDiffDraining,
             updater -> updater.putStateSupernode(hash, Bytes.of(1)),
             updater -> updater.setStateSupernodeRefCount(hash, UInt64.ONE),
             updater -> updater.deleteStateSupernode(hash),
