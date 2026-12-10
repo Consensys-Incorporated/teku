@@ -150,7 +150,7 @@ class FinalizedChainMaintenance {
     transaction.writeNode(
         blockRoot,
         state,
-        epoch + ".." + epoch,
+        Optional.of(epoch + ".." + epoch),
         dag.levels().levelCount() - 1,
         ancestorCheckpointRoots,
         false);
@@ -168,9 +168,11 @@ class FinalizedChainMaintenance {
    * from the new anchor: a node created late for the anchor points straight at the previous anchor
    * and would hide the nodes written in between.
    *
-   * <p>A candidate whose payload is missing or cannot be decoded is deleted without releasing its
-   * supernode references (counted as {@code deleted_corrupt} and logged at ERROR): it is garbage
-   * either way and a repair would not recover it. Only the chains of the two anchors must load.
+   * <p>A candidate is deleted by the delete rule of {@link StateDiffDagTransaction#deleteNodes}:
+   * one whose reference list and payload are both unusable is deleted without releasing its
+   * supernode references (counted as {@code deleted_corrupt} and logged at ERROR), since it is
+   * garbage either way and a repair would not recover it. Only the chains of the two anchors must
+   * load.
    *
    * @param previousAnchorRoot the previous anchor; when empty there is no previous chain
    * @param newlyFinalizedRoots the roots of the blocks finalized by this anchor move; roots without
