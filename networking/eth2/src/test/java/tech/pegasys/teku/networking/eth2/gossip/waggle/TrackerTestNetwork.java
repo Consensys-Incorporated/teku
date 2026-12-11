@@ -26,6 +26,7 @@ import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.ExceptionThrowingFutureSupplier;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
+import tech.pegasys.teku.infrastructure.async.eventthread.EventThread;
 import tech.pegasys.teku.infrastructure.async.eventthread.InlineEventThread;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -55,6 +56,7 @@ class TrackerTestNetwork {
     final List<Event> events = new ArrayList<>();
     int chunksSent;
     int chunksReceived;
+    int framesShed;
 
     @Override
     public void onPublished(final AggregateId id) {
@@ -85,18 +87,30 @@ class TrackerTestNetwork {
     public void onChunkReceived() {
       chunksReceived++;
     }
+
+    @Override
+    public void onFrameShed() {
+      framesShed++;
+    }
   }
 
   class Node {
     final NodeId id;
     final FakeAggregateTrackerChain chain = new FakeAggregateTrackerChain();
-    final InlineEventThread eventThread = new InlineEventThread();
+    final EventThread eventThread;
+    private final Runnable runPendingTasks;
     final List<Penalty> penalties = new ArrayList<>();
     final RecordingListener listener = new RecordingListener();
     final AggregateTracker tracker;
 
-    private Node(final NodeId id, final long seed) {
+    private Node(
+        final NodeId id,
+        final long seed,
+        final EventThread eventThread,
+        final Runnable runPendingTasks) {
       this.id = id;
+      this.eventThread = eventThread;
+      this.runPendingTasks = runPendingTasks;
       this.tracker =
           new AggregateTracker(
               spec,
@@ -184,7 +198,25 @@ class TrackerTestNetwork {
   private String topic;
 
   Node addNode(final int id, final long seed) {
-    final Node node = new Node(new MockNodeId(id), seed);
+    final InlineEventThread eventThread = new InlineEventThread();
+    return addNode(id, seed, eventThread, eventThread::executePendingTasks);
+  }
+
+  /** A tracker on an event thread like production's, see {@link BoundedEventThread}. */
+  Node addNode(final int id, final long seed, final BoundedEventThread eventThread) {
+    return addNode(id, seed, eventThread, eventThread::runPendingTasks);
+  }
+
+  /**
+   * A tracker on any event thread. {@code runPendingTasks} runs the tasks that wait for the event
+   * thread, if the test is to say when.
+   */
+  Node addNode(
+      final int id,
+      final long seed,
+      final EventThread eventThread,
+      final Runnable runPendingTasks) {
+    final Node node = new Node(new MockNodeId(id), seed, eventThread, runPendingTasks);
     nodes.add(node);
     topic = node.tracker.getTopic();
     node.tracker.subscribe().finishStackTrace();
@@ -262,9 +294,9 @@ class TrackerTestNetwork {
       while (hub.deliverNext()) {
         delivered = true;
       }
-      nodes.forEach(node -> node.eventThread.executePendingTasks());
+      nodes.forEach(node -> node.runPendingTasks.run());
       asyncRunner.executeDueActions();
-      nodes.forEach(node -> node.eventThread.executePendingTasks());
+      nodes.forEach(node -> node.runPendingTasks.run());
       if (!delivered && !hub.hasDeliverableFrames()) {
         return;
       }

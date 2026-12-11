@@ -40,4 +40,10 @@ public interface AggregateTrackerListener {
   default void onChunkSent() {}
 
   default void onChunkReceived() {}
+
+  /**
+   * A frame of a peer was dropped unhandled, as too many waited for the event thread. Unlike the
+   * others, called on the thread that delivered the frame.
+   */
+  default void onFrameShed() {}
 }

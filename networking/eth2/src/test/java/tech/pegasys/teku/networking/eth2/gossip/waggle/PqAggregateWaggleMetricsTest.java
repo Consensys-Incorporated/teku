@@ -55,6 +55,17 @@ class PqAggregateWaggleMetricsTest {
     assertThat(chunks("received")).isEqualTo(1);
   }
 
+  @Test
+  void shedFramesAreCounted() {
+    metrics.onFrameShed();
+    metrics.onFrameShed();
+
+    assertThat(
+            metricsSystem.getCounterValue(
+                TekuMetricCategory.NETWORK, "pq_aggregate_waggle_frames_shed_total"))
+        .isEqualTo(2);
+  }
+
   private long events(final String event) {
     return metricsSystem.getLabelledCounterValue(
         TekuMetricCategory.NETWORK, "pq_aggregate_waggle_events_total", event);
