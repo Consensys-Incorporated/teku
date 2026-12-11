@@ -25,10 +25,10 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffVe
  * A read of state diff DAG nodes that answers only from a view no finalization changed while it
  * read.
  *
- * <p>A read of node data takes no snapshot, and node data is deleted or overwritten only in a
- * transaction that moves the finalized checkpoint. So a read made between two equal looks at the
- * finalized checkpoint saw what is stored; a read across a move may have seen retention or a repair
- * at work, and is made again.
+ * <p>A read of node data takes no snapshot, and node data is deleted only in a transaction that
+ * moves the finalized checkpoint. So a read made between two equal looks at the finalized
+ * checkpoint saw what is stored; a read across a move may have seen retention at work, and is made
+ * again.
  */
 final class CheckpointStableRead {
   private static final Logger LOG = LogManager.getLogger();
