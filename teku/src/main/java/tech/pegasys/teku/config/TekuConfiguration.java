@@ -31,6 +31,7 @@ import tech.pegasys.teku.networks.Eth2NetworkConfiguration;
 import tech.pegasys.teku.service.serviceutils.layout.DataConfig;
 import tech.pegasys.teku.services.beaconchain.BeaconChainConfiguration;
 import tech.pegasys.teku.services.beaconchain.BeaconChainControllerFactory;
+import tech.pegasys.teku.services.chainstorage.StorageService;
 import tech.pegasys.teku.services.executionlayer.ExecutionLayerConfiguration;
 import tech.pegasys.teku.services.powchain.PowchainConfiguration;
 import tech.pegasys.teku.services.zkchain.ZkChainConfiguration;
@@ -310,12 +311,12 @@ public class TekuConfiguration {
         }
       }
 
-      // A database switched to state diff storage by its marker alone is not known here
+      // A database that uses state diff storage by its marker alone is not known here: the
+      // storage service refuses it when it opens the database
       if (syncConfig.isReconstructHistoricStatesEnabled()
           && storageConfiguration.getStateDiffDagConfig().enabled()) {
         throw new InvalidConfigurationException(
-            "Cannot reconstruct historic states with state diff storage: the integration is not"
-                + " available yet");
+            StorageService.RECONSTRUCT_HISTORIC_STATES_WITH_STATE_DIFFS_MESSAGE);
       }
 
       // State diff storage keeps every finalized state from the start of its history. The storage

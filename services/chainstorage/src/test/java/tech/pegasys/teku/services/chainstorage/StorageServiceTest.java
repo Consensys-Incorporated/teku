@@ -26,6 +26,7 @@ import static org.mockito.Mockito.when;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.concurrent.ExecutionException;
 import org.hyperledger.besu.metrics.noop.NoOpMetricsSystem;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,6 +40,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunnerFactory;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.service.serviceutils.ServiceConfig;
 import tech.pegasys.teku.service.serviceutils.layout.DataDirLayout;
@@ -46,10 +48,12 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.storage.api.SidecarArchivePrunableChannel;
+import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.DatabaseVersion;
 import tech.pegasys.teku.storage.server.StateDiffDagConfig;
 import tech.pegasys.teku.storage.server.StateStorageMode;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
+import tech.pegasys.teku.storage.server.VersionedDatabaseFactory;
 import tech.pegasys.teku.storage.server.pruner.DataColumnSidecarPruner;
 import tech.pegasys.teku.storage.server.pruner.StatePruner;
 
@@ -94,7 +98,57 @@ class StorageServiceTest {
         .thenReturn(stubAsyncRunner);
 
     storageService =
-        new StorageService(serviceConfig, storageConfiguration, false, false, Optional.empty());
+        new StorageService(
+            serviceConfig, storageConfiguration, false, false, Optional.empty(), false);
+  }
+
+  @Test
+  void shouldRefuseToReconstructHistoricStatesOnAStateDiffDatabaseByItsMarker() {
+    when(storageConfiguration.getDataStorageMode()).thenReturn(StateStorageMode.ARCHIVE);
+    final Database database = mock(Database.class);
+    when(database.isStateDiffStorageActive()).thenReturn(true);
+    try (final MockedConstruction<VersionedDatabaseFactory> construction =
+        mockConstruction(
+            VersionedDatabaseFactory.class,
+            (factory, context) -> when(factory.createDatabase()).thenReturn(database))) {
+      final SafeFuture<?> future = storageServiceReconstructingHistoricStates().doStart();
+
+      assertThat(future)
+          .failsWithin(Duration.ZERO)
+          .withThrowableOfType(ExecutionException.class)
+          .havingCause()
+          .isInstanceOf(InvalidConfigurationException.class)
+          .withMessage(
+              "Cannot reconstruct historic states with state diff storage: the integration is"
+                  + " not available yet");
+      assertThat(construction.constructed()).hasSize(1);
+    }
+  }
+
+  @Test
+  void shouldNotRefuseAStateDiffDatabaseWithoutReconstructingHistoricStates() {
+    when(storageConfiguration.getDataStorageMode()).thenReturn(StateStorageMode.ARCHIVE);
+    final Database database = mock(Database.class);
+    when(database.isStateDiffStorageActive()).thenReturn(true);
+    try (final MockedConstruction<VersionedDatabaseFactory> construction =
+        mockConstruction(
+            VersionedDatabaseFactory.class,
+            (factory, context) -> when(factory.createDatabase()).thenReturn(database))) {
+      assertThat(storageService.doStart()).isCompleted();
+      assertThat(construction.constructed()).hasSize(1);
+    }
+  }
+
+  @Test
+  void shouldReconstructHistoricStatesOnALegacyDatabase() {
+    when(storageConfiguration.getDataStorageMode()).thenReturn(StateStorageMode.ARCHIVE);
+
+    assertThat(storageServiceReconstructingHistoricStates().doStart()).isCompleted();
+  }
+
+  private StorageService storageServiceReconstructingHistoricStates() {
+    return new StorageService(
+        serviceConfig, storageConfiguration, false, false, Optional.empty(), true);
   }
 
   @Test

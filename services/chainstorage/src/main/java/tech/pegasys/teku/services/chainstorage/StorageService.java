@@ -58,6 +58,11 @@ import tech.pegasys.teku.storage.server.pruner.StatePruner;
 
 public class StorageService extends Service implements StorageServiceFacade {
   public static final Duration STATE_PRUNING_INTERVAL = Duration.ofMinutes(1);
+
+  public static final String RECONSTRUCT_HISTORIC_STATES_WITH_STATE_DIFFS_MESSAGE =
+      "Cannot reconstruct historic states with state diff storage: the integration is not"
+          + " available yet";
+
   private final StorageConfiguration config;
   private volatile ChainStorage chainStorage;
   private final ServiceConfig serviceConfig;
@@ -71,18 +76,21 @@ public class StorageService extends Service implements StorageServiceFacade {
   private final boolean dataColumnSidecarsStorageCountersEnabled;
   private static final Logger LOG = LogManager.getLogger();
   private final Optional<Eth2Network> maybeNetwork;
+  private final boolean reconstructHistoricStatesEnabled;
 
   public StorageService(
       final ServiceConfig serviceConfig,
       final StorageConfiguration storageConfiguration,
       final boolean blobSidecarsStorageCountersEnabled,
       final boolean dataColumnSidecarsStorageCountersEnabled,
-      final Optional<Eth2Network> eth2Network) {
+      final Optional<Eth2Network> eth2Network,
+      final boolean reconstructHistoricStatesEnabled) {
     this.serviceConfig = serviceConfig;
     this.config = storageConfiguration;
     this.blobSidecarsStorageCountersEnabled = blobSidecarsStorageCountersEnabled;
     this.dataColumnSidecarsStorageCountersEnabled = dataColumnSidecarsStorageCountersEnabled;
     this.maybeNetwork = eth2Network;
+    this.reconstructHistoricStatesEnabled = reconstructHistoricStatesEnabled;
   }
 
   @Override
@@ -124,6 +132,16 @@ public class StorageService extends Service implements StorageServiceFacade {
                     "Ephemery network deposit contract id has updated, resetting the stored database and slashing protection data.");
                 database =
                     beaconDatabaseReset.resetStorageForEphemeryAndCreate(serviceConfig, dbFactory);
+              }
+              // The reconstruction writes legacy finalized states, which state diff storage never
+              // reads. The configuration refuses the option; a database that uses state diff
+              // storage by its marker alone is known only once it is open, before the beacon
+              // chain service creates the reconstruction
+              if (reconstructHistoricStatesEnabled
+                  && (database.isStateDiffStorageActive()
+                      || config.getStateDiffDagConfig().enabled())) {
+                throw new InvalidConfigurationException(
+                    RECONSTRUCT_HISTORIC_STATES_WITH_STATE_DIFFS_MESSAGE);
               }
 
               final SettableLabelledGauge pruningTimingsLabelledGauge =
