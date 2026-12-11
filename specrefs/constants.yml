@@ -129,6 +129,15 @@
     CONSOLIDATION_REQUEST_TYPE: Bytes1 = "0x02"
     </spec>
 
+- name: DATA_AVAILABILITY_THRESHOLD_DENOMINATOR#gloas
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/config/SpecConfigGloas.java
+      search: default int getDataAvailabilityTimelyThreshold() {
+  spec: |
+    <spec constant_var="DATA_AVAILABILITY_THRESHOLD_DENOMINATOR" fork="gloas" hash="c31bd80f">
+    DATA_AVAILABILITY_THRESHOLD_DENOMINATOR: Uint64 = 2
+    </spec>
+
 - name: DEPOSIT_CONTRACT_TREE_DEPTH#phase0
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/config/SpecConfigPhase0.java
@@ -482,6 +491,15 @@
   spec: |
     <spec constant_var="PAYLOAD_STATUS_VALID" fork="bellatrix" hash="1e190907">
     PAYLOAD_STATUS_VALID: PayloadValidationStatus = 0
+    </spec>
+
+- name: PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR#gloas
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/config/SpecConfigGloas.java
+      search: default int getPayloadTimelyThreshold() {
+  spec: |
+    <spec constant_var="PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR" fork="gloas" hash="07dc3ce5">
+    PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR: Uint64 = 2
     </spec>
 
 - name: PROPOSER_WEIGHT#altair

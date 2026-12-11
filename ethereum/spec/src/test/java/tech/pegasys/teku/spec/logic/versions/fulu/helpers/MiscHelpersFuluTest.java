@@ -24,6 +24,7 @@ import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ZERO;
 
 import com.google.common.io.Resources;
 import it.unimi.dsi.fastutil.ints.IntList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -354,6 +355,27 @@ public class MiscHelpersFuluTest {
     assertEquals(
         UInt64.valueOf(expectedValidatorCustodyCount),
         miscHelpersFulu.getValidatorsCustodyRequirement(state, validatorIndicesSet));
+  }
+
+  @Test
+  public void getValidatorsCustodyRequirement_shouldSkipUnknownValidatorIndex() {
+    final BeaconStateTestBuilder beaconStateTestBuilder =
+        new BeaconStateTestBuilder(dataStructureUtil)
+            .forkVersion(specConfig.getGenesisForkVersion());
+    IntStream.range(0, 10)
+        .forEach(
+            __ ->
+                beaconStateTestBuilder.activeConsolidatingValidator(
+                    specConfigFulu.getBalancePerAdditionalCustodyGroup()));
+    final BeaconState state = beaconStateTestBuilder.build();
+    final Set<UInt64> knownIndices =
+        IntStream.range(0, 10).mapToObj(UInt64::valueOf).collect(Collectors.toSet());
+    final Set<UInt64> withUnknownIndex = new HashSet<>(knownIndices);
+    withUnknownIndex.add(UInt64.valueOf(state.getValidators().size()));
+
+    assertThat(miscHelpersFulu.getValidatorsCustodyRequirement(state, withUnknownIndex))
+        .isEqualTo(miscHelpersFulu.getValidatorsCustodyRequirement(state, knownIndices))
+        .isEqualTo(UInt64.valueOf(10));
   }
 
   @Test

@@ -20,7 +20,7 @@ dependencyManagement {
 			entry 'error_prone_core'
 		}
 
-		dependency 'tech.pegasys.tools.epchecks:errorprone-checks:1.1.1'
+		dependency 'io.consensys.protocols:errorprone-checks:1.2.0'
 
 		dependencySet(group: 'com.google.code.findbugs', version: '3.0.2') {
 			entry 'jsr305'
@@ -123,7 +123,7 @@ dependencyManagement {
 		}
 		dependency 'org.rocksdb:rocksdbjni:10.10.1.1'
 		dependency 'org.fusesource.leveldbjni:leveldbjni:1.8'
-		dependency 'tech.pegasys:leveldb-native:0.3.1'
+		dependency 'tech.pegasys:leveldb-native:0.3.2'
 
 		dependencySet(group: "org.web3j", version: "6.1.0") {
 			entry 'core'
@@ -161,7 +161,7 @@ dependencyManagement {
 			entry "junit-jupiter"
 		}
 
-		dependency 'io.consensys.protocols:discovery:26.10.1'
+		dependency 'io.consensys.protocols:discovery:26.12.1'
 
 		dependencySet(group: 'org.jupnp', version: '3.0.6') {
 			entry "org.jupnp"

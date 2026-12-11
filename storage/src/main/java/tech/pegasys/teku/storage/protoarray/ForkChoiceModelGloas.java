@@ -421,7 +421,14 @@ class ForkChoiceModelGloas implements ForkChoiceModel {
 
     final Optional<UInt64> blockSlot =
         protoArray.getNode(maybeBaseNode.get()).map(ProtoNode::getBlockSlot);
-    if (blockSlot.isPresent() && voteSlot.isLessThanOrEqualTo(blockSlot.get())) {
+    // Spec mapping: get_supported_node(store, message)
+    // A pre-Gloas block only has a BASE node (the spec's PENDING node), which every vote for the
+    // block supports whatever its slot or payload hint. Resolving such a vote to a FULL or EMPTY
+    // variant that was never created would drop it, and would leave weight credited before the
+    // fork on the block after the validator has moved its vote.
+    if (blockSlot.isPresent()
+        && (voteSlot.isLessThanOrEqualTo(blockSlot.get())
+            || blockSlot.get().isLessThan(firstGloasSlot))) {
       return maybeBaseNode;
     }
     if (payloadPresent) {
@@ -581,9 +588,7 @@ class ForkChoiceModelGloas implements ForkChoiceModel {
       final boolean verifiedInvalidTransition,
       final HeadSelectionContext headSelectionContext) {
     if (status.isValid()) {
-      // Only the FULL node needs validation marking — base/EMPTY are already VALID from block
-      // import
-      blockNodeIndex.getFullNode(blockRoot).ifPresent(protoArray::markNodeValid);
+      blockNodeIndex.getFullNode(blockRoot).ifPresent(node -> markNodeValid(protoArray, node));
     } else if (status.isInvalid()) {
       // Block-root invalidation in Gloas is upstream-oriented. Exact node verdicts are handled by
       // onForkChoiceUpdatedResult, which has the specific BASE/EMPTY/FULL node.
@@ -593,6 +598,20 @@ class ForkChoiceModelGloas implements ForkChoiceModel {
               node ->
                   protoArray.markParentChainInvalid(node, latestValidHash, headSelectionContext));
     }
+  }
+
+  private void markNodeValid(final ProtoArray protoArray, final ForkChoiceNode node) {
+    protoArray.markNodeValid(
+        node,
+        visited -> {
+          visited.markValid();
+          // EMPTY inherits BASE's execution head; FULL introduces a separate payload.
+          if (visited.getPayloadStatus() == ForkChoicePayloadStatus.PAYLOAD_STATUS_PENDING) {
+            protoArray
+                .getNode(visited.getForkChoiceNode().toEmpty())
+                .ifPresent(ProtoNode::markValid);
+          }
+        });
   }
 
   @Override
@@ -605,7 +624,7 @@ class ForkChoiceModelGloas implements ForkChoiceModel {
       final boolean verifiedInvalidTransition,
       final HeadSelectionContext headSelectionContext) {
     if (status.isValid()) {
-      protoArray.markNodeValid(node);
+      markNodeValid(protoArray, node);
       return;
     }
     if (status.isInvalid() && verifiedInvalidTransition) {

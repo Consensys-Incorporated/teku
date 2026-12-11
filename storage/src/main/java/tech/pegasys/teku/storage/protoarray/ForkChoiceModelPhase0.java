@@ -203,7 +203,9 @@ class ForkChoiceModelPhase0 implements ForkChoiceModel {
       final boolean verifiedInvalidTransition,
       final HeadSelectionContext headSelectionContext) {
     if (status.isValid()) {
-      blockNodeIndex.getBaseNode(blockRoot).ifPresent(protoArray::markNodeValid);
+      blockNodeIndex
+          .getBaseNode(blockRoot)
+          .ifPresent(node -> protoArray.markNodeValid(node, ProtoNode::markValid));
     } else if (status.isInvalid()) {
       if (verifiedInvalidTransition) {
         blockNodeIndex

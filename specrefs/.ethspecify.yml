@@ -1,10 +1,4 @@
-# Pin ethspecify's nightly snapshot to the Heze PQ registration target:
-# 5b3e787519c0e1a6a09219bd3c4d47bd75874547.
-# ethspecify resolves versions under main/pyspec/; traverse to the immutable
-# ethspecify commit instead of tracking the moving nightly snapshot.
-version: ../../5a076d9574fd16a890cc5c12652d567d74789ace/pyspec/nightly
-# Tagged reference-test fixtures stay unchanged until a Heze release is available.
-reference_test_version: v1.7.0-beta.5
+version: v1.7.0-beta.6
 style: full
 
 specrefs:
@@ -20,6 +14,8 @@ specrefs:
     - presets.yml
 
   exceptions:
+    configs: []
+
     constants:
       # Not defined as a constant, unnecessary
       - BASIS_POINTS#phase0
@@ -190,14 +186,14 @@ specrefs:
       - Seen#electra
       - Seen#fulu
       - Seen#gloas
+      - Seen#heze
+
+      # Not implemented: heze
+      - PayloadAttributes#heze
 
     functions:
       # Unnecessary
       - xor#phase0
-
-      # Not implemented: BLS.aggregate does not reject an aggregate at infinity
-      # as required by the wrapper introduced between beta.5 and the pinned snapshot
-      - bls_aggregate_signatures#phase0
 
       # Implemented differently: Teku derives the time into a slot from a message's arrival
       # timestamp where it is needed (BlockTimelinessTracker), rather than reading it off the
@@ -275,8 +271,9 @@ specrefs:
       # (MiscHelpersFulu#computeCustodyColumnIndices), not the bitvector form (alpha.14)
       - get_custody_column_bits#gloas
 
-    presets:
-      # Not implemented yet: EIP-7688 progressive SSZ sizing work
-      - MAX_ATTESTER_SLASHING_SIZE#gloas
-      - MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE#gloas
-      - MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE#gloas
+      # Not implemented: heze
+      - get_forkchoice_store#heze
+      - on_execution_payload_envelope#heze
+      - prepare_execution_payload#heze
+      - should_extend_payload#heze
+      - validate_execution_payload_bid_gossip#heze

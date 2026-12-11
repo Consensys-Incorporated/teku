@@ -14,14 +14,21 @@
 package tech.pegasys.teku.reference.phase0.ssz_static;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.collect.ImmutableMap;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.function.Function;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
+import tech.pegasys.teku.infrastructure.ssz.schema.SszContainerSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszSchema;
+import tech.pegasys.teku.infrastructure.ssz.sos.SszDeserializeException;
 import tech.pegasys.teku.reference.TestDataUtils;
 import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockHeader;
@@ -56,6 +63,20 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 public class SszTestExecutor<T extends SszData> implements TestExecutor {
 
   private final SchemaProvider<T> sszType;
+
+  private static final ContainerSchema ATTESTATION = SchemaDefinitions::getAttestationSchema;
+  private static final ContainerSchema INDEXED_ATTESTATION =
+      SchemaDefinitions::getIndexedAttestationSchema;
+  private static final ContainerSchema BEACON_BLOCK_BODY =
+      SchemaDefinitions::getBeaconBlockBodySchema;
+  private static final ContainerSchema EXECUTION_PAYLOAD =
+      schemas -> SchemaDefinitionsBellatrix.required(schemas).getExecutionPayloadSchema();
+  private static final ContainerSchema EXECUTION_REQUESTS =
+      schemas -> SchemaDefinitionsElectra.required(schemas).getExecutionRequestsSchema();
+  private static final ContainerSchema DATA_COLUMN_SIDECAR =
+      schemas -> SchemaDefinitionsFulu.required(schemas).getDataColumnSidecarSchema();
+  private static final ContainerSchema EXECUTION_PAYLOAD_BID =
+      schemas -> SchemaDefinitionsGloas.required(schemas).getExecutionPayloadBidSchema();
 
   public static final ImmutableMap<String, TestExecutor> SSZ_TEST_TYPES =
       ImmutableMap.<String, TestExecutor>builder()
@@ -172,7 +193,37 @@ public class SszTestExecutor<T extends SszData> implements TestExecutor {
                   schemas ->
                       SchemaDefinitionsAltair.required(schemas).getLightClientUpdateSchema()))
 
+          // Gloas standalone progressive lists, which only have ssz_limit cases. Each is the
+          // schema of a field of a container with its own handler.
+          .put("ssz_static/AggregationBits", listField(ATTESTATION, "aggregation_bits"))
+          .put("ssz_static/Attestations", listField(BEACON_BLOCK_BODY, "attestations"))
+          .put("ssz_static/AttesterSlashings", listField(BEACON_BLOCK_BODY, "attester_slashings"))
+          .put("ssz_static/AttestingIndices", listField(INDEXED_ATTESTATION, "attesting_indices"))
+          .put(
+              "ssz_static/BlobKZGCommitments",
+              listField(EXECUTION_PAYLOAD_BID, "blob_kzg_commitments"))
+          .put(
+              "ssz_static/BLSToExecutionChanges",
+              listField(BEACON_BLOCK_BODY, "bls_to_execution_changes"))
+          .put(
+              "ssz_static/BuilderDepositRequests",
+              listField(EXECUTION_REQUESTS, "builder_deposits"))
+          .put("ssz_static/BuilderExitRequests", listField(EXECUTION_REQUESTS, "builder_exits"))
+          .put("ssz_static/ConsolidationRequests", listField(EXECUTION_REQUESTS, "consolidations"))
+          .put("ssz_static/DataColumn", listField(DATA_COLUMN_SIDECAR, "column"))
+          .put("ssz_static/Deposits", listField(BEACON_BLOCK_BODY, "deposits"))
+          .put("ssz_static/KZGProofs", listField(DATA_COLUMN_SIDECAR, "kzg_proofs"))
+          .put(
+              "ssz_static/PayloadAttestations",
+              listField(BEACON_BLOCK_BODY, "payload_attestations"))
+          .put("ssz_static/ProposerSlashings", listField(BEACON_BLOCK_BODY, "proposer_slashings"))
+          .put("ssz_static/Transactions", listField(EXECUTION_PAYLOAD, "transactions"))
+          .put("ssz_static/VoluntaryExits", listField(BEACON_BLOCK_BODY, "voluntary_exits"))
+          .put("ssz_static/WithdrawalRequests", listField(EXECUTION_REQUESTS, "withdrawals"))
+          .put("ssz_static/Withdrawals", listField(EXECUTION_PAYLOAD, "withdrawals"))
+
           // TODO: Partial messages (not yet implemented)
+          .put("ssz_static/CellsBitList", IGNORE_TESTS)
           .put("ssz_static/PartialDataColumnHeader", IGNORE_TESTS)
           .put("ssz_static/PartialDataColumnPartsMetadata", IGNORE_TESTS)
           .put("ssz_static/PartialDataColumnSidecar", IGNORE_TESTS)
@@ -416,11 +467,19 @@ public class SszTestExecutor<T extends SszData> implements TestExecutor {
   @Override
   public void runTest(final TestDefinition testDefinition) throws Exception {
     final Bytes inputData = TestDataUtils.readSszData(testDefinition, "serialized.ssz_snappy");
-    final Bytes32 expectedRoot =
-        TestDataUtils.loadYaml(testDefinition, "roots.yaml", Roots.class).getRoot();
     final SchemaDefinitions schemaDefinitions =
         testDefinition.getSpec().getGenesisSchemaDefinitions();
     final SszSchema<T> sszSchema = sszType.get(schemaDefinitions);
+
+    // Cases of the ssz_limit suite declare in meta.yaml whether a decoder must accept them
+    if (!isValid(testDefinition)) {
+      assertThatThrownBy(() -> sszSchema.sszDeserialize(inputData))
+          .isInstanceOf(SszDeserializeException.class);
+      return;
+    }
+
+    final Bytes32 expectedRoot =
+        TestDataUtils.loadYaml(testDefinition, "roots.yaml", Roots.class).getRoot();
     final T result = sszSchema.sszDeserialize(inputData);
 
     // Deserialize
@@ -429,11 +488,36 @@ public class SszTestExecutor<T extends SszData> implements TestExecutor {
     // Serialize
     assertThat(result.sszSerialize()).isEqualTo(inputData);
 
-    // Check TypeDefinition by parsing from YAML version
-    final T yamlResult =
-        TestDataUtils.loadYaml(testDefinition, "value.yaml", sszSchema.getJsonTypeDefinition());
-    assertThat(yamlResult.hashTreeRoot()).isEqualTo(expectedRoot);
+    // Check TypeDefinition by parsing from YAML version, which ssz_limit cases don't ship
+    if (Files.exists(testDefinition.getTestDirectory().resolve("value.yaml"))) {
+      final T yamlResult =
+          TestDataUtils.loadYaml(testDefinition, "value.yaml", sszSchema.getJsonTypeDefinition());
+      assertThat(yamlResult.hashTreeRoot()).isEqualTo(expectedRoot);
+    }
   }
+
+  private static boolean isValid(final TestDefinition testDefinition) throws IOException {
+    if (!Files.exists(testDefinition.getTestDirectory().resolve("meta.yaml"))) {
+      return true;
+    }
+    return TestDataUtils.loadYaml(testDefinition, "meta.yaml", Meta.class).valid();
+  }
+
+  /** The schema of a named field of a container, e.g. a progressive list with a limit. */
+  @SuppressWarnings("unchecked")
+  private static <T extends SszData> SszTestExecutor<T> listField(
+      final ContainerSchema containerSchema, final String fieldName) {
+    return new SszTestExecutor<>(
+        schemas -> {
+          final SszContainerSchema<?> container =
+              (SszContainerSchema<?>) containerSchema.apply(schemas);
+          return (SszSchema<T>) container.getChildSchema(container.getFieldIndex(fieldName));
+        });
+  }
+
+  private interface ContainerSchema extends Function<SchemaDefinitions, SszSchema<?>> {}
+
+  private record Meta(@JsonProperty("valid") boolean valid) {}
 
   private interface SchemaProvider<T extends SszData> {
 

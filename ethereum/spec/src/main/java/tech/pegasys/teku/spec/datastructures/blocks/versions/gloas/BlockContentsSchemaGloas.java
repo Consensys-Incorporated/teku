@@ -13,7 +13,7 @@
 
 package tech.pegasys.teku.spec.datastructures.blocks.versions.gloas;
 
-import static tech.pegasys.teku.kzg.KZG.FIELD_ELEMENTS_PER_EXT_BLOB;
+import static tech.pegasys.teku.kzg.KZG.CELLS_PER_EXT_BLOB;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.BEACON_BLOCK_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.BLOB_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.EXECUTION_PAYLOAD_ENVELOPE_SCHEMA;
@@ -57,7 +57,7 @@ public class BlockContentsSchemaGloas
             FIELD_KZG_PROOFS,
             SszListSchema.create(
                 SszKZGProofSchema.INSTANCE,
-                (long) specConfig.getMaxBlobCommitmentsPerBlock() * FIELD_ELEMENTS_PER_EXT_BLOB)),
+                (long) specConfig.getMaxBlobCommitmentsPerBlock() * CELLS_PER_EXT_BLOB)),
         namedSchema(
             FIELD_BLOBS,
             SszListSchema.create(

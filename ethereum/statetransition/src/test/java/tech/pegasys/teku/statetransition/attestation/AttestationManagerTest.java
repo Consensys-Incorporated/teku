@@ -15,6 +15,7 @@ package tech.pegasys.teku.statetransition.attestation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -31,13 +32,18 @@ import static tech.pegasys.teku.spec.datastructures.util.AttestationProcessingRe
 import static tech.pegasys.teku.spec.datastructures.util.AttestationProcessingResult.UNKNOWN_EXECUTION_PAYLOAD;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ACCEPT;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.IntStream;
 import org.apache.logging.log4j.Level;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -115,6 +121,12 @@ class AttestationManagerTest {
     when(signatureVerificationService.start()).thenReturn(SafeFuture.completedFuture(null));
     when(signatureVerificationService.stop()).thenReturn(SafeFuture.completedFuture(null));
     when(forkChoice.applyIndexedAttestations(any())).thenReturn(completedFuture(List.of()));
+    when(forkChoice.onAttestations(any()))
+        .thenAnswer(
+            invocation ->
+                invocation.<List<ValidatableAttestation>>getArgument(0).stream()
+                    .map(forkChoice::onAttestation)
+                    .toList());
     assertThat(attestationManager.start()).isCompleted();
   }
 
@@ -312,6 +324,150 @@ class AttestationManagerTest {
     assertThat(futureAttestations.size()).isZero();
     assertThat(pendingAttestations.size()).isZero();
     verify(attestationPool).add(attestation);
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  public void shouldProcessAttestationsReleasedByBlockImportAsOneBatch() {
+    final int slot = 1024;
+    onSlot(UInt64.valueOf(slot + 1));
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(slot);
+    final Bytes32 requiredBlockRoot = block.getMessage().hashTreeRoot();
+    final ValidatableAttestation attestation1 =
+        ValidatableAttestation.from(spec, attestationFromSlot(slot, requiredBlockRoot));
+    final ValidatableAttestation attestation2 =
+        ValidatableAttestation.from(spec, attestationFromSlot(slot + 1, requiredBlockRoot));
+    when(forkChoice.onAttestation(any())).thenReturn(completedFuture(UNKNOWN_BLOCK));
+    assertThat(attestationManager.onAttestation(attestation1)).isCompleted();
+    assertThat(attestationManager.onAttestation(attestation2)).isCompleted();
+    assertThat(pendingAttestations.size()).isEqualTo(2);
+
+    when(forkChoice.onAttestation(any())).thenReturn(completedFuture(SUCCESSFUL));
+    attestationManager.onBlockImported(block, false);
+
+    final ArgumentCaptor<List<ValidatableAttestation>> released =
+        ArgumentCaptor.forClass(List.class);
+    verify(forkChoice).onAttestations(released.capture());
+    assertThat(released.getValue()).containsExactlyInAnyOrder(attestation1, attestation2);
+    assertThat(pendingAttestations.size()).isZero();
+    verify(attestationPool).add(attestation1);
+    verify(attestationPool).add(attestation2);
+  }
+
+  @Test
+  public void shouldNotProcessReleasedAttestationStillWaitingForFullPayload() {
+    final int slot = 1024;
+    onSlot(UInt64.valueOf(slot + 1));
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(slot);
+    final Bytes32 requiredBlockRoot = block.getMessage().hashTreeRoot();
+    final ValidatableAttestation attestation =
+        ValidatableAttestation.from(spec, attestationFromSlot(slot, requiredBlockRoot));
+    pendingAttestationPool.addForMissingBlock(attestation);
+    pendingAttestationPool.addForMissingFullPayload(attestation);
+
+    attestationManager.onBlockImported(block, false);
+
+    verify(forkChoice, never()).onAttestations(any());
+    verify(forkChoice, never()).onAttestation(any());
+    assertThat(pendingAttestationPool.contains(attestation)).isTrue();
+  }
+
+  @Test
+  public void shouldOnlyFailOwnAttestationWhenReleasedAttestationFails() {
+    final int slot = 1024;
+    onSlot(UInt64.valueOf(slot + 1));
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(slot);
+    final Bytes32 requiredBlockRoot = block.getMessage().hashTreeRoot();
+    final ValidatableAttestation attestation1 =
+        ValidatableAttestation.from(spec, attestationFromSlot(slot, requiredBlockRoot));
+    final ValidatableAttestation attestation2 =
+        ValidatableAttestation.from(spec, attestationFromSlot(slot + 1, requiredBlockRoot));
+    when(forkChoice.onAttestation(any())).thenReturn(completedFuture(UNKNOWN_BLOCK));
+    assertThat(attestationManager.onAttestation(attestation1)).isCompleted();
+    assertThat(attestationManager.onAttestation(attestation2)).isCompleted();
+
+    when(forkChoice.onAttestation(attestation1))
+        .thenReturn(SafeFuture.failedFuture(new RejectedExecutionException("Queue is full")));
+    when(forkChoice.onAttestation(attestation2)).thenReturn(completedFuture(SUCCESSFUL));
+    attestationManager.onBlockImported(block, false);
+
+    verify(attestationPool, never()).add(attestation1);
+    verify(attestationPool).add(attestation2);
+  }
+
+  @Test
+  public void shouldNotMissPayloadImportedWhileLaterBatchesAreProcessed() {
+    final int slot = 1024;
+    onSlot(UInt64.valueOf(slot + 1));
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(slot);
+    final Bytes32 blockRoot = block.getMessage().hashTreeRoot();
+    final SignedExecutionPayloadEnvelope executionPayload =
+        mock(SignedExecutionPayloadEnvelope.class);
+    when(executionPayload.getBeaconBlockRoot()).thenReturn(blockRoot);
+    // One more full payload vote than fits in a fork choice batch, all waiting for the block
+    final int attestationCount = ForkChoice.MAX_ATTESTATIONS_PER_FORK_CHOICE_TASK + 1;
+    final AttestationData data = fullPayloadAttestationFromSlot(slot, blockRoot).getData();
+    final List<ValidatableAttestation> attestations =
+        IntStream.range(0, attestationCount)
+            .mapToObj(
+                i ->
+                    ValidatableAttestation.from(
+                        spec,
+                        attestationSchema.create(
+                            attestationSchema
+                                .getAggregationBitsSchema()
+                                .ofBits(attestationCount, i),
+                            data,
+                            BLSSignature.empty())))
+            .toList();
+    attestations.forEach(pendingAttestationPool::addForMissingBlock);
+    // As in production, each batch is applied by a fork choice task that runs after the release
+    // has queued all of them. A task finds the payload missing until it is in fork choice.
+    final List<List<ValidatableAttestation>> queuedBatches = new ArrayList<>();
+    final List<Runnable> forkChoiceTasks = new ArrayList<>();
+    final AtomicBoolean payloadInForkChoice = new AtomicBoolean();
+    doAnswer(
+            invocation -> {
+              final List<ValidatableAttestation> batch = invocation.getArgument(0);
+              final List<SafeFuture<AttestationProcessingResult>> results =
+                  batch.stream()
+                      .map(attestation -> new SafeFuture<AttestationProcessingResult>())
+                      .toList();
+              queuedBatches.add(List.copyOf(batch));
+              forkChoiceTasks.add(
+                  () ->
+                      results.forEach(
+                          result ->
+                              result.complete(
+                                  payloadInForkChoice.get()
+                                      ? SUCCESSFUL
+                                      : UNKNOWN_EXECUTION_PAYLOAD)));
+              return results;
+            })
+        .when(forkChoice)
+        .onAttestations(any());
+
+    attestationManager.onBlockImported(block, false);
+    assertThat(forkChoiceTasks).hasSize(2);
+    final List<ValidatableAttestation> firstBatch = queuedBatches.getFirst();
+    assertThat(firstBatch).hasSize(ForkChoice.MAX_ATTESTATIONS_PER_FORK_CHOICE_TASK);
+    assertThat(firstBatch).noneMatch(pendingAttestationPool::contains);
+
+    // The first batch finds the payload missing. Its votes are back in the pending pool by the time
+    // its fork choice task ends, before a later task can import the payload.
+    forkChoiceTasks.removeFirst().run();
+    assertThat(firstBatch).allMatch(pendingAttestationPool::contains);
+
+    // The next fork choice task imports the payload, and its notification releases those votes
+    payloadInForkChoice.set(true);
+    attestationManager.onExecutionPayloadImported(executionPayload, false);
+    while (!forkChoiceTasks.isEmpty()) {
+      forkChoiceTasks.removeFirst().run();
+    }
+
+    // No vote is left waiting for the payload that has already been imported
+    assertThat(attestations.stream().filter(pendingAttestationPool::contains).count()).isZero();
+    verify(attestationPool, times(attestationCount)).add(any());
   }
 
   @Test
