@@ -695,14 +695,16 @@ class StateDiffDagTest {
   }
 
   @Test
-  void deleteNodesReleasesSupernodes() {
+  void deleteNodeIfStoredReleasesSupernodes() {
     buildChain(2);
     writeEpochs(0, 1);
     final Set<Bytes32> hashes = supernodeHashes(roots.get(0));
 
     update(
         tx -> {
-          tx.deleteNodes(List.of(roots.get(1), roots.get(0), dataStructureUtil.randomBytes32()));
+          assertThat(tx.deleteNodeIfStored(roots.get(1))).isTrue();
+          assertThat(tx.deleteNodeIfStored(roots.get(0))).isTrue();
+          assertThat(tx.deleteNodeIfStored(dataStructureUtil.randomBytes32())).isFalse();
           // Each of the three values of a committed node the transaction deleted reads as absent
           assertThat(tx.reader().getMeta(roots.get(0))).isEmpty();
           assertThat(tx.reader().getPayload(roots.get(0))).isEmpty();
@@ -721,13 +723,13 @@ class StateDiffDagTest {
   }
 
   @Test
-  void deleteNodesReleasesTheIntactListOfANodeWhosePayloadIsCorrupt() {
+  void deleteNodeIfStoredReleasesTheIntactListOfANodeWhosePayloadIsCorrupt() {
     final SupernodeNodes nodes = writeSupernodeNodes();
     final Set<Bytes32> diffHashes = supernodeHashes(nodes.diff());
     // A pruned node whose payload cannot be decoded: its reference list is not read from it
     overwritePayload(nodes.diff(), Bytes.of(9, 9, 9));
 
-    update(tx -> tx.deleteNodes(List.of(nodes.diff())));
+    update(tx -> tx.deleteNodeIfStored(nodes.diff()));
 
     assertThat(isStored(nodes.diff())).isFalse();
     assertThat(nodeCount("deleted")).isEqualTo(1);
@@ -748,7 +750,7 @@ class StateDiffDagTest {
     update(tx -> tx.writeNode(rootB, states.get(0), epoch(0), epoch(0), List.of(rootA), true));
     final Set<Bytes32> hashes = supernodeHashes(rootA);
 
-    update(tx -> tx.deleteNodes(List.of(rootA)));
+    update(tx -> tx.deleteNodeIfStored(rootA));
 
     assertThat(isStored(rootA)).isFalse();
     for (final Bytes32 hash : hashes) {
@@ -794,9 +796,9 @@ class StateDiffDagTest {
       final StateDiffDagTransaction transaction = dag.begin(dao, updater);
       // Changes the transaction made before: a node written, a sound node deleted
       transaction.writeNode(newRoot, newState, epoch(2), epoch(2), List.of(), true);
-      transaction.deleteNodes(List.of(nodes.otherSnapshot()));
+      transaction.deleteNodeIfStored(nodes.otherSnapshot());
 
-      assertThatThrownBy(() -> transaction.deleteNodes(List.of(nodes.diff())))
+      assertThatThrownBy(() -> transaction.deleteNodeIfStored(nodes.diff()))
           .isInstanceOf(DatabaseInconsistencyException.class)
           .hasMessageContaining(nodes.diff().toHexString())
           .hasMessageContaining(damage.failedCheck)
@@ -906,7 +908,7 @@ class StateDiffDagTest {
     assertThat(StateDiffNodeRefs.hashes(dao.getStateDiffNodeRefs(twin).orElseThrow()))
         .containsExactly(hash);
 
-    update(tx -> tx.deleteNodes(List.of(twin)));
+    update(tx -> tx.deleteNodeIfStored(twin));
 
     // Its list holds the hash once
     assertThat(dao.getStateSupernodeRefCount(hash)).contains(UInt64.valueOf(2));
@@ -925,7 +927,7 @@ class StateDiffDagTest {
 
     update(
         tx -> {
-          tx.deleteNodes(List.of(nodes.diff()));
+          tx.deleteNodeIfStored(nodes.diff());
           assertThat(tx.deleteNodeIfStored(nodes.otherSnapshot())).isTrue();
         });
 
@@ -1032,7 +1034,7 @@ class StateDiffDagTest {
         tx -> {
           tx.writeNode(cancelled, unchanged, epoch(2), epoch(2), List.of(), true);
           cancelledHashes.addAll(supernodeHashes(tx, cancelled));
-          tx.deleteNodes(List.of(cancelled));
+          tx.deleteNodeIfStored(cancelled);
           tx.writeNode(hot, nodes.secondState(), epoch(1), epoch(1), List.of(), true);
           assertThat(supernodeHashes(tx, hot)).isEqualTo(otherHashes);
           tx.onAnchorFinalized(
@@ -1069,7 +1071,7 @@ class StateDiffDagTest {
     // The damaged count fails the flush, every retry of it too
     try (final HotUpdater updater = dao.hotUpdater()) {
       final StateDiffDagTransaction transaction = dag.begin(dao, updater);
-      transaction.deleteNodes(List.of(nodes.diff()));
+      transaction.deleteNodeIfStored(nodes.diff());
       assertThatThrownBy(transaction::flushToUpdater)
           .isInstanceOf(DatabaseInconsistencyException.class)
           .hasMessage(missingCountFailure(1, hash));
@@ -1106,7 +1108,10 @@ class StateDiffDagTest {
         "Releasing 2 references of supernode "
             + hash
             + ": its reference count 1 would go below zero. Run verify-state-diffs",
-        tx -> tx.deleteNodes(List.of(nodes.diff(), nodes.otherSnapshot())));
+        tx -> {
+          tx.deleteNodeIfStored(nodes.diff());
+          tx.deleteNodeIfStored(nodes.otherSnapshot());
+        });
 
     assertThat(storeContent(db)).isEqualTo(before);
   }
@@ -1131,7 +1136,7 @@ class StateDiffDagTest {
             + " a stored node: its count was lost, so how many nodes reference it is unknown. Run"
             + " verify-state-diffs",
         tx -> {
-          tx.deleteNodes(List.of(nodes.diff()));
+          tx.deleteNodeIfStored(nodes.diff());
           tx.writeNode(first, nodes.secondState(), epoch(2), epoch(2), List.of(), true);
           tx.writeNode(second, nodes.secondState(), epoch(2), epoch(2), List.of(), true);
           assertThat(supernodeHashes(tx, first)).contains(lost);
@@ -1177,7 +1182,7 @@ class StateDiffDagTest {
     flushFailsCommittingNothing(
         List.of(nodes.snapshot(), nodes.diff(), nodes.otherSnapshot()),
         storedZeroCountFailure(zeroed),
-        tx -> tx.deleteNodes(List.of(nodes.diff())));
+        tx -> tx.deleteNodeIfStored(nodes.diff()));
 
     assertThat(storeContent(db)).isEqualTo(before);
   }
@@ -1195,7 +1200,7 @@ class StateDiffDagTest {
     // flushOfAFinalizationReadsOnlyTheCountsItChanges pins), so the flush commits and the 0 stays
     update(
         tx -> {
-          tx.deleteNodes(List.of(nodes.diff()));
+          tx.deleteNodeIfStored(nodes.diff());
           tx.writeNode(root, nodes.secondState(), epoch(2), epoch(2), List.of(), true);
           assertThat(supernodeHashes(tx, root)).contains(zeroed);
         });
@@ -1233,7 +1238,7 @@ class StateDiffDagTest {
           tx.writeNode(cancelled, newState, epoch(2), epoch(2), List.of(), true);
           tx.writeNode(kept, newState, epoch(2), epoch(2), List.of(), true);
           newHashes.addAll(supernodeHashes(tx, kept));
-          tx.deleteNodes(List.of(cancelled));
+          tx.deleteNodeIfStored(cancelled);
         });
 
     assertThat(newHashes).hasSize(3).doesNotContainAnyElementsOf(storedHashes);
@@ -1296,7 +1301,7 @@ class StateDiffDagTest {
 
   /** The paths that delete a node: tests, prune retention, the archive fork path, the drain. */
   enum DeletePath {
-    DELETE_NODES,
+    DELETE_NODE_IF_STORED,
     PRUNE_RETENTION,
     ARCHIVE_FORK_NODE,
     DRAIN
@@ -1314,7 +1319,7 @@ class StateDiffDagTest {
     assertThatThrownBy(
             () -> {
               switch (path) {
-                case DELETE_NODES -> update(tx -> tx.deleteNodes(List.of(nodes.diff())));
+                case DELETE_NODE_IF_STORED -> update(tx -> tx.deleteNodeIfStored(nodes.diff()));
                 case PRUNE_RETENTION ->
                     update(
                         tx ->
@@ -1374,7 +1379,7 @@ class StateDiffDagTest {
     try (final HotUpdater committedUpdater = dao.hotUpdater()) {
       final HotUpdater updater = spy(committedUpdater);
       final StateDiffDagTransaction transaction = dag.begin(dao, updater);
-      transaction.deleteNodes(List.of(nodes.diff()));
+      transaction.deleteNodeIfStored(nodes.diff());
       clearInvocations(db, updater);
 
       assertThat(transaction.deleteNodeIfStored(nodes.diff())).isFalse();
@@ -1461,7 +1466,7 @@ class StateDiffDagTest {
 
     try (final HotUpdater updater = dao.hotUpdater()) {
       final StateDiffDagTransaction transaction = dag.begin(dao, updater);
-      transaction.deleteNodes(List.of(nodes.diff()));
+      transaction.deleteNodeIfStored(nodes.diff());
       assertThat(transaction.deleteNodeIfStored(nodes.otherSnapshot())).isTrue();
       final long diffBasesBefore =
           baseCache(metricsSystem, "hit") + baseCache(metricsSystem, "miss");
@@ -1500,7 +1505,7 @@ class StateDiffDagTest {
   }
 
   @Test
-  void deleteNodesCancelsNodesWrittenInTheSameTransaction() {
+  void deleteNodeIfStoredCancelsNodesWrittenInTheSameTransaction() {
     buildChain(1);
     final Bytes32 retained = dataStructureUtil.randomBytes32();
     final Bytes32 sharing = dataStructureUtil.randomBytes32();
@@ -1531,7 +1536,8 @@ class StateDiffDagTest {
           assertThat(tx.reader().getRefs(alone))
               .contains(StateDiffNodeRefs.ofPayload(tx.reader().getPayload(alone).orElseThrow()));
 
-          tx.deleteNodes(List.of(sharing, alone));
+          tx.deleteNodeIfStored(sharing);
+          tx.deleteNodeIfStored(alone);
 
           assertThat(tx.hasNode(sharing)).isFalse();
           assertThat(tx.hasNode(alone)).isFalse();
@@ -1924,7 +1930,7 @@ class StateDiffDagTest {
               epoch(17),
               ancestorsBefore(16),
               false);
-          tx.deleteNodes(List.of(stray));
+          tx.deleteNodeIfStored(stray);
 
           // The scan merges the transaction's writes and deletions into the stored metadata
           final Map<Bytes32, Bytes> scanned = tx.scanNodes();
@@ -2659,7 +2665,7 @@ class StateDiffDagTest {
           roots.get(1), states.get(1), epoch(1), epoch(1), ancestorsBefore(1), false);
       // The transaction fails before it is committed: its finalization would write a node it has
       // deleted
-      transaction.deleteNodes(List.of(roots.get(0)));
+      transaction.deleteNodeIfStored(roots.get(0));
       assertThatThrownBy(
               () ->
                   transaction.onAnchorFinalized(
@@ -2749,7 +2755,7 @@ class StateDiffDagTest {
 
     try (final HotUpdater updater = dao.hotUpdater()) {
       final StateDiffDagTransaction transaction = dag.begin(dao, updater);
-      transaction.deleteNodes(List.of(roots.get(0)));
+      transaction.deleteNodeIfStored(roots.get(0));
       transaction.flushToUpdater();
       // The enclosing commit fails: the updater is closed without committing
     }
@@ -2771,7 +2777,7 @@ class StateDiffDagTest {
 
     try (final HotUpdater updater = dao.hotUpdater()) {
       final StateDiffDagTransaction transaction = dag.begin(dao, updater);
-      transaction.deleteNodes(List.of(roots.get(0)));
+      transaction.deleteNodeIfStored(roots.get(0));
       transaction.flushToUpdater();
       updater.commit();
 
@@ -2827,7 +2833,7 @@ class StateDiffDagTest {
 
       transaction.flushToUpdater();
       assertThatThrownBy(transaction::flushToUpdater).isInstanceOf(IllegalStateException.class);
-      assertThatThrownBy(() -> transaction.deleteNodes(List.of(roots.get(0))))
+      assertThatThrownBy(() -> transaction.deleteNodeIfStored(roots.get(0)))
           .isInstanceOf(IllegalStateException.class);
       // No write after the flush, not even through the package entries
       assertThatThrownBy(
@@ -2930,7 +2936,7 @@ class StateDiffDagTest {
     assertDagConsistent();
 
     // Deleting the node releases no reference
-    update(tx -> tx.deleteNodes(List.of(changedRoot)));
+    update(tx -> tx.deleteNodeIfStored(changedRoot));
     storedHashes.forEach(
         hash -> assertThat(dao.getStateSupernodeRefCount(hash)).isEqualTo(countsBefore.get(hash)));
     assertDagConsistent();
@@ -3669,7 +3675,7 @@ class StateDiffDagTest {
     indexEveryNode();
     // Node 33's chain runs through 32 and 16 to 0. Node 27's walk stops before node 26, which is
     // missing
-    update(tx -> tx.deleteNodes(List.of(roots.get(26))));
+    update(tx -> tx.deleteNodeIfStored(roots.get(26)));
     final Set<Bytes32> hotRoots = rootsOf(Set.of(33, 27));
 
     final StateDiffPruneReport report =
@@ -3845,7 +3851,7 @@ class StateDiffDagTest {
 
     try (final HotUpdater updater = dao.hotUpdater()) {
       final StateDiffDagTransaction transaction = dag.begin(dao, updater);
-      transaction.deleteNodes(List.of(roots.get(0)));
+      transaction.deleteNodeIfStored(roots.get(0));
       assertThatThrownBy(transaction::flushToUpdater)
           .isInstanceOf(DatabaseInconsistencyException.class)
           .hasMessageContaining(hash.toHexString());

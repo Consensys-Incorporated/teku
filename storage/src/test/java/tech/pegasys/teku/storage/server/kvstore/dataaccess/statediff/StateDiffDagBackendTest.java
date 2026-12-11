@@ -110,7 +110,7 @@ class StateDiffDagBackendTest {
     // The empty list is present and matches the checksum, so the delete rule accepts it
     final StateDiffDag reopened =
         new StateDiffDag(spec, StateDiffDag.DEFAULT_LEVELS, metricsSystem);
-    update(reopened, tx -> tx.deleteNodes(List.of(emptyListRoot)));
+    update(reopened, tx -> tx.deleteNodeIfStored(emptyListRoot));
 
     assertThat(dao.getStateDiffNodeMeta(emptyListRoot)).isEmpty();
     assertThat(dao.getStateDiffNodePayload(emptyListRoot)).isEmpty();
