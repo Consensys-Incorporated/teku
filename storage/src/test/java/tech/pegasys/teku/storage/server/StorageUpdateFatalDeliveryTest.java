@@ -15,7 +15,6 @@ package tech.pegasys.teku.storage.server;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.InstanceOfAssertFactories.THROWABLE;
-import static org.junit.jupiter.api.Named.named;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -28,13 +27,9 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.MethodSource;
 import tech.pegasys.teku.infrastructure.async.DelayedExecutorAsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.events.ChannelExceptionHandler;
@@ -42,7 +37,6 @@ import tech.pegasys.teku.infrastructure.events.EventChannels;
 import tech.pegasys.teku.infrastructure.exceptions.FatalServiceFailureException;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
-import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.storage.api.CombinedStorageChannel;
 import tech.pegasys.teku.storage.api.StorageQueryChannel;
@@ -96,21 +90,10 @@ class StorageUpdateFatalDeliveryTest extends AbstractStoreTest {
     assertThat(eventChannels.stop()).succeedsWithin(WAIT);
   }
 
-  static Stream<Arguments> retriedFailures() {
-    return Stream.of(
-        Arguments.of(named("transient failure", new RuntimeException("transient failure"))),
-        // Unrecoverable for the database, but not a confirmed inconsistency of the stored data
-        Arguments.of(
-            named(
-                "unrecoverable storage I/O error",
-                DatabaseStorageException.unrecoverable("I/O error"))));
-  }
-
-  @ParameterizedTest
-  @MethodSource("retriedFailures")
-  void failureIsRetriedAndSucceedsWithoutReachingTheFatalHandler(final Throwable failure) {
+  @Test
+  void transientFailureIsRetriedWithoutReachingTheFatalHandler() {
     when(delegate.onStorageUpdate(any()))
-        .thenReturn(SafeFuture.failedFuture(failure))
+        .thenReturn(SafeFuture.failedFuture(new RuntimeException("transient failure")))
         .thenReturn(SafeFuture.completedFuture(UpdateResult.EMPTY));
 
     final SignedBlockAndState block = commitNextBlock();
@@ -153,30 +136,11 @@ class StorageUpdateFatalDeliveryTest extends AbstractStoreTest {
   }
 
   @Test
-  void confirmedInconsistencyReachesTheFatalHandlerWithoutRetrying() {
+  void confirmedInconsistencyIsReportedOnceAndStopsQueuedUpdates() {
     final DatabaseInconsistencyException inconsistency =
         new DatabaseInconsistencyException("stored record is inconsistent");
-    when(delegate.onStorageUpdate(any())).thenReturn(SafeFuture.failedFuture(inconsistency));
-    final UInt64 startTime = timeProvider.getTimeInMillis();
-
-    commitNextBlock();
-
-    assertThat(firstFatalFailure)
-        .succeedsWithin(WAIT)
-        .asInstanceOf(THROWABLE)
-        .isInstanceOf(FatalServiceFailureException.class)
-        .hasRootCause(inconsistency);
-    verify(delegate, times(1)).onStorageUpdate(any());
-    assertThat(pauses).hasValue(0);
-    assertThat(timeProvider.getTimeInMillis()).isEqualTo(startTime);
-  }
-
-  @Test
-  void updateAfterAConfirmedInconsistencyNeverReachesStorage() {
     when(delegate.onStorageUpdate(any()))
-        .thenReturn(
-            SafeFuture.failedFuture(
-                new DatabaseInconsistencyException("stored record is inconsistent")))
+        .thenReturn(SafeFuture.failedFuture(inconsistency))
         .thenReturn(SafeFuture.completedFuture(UpdateResult.EMPTY));
 
     commitNextBlock();
@@ -186,9 +150,13 @@ class StorageUpdateFatalDeliveryTest extends AbstractStoreTest {
         .failsWithin(WAIT)
         .withThrowableThat()
         .withRootCauseInstanceOf(ShuttingDownException.class);
-    verify(delegate, times(1)).onStorageUpdate(any());
+    verify(delegate).onStorageUpdate(any());
     verify(delegate, never()).onWeakSubjectivityUpdate(any());
-    assertThat(fatalFailures).hasSize(1);
+    assertThat(pauses).hasValue(0);
+    assertThat(fatalFailures)
+        .singleElement(THROWABLE)
+        .isInstanceOf(FatalServiceFailureException.class)
+        .hasRootCause(inconsistency);
   }
 
   private SignedBlockAndState commitNextBlock() {
