@@ -43,7 +43,6 @@ public class InMemoryStorageSystemBuilder {
   private long stateStorageFrequency = 1L;
   private boolean storeNonCanonicalBlocks = false;
   private boolean stateDiffsEnabled = false;
-  private long stateDiffRetainedSlots = 0;
 
   private int stateRebuildTimeoutSeconds = 120;
 
@@ -123,8 +122,7 @@ public class InMemoryStorageSystemBuilder {
             .stateStorageFrequency(stateStorageFrequency)
             .storeConfig(storeConfig)
             .numberOfValidators(numberOfValidators)
-            .stateDiffsEnabled(stateDiffsEnabled)
-            .stateDiffRetainedSlots(stateDiffRetainedSlots);
+            .stateDiffsEnabled(stateDiffsEnabled);
 
     copy.unifiedDb = unifiedDb;
     copy.hotDb = hotDb;
@@ -148,15 +146,6 @@ public class InMemoryStorageSystemBuilder {
 
   public InMemoryStorageSystemBuilder stateDiffsEnabled(final boolean stateDiffsEnabled) {
     this.stateDiffsEnabled = stateDiffsEnabled;
-    return this;
-  }
-
-  /**
-   * The configured number of finalized slots to retain, which state diff storage refuses in a mode
-   * that stores finalized states unless it is 0.
-   */
-  public InMemoryStorageSystemBuilder stateDiffRetainedSlots(final long stateDiffRetainedSlots) {
-    this.stateDiffRetainedSlots = stateDiffRetainedSlots;
     return this;
   }
 
@@ -215,7 +204,7 @@ public class InMemoryStorageSystemBuilder {
         storageMode,
         storeNonCanonicalBlocks,
         spec,
-        new StateDiffDagConfig(stateDiffsEnabled, stateDiffRetainedSlots),
+        new StateDiffDagConfig(stateDiffsEnabled, 0),
         metricsSystem);
   }
 
@@ -230,7 +219,7 @@ public class InMemoryStorageSystemBuilder {
         stateStorageFrequency,
         storeNonCanonicalBlocks,
         spec,
-        new StateDiffDagConfig(stateDiffsEnabled, stateDiffRetainedSlots),
+        new StateDiffDagConfig(stateDiffsEnabled, 0),
         metricsSystem);
   }
 

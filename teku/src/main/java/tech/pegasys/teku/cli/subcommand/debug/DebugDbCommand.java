@@ -648,6 +648,10 @@ public class DebugDbCommand implements Runnable {
     }
   }
 
+  private static final String PRUNE_STOPPED_PART_WAY_MESSAGE =
+      "Unless the message says nothing was written, the run stopped part way: run this command"
+          + " again until it completes. No node starts on this database until then.";
+
   /**
    * Runs {@link Database#pruneStateDiffs} on {@code database}, then the verification, printing
    * both, and returns the exit code of {@code prune-state-diffs}.
@@ -672,9 +676,11 @@ public class DebugDbCommand implements Runnable {
       // When the finalized state cannot be rebuilt, the message says nothing was written and names
       // verify-state-diffs
       err.println(e.getMessage());
-      err.println(
-          "Unless the message says nothing was written, the run stopped part way: run this command"
-              + " again until it completes. No node starts on this database until then.");
+      err.println(PRUNE_STOPPED_PART_WAY_MESSAGE);
+      return 1;
+    } catch (final RuntimeException e) {
+      e.printStackTrace(err);
+      err.println(PRUNE_STOPPED_PART_WAY_MESSAGE);
       return 1;
     }
     printStateDiffPruneReport(report, out);

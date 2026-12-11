@@ -37,6 +37,7 @@ import tech.pegasys.teku.storage.api.HotState;
 import tech.pegasys.teku.storage.api.HotStateNodeInfo;
 import tech.pegasys.teku.storage.api.StorageUpdate;
 import tech.pegasys.teku.storage.server.DatabaseStorageException;
+import tech.pegasys.teku.storage.server.StateDiffDagConfig;
 import tech.pegasys.teku.storage.server.StateDiffPruneReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
 import tech.pegasys.teku.storage.server.StateStorageMode;
@@ -71,10 +72,6 @@ class StateDiffHotStateStorage implements HotStateStorage {
       "State diff storage was left half pruned by an interrupted prune-state-diffs. Stop the node"
           + " and run `teku debug-tools db prune-state-diffs --data-path=<data path>"
           + " --network=<network>` until it completes, then start again.";
-
-  static final String RETAINED_SLOTS_MESSAGE =
-      "Cannot keep a limited number of finalized states with state diff storage: remove"
-          + " --Xdata-storage-archive-finalized-states-retained";
 
   private final KvStoreCombinedDao dao;
   private final StateDiffDag dag;
@@ -238,8 +235,9 @@ class StateDiffHotStateStorage implements HotStateStorage {
               + checkpoint.getRoot()
               + "): "
               + e.getMessage()
-              + ". Run `teku debug-tools db verify-state-diffs --data-path=<data path>` to"
-              + " inspect; recover by re-syncing from a checkpoint into a fresh data directory.",
+              + ". Run `teku debug-tools db verify-state-diffs --data-path=<data path>"
+              + " --network=<network>` to inspect; recover by re-syncing from a checkpoint into a"
+              + " fresh data directory.",
           e);
     }
   }
@@ -248,12 +246,12 @@ class StateDiffHotStateStorage implements HotStateStorage {
    * {@inheritDoc}
    *
    * <p>Refuses a database carrying the draining marker, in every mode. Then, on an archive database
-   * whose slot index is empty (a new archive database whose initial anchor predates the index, or
-   * one switched from prune or minimal mode), puts the entry of the finalized anchor's node, by the
-   * slot of its state, in one transaction, and nothing else: served history starts at that anchor.
-   * The nodes stored below it get no entry. When the anchor's node is missing or its metadata
-   * cannot be decoded nothing is written, and loading the anchor's state fails next, naming the
-   * node.
+   * whose slot index is empty (a database switched to archive mode from prune or minimal mode, or
+   * one drained by {@code prune-state-diffs}), puts the entry of the finalized anchor's node, by
+   * the slot of its state, in one transaction, and nothing else: served history starts at that
+   * anchor. The nodes stored below it get no entry. When the anchor's node is missing or its
+   * metadata cannot be decoded nothing is written, and loading the anchor's state fails next,
+   * naming the node.
    *
    * @return empty: the storage stays this one
    * @throws DatabaseStorageException unrecoverable, naming {@code prune-state-diffs}, when the
@@ -364,7 +362,7 @@ class StateDiffHotStateStorage implements HotStateStorage {
    */
   static void checkRetainedSlots(final StateStorageMode storageMode, final long retainedSlots) {
     if (storageMode.storesFinalizedStates() && retainedSlots > 0) {
-      throw new InvalidConfigurationException(RETAINED_SLOTS_MESSAGE);
+      throw new InvalidConfigurationException(StateDiffDagConfig.RETAINED_SLOTS_MESSAGE);
     }
   }
 
@@ -481,6 +479,11 @@ class StateDiffHotStateStorage implements HotStateStorage {
    * The fork blocks {@code update} prunes: the hot blocks it deletes, minus the blocks of the
    * finalized chain it carries, children and parents, minus the anchor. The update deletes every
    * hot block at or below the finalized slot but the anchor, the canonical ones included.
+   *
+   * <p>The finalized chain comes from {@link StorageUpdate#getFinalizedChildToParentMap()}, never
+   * from {@link StorageUpdate#getFinalizedBlocks()}: the latter holds only the finalized blocks
+   * found in the store's block cache, so it misses some, and their canonical nodes would be taken
+   * for fork nodes and deleted.
    */
   private static Set<Bytes32> prunedForkRoots(
       final StorageUpdate update,
@@ -672,7 +675,7 @@ class StateDiffHotStateStorage implements HotStateStorage {
           "Cannot prune state diff storage: "
               + e.getMessage()
               + ". Nothing was written. Run `teku debug-tools db verify-state-diffs"
-              + " --data-path=<data path>` to inspect.",
+              + " --data-path=<data path> --network=<network>` to inspect.",
           e);
     }
   }

@@ -38,6 +38,7 @@ import tech.pegasys.teku.services.zkchain.ZkChainConfiguration;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.config.NetworkingSpecConfigDeneb;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidCircuitBreakerFactory;
+import tech.pegasys.teku.storage.server.StateDiffDagConfig;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
 import tech.pegasys.teku.storage.store.StoreConfig;
 import tech.pegasys.teku.validator.api.InteropConfig;
@@ -324,9 +325,7 @@ public class TekuConfiguration {
       if (storageConfiguration.getStateDiffDagConfig().enabled()
           && storageConfiguration.getDataStorageMode().storesFinalizedStates()
           && storageConfiguration.getRetainedSlots() > 0) {
-        throw new InvalidConfigurationException(
-            "Cannot keep a limited number of finalized states with state diff storage: remove"
-                + " --Xdata-storage-archive-finalized-states-retained");
+        throw new InvalidConfigurationException(StateDiffDagConfig.RETAINED_SLOTS_MESSAGE);
       }
 
       if (storageConfiguration.getRetainedSlots() > 0) {

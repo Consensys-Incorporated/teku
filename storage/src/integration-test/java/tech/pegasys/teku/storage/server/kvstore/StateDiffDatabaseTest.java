@@ -1554,6 +1554,18 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
         .hasMessageContaining("teku debug-tools db verify-state-diffs");
     // The offline tools open the database: verify reports the loss, and the prune writes nothing
     openOffline(StateStorageMode.ARCHIVE);
+    // A read by slot whose floor entry is a node above the lost payload fails, naming that node
+    final SignedBlockAndState epoch34CheckpointBlock =
+        chainBuilder.getLatestBlockAndStateAtEpochBoundary(34);
+    assertThat(stateDiffReconstructionChain(epoch34CheckpointBlock.getRoot()))
+        .contains(epoch32Root);
+    assertThatThrownBy(
+            () -> database.getLatestAvailableFinalizedState(epoch34CheckpointBlock.getSlot()))
+        .isInstanceOf(StateDiffVerificationException.class)
+        .hasMessageContaining(
+            "Cannot reconstruct the node of the finalized node index entry at slot "
+                + epoch34CheckpointBlock.getSlot())
+        .hasMessageContaining(epoch32Root.toHexString());
     final StateDiffVerificationReport report = database.verifyStateDiffs();
     assertThat(report.hasProblems()).isTrue();
     assertThat(report.anchorReconstructionOk()).isFalse();
@@ -1836,9 +1848,11 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     for (int start = 0; start < 2; start++) {
       assertThat(stateDiffNode(anchorBlock.getRoot()).stateSlot()).isEqualTo(anchorSlot);
       assertThat(indexEntries()).first().isEqualTo(Map.entry(anchorSlot, anchorBlock.getRoot()));
-      // Not served between the block's slot and the state's
+      // Indexed at the state's slot, not at the block's: not served between the two
+      assertThat(indexEntries())
+          .extracting(Map.Entry::getKey)
+          .doesNotContain(anchorBlock.getSlot());
       assertThat(database.getLatestAvailableFinalizedState(anchorBlock.getSlot())).isEmpty();
-      assertThat(database.getLatestAvailableFinalizedState(anchorSlot.minus(ONE))).isEmpty();
       assertThat(database.getLatestAvailableFinalizedState(anchorSlot))
           .map(BeaconState::hashTreeRoot)
           .contains(anchorState.hashTreeRoot());
@@ -2062,9 +2076,9 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
 
   /**
    * Starts the database from the state of the block at the start slot of epoch 10 without its
-   * block, as a checkpoint sync from a state only does (decisions log entry 89), imports the blocks
-   * after it up to the start of epoch 16, and checks the anchor node is retained: its block is in
-   * no block index, so only the finalized checkpoint names it.
+   * block, as a checkpoint sync does when it is given the finalized state alone: the anchor's block
+   * is never stored. Imports the blocks after it up to the start of epoch 16, and checks the anchor
+   * node is retained: its block is in no block index, so only the finalized checkpoint names it.
    */
   private void initializeFromStateOnlyAnchorAtEpoch10(
       final DatabaseContext context, final StateStorageMode storageMode) throws IOException {

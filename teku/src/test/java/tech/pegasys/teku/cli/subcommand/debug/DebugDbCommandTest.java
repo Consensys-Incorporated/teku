@@ -351,7 +351,7 @@ class DebugDbCommandTest {
         "Cannot prune state diff storage: Missing parent node "
             + root(0x20)
             + ". Nothing was written. Run `teku debug-tools db verify-state-diffs"
-            + " --data-path=<data path>` to inspect.";
+            + " --data-path=<data path> --network=<network>` to inspect.";
     when(database.pruneStateDiffs(any()))
         .thenThrow(DatabaseStorageException.unrecoverable(failure));
 
@@ -363,6 +363,25 @@ class DebugDbCommandTest {
         .isEqualTo(
             failure
                 + "\nUnless the message says nothing was written, the run stopped part way: run"
+                + " this command again until it completes. No node starts on this database until"
+                + " then.\n");
+    verify(database, never()).verifyStateDiffs();
+  }
+
+  @Test
+  void pruneStateDiffsGivesTheGuidanceWhenTheRunFailsUnexpectedly() {
+    final Database database = mock(Database.class);
+    when(database.isStateDiffStorageActive()).thenReturn(true);
+    when(database.pruneStateDiffs(any())).thenThrow(new IllegalStateException("Write failed"));
+
+    final PruneRun run = pruneStateDiffs(database);
+
+    assertThat(run.exitCode()).isEqualTo(1);
+    assertThat(run.out()).isEqualTo("Rebuilding the finalized state before anything is deleted\n");
+    assertThat(run.err())
+        .startsWith("java.lang.IllegalStateException: Write failed\n")
+        .endsWith(
+            "\nUnless the message says nothing was written, the run stopped part way: run"
                 + " this command again until it completes. No node starts on this database until"
                 + " then.\n");
     verify(database, never()).verifyStateDiffs();
