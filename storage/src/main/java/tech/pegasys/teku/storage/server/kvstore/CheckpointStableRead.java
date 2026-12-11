@@ -55,9 +55,17 @@ final class CheckpointStableRead {
       final Function<Optional<Checkpoint>, Optional<T>> attempt) {
     for (int retries = 0; retries <= MAX_RETRIES; retries++) {
       final Optional<Checkpoint> before = finalizedCheckpoint.get();
-      final AttemptOutcome<T> outcome = run(attempt, before);
+      final Optional<T> result;
+      try {
+        result = attempt.apply(before);
+      } catch (final StateDiffVerificationException e) {
+        if (before.equals(finalizedCheckpoint.get())) {
+          throw e;
+        }
+        continue;
+      }
       if (before.equals(finalizedCheckpoint.get())) {
-        return outcome.resultOrThrow();
+        return result;
       }
     }
     LOG.warn(
@@ -66,26 +74,5 @@ final class CheckpointStableRead {
         MAX_RETRIES + 1,
         description.get());
     return Optional.empty();
-  }
-
-  private static <T> AttemptOutcome<T> run(
-      final Function<Optional<Checkpoint>, Optional<T>> attempt,
-      final Optional<Checkpoint> checkpoint) {
-    try {
-      return new AttemptOutcome<>(attempt.apply(checkpoint), Optional.empty());
-    } catch (final StateDiffVerificationException e) {
-      return new AttemptOutcome<>(Optional.empty(), Optional.of(e));
-    }
-  }
-
-  /** What one attempt saw: a result, or the failure it raised. */
-  private record AttemptOutcome<T>(
-      Optional<T> result, Optional<StateDiffVerificationException> failure) {
-    private Optional<T> resultOrThrow() {
-      if (failure.isPresent()) {
-        throw failure.get();
-      }
-      return result;
-    }
   }
 }
