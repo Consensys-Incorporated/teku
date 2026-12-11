@@ -2264,6 +2264,60 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
   }
 
   @TestTemplate
+  public void stateDiffs_archiveFinalizationStopsWhenTheStoredAnchorStateCannotBeRebuilt(
+      final DatabaseContext context) throws IOException {
+    final Bytes32 anchor10 = startArchiveFromStateOnlyAnchorAtEpoch10WithoutStateCache(context);
+    final Checkpoint anchorCheckpoint = dao().getFinalizedCheckpoint().orElseThrow();
+    assertThat(anchorCheckpoint.getRoot()).isEqualTo(anchor10);
+    // The anchor's payload is lost under intact metadata: the chain of the next anchor, which
+    // passes through it, still loads by metadata
+    deleteStoredPayload(anchor10);
+    final SignedBlockAndState checkpoint14 = chainBuilder.getLatestBlockAndStateAtEpochBoundary(14);
+    final StorageUpdate update =
+        captureStorageUpdate(
+            transaction -> justifyAndFinalizeEpoch(UInt64.valueOf(14), checkpoint14, transaction));
+    // The anchor has no block and the update carries no state of it: the finalization reads the
+    // anchor's state by root, to index state roots from it
+    assertThat(update.getFinalizedStates()).doesNotContainKey(anchor10);
+    final long failures = verificationFailures();
+
+    final Throwable thrown = catchThrowable(() -> database.update(update));
+
+    // The read raised after its checkpoint-stable retry, counted once: the update stops at once
+    assertThat(thrown)
+        .isInstanceOf(DatabaseInconsistencyException.class)
+        .hasMessageContaining(
+            "Cannot finalize: the stored state of the finalized block "
+                + anchor10
+                + " cannot be rebuilt from state diff storage")
+        .hasMessageContaining("verify-state-diffs");
+    assertThat(thrown.getCause())
+        .isInstanceOf(StateDiffVerificationException.class)
+        .hasMessageContaining(anchor10.toHexString());
+    assertThat(verificationFailures()).isEqualTo(failures + 1);
+    assertThat(dao().getFinalizedCheckpoint()).contains(anchorCheckpoint);
+  }
+
+  /**
+   * Starts an archive database from a state-only checkpoint anchor at epoch 10 without a state
+   * cache, imports the blocks up to the start of epoch 16, then restarts it: the anchor's state is
+   * loaded at the start, and the store holds no state of it that a storage update would carry.
+   *
+   * @return the anchor's block root
+   */
+  private Bytes32 startArchiveFromStateOnlyAnchorAtEpoch10WithoutStateCache(
+      final DatabaseContext context) throws IOException {
+    initializeFromStateOnlyAnchorAtEpoch10(
+        context,
+        StateStorageMode.ARCHIVE,
+        StoreConfig.builder().stateCacheSize(0).epochStateCacheSize(0).build());
+    restartStorage();
+    return chainBuilder
+        .getBlockAndStateAtSlot(spec.computeStartSlotAtEpoch(UInt64.valueOf(10)))
+        .getRoot();
+  }
+
+  @TestTemplate
   public void stateDiffs_pruneFromStateOnlyCheckpointAnchorRetainsAnchorNode(
       final DatabaseContext context) throws IOException {
     initializeFromStateOnlyAnchorAtEpoch10(context, StateStorageMode.PRUNE);
@@ -2386,8 +2440,16 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
    */
   private void initializeFromStateOnlyAnchorAtEpoch10(
       final DatabaseContext context, final StateStorageMode storageMode) throws IOException {
-    createStorageSystem(
-        context, storageMode, StoreConfig.builder().stateCacheSize(32).build(), false);
+    initializeFromStateOnlyAnchorAtEpoch10(
+        context, storageMode, StoreConfig.builder().stateCacheSize(32).build());
+  }
+
+  private void initializeFromStateOnlyAnchorAtEpoch10(
+      final DatabaseContext context,
+      final StateStorageMode storageMode,
+      final StoreConfig storeConfig)
+      throws IOException {
+    createStorageSystem(context, storageMode, storeConfig, false);
     final UInt64 anchorEpoch = UInt64.valueOf(10);
     final UInt64 anchorSlot = spec.computeStartSlotAtEpoch(anchorEpoch);
     chainBuilder.generateBlocksUpToSlot(spec.computeStartSlotAtEpoch(UInt64.valueOf(16)));

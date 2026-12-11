@@ -94,6 +94,7 @@ import tech.pegasys.teku.storage.api.WeakSubjectivityState;
 import tech.pegasys.teku.storage.api.WeakSubjectivityUpdate;
 import tech.pegasys.teku.storage.archive.BlobSidecarsArchiver;
 import tech.pegasys.teku.storage.server.Database;
+import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
 import tech.pegasys.teku.storage.server.DatabaseStorageException;
 import tech.pegasys.teku.storage.server.StateDiffDagConfig;
 import tech.pegasys.teku.storage.server.StateDiffPruneReport;
@@ -114,6 +115,7 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.V4FinalizedStateStora
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.V4FinalizedStateTreeStorageLogic;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.V4HotKvStoreDao;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag;
+import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffVerificationException;
 import tech.pegasys.teku.storage.server.kvstore.schema.SchemaCombined;
 import tech.pegasys.teku.storage.server.kvstore.schema.SchemaCombinedSnapshotState;
 import tech.pegasys.teku.storage.server.kvstore.schema.SchemaCombinedTreeState;
@@ -2421,7 +2423,7 @@ public class KvStoreDatabase implements Database {
                   || i == finalizedRoots.size() - 1
                   || maybeBlockSlot.map(recorder::isStateDue).orElse(true);
           Optional.ofNullable(finalizedStates.get(blockRoot))
-              .or(() -> readStoredState ? getHotState(blockRoot) : Optional.empty())
+              .or(() -> readStoredState ? readStoredFinalizedState(blockRoot) : Optional.empty())
               .ifPresent(
                   state -> {
                     hotStateStorage.addFinalizedState(updater, blockRoot, state);
@@ -2436,6 +2438,33 @@ public class KvStoreDatabase implements Database {
           STATUS_LOG.recordedFinalizedBlocks(i, finalizedRoots.size());
         }
       }
+    }
+  }
+
+  /**
+   * The stored state of the finalized block {@code blockRoot}, or empty when none is stored: read
+   * to index state roots and, on legacy archive storage, to be written as the block's finalized
+   * state.
+   *
+   * <p>On state diff storage the read raises only for the finalized anchor, the block whose state
+   * the database must always be able to rebuild, and only once the failure was seen under a
+   * finalized checkpoint that did not move. That is a confirmed inconsistency of the stored data,
+   * so the update stops rather than being retried.
+   *
+   * @throws DatabaseInconsistencyException naming the block, the failed read as its cause, and
+   *     {@code verify-state-diffs}, when state diff storage cannot rebuild the stored state
+   */
+  private Optional<BeaconState> readStoredFinalizedState(final Bytes32 blockRoot) {
+    try {
+      return getHotState(blockRoot);
+    } catch (final StateDiffVerificationException e) {
+      throw new DatabaseInconsistencyException(
+          "Cannot finalize: the stored state of the finalized block "
+              + blockRoot
+              + " cannot be rebuilt from state diff storage ("
+              + e.getMessage()
+              + "). Run verify-state-diffs to inspect the database",
+          e);
     }
   }
 
