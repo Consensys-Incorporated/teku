@@ -1878,8 +1878,9 @@ class StateDiffDagTest {
     // With nothing cached, as after a reopen
     assertThat(uncachedDag().reconstruct(dao, sibling).orElseThrow().hashTreeRoot())
         .isEqualTo(siblingState.hashTreeRoot());
-    assertThat(uncachedDag().reconstructOrEmpty(dao, broken)).isEmpty();
-    assertThat(uncachedDag().reconstructOrEmpty(dao, cut)).isEmpty();
+    assertThat(uncachedDag().reconstructUnreported(dao, sibling).orElseThrow().hashTreeRoot())
+        .isEqualTo(siblingState.hashTreeRoot());
+    assertUnreadableAndReported(broken, cut);
   }
 
   @Test
@@ -2058,7 +2059,7 @@ class StateDiffDagTest {
     assertReconstructs(8);
     assertReconstructs(9);
     // The fork stays unreadable
-    assertThat(uncachedDag().reconstructOrEmpty(dao, fork)).isEmpty();
+    assertUnreadableAndReported(fork);
   }
 
   @Test
@@ -2752,6 +2753,22 @@ class StateDiffDagTest {
       transaction.flushToUpdater();
       assertThatThrownBy(transaction::flushToUpdater).isInstanceOf(IllegalStateException.class);
       assertThatThrownBy(() -> transaction.deleteNodes(List.of(roots.get(0))))
+          .isInstanceOf(IllegalStateException.class);
+      // Neither a write nor a replacement after the flush, not even through the package entries
+      assertThatThrownBy(
+              () ->
+                  transaction.writeNode(
+                      dataStructureUtil.randomBytes32(),
+                      states.get(0),
+                      Optional.empty(),
+                      0,
+                      List.of(),
+                      true))
+          .isInstanceOf(IllegalStateException.class);
+      assertThatThrownBy(() -> transaction.replaceNodeWithSnapshot(roots.get(0), states.get(0), 0))
+          .isInstanceOf(IllegalStateException.class);
+      assertThatThrownBy(
+              () -> transaction.ensureNode(roots.get(0), states.get(0), epoch(0), List.of()))
           .isInstanceOf(IllegalStateException.class);
       updater.commit();
 
@@ -5132,6 +5149,35 @@ class StateDiffDagTest {
       final BeaconState reconstructed = reader.reconstruct(dao, root).orElseThrow();
       assertThat(reconstructed.hashTreeRoot()).isEqualTo(expected.hashTreeRoot());
       assertThat(reconstructed).isEqualTo(expected);
+    }
+  }
+
+  /**
+   * Reconstructs each of {@code unreadable} with nothing cached, as after a reopen, through one
+   * DAG: each fails, neither counted nor logged, and the caller's report of each failure counts it,
+   * the first report alone being logged at ERROR, the others falling within its throttle period.
+   */
+  private void assertUnreadableAndReported(final Bytes32... unreadable) {
+    final StateDiffDag reader = uncachedDag();
+    try (final LogCaptor logCaptor = LogCaptor.forClass(StateDiffDag.class)) {
+      for (final Bytes32 root : unreadable) {
+        final long failures = verificationFailures();
+        final int logged = logCaptor.getErrorLogs().size();
+        final StateDiffVerificationException failure =
+            catchThrowableOfType(
+                StateDiffVerificationException.class,
+                () -> reader.reconstructUnreported(dao, root));
+        assertThat(failure).describedAs("failure of %s", root).isNotNull();
+        assertThat(verificationFailures()).isEqualTo(failures);
+        assertThat(logCaptor.getErrorLogs()).hasSize(logged);
+
+        reader.reportReconstructionFailure(root, failure);
+        assertThat(verificationFailures()).isEqualTo(failures + 1);
+      }
+      assertThat(logCaptor.getErrorLogs())
+          .singleElement()
+          .asString()
+          .contains(unreadable[0].toHexString());
     }
   }
 

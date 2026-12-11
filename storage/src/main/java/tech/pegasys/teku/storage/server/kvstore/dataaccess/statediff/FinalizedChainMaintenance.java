@@ -141,9 +141,8 @@ class FinalizedChainMaintenance {
    * chain of {@code anchorRoot} and the chains of {@code hotRoots}. The stored nodes and their
    * metadata come from one scan, and the chains are walked over that scan: no metadata is read
    * again, by key, for a node it returned, nor for a hot root without a node. Each node is deleted
-   * with the metadata the scan gave, by the delete rule of {@link
-   * StateDiffDagTransaction#deleteNodes}, which reads its reference list, and its payload only when
-   * that list is unusable.
+   * with the metadata the scan gave ({@link StateDiffDagTransaction#deleteNodeWithMeta}), by the
+   * delete rule, which reads its reference list, and its payload only when that list is unusable.
    */
   private void retainAnchorAndHotChains(final Bytes32 anchorRoot, final Set<Bytes32> hotRoots) {
     final Map<Bytes32, Bytes> nodes = transaction.scanNodes();
