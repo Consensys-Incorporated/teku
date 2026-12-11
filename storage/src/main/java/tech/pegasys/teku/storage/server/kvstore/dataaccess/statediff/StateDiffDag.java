@@ -595,7 +595,10 @@ public class StateDiffDag {
       final Map<Bytes32, Bytes> scannedNodes,
       final Bytes32 anchorRoot,
       final Collection<Bytes32> hotRoots) {
-    final NodeReader scanned = new ScannedNodeReader(scannedNodes);
+    final MetaReader scanned =
+        root ->
+            Optional.ofNullable(scannedNodes.get(root))
+                .map(encoded -> NodeReader.decodeMeta(root, encoded));
     final List<ChainLink> anchorChain = loadChain(scanned, anchorRoot);
     checkState(
         !anchorChain.isEmpty(), "No state diff node for the finalized anchor %s", anchorRoot);
@@ -829,7 +832,7 @@ public class StateDiffDag {
   }
 
   /** Loads the chain from {@code blockRoot} to its snapshot, node first, by metadata alone. */
-  List<ChainLink> loadChain(final NodeReader reader, final Bytes32 blockRoot) {
+  List<ChainLink> loadChain(final MetaReader reader, final Bytes32 blockRoot) {
     return loadChain(reader, blockRoot, link -> false);
   }
 
@@ -838,7 +841,7 @@ public class StateDiffDag {
    * ending at the snapshot or at the first link after the node that {@code isLast} accepts.
    */
   private List<ChainLink> loadChain(
-      final NodeReader reader, final Bytes32 blockRoot, final Predicate<ChainLink> isLast) {
+      final MetaReader reader, final Bytes32 blockRoot, final Predicate<ChainLink> isLast) {
     final Optional<StateDiffNodeMeta> head = reader.getMeta(blockRoot);
     if (head.isEmpty()) {
       return List.of();
@@ -876,7 +879,7 @@ public class StateDiffDag {
    * metadata alone: stops before a node whose metadata is missing or cannot be decoded instead of
    * failing.
    */
-  List<ChainLink> loadChainPrefix(final NodeReader reader, final Bytes32 blockRoot) {
+  List<ChainLink> loadChainPrefix(final MetaReader reader, final Bytes32 blockRoot) {
     final List<ChainLink> chain = new ArrayList<>();
     Bytes32 root = blockRoot;
     while (chain.size() < MAX_WALK_LENGTH) {
@@ -1059,11 +1062,23 @@ public class StateDiffDag {
   /** A supernode entry of a stored node, with the slot of that node's state. */
   private record SupernodeReference(UInt64 stateSlot, SupernodeEntry entry) {}
 
+  /** The decoded metadata of nodes by root: what the chain walks read. */
+  @FunctionalInterface
+  interface MetaReader {
+
+    /**
+     * The decoded metadata of the node of {@code blockRoot}: present exactly when it exists.
+     *
+     * @throws StateDiffVerificationException when the stored metadata cannot be decoded
+     */
+    Optional<StateDiffNodeMeta> getMeta(Bytes32 blockRoot);
+  }
+
   /**
    * Read access to the three values of nodes and to supernodes, either committed or as seen inside
    * a transaction. A reader is the {@link SupernodeSource} of the reconstructions it serves.
    */
-  interface NodeReader extends SupernodeSource {
+  interface NodeReader extends MetaReader, SupernodeSource {
 
     /** The encoded metadata of the node of {@code blockRoot}: present exactly when it exists. */
     Optional<Bytes> getEncodedMeta(Bytes32 blockRoot);
@@ -1074,11 +1089,8 @@ public class StateDiffDag {
     /** The reference list of the node of {@code blockRoot}. */
     Optional<Bytes> getRefs(Bytes32 blockRoot);
 
-    /**
-     * Reads and decodes the metadata of the node of {@code blockRoot}.
-     *
-     * @throws StateDiffVerificationException when the stored metadata cannot be decoded
-     */
+    /** Reads and decodes the metadata of the node of {@code blockRoot}. */
+    @Override
     default Optional<StateDiffNodeMeta> getMeta(final Bytes32 blockRoot) {
       return getEncodedMeta(blockRoot).map(encoded -> decodeMeta(blockRoot, encoded));
     }
@@ -1095,33 +1107,6 @@ public class StateDiffDag {
         throw new StateDiffVerificationException(
             "Corrupt state diff node metadata " + blockRoot + ": " + e.getMessage(), e);
       }
-    }
-  }
-
-  /**
-   * The stored nodes of one scan, for the walks of {@link #retainedRoots}, which read metadata
-   * only: a root the scan did not return has no node.
-   */
-  private record ScannedNodeReader(Map<Bytes32, Bytes> nodes) implements NodeReader {
-
-    @Override
-    public Optional<Bytes> getEncodedMeta(final Bytes32 blockRoot) {
-      return Optional.ofNullable(nodes.get(blockRoot));
-    }
-
-    @Override
-    public Optional<Bytes> getPayload(final Bytes32 blockRoot) {
-      throw new UnsupportedOperationException("A walk over a scan reads metadata only");
-    }
-
-    @Override
-    public Optional<Bytes> getRefs(final Bytes32 blockRoot) {
-      throw new UnsupportedOperationException("A walk over a scan reads metadata only");
-    }
-
-    @Override
-    public Map<Bytes32, Bytes> loadAll(final Collection<Bytes32> hashes) {
-      throw new UnsupportedOperationException("A walk over a scan reads metadata only");
     }
   }
 
