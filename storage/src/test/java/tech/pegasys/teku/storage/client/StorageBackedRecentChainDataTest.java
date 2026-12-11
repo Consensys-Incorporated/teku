@@ -333,11 +333,7 @@ public class StorageBackedRecentChainDataTest {
   public void storageBackedClient_shouldFailWhenCheckpointAnchorParentIsDenylisted(
       final SpecContext context) {
     final Spec spec = context.getSpec();
-    final ChainBuilder chainBuilder = ChainBuilder.create(spec);
-    chainBuilder.generateGenesis();
-    final UInt64 anchorSlot = spec.computeStartSlotAtEpoch(UInt64.ONE);
-    final SignedBlockAndState parent = chainBuilder.generateBlockAtSlot(anchorSlot.minus(1));
-    final SignedBlockAndState anchorBlock = chainBuilder.generateBlockAtSlot(anchorSlot);
+    final SignedBlockAndState anchorBlock = checkpointAnchorWithParentBlock(spec);
     final Checkpoint anchorCheckpoint = new Checkpoint(UInt64.ONE, anchorBlock.getRoot());
 
     // Only the anchor is restored: its parent is neither replayed nor finalized-indexed
@@ -345,12 +341,12 @@ public class StorageBackedRecentChainDataTest {
         restoreWithDenylist(
             spec,
             storeData(spec, anchorBlock, anchorCheckpoint, List.of()),
-            Set.of(parent.getRoot()));
+            Set.of(anchorBlock.getParentRoot()));
 
     assertThatSafeFuture(client)
         .isCompletedExceptionallyWith(InvalidConfigurationException.class)
         .hasMessageContaining(anchorBlock.getRoot().toHexString())
-        .hasMessageContaining(parent.getRoot().toHexString());
+        .hasMessageContaining(anchorBlock.getParentRoot().toHexString());
     verify(storageUpdateChannel, never()).onStorageUpdate(any());
   }
 
@@ -418,18 +414,15 @@ public class StorageBackedRecentChainDataTest {
   public void storageBackedClient_shouldRejectFreshStartFromChildOfDenylistedBlock(
       final SpecContext context) {
     final Spec spec = context.getSpec();
-    final ChainBuilder chainBuilder = ChainBuilder.create(spec);
-    chainBuilder.generateGenesis();
-    final UInt64 anchorSlot = spec.computeStartSlotAtEpoch(UInt64.ONE);
-    final SignedBlockAndState parent = chainBuilder.generateBlockAtSlot(anchorSlot.minus(1));
-    final SignedBlockAndState anchorBlock = chainBuilder.generateBlockAtSlot(anchorSlot);
+    final SignedBlockAndState anchorBlock = checkpointAnchorWithParentBlock(spec);
     final AnchorPoint anchor = AnchorPoint.fromInitialBlockAndState(spec, anchorBlock);
-    final RecentChainData client = freshStartWithDenylist(spec, Set.of(parent.getRoot()));
+    final RecentChainData client =
+        freshStartWithDenylist(spec, Set.of(anchorBlock.getParentRoot()));
 
     assertThatThrownBy(() -> client.initializeFromAnchorPoint(anchor, UInt64.ZERO))
         .isInstanceOf(InvalidConfigurationException.class)
         .hasMessageContaining(anchorBlock.getRoot().toHexString())
-        .hasMessageContaining(parent.getRoot().toHexString());
+        .hasMessageContaining(anchorBlock.getParentRoot().toHexString());
     assertStoreNotInitialized(client);
     verify(storageUpdateChannel, never()).onChainInitialized(any());
   }
@@ -445,6 +438,18 @@ public class StorageBackedRecentChainDataTest {
 
     assertStoreInitialized(client);
     assertThat(client.getStore().containsBlock(genesis.getRoot())).isTrue();
+  }
+
+  /**
+   * A checkpoint anchor at the start of epoch 1 whose parent is a block in the slot before it, so
+   * the parent is a block other than genesis that is not part of the anchor data.
+   */
+  private SignedBlockAndState checkpointAnchorWithParentBlock(final Spec spec) {
+    final ChainBuilder chainBuilder = ChainBuilder.create(spec);
+    chainBuilder.generateGenesis();
+    final UInt64 anchorSlot = spec.computeStartSlotAtEpoch(UInt64.ONE);
+    chainBuilder.generateBlockAtSlot(anchorSlot.minus(1));
+    return chainBuilder.generateBlockAtSlot(anchorSlot);
   }
 
   private RecentChainData freshStartWithDenylist(

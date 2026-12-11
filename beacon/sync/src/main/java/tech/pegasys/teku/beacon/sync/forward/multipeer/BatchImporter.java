@@ -111,7 +111,7 @@ public class BatchImporter {
     if (context.result().isCancelled()) {
       return cancelledBatchImport();
     }
-    if (previousResult.isSuccessful()) {
+    if (previousResult.outcome() == BatchImportResult.IMPORTED_ALL_BLOCKS) {
       return importBlock(context, block, blockNumber);
     }
     return SafeFuture.completedFuture(previousResult);
@@ -123,21 +123,14 @@ public class BatchImporter {
 
   private BatchImportResult toBatchImportResult(
       final Batch batch, final SingleImportResult lastImportResult) {
-    if (lastImportResult.isSuccessful()) {
-      return BatchImportResult.IMPORTED_ALL_BLOCKS;
-    } else if (lastImportResult.failedPayloadExecution()) {
-      return BatchImportResult.EXECUTION_CLIENT_OFFLINE;
-    } else if (lastImportResult.dataNotAvailable) {
-      return BatchImportResult.DATA_NOT_AVAILABLE;
-    } else if (lastImportResult.blockRootDenylisted) {
-      return BatchImportResult.BLOCK_ROOT_DENYLISTED;
+    if (lastImportResult.outcome() == BatchImportResult.IMPORT_FAILED) {
+      LOG.debug(
+          "Failed to import batch {}: {}",
+          batch,
+          lastImportResult.failureReason(),
+          lastImportResult.failureCause().orElse(null));
     }
-    LOG.debug(
-        "Failed to import batch {}: {}",
-        batch,
-        lastImportResult.failureReason(),
-        lastImportResult.failureCause().orElse(null));
-    return BatchImportResult.IMPORT_FAILED;
+    return lastImportResult.outcome();
   }
 
   private SafeFuture<SingleImportResult> importBlock(
@@ -210,21 +203,37 @@ public class BatchImporter {
   }
 
   private SingleImportResult toSingleImportResult(final BlockImportResult result) {
+    final BatchImportResult outcome;
+    if (result.isSuccessful()) {
+      outcome = BatchImportResult.IMPORTED_ALL_BLOCKS;
+    } else if (result.hasFailedExecutingExecutionPayload()) {
+      outcome = BatchImportResult.EXECUTION_CLIENT_OFFLINE;
+    } else if (result.isDataNotAvailable()) {
+      outcome = BatchImportResult.DATA_NOT_AVAILABLE;
+    } else if (result.getFailureReason() == BlockImportResult.FailureReason.BLOCK_ROOT_DENYLISTED) {
+      outcome = BatchImportResult.BLOCK_ROOT_DENYLISTED;
+    } else {
+      outcome = BatchImportResult.IMPORT_FAILED;
+    }
     return new SingleImportResult(
-        result.isSuccessful(),
-        result.hasFailedExecutingExecutionPayload(),
-        result.isDataNotAvailable(),
-        result.getFailureReason() == BlockImportResult.FailureReason.BLOCK_ROOT_DENYLISTED,
+        outcome,
         Optional.ofNullable(result.getFailureReason()).map(Enum::name).orElse(null),
         result.getFailureCause());
   }
 
   private SingleImportResult toSingleImportResult(final ExecutionPayloadImportResult result) {
+    final BatchImportResult outcome;
+    if (result.isSuccessful()) {
+      outcome = BatchImportResult.IMPORTED_ALL_BLOCKS;
+    } else if (result.hasFailedExecution()) {
+      outcome = BatchImportResult.EXECUTION_CLIENT_OFFLINE;
+    } else if (result.isDataNotAvailable()) {
+      outcome = BatchImportResult.DATA_NOT_AVAILABLE;
+    } else {
+      outcome = BatchImportResult.IMPORT_FAILED;
+    }
     return new SingleImportResult(
-        result.isSuccessful(),
-        result.hasFailedExecution(),
-        result.isDataNotAvailable(),
-        false,
+        outcome,
         Optional.ofNullable(result.getFailureReason()).map(Enum::name).orElse(null),
         result.getFailureCause());
   }
@@ -406,13 +415,9 @@ public class BatchImporter {
     }
   }
 
+  // outcome is what the batch reports if nothing is imported after this block or payload
   public record SingleImportResult(
-      boolean isSuccessful,
-      boolean failedPayloadExecution,
-      boolean dataNotAvailable,
-      boolean blockRootDenylisted,
-      String failureReason,
-      Optional<Throwable> failureCause) {}
+      BatchImportResult outcome, String failureReason, Optional<Throwable> failureCause) {}
 
   public enum BatchImportResult {
     IMPORTED_ALL_BLOCKS,
