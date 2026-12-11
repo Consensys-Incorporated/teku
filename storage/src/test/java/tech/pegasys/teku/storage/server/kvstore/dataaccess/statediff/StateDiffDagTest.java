@@ -4246,35 +4246,39 @@ class StateDiffDagTest {
     assertThat(report.hasProblems()).describedAs("%s", report).isFalse();
   }
 
-  @Test
-  void verifyReportsAPayloadWithoutMetadata() {
-    buildChain(3);
-    writeEpochs(0, 2);
-    setFinalizedCheckpoint(2);
-    final Bytes32 leftover = dataStructureUtil.randomBytes32();
-    putRaw(schema.getColumnStateDiffNodePayloads(), leftover, payload(roots.get(1)));
+  /**
+   * A value of a node stored without its metadata, and the problem verify reports for it. Each is
+   * found by another scan: the payload by the stream of the payloads, the reference list by the
+   * stream of the reference lists.
+   */
+  enum OrphanValue {
+    PAYLOAD(NodeValueProblem.Kind.PAYLOAD_WITHOUT_METADATA),
+    REFERENCE_LIST(NodeValueProblem.Kind.REFS_WITHOUT_METADATA);
 
-    final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
+    private final NodeValueProblem.Kind kind;
 
-    assertOnlyNodeValueProblems(
-        report, new NodeValueProblem(leftover, NodeValueProblem.Kind.PAYLOAD_WITHOUT_METADATA));
-    assertThat(report.nodeCount()).isEqualTo(3);
-    assertThat(report.refCountMismatches()).isEmpty();
-    assertThat(report.anchorReconstructionOk()).isTrue();
+    OrphanValue(final NodeValueProblem.Kind kind) {
+      this.kind = kind;
+    }
   }
 
-  @Test
-  void verifyReportsAReferenceListWithoutMetadata() {
+  @ParameterizedTest
+  @EnumSource(OrphanValue.class)
+  void verifyReportsAValueWithoutMetadata(final OrphanValue value) {
     buildChain(3);
     writeEpochs(0, 2);
     setFinalizedCheckpoint(2);
     final Bytes32 leftover = dataStructureUtil.randomBytes32();
-    putRefs(leftover, dao.getStateDiffNodeRefs(roots.get(1)).orElseThrow());
+    switch (value) {
+      case PAYLOAD ->
+          putRaw(schema.getColumnStateDiffNodePayloads(), leftover, payload(roots.get(1)));
+      case REFERENCE_LIST ->
+          putRefs(leftover, dao.getStateDiffNodeRefs(roots.get(1)).orElseThrow());
+    }
 
     final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
 
-    assertOnlyNodeValueProblems(
-        report, new NodeValueProblem(leftover, NodeValueProblem.Kind.REFS_WITHOUT_METADATA));
+    assertOnlyNodeValueProblems(report, new NodeValueProblem(leftover, value.kind));
     assertThat(report.nodeCount()).isEqualTo(3);
     assertThat(report.refCountMismatches()).isEmpty();
     assertThat(report.anchorReconstructionOk()).isTrue();
