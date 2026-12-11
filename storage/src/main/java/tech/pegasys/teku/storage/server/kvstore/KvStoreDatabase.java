@@ -930,12 +930,30 @@ public class KvStoreDatabase implements Database {
     return dao.getSlotAndBlockRootForFinalizedStateRoot(stateRoot);
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * @throws DatabaseInconsistencyException when the update finds the stored data inconsistent. Its
+   *     message is the one of the check that failed, naming the root or hash, followed by what the
+   *     operator does next for this database's storage mode; the failure of the check is its cause.
+   *     The hot transaction, which moves the finalized checkpoint, is not committed; on an archive
+   *     database the batches of finalized data written before it may be
+   */
   @Override
   public UpdateResult update(final StorageUpdate event) {
     if (event.isEmpty()) {
       return UpdateResult.EMPTY;
     }
-    return doUpdate(event);
+    try {
+      return doUpdate(event);
+    } catch (final DatabaseInconsistencyException e) {
+      throw new DatabaseInconsistencyException(
+          e.getMessage()
+              + ". Storage stops accepting updates and the node exits; the finalized checkpoint"
+              + " stored in the database does not advance. "
+              + StateDiffHotStateStorage.recoveryAdvice(stateStorageMode.storesFinalizedStates()),
+          e);
+    }
   }
 
   public void ingestDatabase(

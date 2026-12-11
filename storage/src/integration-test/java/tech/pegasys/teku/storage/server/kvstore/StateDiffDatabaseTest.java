@@ -566,7 +566,8 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
                   + node1
                   + " of its chain is broken, it is missing")
           .hasMessageContaining("its node is not replaced")
-          .hasMessageContaining("verify-state-diffs");
+          .hasMessageContaining("verify-state-diffs")
+          .hasCauseInstanceOf(DatabaseInconsistencyException.class);
       assertThat(dao().getFinalizedCheckpoint()).contains(checkpoint2);
       assertThat(dao().getStateDiffNodeMeta(anchor3)).contains(anchor3Meta);
       assertThat(storedStateDiffNodeRoots()).isEqualTo(nodes);
@@ -616,10 +617,18 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
             + anchor3
             + " of its chain is broken, its metadata cannot be decoded";
 
+    // The message names the failed check, then what the operator does next
     assertThatThrownBy(() -> database.update(update))
         .isInstanceOf(DatabaseInconsistencyException.class)
         .hasMessageContaining(failure)
-        .hasMessageContaining("verify-state-diffs");
+        .hasMessageContaining("Storage stops accepting updates and the node exits")
+        .hasMessageContaining("does not advance")
+        .hasMessageContaining(
+            "The database is kept as it is for inspection, not wiped: inspect it with `teku"
+                + " debug-tools db verify-state-diffs")
+        .hasMessageContaining(
+            "restore a backup of the data directory or sync again into a fresh data directory")
+        .hasMessageNotContaining("This is an archive database");
     assertThat(dao().getFinalizedCheckpoint()).contains(checkpoint2);
     assertThat(dao().getStateDiffNodeMeta(anchor3)).contains(Bytes.of(3));
 
@@ -2290,8 +2299,15 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
             "Cannot finalize: the stored state of the finalized block "
                 + anchor10
                 + " cannot be rebuilt from state diff storage")
-        .hasMessageContaining("verify-state-diffs");
+        .hasMessageContaining("verify-state-diffs")
+        .hasMessageContaining("not wiped")
+        .hasMessageContaining(
+            "This is an archive database: a backup restores its history, while a fresh"
+                + " checkpoint sync starts history at its checkpoint and does not bring back the"
+                + " finalized states stored before it");
     assertThat(thrown.getCause())
+        .isInstanceOf(DatabaseInconsistencyException.class)
+        .cause()
         .isInstanceOf(StateDiffVerificationException.class)
         .hasMessageContaining(anchor10.toHexString());
     assertThat(verificationFailures()).isEqualTo(failures + 1);

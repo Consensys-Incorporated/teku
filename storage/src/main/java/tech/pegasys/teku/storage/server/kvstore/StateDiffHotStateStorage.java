@@ -319,6 +319,23 @@ class StateDiffHotStateStorage implements HotStateStorage {
   }
 
   /**
+   * What an operator does with a database on which state diff storage found an inconsistency: the
+   * database is kept for inspection, then restored from a backup or replaced by a new sync. On an
+   * {@code archive} database a fresh checkpoint sync does not bring back the history stored before
+   * its checkpoint.
+   */
+  static String recoveryAdvice(final boolean archive) {
+    return "The database is kept as it is for inspection, not wiped: inspect it with `teku"
+        + " debug-tools db verify-state-diffs --data-path=<data path> --network=<network>`, then"
+        + " restore a backup of the data directory or sync again into a fresh data directory."
+        + (archive
+            ? " This is an archive database: a backup restores its history, while a fresh"
+                + " checkpoint sync starts history at its checkpoint and does not bring back the"
+                + " finalized states stored before it."
+            : "");
+  }
+
+  /**
    * Rejects the database carrying the state diff mode {@code marker} unless this build reads its
    * nodes.
    *
