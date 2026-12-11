@@ -99,6 +99,11 @@ class StateDiffHotStateStorage implements HotStateStorage {
     return true;
   }
 
+  /** Whether finalized states are stored, served by the slot index: archive mode. */
+  boolean storesFinalizedStates() {
+    return storesFinalizedStates;
+  }
+
   /**
    * {@inheritDoc}
    *

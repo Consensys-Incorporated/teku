@@ -1686,6 +1686,60 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
   }
 
   @TestTemplate
+  public void stateDiffs_switchOfALegacyArchiveServesHistoryFromTheSwitchAndWarns(
+      final DatabaseContext context) throws IOException {
+    final DatabaseContext legacyContext =
+        new DatabaseContext(context.getDatabaseVersion(), context.isInMemoryStorage(), false);
+    initialize(legacyContext, StateStorageMode.ARCHIVE);
+    chainBuilder.generateBlocksUpToSlot(spec.computeStartSlotAtEpoch(UInt64.valueOf(14)));
+    chainBuilder.streamBlocksAndStates(1).forEach(block -> addBlocks(block));
+    finalizeCheckpointOfEpoch(4);
+    final SignedBlockAndState anchor = finalizeCheckpointOfEpoch(8);
+    final UInt64 anchorSlot = anchor.getState().getSlot();
+    final UInt64 belowAnchor = chainBuilder.getLatestBlockAndStateAtEpochBoundary(6).getSlot();
+    // The legacy archive serves finalized states below its latest finalized slot
+    assertThat(database.isStateDiffStorageActive()).isFalse();
+    assertThat(database.getLatestAvailableFinalizedState(belowAnchor)).isPresent();
+
+    try (final LogCaptor logCaptor = LogCaptor.forClass(LegacyHotStateStorage.class)) {
+      setDefaultStorage(storageSystem.restartedWithStateDiffs(true));
+      assertThat(logCaptor.getWarnLogs())
+          .singleElement()
+          .asString()
+          .contains("Switched the archive database to state diff storage")
+          .contains("finalized states are served from slot " + anchorSlot + " on")
+          .contains("stored before the switch are no longer served and stay on disk");
+      assertThat(logCaptor.getInfoLogs()).noneMatch(log -> log.contains("Switched"));
+    }
+
+    assertThat(database.isStateDiffStorageActive()).isTrue();
+    assertThat(indexEntries()).containsExactly(Map.entry(anchorSlot, anchor.getRoot()));
+    assertThat(database.getLatestAvailableFinalizedState(anchorSlot))
+        .map(BeaconState::hashTreeRoot)
+        .contains(anchor.getState().hashTreeRoot());
+    assertThat(database.getLatestAvailableFinalizedState(anchorSlot.plus(3)))
+        .map(BeaconState::hashTreeRoot)
+        .contains(anchor.getState().hashTreeRoot());
+    // The finalized states the legacy archive stored below the anchor are no longer served
+    assertThat(database.getLatestAvailableFinalizedState(anchorSlot.minus(ONE))).isEmpty();
+    assertThat(database.getLatestAvailableFinalizedState(belowAnchor)).isEmpty();
+    assertThat(database.getLatestAvailableFinalizedState(ZERO)).isEmpty();
+
+    // History grows from the anchor
+    finalizeCheckpointOfEpoch(9);
+    final SignedBlockAndState anchor10 = finalizeCheckpointOfEpoch(10);
+    final Map<UInt64, Bytes32> expectedEntries = new TreeMap<>();
+    for (int epoch = 8; epoch <= 10; epoch++) {
+      final SignedBlockAndState checkpointBlock =
+          chainBuilder.getLatestBlockAndStateAtEpochBoundary(epoch);
+      expectedEntries.put(checkpointBlock.getState().getSlot(), checkpointBlock.getRoot());
+    }
+    assertThat(indexEntries()).containsExactlyElementsOf(expectedEntries.entrySet());
+    assertFinalizedStatesServedFromDag(anchorSlot, anchor10.getSlot());
+    assertStateDiffsVerify();
+  }
+
+  @TestTemplate
   public void stateDiffs_archiveFromCheckpointAnchorServesHistoryFromAnchorEpoch(
       final DatabaseContext context) throws IOException {
     createStorageSystem(

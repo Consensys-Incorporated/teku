@@ -270,8 +270,9 @@ public class BeaconNodeDataOptions extends ValidatorClientDataOptions {
       showDefaultValue = Visibility.ALWAYS,
       description =
           "Store hot states and the latest finalized state as a DAG of state diffs. In ARCHIVE "
-              + "mode, also every finalized state from the database's first anchor, or from the "
-              + "switch to ARCHIVE mode, on. "
+              + "mode, also every finalized state from the database's first anchor, from the "
+              + "switch to ARCHIVE mode, or, for an existing archive, from the switch to state "
+              + "diffs, on: the finalized states it stored before are no longer served. "
               + "Requires a V6 database (rocksdb, leveldb2 or a tree variant). Once enabled, the "
               + "database keeps using state diffs even when this option is removed.",
       fallbackValue = "true",
