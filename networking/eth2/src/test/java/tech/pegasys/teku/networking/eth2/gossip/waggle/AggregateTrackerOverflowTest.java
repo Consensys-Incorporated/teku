@@ -236,79 +236,57 @@ class AggregateTrackerOverflowTest {
 
   @Test
   void aShedChunkIsRequestedOfAnotherPeerAndLeavesNoTrace() {
-    announce(peer1, allChunks(), 0);
-    announce(peer2, allChunks(), 0);
-    network.advance(AggregateTracker.REQUEST_DELAY_MILLIS);
-    // One chunk is requested while no header is held, of either peer
-    final NodeId asked = requestsTo(peer1).isEmpty() ? peer2 : peer1;
-    final NodeId other = asked.equals(peer1) ? peer2 : peer1;
-    assertThat(requestsTo(asked)).hasSize(1);
-    assertThat(requestsTo(other)).isEmpty();
-    final int index = Long.numberOfTrailingZeros(requestsTo(asked).getFirst());
+    final int index = requestOneChunkOfPeer1();
 
     flood();
     leaveNoRoom();
     final int shed = node.listener.framesShed;
     // The answer arrives while no more frames are taken
     network.queue(
-        asked,
+        peer1,
         us,
         aggregate.id(),
         Optional.empty(),
-        Optional.of(network.util.piece(aggregate, index, true)));
-    assertThat(network.hub.deliverNext(asked, us)).isPresent();
+        Optional.of(network.util.piece(aggregate, index, false)));
+    assertThat(network.hub.deliverNext(peer1, us)).isPresent();
     assertThat(node.listener.framesShed).isEqualTo(shed + 1);
     catchUp();
 
-    assertThat(node.chain.getHeadersChecked()).isEmpty();
-    assertThat(node.tracker.getHeldChunks(aggregate.id())).isZero();
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0));
+    assertThat(requestsTo(peer2)).isEmpty();
 
     // Its request times out like one that was never answered
-    network.advance(AggregateTracker.REQUEST_TIMEOUT_MILLIS);
-    assertThat(requestsTo(other)).hasSize(1);
-    final int next = Long.numberOfTrailingZeros(requestsTo(other).getFirst());
-    sendPiece(other, aggregate, next, true);
-    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(next));
+    network.advance(AggregateTracker.REQUEST_TIMEOUT_MILLIS + 100);
+    assertThat(requestsTo(peer2)).containsExactly(bits(index));
+    sendPiece(peer2, aggregate, index, false);
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0, index));
 
     // The chunk that was shed was not noted as received: it is no duplicate if it comes again
-    sendPiece(asked, aggregate, index, false);
-    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(next) | bits(index));
+    sendPiece(peer1, aggregate, index, false);
     assertThat(node.penalties).isEmpty();
   }
 
   @Test
   void aChunkIsNotRequestedAgainWhileItsAnswerWaits() {
-    announce(peer1, allChunks(), 0);
-    announce(peer2, allChunks(), 0);
-    network.advance(AggregateTracker.REQUEST_DELAY_MILLIS);
-    final NodeId asked = requestsTo(peer1).isEmpty() ? peer2 : peer1;
-    final NodeId other = asked.equals(peer1) ? peer2 : peer1;
-    final long requested = requestsTo(asked).getFirst();
-    final int index = Long.numberOfTrailingZeros(requested);
+    final int index = requestOneChunkOfPeer1();
 
     // The answer arrives in time, but the event thread is behind until the request timed out
     eventThread.setBusy(true);
     network.queue(
-        asked,
+        peer1,
         us,
         aggregate.id(),
         Optional.empty(),
-        Optional.of(network.util.piece(aggregate, index, true)));
-    assertThat(network.hub.deliverNext(asked, us)).isPresent();
+        Optional.of(network.util.piece(aggregate, index, false)));
+    assertThat(network.hub.deliverNext(peer1, us)).isPresent();
     network.time.advanceTimeByMillis(2 * AggregateTracker.REQUEST_TIMEOUT_MILLIS);
     network.asyncRunner.executeDueActions();
     catchUp();
 
-    // The wake is handled before the answer, and does not take the request as unanswered: the
-    // other peer is asked for nothing until the answer is handled, and never for its chunk
-    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(requested);
-    assertThat(framesTo(other).stream().filter(frame -> frame.request().isPresent()))
-        .isNotEmpty()
-        .allSatisfy(
-            frame -> {
-              assertThat(frame.have()).contains(requested);
-              assertThat(frame.request().orElseThrow() & requested).isZero();
-            });
+    // The wake is handled before the answer, and does not take the request as unanswered
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0, index));
+    assertThat(requestsTo(peer2)).isEmpty();
+    assertThat(node.listener.chunkRequestRetries).isZero();
     assertThat(node.penalties).isEmpty();
   }
 
@@ -425,6 +403,22 @@ class AggregateTrackerOverflowTest {
       network.queue(flooder, us, staleAggregate().id(), metadata, Optional.empty());
       assertThat(network.hub.deliverNext(flooder, us)).isPresent();
     }
+  }
+
+  /**
+   * We hold the header and chunk 0, and requested one chunk of peer 1, which announced every chunk:
+   * returns which. Peer 2 announced that chunk alone, so it is asked for nothing while the request
+   * is outstanding.
+   */
+  private int requestOneChunkOfPeer1() {
+    sendPiece(peer3, aggregate, 0, true);
+    announce(peer1, allChunks(), 0);
+    network.advance(AggregateTracker.REQUEST_DELAY_MILLIS);
+    assertThat(requestsTo(peer1)).hasSize(1);
+    final int index = Long.numberOfTrailingZeros(requestsTo(peer1).getFirst());
+    announce(peer2, bits(index), 0);
+    assertThat(requestsTo(peer2)).isEmpty();
+    return index;
   }
 
   private void queueAllPieces(final NodeId from, final TestAggregate target) {

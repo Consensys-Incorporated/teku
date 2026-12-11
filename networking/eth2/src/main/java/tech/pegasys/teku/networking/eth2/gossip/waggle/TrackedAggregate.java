@@ -259,6 +259,26 @@ final class TrackedAggregate {
     private boolean banned;
 
     /**
+     * When it last sent us a chunk without the header while we held none, {@link #NEVER} if it did
+     * not since it last subscribed. It takes us to hold the header then, and may leave it out of
+     * what it sends next, so it is not asked for {@link #requestTimeout} after that while we hold
+     * no header: another peer normally brings the header well within that time.
+     *
+     * <p>Lighthouse never asks such a peer again while it holds no header. We do once the hold is
+     * over: a chunk without the header does not tell a peer that leaves it out for good from a Teku
+     * peer whose frame with the header was refused after the chunks queued behind it went through,
+     * which sends the header again when asked with an empty {@code have}, see {@link
+     * TrackedAggregate#onMetadata}, and may be the only peer that can. A peer that answers without
+     * the header again holds itself again, so it is asked at most once per request timeout.
+     */
+    private long headerlessAt = NEVER;
+
+    /** Whether it is not to be asked at {@code now} while we hold no header. */
+    private boolean isHeld(final long now, final long timeout) {
+      return headerlessAt != NEVER && now - headerlessAt < timeout;
+    }
+
+    /**
      * It announced a non-empty {@code have}, sent us a valid chunk, or a frame of ours with the
      * header was handed to the network for it, as the note counts it and Lighthouse does. A chunk
      * we send it carries the header unless this is set. Undone once every such frame in flight is
@@ -514,8 +534,30 @@ final class TrackedAggregate {
   }
 
   /**
+   * The peer sent us the chunk at {@code index} without the header while we hold none, and we
+   * dropped it: the peer is held, see {@link AggregatePeer#headerlessAt}, unless it is banned, as
+   * it is not asked anyway. If we requested the chunk of it, the request is forgotten, as answered.
+   * Lighthouse leaves it outstanding until it times out; here the chunk is requested of another
+   * peer right away, as the peer did answer, and the peer is not counted an unanswered request, see
+   * {@link TopicPeer#getUnansweredRequests}.
+   */
+  void onChunkWithoutHeader(final NodeId peerId, final int index, final long now) {
+    final AggregatePeer aggregatePeer = peer(peerId);
+    if (aggregatePeer.banned) {
+      return;
+    }
+    aggregatePeer.headerlessAt = now;
+    final ChunkState chunk = chunks[index];
+    if (!chunk.isValid() && peerId.equals(chunk.requestedFrom)) {
+      chunk.requestedFrom = null;
+      chunk.requestedAt = NEVER;
+    }
+  }
+
+  /**
    * The peer may have reconnected, and what we queued for it before may not have reached it: what
-   * we announced, and the header.
+   * we announced, and the header. What it knew of us may be gone too, so it may send us the header
+   * again, see {@link AggregatePeer#headerlessAt}.
    */
   void onPeerResubscribed(final NodeId peerId) {
     existingPeer(peerId)
@@ -526,6 +568,7 @@ final class TrackedAggregate {
               aggregatePeer.headerFrames.clear();
               aggregatePeer.headerRefused = 0;
               aggregatePeer.pushRefused = 0;
+              aggregatePeer.headerlessAt = NEVER;
             });
   }
 
@@ -616,9 +659,11 @@ final class TrackedAggregate {
 
   /**
    * Once {@code REQUEST_DELAY} passed, and from then on whenever a request times out or is to be
-   * tried again. A chunk whose request timed out and that no peer can be asked for is requested
-   * once a peer tells us more, so there is nothing to wake up for. A request whose timeout passed
-   * while frames from before it still wait is looked at again after {@code REQUEST_RETRY_DELAY}.
+   * tried again, or, while we hold no header, a peer is no longer held, see {@link
+   * AggregatePeer#headerlessAt}. A chunk whose request timed out and that no peer can be asked for
+   * is requested once a peer tells us more, so there is nothing to wake up for. A request whose
+   * timeout passed while frames from before it still wait is looked at again after {@code
+   * REQUEST_RETRY_DELAY}.
    */
   private long nextRequestAt(final long now, final long handledUpTo) {
     if (!requestsChunks()) {
@@ -643,6 +688,16 @@ final class TrackedAggregate {
     }
     if (requestRetryAt > now) {
       next = earliest(next, requestRetryAt);
+    }
+    if (header instanceof Unknown) {
+      // Only for the holds of peers that can be asked once they end
+      for (final AggregatePeer aggregatePeer : peers.values()) {
+        if (!aggregatePeer.banned
+            && aggregatePeer.toldUsHave
+            && aggregatePeer.isHeld(now, timeout)) {
+          next = earliest(next, aggregatePeer.headerlessAt + timeout);
+        }
+      }
     }
     return next;
   }
@@ -669,15 +724,36 @@ final class TrackedAggregate {
   }
 
   /**
-   * Keeps the chunk at {@code index}, which just became valid, and pushes it on. Returns whether
-   * that made the aggregate complete, for the caller to hand it over.
+   * Keeps the chunk at {@code index}, which just became valid and which {@code from} sent us, and
+   * pushes it on. Returns whether that made the aggregate complete, for the caller to hand it over.
+   *
+   * <p>As Lighthouse does, the chunk makes up for an unanswered request of its sender, and counts
+   * as one of the peer we last requested it of, if that request had timed out and the chunk came
+   * from another peer. Not if that peer sent us the chunk too: its piece may have waited for a
+   * header check that took longer than the timeout, behind the copy of another peer.
+   *
+   * <p>The copy is late by {@link #requestTimeout} once the chunk is held, which counts the longest
+   * chunk held and so the one that arrived: the timeout {@link #requestMissingChunks} applies from
+   * then on, so that both decide alike. Lighthouse's {@code accept_chunk} counts the length of the
+   * chunk that arrived, which differs for the shorter last chunk.
    */
   boolean onChunkValid(
       final int index,
       final ProofChunk chunk,
+      final NodeId from,
       final Map<NodeId, TopicPeer> topicPeers,
       final long now) {
+    final ChunkState local = chunks[index];
+    final NodeId requestedFrom = local.requestedFrom;
+    final long requestedAt = local.requestedAt;
     hold(index, chunk);
+    if (requestedFrom != null
+        && !requestedFrom.equals(from)
+        && now - requestedAt >= requestTimeout()
+        && !peer(requestedFrom).sentUs(index)) {
+      Optional.ofNullable(topicPeers.get(requestedFrom)).ifPresent(TopicPeer::requestTimedOut);
+    }
+    Optional.ofNullable(topicPeers.get(from)).ifPresent(TopicPeer::sentNewChunk);
     if (firstChunkAt == NEVER) {
       firstChunkAt = now;
     }
@@ -906,6 +982,7 @@ final class TrackedAggregate {
       announcementRetryAt = now + REQUEST_RETRY_DELAY_MILLIS;
     }
     if (request != 0) {
+      context.listener().onChunkRequestsRefused(Long.bitCount(request));
       for (int i = 0; i < TOTAL_PROOF_CHUNKS; i++) {
         if (isSet(request, i) && peerId.equals(chunks[i].requestedFrom)) {
           chunks[i].requestedFrom = null;
@@ -1139,12 +1216,15 @@ final class TrackedAggregate {
   private static final class RequestCandidate {
     private final NodeId peerId;
     private final long has;
+    private final int unanswered;
     private int outstanding;
     private long request;
 
-    private RequestCandidate(final NodeId peerId, final long has, final int outstanding) {
+    private RequestCandidate(
+        final NodeId peerId, final long has, final int unanswered, final int outstanding) {
       this.peerId = peerId;
       this.has = has;
+      this.unanswered = unanswered;
       this.outstanding = outstanding;
     }
   }
@@ -1153,13 +1233,21 @@ final class TrackedAggregate {
    * Requests the chunks we lack from the peers that announced them, once {@code REQUEST_DELAY}
    * passed since we started to track the aggregate. A chunk is requested from one peer, and again
    * once that times out, from another peer if one announced it. No peer gets more than {@code
-   * MAX_REQUESTS_PER_PEER} outstanding requests; the chunks the fewest peers have go first.
+   * MAX_REQUESTS_PER_PEER} outstanding requests; the chunks the fewest peers have go first. A chunk
+   * requested again counts as an unanswered request of the peer it was requested of before, see
+   * {@link TopicPeer#getUnansweredRequests}.
    *
    * <p>A request times out once the frames that arrived before its timeout are all handled, which
    * is at {@code handledUpTo}: until then its answer may be one of those that wait.
    *
-   * <p>As Lighthouse does, a single chunk is requested while we hold no header: it brings the
-   * header, and every further one would bring it again.
+   * <p>As Lighthouse does, we request the same way while we hold no header, from every peer that
+   * announced chunks we lack: the first chunk each of them sends brings the header, so one slow
+   * peer does not hold up the aggregate. A peer that sent us a chunk without the header is not
+   * asked for a request timeout after that, see {@link AggregatePeer#headerlessAt}, also if it is
+   * the only peer that announced chunks we lack. Unlike Lighthouse, which never asks it again while
+   * it holds no header, we do once that time passed: a Teku peer sends the header again when asked,
+   * and may be the only one that can. While a header is checked nothing is requested, and the
+   * pieces that arrive meanwhile wait for its verdict.
    */
   void requestMissingChunks(
       final Map<NodeId, TopicPeer> topicPeers, final long now, final long handledUpTo) {
@@ -1167,7 +1255,7 @@ final class TrackedAggregate {
       return;
     }
     requestRetryAt = NEVER;
-    final boolean holdsHeader = header instanceof Held;
+    final boolean lacksHeader = header instanceof Unknown;
     final long timeout = requestTimeout();
     final List<Integer> missing = new ArrayList<>();
     long missingBits = 0;
@@ -1184,7 +1272,7 @@ final class TrackedAggregate {
         missingBits |= bit(i);
       }
     }
-    if (missing.isEmpty() || (!holdsHeader && !outstanding.isEmpty())) {
+    if (missing.isEmpty()) {
       return;
     }
 
@@ -1194,12 +1282,17 @@ final class TrackedAggregate {
       // A peer that told us nothing yet has no chunk to ask for
       if (aggregatePeer == null
           || aggregatePeer.banned
+          || (lacksHeader && aggregatePeer.isHeld(now, timeout))
           || !aggregatePeer.toldUsHave
           || (aggregatePeer.has & missingBits) == 0) {
         continue;
       }
       candidates.add(
-          new RequestCandidate(peerId, aggregatePeer.has, outstanding.getOrDefault(peerId, 0)));
+          new RequestCandidate(
+              peerId,
+              aggregatePeer.has,
+              topicPeers.get(peerId).getUnansweredRequests(),
+              outstanding.getOrDefault(peerId, 0)));
     }
     if (candidates.stream().allMatch(c -> c.outstanding >= MAX_REQUESTS_PER_PEER)) {
       return;
@@ -1213,18 +1306,14 @@ final class TrackedAggregate {
         Comparator.comparingLong(
             index -> candidates.stream().filter(c -> isSet(c.has, index)).count()));
 
-    int requests = 0;
     for (final int index : missing) {
-      if (!holdsHeader && requests >= 1) {
-        break;
-      }
-      final NodeId timedOut = chunks[index].requestedFrom;
+      final Comparator<RequestCandidate> rank = requestRank(chunks[index].requestedFrom);
       RequestCandidate chosen = null;
       for (final RequestCandidate candidate : candidates) {
         if (candidate.outstanding >= MAX_REQUESTS_PER_PEER || !isSet(candidate.has, index)) {
           continue;
         }
-        if (chosen == null || requestRank(candidate, timedOut) < requestRank(chosen, timedOut)) {
+        if (chosen == null || rank.compare(candidate, chosen) < 0) {
           chosen = candidate;
         }
       }
@@ -1233,7 +1322,6 @@ final class TrackedAggregate {
       }
       chosen.outstanding++;
       chosen.request |= bit(index);
-      requests++;
     }
 
     final long have = have();
@@ -1246,14 +1334,27 @@ final class TrackedAggregate {
           .filter(i -> isSet(candidate.request, i))
           .forEach(
               i -> {
+                context.listener().onChunkRequested(chunks[i].requestedFrom != null);
+                // A chunk is only requested again once its previous request timed out
+                if (chunks[i].requestedFrom != null) {
+                  Optional.ofNullable(topicPeers.get(chunks[i].requestedFrom))
+                      .ifPresent(TopicPeer::requestTimedOut);
+                }
                 chunks[i].requestedFrom = candidate.peerId;
                 chunks[i].requestedAt = now;
               });
     }
   }
 
-  /** The peer that let a request time out comes last, then the least busy. */
-  private static long requestRank(final RequestCandidate candidate, final NodeId timedOut) {
-    return (candidate.peerId.equals(timedOut) ? 1L << 32 : 0) + candidate.outstanding;
+  /**
+   * As Lighthouse ranks them: the peer that let the request of the chunk time out comes last, and
+   * the others come by the requests they left unanswered, the fewest first, then by how busy they
+   * are.
+   */
+  private static Comparator<RequestCandidate> requestRank(final NodeId timedOut) {
+    return Comparator.<RequestCandidate>comparingInt(
+            candidate -> candidate.peerId.equals(timedOut) ? 1 : 0)
+        .thenComparingInt(candidate -> candidate.unanswered)
+        .thenComparingInt(candidate -> candidate.outstanding);
   }
 }

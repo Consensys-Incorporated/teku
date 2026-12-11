@@ -171,8 +171,35 @@ public class AggregateTracker {
   static final class TopicPeer {
     private int inFlight;
 
+    /**
+     * The requests the peer left unanswered, of any aggregate, less the chunks we lacked that it
+     * sent us since, much as Lighthouse counts them. Among the peers that have a chunk, the ones
+     * that left the fewest unanswered are asked first. A peer is still asked for the chunks only it
+     * has, and is not penalised: an honest one with a slow uplink leaves requests unanswered too.
+     *
+     * <p>Unlike Lighthouse, a request the peer answered with a chunk without the header while we
+     * hold none is not counted: the peer did answer, and the request is forgotten so that the chunk
+     * is requested of another peer at once, see {@link TrackedAggregate#onChunkWithoutHeader}.
+     * Lighthouse leaves it outstanding and counts it when it requests the chunk again.
+     */
+    private int unansweredRequests;
+
     int getInFlight() {
       return inFlight;
+    }
+
+    int getUnansweredRequests() {
+      return unansweredRequests;
+    }
+
+    /** The peer did not send a chunk we requested of it within the timeout. */
+    void requestTimedOut() {
+      unansweredRequests++;
+    }
+
+    /** The peer sent us a chunk we lacked, which makes up for an unanswered request. */
+    void sentNewChunk() {
+      unansweredRequests = Math.max(0, unansweredRequests - 1);
     }
   }
 
@@ -396,6 +423,12 @@ public class AggregateTracker {
   long getHeldChunks(final AggregateId id) {
     final TrackedAggregate aggregate = aggregates.get(id);
     return aggregate == null ? 0 : aggregate.have();
+  }
+
+  @VisibleForTesting
+  int getUnansweredRequests(final NodeId peer) {
+    final TopicPeer topicPeer = peers.get(peer);
+    return topicPeer == null ? 0 : topicPeer.getUnansweredRequests();
   }
 
   @VisibleForTesting
@@ -961,7 +994,10 @@ public class AggregateTracker {
     }
     if (piece.getSignedHeader().isEmpty()) {
       // The peer is not at fault: it had reason to believe we hold the header. We get it with the
-      // first chunk of another peer
+      // first chunk of another peer. The peer may leave the header out of what it sends next, so
+      // it is not asked for a request timeout; unlike Lighthouse, it is asked after that, as a Teku
+      // peer sends the header again when asked
+      aggregate.onChunkWithoutHeader(peer, index, now);
       return false;
     }
     if (aggregate.peer(peer).sentUs(index)) {
@@ -1034,7 +1070,7 @@ public class AggregateTracker {
     if (!local.isValid()) {
       // Before the chunk is pushed on, which is no part of receiving it
       aggregate.getMeasurement().pieceKept(index);
-      if (aggregate.onChunkValid(index, chunk, peers, now)) {
+      if (aggregate.onChunkValid(index, chunk, peer, peers, now)) {
         handOver(aggregate, signedHeader.get(), peer);
       }
     }
@@ -1112,6 +1148,9 @@ public class AggregateTracker {
       }
       // A valid aggregate with all of its attesters may be known already
       updateSuperseded(aggregate);
+      if (aggregate.isSuperseded()) {
+        listener.onSupersededAtHeader(id);
+      }
       return;
     }
     LOG.debug("The header of aggregate {} from {} is invalid: {}", id, verifying.from(), result);
@@ -1125,8 +1164,9 @@ public class AggregateTracker {
 
   /**
    * Has the next header among the pieces that waited checked. If none of them carries one, they are
-   * dropped like chunks that arrive with no header while we hold none. The chunk a header arrived
-   * with is valid, as every chunk that waits is.
+   * dropped like chunks that arrive with no header while we hold none: their senders are held, and
+   * the requests they answered forgotten, see {@link TrackedAggregate#onChunkWithoutHeader}. The
+   * chunk a header arrived with is valid, as every chunk that waits is.
    */
   private void verifyNextPendingHeader(
       final TrackedAggregate aggregate, final List<PendingPiece> pending) {
@@ -1137,8 +1177,12 @@ public class AggregateTracker {
                     piece.signedHeader().isPresent() && !aggregate.peer(piece.peer()).isBanned())
             .findFirst();
     if (next.isEmpty()) {
+      final long now = now();
       pending.forEach(
-          piece -> aggregate.setReceivedFrom(piece.peer(), piece.chunk().getIndex(), false));
+          piece -> {
+            aggregate.setReceivedFrom(piece.peer(), piece.chunk().getIndex(), false);
+            aggregate.onChunkWithoutHeader(piece.peer(), piece.chunk().getIndex(), now);
+          });
       return;
     }
     verifyHeader(
@@ -1314,7 +1358,14 @@ public class AggregateTracker {
   private void updateSuperseded(final UInt64 slot) {
     aggregates.values().stream()
         .filter(aggregate -> aggregate.getId().getSlot().equals(slot))
-        .forEach(this::updateSuperseded);
+        .forEach(
+            aggregate -> {
+              final boolean superseded = aggregate.isSuperseded();
+              updateSuperseded(aggregate);
+              if (!superseded && aggregate.isSuperseded()) {
+                listener.onSuperseded(aggregate.getId());
+              }
+            });
   }
 
   /**
@@ -1378,6 +1429,12 @@ public class AggregateTracker {
                 return false;
               }
               aggregate.getMeasurement().ended("expired", "timeout");
+              // The aggregates we never held the header of may not exist
+              if (aggregate.heldHeader().isPresent()
+                  && !aggregate.isComplete()
+                  && !aggregate.isSuperseded()) {
+                listener.onIncomplete(aggregate.getId());
+              }
               return true;
             });
     aggregates.values().forEach(aggregate -> aggregate.forgetIdlePeersExcept(peers.keySet()));

@@ -46,4 +46,38 @@ public interface AggregateTrackerListener {
    * others, called on the thread that delivered the frame.
    */
   default void onFrameShed() {}
+
+  /**
+   * A chunk was put in a request frame handed to the network; {@code retry} if its previous request
+   * timed out, also if the frame is then refused, see {@link #onChunkRequestsRefused}. Unlike
+   * Lighthouse, a chunk whose request was forgotten, as its peer left the topic or answered without
+   * the header, is not a retry when requested again.
+   */
+  default void onChunkRequested(final boolean retry) {}
+
+  /**
+   * The network refused a request frame for {@code chunks} chunks, each reported by {@link
+   * #onChunkRequested} before. Lighthouse does not count the chunks of a request it could not
+   * queue.
+   */
+  default void onChunkRequestsRefused(final int chunks) {}
+
+  /**
+   * A valid aggregate that covers the aggregate came to be known once we held its header, as
+   * another aggregate of the slot was accepted or published; its chunks are no longer requested.
+   * Lighthouse counts these, see {@link #onSupersededAtHeader}.
+   */
+  default void onSuperseded(final AggregateId id) {}
+
+  /**
+   * A valid aggregate that covers the aggregate was known as its header came to be held; its chunks
+   * are never requested. Lighthouse does not count these.
+   */
+  default void onSupersededAtHeader(final AggregateId id) {}
+
+  /**
+   * The aggregate left the tracking window while we held its header and lacked chunks of it, and it
+   * was not superseded either way, as Lighthouse counts them.
+   */
+  default void onIncomplete(final AggregateId id) {}
 }
