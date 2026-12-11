@@ -161,7 +161,7 @@ dependencyManagement {
 			entry "junit-jupiter"
 		}
 
-		dependency 'io.consensys.protocols:discovery:26.12.0'
+		dependency 'io.consensys.protocols:discovery:26.12.1'
 
 		dependencySet(group: 'org.jupnp', version: '3.0.6') {
 			entry "org.jupnp"
