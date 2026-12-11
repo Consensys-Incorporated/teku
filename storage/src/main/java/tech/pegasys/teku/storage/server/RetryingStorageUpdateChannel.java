@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
@@ -58,7 +59,9 @@ import tech.pegasys.teku.storage.api.WeakSubjectivityUpdate;
  * and start again from there. If a retry fails for long enough, we give up and crash to trigger
  * this revert.
  *
- * <p>A {@link DatabaseInconsistencyException} is not retried: the update is given up at once.
+ * <p>A {@link DatabaseInconsistencyException} is not retried: the update is given up at once. A
+ * {@link ShuttingDownException} is propagated without retry or fatal notification only after the
+ * storage service has begun stopping.
  *
  * <p>Callers of the methods that return a future usually do not wait for it, so giving up is
  * reported to the fatal failure handler here rather than left to the caller. By default that is the
@@ -76,15 +79,19 @@ public class RetryingStorageUpdateChannel implements StorageUpdateChannel {
 
   private final StorageUpdateChannel delegate;
   private final TimeProvider timeProvider;
+  private final BooleanSupplier storageServiceRunning;
   private final Runnable pauseBeforeRetry;
   private final Consumer<Throwable> fatalFailureHandler;
   private final AtomicBoolean aborting = new AtomicBoolean(false);
 
   public RetryingStorageUpdateChannel(
-      final StorageUpdateChannel delegate, final TimeProvider timeProvider) {
+      final StorageUpdateChannel delegate,
+      final TimeProvider timeProvider,
+      final BooleanSupplier storageServiceRunning) {
     this(
         delegate,
         timeProvider,
+        storageServiceRunning,
         RetryingStorageUpdateChannel::pauseALittle,
         RetryingStorageUpdateChannel::reportToUncaughtExceptionHandler);
   }
@@ -93,10 +100,12 @@ public class RetryingStorageUpdateChannel implements StorageUpdateChannel {
   RetryingStorageUpdateChannel(
       final StorageUpdateChannel delegate,
       final TimeProvider timeProvider,
+      final BooleanSupplier storageServiceRunning,
       final Runnable pauseBeforeRetry,
       final Consumer<Throwable> fatalFailureHandler) {
     this.delegate = delegate;
     this.timeProvider = timeProvider;
+    this.storageServiceRunning = storageServiceRunning;
     this.pauseBeforeRetry = pauseBeforeRetry;
     this.fatalFailureHandler = fatalFailureHandler;
   }
@@ -177,6 +186,15 @@ public class RetryingStorageUpdateChannel implements StorageUpdateChannel {
         if (ExceptionUtil.hasCause(t, DatabaseInconsistencyException.class)) {
           // The stored data is inconsistent: retrying cannot succeed and could add to the damage.
           throw abort(t);
+        }
+        // LevelDB also throws ShuttingDownException for a closed transaction on a running service.
+        if (!storageServiceRunning.getAsBoolean()) {
+          final Optional<ShuttingDownException> shutdown =
+              ExceptionUtil.getCause(t, ShuttingDownException.class);
+          if (shutdown.isPresent()) {
+            aborting.set(true);
+            return SafeFuture.failedFuture(shutdown.get());
+          }
         }
         final UInt64 failureTime = timeProvider.getTimeInMillis();
         if (failureTime.minusMinZero(startTime).isGreaterThan(MAX_RETRY_TIME.toMillis())) {

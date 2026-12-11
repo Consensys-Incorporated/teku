@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -64,10 +65,48 @@ class RetryingStorageUpdateChannelTest {
   private final StorageUpdateChannel delegate = mock(StorageUpdateChannel.class);
   private final StubTimeProvider timeProvider = StubTimeProvider.withTimeInSeconds(100);
   private final AtomicInteger pauses = new AtomicInteger(0);
+  private final AtomicBoolean storageServiceRunning = new AtomicBoolean(true);
   private final List<Throwable> fatalFailures = new ArrayList<>();
   private final RetryingStorageUpdateChannel retryingChannel =
       new RetryingStorageUpdateChannel(
-          delegate, timeProvider, pauses::incrementAndGet, fatalFailures::add);
+          delegate,
+          timeProvider,
+          storageServiceRunning::get,
+          pauses::incrementAndGet,
+          fatalFailures::add);
+
+  @Test
+  void databaseClosingDuringServiceStopDoesNotTriggerFatalExit() {
+    final StorageUpdate event = mock(StorageUpdate.class);
+    final ShuttingDownException closed = new ShuttingDownException();
+    when(delegate.onStorageUpdate(event))
+        .thenAnswer(
+            invocation -> {
+              storageServiceRunning.set(false);
+              timeProvider.advanceTimeBySeconds(1000);
+              return SafeFuture.failedFuture(closed);
+            });
+
+    assertThatSafeFuture(retryingChannel.onStorageUpdate(event))
+        .isCompletedExceptionallyWith(closed);
+    assertThatSafeFuture(retryingChannel.onStorageUpdate(event))
+        .isCompletedExceptionallyWith(ShuttingDownException.class);
+    verify(delegate).onStorageUpdate(event);
+    assertThat(pauses).hasValue(0);
+    assertThat(fatalFailures).isEmpty();
+  }
+
+  @Test
+  void unexpectedDatabaseClosureWhileServiceIsRunningStillRetries() {
+    final StorageUpdate event = mock(StorageUpdate.class);
+    when(delegate.onStorageUpdate(event))
+        .thenThrow(new ShuttingDownException())
+        .thenReturn(SafeFuture.completedFuture(UpdateResult.EMPTY));
+
+    assertThat(retryingChannel.onStorageUpdate(event)).isCompletedWithValue(UpdateResult.EMPTY);
+    assertThat(pauses).hasValue(1);
+    assertThat(fatalFailures).isEmpty();
+  }
 
   @Test
   void onStorageUpdate_shouldRetryUntilSuccess() {
@@ -233,7 +272,7 @@ class RetryingStorageUpdateChannelTest {
     final EventChannels channels =
         new EventChannels(mock(ChannelExceptionHandler.class), new StubMetricsSystem(), false);
     final RetryingStorageUpdateChannel defaultChannel =
-        new RetryingStorageUpdateChannel(delegate, timeProvider);
+        new RetryingStorageUpdateChannel(delegate, timeProvider, storageServiceRunning::get);
     channels.subscribe(StorageUpdateChannel.class, defaultChannel);
     final StorageUpdateChannel publisher =
         channels.getPublisher(StorageUpdateChannel.class, SYNC_RUNNER);

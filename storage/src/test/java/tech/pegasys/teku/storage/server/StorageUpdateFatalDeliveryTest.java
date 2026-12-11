@@ -79,7 +79,7 @@ class StorageUpdateFatalDeliveryTest extends AbstractStoreTest {
     eventChannels = new EventChannels(channelExceptionHandler, new StubMetricsSystem(), false);
     final RetryingStorageUpdateChannel retryingChannel =
         new RetryingStorageUpdateChannel(
-            delegate, timeProvider, this::pauseBeforeRetry, this::onFatalFailure);
+            delegate, timeProvider, () -> true, this::pauseBeforeRetry, this::onFatalFailure);
     eventChannels.subscribe(
         CombinedStorageChannel.class,
         new CombinedStorageChannelSplitter(
