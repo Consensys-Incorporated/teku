@@ -495,15 +495,32 @@ public class StateDiffDagTransaction {
    * Puts state slot → root for a stored node: the slot index entry of the node of {@code
    * blockRoot}, under the slot of its state, never of its block, as this transaction sees the node,
    * so a node it wrote is indexed at the state slot it wrote. Reads the node's metadata, once per
-   * transaction.
+   * transaction. A root without metadata has no node and gets no entry.
+   *
+   * <p>Metadata that is present and cannot be decoded is a node whose state slot cannot be told.
+   * Leaving it out of the index would not only leave its slot unserved: a read by slot takes the
+   * nearest entry at or below the slot, so reads would silently start from an older base. The write
+   * stops instead.
    *
    * @return false when the root has no node
-   * @throws StateDiffVerificationException when the node's metadata cannot be decoded; nothing is
-   *     put
+   * @throws DatabaseInconsistencyException naming the root and {@code verify-state-diffs} when the
+   *     node's metadata cannot be decoded; nothing is put
    */
   public boolean indexFinalizedNode(final Bytes32 blockRoot) {
     checkOpen();
-    final Optional<StateDiffNodeMeta> meta = reader.getMeta(blockRoot);
+    final Optional<StateDiffNodeMeta> meta;
+    try {
+      meta = reader.getMeta(blockRoot);
+    } catch (final StateDiffVerificationException e) {
+      throw new DatabaseInconsistencyException(
+          "Cannot index the state diff node of finalized block "
+              + blockRoot
+              + " by slot: its metadata cannot be decoded ("
+              + e.getMessage()
+              + "), so its state slot is unknown and reads by slot would start from an older"
+              + " base. Run verify-state-diffs to inspect the database",
+          e);
+    }
     meta.ifPresent(found -> updater.putStateDiffFinalizedNodeBySlot(found.stateSlot(), blockRoot));
     return meta.isPresent();
   }

@@ -2220,6 +2220,55 @@ class StateDiffDagTest {
   }
 
   @Test
+  void historyIndexSkipsARootWithoutMetadataAndAbortsOnMetadataThatCannotBeDecoded() {
+    buildChain(17);
+    writeEpochs(0, 16);
+    final Bytes32 noNode = dataStructureUtil.randomBytes32();
+
+    // A newly finalized root without metadata has no node: no entry, and the finalization commits
+    update(
+        tx ->
+            tx.onAnchorFinalized(
+                roots.get(8),
+                states.get(8),
+                epoch(8),
+                ancestorsBefore(8),
+                FinalizedRetention.history(prepend(noNode, roots.subList(1, 8)), List.of())));
+
+    final Map<UInt64, Bytes32> expected = new HashMap<>();
+    for (int epoch = 1; epoch <= 8; epoch++) {
+      expected.put(states.get(epoch).getSlot(), roots.get(epoch));
+    }
+    assertThat(indexEntries()).isEqualTo(expected);
+
+    // A newly finalized root whose metadata cannot be decoded: not on the anchor's chain, so the
+    // index is what meets it
+    corruptMeta(roots.get(10));
+    assertThat(dag.reconstructionChain(dao, roots.get(16))).doesNotContain(roots.get(10));
+    final StoreContent before = storeContent(db);
+
+    assertThatThrownBy(
+            () ->
+                update(
+                    tx ->
+                        tx.onAnchorFinalized(
+                            roots.get(16),
+                            states.get(16),
+                            epoch(16),
+                            ancestorsBefore(16),
+                            FinalizedRetention.history(
+                                prepend(noNode, roots.subList(9, 16)), List.of()))))
+        .isInstanceOf(DatabaseInconsistencyException.class)
+        .hasMessageContaining(roots.get(10).toHexString())
+        .hasMessageContaining("its metadata cannot be decoded")
+        .hasMessageContaining("verify-state-diffs");
+
+    // Not one entry of the finalization is committed, those of the sound roots included
+    assertThat(storeContent(db)).isEqualTo(before);
+    assertThat(indexEntries()).isEqualTo(expected);
+  }
+
+  @Test
   void anchorChainWithALostPayloadIsNotLookedForByAFinalization() {
     buildChain(10);
     writeEpochs(0, 9);
@@ -3093,39 +3142,6 @@ class StateDiffDagTest {
     assertThat(nodeCount("deleted")).isZero();
     assertReconstructs(4);
     assertDagConsistent();
-  }
-
-  @Test
-  void historyRetentionSkipsTheEntryOfANewlyFinalizedNodeWithUndecodableMetadata() {
-    buildChain(17);
-    writeEpochs(0, 16);
-    corruptMeta(roots.get(10));
-
-    try (final LogCaptor logCaptor = LogCaptor.forClass(FinalizedChainMaintenance.class)) {
-      update(
-          tx ->
-              tx.onAnchorFinalized(
-                  roots.get(16),
-                  states.get(16),
-                  epoch(16),
-                  ancestorsBefore(16),
-                  FinalizedRetention.history(roots.subList(0, 16), List.of())));
-
-      assertThat(logCaptor.getErrorLogs())
-          .singleElement()
-          .satisfies(log -> assertThat(log).contains(roots.get(10).toHexString()));
-    }
-
-    // The anchor's chain, nodes 16 and 0, does not pass the undecodable node
-    final Map<UInt64, Bytes32> expected = new HashMap<>();
-    for (int epoch = 0; epoch <= 16; epoch++) {
-      if (epoch != 10) {
-        expected.put(states.get(epoch).getSlot(), roots.get(epoch));
-      }
-    }
-    assertThat(indexEntries()).isEqualTo(expected);
-    assertThat(dao.getStateDiffNodeMeta(roots.get(10))).isPresent();
-    assertStoredEpochs(range(0, 16));
   }
 
   @Test

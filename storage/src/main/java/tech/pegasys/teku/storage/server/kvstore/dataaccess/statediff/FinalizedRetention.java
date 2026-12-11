@@ -44,9 +44,10 @@ public sealed interface FinalizedRetention {
    * Archive mode: keep everything, index the finalized nodes, drop the pruned fork nodes.
    *
    * <p>The anchor and each of {@code newlyFinalizedRoots} that has a node get an entry of the slot
-   * index, under the slot of the node's state. The node of each of {@code prunedForkRoots}, if any,
-   * is deleted, unless the root is also the anchor or newly finalized, which is logged at ERROR and
-   * keeps the node. No other node is deleted.
+   * index, under the slot of the node's state; a root without metadata has no node and gets none,
+   * and one whose metadata cannot be decoded aborts the transaction. The node of each of {@code
+   * prunedForkRoots}, if any, is deleted, unless the root is also the anchor or newly finalized,
+   * which is logged at ERROR and keeps the node. No other node is deleted.
    *
    * @param newlyFinalizedRoots the roots of the blocks this finalization finalizes; most have no
    *     node
