@@ -1014,7 +1014,8 @@ class StateDiffDagTest {
   enum ValuesBesideUndecodableMetadata {
     LIST_EQUAL_TO_THE_PAYLOADS,
     PAYLOAD_MISSING,
-    LIST_OF_ANOTHER_NODE
+    LIST_OF_ANOTHER_NODE,
+    LIST_NAMING_A_SUPERNODE_WITHOUT_A_COUNT
   }
 
   @ParameterizedTest
@@ -1023,6 +1024,7 @@ class StateDiffDagTest {
       final ValuesBesideUndecodableMetadata values) {
     final SupernodeNodes nodes = writeSupernodeNodes();
     final Set<Bytes32> diffReferences = supernodeHashes(nodes.diff());
+    final Bytes32 noCount = dataStructureUtil.randomBytes32();
     corruptMeta(nodes.diff());
     final String logged =
         switch (values) {
@@ -1033,6 +1035,12 @@ class StateDiffDagTest {
           }
           case LIST_OF_ANOTHER_NODE -> {
             putRefs(nodes.diff(), dao.getStateDiffNodeRefs(nodes.otherSnapshot()).orElseThrow());
+            yield "differs from the list rebuilt from its payload; releasing none";
+          }
+          case LIST_NAMING_A_SUPERNODE_WITHOUT_A_COUNT -> {
+            // Released, the hash would fail the flush: the list differs, so nothing is released
+            final Bytes refs = dao.getStateDiffNodeRefs(nodes.diff()).orElseThrow();
+            putRefs(nodes.diff(), Bytes.concatenate(refs, noCount));
             yield "differs from the list rebuilt from its payload; releasing none";
           }
         };
@@ -1051,6 +1059,7 @@ class StateDiffDagTest {
       assertThat(nodeCount("deleted_corrupt")).isEqualTo(1);
       assertOnlyCountsOneAboveTheRecount(diffReferences);
     }
+    assertThat(dao.getStateSupernodeRefCount(noCount)).isEmpty();
     assertReconstructs(nodes.snapshot(), nodes.firstState());
     assertReconstructs(nodes.otherSnapshot(), nodes.secondState());
   }
@@ -1073,6 +1082,106 @@ class StateDiffDagTest {
     assertThat(nodeCount("refs_rebuilt")).isZero();
     assertThat(nodeCount("deleted_corrupt")).isEqualTo(1);
     assertOnlyCountsOneAboveTheRecount(diffReferences);
+  }
+
+  @Test
+  void deleteWithUndecodableMetadataAndNoUsableListReadsNoPayload() {
+    useEmptyDb(true);
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    corruptMeta(nodes.diff());
+    deleteRaw(schema.getColumnStateDiffNodeRefs(), nodes.diff());
+    corruptMeta(nodes.otherSnapshot());
+    final Bytes otherRefs = dao.getStateDiffNodeRefs(nodes.otherSnapshot()).orElseThrow();
+    putRefs(nodes.otherSnapshot(), otherRefs.slice(0, otherRefs.size() - 1));
+    clearInvocations(db);
+
+    update(tx -> tx.deleteNodes(List.of(nodes.diff(), nodes.otherSnapshot())));
+
+    // Nothing is released without a usable list, so the payload is not needed
+    assertThat(valueReads(db, schema.getColumnStateDiffNodePayloads())).isEmpty();
+    assertThat(isStored(nodes.diff())).isFalse();
+    assertThat(isStored(nodes.otherSnapshot())).isFalse();
+    assertThat(nodeCount("deleted_corrupt")).isEqualTo(2);
+  }
+
+  /** Payloads that cannot be decoded. */
+  enum GarbagePayload {
+    EMPTY,
+    ONE_BYTE,
+    VERSION_AND_TRUNCATED_BODY,
+    RANDOM_64_BYTES
+  }
+
+  @ParameterizedTest
+  @EnumSource(GarbagePayload.class)
+  void garbagePayloadOfANodeWithUndecodableMetadataIsUndecodableAndReleasesNothing(
+      final GarbagePayload garbage) {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Set<Bytes32> diffReferences = supernodeHashes(nodes.diff());
+    final Bytes payload = payload(nodes.diff());
+    corruptMeta(nodes.diff());
+    overwritePayload(
+        nodes.diff(),
+        switch (garbage) {
+          case EMPTY -> Bytes.EMPTY;
+          case ONE_BYTE -> Bytes.of(7);
+          case VERSION_AND_TRUNCATED_BODY -> payload.slice(0, payload.size() / 2);
+          case RANDOM_64_BYTES -> dataStructureUtil.randomBytes(64);
+        });
+
+    // The parse fails, and only as "undecodable": no other exception escapes the delete
+    updateLoggingOneError(
+        nodes.diff(),
+        "payload undecodable; releasing none",
+        tx -> tx.deleteNodes(List.of(nodes.diff())));
+
+    assertThat(isStored(nodes.diff())).isFalse();
+    assertThat(nodeCount("deleted_corrupt")).isEqualTo(1);
+    assertOnlyCountsOneAboveTheRecount(diffReferences);
+  }
+
+  @Test
+  void repairOfAnAnchorWithUndecodableMetadataAndAWrongListTakesNothingFromAnotherNode() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Set<Bytes32> otherReferences = supernodeHashes(nodes.otherSnapshot());
+    final Set<Bytes32> onlyInSnapshot = new HashSet<>(supernodeHashes(nodes.snapshot()));
+    onlyInSnapshot.removeAll(otherReferences);
+    final Bytes32 snapshotOnly = onlyInSnapshot.iterator().next();
+    assertThat(dao.getStateSupernodeRefCount(snapshotOnly)).contains(UInt64.ONE);
+    // The other snapshot is the anchor: undecodable metadata, and a list that also names a
+    // supernode only the snapshot holds
+    final Bytes refs = dao.getStateDiffNodeRefs(nodes.otherSnapshot()).orElseThrow();
+    corruptMeta(nodes.otherSnapshot());
+    putRefs(nodes.otherSnapshot(), Bytes.concatenate(refs, snapshotOnly));
+
+    final List<String> errors =
+        errorsOf(
+            tx ->
+                tx.onAnchorFinalized(
+                    nodes.otherSnapshot(),
+                    nodes.secondState(),
+                    epoch(1),
+                    List.of(),
+                    FinalizedRetention.history(List.of(), List.of())));
+
+    assertThat(errors)
+        .satisfiesExactly(
+            log ->
+                assertThat(log).contains("Repairing the state diff node of the finalized anchor"),
+            log ->
+                assertThat(log)
+                    .contains(nodes.otherSnapshot().toHexString())
+                    .contains("differs from the list rebuilt from its payload; releasing none"));
+
+    assertThat(nodeCount("anchor_repaired")).isEqualTo(1);
+    assertThat(nodeCount("deleted_corrupt")).isEqualTo(1);
+    assertThat(meta(nodes.otherSnapshot()).snapshot()).isTrue();
+    assertThat(dao.getStateSupernodeRefCount(snapshotOnly)).contains(UInt64.ONE);
+    assertThat(dao.getStateSupernode(snapshotOnly)).isPresent();
+    // The old node's references leak, each by one, under the new snapshot's
+    assertOnlyCountsOneAboveTheRecount(otherReferences);
+    assertReconstructs(nodes.snapshot(), nodes.firstState());
+    assertReconstructs(nodes.otherSnapshot(), nodes.secondState());
   }
 
   @Test
@@ -1118,28 +1227,6 @@ class StateDiffDagTest {
           assertThat(dao.getStateSupernode(hash)).isPresent();
         });
     assertReconstructs(nodes.snapshot(), nodes.firstState());
-  }
-
-  @Test
-  void listNamingAHashWithoutACountOfANodeWithUndecodableMetadataReleasesNothingAndCommits() {
-    final SupernodeNodes nodes = writeSupernodeNodes();
-    final Set<Bytes32> diffReferences = supernodeHashes(nodes.diff());
-    final Bytes refs = dao.getStateDiffNodeRefs(nodes.diff()).orElseThrow();
-    final Bytes32 noCount = dataStructureUtil.randomBytes32();
-    corruptMeta(nodes.diff());
-    putRefs(nodes.diff(), Bytes.concatenate(refs, noCount));
-
-    updateLoggingOneError(
-        nodes.diff(),
-        "differs from the list rebuilt from its payload; releasing none",
-        tx -> tx.deleteNodes(List.of(nodes.diff())));
-
-    assertThat(isStored(nodes.diff())).isFalse();
-    assertThat(dao.getStateSupernodeRefCount(noCount)).isEmpty();
-    assertThat(nodeCount("deleted_corrupt")).isEqualTo(1);
-    assertThat(nodeCount("deleted")).isZero();
-    // The two hashes the diff did hold leak too
-    assertOnlyCountsOneAboveTheRecount(diffReferences);
   }
 
   @Test
@@ -1340,41 +1427,6 @@ class StateDiffDagTest {
   }
 
   @Test
-  void listOfANodeWithUndecodableMetadataIsReleasedBesideTheReleasesOfItsOwnTransaction() {
-    final SupernodeNodes nodes = writeSupernodeNodes();
-    final Set<Bytes32> onlyInSnapshot = new HashSet<>(supernodeHashes(nodes.snapshot()));
-    onlyInSnapshot.removeAll(supernodeHashes(nodes.otherSnapshot()));
-    final Bytes32 hash = onlyInSnapshot.iterator().next();
-    // The snapshot is the only holder of the hash, and its metadata cannot be decoded
-    assertThat(dao.getStateSupernodeRefCount(hash)).contains(UInt64.ONE);
-    corruptMeta(nodes.snapshot());
-    final Bytes32 written = dataStructureUtil.randomBytes32();
-
-    try (final LogCaptor logCaptor = LogCaptor.forClass(StateDiffDagTransaction.class)) {
-      update(
-          tx -> {
-            // A node of this transaction takes a reference of the hash and releases it
-            tx.writeNode(written, nodes.firstState(), epoch(1), epoch(1), List.of(), true);
-            assertThat(supernodeHashes(tx, written)).contains(hash);
-            tx.deleteNodes(List.of(written));
-            // The diff goes with its parent; it holds none of the snapshot's supernodes
-            tx.deleteNodes(List.of(nodes.diff(), nodes.snapshot()));
-          });
-
-      assertThat(logCaptor.getErrorLogs()).noneMatch(log -> log.contains("releasing none"));
-    }
-
-    assertThat(isStored(written)).isFalse();
-    assertThat(isStored(nodes.snapshot())).isFalse();
-    assertThat(dao.getStateSupernodeRefCount(hash)).isEmpty();
-    assertThat(dao.getStateSupernode(hash)).isEmpty();
-    assertThat(nodeCount("deleted_corrupt")).isZero();
-    assertThat(nodeCount("deleted")).isEqualTo(3);
-    assertDagConsistent();
-    assertReconstructs(nodes.otherSnapshot(), nodes.secondState());
-  }
-
-  @Test
   void listOfANodeWithUndecodableMetadataIsReleasedBesideTheRepairOfAnAnchorCreatedLate() {
     final SupernodeNodes nodes = writeSupernodeNodes();
     final Set<Bytes32> onlyInSnapshot = new HashSet<>(supernodeHashes(nodes.snapshot()));
@@ -1416,32 +1468,50 @@ class StateDiffDagTest {
     assertReconstructs(anchor, nodes.firstState());
   }
 
-  @Test
-  void checkedListOfAHashWithoutACountStillFailsTheFlush() {
+  /** How the references of a node are found by the delete rule. */
+  enum ReleasedList {
+    STORED_LIST_MATCHING_ITS_CHECKSUM,
+    LIST_REBUILT_FROM_THE_PAYLOAD,
+    STORED_LIST_EQUAL_TO_THE_PAYLOADS_WITH_UNDECODABLE_METADATA
+  }
+
+  @ParameterizedTest
+  @EnumSource(ReleasedList.class)
+  void releaseOfAHashWithoutACountFailsTheFlushWhereverTheListComesFrom(final ReleasedList list) {
     final SupernodeNodes nodes = writeSupernodeNodes();
     final Bytes32 hash = supernodeHashes(nodes.diff()).iterator().next();
     updateDao(updater -> updater.deleteStateSupernode(hash));
-
-    try (final LogCaptor logCaptor = LogCaptor.forClass(StateDiffDagTransaction.class)) {
-      // From the intact list, then from the list rebuilt from the payload: both match the
-      // checksum of the metadata, so both are released
-      for (final boolean listRemoved : List.of(false, true)) {
-        if (listRemoved) {
+    switch (list) {
+      case STORED_LIST_MATCHING_ITS_CHECKSUM -> {}
+      case LIST_REBUILT_FROM_THE_PAYLOAD ->
           deleteRaw(schema.getColumnStateDiffNodeRefs(), nodes.diff());
-        }
-        try (final HotUpdater updater = dao.hotUpdater()) {
-          final StateDiffDagTransaction transaction = dag.begin(dao, updater);
-          transaction.deleteNodes(List.of(nodes.diff()));
-          assertThatThrownBy(transaction::flushToUpdater)
-              .isInstanceOf(IllegalStateException.class)
-              .hasMessageContaining(hash.toHexString());
-        }
-      }
-
-      assertThat(logCaptor.getErrorLogs()).noneMatch(log -> log.contains("releasing none"));
+      case STORED_LIST_EQUAL_TO_THE_PAYLOADS_WITH_UNDECODABLE_METADATA -> corruptMeta(nodes.diff());
     }
-    assertThat(dao.getStateDiffNodeMeta(nodes.diff())).isPresent();
-    assertThat(nodeCount("deleted_corrupt")).isZero();
+    final List<Optional<Bytes>> valuesBefore = storedValues(nodes.diff());
+    final Map<Bytes32, Optional<UInt64>> countsBefore = new HashMap<>();
+    for (final Bytes32 root : List.of(nodes.snapshot(), nodes.diff(), nodes.otherSnapshot())) {
+      supernodeHashes(root)
+          .forEach(
+              supernode -> countsBefore.put(supernode, dao.getStateSupernodeRefCount(supernode)));
+    }
+
+    // One rule for every release: the damaged count fails the flush, every retry of it too
+    try (final HotUpdater updater = dao.hotUpdater()) {
+      final StateDiffDagTransaction transaction = dag.begin(dao, updater);
+      transaction.deleteNodes(List.of(nodes.diff()));
+      assertThatThrownBy(transaction::flushToUpdater)
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("Releasing 1 references of supernode " + hash + " without a count");
+    }
+
+    // Nothing is committed and nothing is published
+    assertThat(storedValues(nodes.diff())).isEqualTo(valuesBefore);
+    countsBefore.forEach(
+        (supernode, count) ->
+            assertThat(dao.getStateSupernodeRefCount(supernode)).isEqualTo(count));
+    for (final String state : List.of("deleted", "deleted_corrupt", "refs_rebuilt")) {
+      assertThat(nodeCount(state)).describedAs(state).isZero();
+    }
   }
 
   /** The paths that delete a node: tests, prune retention, the archive fork path, the drain. */
@@ -1538,11 +1608,11 @@ class StateDiffDagTest {
     // The diff's own references leak, each by one; no count is below its recount
     assertOnlyCountsOneAboveTheRecount(diffReferences);
     assertThat(errors)
-        .filteredOn(log -> log.contains(nodes.diff().toHexString()))
         .singleElement()
         .satisfies(
             log ->
                 assertThat(log)
+                    .contains(nodes.diff().toHexString())
                     .contains("differs from the list rebuilt from its payload")
                     .contains("releasing none of its supernode references"));
   }
@@ -3829,7 +3899,9 @@ class StateDiffDagTest {
       final StateDiffPruneReport report =
           dag.drain(dao, dao::hotUpdater, anchor, Set.of(), __ -> {});
 
-      assertThat(report.deletedNodes()).isEqualTo(scanOrder.size());
+      // The anchor and every scanned node, all but the anchor deleted, no index entry
+      assertThat(report)
+          .isEqualTo(new StateDiffPruneReport(scanOrder.size() + 1, scanOrder.size(), 0));
       assertThat(logCaptor.getErrorLogs())
           .singleElement()
           .satisfies(
