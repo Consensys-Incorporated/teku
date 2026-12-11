@@ -27,24 +27,23 @@ import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
-import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag.ChainLink;
+import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
+import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag.NodeReader;
 
 /**
- * Anchor recovery and finalized retention of one {@link StateDiffDagTransaction}: creating the
- * anchor node late, checking the anchor's chain by metadata and repairing the anchor when that
- * chain is broken, then applying the {@link FinalizedRetention} of the database's mode. It reads
- * and changes nodes only through the transaction, so it sees the transaction's own writes and its
- * deletions release supernode references like any other.
+ * The anchor handling and finalized retention of one {@link StateDiffDagTransaction}: creating the
+ * anchor node late when it has none, checking the anchor's chain by metadata, then applying the
+ * {@link FinalizedRetention} of the database's mode. It reads and changes nodes only through the
+ * transaction, so it sees the transaction's own writes and its deletions release supernode
+ * references like any other.
+ *
+ * <p>A node is created here, never replaced: an anchor whose node exists and whose chain is broken
+ * stops the write, while a missing anchor node whose diff base cannot be had is written as a
+ * snapshot, as a hot node write does.
  */
 class FinalizedChainMaintenance {
 
   private static final Logger LOG = LogManager.getLogger();
-
-  private static final String ENSURE_FAILURE =
-      "its stored node cannot be decoded, or its missing node cannot be created because an ancestor"
-          + " node or its diff base cannot be read";
-  private static final String CHAIN_FAILURE =
-      "its chain cannot be loaded: a node of it is missing or its metadata cannot be decoded";
 
   private final StateDiffDag dag;
   private final StateDiffDagTransaction transaction;
@@ -58,44 +57,43 @@ class FinalizedChainMaintenance {
    * Moves the finalized anchor to {@code anchorRoot}, in this order:
    *
    * <ol>
-   *   <li>creates the anchor's node late when it has none (see {@link #ensureNode}), counted as
-   *       {@code anchor_created_late};
-   *   <li>checks the anchor's chain by metadata alone, down to its snapshot: no payload is read;
-   *   <li>when either step fails, repairs the anchor instead of failing the transaction, which
-   *       would fail every retry and every restart: logs at ERROR, counts {@code anchor_repaired},
-   *       and rewrites the anchor's node as a snapshot of {@code anchorState} (see {@link
-   *       #repairAnchor}). The anchor's chain is then the anchor alone. A stored anchor node that
-   *       fails the delete rule, its metadata undecodable or its reference list unusable, is not
-   *       rewritten: the release of its references aborts the transaction;
-   *   <li>applies {@code retention}, after a repair too:
+   *   <li>creates the anchor's node late from {@code anchorState} when it has none (see {@link
+   *       #ensureNode}), counted as {@code anchor_created_late}. When the diff base of that node
+   *       cannot be had, it is written as a snapshot and logged at ERROR;
+   *   <li>checks the anchor's chain by metadata alone, down to its snapshot: no payload is read. A
+   *       link of it that is missing or whose metadata cannot be decoded, the anchor's own
+   *       included, aborts the transaction with a {@link DatabaseInconsistencyException}: the
+   *       anchor's node is not replaced. A node created late in the step before does not fail here,
+   *       since it is written on a chain that loads; the node the anchor had already, stored or
+   *       written earlier in this transaction, can;
+   *   <li>applies {@code retention}:
    *       <ul>
    *         <li>{@link FinalizedRetention.AnchorAndHotChains}, prune and minimal mode: scans every
    *             stored node, as this transaction would leave them, and deletes each one outside the
    *             anchor's chain and the chains of the hot roots. A hot chain's walk stops before a
    *             missing node, keeping what it walked, and before a node whose metadata cannot be
    *             decoded, which is then not retained: its delete fails the delete rule and aborts
-   *             the transaction. After a repair that deletes what no walk from the anchor or a hot
-   *             root reaches: the nodes below the hole go, and a hot node whose chain passed
-   *             through it keeps only what its own walk reached and stays unreadable.
+   *             the transaction.
    *         <li>{@link FinalizedRetention.History}, archive mode: deletes nothing but the nodes of
    *             the pruned fork roots, each found by one read of its metadata. Puts the anchor and
    *             each newly finalized root that has a node in the slot index, by the slot of its
    *             state. A newly finalized root whose metadata cannot be decoded is logged at ERROR
-   *             and gets no entry. After a repair the nodes below the hole stay: they still serve
-   *             the history below it.
+   *             and gets no entry.
    *       </ul>
    * </ol>
    *
-   * <p>A payload missing under intact metadata on the anchor's chain is neither seen nor repaired
-   * here: a read through it fails naming the node.
+   * <p>A payload missing under intact metadata on the anchor's chain is not looked for here: a
+   * reconstruction through it fails naming the node.
    *
    * <p>Every deletion goes through the delete rule of the transaction: a node whose metadata cannot
    * be decoded, or whose reference list is missing, malformed or fails the checksum of its
-   * metadata, aborts the transaction with a {@code DatabaseInconsistencyException}.
+   * metadata, aborts the transaction with a {@link DatabaseInconsistencyException}.
    *
    * @param anchorEpoch the epoch served by the anchor node when it has to be written
    * @param finalizedAncestorRoots the anchor's ancestors finalized by this move, nearest first,
    *     followed by the previous anchor: the ancestors a node created late is chained through
+   * @throws DatabaseInconsistencyException naming the node at fault and {@code verify-state-diffs},
+   *     when the anchor's chain is broken or a deletion fails the delete rule
    * @throws IllegalStateException when the anchor's node cannot be written, as when this
    *     transaction deleted it
    */
@@ -105,7 +103,10 @@ class FinalizedChainMaintenance {
       final UInt64 anchorEpoch,
       final List<Bytes32> finalizedAncestorRoots,
       final FinalizedRetention retention) {
-    checkAnchorChain(anchorRoot, anchorState, anchorEpoch, finalizedAncestorRoots);
+    if (ensureNode(anchorRoot, anchorState, anchorEpoch, finalizedAncestorRoots)) {
+      transaction.recordAnchorCreatedLate();
+    }
+    checkAnchorChain(anchorRoot);
     switch (retention) {
       case FinalizedRetention.AnchorAndHotChains prune ->
           retainAnchorAndHotChains(anchorRoot, prune.hotRoots());
@@ -115,34 +116,63 @@ class FinalizedChainMaintenance {
   }
 
   /**
-   * Makes sure the anchor has a node whose chain loads by metadata: creates the node late or
-   * repairs it as needed. After a repair the anchor's chain is the anchor alone.
+   * Walks the chain of the anchor's node by metadata, down to its snapshot, through the
+   * transaction's reader, which keeps what it reads: retention and the slot index read none of
+   * these metadata again.
+   *
+   * @throws DatabaseInconsistencyException naming the anchor, the broken link, whether it is
+   *     missing or its metadata cannot be decoded, and {@code verify-state-diffs}; or when the
+   *     chain is longer than any chain can be, which only a parent cycle gives
    */
-  private void checkAnchorChain(
-      final Bytes32 anchorRoot,
-      final BeaconState anchorState,
-      final UInt64 anchorEpoch,
-      final List<Bytes32> finalizedAncestorRoots) {
-    String failure = ENSURE_FAILURE;
-    try {
-      if (ensureNode(anchorRoot, anchorState, anchorEpoch, finalizedAncestorRoots)) {
-        transaction.recordAnchorCreatedLate();
+  private void checkAnchorChain(final Bytes32 anchorRoot) {
+    final NodeReader reader = transaction.reader();
+    Bytes32 root = anchorRoot;
+    for (int links = 0; links < StateDiffDag.MAX_WALK_LENGTH; links++) {
+      final Optional<StateDiffNodeMeta> meta;
+      try {
+        meta = reader.getMeta(root);
+      } catch (final StateDiffVerificationException e) {
+        throw brokenAnchorChain(
+            anchorRoot, root, "its metadata cannot be decoded (" + e.getMessage() + ")", e);
       }
-      failure = CHAIN_FAILURE;
-      final List<ChainLink> chain = dag.loadChain(transaction.reader(), anchorRoot);
-      // Without the anchor's node, prune retention would delete every stored node
-      checkState(!chain.isEmpty(), "No state diff node for the finalized anchor %s", anchorRoot);
-    } catch (final StateDiffVerificationException e) {
-      LOG.error(
-          "Repairing the state diff node of the finalized anchor {} at epoch {}: {}; writing the"
-              + " anchor node as a snapshot",
-          anchorRoot,
-          anchorEpoch,
-          failure,
-          e);
-      transaction.recordAnchorRepaired();
-      repairAnchor(anchorRoot, anchorState, anchorEpoch);
+      // The anchor itself always has a node here: ensureNode wrote it or found it
+      checkState(
+          meta.isPresent() || !root.equals(anchorRoot),
+          "No state diff node for the finalized anchor %s",
+          anchorRoot);
+      if (meta.isEmpty()) {
+        throw brokenAnchorChain(anchorRoot, root, "it is missing", null);
+      }
+      if (meta.get().snapshot()) {
+        return;
+      }
+      root = meta.get().parentNodeRoot();
     }
+    throw new DatabaseInconsistencyException(
+        "Cannot finalize the state diff node of anchor "
+            + anchorRoot
+            + ": its chain does not reach a snapshot within "
+            + StateDiffDag.MAX_WALK_LENGTH
+            + " nodes, so its parent pointers form a cycle. Its node is not replaced. Run"
+            + " verify-state-diffs to inspect the database");
+  }
+
+  /** The failure of the anchor chain check of {@code anchorRoot} at the link {@code linkRoot}. */
+  private static DatabaseInconsistencyException brokenAnchorChain(
+      final Bytes32 anchorRoot,
+      final Bytes32 linkRoot,
+      final String failure,
+      final Throwable cause) {
+    return new DatabaseInconsistencyException(
+        "Cannot finalize the state diff node of anchor "
+            + anchorRoot
+            + ": node "
+            + linkRoot
+            + " of its chain is broken, "
+            + failure
+            + ". The anchor's state cannot be rebuilt from the store, and its node is not"
+            + " replaced. Run verify-state-diffs to inspect the database",
+        cause);
   }
 
   /**
@@ -210,72 +240,53 @@ class FinalizedChainMaintenance {
   }
 
   /**
-   * Rewrites the node of the finalized anchor {@code anchorRoot} as a snapshot of {@code state}, at
-   * the level of the node it replaces when that node's metadata can be decoded, and otherwise at
-   * the level {@link StateDiffDagTransaction#writeNode(Bytes32, BeaconState, UInt64, UInt64, List,
-   * boolean)} computes for {@code anchorEpoch}. The old node's supernode references are released by
-   * the delete rule, and its three values put over. An old node that fails the delete rule aborts
-   * the transaction, so the level of the anchor's epoch serves only an anchor whose node this
-   * transaction could not create.
-   *
-   * @param anchorEpoch the epoch served by the anchor node, which chooses its level when it has no
-   *     readable metadata
-   */
-  private void repairAnchor(
-      final Bytes32 anchorRoot, final BeaconState state, final UInt64 anchorEpoch) {
-    final int level =
-        existingLevel(anchorRoot, anchorEpoch)
-            .orElseGet(() -> dag.levels().maxLevelInRange(anchorEpoch, anchorEpoch));
-    transaction.replaceNodeWithSnapshot(anchorRoot, state, level);
-  }
-
-  /**
-   * The level of the node of {@code anchorRoot}, empty when it has none or it cannot be decoded.
-   */
-  private Optional<Integer> existingLevel(final Bytes32 anchorRoot, final UInt64 anchorEpoch) {
-    try {
-      return transaction.reader().getMeta(anchorRoot).map(StateDiffNodeMeta::level);
-    } catch (final StateDiffVerificationException e) {
-      LOG.debug(
-          "Anchor node {} has unreadable metadata, rewriting it at the level of epoch {}",
-          anchorRoot,
-          anchorEpoch);
-      return Optional.empty();
-    }
-  }
-
-  /**
-   * Writes the node of {@code blockRoot} serving only {@code epoch}, unless it already exists.
-   *
-   * <p>An existing node's metadata is decoded, so that an anchor whose metadata cannot be decoded
-   * is repaired from the state at hand. Nothing else of the node is checked here: neither its
-   * payload nor its parent chain is read.
+   * Writes the node of {@code blockRoot} serving only {@code epoch}, unless it already exists, that
+   * is unless its metadata exists. Nothing of an existing node is read here: the chain check that
+   * follows reads its metadata.
    *
    * <p>A node written here is written late, after nodes of later epochs may already have been
    * written against its ancestors. It is written at the finest level whatever its epoch, so that
    * its parent is its previous node, the nearest stored node of its ancestors, and its diff stays
    * small. Coarse nodes written later walk past it through parent pointers. Retention does not
-   * depend on it: each hot node keeps its own chain.
+   * depend on it: each hot node keeps its own chain. It is written as a diff only on a parent whose
+   * chain loads by metadata ({@link StateDiffDagTransaction#writeNodeOnLoadableChain}).
+   *
+   * <p>When an earlier node's metadata cannot be decoded, a link of the parent's chain is missing
+   * or cannot be decoded, or the diff base cannot be reconstructed, the node is written as a
+   * snapshot of {@code state} at the level of {@code epoch} instead, logged at ERROR, as a hot node
+   * write does ({@link StateDiffDagTransaction#writeNodeOrSnapshot}). The failed attempt wrote
+   * nothing, and the damaged node is neither read again nor rewritten. A snapshot is a parent
+   * candidate at any level, so later nodes chain to it.
    *
    * @return whether the node was written
-   * @throws StateDiffVerificationException when the existing node's metadata cannot be decoded, or
-   *     the missing node's ancestor node or diff base cannot be read
    */
   boolean ensureNode(
       final Bytes32 blockRoot,
       final BeaconState state,
       final UInt64 epoch,
       final List<Bytes32> ancestorCheckpointRoots) {
-    if (transaction.reader().getMeta(blockRoot).isPresent()) {
+    if (transaction.hasNode(blockRoot)) {
       return false;
     }
-    transaction.writeNode(
-        blockRoot,
-        state,
-        Optional.of(epoch + ".." + epoch),
-        dag.levels().levelCount() - 1,
-        ancestorCheckpointRoots,
-        false);
+    final Optional<String> servedEpochs = Optional.of(epoch + ".." + epoch);
+    try {
+      transaction.writeNodeOnLoadableChain(
+          blockRoot, state, servedEpochs, dag.levels().levelCount() - 1, ancestorCheckpointRoots);
+    } catch (final StateDiffVerificationException e) {
+      LOG.error(
+          "Cannot write the state diff node of the finalized anchor {} at slot {} as a diff: an"
+              + " earlier node or its diff base cannot be read; writing it as a snapshot",
+          blockRoot,
+          state.getSlot(),
+          e);
+      transaction.writeNode(
+          blockRoot,
+          state,
+          servedEpochs,
+          dag.levels().maxLevelInRange(epoch, epoch),
+          ancestorCheckpointRoots,
+          true);
+    }
     return true;
   }
 }

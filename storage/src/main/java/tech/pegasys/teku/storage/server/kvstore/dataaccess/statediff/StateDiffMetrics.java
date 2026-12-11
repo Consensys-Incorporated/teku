@@ -87,7 +87,7 @@ class StateDiffMetrics {
         metricsSystem.createLabelledCounter(
             TekuMetricCategory.STORAGE,
             "state_diff_nodes_total",
-            "State diff DAG nodes written, deleted, or created or repaired on finalization",
+            "State diff DAG nodes written, deleted, or created late on finalization",
             "state");
     this.snapshots =
         metricsSystem.createLabelledCounter(
@@ -154,11 +154,6 @@ class StateDiffMetrics {
 
   void onNodeDeleted() {
     nodes.labels("deleted").inc();
-  }
-
-  /** For a finalized anchor rewritten as a snapshot because its chain could not be loaded. */
-  void onAnchorRepaired() {
-    nodes.labels("anchor_repaired").inc();
   }
 
   void onSections(final DiffSectionSizes sizes) {
