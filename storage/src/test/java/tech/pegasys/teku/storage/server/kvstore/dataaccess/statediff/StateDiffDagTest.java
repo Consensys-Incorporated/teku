@@ -1107,9 +1107,9 @@ class StateDiffDagTest {
   /** Payloads that cannot be decoded. */
   enum GarbagePayload {
     EMPTY,
-    ONE_BYTE,
-    VERSION_AND_TRUNCATED_BODY,
-    RANDOM_64_BYTES
+    VERSION_AND_TRUNCATED_VARINT,
+    COUNT_BEYOND_THE_REMAINING_BYTES,
+    HALF_OF_THE_PAYLOAD
   }
 
   @ParameterizedTest
@@ -1120,14 +1120,29 @@ class StateDiffDagTest {
     final Set<Bytes32> diffReferences = supernodeHashes(nodes.diff());
     final Bytes payload = payload(nodes.diff());
     corruptMeta(nodes.diff());
-    overwritePayload(
-        nodes.diff(),
+    final Bytes version = payload.slice(0, 1);
+    final Bytes corrupt =
         switch (garbage) {
           case EMPTY -> Bytes.EMPTY;
-          case ONE_BYTE -> Bytes.of(7);
-          case VERSION_AND_TRUNCATED_BODY -> payload.slice(0, payload.size() / 2);
-          case RANDOM_64_BYTES -> dataStructureUtil.randomBytes(64);
-        });
+          // A varint whose continuation bit promises a byte that is not there
+          case VERSION_AND_TRUNCATED_VARINT -> Bytes.concatenate(version, Bytes.of(0x80));
+          // A leaf count of 100 with 2 bytes left
+          case COUNT_BEYOND_THE_REMAINING_BYTES -> Bytes.concatenate(version, Bytes.of(100, 1, 1));
+          case HALF_OF_THE_PAYLOAD -> payload.slice(0, payload.size() / 2);
+        };
+    // Each is rejected by another check of the codec, always as an IllegalArgumentException
+    final Optional<String> rejection =
+        switch (garbage) {
+          case EMPTY -> Optional.of("Empty tree diff");
+          case VERSION_AND_TRUNCATED_VARINT -> Optional.of("Truncated varint");
+          case COUNT_BEYOND_THE_REMAINING_BYTES -> Optional.of("Count 100 exceeds remaining 2");
+          case HALF_OF_THE_PAYLOAD -> Optional.empty();
+        };
+    assertThatThrownBy(() -> TreeDiffCodec.supernodeHashes(corrupt))
+        .isInstanceOf(IllegalArgumentException.class)
+        .satisfies(
+            e -> rejection.ifPresent(message -> assertThat(e).hasMessageContaining(message)));
+    overwritePayload(nodes.diff(), corrupt);
 
     // The parse fails, and only as "undecodable": no other exception escapes the delete
     updateLoggingOneError(
@@ -1305,14 +1320,72 @@ class StateDiffDagTest {
     assertDagConsistent();
     // Rebuilt with nothing cached, as after a restart, then through the cache
     assertReconstructs(nodes.snapshot(), nodes.firstState());
-    assertThat(errors)
-        .filteredOn(log -> log.contains("putting the supernode back"))
-        .singleElement()
-        .satisfies(
-            log ->
-                assertThat(log)
-                    .contains(nodes.snapshot().toHexString())
-                    .contains(lost.toHexString()));
+    final Consumer<String> putBack =
+        log ->
+            assertThat(log)
+                .contains(nodes.snapshot().toHexString())
+                .contains("1 of the supernodes its snapshot references had no reference count")
+                .contains(lost.toHexString())
+                .contains("putting them back with a count of 1")
+                .contains("verify-state-diffs");
+    if (metadataUndecodable) {
+      // The delete rule's error for the metadata, then the flush's
+      assertThat(errors)
+          .satisfiesExactly(
+              log ->
+                  assertThat(log)
+                      .contains("metadata undecodable")
+                      .contains("which equals the list rebuilt from its payload"),
+              putBack);
+    } else {
+      assertThat(errors).satisfiesExactly(putBack);
+    }
+  }
+
+  @Test
+  void repairPutsBackTwoLostSupernodesOfItsSnapshotWithOneError() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Set<Bytes32> onlyInSnapshot = new HashSet<>(supernodeHashes(nodes.snapshot()));
+    onlyInSnapshot.removeAll(supernodeHashes(nodes.otherSnapshot()));
+    assertThat(onlyInSnapshot).hasSize(2);
+    onlyInSnapshot.forEach(lost -> updateDao(updater -> updater.deleteStateSupernode(lost)));
+
+    updateLoggingOneError(
+        nodes.snapshot(),
+        "2 of the supernodes its snapshot references had no reference count",
+        tx -> tx.replaceNodeWithSnapshot(nodes.snapshot(), nodes.firstState(), 0));
+
+    onlyInSnapshot.forEach(
+        lost -> {
+          assertThat(dao.getStateSupernode(lost)).isPresent();
+          assertThat(dao.getStateSupernodeRefCount(lost)).contains(UInt64.ONE);
+        });
+    assertDagConsistent();
+    assertReconstructs(nodes.snapshot(), nodes.firstState());
+  }
+
+  @Test
+  void repairedNodeDeletedInTheSameTransactionPutsNothingBack() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    // A state whose three validator supernodes no stored node references
+    final BeaconState newState = withValidators(states.get(0), 600, i -> UInt64.valueOf(i + 7));
+    final List<String> errors =
+        errorsOf(
+            tx -> {
+              tx.replaceNodeWithSnapshot(nodes.otherSnapshot(), newState, 0);
+              final Set<Bytes32> newHashes = supernodeHashes(tx, nodes.otherSnapshot());
+              assertThat(newHashes)
+                  .hasSize(3)
+                  .doesNotContainAnyElementsOf(supernodeHashes(nodes.snapshot()))
+                  .doesNotContainAnyElementsOf(supernodeHashes(nodes.diff()));
+              tx.deleteNodes(List.of(nodes.otherSnapshot()));
+            });
+
+    // The new supernodes are added and released in the transaction: none is put back
+    assertThat(errors).isEmpty();
+    assertThat(isStored(nodes.otherSnapshot())).isFalse();
+    assertThat(supernodeOps("inserted")).isEqualTo(5);
+    assertDagConsistent();
   }
 
   @Test
@@ -1326,7 +1399,7 @@ class StateDiffDagTest {
 
     updateLoggingOneError(
         nodes.snapshot(),
-        "putting the supernode back",
+        "1 of the supernodes its snapshot references had no reference count",
         tx -> tx.replaceNodeWithSnapshot(nodes.snapshot(), nodes.firstState(), 0));
 
     assertThat(dao.getStateSupernode(lost)).isPresent();
@@ -1347,7 +1420,7 @@ class StateDiffDagTest {
 
     updateLoggingOneError(
         nodes.snapshot(),
-        "putting the supernode back",
+        "1 of the supernodes its snapshot references had no reference count",
         tx -> tx.replaceNodeWithSnapshot(nodes.snapshot(), nodes.firstState(), 0));
 
     // Known limit: the count is put back for the repaired node alone, so the other snapshot's
@@ -1358,19 +1431,155 @@ class StateDiffDagTest {
     assertThat(report.refCountMismatches())
         .containsExactly(
             new StateDiffVerificationReport.RefCountMismatch(lost, 2, Optional.of(UInt64.ONE)));
-    assertThat(
-            List.of(
-                report.missingSupernodes(),
-                report.unreferencedSupernodes(),
-                report.supernodeHashMismatches(),
-                report.nodesWithMissingParent(),
-                report.corruptNodes(),
-                report.nodeValueProblems(),
-                report.indexProblems()))
-        .describedAs("%s", report)
-        .allSatisfy(problems -> assertThat(problems).isEmpty());
+    assertNoProblemBesideRefCountMismatches(report);
     assertReconstructs(nodes.snapshot(), nodes.firstState());
     assertReconstructs(nodes.otherSnapshot(), nodes.secondState());
+  }
+
+  /**
+   * A snapshot, a diff on it and a diff on that, of states with 600 validators, so three validator
+   * supernodes each, written with levels 4, 2, 1 so that the top diff's parent is the middle one.
+   * The second state changes the validators of the last two supernodes, the third state has the
+   * second one of the first state again and changes the last one once more. So the snapshot
+   * references the first state's three supernodes; the middle diff two of its own; the top diff the
+   * snapshot's second supernode and one of its own; and a snapshot of the third state the
+   * snapshot's first and second supernodes and the top diff's own one.
+   *
+   * @param untouchedByTheDiffs the snapshot's first supernode, which neither diff references
+   * @param heldByTheTopDiff the snapshot's second supernode, which the top diff references too
+   */
+  private record RepairChain(
+      Bytes32 snapshot,
+      Bytes32 middle,
+      Bytes32 top,
+      BeaconState topState,
+      Bytes32 untouchedByTheDiffs,
+      Bytes32 heldByTheTopDiff) {}
+
+  private RepairChain writeRepairChain() {
+    dag = new StateDiffDag(spec, DiffLevels.of(List.of(4L, 2L, 1L)), metricsSystem);
+    buildChain(1);
+    final BeaconState first = withValidators(states.get(0), 600, UInt64::valueOf);
+    final BeaconState second =
+        withValidators(states.get(0), 600, i -> UInt64.valueOf(i < 256 ? i : i + 1));
+    final BeaconState third =
+        withValidators(states.get(0), 600, i -> UInt64.valueOf(i < 512 ? i : i + 2));
+    final Bytes32 snapshot = dataStructureUtil.randomBytes32();
+    final Bytes32 middle = dataStructureUtil.randomBytes32();
+    final Bytes32 top = dataStructureUtil.randomBytes32();
+    update(tx -> tx.writeNode(snapshot, first, epoch(0), epoch(0), List.of(), true));
+    update(tx -> tx.writeNode(middle, second, epoch(2), epoch(2), List.of(snapshot), false));
+    update(tx -> tx.writeNode(top, third, epoch(3), epoch(3), List.of(middle, snapshot), false));
+    assertThat(meta(middle).parentNodeRoot()).isEqualTo(snapshot);
+    assertThat(meta(top).parentNodeRoot()).isEqualTo(middle);
+    final Set<Bytes32> snapshotHashes = supernodeHashes(snapshot);
+    final Set<Bytes32> topHashes = supernodeHashes(top);
+    final Set<Bytes32> thirdSnapshotHashes = snapshotHashesOf(third);
+    assertThat(snapshotHashes).hasSize(3);
+    assertThat(supernodeHashes(middle)).hasSize(2).doesNotContainAnyElementsOf(snapshotHashes);
+    assertThat(topHashes).hasSize(2);
+    assertThat(thirdSnapshotHashes).hasSize(3).containsAll(topHashes);
+    final Set<Bytes32> heldByTheTopDiff = new HashSet<>(snapshotHashes);
+    heldByTheTopDiff.retainAll(topHashes);
+    final Set<Bytes32> untouchedByTheDiffs = new HashSet<>(snapshotHashes);
+    untouchedByTheDiffs.retainAll(thirdSnapshotHashes);
+    untouchedByTheDiffs.removeAll(topHashes);
+    assertThat(heldByTheTopDiff).hasSize(1);
+    assertThat(untouchedByTheDiffs).hasSize(1);
+    assertDagConsistent();
+    return new RepairChain(
+        snapshot,
+        middle,
+        top,
+        third,
+        untouchedByTheDiffs.iterator().next(),
+        heldByTheTopDiff.iterator().next());
+  }
+
+  /** The supernode hashes a snapshot of {@code state} references, written in no store. */
+  private Set<Bytes32> snapshotHashesOf(final BeaconState state) {
+    try (final HotUpdater updater = dao.hotUpdater()) {
+      final StateDiffDagTransaction transaction = dag.begin(dao, updater);
+      final Bytes32 root = dataStructureUtil.randomBytes32();
+      transaction.writeNode(root, state, epoch(0), epoch(0), List.of(), true);
+      // Closed without a commit: nothing is stored or published
+      return supernodeHashes(transaction, root);
+    }
+  }
+
+  @Test
+  void repairInPruneRetentionPutsBackASupernodeLostWithItsCountThatRetentionReleases() {
+    final RepairChain chain = writeRepairChain();
+    final Bytes32 lost = chain.untouchedByTheDiffs();
+    // The middle diff is lost: the top's chain is broken, and the snapshot below the hole is
+    // reached by no walk once the top is repaired
+    update(tx -> tx.deleteNodes(List.of(chain.middle())));
+    updateDao(updater -> updater.deleteStateSupernode(lost));
+
+    final List<String> errors =
+        errorsOf(
+            tx ->
+                tx.onAnchorFinalized(
+                    chain.top(),
+                    chain.topState(),
+                    epoch(3),
+                    List.of(),
+                    FinalizedRetention.anchorAndHotChains(Set.of())));
+
+    // The deleted snapshot's release and the new snapshot's reference cancel out: net 0
+    assertThat(nodeCount("anchor_repaired")).isEqualTo(1);
+    assertThat(storedNodeRoots()).containsExactly(chain.top());
+    assertThat(meta(chain.top()).snapshot()).isTrue();
+    assertThat(dao.getStateSupernode(lost)).isPresent();
+    assertThat(dao.getStateSupernodeRefCount(lost)).contains(UInt64.ONE);
+    assertDagConsistent();
+    assertReconstructs(chain.top(), chain.topState());
+    assertThat(errors)
+        .satisfiesExactly(
+            log ->
+                assertThat(log).contains("Repairing the state diff node of the finalized anchor"),
+            log ->
+                assertThat(log)
+                    .contains(chain.top().toHexString())
+                    .contains("1 of the supernodes its snapshot references had no reference count")
+                    .contains(lost.toHexString()));
+  }
+
+  @Test
+  void repairInPruneRetentionFailsTheFlushForALostSupernodeItsOldNodeHeldTooTheAcceptedRule() {
+    final RepairChain chain = writeRepairChain();
+    final Bytes32 lost = chain.heldByTheTopDiff();
+    update(tx -> tx.deleteNodes(List.of(chain.middle())));
+    updateDao(updater -> updater.deleteStateSupernode(lost));
+    final List<Optional<Bytes>> topBefore = storedValues(chain.top());
+    final List<Optional<Bytes>> snapshotBefore = storedValues(chain.snapshot());
+    final Map<Bytes32, Optional<UInt64>> countsBefore = new HashMap<>();
+    for (final Bytes32 root : List.of(chain.snapshot(), chain.top())) {
+      supernodeHashes(root)
+          .forEach(hash -> countsBefore.put(hash, dao.getStateSupernodeRefCount(hash)));
+    }
+
+    // The snapshot's and the old top diff's releases take two references, the new snapshot adds
+    // one: net -1 without a count, which fails the flush as any release without a count does
+    try (final HotUpdater updater = dao.hotUpdater()) {
+      final StateDiffDagTransaction transaction = dag.begin(dao, updater);
+      transaction.onAnchorFinalized(
+          chain.top(),
+          chain.topState(),
+          epoch(3),
+          List.of(),
+          FinalizedRetention.anchorAndHotChains(Set.of()));
+      assertThatThrownBy(transaction::flushToUpdater)
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("Releasing 1 references of supernode " + lost + " without a count");
+    }
+
+    // Nothing is committed
+    assertThat(storedValues(chain.top())).isEqualTo(topBefore);
+    assertThat(storedValues(chain.snapshot())).isEqualTo(snapshotBefore);
+    countsBefore.forEach(
+        (hash, count) -> assertThat(dao.getStateSupernodeRefCount(hash)).isEqualTo(count));
+    assertThat(nodeCount("anchor_repaired")).isZero();
   }
 
   @Test
@@ -1406,22 +1615,47 @@ class StateDiffDagTest {
   void flushOfAFinalizationWithoutARepairReadsOnlyTheCountsItChanges() {
     useEmptyDb(true);
     final SupernodeNodes nodes = writeSupernodeNodes();
-    final Set<Bytes32> changed = new HashSet<>(supernodeHashes(nodes.snapshot()));
-    changed.addAll(supernodeHashes(nodes.diff()));
+    final Set<Bytes32> anchorHashes = supernodeHashes(nodes.snapshot());
+    final Set<Bytes32> otherHashes = supernodeHashes(nodes.otherSnapshot());
+    // The snapshot is the anchor and a snapshot of the second state, written in the transaction,
+    // stays hot: the diff and the other snapshot are deleted. The counts of the diff's two
+    // supernodes change by -1; the one the other snapshot shares with the anchor changes by 0,
+    // released by the other snapshot and referenced by the new one; the anchor's other two do not
+    // change
+    final Set<Bytes32> changed = supernodeHashes(nodes.diff());
+    final Set<Bytes32> netZero = new HashSet<>(otherHashes);
+    netZero.removeAll(changed);
+    assertThat(netZero).hasSize(1);
+    assertThat(anchorHashes).containsAll(netZero).doesNotContainAnyElementsOf(changed);
+    final Bytes32 hot = dataStructureUtil.randomBytes32();
+    // A node written and deleted in the transaction: its supernodes change by 0 too
+    final BeaconState unchanged = withValidators(states.get(0), 600, i -> UInt64.valueOf(i + 7));
+    final Bytes32 cancelled = dataStructureUtil.randomBytes32();
+    final Set<Bytes32> cancelledHashes = new HashSet<>();
     clearInvocations(db);
 
-    // The other snapshot is the anchor: the snapshot and the diff are deleted, each releasing its
-    // references
     update(
-        tx ->
-            tx.onAnchorFinalized(
-                nodes.otherSnapshot(),
-                nodes.secondState(),
-                epoch(1),
-                List.of(),
-                FinalizedRetention.anchorAndHotChains(Set.of())));
+        tx -> {
+          tx.writeNode(cancelled, unchanged, epoch(2), epoch(2), List.of(), true);
+          cancelledHashes.addAll(supernodeHashes(tx, cancelled));
+          tx.deleteNodes(List.of(cancelled));
+          tx.writeNode(hot, nodes.secondState(), epoch(1), epoch(1), List.of(), true);
+          assertThat(supernodeHashes(tx, hot)).isEqualTo(otherHashes);
+          tx.onAnchorFinalized(
+              nodes.snapshot(),
+              nodes.firstState(),
+              epoch(0),
+              List.of(),
+              FinalizedRetention.anchorAndHotChains(Set.of(hot)));
+        });
 
+    assertThat(cancelledHashes)
+        .hasSize(3)
+        .doesNotContainAnyElementsOf(anchorHashes)
+        .doesNotContainAnyElementsOf(otherHashes);
     assertThat(nodeCount("anchor_repaired")).isZero();
+    assertThat(storedNodeRoots()).containsExactlyInAnyOrder(nodes.snapshot(), hot);
+    // Only the counts that change are read: not the anchor's, not one at net 0
     assertThat(refCountReads(db)).isEqualTo(changed);
     assertDagConsistent();
   }
@@ -5027,6 +5261,15 @@ class StateDiffDagTest {
             mismatch ->
                 assertThat(mismatch.storedCount())
                     .contains(UInt64.valueOf(mismatch.referencingNodes() + 1)));
+    assertNoProblemBesideRefCountMismatches(report);
+  }
+
+  /**
+   * Asserts that {@code report} has no problem, its reference count mismatches and draining marker
+   * aside.
+   */
+  private static void assertNoProblemBesideRefCountMismatches(
+      final StateDiffVerificationReport report) {
     assertThat(
             List.of(
                 report.missingSupernodes(),
@@ -5260,18 +5503,8 @@ class StateDiffDagTest {
    */
   private void assertDagConsistent() {
     final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
-    assertThat(
-            List.of(
-                report.refCountMismatches(),
-                report.missingSupernodes(),
-                report.unreferencedSupernodes(),
-                report.supernodeHashMismatches(),
-                report.nodesWithMissingParent(),
-                report.corruptNodes(),
-                report.nodeValueProblems(),
-                report.indexProblems()))
-        .describedAs("%s", report)
-        .allSatisfy(problems -> assertThat(problems).isEmpty());
+    assertThat(report.refCountMismatches()).describedAs("%s", report).isEmpty();
+    assertNoProblemBesideRefCountMismatches(report);
     assertThat(report.draining()).describedAs("%s", report).isFalse();
   }
 
