@@ -1056,7 +1056,7 @@ class StateDiffDagTest {
   }
 
   @Test
-  void releaseOfAHashWithoutACountFailsTheFlush() {
+  void releaseOfAHashWithoutACountFailsTheFlushAndPermitsNeitherRetryNorPublication() {
     final SupernodeNodes nodes = writeSupernodeNodes();
     final Bytes32 hash = supernodeHashes(nodes.diff()).iterator().next();
     updateDao(updater -> updater.deleteStateSupernode(hash));
@@ -1068,13 +1068,18 @@ class StateDiffDagTest {
               supernode -> countsBefore.put(supernode, dao.getStateSupernodeRefCount(supernode)));
     }
 
-    // The damaged count fails the flush, every retry of it too
+    // The damaged count fails the flush; the transaction can then be neither flushed again nor
+    // published
     try (final HotUpdater updater = dao.hotUpdater()) {
       final StateDiffDagTransaction transaction = dag.begin(dao, updater);
       transaction.deleteNodeIfStored(nodes.diff());
       assertThatThrownBy(transaction::flushToUpdater)
           .isInstanceOf(DatabaseInconsistencyException.class)
           .hasMessage(missingCountFailure(1, hash));
+      assertThatThrownBy(transaction::flushToUpdater)
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageNotContaining(hash.toHexString());
+      assertThatThrownBy(transaction::publishAfterCommit).isInstanceOf(IllegalStateException.class);
     }
 
     // Nothing is committed and nothing is published
@@ -3840,28 +3845,6 @@ class StateDiffDagTest {
     assertThat(meta(roots.get(0))).isEqualTo(original);
     assertThat(meta(roots.get(1)).parentNodeRoot()).isEqualTo(roots.get(0));
     assertReconstructs(1);
-  }
-
-  @Test
-  void flushRejectsReleasingMissingCountAndPermitsNeitherRetryNorPublication() {
-    buildChain(1);
-    writeEpochs(0, 0);
-    final Bytes32 hash = supernodeHashes(roots.get(0)).iterator().next();
-    updateDao(updater -> updater.deleteStateSupernode(hash));
-
-    try (final HotUpdater updater = dao.hotUpdater()) {
-      final StateDiffDagTransaction transaction = dag.begin(dao, updater);
-      transaction.deleteNodeIfStored(roots.get(0));
-      assertThatThrownBy(transaction::flushToUpdater)
-          .isInstanceOf(DatabaseInconsistencyException.class)
-          .hasMessageContaining(hash.toHexString());
-      assertThatThrownBy(transaction::flushToUpdater)
-          .isInstanceOf(IllegalStateException.class)
-          .hasMessageNotContaining(hash.toHexString());
-      assertThatThrownBy(transaction::publishAfterCommit).isInstanceOf(IllegalStateException.class);
-    }
-    assertThat(isStored(roots.get(0))).isTrue();
-    assertThat(nodeCount("deleted")).isZero();
   }
 
   @Test
