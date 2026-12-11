@@ -250,7 +250,7 @@ public class StorageSystem implements AutoCloseable {
   public Database reopenedOffline(final StateStorageMode storageMode) {
     try {
       database.close();
-    } catch (Exception e) {
+    } catch (final Exception e) {
       throw new RuntimeException(e);
     }
     return offlineDatabaseSupplier.open(storageMode);

@@ -26,6 +26,11 @@ import static com.google.common.base.Preconditions.checkArgument;
  */
 public record StateDiffDagConfig(boolean enabled, long retainedSlots) {
 
+  /** The refusal of a limited number of retained finalized states with state diff storage. */
+  public static final String RETAINED_SLOTS_MESSAGE =
+      "Cannot keep a limited number of finalized states with state diff storage: remove"
+          + " --Xdata-storage-archive-finalized-states-retained";
+
   public StateDiffDagConfig(final boolean enabled, final long retainedSlots) {
     checkArgument(retainedSlots >= 0, "Retained slots must not be negative: %s", retainedSlots);
     this.enabled = enabled;
