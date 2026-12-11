@@ -537,28 +537,6 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Deletes the nodes stored for {@code blockRoots} as {@link #deleteExistingNode} does, by the
-   * delete rule of {@link #checkedReferences}. Roots without a node, that is without metadata, are
-   * ignored: each costs one read, of its metadata.
-   *
-   * <p>No production path calls it: node data is deleted only by a transaction that moves the
-   * finalized checkpoint ({@link #onAnchorFinalized}) or by the offline drain, through {@link
-   * #deleteNodeWithMeta} and {@link #deleteNodeIfStored}. It is the package entry the tests use to
-   * exercise the delete rule on the nodes they choose.
-   *
-   * @throws DatabaseInconsistencyException as {@link #checkedReferences} does
-   */
-  @VisibleForTesting
-  void deleteNodes(final Collection<Bytes32> blockRoots) {
-    checkOpen();
-    for (final Bytes32 blockRoot : blockRoots) {
-      if (hasNode(blockRoot)) {
-        deleteExistingNode(blockRoot);
-      }
-    }
-  }
-
-  /**
    * Deletes the node of {@code blockRoot} as {@link #deleteExistingNode} does, by the delete rule
    * of {@link #checkedReferences}, if it has one: if its metadata exists. Reads its metadata, and
    * only when that exists its reference list. A root without metadata has no node: nothing else is
