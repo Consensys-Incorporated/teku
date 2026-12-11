@@ -21,7 +21,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.stream.Stream;
-import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -196,11 +196,11 @@ class PqRegistrationPositionCacheTest {
     final BuilderPqRegistration firstBuilder =
         schemas
             .getBuilderPqRegistrationSchema()
-            .create(dataStructureUtil.randomPublicKey(), Bytes32.ZERO);
+            .create(dataStructureUtil.randomPublicKey(), Bytes.repeat((byte) 0, 36));
     final BuilderPqRegistration secondBuilder =
         schemas
             .getBuilderPqRegistrationSchema()
-            .create(dataStructureUtil.randomPublicKey(), Bytes32.ZERO);
+            .create(dataStructureUtil.randomPublicKey(), Bytes.repeat((byte) 0, 36));
     final BeaconStateHeze builderState =
         BeaconStateHeze.required(
             empty.updated(

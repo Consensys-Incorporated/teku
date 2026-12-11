@@ -13,13 +13,13 @@
 
 package tech.pegasys.teku.spec.datastructures.execution.versions.heze;
 
-import org.apache.tuweni.bytes.Bytes32;
+import static com.google.common.base.Preconditions.checkArgument;
+
+import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.bytes.Bytes20;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
 import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema3;
-import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
-import tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchemas;
 import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszByteVectorSchema;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
@@ -27,18 +27,21 @@ import tech.pegasys.teku.spec.datastructures.type.SszPublicKeySchema;
 
 public class BuilderPqRegistrationRequestSchema
     extends ContainerSchema3<
-        BuilderPqRegistrationRequest, SszByteVector, SszPublicKey, SszBytes32> {
+        BuilderPqRegistrationRequest, SszByteVector, SszPublicKey, SszByteVector> {
+
+  public static final int PQ_DATA_SIZE = 36;
 
   public BuilderPqRegistrationRequestSchema() {
     super(
         "BuilderPQRegistrationRequest",
         namedSchema("source_address", SszByteVectorSchema.create(Bytes20.SIZE)),
         namedSchema("builder_pubkey", SszPublicKeySchema.INSTANCE),
-        namedSchema("pq_data", SszPrimitiveSchemas.BYTES32_SCHEMA));
+        namedSchema("pq_data", SszByteVectorSchema.create(PQ_DATA_SIZE)));
   }
 
   public BuilderPqRegistrationRequest create(
-      final Bytes20 sourceAddress, final BLSPublicKey builderPubkey, final Bytes32 pqData) {
+      final Bytes20 sourceAddress, final BLSPublicKey builderPubkey, final Bytes pqData) {
+    checkArgument(pqData.size() == PQ_DATA_SIZE, "pq_data must be %s bytes", PQ_DATA_SIZE);
     return new BuilderPqRegistrationRequest(this, sourceAddress, builderPubkey, pqData);
   }
 

@@ -400,14 +400,14 @@
           {
             "source_address": "0x28384a4676f60227a8611c6c3751b6c4018ac9f0",
             "validator_pubkey": "0x93d8523b6a2d007b4445ebe3c9bd2d602d5d6bbbd4e8bab9e5aa2250006ece35024a9dcc091ab39d416e099e7f1184e0",
-            "pq_data": "0x9afe264636bc3ec468f387702d863193269cc35cfc84e67a14dbf5c4b3aa0e0ed91c2f6fe64ce8824c2f38f6583110b18a0bb5ecdf93bae0f2bf9aca5d4bad73"
+            "pq_data": "0x9afe264636bc3ec468f387702d863193269cc35cfc84e67a14dbf5c4b3aa0e0ed91c2f6fe64ce8824c2f38f6583110b18a0bb5ecdf93bae0f2bf9aca5d4bad73be0ddc6cf3a906a7"
           }
         ],
         "builder_pq_registrations": [
           {
             "source_address": "0x619b384656d9a0f5882a52eeb2ebf32b1393c6a6",
             "builder_pubkey": "0xa211797aa69f18ce249575da91eca37736093b7339a10fa1272692ddd82239fd8f6b75b36a796721b81d6d9a23fabf84",
-            "pq_data": "0x713fd146172bf3f6a05dd5853306de577144e0d254c84764e5385015f6b14857"
+            "pq_data": "0x713fd146172bf3f6a05dd5853306de577144e0d254c84764e5385015f6b14857ad88bdb2"
           }
         ]
       }

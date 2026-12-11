@@ -401,14 +401,14 @@
             {
               "source_address": "0x28384a4676f60227a8611c6c3751b6c4018ac9f0",
               "validator_pubkey": "0x93d8523b6a2d007b4445ebe3c9bd2d602d5d6bbbd4e8bab9e5aa2250006ece35024a9dcc091ab39d416e099e7f1184e0",
-              "pq_data": "0x9afe264636bc3ec468f387702d863193269cc35cfc84e67a14dbf5c4b3aa0e0ed91c2f6fe64ce8824c2f38f6583110b18a0bb5ecdf93bae0f2bf9aca5d4bad73"
+              "pq_data": "0x9afe264636bc3ec468f387702d863193269cc35cfc84e67a14dbf5c4b3aa0e0ed91c2f6fe64ce8824c2f38f6583110b18a0bb5ecdf93bae0f2bf9aca5d4bad73be0ddc6cf3a906a7"
             }
           ],
           "builder_pq_registrations": [
             {
               "source_address": "0x619b384656d9a0f5882a52eeb2ebf32b1393c6a6",
               "builder_pubkey": "0xa211797aa69f18ce249575da91eca37736093b7339a10fa1272692ddd82239fd8f6b75b36a796721b81d6d9a23fabf84",
-              "pq_data": "0x713fd146172bf3f6a05dd5853306de577144e0d254c84764e5385015f6b14857"
+              "pq_data": "0x713fd146172bf3f6a05dd5853306de577144e0d254c84764e5385015f6b14857ad88bdb2"
             }
           ]
         }
@@ -513,14 +513,14 @@
           {
             "source_address": "0x9aa69d441387afca96798ecc9055913fc9668192",
             "validator_pubkey": "0x80c96133fbd52e79a7942109776cbb23bdac979244528e097f1e916a4d0b7463b4af2d7f4c6b06a820596d7c7688775b",
-            "pq_data": "0x7464a944d3eff040acf3bf75e84368a5bc60836e487b41bfb3a7199e26429e4657227d7f7dece0e8615941b3ebea6530f70a35873c523167ca9233dee8cd5295"
+            "pq_data": "0x7464a944d3eff040acf3bf75e84368a5bc60836e487b41bfb3a7199e26429e4657227d7f7dece0e8615941b3ebea6530f70a35873c523167ca9233dee8cd52958ffa95d80a03295d"
           }
         ],
         "builder_pq_registrations": [
           {
             "source_address": "0x8785a344733bd085a13627a1bccc7c72c3638200",
             "builder_pubkey": "0xaad84662f35223e6b78925d195d7c1c94ae7ca4384a3cc4710c035d4e047ff7366c0aa5236553620305bb3d67c060bf0",
-            "pq_data": "0xfa4b804433010c2361c892a5b201f840e8757c6c45f85ed6f42ff2171fe8a111"
+            "pq_data": "0xfa4b804433010c2361c892a5b201f840e8757c6c45f85ed6f42ff2171fe8a1117cffe716"
           }
         ]
       },

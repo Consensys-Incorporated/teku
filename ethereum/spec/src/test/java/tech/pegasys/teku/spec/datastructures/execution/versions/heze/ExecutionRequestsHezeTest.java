@@ -20,7 +20,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.bytes.Bytes20;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -50,22 +49,37 @@ class ExecutionRequestsHezeTest {
           .create(
               new Bytes20(Bytes.repeat((byte) 0x11, 20)),
               dataStructureUtil.randomPublicKey(),
-              Bytes.repeat((byte) 0x22, 64));
+              Bytes.repeat((byte) 0x22, 72));
   private final BuilderPqRegistrationRequest builderRequest =
       schemaDefinitions
           .getBuilderPqRegistrationRequestSchema()
           .create(
               new Bytes20(Bytes.repeat((byte) 0x33, 20)),
               dataStructureUtil.randomPublicKey(),
-              Bytes32.repeat((byte) 0x44));
+              Bytes.repeat((byte) 0x44, 36));
 
   @Test
-  void validatorMaterialMustBeExactly64Bytes() {
-    for (final int size : List.of(63, 65)) {
+  void validatorMaterialMustBeExactly72Bytes() {
+    for (final int size : List.of(64, 71, 73)) {
       assertThatThrownBy(
               () ->
                   schemaDefinitions
                       .getValidatorPqRegistrationRequestSchema()
+                      .create(
+                          dataStructureUtil.randomEth1Address(),
+                          dataStructureUtil.randomPublicKey(),
+                          Bytes.repeat((byte) 1, size)))
+          .isInstanceOf(IllegalArgumentException.class);
+    }
+  }
+
+  @Test
+  void builderMaterialMustBeExactly36Bytes() {
+    for (final int size : List.of(32, 35, 37)) {
+      assertThatThrownBy(
+              () ->
+                  schemaDefinitions
+                      .getBuilderPqRegistrationRequestSchema()
                       .create(
                           dataStructureUtil.randomEth1Address(),
                           dataStructureUtil.randomPublicKey(),
@@ -126,9 +140,9 @@ class ExecutionRequestsHezeTest {
 
   @Test
   void requestSszSizesMatchPredeployRecords() {
-    // validator predeploy returns 132-byte records, builder predeploy 100-byte records
-    assertThat(validatorRequest.sszSerialize().size()).isEqualTo(132);
-    assertThat(builderRequest.sszSerialize().size()).isEqualTo(100);
+    // Validator predeploy returns 140-byte records, builder predeploy 104-byte records.
+    assertThat(validatorRequest.sszSerialize().size()).isEqualTo(140);
+    assertThat(builderRequest.sszSerialize().size()).isEqualTo(104);
   }
 
   @Test

@@ -13,21 +13,21 @@
 
 package tech.pegasys.teku.spec.datastructures.state.versions.heze;
 
-import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.bls.BLSPublicKey;
+import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
 import tech.pegasys.teku.infrastructure.ssz.containers.Container2;
-import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 
 public class BuilderPqRegistration
-    extends Container2<BuilderPqRegistration, SszPublicKey, SszBytes32> {
+    extends Container2<BuilderPqRegistration, SszPublicKey, SszByteVector> {
 
   BuilderPqRegistration(
       final BuilderPqRegistrationSchema schema,
       final BLSPublicKey builderPubkey,
-      final Bytes32 pqData) {
-    super(schema, new SszPublicKey(builderPubkey), SszBytes32.of(pqData));
+      final Bytes pqData) {
+    super(schema, new SszPublicKey(builderPubkey), SszByteVector.fromBytes(pqData));
   }
 
   BuilderPqRegistration(final BuilderPqRegistrationSchema type, final TreeNode backingNode) {
@@ -38,9 +38,9 @@ public class BuilderPqRegistration
     return getField0().getBLSPublicKey();
   }
 
-  /** The builder's 32-byte XMSS public key. */
-  public Bytes32 getPqData() {
-    return getField1().get();
+  /** The builder's 36-byte XMSS public key. */
+  public Bytes getPqData() {
+    return getField1().getBytes();
   }
 
   @Override

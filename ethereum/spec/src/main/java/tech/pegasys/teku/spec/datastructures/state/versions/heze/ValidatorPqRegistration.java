@@ -36,7 +36,7 @@ public class ValidatorPqRegistration
     return getField0().get();
   }
 
-  /** 64 bytes: a 32-byte XMSS public key followed by 32 bytes of VRF data. */
+  /** 72 bytes: a 36-byte XMSS public key followed by 36 bytes of VRF data. */
   public Bytes getPqData() {
     return getField1().getBytes();
   }

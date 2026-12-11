@@ -73,6 +73,7 @@ public class SszTestExecutor<T extends SszData> implements TestExecutor {
       schemas -> SchemaDefinitionsBellatrix.required(schemas).getExecutionPayloadSchema();
   private static final ContainerSchema EXECUTION_REQUESTS =
       schemas -> SchemaDefinitionsElectra.required(schemas).getExecutionRequestsSchema();
+  private static final ContainerSchema BEACON_STATE = SchemaDefinitions::getBeaconStateSchema;
   private static final ContainerSchema DATA_COLUMN_SIDECAR =
       schemas -> SchemaDefinitionsFulu.required(schemas).getDataColumnSidecarSchema();
   private static final ContainerSchema EXECUTION_PAYLOAD_BID =
@@ -211,7 +212,7 @@ public class SszTestExecutor<T extends SszData> implements TestExecutor {
           .put("ssz_static/BuilderExitRequests", listField(EXECUTION_REQUESTS, "builder_exits"))
           .put("ssz_static/ConsolidationRequests", listField(EXECUTION_REQUESTS, "consolidations"))
           .put("ssz_static/DataColumn", listField(DATA_COLUMN_SIDECAR, "column"))
-          .put("ssz_static/Deposits", listField(BEACON_BLOCK_BODY, "deposits"))
+          .put("ssz_static/Deposits", new SszTestExecutor<>(SchemaDefinitions::getDepositsSchema))
           .put("ssz_static/KZGProofs", listField(DATA_COLUMN_SIDECAR, "kzg_proofs"))
           .put(
               "ssz_static/PayloadAttestations",
@@ -408,6 +409,18 @@ public class SszTestExecutor<T extends SszData> implements TestExecutor {
                   schemas ->
                       SchemaDefinitionsGloas.required(schemas).getBuilderExitRequestSchema()))
           // Heze types
+          .put(
+              "ssz_static/ValidatorPQRegistrationRequests",
+              listField(EXECUTION_REQUESTS, "validator_pq_registrations"))
+          .put(
+              "ssz_static/BuilderPQRegistrationRequests",
+              listField(EXECUTION_REQUESTS, "builder_pq_registrations"))
+          .put(
+              "ssz_static/ValidatorPQRegistrations",
+              listField(BEACON_STATE, "validator_pq_registrations"))
+          .put(
+              "ssz_static/BuilderPQRegistrations",
+              listField(BEACON_STATE, "builder_pq_registrations"))
           .put(
               "ssz_static/ValidatorPQRegistrationRequest",
               new SszTestExecutor<>(
