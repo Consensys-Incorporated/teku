@@ -1101,7 +1101,7 @@ class StateDiffDagTest {
       final StateDiffDagTransaction transaction = dag.begin(dao, updater);
       action.accept(transaction);
       assertThatThrownBy(transaction::flushToUpdater)
-          .isInstanceOf(IllegalStateException.class)
+          .isInstanceOf(DatabaseInconsistencyException.class)
           .hasMessage(message);
       errors = logCaptor.getErrorLogs();
     }
@@ -1261,8 +1261,8 @@ class StateDiffDagTest {
           List.of(),
           FinalizedRetention.anchorAndHotChains(Set.of()));
       assertThatThrownBy(transaction::flushToUpdater)
-          .isInstanceOf(IllegalStateException.class)
-          .hasMessage("Releasing 1 references of supernode " + lost + " without a count");
+          .isInstanceOf(DatabaseInconsistencyException.class)
+          .hasMessage(missingCountFailure(1, lost));
     }
 
     // Nothing is committed
@@ -1369,8 +1369,8 @@ class StateDiffDagTest {
       final StateDiffDagTransaction transaction = dag.begin(dao, updater);
       transaction.deleteNodes(List.of(nodes.diff()));
       assertThatThrownBy(transaction::flushToUpdater)
-          .isInstanceOf(IllegalStateException.class)
-          .hasMessage("Releasing 1 references of supernode " + hash + " without a count");
+          .isInstanceOf(DatabaseInconsistencyException.class)
+          .hasMessage(missingCountFailure(1, hash));
     }
 
     // Nothing is committed and nothing is published
@@ -1379,6 +1379,142 @@ class StateDiffDagTest {
         (supernode, count) ->
             assertThat(dao.getStateSupernodeRefCount(supernode)).isEqualTo(count));
     assertThat(nodeCount("deleted")).isZero();
+  }
+
+  /** The message of a flush that releases {@code count} references of a supernode without one. */
+  private static String missingCountFailure(final int count, final Bytes32 hash) {
+    return "Releasing "
+        + count
+        + " references of supernode "
+        + hash
+        + ": its reference count is missing. Run verify-state-diffs";
+  }
+
+  @Test
+  void netReleaseThatWouldTakeACountBelowZeroAbortsTheFlush() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Bytes32 hash = supernodeHashes(nodes.diff()).iterator().next();
+    // Held by the diff and the other snapshot, but counted once
+    assertThat(dao.getStateSupernodeRefCount(hash)).contains(UInt64.valueOf(2));
+    updateDao(updater -> updater.setStateSupernodeRefCount(hash, UInt64.ONE));
+    final StoreContent before = storeContent(db);
+
+    flushFailsCommittingNothing(
+        List.of(nodes.snapshot(), nodes.diff(), nodes.otherSnapshot()),
+        "Releasing 2 references of supernode "
+            + hash
+            + ": its reference count 1 would go below zero. Run verify-state-diffs",
+        tx -> tx.deleteNodes(List.of(nodes.diff(), nodes.otherSnapshot())));
+
+    assertThat(storeContent(db)).isEqualTo(before);
+  }
+
+  @Test
+  void releaseFromAStoredNodeOfASupernodeWithoutACountAbortsAtAPositiveNetChange() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    // Held by the diff and the other snapshot; its count alone is lost
+    final Bytes32 lost = supernodeHashes(nodes.diff()).iterator().next();
+    deleteRefCount(lost);
+    final Bytes32 first = dataStructureUtil.randomBytes32();
+    final Bytes32 second = dataStructureUtil.randomBytes32();
+    final StoreContent before = storeContent(db);
+
+    // The stored diff is deleted and two new snapshots of its state reference the supernode: a net
+    // change of +1, which without the check would store a count of 1 for three holders
+    flushFailsCommittingNothing(
+        List.of(nodes.snapshot(), nodes.diff(), nodes.otherSnapshot()),
+        "Supernode "
+            + lost
+            + " has no reference count although this transaction releases a reference to it from"
+            + " a stored node: its count was lost, so how many nodes reference it is unknown. Run"
+            + " verify-state-diffs",
+        tx -> {
+          tx.deleteNodes(List.of(nodes.diff()));
+          tx.writeNode(first, nodes.secondState(), epoch(2), epoch(2), List.of(), true);
+          tx.writeNode(second, nodes.secondState(), epoch(2), epoch(2), List.of(), true);
+          assertThat(supernodeHashes(tx, first)).contains(lost);
+          assertThat(supernodeHashes(tx, second)).contains(lost);
+        });
+
+    assertThat(storeContent(db)).isEqualTo(before);
+  }
+
+  @Test
+  void releaseFromANodeWrittenInTheSameTransactionIsNoEvidenceOfALostCount() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Set<Bytes32> storedHashes = storedHashes(nodes);
+    // A state whose three validator supernodes no stored node references
+    final BeaconState newState = withValidators(states.get(0), 600, i -> UInt64.valueOf(i + 7));
+    final Bytes32 cancelled = dataStructureUtil.randomBytes32();
+    final Bytes32 kept = dataStructureUtil.randomBytes32();
+    final Set<Bytes32> newHashes = new HashSet<>();
+
+    // Two new nodes reference the new supernodes and one of them is deleted again: a release, but
+    // of a reference this transaction added, so the supernodes are new and the flush commits
+    update(
+        tx -> {
+          tx.writeNode(cancelled, newState, epoch(2), epoch(2), List.of(), true);
+          tx.writeNode(kept, newState, epoch(2), epoch(2), List.of(), true);
+          newHashes.addAll(supernodeHashes(tx, kept));
+          tx.deleteNodes(List.of(cancelled));
+        });
+
+    assertThat(newHashes).hasSize(3).doesNotContainAnyElementsOf(storedHashes);
+    for (final Bytes32 hash : newHashes) {
+      assertThat(dao.getStateSupernodeRefCount(hash)).contains(UInt64.ONE);
+      assertThat(dao.getStateSupernode(hash)).isPresent();
+    }
+    assertThat(isStored(cancelled)).isFalse();
+    assertDagConsistent();
+  }
+
+  @Test
+  void firstInsertionWithoutAReleaseFromAStoredNodeCommits() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Set<Bytes32> storedHashes = storedHashes(nodes);
+    final BeaconState newState = withValidators(states.get(0), 600, i -> UInt64.valueOf(i + 7));
+    final Bytes32 root = dataStructureUtil.randomBytes32();
+    final Set<Bytes32> newHashes = new HashSet<>();
+
+    update(
+        tx -> {
+          tx.writeNode(root, newState, epoch(2), epoch(2), List.of(), true);
+          newHashes.addAll(supernodeHashes(tx, root));
+        });
+
+    assertThat(newHashes).hasSize(3).doesNotContainAnyElementsOf(storedHashes);
+    for (final Bytes32 hash : newHashes) {
+      assertThat(dao.getStateSupernodeRefCount(hash)).contains(UInt64.ONE);
+      assertThat(dao.getStateSupernode(hash)).isPresent();
+    }
+    assertDagConsistent();
+  }
+
+  @Test
+  void lostCountWithoutAReleaseFromAStoredNodeIsCreatedFromTheTransactionsReferences() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    // Held by the diff and the other snapshot; its count alone is lost
+    final Bytes32 lost = supernodeHashes(nodes.diff()).iterator().next();
+    deleteRefCount(lost);
+    final Bytes32 root = dataStructureUtil.randomBytes32();
+
+    // The documented limit: a new node referencing it, and no release from a stored node, makes
+    // it look new. Its count is created from this transaction's reference alone
+    update(tx -> tx.writeNode(root, nodes.secondState(), epoch(2), epoch(2), List.of(), true));
+
+    assertThat(dao.getStateSupernodeRefCount(lost)).contains(UInt64.ONE);
+    assertThat(dag.verify(dao, NOT_CHECKED).refCountMismatches())
+        .containsExactly(
+            new StateDiffVerificationReport.RefCountMismatch(lost, 3, Optional.of(UInt64.ONE)));
+  }
+
+  /** The supernode hashes the nodes of {@code nodes} reference. */
+  private Set<Bytes32> storedHashes(final SupernodeNodes nodes) {
+    final Set<Bytes32> hashes = new HashSet<>();
+    for (final Bytes32 root : List.of(nodes.snapshot(), nodes.diff(), nodes.otherSnapshot())) {
+      hashes.addAll(supernodeHashes(root));
+    }
+    return hashes;
   }
 
   /** The paths that delete a node: tests, prune retention, the archive fork path, the drain. */
@@ -3996,7 +4132,7 @@ class StateDiffDagTest {
       final StateDiffDagTransaction transaction = dag.begin(dao, updater);
       transaction.deleteNodes(List.of(roots.get(0)));
       assertThatThrownBy(transaction::flushToUpdater)
-          .isInstanceOf(IllegalStateException.class)
+          .isInstanceOf(DatabaseInconsistencyException.class)
           .hasMessageContaining(hash.toHexString());
       assertThatThrownBy(transaction::flushToUpdater)
           .isInstanceOf(IllegalStateException.class)

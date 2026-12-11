@@ -123,6 +123,14 @@ public class StateDiffDagTransaction {
   private final Map<Bytes32, Long> refCountDeltas = new LinkedHashMap<>();
 
   /**
+   * The supernode hashes this transaction released a reference to from a node that was stored
+   * before it: a count {@link #flushToUpdater()} reads for one of them must exist. A release from a
+   * node this transaction wrote is not recorded: it takes back a reference the same transaction
+   * added, which says nothing about a stored count.
+   */
+  private final Set<Bytes32> releasedFromStoredNodes = new HashSet<>();
+
+  /**
    * The supernode hashes the snapshots written by {@link #replaceNodeWithSnapshot} reference, with
    * the root of the repaired node: {@link #flushToUpdater()} reads their counts even at a net
    * change of 0, and fails for one without a count. Empty in a transaction that repairs nothing. A
@@ -586,6 +594,10 @@ public class StateDiffDagTransaction {
    */
   private void releaseReferences(final Bytes32 blockRoot) {
     final List<Bytes32> hashes = checkedReferences(blockRoot);
+    // A node this transaction has not changed is the one stored before it
+    if (!changedNodes.containsKey(blockRoot)) {
+      releasedFromStoredNodes.addAll(hashes);
+    }
     // A repaired node released again no longer holds what its snapshot references
     repairedSnapshotHashes.values().removeIf(blockRoot::equals);
     hashes.forEach(hash -> addRefCountDelta(hash, -1));
@@ -690,18 +702,37 @@ public class StateDiffDagTransaction {
    * any is staged. Ends the changes of this transaction: once called, whether or not it succeeds,
    * no operation changing the transaction is accepted and it cannot be called again.
    *
-   * <p>A supernode that a snapshot written by {@link #replaceNodeWithSnapshot} references, whose
-   * count changes by 0 and has no stored count, fails the flush: its count was lost, with or
-   * without its bytes, and the repair cannot tell how many nodes reference it. At any other net
-   * change such a supernode is handled as every supernode is: a negative change without a count
-   * fails the flush; a positive one without a count inserts it as a new supernode, with a count of
-   * that change made from this transaction's references alone, and no log line. A transaction that
-   * repairs no node reads and writes the counts of the supernodes whose count changes only.
+   * <p>It reads the counts of the supernodes whose count changes, and of those a snapshot written
+   * by {@link #replaceNodeWithSnapshot} references, and no other; the checks below add no read.
+   * Each of these finds the stored counts inconsistent and fails the flush:
    *
-   * @throws IllegalStateException when this transaction was flushed already, when a decrement
-   *     targets a missing count or would make a count negative, or when a supernode of a repaired
-   *     snapshot has no count, in which case nothing is staged and the transaction can be neither
-   *     flushed again nor published
+   * <ul>
+   *   <li>A net release of a supernode whose count is missing, or whose count it would take below
+   *       zero.
+   *   <li>A supernode whose count is missing although this transaction released a reference to it
+   *       from a node stored before the transaction: a stored node had its counts stored with it,
+   *       so the count was lost, and treating the supernode as new would count only this
+   *       transaction's references. This holds at a positive net change too, as when one stored
+   *       node referencing the supernode is deleted and two new ones reference it.
+   *   <li>A supernode that a snapshot written by {@link #replaceNodeWithSnapshot} references, whose
+   *       count changes by 0 and is missing: the repair cannot tell how many nodes reference it.
+   * </ul>
+   *
+   * <p>Two cases of a lost count stay undetected, since telling them needs a read the flush does
+   * not make:
+   *
+   * <ul>
+   *   <li>A net change of 0, outside a repair: the count is not read, so a lost count stays lost.
+   *   <li>A positive net change with no release from a node stored before the transaction: the
+   *       supernode is taken as new, its bytes are put again and its count is created from this
+   *       transaction's references alone. A lost count cannot be told from a new supernode without
+   *       reading its bytes.
+   * </ul>
+   *
+   * @throws DatabaseInconsistencyException naming the supernode, the failed check and {@code
+   *     verify-state-diffs}, when the stored counts fail a check above; nothing is staged, and the
+   *     transaction can be neither flushed again nor published
+   * @throws IllegalStateException when this transaction was flushed already
    */
   public void flushToUpdater() {
     checkPhase(Phase.OPEN, "flush");
@@ -726,7 +757,7 @@ public class StateDiffDagTransaction {
       if (delta == 0) {
         final Bytes32 repairedRoot = repairedSnapshotHashes.get(hash);
         if (repairedRoot != null && !currentCounts.containsKey(hash)) {
-          throw new IllegalStateException(
+          throw new DatabaseInconsistencyException(
               "Repairing state diff node "
                   + repairedRoot
                   + ": the reference count of supernode "
@@ -738,22 +769,36 @@ public class StateDiffDagTransaction {
       }
       final Optional<UInt64> current = Optional.ofNullable(currentCounts.get(hash));
       if (delta < 0 && current.isEmpty()) {
-        throw new IllegalStateException(
-            "Releasing " + -delta + " references of supernode " + hash + " without a count");
-      }
-      final long newCount = current.map(UInt64::longValue).orElse(0L) + delta;
-      if (newCount < 0) {
-        throw new IllegalStateException(
+        throw new DatabaseInconsistencyException(
             "Releasing "
                 + -delta
                 + " references of supernode "
                 + hash
-                + " with count "
-                + current.get());
+                + ": its reference count is missing. Run verify-state-diffs");
+      }
+      final long newCount = current.map(UInt64::longValue).orElse(0L) + delta;
+      if (newCount < 0) {
+        throw new DatabaseInconsistencyException(
+            "Releasing "
+                + -delta
+                + " references of supernode "
+                + hash
+                + ": its reference count "
+                + current.get()
+                + " would go below zero. Run verify-state-diffs");
+      }
+      if (current.isEmpty() && releasedFromStoredNodes.contains(hash)) {
+        throw new DatabaseInconsistencyException(
+            "Supernode "
+                + hash
+                + " has no reference count although this transaction releases a reference to it"
+                + " from a stored node: its count was lost, so how many nodes reference it is"
+                + " unknown. Run verify-state-diffs");
       }
       if (current.isEmpty()) {
-        // An absent count is taken as a new supernode: a count lost alone cannot be told from that
-        // without reading the bytes, and rewriting immutable, content-addressed bytes is harmless
+        // An absent count with no release from a stored node is taken as a new supernode: a count
+        // lost alone cannot be told from that without reading the bytes, and rewriting immutable,
+        // content-addressed bytes is harmless
         final Bytes ssz = pendingSupernodes.get(hash);
         checkState(ssz != null, "No SSZ for new supernode %s", hash);
         writes.add(() -> updater.putStateSupernode(hash, ssz));
