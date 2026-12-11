@@ -83,9 +83,6 @@ public class StateDiffDagTransaction {
 
   private static final Logger LOG = LogManager.getLogger();
 
-  /** The most supernode hashes the ERROR of a repair that puts supernodes back names. */
-  private static final int LOGGED_PUT_BACK_HASHES = 3;
-
   private final StateDiffDag dag;
   private final KvStoreCombinedDao dao;
   private final KvStoreCombinedDao.HotUpdater updater;
@@ -127,9 +124,8 @@ public class StateDiffDagTransaction {
   /**
    * The supernode hashes the snapshots written by {@link #replaceNodeWithSnapshot} reference, with
    * the root of the repaired node: {@link #flushToUpdater()} reads their counts even at a net
-   * change of 0, to put back a supernode lost with its count. Empty in a transaction that repairs
-   * nothing. A repaired node's marks are dropped when this transaction releases its references
-   * again.
+   * change of 0, and fails for one without a count. Empty in a transaction that repairs nothing. A
+   * repaired node's marks are dropped when this transaction releases its references again.
    */
   private final Map<Bytes32, Bytes32> repairedSnapshotHashes = new HashMap<>();
 
@@ -761,10 +757,11 @@ public class StateDiffDagTransaction {
    * deleted_corrupt}; its three values are not deleted but put over.
    *
    * <p>The supernodes the new snapshot references are marked, so that {@link #flushToUpdater()}
-   * puts back one whose count was lost, with or without its bytes. The released reference of the
-   * old node and the new snapshot's reference of such a supernode cancel out, so it would otherwise
-   * stay missing, and the repaired node unreadable. The marks go when the repaired node is deleted
-   * or repaired again in this transaction.
+   * fails for one whose count was lost, with or without its bytes, rather than guess how many nodes
+   * reference it. The released reference of the old node and the new snapshot's reference of such a
+   * supernode cancel out, so the repair would otherwise commit a node referencing a supernode with
+   * no count, and maybe no bytes. The marks go when the repaired node is deleted or repaired again
+   * in this transaction.
    *
    * @throws IllegalStateException when this transaction has deleted the node of {@code blockRoot}
    */
@@ -791,27 +788,17 @@ public class StateDiffDagTransaction {
    * no operation changing the transaction is accepted and it cannot be called again.
    *
    * <p>A supernode that a snapshot written by {@link #replaceNodeWithSnapshot} references, whose
-   * count changes by 0 and has no stored count, was lost with its count, or its count alone was:
-   * its bytes are put back with a count of 1, the repaired node's reference, and one ERROR per
-   * repaired node says how many were put back. A transaction that repairs no node reads and writes
-   * the counts of the supernodes whose count changes only. Known limits:
+   * count changes by 0 and has no stored count, fails the flush: its count was lost, with or
+   * without its bytes, and the repair cannot tell how many nodes reference it. At any other net
+   * change such a supernode is handled as every supernode is: a negative change without a count
+   * fails the flush; a positive one without a count inserts it as a new supernode, with a count of
+   * that change made from this transaction's references alone, and no log line. A transaction that
+   * repairs no node reads and writes the counts of the supernodes whose count changes only.
    *
-   * <ul>
-   *   <li>Bytes lost under a count that is still stored are not put back.
-   *   <li>A count of 1 is one too low for every other node that references the supernode: a stored
-   *       node, or a node written in this transaction. {@code verify-state-diffs} reports it.
-   *   <li>When nodes written in this transaction besides the repair reference such a supernode, its
-   *       net change is positive and it is inserted as a new supernode would be, with a count of
-   *       that net change, which leaves out the references the stored nodes still hold, and no
-   *       ERROR is logged.
-   *   <li>When the transaction releases more references of such a supernode than its snapshots add,
-   *       as when the old node also held it and another node holding it is deleted, its net change
-   *       is negative and the flush fails, as any release without a count does.
-   * </ul>
-   *
-   * @throws IllegalStateException when this transaction was flushed already, or when a decrement
-   *     targets a missing count or would make a count negative, in which case nothing is staged and
-   *     the transaction can be neither flushed again nor published
+   * @throws IllegalStateException when this transaction was flushed already, when a decrement
+   *     targets a missing count or would make a count negative, or when a supernode of a repaired
+   *     snapshot has no count, in which case nothing is staged and the transaction can be neither
+   *     flushed again nor published
    */
   public void flushToUpdater() {
     checkPhase(Phase.OPEN, "flush");
@@ -828,7 +815,6 @@ public class StateDiffDagTransaction {
     final Map<Bytes32, UInt64> currentCounts = dao.getStateSupernodeRefCounts(touchedHashes);
     final List<Runnable> writes = new ArrayList<>();
     final List<Integer> insertedBytes = new ArrayList<>();
-    final Map<Bytes32, List<Bytes32>> putBack = new LinkedHashMap<>();
     int incremented = 0;
     int deleted = 0;
     for (final Map.Entry<Bytes32, Long> entry : refCountDeltas.entrySet()) {
@@ -837,12 +823,13 @@ public class StateDiffDagTransaction {
       if (delta == 0) {
         final Bytes32 repairedRoot = repairedSnapshotHashes.get(hash);
         if (repairedRoot != null && !currentCounts.containsKey(hash)) {
-          final Bytes ssz = pendingSupernodes.get(hash);
-          checkState(ssz != null, "No SSZ for supernode %s of a repaired snapshot", hash);
-          writes.add(() -> updater.putStateSupernode(hash, ssz));
-          writes.add(() -> updater.setStateSupernodeRefCount(hash, UInt64.ONE));
-          insertedBytes.add(ssz.size());
-          putBack.computeIfAbsent(repairedRoot, __ -> new ArrayList<>()).add(hash);
+          throw new IllegalStateException(
+              "Repairing state diff node "
+                  + repairedRoot
+                  + ": the reference count of supernode "
+                  + hash
+                  + ", which its snapshot references, is missing, so the repair cannot tell how"
+                  + " many nodes reference it. Run verify-state-diffs");
         }
         continue;
       }
@@ -862,8 +849,8 @@ public class StateDiffDagTransaction {
                 + current.get());
       }
       if (current.isEmpty()) {
-        // The count is absent exactly when the bytes are; rewriting immutable,
-        // content-addressed bytes would be harmless anyway
+        // An absent count is taken as a new supernode: a count lost alone cannot be told from that
+        // without reading the bytes, and rewriting immutable, content-addressed bytes is harmless
         final Bytes ssz = pendingSupernodes.get(hash);
         checkState(ssz != null, "No SSZ for new supernode %s", hash);
         writes.add(() -> updater.putStateSupernode(hash, ssz));
@@ -878,17 +865,6 @@ public class StateDiffDagTransaction {
         writes.add(() -> updater.setStateSupernodeRefCount(hash, UInt64.valueOf(newCount)));
       }
     }
-    putBack.forEach(
-        (repairedRoot, hashes) ->
-            LOG.error(
-                "Repaired state diff node {}: {} of the supernodes its snapshot references had no"
-                    + " reference count, lost with or without their bytes ({}{}); putting them back"
-                    + " with a count of 1, which is too low for every other node that references"
-                    + " them. Run verify-state-diffs to find such counts",
-                repairedRoot,
-                hashes.size(),
-                hashes.subList(0, Math.min(hashes.size(), LOGGED_PUT_BACK_HASHES)),
-                hashes.size() > LOGGED_PUT_BACK_HASHES ? " and more" : ""));
     writes.forEach(Runnable::run);
     stagedSupernodeChanges = new SupernodeChanges(insertedBytes, incremented, deleted);
     phase = Phase.FLUSHED;
