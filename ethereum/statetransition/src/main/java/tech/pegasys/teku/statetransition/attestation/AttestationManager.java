@@ -30,6 +30,7 @@ import tech.pegasys.teku.spec.datastructures.attestation.ProcessedAttestationLis
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
 import tech.pegasys.teku.spec.datastructures.util.AttestationProcessingResult;
 import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
@@ -247,6 +248,16 @@ public class AttestationManager extends Service
                 SafeFuture.completedFuture(
                     InternalValidationResult.reject(
                         "PQ aggregates are not supported on this network")));
+  }
+
+  /**
+   * Fast proof broadcast: whether a valid aggregate covering {@code aggregate} was seen, which the
+   * gossip validation of {@code aggregate} would ignore it for. It may be called from any thread.
+   */
+  public boolean isPqAggregateSupersetKnown(final AttestationPq aggregate) {
+    return pqAggregateValidator
+        .map(validator -> validator.isSupersetKnown(aggregate))
+        .orElse(false);
   }
 
   @SuppressWarnings("FutureReturnValueIgnored")

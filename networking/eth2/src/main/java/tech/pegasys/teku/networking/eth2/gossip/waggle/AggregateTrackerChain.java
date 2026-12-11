@@ -17,6 +17,7 @@ import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
 import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
@@ -39,6 +40,13 @@ public interface AggregateTrackerChain {
    * tracker's clock ahead of the epoch, and not while the state it last asked for is being made.
    */
   SafeFuture<Void> prepareState(UInt64 epoch);
+
+  /**
+   * Whether a valid aggregate with the attestation data and committee of {@code aggregate} is known
+   * whose attesters include all of its own, so that the gossip validation would ignore it: its
+   * chunks need not be requested (EIP-8529).
+   */
+  boolean isSupersetKnown(AttestationPq aggregate);
 
   /** The fork digest of the epoch, to tell whether an aggregate belongs on the tracker's topic. */
   Bytes4 getForkDigest(UInt64 epoch);

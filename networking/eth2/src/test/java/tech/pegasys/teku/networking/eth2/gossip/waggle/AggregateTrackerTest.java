@@ -49,6 +49,7 @@ import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.Event;
 import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.Node;
 import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.Penalty;
 import tech.pegasys.teku.networking.p2p.peer.NodeId;
+import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 /** One tracker, and puppets that send it what each test needs and record what they get. */
@@ -890,6 +891,97 @@ class AggregateTrackerTest {
 
     assertThat(chunksTo(peer4)).containsExactly(chunk(3, true));
     assertThat(node.penalties).isEmpty();
+  }
+
+  // ---- Superseded aggregates -------------------------------------------------------------------
+
+  @Test
+  void anAggregateIsNoLongerRequestedOnceAValidOneWithAllOfItsAttestersIsImported() {
+    final AttestationData data = network.util.attestationData(SLOT);
+    final TestAggregate superset = network.util.aggregate(AGGREGATOR, PROOF_SIZE, 1, data, 0, 1, 2);
+    final TestAggregate subset =
+        network.util.aggregate(AGGREGATOR.plus(1), PROOF_SIZE, 2, data, 0, 1);
+    final TestAggregate other =
+        network.util.aggregate(AGGREGATOR.plus(2), PROOF_SIZE, 3, data, 0, 3);
+    for (final TestAggregate target : List.of(subset, other)) {
+      sendPiece(peer1, target, 0, true);
+      announce(peer2, target, allChunks());
+    }
+    network.advance(100);
+    assertThat(requestsTo(peer2, subset)).hasSize(1);
+    assertThat(requestsTo(peer2, other)).hasSize(1);
+
+    sendAllPieces(peer3, superset);
+    assertThat(node.chain.getImported()).hasSize(1);
+    // Another peer can be asked for what the first one did not send in time
+    announce(peer3, subset, allChunks());
+    announce(peer3, other, allChunks());
+    network.advance(1_000);
+
+    // The gossip validation would ignore it
+    assertThat(requestsTo(peer2, subset)).hasSize(1);
+    assertThat(requestsTo(peer3, subset)).isEmpty();
+    // It has an attester the valid one lacks
+    assertThat(requestsTo(peer3, other)).isNotEmpty();
+  }
+
+  @Test
+  void anAggregateWhoseHeaderArrivesOnceAValidOneWithAllOfItsAttestersIsKnownRequestsNothing() {
+    final AttestationData data = network.util.attestationData(SLOT);
+    final TestAggregate superset = network.util.aggregate(AGGREGATOR, PROOF_SIZE, 1, data, 0, 1, 2);
+    final TestAggregate subset =
+        network.util.aggregate(AGGREGATOR.plus(1), PROOF_SIZE, 2, data, 1, 2);
+    sendAllPieces(peer1, superset);
+
+    sendPiece(peer1, subset, 0, true);
+    announce(peer2, subset, allChunks());
+    network.advance(1_000);
+
+    assertThat(node.tracker.holdsHeader(subset.id())).isTrue();
+    assertThat(requestsTo(peer2, subset)).isEmpty();
+  }
+
+  @Test
+  void aSupersededAggregateStillServesTheChunksItHoldsAndTakesTheChunksThatArrive() {
+    final AttestationData data = network.util.attestationData(SLOT);
+    final TestAggregate superset = network.util.aggregate(AGGREGATOR, PROOF_SIZE, 1, data, 0, 1, 2);
+    final TestAggregate subset = network.util.aggregate(AGGREGATOR.plus(1), PROOF_SIZE, 2, data, 1);
+    sendAllPieces(peer1, superset);
+    sendPiece(peer1, subset, 0, true);
+    final NodeId peer4 = addPeer(4);
+
+    network.send(
+        peer4, us, subset.id(), Optional.of(network.util.metadata(0, bits(0))), Optional.empty());
+    sendPiece(peer2, subset, 1, false);
+
+    assertThat(
+            network.framesTo(peer4).stream()
+                .filter(decoded -> decoded.id().equals(subset.id()))
+                .flatMap(decoded -> decoded.chunkIndex().stream().boxed()))
+        .containsExactly(0);
+    assertThat(node.tracker.getHeldChunks(subset.id())).isEqualTo(bits(0, 1));
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void aPublishedAggregateSupersedesTheAggregatesOfItsSlotItHasAllTheAttestersOf() {
+    final AttestationData data = network.util.attestationData(SLOT);
+    final TestAggregate ours = network.util.aggregate(AGGREGATOR, PROOF_SIZE, 1, data, 0, 1, 2);
+    final TestAggregate subset =
+        network.util.aggregate(AGGREGATOR.plus(1), PROOF_SIZE, 2, data, 0, 2);
+    final TestAggregate other = network.util.aggregate(AGGREGATOR.plus(2), PROOF_SIZE, 3, data, 3);
+    for (final TestAggregate target : List.of(subset, other)) {
+      sendPiece(peer1, target, 0, true);
+      announce(peer2, target, allChunks());
+    }
+
+    // Its validation made it known before it is published
+    node.chain.addValidAggregate(ours.signedHeader().getMessage().getAggregate());
+    node.tracker.publish(ours.signedHeader(), ours.proof());
+    network.advance(1_000);
+
+    assertThat(requestsTo(peer2, subset)).isEmpty();
+    assertThat(requestsTo(peer2, other)).isNotEmpty();
   }
 
   // ---- Completion -------------------------------------------------------------------------------
@@ -1850,6 +1942,18 @@ class AggregateTrackerTest {
   private List<SentChunk> chunksTo(final NodeId peer) {
     return chunksFramesTo(peer).stream()
         .map(decoded -> chunk(decoded.chunkIndex().getAsInt(), decoded.withHeader()))
+        .toList();
+  }
+
+  private void announce(final NodeId from, final TestAggregate target, final long have) {
+    network.send(
+        from, us, target.id(), Optional.of(network.util.metadata(have, 0)), Optional.empty());
+  }
+
+  private List<Long> requestsTo(final NodeId peer, final TestAggregate target) {
+    return network.framesTo(peer).stream()
+        .filter(decoded -> decoded.id().equals(target.id()))
+        .flatMap(decoded -> decoded.request().stream())
         .toList();
   }
 

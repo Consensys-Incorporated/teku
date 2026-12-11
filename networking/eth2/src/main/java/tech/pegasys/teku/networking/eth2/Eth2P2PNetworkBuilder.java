@@ -23,6 +23,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import org.apache.tuweni.bytes.Bytes;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
@@ -102,6 +103,7 @@ import tech.pegasys.teku.spec.datastructures.operations.SignedBlsToExecutionChan
 import tech.pegasys.teku.spec.datastructures.operations.SignedVoluntaryExit;
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.SignedContributionAndProof;
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.ValidatableSyncCommitteeMessage;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.Fork;
@@ -150,6 +152,7 @@ public class Eth2P2PNetworkBuilder {
   protected OperationProcessor<SignedExecutionPayloadBid> executionPayloadBidProcessor;
   protected OperationProcessor<SignedProposerPreferences> proposerPreferencesProcessor;
   protected OperationProcessor<SignedAggregateHeader> pqAggregateHeaderProcessor;
+  protected Predicate<AttestationPq> pqAggregateSupersetKnown;
   protected AsyncRunnerFactory asyncRunnerFactory;
   protected Optional<OperationProcessor<LightClientFinalityUpdate>>
       lightClientFinalityUpdateProcessor = Optional.empty();
@@ -701,6 +704,7 @@ public class Eth2P2PNetworkBuilder {
     assertNotNull("gossipedProposerPreferencesProcessor", proposerPreferencesProcessor);
     if (config.getNetworkConfig().isWaggleEnabled()) {
       assertNotNull("gossipedPqAggregateHeaderProcessor", pqAggregateHeaderProcessor);
+      assertNotNull("pqAggregateSupersetKnown", pqAggregateSupersetKnown);
       assertNotNull("asyncRunnerFactory", asyncRunnerFactory);
     }
   }
@@ -712,7 +716,10 @@ public class Eth2P2PNetworkBuilder {
     }
     return Optional.of(
         new WaggleAggregateDependencies(
-            pqAggregateHeaderProcessor, asyncRunnerFactory, timeProvider));
+            pqAggregateHeaderProcessor,
+            pqAggregateSupersetKnown,
+            asyncRunnerFactory,
+            timeProvider));
   }
 
   private void assertNotNull(final String fieldName, final Object fieldValue) {
@@ -887,6 +894,17 @@ public class Eth2P2PNetworkBuilder {
       final OperationProcessor<SignedAggregateHeader> pqAggregateHeaderProcessor) {
     checkNotNull(pqAggregateHeaderProcessor);
     this.pqAggregateHeaderProcessor = pqAggregateHeaderProcessor;
+    return this;
+  }
+
+  /**
+   * Fast proof broadcast: whether a valid aggregate covering an aggregate that arrives over Waggle
+   * is known, so that its chunks need not be requested.
+   */
+  public Eth2P2PNetworkBuilder pqAggregateSupersetKnown(
+      final Predicate<AttestationPq> pqAggregateSupersetKnown) {
+    checkNotNull(pqAggregateSupersetKnown);
+    this.pqAggregateSupersetKnown = pqAggregateSupersetKnown;
     return this;
   }
 

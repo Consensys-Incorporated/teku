@@ -14,6 +14,7 @@
 package tech.pegasys.teku.networking.eth2.gossip.waggle;
 
 import java.util.Optional;
+import java.util.function.Predicate;
 import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -22,6 +23,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.PqAttestationSchemas;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggregateAndProofPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateHeader;
@@ -37,8 +39,8 @@ import tech.pegasys.teku.storage.client.RecentChainData;
 
 /**
  * The {@link AggregateTrackerChain} of a running node: the head state for aggregator eligibility,
- * the PQ aggregate validator for headers, and the gossip aggregate processor for completed
- * aggregates.
+ * the PQ aggregate validator for headers and the aggregates it saw, and the gossip aggregate
+ * processor for completed aggregates.
  *
  * <p>Headers and aggregates are handed to their processors on {@code asyncRunner}, as gossip hands
  * its messages over: the XMSS signature and the STARK proof are verified there, and the tracker's
@@ -48,6 +50,7 @@ public class PqAggregateTrackerChain implements AggregateTrackerChain {
   private final Spec spec;
   private final RecentChainData recentChainData;
   private final OperationProcessor<SignedAggregateHeader> headerProcessor;
+  private final Predicate<AttestationPq> supersetKnown;
   private final OperationProcessor<ValidatableAttestation> aggregateProcessor;
   private final AsyncRunner asyncRunner;
 
@@ -55,11 +58,13 @@ public class PqAggregateTrackerChain implements AggregateTrackerChain {
       final Spec spec,
       final RecentChainData recentChainData,
       final OperationProcessor<SignedAggregateHeader> headerProcessor,
+      final Predicate<AttestationPq> supersetKnown,
       final OperationProcessor<ValidatableAttestation> aggregateProcessor,
       final AsyncRunner asyncRunner) {
     this.spec = spec;
     this.recentChainData = recentChainData;
     this.headerProcessor = headerProcessor;
+    this.supersetKnown = supersetKnown;
     this.aggregateProcessor = aggregateProcessor;
     this.asyncRunner = asyncRunner;
   }
@@ -108,6 +113,12 @@ public class PqAggregateTrackerChain implements AggregateTrackerChain {
   @Override
   public SafeFuture<Void> prepareState(final UInt64 epoch) {
     return AttestationStateSelector.headStateAtEpoch(spec, recentChainData, epoch).toVoid();
+  }
+
+  /** Read from the aggregates the PQ aggregate validator saw valid, which may be read from here. */
+  @Override
+  public boolean isSupersetKnown(final AttestationPq aggregate) {
+    return supersetKnown.test(aggregate);
   }
 
   @Override

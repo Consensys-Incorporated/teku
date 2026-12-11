@@ -2396,6 +2396,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
             .gossipedPqAggregateHeaderProcessor(
                 (signedHeader, arrivalTimestamp) ->
                     attestationManager.validatePqAggregateHeader(signedHeader))
+            .pqAggregateSupersetKnown(attestationManager::isPqAggregateSupersetKnown)
             .asyncRunnerFactory(asyncRunnerFactory)
             .gossipedAttesterSlashingProcessor(attesterSlashingPool::addRemote)
             .gossipedProposerSlashingProcessor(proposerSlashingPool::addRemote)

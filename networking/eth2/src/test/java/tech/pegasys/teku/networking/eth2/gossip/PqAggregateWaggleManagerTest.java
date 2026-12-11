@@ -298,7 +298,7 @@ class PqAggregateWaggleManagerTest {
         listener,
         asyncRunner,
         new WaggleAggregateDependencies(
-            OperationProcessor.noop(), asyncRunnerFactory, timeProvider));
+            OperationProcessor.noop(), __ -> false, asyncRunnerFactory, timeProvider));
   }
 
   /** A factory whose runners register their metrics, as on a running node. */

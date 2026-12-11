@@ -207,6 +207,7 @@ public class GossipForkSubscriptionsGloas extends GossipForkSubscriptionsFulu {
                 spec,
                 recentChainData,
                 dependencies.headerProcessor(),
+                dependencies.supersetKnown(),
                 waggleAggregateProcessor,
                 asyncRunner),
             new ReputationAggregatePenalizer(discoveryNetwork, metricsSystem),

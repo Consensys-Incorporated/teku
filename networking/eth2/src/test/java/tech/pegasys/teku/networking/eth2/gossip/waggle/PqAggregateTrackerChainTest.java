@@ -28,6 +28,7 @@ import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.SignedAggregateAndProofPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
@@ -59,13 +60,19 @@ class PqAggregateTrackerChainTest {
         aggregatesProcessed.add(attestation);
         return SafeFuture.completedFuture(InternalValidationResult.IGNORE);
       };
+  private final List<AttestationPq> supersets = new ArrayList<>();
   private final StubAsyncRunner asyncRunner = new StubAsyncRunner();
   private PqAggregateTrackerChain chain = createChain();
   private StorageSystem storageSystem;
 
   private PqAggregateTrackerChain createChain() {
     return new PqAggregateTrackerChain(
-        spec, recentChainData, headerProcessor, aggregateProcessor, asyncRunner);
+        spec,
+        recentChainData,
+        headerProcessor,
+        supersets::contains,
+        aggregateProcessor,
+        asyncRunner);
   }
 
   @Test
@@ -169,6 +176,19 @@ class PqAggregateTrackerChainTest {
     asyncRunner.executeQueuedActions();
     assertThat(result).isCompletedWithValue(InternalValidationResult.ACCEPT);
     assertThat(headersChecked).containsExactly(signedHeader);
+  }
+
+  @Test
+  void whetherASupersetIsKnownIsAnsweredRightAway() {
+    final ProofBroadcastTestUtil util = new ProofBroadcastTestUtil(spec);
+    final AttestationPq aggregate =
+        util.aggregate(slot, UInt64.valueOf(3), 640, 1).signedHeader().getMessage().getAggregate();
+
+    assertThat(chain.isSupersetKnown(aggregate)).isFalse();
+
+    supersets.add(aggregate);
+
+    assertThat(chain.isSupersetKnown(aggregate)).isTrue();
   }
 
   @Test

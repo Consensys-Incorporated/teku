@@ -358,6 +358,13 @@ final class TrackedAggregate {
    */
   private boolean invalid;
 
+  /**
+   * A valid aggregate with its attestation data and committee and all of its attesters is known,
+   * which the gossip validation would ignore it for: its chunks are no longer requested. Those we
+   * hold are still pushed, announced and served (EIP-8529).
+   */
+  private boolean superseded;
+
   private boolean announcementPending;
   private long lastAnnounced = NEVER;
 
@@ -452,6 +459,14 @@ final class TrackedAggregate {
   void markInvalid() {
     invalid = true;
     announcementPending = false;
+  }
+
+  boolean isSuperseded() {
+    return superseded;
+  }
+
+  void markSuperseded() {
+    superseded = true;
   }
 
   void markAnnouncementPending() {
@@ -590,9 +605,12 @@ final class TrackedAggregate {
     return b == NEVER ? a : Math.min(a, b);
   }
 
-  /** Not once we have every chunk, nor if it is invalid, nor while its header is being checked. */
+  /**
+   * Not once we have every chunk, nor if it is invalid or superseded, nor while its header is being
+   * checked.
+   */
   boolean requestsChunks() {
-    return !complete && !invalid && !(header instanceof Verifying);
+    return !complete && !invalid && !superseded && !(header instanceof Verifying);
   }
 
   /**

@@ -22,6 +22,7 @@ import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
 import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
@@ -35,6 +36,7 @@ class FakeAggregateTrackerChain implements AggregateTrackerChain {
   private final Map<UInt64, Boolean> eligibility = new HashMap<>();
   private final List<SignedAggregateHeader> headersChecked = new ArrayList<>();
   private final List<Imported> imported = new ArrayList<>();
+  private final List<AttestationPq> validAggregates = new ArrayList<>();
   private Function<SignedAggregateHeader, SafeFuture<InternalValidationResult>> headerCheck =
       __ -> SafeFuture.completedFuture(InternalValidationResult.ACCEPT);
   private InternalValidationResult importResult = InternalValidationResult.ACCEPT;
@@ -68,6 +70,11 @@ class FakeAggregateTrackerChain implements AggregateTrackerChain {
     this.forkDigest = forkDigest;
   }
 
+  /** A valid aggregate the chain knows, as the validation of a local aggregate makes it known. */
+  void addValidAggregate(final AttestationPq aggregate) {
+    validAggregates.add(aggregate);
+  }
+
   List<SignedAggregateHeader> getHeadersChecked() {
     return headersChecked;
   }
@@ -92,6 +99,17 @@ class FakeAggregateTrackerChain implements AggregateTrackerChain {
     return forkDigest;
   }
 
+  /** As the gossip validation tells: by the aggregates imported as valid and those added. */
+  @Override
+  public boolean isSupersetKnown(final AttestationPq aggregate) {
+    return validAggregates.stream()
+        .anyMatch(
+            valid ->
+                valid.getData().equals(aggregate.getData())
+                    && valid.getCommitteeBitsRequired().equals(aggregate.getCommitteeBitsRequired())
+                    && valid.getAggregationBits().isSuperSetOf(aggregate.getAggregationBits()));
+  }
+
   @Override
   public SafeFuture<InternalValidationResult> validateHeader(
       final SignedAggregateHeader signedHeader) {
@@ -106,6 +124,9 @@ class FakeAggregateTrackerChain implements AggregateTrackerChain {
       final PqMeasurement.WaggleTracking tracking) {
     tracking.received();
     imported.add(new Imported(signedHeader, proof));
+    if (importResult.isAccept()) {
+      validAggregates.add(signedHeader.getMessage().getAggregate());
+    }
     return SafeFuture.completedFuture(importResult);
   }
 }
