@@ -17,6 +17,7 @@ import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.BEACON
 
 import com.google.common.annotations.VisibleForTesting;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +50,7 @@ import tech.pegasys.teku.storage.client.RecentChainData;
 
 public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
   private static final Logger LOG = LogManager.getLogger();
+  private static final int MAX_SAMPLED_BLOCK_BYTES_MULTIPLIER = 4;
 
   private final DataColumnSidecarCustody custody;
   private final DataColumnSidecarRetriever retriever;
@@ -57,6 +59,7 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
   private final CurrentSlotProvider currentSlotProvider;
   private final CustodyGroupCountManager custodyGroupCountManager;
   private final int maxRecentlySampledBlocks;
+  private final long maxRecentlySampledBlockBytes;
   private final Map<Bytes32, DataColumnSamplingTracker> recentlySampledColumnsByRoot;
 
   private final AsyncRunner asyncRunner;
@@ -88,6 +91,8 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
     this.recentChainData = recentChainData;
     this.halfColumnsSamplingCompletionEnabled = halfColumnsSamplingCompletionEnabled;
     this.maxRecentlySampledBlocks = maxRecentlySampledBlocks;
+    this.maxRecentlySampledBlockBytes =
+        (long) spec.getNetworkingConfig().getMaxPayloadSize() * MAX_SAMPLED_BLOCK_BYTES_MULTIPLIER;
     this.recentlySampledColumnsByRoot = new ConcurrentHashMap<>(maxRecentlySampledBlocks);
     this.blockImportChannel = blockImportChannel;
     metricsSystem.createGauge(
@@ -95,6 +100,11 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
         "das_recently_sampled_blocks_size",
         "DAS recently sampled blocks size",
         recentlySampledColumnsByRoot::size);
+    metricsSystem.createGauge(
+        BEACON,
+        "das_recently_sampled_blocks_bytes",
+        "Total SSZ size in bytes of blocks retained by DAS sampling trackers",
+        this::getRecentlySampledBlockBytes);
   }
 
   @VisibleForTesting
@@ -248,7 +258,7 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
     final DataColumnSamplingTracker trackerInserted =
         recentlySampledColumnsByRoot.computeIfAbsent(blockRoot, __ -> dataColumnSamplingTracker);
     if (isStaledTracker(blockRoot, trackerInserted)) {
-      return recentlySampledColumnsByRoot.get(blockRoot);
+      return recentlySampledColumnsByRoot.getOrDefault(blockRoot, trackerInserted);
     }
     makeRoomForNewTracker();
     onFirstSeen(slot, blockRoot, dataColumnSamplingTracker);
@@ -269,7 +279,12 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
         .filter(e -> isSafeToEvict(e.getValue()))
         .sorted(Comparator.comparingLong(e -> e.getValue().createdAtNanos()))
         .limit(softExcess)
-        .forEach(e -> recentlySampledColumnsByRoot.remove(e.getKey(), e.getValue()));
+        .forEach(
+            e -> {
+              if (recentlySampledColumnsByRoot.remove(e.getKey(), e.getValue())) {
+                e.getValue().releaseBlock();
+              }
+            });
     // Hard cap: if we're still at 4x the limit after safe eviction, force-evict the oldest
     // remaining trackers to prevent unbounded growth.
     final int hardLimit = maxRecentlySampledBlocks * 4;
@@ -287,6 +302,7 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
                 return;
               }
               final DataColumnSamplingTracker tracker = e.getValue();
+              tracker.releaseBlock();
               if (!tracker.completionFuture().isDone()) {
                 LOG.warn(
                     "Force-evicting incomplete DAS tracker for slot {} root {} (hard cap reached)",
@@ -297,6 +313,44 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
                     .completeExceptionally(new RuntimeException("DAS sampling expired (hard cap)"));
               }
             });
+  }
+
+  private long getRecentlySampledBlockBytes() {
+    return recentlySampledColumnsByRoot.values().stream()
+        .mapToLong(this::getRetainedBlockBytes)
+        .sum();
+  }
+
+  private long getRetainedBlockBytes(final DataColumnSamplingTracker tracker) {
+    return tracker
+        .getBlock()
+        .map(block -> block.getSchema().getSszSize(block.getBackingNode()))
+        .orElse(0);
+  }
+
+  private void enforceBlockByteBudget(
+      final Bytes32 admittedBlockRoot, final List<DataColumnSamplingTracker> evicted) {
+    long retainedBytes = getRecentlySampledBlockBytes();
+    if (retainedBytes <= maxRecentlySampledBlockBytes) {
+      return;
+    }
+    final List<DataColumnSamplingTracker> oldestFirst =
+        recentlySampledColumnsByRoot.values().stream()
+            .filter(tracker -> !tracker.blockRoot().equals(admittedBlockRoot))
+            .filter(tracker -> tracker.getBlock().isPresent())
+            .sorted(Comparator.comparingLong(DataColumnSamplingTracker::createdAtNanos))
+            .toList();
+    for (final DataColumnSamplingTracker tracker : oldestFirst) {
+      final long blockBytes = getRetainedBlockBytes(tracker);
+      if (recentlySampledColumnsByRoot.remove(tracker.blockRoot(), tracker)) {
+        tracker.releaseBlock();
+        evicted.add(tracker);
+        retainedBytes -= blockBytes;
+      }
+      if (retainedBytes <= maxRecentlySampledBlockBytes) {
+        return;
+      }
+    }
   }
 
   private boolean isSafeToEvict(final DataColumnSamplingTracker tracker) {
@@ -414,6 +468,7 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
               if (isCleanupDue) {
                 // Outdated
                 if (!tracker.completionFuture().isDone()) {
+                  tracker.releaseBlock();
                   // make sure the future releases any pending waiters
                   tracker
                       .completionFuture()
@@ -425,7 +480,11 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
                   return true;
                 }
                 // cleanup only if fully sampled
-                return tracker.fullySampled().get();
+                if (tracker.fullySampled().get()) {
+                  tracker.releaseBlock();
+                  return true;
+                }
+                return false;
               }
               return false;
             });
@@ -443,7 +502,20 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
   public void onNewBlock(final SignedBeaconBlock block, final Optional<RemoteOrigin> remoteOrigin) {
     LOG.debug("Sampler received block {} - origin: {}", block.getSlotAndBlockRoot(), remoteOrigin);
     if (DataAvailabilitySampler.hasBlobs(block.getMessage())) {
-      getOrCreateTracker(block.getSlot(), block.getRoot()).setBlock(block);
+      if (block.getSchema().getSszSize(block.getBackingNode()) > maxRecentlySampledBlockBytes) {
+        return;
+      }
+      final DataColumnSamplingTracker tracker =
+          getOrCreateTracker(block.getSlot(), block.getRoot());
+      final List<DataColumnSamplingTracker> evicted = new ArrayList<>();
+      synchronized (recentlySampledColumnsByRoot) {
+        if (!isStaledTracker(block.getRoot(), tracker)) {
+          tracker.setBlock(block);
+          enforceBlockByteBudget(block.getRoot(), evicted);
+        }
+      }
+      // DA waiters can synchronously retry; complete them outside the admission lock.
+      evicted.forEach(removed -> removed.completionFuture().cancel(true));
     }
   }
 
@@ -462,6 +534,7 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
     final DataColumnSamplingTracker removed =
         recentlySampledColumnsByRoot.remove(slotAndBlockRoot.getBlockRoot());
     if (removed != null) {
+      removed.releaseBlock();
       removed.completionFuture().cancel(true);
       LOG.debug("Removed data column sampling tracker {}", removed);
     }
@@ -469,23 +542,39 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
 
   @Override
   public void enableBlockImportOnCompletion(final SignedBeaconBlock block) {
+    if (!recentlySampledColumnsByRoot.containsKey(block.getRoot())) {
+      return;
+    }
+    // A DA check can recreate a tracker after eviction, without its block.
+    onNewBlock(block, Optional.empty());
     final DataColumnSamplingTracker tracker = recentlySampledColumnsByRoot.get(block.getRoot());
-    if (tracker == null) {
+    if (tracker == null || tracker.getBlock().isEmpty()) {
       return;
     }
     if (!tracker.enableBlockImportOnCompletion()) {
       return;
     }
+    final SlotAndBlockRoot slotAndBlockRoot = block.getSlotAndBlockRoot();
     tracker
         .completionFuture()
-        .thenCompose(__ -> blockImportChannel.importBlock(block))
+        .thenCompose(
+            __ ->
+                tracker
+                    .getBlock()
+                    .map(retainedBlock -> blockImportChannel.importBlock(retainedBlock).toVoid())
+                    .orElse(SafeFuture.COMPLETE))
         .finish(
             () ->
-                LOG.debug("Block {} re-imported after DAS sampling completion", block::toLogString),
-            error ->
+                LOG.debug(
+                    "Block {} re-imported after DAS sampling completion",
+                    slotAndBlockRoot::toLogString),
+            error -> {
+              if (!ExceptionUtil.hasCause(error, CancellationException.class)) {
                 LOG.error(
                     "Failed to re-import block {} after DAS sampling completion",
-                    block.toLogString(),
-                    error));
+                    slotAndBlockRoot.toLogString(),
+                    error);
+              }
+            });
   }
 }

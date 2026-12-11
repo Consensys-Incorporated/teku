@@ -42,6 +42,7 @@ record DataColumnSamplingTracker(
     AtomicBoolean blockImportOnCompletionEnabled,
     Optional<Integer> earlyCompletionRequirementCount,
     AtomicReference<Optional<SignedBeaconBlock>> block,
+    AtomicBoolean blockReleased,
     long createdAtNanos) {
   private static final Logger LOG = LogManager.getLogger();
 
@@ -65,6 +66,7 @@ record DataColumnSamplingTracker(
         new AtomicBoolean(false),
         completionColumnCount,
         new AtomicReference<>(Optional.empty()),
+        new AtomicBoolean(false),
         System.nanoTime());
   }
 
@@ -75,12 +77,25 @@ record DataColumnSamplingTracker(
   public boolean setBlock(final SignedBeaconBlock block) {
     final SlotAndBlockRoot slotAndBlockRoot = new SlotAndBlockRoot(slot, blockRoot);
     checkArgument(block.getSlotAndBlockRoot().equals(slotAndBlockRoot), "Wrong block");
+    if (blockReleased.get()) {
+      return false;
+    }
     final Optional<SignedBeaconBlock> oldBlock = this.block.getAndSet(Optional.of(block));
+    // Removal may have raced the attachment.
+    if (blockReleased.get()) {
+      this.block.set(Optional.empty());
+      return false;
+    }
     if (oldBlock.isPresent()) {
       return false;
     }
     LOG.debug("Block received for {}", slotAndBlockRoot::toLogString);
     return true;
+  }
+
+  void releaseBlock() {
+    blockReleased.set(true);
+    block.set(Optional.empty());
   }
 
   boolean enableBlockImportOnCompletion() {
