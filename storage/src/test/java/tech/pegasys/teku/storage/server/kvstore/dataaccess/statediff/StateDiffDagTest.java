@@ -2096,12 +2096,12 @@ class StateDiffDagTest {
 
   /** How a link of a chain is broken in the anchor tests. */
   enum LinkDamage {
-    MISSING("it is missing"),
-    UNDECODABLE("its metadata cannot be decoded"),
+    MISSING("Missing parent node "),
+    UNDECODABLE("Corrupt state diff node metadata "),
     /** The payload alone: the metadata, by which chains are walked, is intact. */
     PAYLOAD_LOST("");
 
-    /** What the failure of a broken anchor chain says of the link. */
+    /** What the failure of a broken anchor chain says of the link, followed by its root. */
     private final String failure;
 
     LinkDamage(final String failure) {
@@ -2178,9 +2178,9 @@ class StateDiffDagTest {
 
   /**
    * Finalizes {@code anchor}, the node of epoch 7, with {@code retention}, and checks that it fails
-   * naming the anchor, the {@code broken} link, {@code failure} and {@code verify-state-diffs}, and
-   * that nothing is committed or published and nothing is logged: the anchor's node is not
-   * replaced.
+   * naming the anchor, {@code failure} followed by the {@code broken} link, which the failure of
+   * the chain walk says and is the cause of, and {@code verify-state-diffs}, and that nothing is
+   * committed or published and nothing is logged: the anchor's node is not replaced.
    */
   private void assertFinalizationAbortsCommittingNothing(
       final Bytes32 anchor,
@@ -2199,9 +2199,12 @@ class StateDiffDagTest {
                               anchor, states.get(7), epoch(7), ancestorsBefore(7), retention)))
           .isInstanceOf(DatabaseInconsistencyException.class)
           .hasMessageContaining("anchor " + anchor)
-          .hasMessageContaining("node " + broken + " of its chain is broken, " + failure)
+          .hasMessageContaining("its chain is broken (" + failure + broken)
           .hasMessageContaining("its node is not replaced")
-          .hasMessageContaining("verify-state-diffs");
+          .hasMessageContaining("verify-state-diffs")
+          .cause()
+          .isInstanceOf(StateDiffVerificationException.class)
+          .hasMessageStartingWith(failure + broken);
       assertThat(logCaptor.getErrorLogs()).isEmpty();
     }
 

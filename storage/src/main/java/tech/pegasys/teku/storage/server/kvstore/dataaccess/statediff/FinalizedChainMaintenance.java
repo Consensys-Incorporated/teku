@@ -19,7 +19,6 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -28,7 +27,7 @@ import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
-import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag.NodeReader;
+import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag.ChainLink;
 
 /**
  * The anchor handling and finalized retention of one {@link StateDiffDagTransaction}: creating the
@@ -117,63 +116,31 @@ class FinalizedChainMaintenance {
   }
 
   /**
-   * Walks the chain of the anchor's node by metadata, down to its snapshot, through the
-   * transaction's reader, which keeps what it reads: retention and the slot index read none of
-   * these metadata again.
+   * Loads the chain of the anchor's node by metadata, down to its snapshot ({@link
+   * StateDiffDag#loadChain}), through the transaction's reader, which keeps what it reads:
+   * retention and the slot index read none of these metadata again.
    *
-   * @throws DatabaseInconsistencyException naming the anchor, the broken link, whether it is
-   *     missing or its metadata cannot be decoded, and {@code verify-state-diffs}; or when the
-   *     chain is longer than any chain can be, which only a parent cycle gives
+   * @throws DatabaseInconsistencyException naming the anchor and {@code verify-state-diffs}, with
+   *     the failure of the walk in its message and as its cause: that failure names the link that
+   *     is missing or whose metadata cannot be decoded, or says the chain is longer than any chain
+   *     can be, which only a parent cycle gives
    */
   private void checkAnchorChain(final Bytes32 anchorRoot) {
-    final NodeReader reader = transaction.reader();
-    Bytes32 root = anchorRoot;
-    for (int links = 0; links < StateDiffDag.MAX_WALK_LENGTH; links++) {
-      final Optional<StateDiffNodeMeta> meta;
-      try {
-        meta = reader.getMeta(root);
-      } catch (final StateDiffVerificationException e) {
-        throw brokenAnchorChain(
-            anchorRoot, root, "its metadata cannot be decoded (" + e.getMessage() + ")", e);
-      }
-      // The anchor itself always has a node here: ensureNode wrote it or found it
-      checkState(
-          meta.isPresent() || !root.equals(anchorRoot),
-          "No state diff node for the finalized anchor %s",
-          anchorRoot);
-      if (meta.isEmpty()) {
-        throw brokenAnchorChain(anchorRoot, root, "it is missing", null);
-      }
-      if (meta.get().snapshot()) {
-        return;
-      }
-      root = meta.get().parentNodeRoot();
+    final List<ChainLink> chain;
+    try {
+      chain = dag.loadChain(transaction.reader(), anchorRoot);
+    } catch (final StateDiffVerificationException e) {
+      throw new DatabaseInconsistencyException(
+          "Cannot finalize the state diff node of anchor "
+              + anchorRoot
+              + ": its chain is broken ("
+              + e.getMessage()
+              + "). The anchor's state cannot be rebuilt from the store, and its node is not"
+              + " replaced. Run verify-state-diffs to inspect the database",
+          e);
     }
-    throw new DatabaseInconsistencyException(
-        "Cannot finalize the state diff node of anchor "
-            + anchorRoot
-            + ": its chain does not reach a snapshot within "
-            + StateDiffDag.MAX_WALK_LENGTH
-            + " nodes, so its parent pointers form a cycle. Its node is not replaced. Run"
-            + " verify-state-diffs to inspect the database");
-  }
-
-  /** The failure of the anchor chain check of {@code anchorRoot} at the link {@code linkRoot}. */
-  private static DatabaseInconsistencyException brokenAnchorChain(
-      final Bytes32 anchorRoot,
-      final Bytes32 linkRoot,
-      final String failure,
-      final Throwable cause) {
-    return new DatabaseInconsistencyException(
-        "Cannot finalize the state diff node of anchor "
-            + anchorRoot
-            + ": node "
-            + linkRoot
-            + " of its chain is broken, "
-            + failure
-            + ". The anchor's state cannot be rebuilt from the store, and its node is not"
-            + " replaced. Run verify-state-diffs to inspect the database",
-        cause);
+    // The anchor itself always has a node here: ensureNode wrote it or found it
+    checkState(!chain.isEmpty(), "No state diff node for the finalized anchor %s", anchorRoot);
   }
 
   /**
