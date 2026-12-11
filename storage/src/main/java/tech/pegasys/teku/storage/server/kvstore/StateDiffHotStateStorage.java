@@ -677,7 +677,7 @@ class StateDiffHotStateStorage implements HotStateStorage {
    */
   @Override
   public StateDiffVerificationReport verify() {
-    return dag.verify(dao, __ -> Optional.of(retentionSeeds()));
+    return dag.verify(dao, () -> Optional.of(retentionSeeds()));
   }
 
   /**
