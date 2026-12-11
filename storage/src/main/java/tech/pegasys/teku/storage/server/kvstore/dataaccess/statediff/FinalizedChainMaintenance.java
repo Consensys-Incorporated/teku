@@ -64,25 +64,34 @@ class FinalizedChainMaintenance {
    *   <li>when either step fails, repairs the anchor instead of failing the transaction, which
    *       would fail every retry and every restart: logs at ERROR, counts {@code anchor_repaired},
    *       and rewrites the anchor's node as a snapshot of {@code anchorState} (see {@link
-   *       #repairAnchor}). The anchor's chain is then the anchor alone;
+   *       #repairAnchor}). The anchor's chain is then the anchor alone. A stored anchor node that
+   *       fails the delete rule, its metadata undecodable or its reference list unusable, is not
+   *       rewritten: the release of its references aborts the transaction;
    *   <li>applies {@code retention}, after a repair too:
    *       <ul>
    *         <li>{@link FinalizedRetention.AnchorAndHotChains}, prune and minimal mode: scans every
    *             stored node, as this transaction would leave them, and deletes each one outside the
-   *             anchor's chain and the chains of the hot roots. After a repair that deletes what no
-   *             walk from the anchor or a hot root reaches: the nodes below the hole go, and a hot
-   *             node whose chain passed through it keeps only what its own walk reached and stays
-   *             unreadable.
+   *             anchor's chain and the chains of the hot roots. A hot chain's walk stops before a
+   *             missing node, keeping what it walked, and before a node whose metadata cannot be
+   *             decoded, which is then not retained: its delete fails the delete rule and aborts
+   *             the transaction. After a repair that deletes what no walk from the anchor or a hot
+   *             root reaches: the nodes below the hole go, and a hot node whose chain passed
+   *             through it keeps only what its own walk reached and stays unreadable.
    *         <li>{@link FinalizedRetention.History}, archive mode: deletes nothing but the nodes of
-   *             the pruned fork roots. Puts the anchor and each newly finalized root that has a
-   *             node in the slot index, by the slot of its state. A newly finalized root whose
-   *             metadata cannot be decoded is logged at ERROR and gets no entry. After a repair the
-   *             nodes below the hole stay: they still serve the history below it.
+   *             the pruned fork roots, each found by one read of its metadata. Puts the anchor and
+   *             each newly finalized root that has a node in the slot index, by the slot of its
+   *             state. A newly finalized root whose metadata cannot be decoded is logged at ERROR
+   *             and gets no entry. After a repair the nodes below the hole stay: they still serve
+   *             the history below it.
    *       </ul>
    * </ol>
    *
    * <p>A payload missing under intact metadata on the anchor's chain is neither seen nor repaired
    * here: a read through it fails naming the node.
+   *
+   * <p>Every deletion goes through the delete rule of the transaction: a node whose metadata cannot
+   * be decoded, or whose reference list is missing, malformed or fails the checksum of its
+   * metadata, aborts the transaction with a {@code DatabaseInconsistencyException}.
    *
    * @param anchorEpoch the epoch served by the anchor node when it has to be written
    * @param finalizedAncestorRoots the anchor's ancestors finalized by this move, nearest first,
@@ -142,8 +151,7 @@ class FinalizedChainMaintenance {
    * metadata come from one scan, and the chains are walked over that scan: no metadata is read
    * again, by key, for a node it returned, nor for a hot root without a node. Each node is deleted
    * with the metadata the scan gave ({@link StateDiffDagTransaction#deleteNodeWithMeta}), by the
-   * delete rule, which reads its reference list, and its payload only when that list is unusable or
-   * the node's metadata cannot be decoded.
+   * delete rule, which reads its reference list and no payload.
    */
   private void retainAnchorAndHotChains(final Bytes32 anchorRoot, final Set<Bytes32> hotRoots) {
     final Map<Bytes32, Bytes> nodes = transaction.scanNodes();
@@ -158,7 +166,8 @@ class FinalizedChainMaintenance {
 
   /**
    * Puts the anchor and each of {@code newlyFinalizedRoots} that has a node in the slot index, then
-   * deletes the nodes of {@code prunedForkRoots}, each probed by its reference list and metadata.
+   * deletes the nodes of {@code prunedForkRoots} by the delete rule: one read of the metadata of
+   * each tells whether it has a node; a root without metadata has none, and nothing else is read.
    *
    * <p>A pruned fork root that is also the anchor or a newly finalized root is a contradiction in
    * the inputs: its node is left stored, and indexed unless its metadata cannot be decoded, and the
@@ -205,7 +214,9 @@ class FinalizedChainMaintenance {
    * the level of the node it replaces when that node's metadata can be decoded, and otherwise at
    * the level {@link StateDiffDagTransaction#writeNode(Bytes32, BeaconState, UInt64, UInt64, List,
    * boolean)} computes for {@code anchorEpoch}. The old node's supernode references are released by
-   * the delete rule, and its three values put over.
+   * the delete rule, and its three values put over. An old node that fails the delete rule aborts
+   * the transaction, so the level of the anchor's epoch serves only an anchor whose node this
+   * transaction could not create.
    *
    * @param anchorEpoch the epoch served by the anchor node, which chooses its level when it has no
    *     readable metadata

@@ -87,8 +87,7 @@ class StateDiffMetrics {
         metricsSystem.createLabelledCounter(
             TekuMetricCategory.STORAGE,
             "state_diff_nodes_total",
-            "State diff DAG nodes written, deleted, or created or repaired on finalization, and"
-                + " nodes whose supernode references were taken from their payload",
+            "State diff DAG nodes written, deleted, or created or repaired on finalization",
             "state");
     this.snapshots =
         metricsSystem.createLabelledCounter(
@@ -155,28 +154,6 @@ class StateDiffMetrics {
 
   void onNodeDeleted() {
     nodes.labels("deleted").inc();
-  }
-
-  /**
-   * For a node deleted, or replaced by an anchor repair, whose values do not agree on its supernode
-   * references: its reference list is missing or fails the checksum of its metadata, and its
-   * payload is missing, cannot be decoded or gives a list failing that checksum too; or, with no
-   * decodable metadata, its list is missing, not a whole number of hashes, or differs from the list
-   * rebuilt from its payload, or its payload is missing or cannot be decoded. None of its
-   * references is released: they leak.
-   */
-  void onNodeDeletedCorrupt() {
-    nodes.labels("deleted_corrupt").inc();
-  }
-
-  /**
-   * For a node deleted, or replaced by an anchor repair, whose supernode references were taken from
-   * the list rebuilt from its payload, because its stored reference list was missing or failed the
-   * checksum of its metadata. A node with no decodable metadata never counts here: its stored list
-   * is released when it equals the list rebuilt from its payload, and nothing otherwise.
-   */
-  void onNodeRefsRebuilt() {
-    nodes.labels("refs_rebuilt").inc();
   }
 
   /** For a finalized anchor rewritten as a snapshot because its chain could not be loaded. */
