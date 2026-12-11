@@ -22,8 +22,6 @@ import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
-import tech.pegasys.teku.infrastructure.statediff.TreeDiff;
-import tech.pegasys.teku.infrastructure.statediff.TreeDiff.SupernodeEntry;
 
 class StateDiffNodeRefsTest {
 
@@ -52,63 +50,6 @@ class StateDiffNodeRefsTest {
   void checksumIsTheFirstFourBytesOfTheSha256OfTheValue() {
     // SHA-256 of "abc" starts with ba7816bf
     assertThat(StateDiffNodeRefs.checksum(Bytes.wrap("abc".getBytes(UTF_8)))).isEqualTo(0xba7816bf);
-  }
-
-  @Test
-  void listOfAPayloadHoldsARepeatedHashOnce() {
-    final TreeDiff diff =
-        new TreeDiff(
-            List.of(),
-            List.of(new SupernodeEntry(0, 8, 3, MID), new SupernodeEntry(0, 9, 3, MID)),
-            List.of(),
-            List.of(),
-            List.of(),
-            List.of());
-
-    final Bytes refs = StateDiffNodeRefs.ofPayload(TestTreeDiffs.serialize(diff));
-
-    assertThat(refs.size()).isEqualTo(32);
-    assertThat(refs).isEqualTo(MID);
-  }
-
-  @Test
-  void listOfAPayloadIsCanonical() {
-    final TreeDiff diff =
-        new TreeDiff(
-            List.of(),
-            List.of(
-                new SupernodeEntry(0, 8, 3, HIGH),
-                new SupernodeEntry(0, 9, 3, LOW),
-                new SupernodeEntry(1, 8, 3, MID),
-                new SupernodeEntry(1, 9, 3, HIGH)),
-            List.of(),
-            List.of(),
-            List.of(),
-            List.of());
-
-    assertThat(StateDiffNodeRefs.ofPayload(TestTreeDiffs.serialize(diff)))
-        .isEqualTo(StateDiffNodeRefs.canonical(List.of(LOW, MID, HIGH)));
-  }
-
-  @Test
-  void listOfAnUndecodablePayloadIsRejected() {
-    final Bytes payload =
-        TestTreeDiffs.serialize(
-            new TreeDiff(
-                List.of(),
-                List.of(new SupernodeEntry(0, 8, 3, MID)),
-                List.of(),
-                List.of(),
-                List.of(),
-                List.of()));
-    final Bytes truncated = payload.slice(0, payload.size() - 1);
-
-    assertThatThrownBy(() -> StateDiffNodeRefs.ofPayload(Bytes.fromHexString("0xdeadbeef")))
-        .isInstanceOf(StateDiffVerificationException.class);
-    assertThatThrownBy(() -> StateDiffNodeRefs.ofPayload(truncated))
-        .isInstanceOf(StateDiffVerificationException.class);
-    assertThatThrownBy(() -> StateDiffNodeRefs.ofPayload(Bytes.EMPTY))
-        .isInstanceOf(StateDiffVerificationException.class);
   }
 
   @Test

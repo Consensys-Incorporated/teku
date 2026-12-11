@@ -33,6 +33,11 @@ final class TestTreeDiffs {
     return TreeDiffCodec.encode(diff, 0).payload();
   }
 
+  /** The canonical reference list of the supernode hashes {@code payload} references. */
+  static Bytes refsOfPayload(final Bytes payload) {
+    return StateDiffNodeRefs.canonical(TreeDiffCodec.supernodeHashes(payload));
+  }
+
   /** A source over {@code store}, read when the supernodes are loaded. */
   static SupernodeSource source(final Map<Bytes32, Bytes> store) {
     return hashes ->

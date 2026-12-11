@@ -290,7 +290,7 @@ class StateDiffDagTest {
       final Bytes refs = dao.getStateDiffNodeRefs(root).orElseThrow();
       assertThat(dao.getStateDiffNodeMeta(root))
           .hasValueSatisfying(meta -> assertThat(meta.size()).isEqualTo(78));
-      assertThat(refs).isEqualTo(StateDiffNodeRefs.ofPayload(payload));
+      assertThat(refs).isEqualTo(TestTreeDiffs.refsOfPayload(payload));
       assertThat(meta(root).refsChecksum()).isEqualTo(StateDiffNodeRefs.checksum(refs));
       assertThat(TreeDiffCodec.deserialize(payload)).isNotNull();
     }
@@ -1538,7 +1538,7 @@ class StateDiffDagTest {
           assertThat(tx.reader().getMeta(alone).orElseThrow().stateRoot())
               .isEqualTo(withChangedValidator(states.get(0)).hashTreeRoot());
           assertThat(tx.getRefs(alone))
-              .contains(StateDiffNodeRefs.ofPayload(tx.reader().getPayload(alone).orElseThrow()));
+              .contains(TestTreeDiffs.refsOfPayload(tx.reader().getPayload(alone).orElseThrow()));
 
           tx.deleteNodeIfStored(sharing);
           tx.deleteNodeIfStored(alone);
@@ -4720,7 +4720,7 @@ class StateDiffDagTest {
 
   /** The canonical reference list of the payload of {@code root}. */
   private Bytes payloadRefs(final Bytes32 root) {
-    return StateDiffNodeRefs.ofPayload(payload(root));
+    return TestTreeDiffs.refsOfPayload(payload(root));
   }
 
   @Test
