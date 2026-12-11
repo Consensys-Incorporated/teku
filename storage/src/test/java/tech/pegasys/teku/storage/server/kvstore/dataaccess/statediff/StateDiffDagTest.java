@@ -3164,10 +3164,33 @@ class StateDiffDagTest {
     assertDagConsistent();
   }
 
-  @Test
-  void historyRetentionKeepsANewlyFinalizedNodeAlsoGivenAsAPrunedFork() {
+  /**
+   * How a root given as a pruned fork root is also finalized by the move to the anchor of epoch 4:
+   * the two enter the set of finalized roots that retention keeps differently.
+   */
+  enum FinalizedRole {
+    /** The anchor itself, not among the newly finalized roots. */
+    ANCHOR(4),
+    /** A root below the anchor, among the newly finalized roots. */
+    NEWLY_FINALIZED_NON_ANCHOR(3);
+
+    private final int epoch;
+
+    FinalizedRole(final int epoch) {
+      this.epoch = epoch;
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(FinalizedRole.class)
+  void historyRetentionKeepsAFinalizedNodeAlsoGivenAsAPrunedFork(final FinalizedRole role) {
     buildChain(6);
     writeEpochs(0, 5);
+    final Bytes32 conflicting = roots.get(role.epoch);
+    final List<Integer> newlyFinalizedEpochs =
+        role == FinalizedRole.ANCHOR ? List.of() : List.of(role.epoch);
+    // A pruned fork root only
+    final Bytes32 fork = roots.get(5);
 
     try (final LogCaptor logCaptor = LogCaptor.forClass(FinalizedChainMaintenance.class)) {
       update(
@@ -3178,55 +3201,27 @@ class StateDiffDagTest {
                   epoch(4),
                   ancestorsBefore(4),
                   FinalizedRetention.history(
-                      List.of(roots.get(3)), List.of(roots.get(3), roots.get(5)))));
+                      newlyFinalizedEpochs.stream().map(roots::get).toList(),
+                      List.of(conflicting, fork))));
 
       assertThat(logCaptor.getErrorLogs())
           .singleElement()
           .satisfies(
               log ->
                   assertThat(log)
-                      .contains(roots.get(3).toHexString())
+                      .contains(conflicting.toHexString())
                       .contains("both as a pruned fork block and as finalized"));
     }
 
-    // Node 3 stays stored and indexed; node 5, a pruned fork only, is deleted
-    assertStoredEpochs(range(0, 4));
-    assertThat(indexEntries())
-        .containsExactly(
-            entry(states.get(3).getSlot(), roots.get(3)),
-            entry(states.get(4).getSlot(), roots.get(4)));
+    // The conflicting node stays stored, indexed and reconstructible; the fork's is deleted
+    assertThat(isStored(fork)).isFalse();
     assertThat(nodeCount("deleted")).isEqualTo(1);
-    assertDagConsistent();
-  }
-
-  @Test
-  void historyRetentionKeepsTheAnchorNodeAlsoGivenAsAPrunedFork() {
-    buildChain(5);
-    writeEpochs(0, 4);
-
-    try (final LogCaptor logCaptor = LogCaptor.forClass(FinalizedChainMaintenance.class)) {
-      update(
-          tx ->
-              tx.onAnchorFinalized(
-                  roots.get(4),
-                  states.get(4),
-                  epoch(4),
-                  ancestorsBefore(4),
-                  FinalizedRetention.history(List.of(), List.of(roots.get(4)))));
-
-      assertThat(logCaptor.getErrorLogs())
-          .singleElement()
-          .satisfies(
-              log ->
-                  assertThat(log)
-                      .contains(roots.get(4).toHexString())
-                      .contains("both as a pruned fork block and as finalized"));
-    }
-
     assertStoredEpochs(range(0, 4));
-    assertThat(indexEntries()).containsExactly(entry(states.get(4).getSlot(), roots.get(4)));
-    assertThat(nodeCount("deleted")).isZero();
-    assertReconstructs(4);
+    final Map<UInt64, Bytes32> expectedIndex = new LinkedHashMap<>();
+    Stream.concat(newlyFinalizedEpochs.stream(), Stream.of(4))
+        .forEach(epoch -> expectedIndex.put(states.get(epoch).getSlot(), roots.get(epoch)));
+    assertThat(indexEntries()).containsExactlyEntriesOf(expectedIndex);
+    assertReconstructs(role.epoch);
     assertDagConsistent();
   }
 
