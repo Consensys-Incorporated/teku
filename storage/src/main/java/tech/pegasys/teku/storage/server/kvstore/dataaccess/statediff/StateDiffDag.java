@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
@@ -236,7 +237,7 @@ public class StateDiffDag {
    * every referenced supernode hashes to the hash it is stored under, that the parent of every node
    * other than a snapshot is stored, every entry of the slot index against the node it names, and
    * the draining marker; reconstructs the state of the finalized checkpoint, and lists the nodes
-   * outside the reconstruction chains of the nodes {@code retentionSeeds} selects. Reads every node
+   * outside the reconstruction chains of the nodes {@code retentionSeeds} gives. Reads every node
    * and supernode, so it is meant for offline use.
    *
    * <p>Streams the payload column once, reading the metadata and the reference list of each node by
@@ -247,12 +248,13 @@ public class StateDiffDag {
    * holds one at a time; the anchor's reconstruction reads the payloads of its chain again. No
    * reference list is held beyond its node's visit or its stream entry.
    *
-   * @param retentionSeeds selects, from the roots of the stored nodes that are not corrupt, those
-   *     the finalized retention keeps for themselves; empty when the retained nodes are not defined
+   * @param retentionSeeds the roots of the nodes the finalized retention keeps for themselves,
+   *     asked for once, after the scan and the anchor's reconstruction; empty when the retained
+   *     nodes are not defined, and the unretained nodes are then not reported. A seed without a
+   *     node that is not corrupt is ignored
    */
   public StateDiffVerificationReport verify(
-      final KvStoreCombinedDao dao,
-      final Function<Set<Bytes32>, Optional<Set<Bytes32>>> retentionSeeds) {
+      final KvStoreCombinedDao dao, final Supplier<Optional<Set<Bytes32>>> retentionSeeds) {
     final NodeScan scan = new NodeScan();
     // The only read of the payloads in the scan: a stream of the keys alone would read them too,
     // from blob files as from the table files
@@ -386,9 +388,7 @@ public class StateDiffDag {
         anchorChainLength,
         anchorReconstructionMillis,
         anchorReconstructionError,
-        retentionSeeds
-            .apply(decodedRoots)
-            .map(seeds -> findUnretainedNodes(seeds, decodedRoots, parentRoots)),
+        retentionSeeds.get().map(seeds -> findUnretainedNodes(seeds, decodedRoots, parentRoots)),
         nodeValueProblems,
         indexProblems,
         dao.isStateDiffDraining());
