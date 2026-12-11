@@ -262,7 +262,7 @@ class FinalizedChainMaintenance {
     if (transaction.hasNode(blockRoot)) {
       return false;
     }
-    final Optional<String> servedEpochs = Optional.of(epoch + ".." + epoch);
+    final String servedEpochs = epoch + ".." + epoch;
     try {
       transaction.writeNodeOnLoadableChain(
           blockRoot, state, servedEpochs, dag.levels().levelCount() - 1, ancestorCheckpointRoots);

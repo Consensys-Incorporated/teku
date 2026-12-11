@@ -250,7 +250,7 @@ public class StateDiffDagTransaction {
     writeNode(
         blockRoot,
         state,
-        Optional.of(firstEpoch + ".." + lastEpoch),
+        firstEpoch + ".." + lastEpoch,
         dag.levels().maxLevelInRange(firstEpoch, lastEpoch),
         ancestorCheckpointRoots,
         forceSnapshot);
@@ -291,13 +291,13 @@ public class StateDiffDagTransaction {
    * #writeNode(Bytes32, BeaconState, UInt64, UInt64, List, boolean)} does. A node whose metadata
    * cannot be decoded exists too: it is left alone, logged at ERROR.
    *
-   * @param servedEpochs the epochs the node serves, for the logs only; empty when unknown
+   * @param servedEpochs the epochs the node serves, as {@code first..last}, for the logs only
    * @throws IllegalStateException when this transaction has deleted the node of {@code blockRoot}
    */
   void writeNode(
       final Bytes32 blockRoot,
       final BeaconState state,
-      final Optional<String> servedEpochs,
+      final String servedEpochs,
       final int level,
       final List<Bytes32> ancestorCheckpointRoots,
       final boolean forceSnapshot) {
@@ -306,14 +306,13 @@ public class StateDiffDagTransaction {
 
   /**
    * Writes the node of {@code blockRoot} at {@code level}, unless it already exists, as {@link
-   * #writeNode(Bytes32, BeaconState, Optional, int, List, boolean)} does without forcing a
-   * snapshot, and writes it as a diff only on a parent whose chain loads by metadata down to its
-   * snapshot. The chain of the node written is then whole by metadata: the node and its parent's
-   * chain. The parent's chain is walked before its diff base is looked up, so a base served from
-   * the cache or from this transaction does not hide a broken link below it. Reads metadata only
-   * for that check.
+   * #writeNode(Bytes32, BeaconState, String, int, List, boolean)} does without forcing a snapshot,
+   * and writes it as a diff only on a parent whose chain loads by metadata down to its snapshot.
+   * The chain of the node written is then whole by metadata: the node and its parent's chain. The
+   * parent's chain is walked before its diff base is looked up, so a base served from the cache or
+   * from this transaction does not hide a broken link below it. Reads metadata only for that check.
    *
-   * @param servedEpochs the epochs the node serves, for the logs only; empty when unknown
+   * @param servedEpochs the epochs the node serves, as {@code first..last}, for the logs only
    * @throws StateDiffVerificationException when an earlier node's metadata cannot be decoded, a
    *     link of the parent's chain is missing or cannot be decoded, or the diff base cannot be
    *     reconstructed. Nothing of the attempt is in the transaction then
@@ -322,7 +321,7 @@ public class StateDiffDagTransaction {
   void writeNodeOnLoadableChain(
       final Bytes32 blockRoot,
       final BeaconState state,
-      final Optional<String> servedEpochs,
+      final String servedEpochs,
       final int level,
       final List<Bytes32> ancestorCheckpointRoots) {
     writeNode(blockRoot, state, servedEpochs, level, ancestorCheckpointRoots, false, true);
@@ -331,7 +330,7 @@ public class StateDiffDagTransaction {
   private void writeNode(
       final Bytes32 blockRoot,
       final BeaconState state,
-      final Optional<String> servedEpochs,
+      final String servedEpochs,
       final int level,
       final List<Bytes32> ancestorCheckpointRoots,
       final boolean forceSnapshot,
@@ -374,10 +373,10 @@ public class StateDiffDagTransaction {
       snapshotReason = Optional.of(SnapshotReason.NO_PARENT);
       if (!ancestorCheckpointRoots.isEmpty()) {
         LOG.warn(
-            "Writing state diff node {}{} as a snapshot: no parent node could be resolved from its"
-                + " {} ancestor checkpoint roots (previous node {})",
+            "Writing state diff node {} for epochs {} as a snapshot: no parent node could be"
+                + " resolved from its {} ancestor checkpoint roots (previous node {})",
             blockRoot,
-            describeEpochs(servedEpochs),
+            servedEpochs,
             ancestorCheckpointRoots.size(),
             prev.map(link -> link.root().toHexString()).orElse("none"));
       }
@@ -856,10 +855,11 @@ public class StateDiffDagTransaction {
     if (LOG.isDebugEnabled()) {
       final DiffSectionSizes sections = node.sections();
       LOG.debug(
-          "Wrote state diff node {}{} at level {} as {}: {} bytes, section bytes leaves {},"
-              + " supernodes {}, patches {}, zeroed {}, copied {}, deltas {} ({} compressed)",
+          "Wrote state diff node {} for epochs {} at level {} as {}: {} bytes, section bytes"
+              + " leaves {}, supernodes {}, patches {}, zeroed {}, copied {}, deltas {} ({}"
+              + " compressed)",
           blockRoot,
-          describeEpochs(node.servedEpochs()),
+          node.servedEpochs(),
           meta.level(),
           node.snapshotReason().map(reason -> "snapshot (" + reason.label() + ")").orElse("diff"),
           node.storedBytes(),
@@ -883,11 +883,6 @@ public class StateDiffDagTransaction {
         "Cannot %s a state diff DAG transaction that is %s",
         action,
         phase.description);
-  }
-
-  /** The served epochs for a log line, nothing when they are unknown. */
-  private static String describeEpochs(final Optional<String> servedEpochs) {
-    return servedEpochs.map(epochs -> " for epochs " + epochs).orElse("");
   }
 
   /**
@@ -1020,13 +1015,13 @@ public class StateDiffDagTransaction {
   /**
    * A node written in this transaction.
    *
-   * @param servedEpochs the epochs the node serves, for the logs only; empty when unknown
+   * @param servedEpochs the epochs the node serves, as {@code first..last}, for the logs only
    * @param storedBytes the bytes of its three values together
    */
   private record WrittenNode(
       BeaconState state,
       StateDiffNodeMeta meta,
-      Optional<String> servedEpochs,
+      String servedEpochs,
       Optional<SnapshotReason> snapshotReason,
       int storedBytes,
       DiffSectionSizes sections,
