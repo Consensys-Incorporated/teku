@@ -25,6 +25,7 @@ import static tech.pegasys.teku.storage.server.kvstore.serialization.KvStoreSeri
 import com.google.common.collect.ImmutableMap;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -74,6 +75,8 @@ class RocksDbInstanceTest {
       KvStoreColumn.create(1, UINT64_SERIALIZER, UINT64_SERIALIZER);
 
   @TempDir Path databaseDir;
+  private final KvStoreColumn<UInt64, UInt64> unwrittenColumn =
+      KvStoreColumn.create(2, UINT64_SERIALIZER, UINT64_SERIALIZER);
 
   private final AtomicReference<ReadOptions> readOptions = new AtomicReference<>();
 
@@ -109,7 +112,12 @@ class RocksDbInstanceTest {
             db,
             handles.get(0),
             ImmutableMap.of(column, columnHandle),
-            Map.of(column, columnDescriptor),
+            Map.of(
+                column,
+                columnDescriptor,
+                unwrittenColumn,
+                new ColumnFamilyDescriptor(
+                    unwrittenColumn.getId().toArrayUnsafe(), columnFamilyOptions)),
             resources);
 
     try (final KvStoreTransaction transaction = instance.startTransaction()) {
@@ -134,6 +142,40 @@ class RocksDbInstanceTest {
     // The perf level is per thread, so don't leave counting on for other tests on this thread
     db.setPerfLevel(PerfLevel.DISABLE);
     instance.close();
+  }
+
+  @Test
+  void getAll_shouldReturnOnlyRequestedLiveKeys() {
+    final UInt64 first = UInt64.valueOf(FIRST_LIVE_KEY);
+    final UInt64 last = UInt64.valueOf(KEY_COUNT - 1);
+    assertThat(instance.getAll(column, List.of(last, UInt64.ZERO, first)))
+        .isEqualTo(Map.of(first, first.times(2), last, last.times(2)));
+    assertThat(instance.getAll(column, List.of())).isEmpty();
+  }
+
+  @Test
+  void transaction_shouldApplyAPutAndADeleteOfOneKeyInOrder() {
+    final UInt64 putThenDeleted = UInt64.valueOf(KEY_COUNT);
+    final UInt64 deletedThenPut = UInt64.valueOf(KEY_COUNT - 1);
+    try (final KvStoreTransaction transaction = instance.startTransaction()) {
+      transaction.put(column, putThenDeleted, UInt64.ONE);
+      transaction.delete(column, putThenDeleted);
+      transaction.delete(column, deletedThenPut);
+      transaction.put(column, deletedThenPut, UInt64.ONE);
+      transaction.commit();
+    }
+
+    assertThat(instance.get(column, putThenDeleted)).isEmpty();
+    assertThat(instance.get(column, deletedThenPut)).contains(UInt64.ONE);
+  }
+
+  @Test
+  void getAll_shouldNotCreateAnUnwrittenColumnFamily() throws Exception {
+    assertThat(instance.getAll(unwrittenColumn, List.of(UInt64.ONE))).isEmpty();
+    try (final Options options = new Options()) {
+      assertThat(RocksDB.listColumnFamilies(options, databaseDir.toString()))
+          .noneMatch(id -> Arrays.equals(id, unwrittenColumn.getId().toArrayUnsafe()));
+    }
   }
 
   @Test

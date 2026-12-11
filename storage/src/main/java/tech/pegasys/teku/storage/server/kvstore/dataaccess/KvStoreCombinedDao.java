@@ -14,6 +14,7 @@
 package tech.pegasys.teku.storage.server.kvstore.dataaccess;
 
 import com.google.errorprone.annotations.MustBeClosed;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -115,6 +116,71 @@ public interface KvStoreCombinedDao extends AutoCloseable {
   Optional<BlockCheckpoints> getHotBlockCheckpointEpochs(Bytes32 root);
 
   Optional<BeaconState> getHotState(Bytes32 root);
+
+  // State diff storage requires a V6 database: the defaults below serve the V4 adapter, which
+  // never stores state diff data
+
+  /** The encoded state diff DAG node record stored for {@code blockRoot}. */
+  default Optional<Bytes> getStateDiffNode(final Bytes32 blockRoot) {
+    return Optional.empty();
+  }
+
+  /** The supernode SSZ stored for {@code hash}. */
+  default Optional<Bytes> getStateSupernode(final Bytes32 hash) {
+    return Optional.empty();
+  }
+
+  /**
+   * The supernode SSZ stored for each of {@code hashes}, read in one batch where the storage engine
+   * supports it. Hashes without a stored supernode are omitted.
+   */
+  default Map<Bytes32, Bytes> getStateSupernodes(final Collection<Bytes32> hashes) {
+    return Map.of();
+  }
+
+  /** The number of state diff DAG nodes referencing the supernode {@code hash}. */
+  default Optional<UInt64> getStateSupernodeRefCount(final Bytes32 hash) {
+    return Optional.empty();
+  }
+
+  /**
+   * The reference counts of the supernodes {@code hashes}, read in one batch where the storage
+   * engine supports it. Hashes without a count are omitted.
+   */
+  default Map<Bytes32, UInt64> getStateSupernodeRefCounts(final Collection<Bytes32> hashes) {
+    return Map.of();
+  }
+
+  /** The marker recording that hot states are stored in the state diff DAG. */
+  default Optional<Bytes> getStateDiffMode() {
+    return Optional.empty();
+  }
+
+  /**
+   * The first epoch whose finalized state an archive database serves from the state diff DAG: the
+   * start of its retention window, or of its unbounded history.
+   */
+  default Optional<UInt64> getStateDiffWindowStart() {
+    return Optional.empty();
+  }
+
+  /** All encoded state diff DAG node records, by block root. */
+  @MustBeClosed
+  default Stream<ColumnEntry<Bytes32, Bytes>> streamStateDiffNodes() {
+    return Stream.empty();
+  }
+
+  /** All supernode reference counts, by supernode hash. */
+  @MustBeClosed
+  default Stream<ColumnEntry<Bytes32, UInt64>> streamStateSupernodeRefCounts() {
+    return Stream.empty();
+  }
+
+  /** The hashes of all stored supernodes. */
+  @MustBeClosed
+  default Stream<Bytes32> streamStateSupernodeHashes() {
+    return Stream.empty();
+  }
 
   Optional<SignedBlindedExecutionPayloadEnvelope> getBlindedExecutionPayloadEnvelope(Bytes32 root);
 
@@ -268,6 +334,13 @@ public interface KvStoreCombinedDao extends AutoCloseable {
 
   interface CombinedUpdater extends HotUpdater, FinalizedUpdater {}
 
+  /** Opens the hot updater of each transaction. Whoever opens one closes it. */
+  @FunctionalInterface
+  interface HotUpdaterSource {
+    @MustBeClosed
+    HotUpdater hotUpdater();
+  }
+
   interface HotUpdater extends AutoCloseable {
     void addHotBlock(BlockAndCheckpoints blockAndCheckpointEpochs);
 
@@ -325,6 +398,54 @@ public interface KvStoreCombinedDao extends AutoCloseable {
     void pruneHotStateRoots(List<Bytes32> stateRoots);
 
     void deleteHotState(Bytes32 blockRoot);
+
+    // State diff storage requires a V6 database: the defaults below serve the V4 adapter
+
+    default void putStateDiffNode(final Bytes32 blockRoot, final Bytes record) {
+      throw stateDiffStorageUnsupported();
+    }
+
+    default void deleteStateDiffNode(final Bytes32 blockRoot) {
+      throw stateDiffStorageUnsupported();
+    }
+
+    default void putStateSupernode(final Bytes32 hash, final Bytes ssz) {
+      throw stateDiffStorageUnsupported();
+    }
+
+    default void setStateSupernodeRefCount(final Bytes32 hash, final UInt64 refCount) {
+      throw stateDiffStorageUnsupported();
+    }
+
+    /** Deletes both the supernode SSZ and its reference count. */
+    default void deleteStateSupernode(final Bytes32 hash) {
+      throw stateDiffStorageUnsupported();
+    }
+
+    default void setStateDiffMode(final Bytes marker) {
+      throw stateDiffStorageUnsupported();
+    }
+
+    default void setStateDiffWindowStart(final UInt64 epoch) {
+      throw stateDiffStorageUnsupported();
+    }
+
+    default void deleteStateDiffWindowStart() {
+      throw stateDiffStorageUnsupported();
+    }
+
+    /**
+     * Deletes the stored latest finalized state. Only state diff storage does: it serves that state
+     * from the node of the finalized anchor, while every other state storage needs the stored one
+     * to start, which is why the V4 adapter refuses.
+     */
+    default void deleteLatestFinalizedState() {
+      throw stateDiffStorageUnsupported();
+    }
+
+    private static UnsupportedOperationException stateDiffStorageUnsupported() {
+      return new UnsupportedOperationException("State diff storage requires a V6 database");
+    }
 
     void setFinalizedDepositSnapshot(DepositTreeSnapshot finalizedDepositSnapshot);
 
