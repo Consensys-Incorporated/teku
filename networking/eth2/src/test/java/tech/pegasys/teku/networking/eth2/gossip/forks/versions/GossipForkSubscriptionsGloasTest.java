@@ -146,6 +146,7 @@ public class GossipForkSubscriptionsGloasTest {
                 Optional.of(
                     new WaggleAggregateDependencies(
                         OperationProcessor.noop(),
+                        __ -> false,
                         new StubAsyncRunnerFactory(),
                         StubTimeProvider.withTimeInSeconds(0)))));
 

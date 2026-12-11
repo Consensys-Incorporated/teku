@@ -127,6 +127,24 @@ class TrackedAggregateTest {
     assertThat(tracked.nextWake(REQUESTS_FROM)).isEqualTo(REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS);
   }
 
+  @Test
+  void aSupersededAggregateRequestsNothingAndHasNoWakeForRequests() {
+    final NodeId peer = new MockNodeId(1);
+    final Map<NodeId, TopicPeer> peers = Map.of(peer, new TopicPeer());
+    tracked.setHeader(new Held(aggregate.signedHeader()));
+    tracked.onMetadata(peer, allChunks(), 0, false, peers);
+    tracked.onChunkValid(0, aggregate.chunk(0), peers, TRACKED_SINCE);
+    // With no request delay, the wake that goes away is that of the request made right away
+    tracked.requestMissingChunks(peers, REQUESTS_FROM);
+    assertThat(tracked.nextWake(REQUESTS_FROM)).isEqualTo(REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS);
+
+    tracked.markSuperseded();
+
+    assertThat(tracked.requestsChunks()).isFalse();
+    assertThat(tracked.nextWake(TRACKED_SINCE)).isEqualTo(TrackedAggregate.NEVER);
+    assertThat(tracked.nextWake(REQUESTS_FROM)).isEqualTo(TrackedAggregate.NEVER);
+  }
+
   /**
    * The tracker asks every aggregate that lacks chunks for its next wake after every event, and
    * reading the bytes of a chunk serializes it: with up to 64 chunks of 3 KB read per aggregate and

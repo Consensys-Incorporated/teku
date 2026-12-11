@@ -70,7 +70,8 @@ class PqAggregateWaggleManagerSubscriptionTest {
           },
           new TrackerTestNetwork.RecordingListener(),
           asyncRunner,
-          new WaggleAggregateDependencies(OperationProcessor.noop(), asyncRunnerFactory, time));
+          new WaggleAggregateDependencies(
+              OperationProcessor.noop(), __ -> false, asyncRunnerFactory, time));
 
   private final String topic =
       GossipTopics.getTopic(

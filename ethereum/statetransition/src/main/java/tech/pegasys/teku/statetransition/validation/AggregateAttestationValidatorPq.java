@@ -142,6 +142,17 @@ public class AggregateAttestationValidatorPq {
   }
 
   /**
+   * Whether a valid aggregate with the attestation data and committee of {@code aggregate} was seen
+   * whose aggregation bits include all of its own, so that the gossip validation would ignore it.
+   * Only aggregates that passed every check count. It marks nothing as seen, and is safe to call
+   * from any thread.
+   */
+  public boolean isSupersetKnown(final AttestationPq aggregate) {
+    return seenAggregationBits.isAlreadySeen(
+        DataHashAndCommitteeIndex.from(aggregate), aggregate.getAggregationBits());
+  }
+
+  /**
    * Fast proof broadcast: what can be checked of an aggregate with its header alone, before any of
    * its proof is trusted: that it is well formed, and signed by one of its committee's aggregators.
    * Nothing is marked as seen: that waits for {@link #validateCompleted}.

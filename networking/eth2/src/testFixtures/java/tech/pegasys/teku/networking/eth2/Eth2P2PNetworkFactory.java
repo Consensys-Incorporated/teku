@@ -680,6 +680,8 @@ public class Eth2P2PNetworkFactory {
                     headerProcessor ->
                         new WaggleAggregateDependencies(
                             headerProcessor,
+                            // No aggregate is covered: every chunk is requested
+                            __ -> false,
                             AsyncRunnerFactory.createDefault(
                                 new MetricTrackingExecutorFactory(metricsSystem)),
                             timeProvider)),

@@ -959,6 +959,8 @@ public class AggregateTracker {
       for (final PendingPiece piece : verifying.pending()) {
         handleChunk(piece.peer(), aggregate, piece.chunk(), true, now);
       }
+      // A valid aggregate with all of its attesters may be known already
+      updateSuperseded(aggregate);
       return;
     }
     LOG.debug("The header of aggregate {} from {} is invalid: {}", id, verifying.from(), result);
@@ -1077,12 +1079,18 @@ public class AggregateTracker {
         .finishStackTrace();
   }
 
-  /** Only a reject makes an aggregate invalid: an ignore says nothing about its proof. */
+  /**
+   * Only a reject makes an aggregate invalid: an ignore says nothing about its proof. A valid one
+   * may supersede others of its slot.
+   */
   private void onAggregateChecked(final AggregateId id, final InternalValidationResult result) {
     final TrackedAggregate aggregate = aggregates.get(id);
     if (aggregate != null && result.isReject()) {
       onAggregateInvalid(aggregate);
       return;
+    }
+    if (result.isAccept()) {
+      updateSuperseded(id.getSlot());
     }
     listener.onVerified(
         id, result.isAccept() ? "valid" : result.isSaveForFuture() ? "deferred" : "ignored");
@@ -1145,6 +1153,39 @@ public class AggregateTracker {
     publishing = null;
     publication.returned(Optional.empty());
     listener.onPublished(id);
+    // Its validation made it known, so the aggregates it supersedes need not be requested
+    updateSuperseded(id.getSlot());
+  }
+
+  // ---- Superseded aggregates --------------------------------------------------------------------
+
+  /** Marks the aggregates of the slot we hold the header of and lack chunks of as superseded. */
+  private void updateSuperseded(final UInt64 slot) {
+    aggregates.values().stream()
+        .filter(aggregate -> aggregate.getId().getSlot().equals(slot))
+        .forEach(this::updateSuperseded);
+  }
+
+  /**
+   * Marks the aggregate as superseded if a valid aggregate with its attestation data and committee
+   * is known by now whose attesters include all of its own, as Lighthouse does: the gossip
+   * validation would ignore it, so its chunks need not be requested (EIP-8529). A complete
+   * aggregate is never marked.
+   */
+  private void updateSuperseded(final TrackedAggregate aggregate) {
+    if (aggregate.isComplete() || aggregate.isSuperseded()) {
+      return;
+    }
+    aggregate
+        .heldHeader()
+        .filter(signedHeader -> chain.isSupersetKnown(signedHeader.getMessage().getAggregate()))
+        .ifPresent(
+            __ -> {
+              LOG.debug(
+                  "Aggregate {} is superseded, its chunks are no longer requested",
+                  aggregate.getId());
+              aggregate.markSuperseded();
+            });
   }
 
   // ---- Tracking window --------------------------------------------------------------------------

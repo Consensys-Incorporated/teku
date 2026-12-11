@@ -362,6 +362,49 @@ class AggregateAttestationValidatorPqTest {
   }
 
   @Test
+  void aSupersetIsKnownOnlyOnceAnAggregateIncludingEveryAttesterIsFullyValidated() {
+    final SignedAggregateAndProofPq signed = signedAggregate(aggregator(), aggregatorLeaf());
+    final AttestationPq aggregate = signed.getMessage().getAggregate();
+    // The committee of the minimal spec's head has a single member, so the subset has none
+    final AttestationPq subset = withAttesters(aggregate);
+
+    // A header that passed is not enough
+    assertThat(safeJoin(waggleValidator.validateHeader(header(signed))).isAccept()).isTrue();
+    assertThat(waggleValidator.isSupersetKnown(aggregate)).isFalse();
+    assertThat(waggleValidator.isSupersetKnown(subset)).isFalse();
+
+    assertThat(safeJoin(waggleValidator.validateCompleted(signed, validatable(signed))).isAccept())
+        .isTrue();
+
+    assertThat(waggleValidator.isSupersetKnown(aggregate)).isTrue();
+    assertThat(waggleValidator.isSupersetKnown(subset)).isTrue();
+  }
+
+  @Test
+  void aSupersetIsNotKnownOfAnAggregateWithOtherDataOrAnotherCommittee() {
+    final SignedAggregateAndProofPq signed = signedAggregate(aggregator(), aggregatorLeaf());
+    final AttestationPq aggregate = signed.getMessage().getAggregate();
+    assertThat(safeJoin(validator.validate(signed, validatable(signed))).isAccept()).isTrue();
+    final AttestationPq otherData =
+        signedAggregate(aggregator(), aggregatorLeaf(), farFutureTarget())
+            .getMessage()
+            .getAggregate();
+    final AttestationPqSchema attestationSchema = pqAttestationSchemas().getAttestationSchema();
+    final AttestationPq otherCommittee =
+        attestationSchema.create(
+            aggregate.getAggregationBits(),
+            aggregate.getData(),
+            attestationSchema
+                .getCommitteeBitsSchema()
+                .orElseThrow()
+                .ofBits(COMMITTEE_INDEX.intValue() + 1));
+
+    assertThat(validator.isSupersetKnown(aggregate)).isTrue();
+    assertThat(validator.isSupersetKnown(otherData)).isFalse();
+    assertThat(validator.isSupersetKnown(otherCommittee)).isFalse();
+  }
+
+  @Test
   void aHeaderWhoseTargetIsNotTheEpochOfItsSlotIsRejectedBeforeAnyStateIsSelected() {
     final GossipValidationHelper helper = spy(gossipValidationHelper);
     final AggregateAttestationValidatorPq checked =
@@ -654,12 +697,9 @@ class AggregateAttestationValidatorPqTest {
 
   private SignedAggregateAndProofPq signedAggregate(
       final int aggregator, final UInt64 leaf, final AttestationData data) {
-    final PqAttestationSchemas schemas =
-        SchemaDefinitionsPq.required(spec.atSlot(head.getSlot()).getSchemaDefinitions())
-            .getPqAttestationSchemas();
-    final AttestationPqSchema attestationSchema = schemas.getAttestationSchema();
     final int committeeSize =
         spec.getBeaconCommittee(head.getState(), head.getSlot(), COMMITTEE_INDEX).size();
+    final AttestationPqSchema attestationSchema = pqAttestationSchemas().getAttestationSchema();
     final AttestationPq aggregate =
         attestationSchema.create(
             attestationSchema
@@ -670,6 +710,12 @@ class AggregateAttestationValidatorPqTest {
                 .getCommitteeBitsSchema()
                 .orElseThrow()
                 .ofBits(COMMITTEE_INDEX.intValue()));
+    return signedAggregate(aggregator, leaf, aggregate);
+  }
+
+  private SignedAggregateAndProofPq signedAggregate(
+      final int aggregator, final UInt64 leaf, final AttestationPq aggregate) {
+    final PqAttestationSchemas schemas = pqAttestationSchemas();
     return schemas
         .getSignedAggregateAndProofSchema()
         .create(
@@ -677,6 +723,22 @@ class AggregateAttestationValidatorPqTest {
                 .getAggregateAndProofSchema()
                 .create(UInt64.valueOf(aggregator), aggregate, Bytes.EMPTY),
             PqTestKeys.stubSignature(leaf).getBytes());
+  }
+
+  /** {@code aggregate} with only the attesters at {@code positions} in its committee. */
+  private AttestationPq withAttesters(final AttestationPq aggregate, final int... positions) {
+    final AttestationPqSchema attestationSchema = pqAttestationSchemas().getAttestationSchema();
+    return attestationSchema.create(
+        attestationSchema
+            .getAggregationBitsSchema()
+            .ofBits(aggregate.getAggregationBits().size(), positions),
+        aggregate.getData(),
+        aggregate.getCommitteeBitsRequired());
+  }
+
+  private PqAttestationSchemas pqAttestationSchemas() {
+    return SchemaDefinitionsPq.required(spec.atSlot(head.getSlot()).getSchemaDefinitions())
+        .getPqAttestationSchemas();
   }
 
   private ValidatableAttestation validatable(final SignedAggregateAndProofPq signed) {

@@ -39,6 +39,7 @@ import tech.pegasys.teku.networking.eth2.gossip.waggle.FakeWaggleHub.Frame;
 import tech.pegasys.teku.networking.p2p.peer.NodeId;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.PqAttestationSchemas;
@@ -119,6 +120,35 @@ class ProofBroadcastTestUtil {
   }
 
   /**
+   * An aggregate of the attesters at {@code attesters} in committee 0, voting for {@code data}, so
+   * that aggregates of the same data can cover one another; as {@link #aggregate} otherwise.
+   */
+  TestAggregate aggregate(
+      final UInt64 aggregatorIndex,
+      final int proofSize,
+      final int seed,
+      final AttestationData data,
+      final int... attesters) {
+    final byte[] proof = new byte[proofSize];
+    new Random(seed).nextBytes(proof);
+    final Bytes proofBytes = Bytes.wrap(proof);
+    final SignedAggregateHeader signedHeader =
+        header(
+            aggregatorIndex,
+            attestation(data, attesters),
+            ProofChunks.computeProofChunksRoot(proofBytes));
+    return new TestAggregate(
+        signedHeader,
+        proofBytes,
+        ProofChunks.createProofChunks(schemas.getProofChunkSchema(), proofBytes),
+        schemas.getAggregateIdSchema().of(signedHeader.getMessage()));
+  }
+
+  AttestationData attestationData(final UInt64 slot) {
+    return dataStructureUtil.randomAttestationData(slot);
+  }
+
+  /**
    * An aggregate whose aggregator committed to chunks that are not the canonical split of their
    * concatenation: every chunk verifies against the root, and the proof does not reassemble.
    */
@@ -167,11 +197,21 @@ class ProofBroadcastTestUtil {
       final int seed) {
     // Aggregates of one slot and aggregator differ in their attesters
     final int attester = 1 + Math.floorMod(seed, 15);
-    final AttestationPq aggregate =
-        attestationSchema.create(
-            attestationSchema.getAggregationBitsSchema().ofBits(16, 0, attester),
-            dataStructureUtil.randomAttestationData(slot),
-            attestationSchema.getCommitteeBitsSchema().orElseThrow().ofBits(0));
+    return header(
+        aggregatorIndex,
+        attestation(dataStructureUtil.randomAttestationData(slot), 0, attester),
+        proofChunksRoot);
+  }
+
+  private AttestationPq attestation(final AttestationData data, final int... attesters) {
+    return attestationSchema.create(
+        attestationSchema.getAggregationBitsSchema().ofBits(16, attesters),
+        data,
+        attestationSchema.getCommitteeBitsSchema().orElseThrow().ofBits(0));
+  }
+
+  private SignedAggregateHeader header(
+      final UInt64 aggregatorIndex, final AttestationPq aggregate, final Bytes32 proofChunksRoot) {
     final AggregateHeader header =
         schemas.getAggregateHeaderSchema().create(aggregatorIndex, aggregate, proofChunksRoot);
     return schemas

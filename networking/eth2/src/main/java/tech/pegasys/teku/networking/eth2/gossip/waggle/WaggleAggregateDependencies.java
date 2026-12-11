@@ -13,17 +13,21 @@
 
 package tech.pegasys.teku.networking.eth2.gossip.waggle;
 
+import java.util.function.Predicate;
 import tech.pegasys.teku.infrastructure.async.AsyncRunnerFactory;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
 
 /**
  * What PQ aggregates need beyond a gossip topic's inputs to travel over Waggle: the check of a
- * header that arrives with a first chunk, a factory for each tracker's own event thread, and a
- * clock for its timers.
+ * header that arrives with a first chunk, whether a valid aggregate covering an aggregate is known
+ * (see {@link AggregateTrackerChain#isSupersetKnown}), a factory for each tracker's own event
+ * thread, and a clock for its timers.
  */
 public record WaggleAggregateDependencies(
     OperationProcessor<SignedAggregateHeader> headerProcessor,
+    Predicate<AttestationPq> supersetKnown,
     AsyncRunnerFactory asyncRunnerFactory,
     TimeProvider timeProvider) {}

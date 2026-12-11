@@ -583,6 +583,25 @@ class AttestationManagerTest {
     assertThat(result.getImmediately().isReject()).isTrue();
   }
 
+  @Test
+  public void shouldAskThePqAggregateValidatorWhetherASupersetOfAPqAggregateIsKnown() {
+    final AggregateAttestationValidatorPq pqAggregateValidator =
+        mock(AggregateAttestationValidatorPq.class);
+    final AttestationManager pqAttestationManager = pqAttestationManager(pqAggregateValidator);
+    final AttestationPq covered = mock(AttestationPq.class);
+    final AttestationPq uncovered = mock(AttestationPq.class);
+    when(pqAggregateValidator.isSupersetKnown(covered)).thenReturn(true);
+    when(pqAggregateValidator.isSupersetKnown(uncovered)).thenReturn(false);
+
+    assertThat(pqAttestationManager.isPqAggregateSupersetKnown(covered)).isTrue();
+    assertThat(pqAttestationManager.isPqAggregateSupersetKnown(uncovered)).isFalse();
+  }
+
+  @Test
+  public void shouldKnowNoSupersetOfAPqAggregateWhenThereIsNoPqAggregateValidator() {
+    assertThat(attestationManager.isPqAggregateSupersetKnown(mock(AttestationPq.class))).isFalse();
+  }
+
   private AttestationManager pqAttestationManager(
       final AggregateAttestationValidatorPq pqAggregateValidator) {
     return new AttestationManager(
