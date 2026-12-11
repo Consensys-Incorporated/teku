@@ -36,6 +36,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.storage.api.HotState;
 import tech.pegasys.teku.storage.api.HotStateNodeInfo;
 import tech.pegasys.teku.storage.api.StorageUpdate;
+import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
 import tech.pegasys.teku.storage.server.DatabaseStorageException;
 import tech.pegasys.teku.storage.server.StateDiffDagConfig;
 import tech.pegasys.teku.storage.server.StateDiffPruneReport;
@@ -251,7 +252,7 @@ class StateDiffHotStateStorage implements HotStateStorage {
    * the slot of its state, in one transaction, and nothing else: served history starts at that
    * anchor. The nodes stored below it get no entry. When the anchor's node is missing or its
    * metadata cannot be decoded nothing is written, and loading the anchor's state fails next,
-   * naming the node.
+   * naming the node: the start is refused there, with the error every mode gives.
    *
    * @return empty: the storage stays this one
    * @throws DatabaseStorageException unrecoverable, naming {@code prune-state-diffs}, when the
@@ -275,8 +276,9 @@ class StateDiffHotStateStorage implements HotStateStorage {
       final boolean indexed;
       try {
         indexed = transaction.indexFinalizedNode(anchor.getRoot());
-      } catch (final StateDiffVerificationException e) {
-        // Loading the anchor's state reports it
+      } catch (final DatabaseInconsistencyException e) {
+        // The anchor's metadata cannot be decoded. Nothing is written, and loading the anchor's
+        // state, which follows, refuses the start naming the node
         return;
       }
       if (!indexed) {
@@ -424,13 +426,18 @@ class StateDiffHotStateStorage implements HotStateStorage {
 
   /**
    * Applies the state diff DAG changes of {@code update} to the hot transaction: writes the nodes
-   * of the hot states, then on finalization moves the DAG's anchor (which repairs the anchor node
-   * when its chain is broken) and applies the finalized retention, which also deletes the nodes of
-   * pruned fork blocks. Nothing is deleted before the anchor moves. The supernode reference changes
-   * are written to {@code updater} before it is committed.
+   * of the hot states, then on finalization moves the DAG's anchor, creating its node late when it
+   * has none, and applies the finalized retention, which also deletes the nodes of pruned fork
+   * blocks. Nothing is deleted before the anchor moves. The supernode reference changes are written
+   * to {@code updater} before it is committed.
    *
    * @return the DAG transaction, flushed to {@code updater}, to publish once {@code updater} is
    *     committed
+   * @throws DatabaseInconsistencyException when the stored nodes are found inconsistent: the
+   *     anchor's node exists and its chain is broken, a node to delete fails the delete rule, a
+   *     stored reference count is missing or would go below zero, or a newly finalized root's
+   *     metadata cannot be decoded on an archive database. It is raised before {@code updater} is
+   *     committed, so the update commits nothing of the hot transaction
    */
   private StateDiffDagTransaction updateStateDiffDag(
       final HotUpdater updater,

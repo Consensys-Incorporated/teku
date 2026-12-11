@@ -17,8 +17,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ONE;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ZERO;
@@ -36,6 +39,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -47,6 +52,7 @@ import org.junit.jupiter.api.TestTemplate;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import tech.pegasys.infrastructure.logging.LogCaptor;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiffCodec;
@@ -60,11 +66,15 @@ import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.storage.api.HotState;
 import tech.pegasys.teku.storage.api.HotStateNodeInfo;
 import tech.pegasys.teku.storage.api.StorageUpdate;
+import tech.pegasys.teku.storage.api.StorageUpdateChannel;
+import tech.pegasys.teku.storage.api.UpdateResult;
 import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.DatabaseContext;
+import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
 import tech.pegasys.teku.storage.server.DatabaseStorageException;
 import tech.pegasys.teku.storage.server.StateDiffPruneReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
+import tech.pegasys.teku.storage.server.StateDiffVerificationReport.CorruptNode;
 import tech.pegasys.teku.storage.server.StateStorageMode;
 import tech.pegasys.teku.storage.server.TestDatabaseContext;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.CombinedKvStoreDao;
@@ -321,7 +331,6 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     justifyAndFinalizeEpoch(UInt64.valueOf(17), checkpointBlocks.get(17));
     justifyAndFinalizeEpoch(UInt64.valueOf(18), checkpointBlocks.get(18));
 
-    assertThat(stateDiffNodeCount("anchor_repaired")).isZero();
     final Set<Bytes32> expected =
         new HashSet<>(stateDiffReconstructionChain(checkpointRoots.get(18)));
     expected.add(checkpointRoots.get(19));
@@ -448,8 +457,8 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
   }
 
   @TestTemplate
-  public void stateDiffs_hotNodeBelowALateCoarseAnchorKeepsItsBase(final DatabaseContext context)
-      throws IOException {
+  public void stateDiffs_lateAnchorWhoseDiffBaseCannotBeRebuiltIsWrittenAsASnapshot(
+      final DatabaseContext context) throws IOException {
     // No state cache: a checkpoint block state is available only within its own transaction
     createStorageSystem(
         context,
@@ -469,6 +478,7 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     final List<Bytes32> checkpointRoots =
         checkpointBlocks.stream().map(SignedBlockAndState::getRoot).toList();
     final Bytes32 anchor16 = checkpointRoots.get(16);
+    final Bytes32 node15 = checkpointRoots.get(15);
     assertThat(checkpointBlocks.get(16).getSlot()).isEqualTo(UInt64.valueOf(127));
 
     // Nodes for epochs 1 to 15
@@ -476,49 +486,51 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     justifyAndFinalizeEpoch(UInt64.valueOf(2), checkpointBlocks.get(2));
     // The node for epoch 16 is skipped, so the node for epoch 17 diffs against epoch 15
     addBlocks(chainBuilder.streamBlocksAndStates(129, 152).toList());
-    assertThat(stateDiffNode(checkpointRoots.get(17)).parentNodeRoot())
-        .isEqualTo(checkpointRoots.get(15));
-    // A node for epoch 16 is stored after all, but its metadata cannot be decoded: finalization
-    // writes the anchor as a snapshot at the coarse level of its epoch, so the anchor's chain does
-    // not reach node 15
+    assertThat(dao().getStateDiffNodeMeta(anchor16)).isEmpty();
+    assertThat(stateDiffNode(checkpointRoots.get(17)).parentNodeRoot()).isEqualTo(node15);
+    // The payload of node 15, the late anchor's diff base, is damaged under intact metadata: its
+    // chain loads by metadata, but its state cannot be rebuilt. A restart empties the base cache
+    final Bytes meta15 = dao().getStateDiffNodeMeta(node15).orElseThrow();
+    final Bytes refs15 = dao().getStateDiffNodeRefs(node15).orElseThrow();
+    final Bytes damagedPayload = Bytes.of(2, 2, 3);
     try (final KvStoreCombinedDao.HotUpdater updater = dao().hotUpdater()) {
-      updater.putStateDiffNode(anchor16, Bytes.of(3), Bytes.EMPTY, Bytes.EMPTY);
+      updater.putStateDiffNode(node15, meta15, damagedPayload, refs15);
       updater.commit();
     }
+    restartStorage();
 
-    justifyAndFinalizeEpoch(UInt64.valueOf(16), checkpointBlocks.get(16));
+    try (final LogCaptor logCaptor = LogCaptor.forClass(StateDiffDag.class)) {
+      justifyAndFinalizeEpoch(UInt64.valueOf(16), checkpointBlocks.get(16));
+      assertThat(logCaptor.getErrorLogs())
+          .filteredOn(log -> log.contains("of the finalized anchor"))
+          .singleElement()
+          .asString()
+          .contains(anchor16.toHexString(), "writing it as a snapshot");
+    }
 
-    assertThat(stateDiffNodeCount("anchor_repaired")).isEqualTo(1);
+    // The finalization commits. The late anchor is a snapshot at the level of its epoch, the level
+    // a late anchor whose base fails always had
+    assertThat(dao().getFinalizedCheckpoint().map(Checkpoint::getRoot)).contains(anchor16);
+    assertThat(stateDiffNodeCount("anchor_created_late")).isEqualTo(1);
     final StateDiffNodeMeta anchorNode = stateDiffNode(anchor16);
     assertThat(anchorNode.snapshot()).isTrue();
     assertThat(anchorNode.level()).isEqualTo(2);
     assertThat(stateDiffReconstructionChain(anchor16)).containsExactly(anchor16);
-    // Node 15 is kept for the chain of the hot node of epoch 17 alone
-    assertThat(storedStateDiffNodeRoots())
-        .isEqualTo(chainsOfTheAnchorAndTheHotBlocks())
-        .contains(checkpointRoots.get(15));
-    assertThat(database.getHotState(checkpointRoots.get(17)))
-        .contains(checkpointBlocks.get(17).getState());
     assertThat(database.getHotState(anchor16)).contains(checkpointBlocks.get(16).getState());
-    assertStateDiffsVerify();
-
-    // The next finalization keeps exactly the chains again: the coarse anchor node goes
-    justifyAndFinalizeEpoch(UInt64.valueOf(17), checkpointBlocks.get(17));
-
+    // The damaged base is neither read again nor rewritten, and is kept for the chain of the hot
+    // node of epoch 17, whose state is regenerated by replaying blocks
+    assertThat(dao().getStateDiffNodeMeta(node15)).contains(meta15);
+    assertThat(dao().getStateDiffNodePayload(node15)).contains(damagedPayload);
+    assertThat(dao().getStateDiffNodeRefs(node15)).contains(refs15);
     assertThat(storedStateDiffNodeRoots())
         .isEqualTo(chainsOfTheAnchorAndTheHotBlocks())
-        .contains(checkpointRoots.get(15))
-        .doesNotContain(anchor16);
-    for (int epoch = 17; epoch <= 19; epoch++) {
-      assertThat(database.getHotState(checkpointRoots.get(epoch)))
-          .contains(checkpointBlocks.get(epoch).getState());
-    }
-    assertStateDiffsVerify();
+        .contains(node15);
+    assertThat(database.getHotState(checkpointRoots.get(17))).isEmpty();
   }
 
   @TestTemplate
-  public void stateDiffs_brokenAnchorChainIsRepairedOnFinalization(final DatabaseContext context)
-      throws IOException {
+  public void stateDiffs_finalizingAnAnchorWhoseChainLostANodeStopsAndCommitsNothing(
+      final DatabaseContext context) throws IOException {
     initialize(context, StateStorageMode.PRUNE);
     generateCheckpoints();
     addBlocks(
@@ -528,38 +540,104 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     justifyAndFinalizeEpoch(checkpoint2.getEpoch(), checkpoint2BlockAndState);
     final Bytes32 anchor2 = checkpoint2BlockAndState.getRoot();
     final Bytes32 anchor3 = checkpoint3BlockAndState.getRoot();
+    final Bytes32 node1 = checkpoint1BlockAndState.getRoot();
     assertThat(stateDiffReconstructionChain(anchor2))
-        .contains(checkpoint1BlockAndState.getRoot(), genesisBlockAndState.getRoot());
+        .contains(node1, genesisBlockAndState.getRoot());
     assertThat(stateDiffNode(anchor3).parentNodeRoot()).isEqualTo(anchor2);
 
-    // A node of the anchor's chain is lost: neither the anchor's chain nor the next one loads
-    try (final KvStoreCombinedDao.HotUpdater updater = dao().hotUpdater()) {
-      updater.deleteStateDiffNode(checkpoint1BlockAndState.getRoot());
-      updater.commit();
+    // A node of the stored chain of the next anchor, which already has a node, is lost
+    deleteStoredNodes(Set.of(node1));
+    final Bytes anchor3Meta = dao().getStateDiffNodeMeta(anchor3).orElseThrow();
+    final Set<Bytes32> nodes = storedStateDiffNodeRoots();
+    final StorageUpdate update =
+        captureStorageUpdate(
+            transaction ->
+                justifyAndFinalizeEpoch(
+                    checkpoint3.getEpoch(), checkpoint3BlockAndState, transaction));
+
+    // It stops each time, the same way: the anchor's node is not replaced, nothing is committed
+    for (int attempt = 0; attempt < 2; attempt++) {
+      assertThatThrownBy(() -> database.update(update))
+          .isInstanceOf(DatabaseInconsistencyException.class)
+          .hasMessageContaining(
+              "Cannot finalize the state diff node of anchor "
+                  + anchor3
+                  + ": node "
+                  + node1
+                  + " of its chain is broken, it is missing")
+          .hasMessageContaining("its node is not replaced")
+          .hasMessageContaining("verify-state-diffs");
+      assertThat(dao().getFinalizedCheckpoint()).contains(checkpoint2);
+      assertThat(dao().getStateDiffNodeMeta(anchor3)).contains(anchor3Meta);
+      assertThat(storedStateDiffNodeRoots()).isEqualTo(nodes);
     }
 
-    justifyAndFinalizeEpoch(checkpoint3.getEpoch(), checkpoint3BlockAndState);
+    // The stored anchor of epoch 2 lost a link too: a node start is refused, naming the way out
+    assertThat(assertNodeStartRefused(StateStorageMode.PRUNE))
+        .hasMessageContaining("State diff storage cannot reconstruct the finalized state")
+        .hasMessageContaining("teku debug-tools db verify-state-diffs");
+    // The offline tools open the database, and verify reports the loss
+    openOffline(StateStorageMode.PRUNE);
+    final StateDiffVerificationReport report = database.verifyStateDiffs();
+    assertThat(report.hasProblems()).isTrue();
+    assertThat(report.nodesWithMissingParent()).contains(anchor2);
+    assertThat(report.anchorReconstructionOk()).isFalse();
+  }
 
-    assertThat(stateDiffNodeCount("anchor_repaired")).isEqualTo(1);
-    assertThat(stateDiffNode(anchor3).snapshot()).isTrue();
-    assertThat(dao().getStateDiffNodeMeta(anchor2)).isEmpty();
-    assertThat(database.getHotState(anchor3)).contains(checkpoint3BlockAndState.getState());
-    final UpdatableStore restartedStore = recreateStore();
-    assertThat(restartedStore.getLatestFinalized().getState())
-        .isEqualTo(checkpoint3BlockAndState.getState());
-    // Finalizing again works without a repair
-    chainBuilder.generateBlocksUpToSlot(33);
-    final SignedBlockAndState checkpoint4BlockAndState = chainBuilder.getBlockAndStateAtSlot(32);
+  @TestTemplate
+  public void stateDiffs_finalizingAnAnchorWhoseMetadataCannotBeDecodedStopsAndTheDatabaseReopens(
+      final DatabaseContext context) throws IOException {
+    initialize(context, StateStorageMode.PRUNE);
+    generateCheckpoints();
     addBlocks(
         chainBuilder
-            .streamBlocksAndStates(checkpoint3BlockAndState.getSlot().longValue() + 1, 33)
+            .streamBlocksAndStates(1, checkpoint3BlockAndState.getSlot().longValue())
             .toList());
-    justifyAndFinalizeEpoch(UInt64.valueOf(4), checkpoint4BlockAndState);
-    assertThat(stateDiffNodeCount("anchor_repaired")).isZero();
-    assertThat(stateDiffNode(checkpoint4BlockAndState.getRoot()).parentNodeRoot())
-        .isEqualTo(anchor3);
-    assertThat(database.getHotState(checkpoint4BlockAndState.getRoot()))
-        .contains(checkpoint4BlockAndState.getState());
+    justifyAndFinalizeEpoch(checkpoint2.getEpoch(), checkpoint2BlockAndState);
+    final Bytes32 anchor3 = checkpoint3BlockAndState.getRoot();
+    // The metadata of the next anchor's node, a hot node above the stored anchor, cannot be decoded
+    try (final KvStoreCombinedDao.HotUpdater updater = dao().hotUpdater()) {
+      updater.putStateDiffNode(
+          anchor3,
+          Bytes.of(3),
+          dao().getStateDiffNodePayload(anchor3).orElseThrow(),
+          dao().getStateDiffNodeRefs(anchor3).orElseThrow());
+      updater.commit();
+    }
+    final StorageUpdate update =
+        captureStorageUpdate(
+            transaction ->
+                justifyAndFinalizeEpoch(
+                    checkpoint3.getEpoch(), checkpoint3BlockAndState, transaction));
+    final String failure =
+        "Cannot finalize the state diff node of anchor "
+            + anchor3
+            + ": node "
+            + anchor3
+            + " of its chain is broken, its metadata cannot be decoded";
+
+    assertThatThrownBy(() -> database.update(update))
+        .isInstanceOf(DatabaseInconsistencyException.class)
+        .hasMessageContaining(failure)
+        .hasMessageContaining("verify-state-diffs");
+    assertThat(dao().getFinalizedCheckpoint()).contains(checkpoint2);
+    assertThat(dao().getStateDiffNodeMeta(anchor3)).contains(Bytes.of(3));
+
+    // The database reopens on the finalized checkpoint it kept
+    restartStorage();
+    assertThat(dao().getFinalizedCheckpoint()).contains(checkpoint2);
+    assertThat(recentChainData.getStore().getFinalizedCheckpoint()).isEqualTo(checkpoint2);
+    assertThat(database.getHotState(checkpoint2BlockAndState.getRoot()))
+        .contains(checkpoint2BlockAndState.getState());
+    // Verify reports the damage
+    final StateDiffVerificationReport report = database.verifyStateDiffs();
+    assertThat(report.hasProblems()).isTrue();
+    assertThat(report.corruptNodes()).extracting(CorruptNode::root).containsExactly(anchor3);
+    // The same update against the unchanged damage stops the same way
+    assertThatThrownBy(() -> database.update(update))
+        .isInstanceOf(DatabaseInconsistencyException.class)
+        .hasMessageContaining(failure);
+    assertThat(dao().getFinalizedCheckpoint()).contains(checkpoint2);
   }
 
   @TestTemplate
@@ -606,7 +684,7 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
   }
 
   @TestTemplate
-  public void stateDiffs_hotNodeWithUndecodableMetadataStopsItsWalkAtAPruneFinalization(
+  public void stateDiffs_pruneFinalizationStopsOnAnUndecodableNodeOutsideTheRetainedSet(
       final DatabaseContext context) throws IOException {
     initialize(context, StateStorageMode.PRUNE);
     generateCheckpoints();
@@ -618,7 +696,8 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     final Bytes32 node3 = checkpoint3BlockAndState.getRoot();
     assertThat(stateDiffNode(node3).parentNodeRoot()).isEqualTo(node2);
     // The metadata of the node of checkpoint 2, a hot block above the next anchor, cannot be
-    // decoded
+    // decoded. The walks from it and from the hot node above it stop before it, so it is not
+    // retained, and retention has to delete it
     try (final KvStoreCombinedDao.HotUpdater updater = dao().hotUpdater()) {
       updater.putStateDiffNode(
           node2,
@@ -627,21 +706,30 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
           dao().getStateDiffNodeRefs(node2).orElseThrow());
       updater.commit();
     }
+    final Set<Bytes32> nodes = storedStateDiffNodeRoots();
+    final StorageUpdate update =
+        captureStorageUpdate(
+            transaction ->
+                justifyAndFinalizeEpoch(
+                    checkpoint1.getEpoch(), checkpoint1BlockAndState, transaction));
 
-    // The walk from the hot node above it stops there, and the finalization commits
-    justifyAndFinalizeEpoch(checkpoint1.getEpoch(), checkpoint1BlockAndState);
+    // Its references cannot be told: the finalization stops, deleting and releasing nothing
+    assertThatThrownBy(() -> database.update(update))
+        .isInstanceOf(DatabaseInconsistencyException.class)
+        .hasMessageContaining(
+            "Cannot delete state diff node " + node2 + ": its metadata cannot be decoded")
+        .hasMessageContaining("nothing of it is released or deleted")
+        .hasMessageContaining("verify-state-diffs");
+    assertThat(dao().getFinalizedCheckpoint()).contains(genesisCheckpoint);
+    assertThat(storedStateDiffNodeRoots()).isEqualTo(nodes).contains(node2, node3);
+    assertThat(dao().getStateDiffNodeMeta(node2)).contains(Bytes.of(3));
 
-    assertThat(dao().getFinalizedCheckpoint()).contains(checkpoint1);
-    assertThat(stateDiffNodeCount("anchor_repaired")).isZero();
-    assertThat(stateDiffReconstructionChain(checkpoint1BlockAndState.getRoot()))
-        .contains(genesisBlockAndState.getRoot());
-    assertThat(dao().getStateDiffNodeMeta(node3)).isPresent();
-    assertThat(database.getHotState(checkpoint1BlockAndState.getRoot()))
-        .contains(checkpoint1BlockAndState.getState());
-    // The hot state above the hole is regenerated by replaying blocks
-    assertThat(database.getHotState(node3)).isEmpty();
-    assertThat(recreateStore().retrieveBlockState(node3))
-        .isCompletedWithValue(Optional.of(checkpoint3BlockAndState.getState()));
+    // The database reopens on the genesis anchor, and verify reports the node
+    restartStorage();
+    assertThat(dao().getFinalizedCheckpoint()).contains(genesisCheckpoint);
+    assertThat(database.verifyStateDiffs().corruptNodes())
+        .extracting(CorruptNode::root)
+        .containsExactly(node2);
   }
 
   @TestTemplate
@@ -993,14 +1081,26 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     deleteStoredNodes(Set.of(anchor2));
     final long failures = verificationFailures();
 
-    // The finalized state has no fallback: raised and counted, never answered as no state
+    // The finalized state has no fallback: raised and counted, never answered as no state. It is
+    // the failure of a query, not a confirmed inconsistency found by a write
     assertThatThrownBy(() -> database.getHotState(anchor2))
-        .isInstanceOf(StateDiffVerificationException.class)
+        .isExactlyInstanceOf(StateDiffVerificationException.class)
         .hasMessageContaining(anchor2.toHexString());
     assertThat(verificationFailures()).isEqualTo(failures + 1);
     // A hot root without a node answers no state, its caller replaying blocks, uncounted
     assertThat(database.getHotState(hotWithoutNode)).isEmpty();
     assertThat(verificationFailures()).isEqualTo(failures + 1);
+
+    // The query stopped nothing: the next update is written
+    final SignedBlockAndState nextBlock =
+        chainBuilder.generateBlockAtSlot(chainBuilder.getLatestSlot().increment());
+    final StorageUpdate update =
+        captureStorageUpdate(
+            transaction ->
+                transaction.putBlockAndState(
+                    nextBlock, List.of(), spec.calculateBlockCheckpoints(nextBlock.getState())));
+    database.update(update);
+    assertThat(database.getHotBlock(nextBlock.getRoot())).contains(nextBlock.getBlock());
   }
 
   @TestTemplate
@@ -1627,12 +1727,11 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     final Bytes32 epoch32Root = chainBuilder.getLatestBlockAndStateAtEpochBoundary(32).getRoot();
     deleteStoredPayload(epoch32Root);
 
-    // The finalization checks the new anchor's chain by metadata alone: it commits, repairing
-    // nothing
+    // The finalization checks the new anchor's chain by metadata alone, reading no payload: it
+    // commits
     final SignedBlockAndState anchor38 = finalizeCheckpointOfEpoch(38);
     assertThat(dao().getFinalizedCheckpoint().orElseThrow().getRoot())
         .isEqualTo(anchor38.getRoot());
-    assertThat(stateDiffNodeCount("anchor_repaired")).isZero();
     assertThat(stateDiffReconstructionChain(anchor38.getRoot())).contains(epoch32Root);
     assertThat(dao().getStateDiffNodePayload(epoch32Root)).isEmpty();
 
@@ -1985,15 +2084,26 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     assertThat(dao().getStateDiffNodeMeta(checkpoint16.getRoot())).isEmpty();
     assertThat(stateDiffNode(forkChild.getRoot()).parentNodeRoot())
         .isEqualTo(checkpoint15.getRoot());
-    // A node of block 127 whose metadata cannot be decoded: finalizing epoch 16 repairs it as a
-    // snapshot, so the anchor's chain does not reach node 15
+    // While finalizing epoch 16, the payload of node 15 is damaged: the anchor's node, created
+    // late, cannot be a diff on it and is written as a snapshot, so the anchor's chain does not
+    // reach node 15. The payload is put back afterwards
+    final Bytes32 node15 = checkpoint15.getRoot();
+    final Bytes meta15 = dao().getStateDiffNodeMeta(node15).orElseThrow();
+    final Bytes payload15 = dao().getStateDiffNodePayload(node15).orElseThrow();
+    final Bytes refs15 = dao().getStateDiffNodeRefs(node15).orElseThrow();
     try (final KvStoreCombinedDao.HotUpdater updater = dao().hotUpdater()) {
-      updater.putStateDiffNode(checkpoint16.getRoot(), Bytes.of(3), Bytes.EMPTY, Bytes.EMPTY);
+      updater.putStateDiffNode(node15, meta15, Bytes.of(2, 2, 3), refs15);
       updater.commit();
     }
+    // A restart empties the base cache, which holds node 15's state
+    restartStorage();
     finalizeCheckpointOfEpoch(16);
-    assertThat(stateDiffNodeCount("anchor_repaired")).isEqualTo(1);
+    assertThat(stateDiffNodeCount("anchor_created_late")).isEqualTo(1);
     assertThat(stateDiffNode(checkpoint16.getRoot()).snapshot()).isTrue();
+    try (final KvStoreCombinedDao.HotUpdater updater = dao().hotUpdater()) {
+      updater.putStateDiffNode(node15, meta15, payload15, refs15);
+      updater.commit();
+    }
     final Set<Bytes32> forkBases = stateDiffReconstructionChain(checkpoint15.getRoot());
     assertThat(storedStateDiffNodeRoots()).containsAll(forkBases);
 
@@ -2163,6 +2273,111 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     assertStateDiffsVerify();
   }
 
+  @TestTemplate
+  public void stateDiffs_archiveIndexingSkipsARootWithoutMetadataAndStopsOnUndecodableMetadata(
+      final DatabaseContext context) throws IOException {
+    initialize(context, StateStorageMode.ARCHIVE);
+    chainBuilder.generateBlocksUpToSlot(spec.computeStartSlotAtEpoch(UInt64.valueOf(6)));
+    chainBuilder.streamBlocksAndStates(1).forEach(block -> addBlocks(block));
+    // A newly finalized block without metadata has no node, as most finalized blocks
+    final Bytes32 withoutNode = chainBuilder.getBlockAndStateAtSlot(9).getRoot();
+    assertThat(dao().getStateDiffNodeMeta(withoutNode)).isEmpty();
+
+    final SignedBlockAndState anchor2 = finalizeCheckpointOfEpoch(2);
+
+    // Skipped: the update commits, and the index names nodes only
+    assertThat(dao().getFinalizedCheckpoint().map(Checkpoint::getRoot)).contains(anchor2.getRoot());
+    assertThat(indexEntries())
+        .extracting(Map.Entry::getValue)
+        .contains(anchor2.getRoot())
+        .doesNotContain(withoutNode);
+
+    // A block that the next update finalizes has metadata that cannot be decoded: its state slot is
+    // unknown, so it cannot be indexed
+    final Bytes32 undecodable = chainBuilder.getBlockAndStateAtSlot(25).getRoot();
+    assertThat(dao().getStateDiffNodeMeta(undecodable)).isEmpty();
+    try (final KvStoreCombinedDao.HotUpdater updater = dao().hotUpdater()) {
+      updater.putStateDiffNode(undecodable, Bytes.of(3), Bytes.EMPTY, Bytes.EMPTY);
+      updater.commit();
+    }
+    final List<Map.Entry<UInt64, Bytes32>> index = indexEntries();
+    final SignedBlockAndState checkpoint4 = chainBuilder.getLatestBlockAndStateAtEpochBoundary(4);
+    final StorageUpdate update =
+        captureStorageUpdate(
+            transaction -> justifyAndFinalizeEpoch(UInt64.valueOf(4), checkpoint4, transaction));
+    assertThat(update.getFinalizedChildToParentMap()).containsKey(undecodable);
+
+    assertThatThrownBy(() -> database.update(update))
+        .isInstanceOf(DatabaseInconsistencyException.class)
+        .hasMessageContaining(
+            "Cannot index the state diff node of finalized block "
+                + undecodable
+                + " by slot: its metadata cannot be decoded")
+        .hasMessageContaining("verify-state-diffs");
+    // The persisted hot checkpoint does not advance and nothing is indexed. The batches of
+    // finalized blocks an archive writes before its hot transaction may have committed: not
+    // checked here
+    assertThat(dao().getFinalizedCheckpoint().map(Checkpoint::getRoot)).contains(anchor2.getRoot());
+    assertThat(indexEntries()).isEqualTo(index);
+  }
+
+  /**
+   * One update that writes the hot node of a block and finalizes that block. The node's one-block
+   * transactions do not make it: the anchor's hot node is written by the first transaction with a
+   * child of it in a later epoch, and a block's own transaction cannot finalize its parent. A
+   * transaction with several blocks, as tests make, or an update made by hand can. The hot node
+   * write diffs against its base's cached state and reads no link below it; the anchor's chain
+   * check then finds a lost link below the base and stops the update. The same damage with the
+   * anchor finalized alone, its node created late, gives a snapshot instead.
+   */
+  @TestTemplate
+  public void stateDiffs_anchorWrittenAsAHotNodeOfItsFinalizingUpdateStopsOnALostLinkBelowItsBase(
+      final DatabaseContext context) throws IOException {
+    initialize(context, StateStorageMode.PRUNE);
+    // Block 17 is the last block before the empty start slot of epoch 3, so it is the checkpoint
+    // block of epoch 3. Its child, at slot 33, is in epoch 4
+    chainBuilder.generateBlocksUpToSlot(17);
+    final SignedBlockAndState anchor = chainBuilder.getBlockAndStateAtSlot(17);
+    final SignedBlockAndState child = chainBuilder.generateBlockAtSlot(33);
+    addBlocks(chainBuilder.streamBlocksAndStates(1, 17).toList());
+    final Bytes32 node8 = chainBuilder.getBlockAndStateAtSlot(8).getRoot();
+    final Bytes32 node16 = chainBuilder.getBlockAndStateAtSlot(16).getRoot();
+    assertThat(dao().getStateDiffNodeMeta(anchor.getRoot())).isEmpty();
+    assertThat(stateDiffNode(node16).parentNodeRoot()).isEqualTo(node8);
+    // The link below node 16, the anchor's diff base, is lost; node 16's state stays cached
+    deleteStoredNodes(Set.of(node8));
+    final Checkpoint checkpoint = new Checkpoint(UInt64.valueOf(3), anchor.getRoot());
+
+    final StorageUpdate update =
+        captureStorageUpdate(
+            transaction -> {
+              transaction.putBlockAndState(
+                  child, List.of(), spec.calculateBlockCheckpoints(child.getState()));
+              justifyAndFinalizeEpoch(checkpoint.getEpoch(), anchor, transaction);
+            });
+    assertThat(update.getHotStates()).containsKey(anchor.getRoot());
+    assertThat(update.getFinalizedCheckpoint()).contains(checkpoint);
+
+    assertThatThrownBy(() -> database.update(update))
+        .isInstanceOf(DatabaseInconsistencyException.class)
+        .hasMessageContaining(
+            "Cannot finalize the state diff node of anchor "
+                + anchor.getRoot()
+                + ": node "
+                + node8
+                + " of its chain is broken, it is missing");
+    assertThat(dao().getFinalizedCheckpoint()).contains(genesisCheckpoint);
+    assertThat(dao().getStateDiffNodeMeta(anchor.getRoot())).isEmpty();
+
+    // Finalized without its child, the anchor's node is created late: the chain of its parent is
+    // walked first, and the anchor is written as a snapshot
+    restartStorage();
+    justifyAndFinalizeEpoch(checkpoint.getEpoch(), anchor);
+    assertThat(dao().getFinalizedCheckpoint()).contains(checkpoint);
+    assertThat(stateDiffNode(anchor.getRoot()).snapshot()).isTrue();
+    assertThat(database.getHotState(anchor.getRoot())).contains(anchor.getState());
+  }
+
   /**
    * Starts the database from the state of the block at the start slot of epoch 10 without its
    * block, as a checkpoint sync does when it is given the finalized state alone: the anchor's block
@@ -2297,6 +2512,27 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
   private static long verificationFailures(final StubMetricsSystem metrics) {
     return metrics.getCounterValue(
         TekuMetricCategory.STORAGE, "state_diff_verification_failures_total");
+  }
+
+  /**
+   * The storage update that committing a store transaction with {@code changes} sends, captured
+   * instead of written: the database is not written, and the store applies the transaction in
+   * memory as it does once it has sent an update. The caller applies the update with {@link
+   * Database#update}, then restarts the storage before it uses the store again.
+   */
+  private StorageUpdate captureStorageUpdate(final Consumer<StoreTransaction> changes) {
+    final AtomicReference<StorageUpdate> captured = new AtomicReference<>();
+    final StorageUpdateChannel channel = mock(StorageUpdateChannel.class);
+    when(channel.onStorageUpdate(any()))
+        .thenAnswer(
+            invocation -> {
+              captured.set(invocation.getArgument(0));
+              return SafeFuture.completedFuture(UpdateResult.EMPTY);
+            });
+    final StoreTransaction transaction = recentChainData.getStore().startTransaction(channel);
+    changes.accept(transaction);
+    commit(transaction);
+    return Optional.ofNullable(captured.get()).orElseThrow();
   }
 
   /** Justifies and finalizes the checkpoint block of {@code epoch}, and returns it. */
