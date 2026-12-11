@@ -288,6 +288,35 @@ public class LightClientUtilTest {
   }
 
   @TestTemplate
+  public void
+      createLightClientUpdate_shouldUseGenesisHeaderWhenGenesisBlockIsFinalizedCheckpoint() {
+    // With empty epochs after genesis, a later epoch's checkpoint is the genesis block itself
+    final SignedBeaconBlock genesisBlock = dataStructureUtil.randomSignedBeaconBlock(0);
+    final SignedBlockAndState attested =
+        blockWithPostState(
+            2,
+            dataStructureUtil.randomBytes32(),
+            Optional.of(new Checkpoint(UInt64.valueOf(2), genesisBlock.getRoot())));
+    final SignedBlockAndState signature = blockWithPostState(3, attested.getBlock().getRoot());
+
+    final LightClientUpdate update =
+        lightClientUtil.createLightClientUpdate(
+            signature.getState(),
+            signature.getBlock(),
+            attested.getState(),
+            attested.getBlock(),
+            Optional.of(genesisBlock));
+
+    assertHeaderMatchesBlock(update.getFinalizedHeader(), genesisBlock);
+
+    assertProofReconstructsStateRoot(
+        attested.getState(),
+        genesisBlock.getRoot(),
+        update.getFinalityBranch(),
+        finalizedRootGIndex(attested.getState()));
+  }
+
+  @TestTemplate
   public void createLightClientUpdate_shouldRejectStateThatIsNotThePostStateOfTheBlock() {
     final SignedBlockAndState attested = blockWithPostState(1, dataStructureUtil.randomBytes32());
     final SignedBlockAndState signature = blockWithPostState(2, attested.getBlock().getRoot());

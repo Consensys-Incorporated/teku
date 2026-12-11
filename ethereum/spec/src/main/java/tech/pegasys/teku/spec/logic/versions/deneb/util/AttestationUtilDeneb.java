@@ -50,6 +50,9 @@ public class AttestationUtilDeneb extends AttestationUtilPhase0 {
       final UInt64 genesisTimeSeconds,
       final UInt64 currentTimeMillis) {
     final UInt64 attestationSlot = attestation.getData().getSlot();
+    if (isSlotBeyondFutureSlotAllowance(attestationSlot, genesisTimeSeconds, currentTimeMillis)) {
+      return Optional.of(SlotInclusionGossipValidationResult.IGNORE);
+    }
     if (isAttestationSlotAfterCurrentTime(attestationSlot, genesisTimeSeconds, currentTimeMillis)) {
       return Optional.of(
           isFromFarFuture(attestation, genesisTimeSeconds, currentTimeMillis)

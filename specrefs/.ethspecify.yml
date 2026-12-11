@@ -1,4 +1,4 @@
-version: v1.7.0-beta.5
+version: v1.7.0-beta.6
 style: full
 
 specrefs:
@@ -14,9 +14,7 @@ specrefs:
     - presets.yml
 
   exceptions:
-    configs:
-      # Not implemented: heze
-      - MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS#heze
+    configs: []
 
     constants:
       # Not defined as a constant, unnecessary
@@ -32,6 +30,10 @@ specrefs:
       - PTC_TIMELINESS_INDEX#gloas
       - NUM_BLOCK_TIMELINESS_DEADLINES#gloas
       - ATTESTATION_TIMELINESS_INDEX#gloas
+
+      # Not implemented: heze
+      - BUILDER_PQ_REGISTRATION_REQUEST_TYPE#heze
+      - VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE#heze
 
     containers:
       # Not defined, unnecessary
@@ -59,9 +61,15 @@ specrefs:
       - BeaconState#heze
       - ExecutionPayloadBid#heze
       - SignedExecutionPayloadBid#heze
-      - InclusionListBits#heze
-      - InclusionListCommittee#heze
-      - SignedInclusionLists#heze
+      - BuilderPQRegistration#heze
+      - BuilderPQRegistrationRequest#heze
+      - BuilderPQRegistrationRequests#heze
+      - BuilderPQRegistrations#heze
+      - ExecutionRequests#heze
+      - ValidatorPQRegistration#heze
+      - ValidatorPQRegistrationRequest#heze
+      - ValidatorPQRegistrationRequests#heze
+      - ValidatorPQRegistrations#heze
 
       # alpha.14 promoted pyspec List/Vector/BitList/BitVector/ByteList/Progressive*
       # type aliases to named ssz_objects. Teku models these as generic SSZ schema
@@ -200,10 +208,7 @@ specrefs:
       - Seen#heze
 
       # Not implemented: heze
-      - GetInclusionListResponse#heze
-      - InclusionListStore#heze
       - PayloadAttributes#heze
-      - InclusionListEntry#heze
 
     functions:
       # Unnecessary
@@ -287,35 +292,27 @@ specrefs:
 
       # Not implemented: heze
       - get_forkchoice_store#heze
-      - get_inclusion_list_bits#heze
-      - get_inclusion_list_committee#heze
-      - get_inclusion_list_committee_assignment#heze
-      - get_inclusion_list_signature#heze
-      - get_inclusion_list_store#heze
-      - get_inclusion_list_transactions#heze
-      - is_inclusion_list_bits_inclusive#heze
-      - is_payload_inclusion_list_satisfied#heze
-      - is_valid_inclusion_list_signature#heze
       - on_execution_payload_envelope#heze
-      - on_inclusion_list#heze
       - prepare_execution_payload#heze
       - process_block#heze
       - process_epoch#heze
-      - process_inclusion_list#heze
       - process_operations#heze
-      - record_payload_inclusion_list_satisfaction#heze
       - should_extend_payload#heze
       - upgrade_to_heze#heze
-      - get_inclusion_list_due_ms#heze
-      - get_signed_inclusion_list#heze
       - validate_execution_payload_bid_gossip#heze
-      - validate_inclusion_list_gossip#heze
-      - verify_block_body_operation_limits#heze
+      - apply_parent_execution_payload#heze
+      - get_execution_requests#heze
+      - get_execution_requests_list#heze
+      - initiate_builder_exit#heze
+      - initiate_validator_consolidation#heze
+      - initiate_validator_exit#heze
+      - process_builder_pq_registration_request#heze
+      - process_parent_execution_payload#heze
+      - process_validator_pq_registration_request#heze
+      - remove_builder_pq_registration#heze
+      - remove_validator_pq_registration#heze
 
     presets:
-      # Not implemented yet: EIP-7688 progressive SSZ sizing work
-      - MAX_ATTESTER_SLASHING_SIZE#gloas
-      - MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE#gloas
-      - MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE#gloas
-      - MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_HEZE#heze
-      - MAX_SIGNED_INCLUSION_LIST_SIZE#heze
+      # Not implemented: heze
+      - MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
+      - MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze

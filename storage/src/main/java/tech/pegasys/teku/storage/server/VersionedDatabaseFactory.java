@@ -39,6 +39,7 @@ import tech.pegasys.teku.storage.server.leveldb.LevelDbDatabaseFactory;
 import tech.pegasys.teku.storage.server.metadata.V5DatabaseMetadata;
 import tech.pegasys.teku.storage.server.metadata.V6DatabaseMetadata;
 import tech.pegasys.teku.storage.server.network.DatabaseNetwork;
+import tech.pegasys.teku.storage.server.network.EphemeryException;
 import tech.pegasys.teku.storage.server.noop.NoOpDatabase;
 import tech.pegasys.teku.storage.server.rocksdb.RocksDbDatabaseFactory;
 
@@ -106,6 +107,7 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
   @Override
   public Database createDatabase() {
     LOG.info("Beacon data directory set to: {}", dataDirectory.getAbsolutePath());
+    checkEphemeryPeriod();
     validateDataPaths();
     final DatabaseVersion dbVersion = getDatabaseVersion();
     createDirectories(dbVersion);
@@ -399,6 +401,29 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
 
   private File getNetworkFile() {
     return dataDirectory.toPath().resolve(NETWORK_FILENAME).toFile();
+  }
+
+  /**
+   * An Ephemery database from an earlier period is reset whatever state it is in, including the
+   * state a reset that stopped part way leaves: a database directory without its version file,
+   * which {@link #validateDataPaths()} refuses. So the period is checked first.
+   *
+   * @throws EphemeryException if the database is from an earlier Ephemery period
+   */
+  private void checkEphemeryPeriod() {
+    if (!maybeNetwork.equals(Optional.of(Eth2Network.EPHEMERY)) || !getNetworkFile().exists()) {
+      return;
+    }
+    try {
+      DatabaseNetwork.init(
+          getNetworkFile(),
+          spec.getGenesisSpecConfig().getGenesisForkVersion(),
+          eth1Address,
+          spec.getGenesisSpecConfig().getDepositChainId(),
+          maybeNetwork);
+    } catch (final IOException e) {
+      throw DatabaseStorageException.unrecoverable("Failed to read configuration file", e);
+    }
   }
 
   private void validateDataPaths() {

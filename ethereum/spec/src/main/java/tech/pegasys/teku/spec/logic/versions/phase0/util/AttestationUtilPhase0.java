@@ -53,6 +53,9 @@ public class AttestationUtilPhase0 extends AttestationUtil {
   public Optional<SlotInclusionGossipValidationResult> performSlotInclusionGossipValidation(
       final Attestation attestation, final UInt64 genesisTime, final UInt64 currentTimeMillis) {
     final UInt64 attestationSlot = attestation.getData().getSlot();
+    if (isSlotBeyondFutureSlotAllowance(attestationSlot, genesisTime, currentTimeMillis)) {
+      return Optional.of(SlotInclusionGossipValidationResult.IGNORE);
+    }
     if (isCurrentTimeAfterAttestationPropagationSlotRange(
             attestationSlot, genesisTime, currentTimeMillis)
         || isFromFarFuture(attestation, genesisTime, currentTimeMillis)) {
@@ -82,6 +85,20 @@ public class AttestationUtilPhase0 extends AttestationUtil {
       final AttestationData attestationData, final Optional<UInt64> maybeBlockSlot) {
     // No payload status before Gloas
     return AttestationValidationResult.VALID;
+  }
+
+  /**
+   * Compares slots rather than slot start times, so that a slot whose start time does not fit in a
+   * uint64 is ignored instead of overflowing. Any slot this catches is also caught by {@link
+   * #isFromFarFuture}, which computes times and so must only run after this check.
+   */
+  protected boolean isSlotBeyondFutureSlotAllowance(
+      final UInt64 slot, final UInt64 genesisTime, final UInt64 currentTimeMillis) {
+    final UInt64 maxCurrentSlot =
+        miscHelpers.computeSlotAtTimeMillis(
+            secondsToMillis(genesisTime),
+            currentTimeMillis.plus(specConfig.getMaximumGossipClockDisparity()));
+    return slot.isGreaterThan(maxCurrentSlot.plus(MAX_FUTURE_SLOT_ALLOWANCE));
   }
 
   protected boolean isFromFarFuture(
