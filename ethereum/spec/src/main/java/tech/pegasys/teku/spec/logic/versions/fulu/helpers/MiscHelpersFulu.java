@@ -231,11 +231,10 @@ public class MiscHelpersFulu extends MiscHelpersElectra {
 
   public UInt64 getValidatorsCustodyRequirement(
       final BeaconState state, final Set<UInt64> validatorIndices) {
-    final int validatorCount = state.getValidators().size();
     final UInt64 totalNodeBalance =
         validatorIndices.stream()
             // An index not yet in the state (e.g. a deposit that is not finalized) adds no balance
-            .filter(validatorIndex -> validatorIndex.isLessThan(validatorCount))
+            .filter(validatorIndex -> validatorIndex.isLessThan(state.getValidators().size()))
             .map(
                 proposerIndex -> {
                   final Validator validator = state.getValidators().get(proposerIndex.intValue());
