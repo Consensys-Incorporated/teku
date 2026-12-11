@@ -221,6 +221,8 @@ public class AggregateTracker {
   private final AtomicLong queuedFrameBytes = new AtomicLong();
   // Whether the event thread was asked to drain the queues, and has not finished doing so
   private final AtomicBoolean draining = new AtomicBoolean();
+  // Whether the event thread did not take the last drain it was asked for
+  private final AtomicBoolean drainRefused = new AtomicBoolean();
 
   // Each change of subscription waits for the one before, as Waggle refuses a second subscription
   // to a topic
@@ -415,42 +417,62 @@ public class AggregateTracker {
 
   /**
    * Has the event thread drain the queues, unless it was asked to and is not done: so no more than
-   * one such task waits for it at any time, and it has no reason to refuse one.
+   * one such task waits for it at any time, and it has no reason to refuse one. Should it not take
+   * the task all the same, as when it cannot start a thread, what waits is left to the next event,
+   * which asks again.
    */
   private void drainOnEventThread() {
-    if (draining.compareAndSet(false, true)) {
-      eventThread.execute(this::drain);
+    if (!draining.compareAndSet(false, true)) {
+      return;
     }
+    eventThread
+        .execute(
+            () -> {
+              drain();
+              return null;
+            })
+        .finish(
+            error -> {
+              draining.set(false);
+              // Once, not for every event until the event thread takes one again
+              if (drainRefused.compareAndSet(false, true)) {
+                LOG.warn(
+                    "The event thread of the Waggle aggregate tracker took no events, they wait"
+                        + " for the next one",
+                    error);
+              }
+            });
   }
 
   /**
-   * Handles what waits, the tracker's own events before the frames. An event that fails does not
-   * keep the others from being handled: the first failure is thrown once nothing waits.
+   * Handles what waits, the tracker's own events before the frames. An event that fails is reported
+   * as an uncaught exception of the event thread, and the ones after it are handled all the same.
+   *
+   * <p>Nothing more is handled once the event thread is interrupted, which is how its runner stops
+   * it: the chain and the network are then stopping too, and what waits is of no use any more.
    */
   private void drain() {
-    RuntimeException failure = null;
+    drainRefused.set(false);
+    final Thread thread = Thread.currentThread();
     do {
       try {
-        for (Runnable event = nextEvent(); event != null; event = nextEvent()) {
+        while (!thread.isInterrupted()) {
+          final Runnable event = nextEvent();
+          if (event == null) {
+            break;
+          }
           try {
             event.run();
             afterEvent();
-          } catch (final RuntimeException e) {
-            if (failure == null) {
-              failure = e;
-            } else {
-              failure.addSuppressed(e);
-            }
+          } catch (final Throwable failure) {
+            SafeFuture.failedFuture(failure).finishStackTrace();
           }
         }
       } finally {
         draining.set(false);
       }
       // An event queued after the last look, by a thread that saw the queues being drained
-    } while (hasEvents() && draining.compareAndSet(false, true));
-    if (failure != null) {
-      throw failure;
-    }
+    } while (!thread.isInterrupted() && hasEvents() && draining.compareAndSet(false, true));
   }
 
   private boolean hasEvents() {

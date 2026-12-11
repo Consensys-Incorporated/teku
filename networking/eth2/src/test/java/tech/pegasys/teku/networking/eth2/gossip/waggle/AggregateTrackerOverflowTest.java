@@ -22,6 +22,7 @@ import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.SLOT;
 import static tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks.TOTAL_PROOF_CHUNKS;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.IntStream;
@@ -29,6 +30,8 @@ import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import tech.pegasys.teku.infrastructure.async.AsyncRunnerFactory;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -217,15 +220,7 @@ class AggregateTrackerOverflowTest {
   void theTrackersOwnEventsAreHandledBeforeTheFramesThatWait() {
     final TestAggregate ours = network.util.aggregate(SLOT, AGGREGATOR.plus(1), PROOF_SIZE, 3);
     eventThread.setBusy(true);
-    IntStream.range(0, TOTAL_PROOF_CHUNKS)
-        .forEach(
-            i ->
-                network.queue(
-                    peer1,
-                    us,
-                    aggregate.id(),
-                    Optional.empty(),
-                    Optional.of(network.util.piece(aggregate, i, i == 0))));
+    queueAllPieces(peer1, aggregate);
     deliverAll();
     node.tracker.publish(ours.signedHeader(), ours.proof());
     catchUp();
@@ -280,31 +275,80 @@ class AggregateTrackerOverflowTest {
     assertThat(node.penalties).isEmpty();
   }
 
-  @Test
-  void anEventThatFailsDoesNotKeepTheOthersFromBeingHandled() {
-    final TestAggregate other = network.util.aggregate(SLOT, AGGREGATOR.plus(1), PROOF_SIZE, 3);
-    node.chain.failImportsWith(new IllegalStateException("Unable to import"));
+  // ---- Events that fail, and an event thread that does not take them
+  // -----------------------------
+
+  static Stream<Throwable> failures() {
+    return Stream.of(new IllegalStateException("Unable to import"), new AssertionError("Broken"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("failures")
+  void anEventThatFailsIsReportedAtOnceAndTheOnesAfterItAreHandled(final Throwable failure) {
+    final TestAggregate second = network.util.aggregate(SLOT, AGGREGATOR.plus(1), PROOF_SIZE, 3);
+    final TestAggregate third = network.util.aggregate(SLOT, AGGREGATOR.plus(2), PROOF_SIZE, 4);
+    // What was reported by the time each import started
+    final List<Integer> reportedBefore = new ArrayList<>();
+    node.chain.setOnImport(
+        () -> {
+          reportedBefore.add(eventThread.getReported().size());
+          throwUnchecked(failure);
+        });
     eventThread.setBusy(true);
-    IntStream.range(0, TOTAL_PROOF_CHUNKS)
-        .forEach(
-            i ->
-                network.queue(
-                    peer1,
-                    us,
-                    aggregate.id(),
-                    Optional.empty(),
-                    Optional.of(network.util.piece(aggregate, i, i == 0))));
+    queueAllPieces(peer1, aggregate);
+    queueAllPieces(peer2, second);
+    network.queue(
+        peer3, us, third.id(), Optional.of(network.util.metadata(bits(0), 0)), Optional.empty());
+    deliverAll();
+
+    assertThatThrownBy(this::catchUp).isSameAs(failure);
+
+    // Each failure on its own, the first before the second import started
+    assertThat(eventThread.getReported()).containsExactly(failure, failure);
+    assertThat(reportedBefore).containsExactly(0, 1);
+    assertThat(failure.getSuppressed()).isEmpty();
+    // The frames after the ones whose handling failed, and whatever arrives from then on
+    assertThat(node.tracker.isTracking(third.id())).isTrue();
+    network.send(
+        peer1, us, third.id(), Optional.of(network.util.metadata(bits(1), 0)), Optional.empty());
+    assertThat(node.tracker.hasPeerEntry(third.id(), peer1)).isTrue();
+  }
+
+  @Test
+  void eventsTheEventThreadDidNotTakeAreHandledWithTheNextOne() {
+    eventThread.refuseNext();
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+
+    assertThat(eventThread.getRefused()).isEqualTo(1);
+    assertThat(node.listener.events).isEmpty();
+
+    // Any event has the event thread asked again, for everything that waits
+    announce(peer1, allChunks(), 0);
+
+    assertThat(eventThread.getRefused()).isEqualTo(1);
+    assertThat(node.listener.events).containsExactly(new Event("published", aggregate.id(), ""));
+    assertThat(node.tracker.hasPeerEntry(aggregate.id(), peer1)).isTrue();
+  }
+
+  @Test
+  void nothingMoreIsHandledOnceTheEventThreadIsInterrupted() {
+    final TestAggregate other = network.util.aggregate(SLOT, AGGREGATOR.plus(1), PROOF_SIZE, 3);
+    // The runner of the event thread stops it while it imports the aggregate
+    node.chain.setOnImport(() -> Thread.currentThread().interrupt());
+    eventThread.setBusy(true);
+    queueAllPieces(peer1, aggregate);
     network.queue(
         peer2, us, other.id(), Optional.of(network.util.metadata(bits(0), 0)), Optional.empty());
     deliverAll();
+    try {
+      catchUp();
 
-    assertThatThrownBy(this::catchUp).hasMessage("Unable to import");
-
-    // The frame after the one whose handling failed, and whatever arrives from then on
-    assertThat(node.tracker.isTracking(other.id())).isTrue();
-    network.send(
-        peer3, us, other.id(), Optional.of(network.util.metadata(bits(1), 0)), Optional.empty());
-    assertThat(node.tracker.hasPeerEntry(other.id(), peer3)).isTrue();
+      assertThat(node.chain.getImported()).hasSize(1);
+      assertThat(node.tracker.isTracking(other.id())).isFalse();
+    } finally {
+      assertThat(Thread.interrupted()).isTrue();
+    }
   }
 
   // ---- Helpers ----------------------------------------------------------------------------------
@@ -334,6 +378,25 @@ class AggregateTrackerOverflowTest {
       // Until every frame of the flood is delivered
     }
     assertThat(node.listener.framesShed).isPositive();
+  }
+
+  private void queueAllPieces(final NodeId from, final TestAggregate target) {
+    IntStream.range(0, TOTAL_PROOF_CHUNKS)
+        .forEach(
+            i ->
+                network.queue(
+                    from,
+                    us,
+                    target.id(),
+                    Optional.empty(),
+                    Optional.of(network.util.piece(target, i, i == 0))));
+  }
+
+  private static void throwUnchecked(final Throwable failure) {
+    if (failure instanceof Error error) {
+      throw error;
+    }
+    throw (RuntimeException) failure;
   }
 
   private void deliverAll() {

@@ -42,7 +42,7 @@ class FakeAggregateTrackerChain implements AggregateTrackerChain {
       __ -> SafeFuture.completedFuture(InternalValidationResult.ACCEPT);
   private InternalValidationResult importResult = InternalValidationResult.ACCEPT;
   private Optional<SafeFuture<InternalValidationResult>> pendingImport = Optional.empty();
-  private Optional<RuntimeException> importFailure = Optional.empty();
+  private Runnable onImport = () -> {};
   private Bytes4 forkDigest = FORK_DIGEST;
   private final List<UInt64> statesPrepared = new ArrayList<>();
   private Function<UInt64, SafeFuture<Void>> statePreparation = __ -> SafeFuture.COMPLETE;
@@ -74,9 +74,9 @@ class FakeAggregateTrackerChain implements AggregateTrackerChain {
     this.pendingImport = Optional.of(pendingImport);
   }
 
-  /** The imports from now on fail outright. */
-  void failImportsWith(final RuntimeException importFailure) {
-    this.importFailure = Optional.of(importFailure);
+  /** Run when an aggregate is handed over for import, before anything else: it may throw. */
+  void setOnImport(final Runnable onImport) {
+    this.onImport = onImport;
   }
 
   void setForkDigest(final Bytes4 forkDigest) {
@@ -135,9 +135,7 @@ class FakeAggregateTrackerChain implements AggregateTrackerChain {
       final SignedAggregateHeader signedHeader,
       final Bytes proof,
       final PqMeasurement.WaggleTracking tracking) {
-    if (importFailure.isPresent()) {
-      throw importFailure.get();
-    }
+    onImport.run();
     tracking.received();
     imported.add(new Imported(signedHeader, proof));
     if (importResult.isAccept()) {

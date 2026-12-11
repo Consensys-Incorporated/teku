@@ -16,113 +16,246 @@ package tech.pegasys.teku.networking.eth2.gossip.waggle;
 import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.AGGREGATOR;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.SLOT;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.SLOT_MILLIS;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.AsyncRunnerFactory;
+import tech.pegasys.teku.infrastructure.async.ExceptionThrowingFutureSupplier;
 import tech.pegasys.teku.infrastructure.async.MetricTrackingExecutorFactory;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.eventthread.AsyncRunnerEventThread;
+import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.TestAggregate;
-import tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.Node;
+import tech.pegasys.teku.networking.p2p.mock.MockNodeId;
 import tech.pegasys.teku.networking.p2p.peer.NodeId;
+import tech.pegasys.teku.networking.p2p.waggle.WaggleNetwork;
+import tech.pegasys.teku.networking.p2p.waggle.WaggleSubscriptionListener;
+import tech.pegasys.teku.networking.p2p.waggle.WaggleTopicHandler;
+import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
+import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
-/** A tracker on the event thread production gives it, with its executor and that one's queue. */
+/**
+ * A tracker on the event thread production gives it, with its executor and that one's queue. The
+ * test delivers frames on its own thread, as Waggle does on its own, so everything the tracker is
+ * given here is safe to use from two threads, and the tracker is only read on its event thread.
+ */
 class AggregateTrackerEventThreadTest {
   private static final String EVENT_THREAD_NAME = "pq_aggregate_waggle_test";
+  private static final Bytes4 FORK_DIGEST = Bytes4.fromHexString("0x01020304");
   private static final int PROOF_SIZE = 6_400;
   // 2 kB per chunk, so that the frames of the flood are more than a tracker lets wait
   private static final int FLOOD_PROOF_SIZE = 128_000;
   // More than the queue of the event thread holds tasks
   private static final int FLOOD_FRAMES = AsyncRunnerFactory.DEFAULT_MAX_QUEUE_SIZE + 500;
 
+  private final Spec spec = TestSpecFactory.createMainnetPq();
+  private final ProofBroadcastTestUtil util = new ProofBroadcastTestUtil(spec);
   private final StubMetricsSystem metricsSystem = new StubMetricsSystem();
   private final AsyncRunnerFactory asyncRunnerFactory =
       AsyncRunnerFactory.createDefault(new MetricTrackingExecutorFactory(metricsSystem));
   private final AsyncRunnerEventThread eventThread =
       new AsyncRunnerEventThread(EVENT_THREAD_NAME, asyncRunnerFactory);
-  private final TrackerTestNetwork network = new TrackerTestNetwork();
+
+  private final AtomicReference<WaggleTopicHandler> handler = new AtomicReference<>();
+  private final AtomicInteger framesShed = new AtomicInteger();
+  private final CountDownLatch checking = new CountDownLatch(1);
+  private final CountDownLatch checked = new CountDownLatch(1);
+
+  /** No peer ever subscribes, so nothing is sent. */
+  private final WaggleNetwork network =
+      new WaggleNetwork() {
+        @Override
+        public SafeFuture<Void> subscribe(final String topic, final WaggleTopicHandler handler) {
+          AggregateTrackerEventThreadTest.this.handler.set(handler);
+          return SafeFuture.COMPLETE;
+        }
+
+        @Override
+        public SafeFuture<Void> unsubscribe(final String topic) {
+          return SafeFuture.COMPLETE;
+        }
+
+        @Override
+        public SafeFuture<Void> send(
+            final String topic,
+            final NodeId peer,
+            final Bytes objectId,
+            final Optional<Bytes> metadata,
+            final Optional<Bytes> pieces) {
+          return SafeFuture.COMPLETE;
+        }
+
+        @Override
+        public SafeFuture<Set<NodeId>> getSubscribers(final String topic) {
+          return SafeFuture.completedFuture(Set.of());
+        }
+
+        @Override
+        public void addSubscriptionListener(final WaggleSubscriptionListener listener) {}
+
+        @Override
+        public void removeSubscriptionListener(final WaggleSubscriptionListener listener) {}
+      };
+
+  /** The check of a header keeps the event thread busy until the test lets it end. */
+  private final AggregateTrackerChain chain =
+      new AggregateTrackerChain() {
+        @Override
+        public boolean isEligibleAggregator(final UInt64 slot, final UInt64 aggregatorIndex) {
+          return true;
+        }
+
+        @Override
+        public SafeFuture<Void> prepareState(final UInt64 epoch) {
+          return SafeFuture.COMPLETE;
+        }
+
+        @Override
+        public Bytes4 getForkDigest(final UInt64 epoch) {
+          return FORK_DIGEST;
+        }
+
+        @Override
+        public boolean isSupersetKnown(final AttestationPq aggregate) {
+          return false;
+        }
+
+        @Override
+        public SafeFuture<InternalValidationResult> validateHeader(
+            final SignedAggregateHeader signedHeader) {
+          checking.countDown();
+          try {
+            return checked.await(30, TimeUnit.SECONDS)
+                ? SafeFuture.completedFuture(InternalValidationResult.ACCEPT)
+                : SafeFuture.failedFuture(new IllegalStateException("The check was not ended"));
+          } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return SafeFuture.failedFuture(e);
+          }
+        }
+
+        @Override
+        public SafeFuture<InternalValidationResult> importAggregate(
+            final SignedAggregateHeader signedHeader,
+            final Bytes proof,
+            final PqMeasurement.WaggleTracking tracking) {
+          return SafeFuture.completedFuture(InternalValidationResult.ACCEPT);
+        }
+      };
+
+  /** No timer ever goes off. */
+  private final AsyncRunner timers =
+      new AsyncRunner() {
+        @Override
+        public <U> SafeFuture<U> runAsync(final ExceptionThrowingFutureSupplier<U> action) {
+          return new SafeFuture<>();
+        }
+
+        @Override
+        public <U> SafeFuture<U> runAfterDelay(
+            final ExceptionThrowingFutureSupplier<U> action, final Duration delay) {
+          return new SafeFuture<>();
+        }
+
+        @Override
+        public void shutdown() {}
+      };
+
+  private final AggregateTracker tracker =
+      new AggregateTracker(
+          spec,
+          UInt64.ZERO,
+          FORK_DIGEST,
+          network,
+          chain,
+          (peer, penalty) -> {},
+          StubTimeProvider.withTimeInMillis(SLOT.longValue() * SLOT_MILLIS + 1_000),
+          timers,
+          eventThread,
+          new Random(1),
+          new AggregateTrackerListener() {
+            @Override
+            public void onFrameShed() {
+              framesShed.incrementAndGet();
+            }
+          });
 
   @AfterEach
   void tearDown() {
+    checked.countDown();
     asyncRunnerFactory.shutdown();
   }
 
   @Test
   void aFloodOfFramesIsNotReportedToTheThreadThatDeliversThem() throws Exception {
-    final Node node = network.addNode(0, 1, eventThread, () -> {});
-    final NodeId peer = network.addPuppet(1);
-    network.connect(node.id, peer);
-    final TestAggregate aggregate = network.util.aggregate(SLOT, AGGREGATOR, PROOF_SIZE, 1);
+    final NodeId peer = new MockNodeId(1);
+    final TestAggregate aggregate = util.aggregate(SLOT, AGGREGATOR, PROOF_SIZE, 1);
     final TestAggregate stale =
-        network.util.aggregate(
-            UInt64.valueOf(SLOT.longValue() - 3), AGGREGATOR, FLOOD_PROOF_SIZE, 2);
-    final Bytes floodPiece = network.util.piece(stale, 0, false);
+        util.aggregate(UInt64.valueOf(SLOT.longValue() - 3), AGGREGATOR, FLOOD_PROOF_SIZE, 2);
+    final Bytes staleId = stale.id().sszSerialize();
+    final Optional<Bytes> floodPiece = Optional.of(util.piece(stale, 0, false));
+    assertThat(tracker.subscribe()).succeedsWithin(Duration.ofSeconds(30));
 
-    // The event thread is kept busy by the check of a header
-    final CountDownLatch checking = new CountDownLatch(1);
-    final CountDownLatch checked = new CountDownLatch(1);
-    node.chain.setHeaderCheck(
-        __ -> {
-          checking.countDown();
-          try {
-            assertThat(checked.await(30, TimeUnit.SECONDS)).isTrue();
-          } catch (final InterruptedException e) {
-            throw new IllegalStateException(e);
-          }
-          return SafeFuture.completedFuture(InternalValidationResult.ACCEPT);
-        });
-    network.send(
-        peer,
-        node.id,
-        aggregate.id(),
-        Optional.empty(),
-        Optional.of(network.util.piece(aggregate, 0, true)));
+    // The event thread is kept busy by the check of the header this piece brings
+    handler
+        .get()
+        .onMessage(
+            peer,
+            aggregate.id().sszSerialize(),
+            Optional.empty(),
+            Optional.of(util.piece(aggregate, 0, true)));
     assertThat(checking.await(30, TimeUnit.SECONDS)).isTrue();
 
     final List<Throwable> reported = new CopyOnWriteArrayList<>();
     final Thread deliverer = Thread.currentThread();
-    final Thread.UncaughtExceptionHandler handler = deliverer.getUncaughtExceptionHandler();
+    final Thread.UncaughtExceptionHandler uncaughtExceptionHandler =
+        deliverer.getUncaughtExceptionHandler();
     deliverer.setUncaughtExceptionHandler((thread, error) -> reported.add(error));
     try {
       for (int i = 0; i < FLOOD_FRAMES; i++) {
-        network.queue(peer, node.id, stale.id(), Optional.empty(), Optional.of(floodPiece));
-      }
-      while (network.hub.deliverNext(peer, node.id).isPresent()) {
-        // Until every frame of the flood is delivered
+        handler.get().onMessage(peer, staleId, Optional.empty(), floodPiece);
       }
     } finally {
-      deliverer.setUncaughtExceptionHandler(handler);
+      deliverer.setUncaughtExceptionHandler(uncaughtExceptionHandler);
     }
     checked.countDown();
-    // Until the event thread has handled what waited for it
-    assertThat(eventThread.execute(() -> null)).succeedsWithin(Duration.ofSeconds(30));
 
+    // Read on the event thread, once it has handled what waited for it
+    assertThat(eventThread.execute(() -> tracker.holdsHeader(aggregate.id())))
+        .succeedsWithin(Duration.ofSeconds(30))
+        // The result of the check came while the frames waited
+        .isEqualTo(true);
     // The thread that delivers the frames is told nothing: the frames that do not fit are counted
     assertThat(reported).isEmpty();
     final long frameBytes =
-        AggregateTracker.QUEUED_FRAME_OVERHEAD_BYTES
-            + stale.id().sszSerialize().size()
-            + floodPiece.size();
-    assertThat(node.listener.framesShed)
-        .isEqualTo(FLOOD_FRAMES - (int) (AggregateTracker.MAX_QUEUED_FRAME_BYTES / frameBytes));
+        AggregateTracker.QUEUED_FRAME_OVERHEAD_BYTES + staleId.size() + floodPiece.get().size();
+    assertThat(framesShed)
+        .hasValue(FLOOD_FRAMES - (int) (AggregateTracker.MAX_QUEUED_FRAME_BYTES / frameBytes));
     // The event thread was only asked to drain what waits, which it never refuses
     assertThat(
             metricsSystem.getLabelledCounterValue(
                 TekuMetricCategory.EXECUTOR, "rejected_execution_total", EVENT_THREAD_NAME))
         .isZero();
-    // The result of the check came while the frames waited
-    assertThat(node.tracker.holdsHeader(aggregate.id())).isTrue();
   }
 }
