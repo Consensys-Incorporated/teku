@@ -190,12 +190,14 @@ final class TrackedAggregate {
     void add(
         final NodeId peer,
         final Optional<SignedAggregateHeader> signedHeader,
-        final ProofChunk chunk) {
+        final ProofChunk chunk,
+        final long arrivedAt) {
       final boolean keepsHeaderOfPeer =
           pending.stream()
               .anyMatch(piece -> piece.peer().equals(peer) && piece.signedHeader().isPresent());
       pending.add(
-          new PendingPiece(peer, keepsHeaderOfPeer ? Optional.empty() : signedHeader, chunk));
+          new PendingPiece(
+              peer, keepsHeaderOfPeer ? Optional.empty() : signedHeader, chunk, arrivedAt));
     }
   }
 
@@ -203,11 +205,15 @@ final class TrackedAggregate {
   record Held(SignedAggregateHeader signedHeader) implements HeaderState {}
 
   /**
-   * A piece that waits for a header check. Its chunk is valid if the header is. Its own header, if
-   * it brought one, is checked instead of the one being checked, if that one fails.
+   * A piece that waits for a header check since its frame arrived, at {@code arrivedAt}. Its chunk
+   * is valid if the header is. Its own header, if it brought one, is checked instead of the one
+   * being checked, if that one fails.
    */
   record PendingPiece(
-      NodeId peer, Optional<SignedAggregateHeader> signedHeader, ProofChunk chunk) {}
+      NodeId peer,
+      Optional<SignedAggregateHeader> signedHeader,
+      ProofChunk chunk,
+      long arrivedAt) {}
 
   static final class ChunkState {
     /** Set once valid: we only keep chunks verified against the header we hold. */
@@ -625,9 +631,10 @@ final class TrackedAggregate {
   /**
    * When the tracker is to wake up for this aggregate after {@code now} if nothing else happens,
    * {@link #NEVER} if it need not: to announce news that is held back, to check a header again, to
-   * push chunks again, or to request chunks.
+   * push chunks again, or to request chunks. The frames that arrived before {@code handledUpTo} are
+   * all handled.
    */
-  long nextWake(final long now) {
+  long nextWake(final long now, final long handledUpTo) {
     long wake = NEVER;
     if (announcementPending && !isAnnouncementDue(now)) {
       wake = announcementDueAt();
@@ -638,7 +645,7 @@ final class TrackedAggregate {
     if (pushRetry != 0) {
       wake = earliest(wake, pushRetryAt);
     }
-    return earliest(wake, nextRequestAt(now));
+    return earliest(wake, nextRequestAt(now, handledUpTo));
   }
 
   private static long earliest(final long a, final long b) {
@@ -660,9 +667,11 @@ final class TrackedAggregate {
    * Once {@code REQUEST_DELAY} passed, and from then on whenever a request times out or is to be
    * tried again, or, while we hold no header, a peer is no longer held, see {@link
    * AggregatePeer#headerlessAt}. A chunk whose request timed out and that no peer can be asked for
-   * is requested once a peer tells us more, so there is nothing to wake up for.
+   * is requested once a peer tells us more, so there is nothing to wake up for. A request whose
+   * timeout passed while frames from before it still wait is looked at again after {@code
+   * REQUEST_RETRY_DELAY}.
    */
-  private long nextRequestAt(final long now) {
+  private long nextRequestAt(final long now, final long handledUpTo) {
     if (!requestsChunks()) {
       return NEVER;
     }
@@ -673,8 +682,14 @@ final class TrackedAggregate {
     final long timeout = requestTimeout();
     long next = NEVER;
     for (final ChunkState chunk : chunks) {
-      if (!chunk.isValid() && chunk.requestedAt != NEVER && chunk.requestedAt + timeout > now) {
-        next = earliest(next, chunk.requestedAt + timeout);
+      if (chunk.isValid() || chunk.requestedAt == NEVER) {
+        continue;
+      }
+      final long timesOutAt = chunk.requestedAt + timeout;
+      if (timesOutAt > now) {
+        next = earliest(next, timesOutAt);
+      } else if (timesOutAt > handledUpTo) {
+        next = earliest(next, now + REQUEST_RETRY_DELAY_MILLIS);
       }
     }
     if (requestRetryAt > now) {
@@ -727,20 +742,27 @@ final class TrackedAggregate {
    * chunk held and so the one that arrived: the timeout {@link #requestMissingChunks} applies from
    * then on, so that both decide alike. Lighthouse's {@code accept_chunk} counts the length of the
    * chunk that arrived, which differs for the shorter last chunk.
+   *
+   * <p>The request had timed out if the frame of the copy arrived, at {@code arrivedAt}, after its
+   * timeout, not if the copy was only handled after it. Frames are handled in the order they
+   * arrived, so no answer of the peer we requested the chunk of arrived before the copy: the peer
+   * was late if the copy came after the timeout, however far behind the event thread is, and was
+   * not if the copy came before, as a tracker that keeps up would have held the chunk by then.
    */
   boolean onChunkValid(
       final int index,
       final ProofChunk chunk,
       final NodeId from,
       final Map<NodeId, TopicPeer> topicPeers,
-      final long now) {
+      final long now,
+      final long arrivedAt) {
     final ChunkState local = chunks[index];
     final NodeId requestedFrom = local.requestedFrom;
     final long requestedAt = local.requestedAt;
     hold(index, chunk);
     if (requestedFrom != null
         && !requestedFrom.equals(from)
-        && now - requestedAt >= requestTimeout()
+        && arrivedAt - requestedAt >= requestTimeout()
         && !peer(requestedFrom).sentUs(index)) {
       Optional.ofNullable(topicPeers.get(requestedFrom)).ifPresent(TopicPeer::requestTimedOut);
     }
@@ -1228,6 +1250,9 @@ final class TrackedAggregate {
    * requested again counts as an unanswered request of the peer it was requested of before, see
    * {@link TopicPeer#getUnansweredRequests}.
    *
+   * <p>A request times out once the frames that arrived before its timeout are all handled, which
+   * is at {@code handledUpTo}: until then its answer may be one of those that wait.
+   *
    * <p>As Lighthouse does, we request the same way while we hold no header, from every peer that
    * announced chunks we lack: the first chunk each of them sends brings the header, so one slow
    * peer does not hold up the aggregate. A peer that sent us a chunk without the header is not
@@ -1237,7 +1262,8 @@ final class TrackedAggregate {
    * and may be the only one that can. While a header is checked nothing is requested, and the
    * pieces that arrive meanwhile wait for its verdict.
    */
-  void requestMissingChunks(final Map<NodeId, TopicPeer> topicPeers, final long now) {
+  void requestMissingChunks(
+      final Map<NodeId, TopicPeer> topicPeers, final long now, final long handledUpTo) {
     if (!requestsChunks() || now - trackedSince < REQUEST_DELAY_MILLIS) {
       return;
     }
@@ -1252,7 +1278,7 @@ final class TrackedAggregate {
       if (chunk.isValid()) {
         continue;
       }
-      if (chunk.requestedFrom != null && now - chunk.requestedAt < timeout) {
+      if (chunk.requestedFrom != null && handledUpTo - chunk.requestedAt < timeout) {
         outstanding.merge(chunk.requestedFrom, 1, Integer::sum);
       } else {
         missing.add(i);

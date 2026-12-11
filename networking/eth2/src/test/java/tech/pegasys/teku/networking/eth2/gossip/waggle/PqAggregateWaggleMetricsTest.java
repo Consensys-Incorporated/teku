@@ -65,6 +65,17 @@ class PqAggregateWaggleMetricsTest {
   }
 
   @Test
+  void shedFramesAreCounted() {
+    metrics.onFrameShed();
+    metrics.onFrameShed();
+
+    assertThat(
+            metricsSystem.getCounterValue(
+                TekuMetricCategory.NETWORK, "pq_aggregate_waggle_frames_shed_total"))
+        .isEqualTo(2);
+  }
+
+  @Test
   void chunkRequestsAreCountedByAttempt() {
     metrics.onChunkRequested(false);
     metrics.onChunkRequested(false);

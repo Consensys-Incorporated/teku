@@ -56,6 +56,7 @@ public class PqAggregateWaggleMetrics implements AggregateTrackerListener {
   private final LabelledMetric<Counter> events;
   private final Counter chunksSent;
   private final Counter chunksReceived;
+  private final Counter framesShed;
   private final Counter firstChunkRequests;
   private final Counter retriedChunkRequests;
   private final Counter refusedChunkRequests;
@@ -79,6 +80,12 @@ public class PqAggregateWaggleMetrics implements AggregateTrackerListener {
             "direction");
     this.chunksSent = chunks.labels("sent");
     this.chunksReceived = chunks.labels("received");
+    this.framesShed =
+        metricsSystem.createCounter(
+            TekuMetricCategory.NETWORK,
+            "pq_aggregate_waggle_frames_shed_total",
+            "Waggle frames of peers about PQ aggregates dropped unhandled, as the tracker was"
+                + " behind");
     final LabelledMetric<Counter> chunkRequests =
         metricsSystem.createLabelledCounter(
             TekuMetricCategory.NETWORK,
@@ -142,6 +149,11 @@ public class PqAggregateWaggleMetrics implements AggregateTrackerListener {
   @Override
   public void onChunkReceived() {
     chunksReceived.inc();
+  }
+
+  @Override
+  public void onFrameShed() {
+    framesShed.inc();
   }
 
   @Override

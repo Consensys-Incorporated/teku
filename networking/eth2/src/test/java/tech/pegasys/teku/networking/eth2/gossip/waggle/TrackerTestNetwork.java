@@ -23,10 +23,10 @@ import java.util.Random;
 import java.util.concurrent.RejectedExecutionException;
 import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
+import tech.pegasys.teku.infrastructure.async.AsyncRunnerFactory;
 import tech.pegasys.teku.infrastructure.async.ExceptionThrowingFutureSupplier;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
-import tech.pegasys.teku.infrastructure.async.eventthread.InlineEventThread;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.waggle.FakeWaggleHub.Frame;
@@ -58,6 +58,7 @@ class TrackerTestNetwork {
     final List<AggregateId> incomplete = new ArrayList<>();
     int chunksSent;
     int chunksReceived;
+    int framesShed;
     // Every chunk requested, retries included
     int chunkRequests;
     int chunkRequestRetries;
@@ -94,6 +95,11 @@ class TrackerTestNetwork {
     }
 
     @Override
+    public void onFrameShed() {
+      framesShed++;
+    }
+
+    @Override
     public void onChunkRequested(final boolean retry) {
       chunkRequests++;
       if (retry) {
@@ -125,13 +131,14 @@ class TrackerTestNetwork {
   class Node {
     final NodeId id;
     final FakeAggregateTrackerChain chain = new FakeAggregateTrackerChain();
-    final InlineEventThread eventThread = new InlineEventThread();
+    final BoundedEventThread eventThread;
     final List<Penalty> penalties = new ArrayList<>();
     final RecordingListener listener = new RecordingListener();
     final AggregateTracker tracker;
 
-    private Node(final NodeId id, final long seed) {
+    private Node(final NodeId id, final long seed, final BoundedEventThread eventThread) {
       this.id = id;
+      this.eventThread = eventThread;
       this.tracker =
           new AggregateTracker(
               spec,
@@ -160,7 +167,9 @@ class TrackerTestNetwork {
     // refused, as by an executor that is full or shut down
     REFUSE,
     // lost: it never runs and its future never completes
-    DROP
+    DROP,
+    // the runner fails outright
+    THROW
   }
 
   DelayedAction nextDelayedAction = DelayedAction.RUN;
@@ -205,6 +214,7 @@ class TrackerTestNetwork {
             case RUN -> asyncRunner.runAfterDelay(action, delay);
             case REFUSE -> SafeFuture.failedFuture(new RejectedExecutionException("Refused"));
             case DROP -> new SafeFuture<>();
+            case THROW -> throw new IllegalStateException("The runner failed");
           };
         }
 
@@ -219,7 +229,12 @@ class TrackerTestNetwork {
   private String topic;
 
   Node addNode(final int id, final long seed) {
-    final Node node = new Node(new MockNodeId(id), seed);
+    return addNode(id, seed, new BoundedEventThread(AsyncRunnerFactory.DEFAULT_MAX_QUEUE_SIZE));
+  }
+
+  /** A tracker on an event thread the test holds, to say when it is behind. */
+  Node addNode(final int id, final long seed, final BoundedEventThread eventThread) {
+    final Node node = new Node(new MockNodeId(id), seed, eventThread);
     nodes.add(node);
     topic = node.tracker.getTopic();
     node.tracker.subscribe().finishStackTrace();
@@ -297,9 +312,9 @@ class TrackerTestNetwork {
       while (hub.deliverNext()) {
         delivered = true;
       }
-      nodes.forEach(node -> node.eventThread.executePendingTasks());
+      nodes.forEach(node -> node.eventThread.runPendingTasks());
       asyncRunner.executeDueActions();
-      nodes.forEach(node -> node.eventThread.executePendingTasks());
+      nodes.forEach(node -> node.eventThread.runPendingTasks());
       if (!delivered && !hub.hasDeliverableFrames()) {
         return;
       }
