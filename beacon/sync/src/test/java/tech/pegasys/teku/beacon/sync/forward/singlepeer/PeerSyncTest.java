@@ -166,6 +166,11 @@ public class PeerSyncTest extends AbstractSyncTest {
   }
 
   @Test
+  void sync_failedImport_blockRootDenylisted() {
+    testFailedBlockImport(() -> BlockImportResult.FAILED_BLOCK_ROOT_DENYLISTED, true);
+  }
+
+  @Test
   void sync_failedImport_unknownAncestry() {
     testFailedBlockImport(() -> BlockImportResult.FAILED_INVALID_ANCESTRY, false);
   }

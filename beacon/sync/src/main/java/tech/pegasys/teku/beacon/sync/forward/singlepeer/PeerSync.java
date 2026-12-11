@@ -61,7 +61,9 @@ public class PeerSync {
           BlockImportResult.FailureReason.FAILED_WEAK_SUBJECTIVITY_CHECKS,
           BlockImportResult.FailureReason.FAILED_STATE_TRANSITION,
           BlockImportResult.FailureReason.UNKNOWN_PARENT,
-          BlockImportResult.FailureReason.FAILED_DATA_AVAILABILITY_CHECK_INVALID);
+          BlockImportResult.FailureReason.FAILED_DATA_AVAILABILITY_CHECK_INVALID,
+          // The peer did nothing wrong, but it follows a branch we refuse and can't be synced from
+          BlockImportResult.FailureReason.BLOCK_ROOT_DENYLISTED);
 
   private static final List<ExecutionPayloadImportResult.FailureReason>
       BAD_EXECUTION_PAYLOAD_FAILURE_REASONS =

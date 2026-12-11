@@ -130,9 +130,7 @@ public class BlockImporter {
     }
     if (blockRootDenylist.contains(block.getRoot())) {
       LOG.warn("Refusing to import denylisted block {}", block.toLogString());
-      return SafeFuture.completedFuture(
-          BlockImportResult.failedStateTransition(
-              new IllegalStateException("Block root is on the denylist and will not be imported")));
+      return SafeFuture.completedFuture(BlockImportResult.FAILED_BLOCK_ROOT_DENYLISTED);
     }
 
     if (!weakSubjectivityValidator.isBlockValid(block, getForkChoiceStrategy())) {

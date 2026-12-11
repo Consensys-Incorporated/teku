@@ -162,7 +162,7 @@ public class BlockImporterTest {
             Set.of(block.getRoot()));
 
     final BlockImportResult result = blockImporter.importBlock(block.getBlock()).get();
-    assertImportFailed(result, FailureReason.FAILED_STATE_TRANSITION);
+    assertImportFailed(result, FailureReason.BLOCK_ROOT_DENYLISTED);
     assertThat(recentChainData.containsBlock(block.getRoot())).isFalse();
   }
 
