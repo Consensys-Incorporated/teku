@@ -15,7 +15,9 @@ package tech.pegasys.teku.networking.eth2.gossip.waggle;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.REQUEST_DELAY_MILLIS;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.REQUEST_TIMEOUT_MILLIS;
@@ -153,6 +155,27 @@ class TrackedAggregateTest {
     assertThat(tracked.requestTimeout()).isEqualTo(TIMEOUT_OF_FULL_CHUNKS);
 
     verifyNoInteractions(chunks.toArray());
+  }
+
+  /** The length of a chunk is read from the size of its list, which does not serialize it. */
+  @Test
+  void aChunkReceivedIsHeldWithoutReadingItsBytes() {
+    final ProofChunk chunk = spy(aggregate.chunk(0));
+
+    tracked.onChunkValid(0, chunk, NO_PEERS, TRACKED_SINCE);
+
+    verify(chunk, never()).getChunk();
+    assertThat(tracked.requestTimeout()).isEqualTo(TIMEOUT_OF_FULL_CHUNKS);
+  }
+
+  @Test
+  void theChunksOfAPublishedAggregateAreHeldWithoutReadingTheirBytes() {
+    final List<ProofChunk> chunks = aggregate.chunks().stream().map(chunk -> spy(chunk)).toList();
+
+    tracked.holdAll(chunks);
+
+    chunks.forEach(chunk -> verify(chunk, never()).getChunk());
+    assertThat(tracked.requestTimeout()).isEqualTo(TIMEOUT_OF_FULL_CHUNKS);
   }
 
   private void receive(final int index) {

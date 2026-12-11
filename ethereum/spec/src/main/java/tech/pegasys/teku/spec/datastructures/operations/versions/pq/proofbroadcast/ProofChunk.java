@@ -78,8 +78,14 @@ public class ProofChunk extends Container3<ProofChunk, SszByte, SszByteList, Ssz
     return Byte.toUnsignedInt(getField0().get());
   }
 
+  /** The bytes of the chunk, serialized from its tree on every call. */
   public Bytes getChunk() {
     return getField1().getBytes();
+  }
+
+  /** The length of {@link #getChunk()}, taken from the size of the list without its bytes. */
+  public int getChunkLength() {
+    return getField1().size();
   }
 
   public List<Bytes32> getChunkInclusionProof() {
