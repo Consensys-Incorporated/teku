@@ -146,9 +146,8 @@ class StateDiffInconsistencyFatalDeliveryTest {
         .hasMessageContaining(
             "Cannot finalize the state diff node of anchor "
                 + anchor.getRoot()
-                + ": node "
-                + lostLink
-                + " of its chain is broken, it is missing")
+                + ": its chain is broken (Missing parent node "
+                + lostLink)
         .hasMessageContaining("verify-state-diffs")
         .hasMessageContaining("not wiped");
     // One attempt, no retry pause

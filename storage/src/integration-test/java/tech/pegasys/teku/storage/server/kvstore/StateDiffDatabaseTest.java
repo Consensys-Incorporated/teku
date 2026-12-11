@@ -562,9 +562,8 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
           .hasMessageContaining(
               "Cannot finalize the state diff node of anchor "
                   + anchor3
-                  + ": node "
-                  + node1
-                  + " of its chain is broken, it is missing")
+                  + ": its chain is broken (Missing parent node "
+                  + node1)
           .hasMessageContaining("its node is not replaced")
           .hasMessageContaining("verify-state-diffs")
           .hasCauseInstanceOf(DatabaseInconsistencyException.class);
@@ -613,9 +612,8 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     final String failure =
         "Cannot finalize the state diff node of anchor "
             + anchor3
-            + ": node "
-            + anchor3
-            + " of its chain is broken, its metadata cannot be decoded";
+            + ": its chain is broken (Corrupt state diff node metadata "
+            + anchor3;
 
     // The message names the failed check, then what the operator does next
     assertThatThrownBy(() -> database.update(update))
@@ -2500,9 +2498,8 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
         .hasMessageContaining(
             "Cannot finalize the state diff node of anchor "
                 + anchor.getRoot()
-                + ": node "
-                + node8
-                + " of its chain is broken, it is missing");
+                + ": its chain is broken (Missing parent node "
+                + node8);
     assertThat(dao().getFinalizedCheckpoint()).contains(genesisCheckpoint);
     assertThat(dao().getStateDiffNodeMeta(anchor.getRoot())).isEmpty();
 
