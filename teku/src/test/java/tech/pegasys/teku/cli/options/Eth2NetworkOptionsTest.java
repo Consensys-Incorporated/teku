@@ -156,6 +156,30 @@ class Eth2NetworkOptionsTest extends AbstractBeaconNodeCommandTest {
   }
 
   @Test
+  void shouldDisableUnfinalizedInitialStateByDefault() {
+    final TekuConfiguration config = getTekuConfigurationFromArguments();
+    assertThat(
+            config
+                .eth2NetworkConfiguration()
+                .getNetworkBoostrapConfig()
+                .isAllowUnfinalizedInitialState())
+        .isFalse();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"true", "false"})
+  void shouldSetUnfinalizedInitialStateEnabled(final String value) {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments("--Xinitial-state-unfinalized-enabled", value);
+    assertThat(
+            config
+                .eth2NetworkConfiguration()
+                .getNetworkBoostrapConfig()
+                .isAllowUnfinalizedInitialState())
+        .isEqualTo(Boolean.valueOf(value));
+  }
+
+  @Test
   void shouldDisableFastConfirmationByDefault() {
     final TekuConfiguration config = getTekuConfigurationFromArguments();
     assertThat(config.eth2NetworkConfiguration().isFastConfirmationEnabled()).isFalse();

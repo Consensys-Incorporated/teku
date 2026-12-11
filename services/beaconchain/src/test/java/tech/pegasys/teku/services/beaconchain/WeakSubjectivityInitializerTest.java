@@ -31,6 +31,8 @@ import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -189,7 +191,7 @@ public class WeakSubjectivityInitializerTest {
         dataStructureUtil.randomAnchorPoint(UInt64.ZERO, spec.fork(UInt64.ZERO));
 
     // Should not throw
-    initializer.validateInitialAnchor(anchor, UInt64.ZERO, spec, Optional.empty());
+    initializer.validateInitialAnchor(anchor, UInt64.ZERO, spec, Optional.empty(), false);
   }
 
   @Test
@@ -199,7 +201,7 @@ public class WeakSubjectivityInitializerTest {
         dataStructureUtil.randomAnchorPoint(UInt64.ZERO, spec.fork(UInt64.ZERO));
 
     // Should not throw
-    initializer.validateInitialAnchor(anchor, UInt64.valueOf(10), spec, Optional.empty());
+    initializer.validateInitialAnchor(anchor, UInt64.valueOf(10), spec, Optional.empty(), false);
   }
 
   @Test
@@ -211,7 +213,8 @@ public class WeakSubjectivityInitializerTest {
 
     assertThatThrownBy(
             () ->
-                initializer.validateInitialAnchor(anchor, UInt64.ZERO, gloasSpec, Optional.empty()))
+                initializer.validateInitialAnchor(
+                    anchor, UInt64.ZERO, gloasSpec, Optional.empty(), false))
         .isInstanceOf(InvalidConfigurationException.class)
         .hasMessageContaining("Regenerate the genesis state");
   }
@@ -268,7 +271,9 @@ public class WeakSubjectivityInitializerTest {
         dataStructureUtil.randomAnchorPoint(currentEpoch.plus(1), spec.fork(currentEpoch));
 
     assertThatThrownBy(
-            () -> initializer.validateInitialAnchor(anchor, currentSlot, spec, Optional.empty()))
+            () ->
+                initializer.validateInitialAnchor(
+                    anchor, currentSlot, spec, Optional.empty(), false))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining(
             "The provided initial state appears to be from a future slot ("
@@ -286,11 +291,67 @@ public class WeakSubjectivityInitializerTest {
         dataStructureUtil.randomAnchorPoint(currentEpoch.minus(1), spec.fork(currentEpoch));
 
     assertThatThrownBy(
-            () -> initializer.validateInitialAnchor(anchor, currentSlot, spec, Optional.empty()))
+            () ->
+                initializer.validateInitialAnchor(
+                    anchor, currentSlot, spec, Optional.empty(), false))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining(
             "The provided initial state is too recent. Please check that the initial state corresponds to a finalized"
                 + " checkpoint.");
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1})
+  public void validateInitialAnchor_forEpochTooRecentToBeFinal_whenUnfinalizedInitialStateAllowed(
+      final int epochsBehindCurrent) {
+    final UInt64 currentEpoch = UInt64.valueOf(10);
+    final UInt64 currentSlot = spec.computeStartSlotAtEpoch(currentEpoch).plus(1);
+
+    final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
+    final AnchorPoint anchor =
+        dataStructureUtil.randomAnchorPoint(
+            currentEpoch.minus(epochsBehindCurrent), spec.fork(currentEpoch));
+
+    // Should not throw
+    initializer.validateInitialAnchor(anchor, currentSlot, spec, Optional.empty(), true);
+  }
+
+  @Test
+  public void validateInitialAnchor_forMidEpochState_whenUnfinalizedInitialStateAllowed() {
+    final ChainBuilder chainBuilder = ChainBuilder.create(spec);
+    chainBuilder.generateGenesis();
+    final SignedBlockAndState blockAndState = chainBuilder.generateBlockAtSlot(2);
+    // anchored at the start of the next epoch
+    final AnchorPoint anchor = AnchorPoint.fromInitialState(spec, blockAndState.getState());
+    final UInt64 currentSlot = blockAndState.getSlot().plus(1);
+    assertThat(anchor.getEpoch()).isGreaterThan(spec.computeEpochAtSlot(currentSlot));
+
+    // Should not throw
+    initializer.validateInitialAnchor(anchor, currentSlot, spec, Optional.empty(), true);
+
+    assertThatThrownBy(
+            () ->
+                initializer.validateInitialAnchor(
+                    anchor, currentSlot, spec, Optional.empty(), false))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("The provided initial state is too recent");
+  }
+
+  @Test
+  public void validateInitialAnchor_forInitialStateFromFuture_whenUnfinalizedInitialStateAllowed() {
+    final UInt64 currentEpoch = UInt64.valueOf(10);
+    final UInt64 currentSlot = spec.computeStartSlotAtEpoch(currentEpoch);
+
+    final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
+    final AnchorPoint anchor =
+        dataStructureUtil.randomAnchorPoint(currentEpoch.plus(1), spec.fork(currentEpoch));
+
+    assertThatThrownBy(
+            () ->
+                initializer.validateInitialAnchor(
+                    anchor, currentSlot, spec, Optional.empty(), true))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("The provided initial state appears to be from a future slot");
   }
 
   @Test
@@ -304,7 +365,7 @@ public class WeakSubjectivityInitializerTest {
         dataStructureUtil.randomAnchorPoint(anchorEpoch, spec.fork(currentEpoch));
 
     // Should not throw
-    initializer.validateInitialAnchor(anchor, currentSlot, spec, Optional.empty());
+    initializer.validateInitialAnchor(anchor, currentSlot, spec, Optional.empty(), false);
   }
 
   @Test
@@ -321,7 +382,7 @@ public class WeakSubjectivityInitializerTest {
     doReturn(true).when(wsCalculator).isWithinWeakSubjectivityPeriod(any(), eq(currentSlot));
 
     // Should not throw
-    initializer.validateInitialAnchor(anchor, currentSlot, spec, Optional.of(wsCalculator));
+    initializer.validateInitialAnchor(anchor, currentSlot, spec, Optional.of(wsCalculator), false);
   }
 
   @Test
@@ -340,7 +401,7 @@ public class WeakSubjectivityInitializerTest {
     assertThatThrownBy(
             () ->
                 initializer.validateInitialAnchor(
-                    anchor, currentSlot, spec, Optional.of(wsCalculator)))
+                    anchor, currentSlot, spec, Optional.of(wsCalculator), false))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("Cannot sync outside of weak subjectivity period");
   }
@@ -360,7 +421,7 @@ public class WeakSubjectivityInitializerTest {
 
     // Should not throw because weak subjectivity calculator is empty so rule is not enforced
     initializer.validateInitialAnchor(
-        anchor, spec.computeStartSlotAtEpoch(currentEpoch), spec, Optional.empty());
+        anchor, spec.computeStartSlotAtEpoch(currentEpoch), spec, Optional.empty(), false);
   }
 
   @Test

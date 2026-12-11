@@ -12,6 +12,7 @@
 ### Additions and Improvements
 - Added the `clear-database` subcommand, which deletes the beacon chain database and the files recording how it was created (`db.version`, `data-storage-mode.txt`, `blob-db-mode.txt`, `metadata.yml`, `network.yml`). The node identity and validator data are kept. It asks for confirmation unless `--yes` is given, refuses to run while Teku has the database open, and keeps Teku from opening the database until it has finished. [#11810](https://github.com/Consensys-Incorporated/teku/issues/11810)
 - The light client server is now enabled by default. Use `--Xlight-client-server-enabled=false` to disable it. [#11811](https://github.com/Consensys-Incorporated/teku/pull/11811)
+- Added the hidden `--Xinitial-state-unfinalized-enabled` option to start from an initial state that is too recent to be finalized, treating that state as finalized. It is meant for restarting a network that stopped finalizing, with every node starting from the same state.
 
 ### Bug Fixes
 - Teku now waits up to 30 seconds for its services to stop on shutdown, as intended, so the database is closed. A 5-second limit meant for the metrics endpoint covered the whole stop, so on a node with peers shutdown often ended before the database was closed, and the next start had to recover from the RocksDB write-ahead log.

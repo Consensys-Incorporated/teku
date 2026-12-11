@@ -295,7 +295,7 @@ public class BeaconBlocksByRootIntegrationTest extends AbstractRpcMethodIntegrat
       throws InterruptedException, ExecutionException, TimeoutException, RpcException {
     final List<SignedBeaconBlock> blocks = new ArrayList<>();
     waitFor(peer.requestBlocksByRoot(blockRoots, RpcResponseListener.from(blocks::add)));
-    assertThat(peer.getOutstandingRequests()).isEqualTo(0);
+    waitFor(() -> assertThat(peer.getOutstandingRequests()).isEqualTo(0));
     return blocks;
   }
 }

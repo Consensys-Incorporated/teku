@@ -209,7 +209,8 @@ public class WeakSubjectivityInitializer {
       final AnchorPoint initialAnchor,
       final UInt64 currentSlot,
       final Spec spec,
-      final Optional<WeakSubjectivityCalculator> maybeWsCalculator) {
+      final Optional<WeakSubjectivityCalculator> maybeWsCalculator,
+      final boolean allowUnfinalizedInitialState) {
     final Fork expectedFork = spec.getForkSchedule().getFork(initialAnchor.getEpoch());
     final Fork loadedFork = initialAnchor.getState().getFork();
     if (!isSameForkInfo(expectedFork, loadedFork)) {
@@ -241,8 +242,11 @@ public class WeakSubjectivityInitializer {
               "The provided initial state appears to be from a future slot (%s). Please check that the initial state corresponds to a finalized checkpoint on the target chain.",
               initialAnchor.getBlockSlot()));
     } else if (anchorEpoch.plus(2).isGreaterThan(currentEpoch)) {
-      throw new IllegalStateException(
-          "The provided initial state is too recent. Please check that the initial state corresponds to a finalized checkpoint.");
+      if (!allowUnfinalizedInitialState) {
+        throw new IllegalStateException(
+            "The provided initial state is too recent. Please check that the initial state corresponds to a finalized checkpoint.");
+      }
+      STATUS_LOG.warnUnfinalizedInitialState(anchorEpoch, currentEpoch);
     }
 
     if (slotsBetweenBlockAndEpochStart.isGreaterThan(UInt64.ZERO)) {
