@@ -1142,6 +1142,81 @@ class StateDiffDagTest {
   }
 
   @Test
+  void storedZeroCountAbortsTheFlushAtAPositiveNetChange() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    // Held by the diff and the other snapshot; its count is damaged to 0
+    final Bytes32 zeroed = supernodeHashes(nodes.diff()).iterator().next();
+    updateDao(updater -> updater.setStateSupernodeRefCount(zeroed, UInt64.ZERO));
+    final Bytes32 root = dataStructureUtil.randomBytes32();
+    final StoreContent before = storeContent(db);
+
+    // A new snapshot of the second state references it too: a net change of +1, which without the
+    // check would store a count of 1 for three holders, so that deleting the new node would then
+    // delete the supernode the other two still reference
+    flushFailsCommittingNothing(
+        List.of(nodes.snapshot(), nodes.diff(), nodes.otherSnapshot()),
+        storedZeroCountFailure(zeroed),
+        tx -> {
+          tx.writeNode(root, nodes.secondState(), epoch(2), epoch(2), List.of(), true);
+          assertThat(supernodeHashes(tx, root)).contains(zeroed);
+        });
+
+    assertThat(storeContent(db)).isEqualTo(before);
+  }
+
+  @Test
+  void netReleaseFromAStoredZeroCountAbortsTheFlushAsAStoredZero() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    // Held by the diff and the other snapshot; its count is damaged to 0
+    final Bytes32 zeroed = supernodeHashes(nodes.diff()).iterator().next();
+    updateDao(updater -> updater.setStateSupernodeRefCount(zeroed, UInt64.ZERO));
+    final StoreContent before = storeContent(db);
+
+    // A net change of -1, which would take the count below zero: the stored 0 is reported, not
+    // the release
+    flushFailsCommittingNothing(
+        List.of(nodes.snapshot(), nodes.diff(), nodes.otherSnapshot()),
+        storedZeroCountFailure(zeroed),
+        tx -> tx.deleteNodes(List.of(nodes.diff())));
+
+    assertThat(storeContent(db)).isEqualTo(before);
+  }
+
+  @Test
+  void storedZeroCountAtANetChangeOfZeroIsNotReadAndCommits() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    // Held by the diff and the other snapshot; its count is damaged to 0
+    final Bytes32 zeroed = supernodeHashes(nodes.diff()).iterator().next();
+    updateDao(updater -> updater.setStateSupernodeRefCount(zeroed, UInt64.ZERO));
+    final Bytes32 root = dataStructureUtil.randomBytes32();
+
+    // The documented limit: the stored diff is deleted and a new snapshot of its state references
+    // the supernode, a net change of 0. Its count is not read (as
+    // flushOfAFinalizationReadsOnlyTheCountsItChanges pins), so the flush commits and the 0 stays
+    update(
+        tx -> {
+          tx.deleteNodes(List.of(nodes.diff()));
+          tx.writeNode(root, nodes.secondState(), epoch(2), epoch(2), List.of(), true);
+          assertThat(supernodeHashes(tx, root)).contains(zeroed);
+        });
+
+    assertThat(isStored(root)).isTrue();
+    assertThat(isStored(nodes.diff())).isFalse();
+    assertThat(dao.getStateSupernodeRefCount(zeroed)).contains(UInt64.ZERO);
+    assertThat(dag.verify(dao, NOT_CHECKED).refCountMismatches())
+        .containsExactly(
+            new StateDiffVerificationReport.RefCountMismatch(zeroed, 2, Optional.of(UInt64.ZERO)));
+  }
+
+  /** The message of a flush that reads a stored count of 0 for the supernode {@code hash}. */
+  private static String storedZeroCountFailure(final Bytes32 hash) {
+    return "Supernode "
+        + hash
+        + " has a stored reference count of 0: a stored count is never zero, so how many nodes"
+        + " reference it is unknown. Run verify-state-diffs";
+  }
+
+  @Test
   void releaseFromANodeWrittenInTheSameTransactionIsNoEvidenceOfALostCount() {
     final SupernodeNodes nodes = writeSupernodeNodes();
     final Set<Bytes32> storedHashes = storedHashes(nodes);

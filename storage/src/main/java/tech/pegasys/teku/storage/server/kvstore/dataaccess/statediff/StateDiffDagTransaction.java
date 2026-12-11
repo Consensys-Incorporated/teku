@@ -719,8 +719,12 @@ public class StateDiffDagTransaction {
    * add no read. Each of these finds the stored counts inconsistent and fails the flush:
    *
    * <ul>
-   *   <li>A net release of a supernode whose count is missing, or whose count it would take below
-   *       zero.
+   *   <li>A net release of a supernode whose count is missing.
+   *   <li>A supernode whose stored count is 0, whatever the sign of its net change: a count that
+   *       reaches zero is deleted together with the supernode's bytes, so a stored 0 says nothing
+   *       about how many nodes reference the supernode. A net release from a stored 0 fails this
+   *       check, not the next one.
+   *   <li>A net release that would take a supernode's count below zero.
    *   <li>A supernode whose count is missing although this transaction released a reference to it
    *       from a node stored before the transaction: a stored node had its counts stored with it,
    *       so the count was lost, and treating the supernode as new would count only this
@@ -728,11 +732,12 @@ public class StateDiffDagTransaction {
    *       node referencing the supernode is deleted and two new ones reference it.
    * </ul>
    *
-   * <p>Two cases of a lost count stay undetected, since telling them needs a read the flush does
+   * <p>Two cases of a damaged count stay undetected, since telling them needs a read the flush does
    * not make:
    *
    * <ul>
-   *   <li>A net change of 0: the count is not read, so a lost count stays lost.
+   *   <li>A net change of 0: the count is not read, so a lost count stays lost and a stored 0 stays
+   *       stored.
    *   <li>A positive net change with no release from a node stored before the transaction: the
    *       supernode is taken as new, its bytes are put again and its count is created from this
    *       transaction's references alone. A lost count cannot be told from a new supernode without
@@ -774,6 +779,13 @@ public class StateDiffDagTransaction {
                 + " references of supernode "
                 + hash
                 + ": its reference count is missing. Run verify-state-diffs");
+      }
+      if (current.isPresent() && current.get().isZero()) {
+        throw new DatabaseInconsistencyException(
+            "Supernode "
+                + hash
+                + " has a stored reference count of 0: a stored count is never zero, so how many"
+                + " nodes reference it is unknown. Run verify-state-diffs");
       }
       final long newCount = current.map(UInt64::longValue).orElse(0L) + delta;
       if (newCount < 0) {
