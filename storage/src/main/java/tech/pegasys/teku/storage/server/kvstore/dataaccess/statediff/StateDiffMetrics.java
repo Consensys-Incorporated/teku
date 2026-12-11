@@ -158,13 +158,12 @@ class StateDiffMetrics {
   }
 
   /**
-   * For a node deleted, or replaced by an anchor repair, whose supernode references nothing tells:
-   * its reference list is missing or fails the checksum of its metadata, and its payload is
-   * missing, cannot be decoded or gives a list failing that checksum too (or, with no decodable
-   * metadata, its list is missing or not a whole number of hashes and its payload is missing or
-   * cannot be decoded). None of its references is released: they leak. Also for such a node whose
-   * list, taken unchecked when its metadata is missing or cannot be decoded, names a supernode that
-   * has no reference left to release: that hash is skipped, the others are released.
+   * For a node deleted, or replaced by an anchor repair, whose values do not agree on its supernode
+   * references: its reference list is missing or fails the checksum of its metadata, and its
+   * payload is missing, cannot be decoded or gives a list failing that checksum too; or, with no
+   * decodable metadata, its list is missing, not a whole number of hashes, or differs from the list
+   * rebuilt from its payload, or its payload is missing or cannot be decoded. None of its
+   * references is released: they leak.
    */
   void onNodeDeletedCorrupt() {
     nodes.labels("deleted_corrupt").inc();
@@ -173,8 +172,8 @@ class StateDiffMetrics {
   /**
    * For a node deleted, or replaced by an anchor repair, whose supernode references were taken from
    * the list rebuilt from its payload, because its stored reference list was missing or failed the
-   * checksum of its metadata (or, with no decodable metadata, was missing or not a whole number of
-   * hashes).
+   * checksum of its metadata. A node with no decodable metadata never counts here: its stored list
+   * is released when it equals the list rebuilt from its payload, and nothing otherwise.
    */
   void onNodeRefsRebuilt() {
     nodes.labels("refs_rebuilt").inc();
