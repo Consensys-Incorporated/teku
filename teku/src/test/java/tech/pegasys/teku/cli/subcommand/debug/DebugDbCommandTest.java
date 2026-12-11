@@ -51,21 +51,6 @@ class DebugDbCommandTest {
   private static final Bytes32 ANCHOR = root(0xa0);
 
   @Test
-  void printsThePruneTotals() {
-    final StringWriter output = new StringWriter();
-    DebugDbCommand.printStateDiffPruneReport(
-        new StateDiffPruneReport(41, 30, 37), new PrintWriter(output));
-
-    assertThat(text(output))
-        .isEqualTo(
-            """
-            Nodes read:                  41
-            Nodes deleted:               30
-            Index entries deleted:       37
-            """);
-  }
-
-  @Test
   void pruneStateDiffsPrintsProgressTotalsAndTheVerification() {
     final Database database = mock(Database.class);
     when(database.isStateDiffStorageActive()).thenReturn(true);
