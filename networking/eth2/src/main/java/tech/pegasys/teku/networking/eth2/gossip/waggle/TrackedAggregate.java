@@ -973,6 +973,7 @@ final class TrackedAggregate {
       announcementRetryAt = now + REQUEST_RETRY_DELAY_MILLIS;
     }
     if (request != 0) {
+      context.listener().onChunkRequestsRefused(Long.bitCount(request));
       for (int i = 0; i < TOTAL_PROOF_CHUNKS; i++) {
         if (isSet(request, i) && peerId.equals(chunks[i].requestedFrom)) {
           chunks[i].requestedFrom = null;
@@ -1320,6 +1321,7 @@ final class TrackedAggregate {
           .filter(i -> isSet(candidate.request, i))
           .forEach(
               i -> {
+                context.listener().onChunkRequested(chunks[i].requestedFrom != null);
                 // A chunk is only requested again once its previous request timed out
                 if (chunks[i].requestedFrom != null) {
                   Optional.ofNullable(topicPeers.get(chunks[i].requestedFrom))

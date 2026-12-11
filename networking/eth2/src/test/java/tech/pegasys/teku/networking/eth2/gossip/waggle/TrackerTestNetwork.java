@@ -53,8 +53,15 @@ class TrackerTestNetwork {
 
   static class RecordingListener implements AggregateTrackerListener {
     final List<Event> events = new ArrayList<>();
+    final List<AggregateId> superseded = new ArrayList<>();
+    final List<AggregateId> supersededAtHeader = new ArrayList<>();
+    final List<AggregateId> incomplete = new ArrayList<>();
     int chunksSent;
     int chunksReceived;
+    // Every chunk requested, retries included
+    int chunkRequests;
+    int chunkRequestRetries;
+    int refusedChunkRequests;
 
     @Override
     public void onPublished(final AggregateId id) {
@@ -84,6 +91,34 @@ class TrackerTestNetwork {
     @Override
     public void onChunkReceived() {
       chunksReceived++;
+    }
+
+    @Override
+    public void onChunkRequested(final boolean retry) {
+      chunkRequests++;
+      if (retry) {
+        chunkRequestRetries++;
+      }
+    }
+
+    @Override
+    public void onChunkRequestsRefused(final int chunks) {
+      refusedChunkRequests += chunks;
+    }
+
+    @Override
+    public void onSuperseded(final AggregateId id) {
+      superseded.add(id);
+    }
+
+    @Override
+    public void onSupersededAtHeader(final AggregateId id) {
+      supersededAtHeader.add(id);
+    }
+
+    @Override
+    public void onIncomplete(final AggregateId id) {
+      incomplete.add(id);
     }
   }
 

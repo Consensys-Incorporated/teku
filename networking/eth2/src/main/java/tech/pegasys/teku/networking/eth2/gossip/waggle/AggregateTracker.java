@@ -997,6 +997,9 @@ public class AggregateTracker {
       }
       // A valid aggregate with all of its attesters may be known already
       updateSuperseded(aggregate);
+      if (aggregate.isSuperseded()) {
+        listener.onSupersededAtHeader(id);
+      }
       return;
     }
     LOG.debug("The header of aggregate {} from {} is invalid: {}", id, verifying.from(), result);
@@ -1204,7 +1207,14 @@ public class AggregateTracker {
   private void updateSuperseded(final UInt64 slot) {
     aggregates.values().stream()
         .filter(aggregate -> aggregate.getId().getSlot().equals(slot))
-        .forEach(this::updateSuperseded);
+        .forEach(
+            aggregate -> {
+              final boolean superseded = aggregate.isSuperseded();
+              updateSuperseded(aggregate);
+              if (!superseded && aggregate.isSuperseded()) {
+                listener.onSuperseded(aggregate.getId());
+              }
+            });
   }
 
   /**
@@ -1268,6 +1278,12 @@ public class AggregateTracker {
                 return false;
               }
               aggregate.getMeasurement().ended("expired", "timeout");
+              // The aggregates we never held the header of may not exist
+              if (aggregate.heldHeader().isPresent()
+                  && !aggregate.isComplete()
+                  && !aggregate.isSuperseded()) {
+                listener.onIncomplete(aggregate.getId());
+              }
               return true;
             });
     aggregates.values().forEach(aggregate -> aggregate.forgetIdlePeersExcept(peers.keySet()));

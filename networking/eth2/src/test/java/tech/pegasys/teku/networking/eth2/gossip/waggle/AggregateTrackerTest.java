@@ -2281,6 +2281,149 @@ class AggregateTrackerTest {
     assertThat(node.listener.chunksSent).isEqualTo(2 * TOTAL_PROOF_CHUNKS);
   }
 
+  @Test
+  void aFirstRequestOfAChunkIsNotCountedAsARetry() {
+    sendPiece(peer3, aggregate, 0, true);
+    announce(peer1, bits(1), 0);
+
+    network.advance(REQUEST_DELAY_MILLIS);
+
+    assertThat(requestsTo(peer1)).containsExactly(bits(1));
+    assertThat(node.listener.chunkRequests).isEqualTo(1);
+    assertThat(node.listener.chunkRequestRetries).isZero();
+  }
+
+  @Test
+  void aChunkRequestedAgainAfterItsRequestTimedOutIsCountedAsARetry() {
+    letPeer1LeaveARequestUnanswered();
+
+    assertThat(node.listener.chunkRequests).isEqualTo(2);
+    assertThat(node.listener.chunkRequestRetries).isEqualTo(1);
+  }
+
+  @Test
+  void aChunkRequestedAgainAfterItsPeerLeftIsNotCountedAsARetry() {
+    sendPiece(peer1, aggregate, 0, true);
+    announce(peer2, bits(1), 0);
+    announce(peer3, bits(1), 0);
+    network.advance(REQUEST_DELAY_MILLIS);
+    final NodeId first = requestsTo(peer2).isEmpty() ? peer3 : peer2;
+    final NodeId second = first.equals(peer2) ? peer3 : peer2;
+
+    network.disconnect(us, first);
+
+    assertThat(requestsTo(second)).containsExactly(bits(1));
+    assertThat(node.listener.chunkRequests).isEqualTo(2);
+    assertThat(node.listener.chunkRequestRetries).isZero();
+  }
+
+  @Test
+  void aChunkRequestedAgainAfterItsFrameCouldNotBeSentIsNotCountedAsARetry() {
+    sendPiece(peer3, aggregate, 0, true);
+    final AtomicBoolean refusedOne = new AtomicBoolean();
+    network.hub.refuseFrames(
+        frame ->
+            frame.to().equals(peer1)
+                && network.util.decode(frame).request().isPresent()
+                && refusedOne.compareAndSet(false, true));
+    announce(peer1, bits(1), 0);
+
+    network.advance(REQUEST_DELAY_MILLIS + REQUEST_RETRY_DELAY_MILLIS + 10);
+
+    assertThat(refusedOne).isTrue();
+    assertThat(requestsTo(peer1)).containsExactly(bits(1));
+    // The refused frame was handed to the network too
+    assertThat(node.listener.chunkRequests).isEqualTo(2);
+    assertThat(node.listener.refusedChunkRequests).isEqualTo(1);
+    assertThat(node.listener.chunkRequestRetries).isZero();
+  }
+
+  @Test
+  void aSupersededAggregateIsReportedOnce() {
+    final AttestationData data = network.util.attestationData(SLOT);
+    final TestAggregate superset = network.util.aggregate(AGGREGATOR, PROOF_SIZE, 1, data, 0, 1, 2);
+    final TestAggregate subset =
+        network.util.aggregate(AGGREGATOR.plus(1), PROOF_SIZE, 2, data, 0, 1);
+    // It has an attester the first one lacks, so it is not superseded itself
+    final TestAggregate wider =
+        network.util.aggregate(AGGREGATOR.plus(2), PROOF_SIZE, 3, data, 0, 1, 2, 3);
+    sendPiece(peer1, subset, 0, true);
+
+    sendAllPieces(peer2, superset);
+    // Another valid aggregate of the slot checks the aggregates of the slot again
+    sendAllPieces(peer3, wider);
+
+    assertThat(node.chain.getImported()).hasSize(2);
+    assertThat(node.listener.superseded).containsExactly(subset.id());
+    assertThat(node.listener.supersededAtHeader).isEmpty();
+  }
+
+  @Test
+  void anAggregateFoundSupersededAsItsHeaderIsHeldIsReportedApart() {
+    final AttestationData data = network.util.attestationData(SLOT);
+    final TestAggregate superset = network.util.aggregate(AGGREGATOR, PROOF_SIZE, 1, data, 0, 1, 2);
+    final TestAggregate subset =
+        network.util.aggregate(AGGREGATOR.plus(1), PROOF_SIZE, 2, data, 1, 2);
+    sendAllPieces(peer1, superset);
+
+    sendPiece(peer1, subset, 0, true);
+
+    assertThat(node.tracker.holdsHeader(subset.id())).isTrue();
+    assertThat(node.listener.supersededAtHeader).containsExactly(subset.id());
+    assertThat(node.listener.superseded).isEmpty();
+  }
+
+  @Test
+  void anAggregateWhoseHeaderIsHeldAndThatLacksAChunkIsReportedIncompleteWhenItExpires() {
+    sendPiece(peer1, aggregate, 0, true);
+
+    expireSlot();
+
+    assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
+    assertThat(node.listener.incomplete).containsExactly(aggregate.id());
+  }
+
+  @Test
+  void anAggregateWhoseHeaderWasNeverHeldIsNotReportedIncompleteWhenItExpires() {
+    announce(peer1, allChunks(), 0);
+
+    expireSlot();
+
+    assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
+    assertThat(node.listener.incomplete).isEmpty();
+  }
+
+  @Test
+  void aCompleteAggregateIsNotReportedIncompleteWhenItExpires() {
+    sendAllPieces(peer1, aggregate);
+
+    expireSlot();
+
+    assertThat(node.tracker.isTracking(aggregate.id())).isFalse();
+    assertThat(node.listener.incomplete).isEmpty();
+  }
+
+  @Test
+  void aSupersededAggregateIsNotReportedIncompleteWhenItExpires() {
+    final AttestationData data = network.util.attestationData(SLOT);
+    final TestAggregate superset = network.util.aggregate(AGGREGATOR, PROOF_SIZE, 1, data, 0, 1, 2);
+    final TestAggregate subset =
+        network.util.aggregate(AGGREGATOR.plus(1), PROOF_SIZE, 2, data, 0, 1);
+    sendPiece(peer1, subset, 0, true);
+    sendAllPieces(peer2, superset);
+    assertThat(node.listener.superseded).containsExactly(subset.id());
+
+    expireSlot();
+
+    assertThat(node.tracker.isTracking(subset.id())).isFalse();
+    assertThat(node.listener.incomplete).isEmpty();
+  }
+
+  /** Moves past the end of the tracking window of {@link TrackerTestNetwork#SLOT}. */
+  private void expireSlot() {
+    network.advanceTo((SLOT.longValue() + 3) * SLOT_MILLIS + 500);
+  }
+
   // ---- Helpers ----------------------------------------------------------------------------------
 
   private static Penalty penalty(final NodeId peer, final AggregatePenalty penalty) {
