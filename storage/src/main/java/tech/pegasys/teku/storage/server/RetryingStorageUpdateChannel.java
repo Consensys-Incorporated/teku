@@ -63,8 +63,10 @@ import tech.pegasys.teku.storage.api.WeakSubjectivityUpdate;
  * <p>Callers of the methods that return a future usually do not wait for it, so giving up is
  * reported to the fatal failure handler here rather than left to the caller. By default that is the
  * uncaught exception handler of the thread delivering the update, which on a running node is Teku's
- * fatal handler. {@link #onChainInitialized(AnchorPoint)} instead throws, and the event channel
- * passes the exception to its exception handler.
+ * fatal handler. It is called from a separate thread: the handler exits the node and does not
+ * return until the shutdown hooks have run, and they wait for the delivering thread to stop. {@link
+ * #onChainInitialized(AnchorPoint)} instead throws, and the event channel passes the exception to
+ * its exception handler.
  */
 public class RetryingStorageUpdateChannel implements StorageUpdateChannel {
 
@@ -205,7 +207,12 @@ public class RetryingStorageUpdateChannel implements StorageUpdateChannel {
   }
 
   private static void reportToUncaughtExceptionHandler(final Throwable error) {
-    final Thread currentThread = Thread.currentThread();
-    currentThread.getUncaughtExceptionHandler().uncaughtException(currentThread, error);
+    final Thread reader = Thread.currentThread();
+    final Thread.UncaughtExceptionHandler handler = reader.getUncaughtExceptionHandler();
+    // System.exit waits for shutdown hooks, including the one that stops this event reader.
+    Thread.ofPlatform()
+        .name("storage-fatal-notification")
+        .daemon(false)
+        .start(() -> handler.uncaughtException(reader, error));
   }
 }

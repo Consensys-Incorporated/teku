@@ -23,15 +23,18 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
+import static tech.pegasys.teku.infrastructure.async.SyncAsyncRunner.SYNC_RUNNER;
 import static tech.pegasys.teku.storage.server.RetryingStorageUpdateChannel.MAX_RETRY_TIME;
 
+import com.google.common.util.concurrent.Uninterruptibles;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes32;
@@ -42,8 +45,10 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import tech.pegasys.teku.ethereum.pow.api.DepositTreeSnapshot;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
-import tech.pegasys.teku.infrastructure.async.TrackingUncaughtExceptionHandler;
+import tech.pegasys.teku.infrastructure.events.ChannelExceptionHandler;
+import tech.pegasys.teku.infrastructure.events.EventChannels;
 import tech.pegasys.teku.infrastructure.exceptions.FatalServiceFailureException;
+import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
@@ -223,33 +228,47 @@ class RetryingStorageUpdateChannelTest {
   }
 
   @Test
-  void shouldReportFatalFailureToTheUncaughtExceptionHandlerOfTheDeliveringThreadByDefault()
-      throws InterruptedException {
+  void storageReaderCanStopWhileItsUncaughtExceptionHandlerIsStillRunning() {
+    final Duration timeout = Duration.ofSeconds(5);
+    final EventChannels channels =
+        new EventChannels(mock(ChannelExceptionHandler.class), new StubMetricsSystem(), false);
     final RetryingStorageUpdateChannel defaultChannel =
         new RetryingStorageUpdateChannel(delegate, timeProvider);
+    channels.subscribe(StorageUpdateChannel.class, defaultChannel);
+    final StorageUpdateChannel publisher =
+        channels.getPublisher(StorageUpdateChannel.class, SYNC_RUNNER);
     final StorageUpdate event = mock(StorageUpdate.class);
+    final SafeFuture<Throwable> reported = new SafeFuture<>();
+    final SafeFuture<Boolean> correctThreadContext = new SafeFuture<>();
+    final CountDownLatch releaseHandler = new CountDownLatch(1);
     when(delegate.onStorageUpdate(event))
         .thenAnswer(
             invocation -> {
-              // Time out on the first failure so that the default retry pause is never reached
+              final Thread reader = Thread.currentThread();
+              reader.setUncaughtExceptionHandler(
+                  (origin, failure) -> {
+                    correctThreadContext.complete(
+                        origin.equals(reader) && !Thread.currentThread().isDaemon());
+                    reported.complete(failure);
+                    // System.exit does not return while the shutdown hook waits for the reader.
+                    Uninterruptibles.awaitUninterruptibly(releaseHandler);
+                  });
               timeProvider.advanceTimeBySeconds(1000);
               return SafeFuture.failedFuture(new RuntimeException("Failed"));
             });
-    final TrackingUncaughtExceptionHandler uncaughtExceptionHandler =
-        new TrackingUncaughtExceptionHandler();
-    final AtomicReference<SafeFuture<UpdateResult>> result = new AtomicReference<>();
-    final Thread deliveringThread =
-        new Thread(() -> result.set(defaultChannel.onStorageUpdate(event)));
-    deliveringThread.setUncaughtExceptionHandler(uncaughtExceptionHandler);
-
-    deliveringThread.start();
-    deliveringThread.join();
-
-    assertThatSafeFuture(result.get())
-        .isCompletedExceptionallyWith(FatalServiceFailureException.class);
-    assertThat(uncaughtExceptionHandler.getUncaughtExceptions())
-        .singleElement()
-        .isInstanceOf(FatalServiceFailureException.class);
+    try {
+      final SafeFuture<UpdateResult> failed = publisher.onStorageUpdate(event);
+      final SafeFuture<UpdateResult> next = publisher.onStorageUpdate(event);
+      assertThat(reported).succeedsWithin(timeout).isInstanceOf(FatalServiceFailureException.class);
+      assertThat(channels.stop()).succeedsWithin(timeout);
+      assertThat(correctThreadContext).isCompletedWithValue(true);
+      assertThatSafeFuture(failed).isCompletedExceptionallyWith(FatalServiceFailureException.class);
+      assertThatSafeFuture(next).isCompletedExceptionallyWith(ShuttingDownException.class);
+      verify(delegate).onStorageUpdate(event);
+    } finally {
+      releaseHandler.countDown();
+      assertThat(channels.stop()).succeedsWithin(timeout);
+    }
   }
 
   @Test
