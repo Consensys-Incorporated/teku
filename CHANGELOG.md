@@ -7,11 +7,15 @@
 ## Unreleased Changes
 
 ### Breaking Changes
+- `--force-clear-db` no longer keeps the data storage mode recorded by the database it deletes. Unless `--data-storage-mode` is set, the new database uses the mode of a new node (`minimal`), and a warning names the mode that was dropped. An `archive` or `prune` node that relied on the recorded mode must set `--data-storage-mode` to keep it. Likewise, a node whose database was removed by hand now starts in `minimal` instead of `prune`. [#11810](https://github.com/Consensys-Incorporated/teku/issues/11810)
 
 ### Additions and Improvements
+- Added the `clear-database` subcommand, which deletes the beacon chain database and the files recording how it was created (`db.version`, `data-storage-mode.txt`, `blob-db-mode.txt`, `metadata.yml`, `network.yml`). The node identity and validator data are kept. It asks for confirmation unless `--yes` is given, refuses to run while Teku has the database open, and keeps Teku from opening the database until it has finished. [#11810](https://github.com/Consensys-Incorporated/teku/issues/11810)
 - The light client server is now enabled by default. Use `--Xlight-client-server-enabled=false` to disable it. [#11811](https://github.com/Consensys-Incorporated/teku/pull/11811)
 
 ### Bug Fixes
+- `--force-clear-db` now also deletes `blob-db-mode.txt`. [#11810](https://github.com/Consensys-Incorporated/teku/issues/11810)
+- The Ephemery database reset now deletes the whole beacon chain database, as `--force-clear-db` does. A node with a V4 or V5 database previously kept the finalized data of the previous period in `archive`, along with `db.version`, `blob-db-mode.txt` and `metadata.yml`. The new database keeps the node's data storage mode and is created with the configured database version. Slashing protection is now deleted before the database, so a reset that fails or stops part way, including while deleting slashing protection, is done again on the next start. [#11810](https://github.com/Consensys-Incorporated/teku/issues/11810)
  - Attestations waiting for a block or execution payload are now applied to fork choice in batches once it is imported, instead of one fork choice task each. Since 26.11.0 these attestations are already verified when they arrive, so a late block released thousands of them at once, overflowing the fork choice queue (`executor_rejected_execution_total{name="forkchoice"}`). Those attestations were then dropped from fork choice, from the aggregation pool, and from validator liveness tracking. [#11752](https://github.com/Consensys-Incorporated/teku/issues/11752)
 - Gossip attestations and aggregates that vote for an ancestor of a chain head are no longer validated against that head's state when the head's chain has blocks after the voted block that change the committees of the target epoch. Such attestations could be rejected although they were valid.
 - A valid block is no longer rejected after a peer served a copy of it with an invalid proposer signature. Previously the badly signed copy failed import and marked the block itself as invalid.
