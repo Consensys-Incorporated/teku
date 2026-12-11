@@ -17,12 +17,14 @@ import static tech.pegasys.teku.infrastructure.logging.StatusLogger.STATUS_LOG;
 import static tech.pegasys.teku.infrastructure.time.SystemTimeProvider.SYSTEM_TIME_PROVIDER;
 import static tech.pegasys.teku.networks.Eth2NetworkConfiguration.MAX_EPOCHS_STORE_BLOBS;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
@@ -34,6 +36,7 @@ import tech.pegasys.teku.infrastructure.async.AsyncRunnerFactory;
 import tech.pegasys.teku.infrastructure.async.Cancellable;
 import tech.pegasys.teku.infrastructure.async.MetricTrackingExecutorFactory;
 import tech.pegasys.teku.infrastructure.async.OccurrenceCounter;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
 import tech.pegasys.teku.infrastructure.logging.StartupLogConfig;
 import tech.pegasys.teku.infrastructure.metrics.MetricsEndpoint;
@@ -54,6 +57,8 @@ import tech.pegasys.teku.validator.client.restapi.ValidatorRestApiConfig;
 
 public abstract class AbstractNode implements Node {
   private static final Logger LOG = LogManager.getLogger();
+  private static final Duration SERVICES_STOP_TIMEOUT = Duration.ofSeconds(30);
+  private static final Duration METRICS_STOP_TIMEOUT = Duration.ofSeconds(5);
 
   private final ExecutorService threadPool =
       Executors.newCachedThreadPool(
@@ -281,16 +286,36 @@ public abstract class AbstractNode implements Node {
     asyncRunnerFactory.shutdown();
 
     // Stop services. This includes closing the database.
-    getServiceController()
-        .stop()
-        .orTimeout(30, TimeUnit.SECONDS)
-        .handleException(error -> LOG.error("Failed to stop services", error))
-        .thenCompose(__ -> metricsEndpoint.stop())
-        .orTimeout(5, TimeUnit.SECONDS)
-        .handleException(error -> LOG.debug("Failed to stop metrics", error))
-        .join();
+    stopServicesThenMetrics(
+        () -> getServiceController().stop(),
+        SERVICES_STOP_TIMEOUT,
+        () -> SafeFuture.of(metricsEndpoint.stop()),
+        METRICS_STOP_TIMEOUT);
 
     // Services have stopped producing events: export what remains
     telemetryEvents.close();
+  }
+
+  /**
+   * Stops the services, then the metrics endpoint, each with its own timeout. The metrics timeout
+   * must start only once the services are done: applied to the whole chain, it would cut the
+   * services stop short and skip closing the database.
+   */
+  @VisibleForTesting
+  static void stopServicesThenMetrics(
+      final Supplier<SafeFuture<?>> stopServices,
+      final Duration servicesTimeout,
+      final Supplier<SafeFuture<?>> stopMetrics,
+      final Duration metricsTimeout) {
+    stopServices
+        .get()
+        .orTimeout(servicesTimeout)
+        .handleException(error -> LOG.error("Failed to stop services", error))
+        .join();
+    stopMetrics
+        .get()
+        .orTimeout(metricsTimeout)
+        .handleException(error -> LOG.debug("Failed to stop metrics", error))
+        .join();
   }
 }
