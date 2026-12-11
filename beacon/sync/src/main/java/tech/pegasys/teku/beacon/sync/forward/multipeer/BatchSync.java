@@ -479,7 +479,7 @@ public class BatchSync implements Sync {
       switchingBranches = false;
       findCommonAncestorSlot();
       if (result.isFailure()) {
-        importedBatch.markAsInvalid();
+        dropFailedBatch(importedBatch, result);
       }
       progressSync();
       return;
@@ -492,7 +492,7 @@ public class BatchSync implements Sync {
           break;
         }
         LOG.debug("Marking batch {} as invalid because it extends from an invalid block", batch);
-        batch.markAsInvalid();
+        dropFailedBatch(batch, result);
       }
     } else if (result == BatchImportResult.EXECUTION_CLIENT_OFFLINE
         || result == BatchImportResult.DATA_NOT_AVAILABLE) {
@@ -524,6 +524,15 @@ public class BatchSync implements Sync {
     if (activeBatches.isEmpty()) {
       LOG.trace("Marking sync to {} as complete", targetChain);
       syncResult.complete(SyncResult.COMPLETE);
+    }
+  }
+
+  private void dropFailedBatch(final Batch batch, final BatchImportResult result) {
+    if (result == BatchImportResult.BLOCK_ROOT_DENYLISTED) {
+      // The block was refused by local configuration, so the source is not penalised
+      batch.discard();
+    } else {
+      batch.markAsInvalid();
     }
   }
 

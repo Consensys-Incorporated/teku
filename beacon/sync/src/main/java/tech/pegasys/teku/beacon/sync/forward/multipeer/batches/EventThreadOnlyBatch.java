@@ -180,6 +180,12 @@ public class EventThreadOnlyBatch implements Batch {
   }
 
   @Override
+  public void discard() {
+    eventThread.checkOnEventThread();
+    delegate.discard();
+  }
+
+  @Override
   public String toString() {
     return MoreObjects.toStringHelper(this).add("delegate", delegate).toString();
   }

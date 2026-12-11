@@ -129,6 +129,8 @@ public class BatchImporter {
       return BatchImportResult.EXECUTION_CLIENT_OFFLINE;
     } else if (lastImportResult.dataNotAvailable) {
       return BatchImportResult.DATA_NOT_AVAILABLE;
+    } else if (lastImportResult.blockRootDenylisted) {
+      return BatchImportResult.BLOCK_ROOT_DENYLISTED;
     }
     LOG.debug(
         "Failed to import batch {}: {}",
@@ -185,6 +187,14 @@ public class BatchImporter {
           source,
           blockImportResult);
       source.disconnectCleanly(DisconnectReason.REMOTE_FAULT).finishWarn(LOG);
+    } else if (blockImportResult.getFailureReason()
+        == BlockImportResult.FailureReason.BLOCK_ROOT_DENYLISTED) {
+      // The source did nothing wrong, but it follows a branch we refuse and can't be synced from.
+      // Disconnect so that sync moves on, with a short reconnect cooldown rather than the long
+      // ban REMOTE_FAULT applies, because the peer may leave that branch.
+      LOG.debug(
+          "Disconnecting source ({}) for sending denylisted block {}", source, block.toLogString());
+      source.disconnectCleanly(DisconnectReason.UNRESPONSIVE).finishWarn(LOG);
     }
     if (executionPayload.isEmpty() || !blockImportResult.isSuccessful()) {
       return SafeFuture.completedFuture(toSingleImportResult(blockImportResult));
@@ -204,6 +214,7 @@ public class BatchImporter {
         result.isSuccessful(),
         result.hasFailedExecutingExecutionPayload(),
         result.isDataNotAvailable(),
+        result.getFailureReason() == BlockImportResult.FailureReason.BLOCK_ROOT_DENYLISTED,
         Optional.ofNullable(result.getFailureReason()).map(Enum::name).orElse(null),
         result.getFailureCause());
   }
@@ -213,6 +224,7 @@ public class BatchImporter {
         result.isSuccessful(),
         result.hasFailedExecution(),
         result.isDataNotAvailable(),
+        false,
         Optional.ofNullable(result.getFailureReason()).map(Enum::name).orElse(null),
         result.getFailureCause());
   }
@@ -398,6 +410,7 @@ public class BatchImporter {
       boolean isSuccessful,
       boolean failedPayloadExecution,
       boolean dataNotAvailable,
+      boolean blockRootDenylisted,
       String failureReason,
       Optional<Throwable> failureCause) {}
 
@@ -405,10 +418,12 @@ public class BatchImporter {
     IMPORTED_ALL_BLOCKS,
     IMPORT_FAILED,
     EXECUTION_CLIENT_OFFLINE,
-    DATA_NOT_AVAILABLE;
+    DATA_NOT_AVAILABLE,
+    // Refused by local configuration; the batch is dropped without penalising its source
+    BLOCK_ROOT_DENYLISTED;
 
     public boolean isFailure() {
-      return this == IMPORT_FAILED;
+      return this == IMPORT_FAILED || this == BLOCK_ROOT_DENYLISTED;
     }
   }
 }

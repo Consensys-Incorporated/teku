@@ -23,6 +23,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.beacon.sync.forward.multipeer.BatchImporter.BatchImportResult.BLOCK_ROOT_DENYLISTED;
 import static tech.pegasys.teku.beacon.sync.forward.multipeer.BatchImporter.BatchImportResult.EXECUTION_CLIENT_OFFLINE;
 import static tech.pegasys.teku.beacon.sync.forward.multipeer.BatchImporter.BatchImportResult.IMPORTED_ALL_BLOCKS;
 import static tech.pegasys.teku.beacon.sync.forward.multipeer.BatchImporter.BatchImportResult.IMPORT_FAILED;
@@ -1036,6 +1037,37 @@ class BatchSyncTest {
     // Batch 3 is still unknown because it didn't line up with the others
     batches.assertNotMarkedInvalid(batch3);
     assertThatBatch(batch3).isNotContested();
+
+    // The batches are still active because they haven't been successfully imported
+    assertBatchActive(batch0);
+  }
+
+  @Test
+  void shouldDropBatchesInChainWithoutPenaltyWhenBlockIsDenylisted() {
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch0 = batches.get(0);
+    final Batch batch1 = batches.get(1);
+    final Batch batch2 = batches.get(2);
+
+    // Receive a sequence of blocks that all form a chain
+    batches.receiveBlocks(batch0, chainBuilder.generateBlockAtSlot(1).getBlock());
+    batches.receiveBlocks(batch1, chainBuilder.generateBlockAtSlot(BATCH_SIZE.plus(1)).getBlock());
+    batches.receiveBlocks(
+        batch2, chainBuilder.generateBlockAtSlot(BATCH_SIZE.times(2).plus(1)).getBlock());
+
+    // But then a block in batch0 is refused by the block root denylist
+    batches.getImportResult(batch0).complete(BLOCK_ROOT_DENYLISTED);
+
+    // So the data of batches 0, 1 and 2 is dropped because they form a chain
+    assertThatBatch(batch0).isEmpty();
+    assertThatBatch(batch1).isEmpty();
+    assertThatBatch(batch2).isEmpty();
+
+    // But the peers that sent them did nothing wrong, so they are not penalised
+    batches.assertNotMarkedInvalid(batch0);
+    batches.assertNotMarkedInvalid(batch1);
+    batches.assertNotMarkedInvalid(batch2);
 
     // The batches are still active because they haven't been successfully imported
     assertBatchActive(batch0);

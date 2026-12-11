@@ -61,9 +61,7 @@ public class PeerSync {
           BlockImportResult.FailureReason.FAILED_WEAK_SUBJECTIVITY_CHECKS,
           BlockImportResult.FailureReason.FAILED_STATE_TRANSITION,
           BlockImportResult.FailureReason.UNKNOWN_PARENT,
-          BlockImportResult.FailureReason.FAILED_DATA_AVAILABILITY_CHECK_INVALID,
-          // The peer did nothing wrong, but it follows a branch we refuse and can't be synced from
-          BlockImportResult.FailureReason.BLOCK_ROOT_DENYLISTED);
+          BlockImportResult.FailureReason.FAILED_DATA_AVAILABILITY_CHECK_INVALID);
 
   private static final List<ExecutionPayloadImportResult.FailureReason>
       BAD_EXECUTION_PAYLOAD_FAILURE_REASONS =
@@ -368,6 +366,13 @@ public class PeerSync {
             reason.name(),
             block);
         disconnectFromPeer(peer);
+        return PeerSyncResult.BAD_BLOCK;
+      } else if (reason.equals(BlockImportResult.FailureReason.BLOCK_ROOT_DENYLISTED)) {
+        // The peer did nothing wrong, but it follows a branch we refuse and can't be synced from.
+        // Disconnect so that sync moves on, with a short reconnect cooldown rather than the long
+        // ban REMOTE_FAULT applies, because the peer may leave that branch.
+        logWarningForFailedBlockImport(block, reason, peer);
+        peer.disconnectCleanly(DisconnectReason.UNRESPONSIVE).finishStackTrace();
         return PeerSyncResult.BAD_BLOCK;
       } else {
         logWarningForFailedBlockImport(block, reason, peer);

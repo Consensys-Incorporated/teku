@@ -251,6 +251,33 @@ class BatchImporterTest {
   }
 
   @Test
+  void shouldDisconnectPeersWithoutBanningForDenylistedBlock() {
+    when(syncSource.disconnectCleanly(any())).thenReturn(SafeFuture.COMPLETE);
+
+    final SignedBeaconBlock block1 = dataStructureUtil.randomSignedBeaconBlock(1);
+    final SignedBeaconBlock block2 = dataStructureUtil.randomSignedBeaconBlock(2);
+    final SafeFuture<BlockImportResult> importResult1 = new SafeFuture<>();
+    final SafeFuture<BlockImportResult> importResult2 = new SafeFuture<>();
+    when(batch.getBlocks()).thenReturn(List.of(block1, block2));
+    when(blockImporter.importBlock(block1)).thenReturn(importResult1);
+    when(blockImporter.importBlock(block2)).thenReturn(importResult2);
+
+    final SafeFuture<BatchImportResult> result = importer.importBatch(batch);
+    asyncRunner.executeQueuedActions();
+
+    blockImportedSuccessfully(block1, importResult1);
+    assertThat(result).isNotDone();
+
+    importResult2.complete(BlockImportResult.FAILED_BLOCK_ROOT_DENYLISTED);
+
+    // Reported apart from an invalid batch, so that the source is not penalised for it
+    assertThat(result).isCompletedWithValue(BatchImportResult.BLOCK_ROOT_DENYLISTED);
+    // The source is dropped so that sync moves on, but with a reason that doesn't ban it
+    verify(syncSource).disconnectCleanly(DisconnectReason.UNRESPONSIVE);
+    verify(syncSource, never()).disconnectCleanly(DisconnectReason.REMOTE_FAULT);
+  }
+
+  @Test
   void shouldNotDisconnectPeersWhenServiceOffline() {
     when(syncSource.disconnectCleanly(any())).thenReturn(SafeFuture.COMPLETE);
 
