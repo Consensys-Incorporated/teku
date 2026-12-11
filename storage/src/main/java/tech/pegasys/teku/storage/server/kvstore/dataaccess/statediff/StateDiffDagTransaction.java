@@ -310,6 +310,7 @@ public class StateDiffDagTransaction {
       final int level,
       final List<Bytes32> ancestorCheckpointRoots,
       final boolean forceSnapshot) {
+    checkOpen();
     // Before any work: the write could not be sent anyway
     checkState(
         !deletedRoots.contains(blockRoot),
@@ -449,7 +450,7 @@ public class StateDiffDagTransaction {
    * stream of the stored metadata, merged with this transaction's own changes, a node it wrote with
    * the metadata it wrote and a node it deleted left out. Decodes nothing.
    */
-  public Map<Bytes32, Bytes> scanNodes() {
+  Map<Bytes32, Bytes> scanNodes() {
     final Map<Bytes32, Bytes> nodes = new LinkedHashMap<>();
     try (final Stream<ColumnEntry<Bytes32, Bytes>> stored = dao.streamStateDiffNodeMeta()) {
       stored.forEach(entry -> nodes.put(entry.getKey(), entry.getValue()));
@@ -485,26 +486,22 @@ public class StateDiffDagTransaction {
       final BeaconState state,
       final UInt64 epoch,
       final List<Bytes32> ancestorCheckpointRoots) {
+    checkOpen();
     return maintenance.ensureNode(blockRoot, state, epoch, ancestorCheckpointRoots);
   }
 
   /**
-   * Deletes the nodes stored for {@code blockRoots}, releasing their supernode references, each by
-   * the delete rule of {@link #resolveReferences}. Roots without a node, that is without metadata,
-   * are ignored: each costs one read, of its metadata.
+   * Deletes the nodes stored for {@code blockRoots} as {@link #deleteExistingNode} does, each
+   * releasing its supernode references by the delete rule of {@link #resolveReferences}. Roots
+   * without a node, that is without metadata, are ignored: each costs one read, of its metadata.
    *
-   * <p>A node is deleted even when nothing tells its references, its reference list and its payload
-   * both unusable: it is then deleted without releasing them (counted as {@code deleted_corrupt}
-   * and logged at ERROR) rather than failing the transaction, since a pruned node is garbage either
-   * way and throwing would fail every retry of the storage update that prunes it. Its supernodes
-   * keep a reference too many: a leak, never a missing supernode.
-   *
-   * <p>A node this transaction wrote can be deleted too: its puts are followed by deletes of the
-   * same keys, which every store resolves as deleted, and the references it added are released, so
-   * a supernode only it referenced is never stored. A node this transaction deleted cannot be
-   * written again in it.
+   * <p>No production path calls it: node data is deleted only by a transaction that moves the
+   * finalized checkpoint ({@link #onAnchorFinalized}) or by the offline drain, through {@link
+   * #deleteNodeWithMeta} and {@link #deleteNodeIfStored}. It is the package entry the tests use to
+   * exercise the delete rule on the nodes they choose.
    */
-  public void deleteNodes(final Collection<Bytes32> blockRoots) {
+  @VisibleForTesting
+  void deleteNodes(final Collection<Bytes32> blockRoots) {
     checkOpen();
     for (final Bytes32 blockRoot : blockRoots) {
       if (hasNode(blockRoot)) {
@@ -514,14 +511,15 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Deletes the node of {@code blockRoot} as {@link #deleteNodes} does if anything says there is
-   * one: its reference list or its metadata, so that a node whose metadata alone was lost is found
-   * too. Reads the reference list, then the metadata; when neither exists there is no node and the
-   * payload is not read.
+   * Deletes the node of {@code blockRoot} as {@link #deleteExistingNode} does, releasing its
+   * supernode references by the delete rule of {@link #resolveReferences}, if anything says there
+   * is one: its reference list or its metadata, so that a node whose metadata alone was lost is
+   * found too. Reads the reference list, then the metadata; when neither exists there is no node
+   * and the payload is not read.
    *
    * @return whether a node was deleted
    */
-  public boolean deleteNodeIfStored(final Bytes32 blockRoot) {
+  boolean deleteNodeIfStored(final Bytes32 blockRoot) {
     checkOpen();
     final Optional<Bytes> refs = reader.getRefs(blockRoot);
     if (refs.isEmpty() && reader.getEncodedMeta(blockRoot).isEmpty()) {
@@ -532,7 +530,8 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Deletes the stored node of {@code blockRoot} as {@link #deleteNodes} does, given its metadata
+   * Deletes the stored node of {@code blockRoot} as {@link #deleteExistingNode} does, releasing its
+   * supernode references by the delete rule of {@link #resolveReferences}, given its metadata
    * {@code encodedMeta} as the caller has read it, so it is not read again: reads its reference
    * list, and its payload only when the delete rule needs it.
    *
@@ -566,7 +565,18 @@ public class StateDiffDagTransaction {
 
   /**
    * Deletes the three values of the node of {@code blockRoot}, releasing the references {@link
-   * #resolveReferences} finds for it.
+   * #resolveReferences}, the delete rule, finds for it. Every path that deletes a node comes here.
+   *
+   * <p>A node is deleted even when nothing tells its references, its reference list and its payload
+   * both unusable: it is then deleted without releasing them (counted as {@code deleted_corrupt}
+   * and logged at ERROR) rather than failing the transaction, since a pruned node is garbage either
+   * way and throwing would fail every retry of the storage update that prunes it. Its supernodes
+   * keep a reference too many: a leak, never a missing supernode.
+   *
+   * <p>A node this transaction wrote can be deleted too: its puts are followed by deletes of the
+   * same keys, which every store resolves as deleted, and the references it added are released, so
+   * a supernode only it referenced is never stored. A node this transaction deleted cannot be
+   * written again in it.
    *
    * @param refs the node's reference list, as read by the caller
    */
@@ -781,6 +791,7 @@ public class StateDiffDagTransaction {
    * @throws IllegalStateException when this transaction has deleted the node of {@code blockRoot}
    */
   void replaceNodeWithSnapshot(final Bytes32 blockRoot, final BeaconState state, final int level) {
+    checkOpen();
     if (hasNode(blockRoot)) {
       releaseReferences(blockRoot, reader.getRefs(blockRoot), false);
       // Forgotten rather than deleted, since its three values are put again below, each over its
@@ -1056,7 +1067,8 @@ public class StateDiffDagTransaction {
    * The metadata is read through the transaction, so a later operation of the transaction on that
    * node does not read it again.
    */
-  public boolean hasNode(final Bytes32 blockRoot) {
+  @VisibleForTesting
+  boolean hasNode(final Bytes32 blockRoot) {
     return reader.getEncodedMeta(blockRoot).isPresent();
   }
 

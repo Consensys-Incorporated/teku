@@ -167,23 +167,6 @@ public class StateDiffDag {
   }
 
   /**
-   * Reconstructs the state of the node stored for {@code blockRoot}, reporting a node that cannot
-   * be reconstructed as absent. The failure is logged at ERROR at most once a minute, with the
-   * count of the failures not logged since.
-   *
-   * @return empty when there is no node for {@code blockRoot} or it cannot be reconstructed
-   */
-  public Optional<BeaconState> reconstructOrEmpty(
-      final KvStoreCombinedDao dao, final Bytes32 blockRoot) {
-    try {
-      return reconstruct(dao, blockRoot);
-    } catch (final StateDiffVerificationException e) {
-      logReconstructionFailure(blockRoot, e);
-      return Optional.empty();
-    }
-  }
-
-  /**
    * Reconstructs the state of the node stored for {@code blockRoot} as {@link
    * #reconstruct(KvStoreCombinedDao, Bytes32)} does, but neither counts nor logs a failure: the
    * caller reports it with {@link #reportVerificationFailure} or {@link
@@ -209,9 +192,9 @@ public class StateDiffDag {
   }
 
   /**
-   * Counts and logs a failure of {@link #reconstructUnreported} that the caller keeps and answers
-   * as no state, as {@link #reconstructOrEmpty} does with its own: logged at ERROR at most once a
-   * minute, with the count of the failures not logged since.
+   * Counts a failure of {@link #reconstructUnreported} that the caller keeps and answers as no
+   * state, the caller then regenerating the state by replaying blocks, and logs it at ERROR at most
+   * once a minute, with the count of the failures not logged since. Every call is counted.
    */
   public void reportReconstructionFailure(
       final Bytes32 blockRoot, final StateDiffVerificationException e) {
