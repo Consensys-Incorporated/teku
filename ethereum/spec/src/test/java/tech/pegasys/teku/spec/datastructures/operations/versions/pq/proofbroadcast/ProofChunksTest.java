@@ -60,6 +60,31 @@ class ProofChunksTest {
     assertThat(Bytes.concatenate(chunks)).isEqualTo(proof(1_000));
   }
 
+  @ParameterizedTest
+  @ValueSource(ints = {0, 3, 1_000, 200_000})
+  void theLengthOfAChunkIsThatOfItsBytes(final int proofSize) {
+    final List<ProofChunk> chunks =
+        ProofChunks.createProofChunks(proofChunkSchema, proof(proofSize));
+
+    // Also of the shorter last chunk and of the empty ones
+    assertThat(chunks)
+        .allSatisfy(chunk -> assertThat(chunk.getChunkLength()).isEqualTo(chunk.getChunk().size()));
+    assertThat(chunks.stream().mapToInt(ProofChunk::getChunkLength).sum()).isEqualTo(proofSize);
+  }
+
+  @Test
+  void theLengthOfADeserializedChunkIsThatOfItsBytes() {
+    // ceil(1000 / 64) = 16: 62 full chunks, one of 8 bytes, one empty
+    final List<ProofChunk> chunks =
+        ProofChunks.createProofChunks(proofChunkSchema, proof(1_000)).stream()
+            .map(chunk -> proofChunkSchema.sszDeserialize(chunk.sszSerialize()))
+            .toList();
+
+    assertThat(chunks.subList(0, 62)).allMatch(chunk -> chunk.getChunkLength() == 16);
+    assertThat(chunks.get(62).getChunkLength()).isEqualTo(8);
+    assertThat(chunks.get(63).getChunkLength()).isZero();
+  }
+
   @Test
   void aProofShorterThanTheChunkCountLeavesTrailingChunksEmpty() {
     final List<Bytes> chunks = ProofChunks.computeProofChunks(proof(3));

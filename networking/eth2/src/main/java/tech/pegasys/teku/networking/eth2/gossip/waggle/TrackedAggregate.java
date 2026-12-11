@@ -639,7 +639,7 @@ final class TrackedAggregate {
     held.chunk = chunk;
     held.requestedFrom = null;
     held.requestedAt = NEVER;
-    longestChunkLength = Math.max(longestChunkLength, chunk.getChunk().size());
+    longestChunkLength = Math.max(longestChunkLength, chunk.getChunkLength());
   }
 
   /**
