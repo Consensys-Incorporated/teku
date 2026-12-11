@@ -70,10 +70,19 @@ class StateDiffHotStateStorage implements HotStateStorage {
   /** The state diff mode marker this build writes and reads: the format of the nodes. */
   private static final Bytes STATE_DIFF_MODE_MARKER = Bytes.of(3);
 
+  /**
+   * Ends each node start refusal that sends the operator to {@code prune-state-diffs}: a run that
+   * stopped at a damaged node stops there again.
+   */
+  static final String PRUNE_STOPPED_AT_A_NODE_NOTE =
+      " If the command stops at a node it cannot delete, running it again does not help: its"
+          + " message says what to do instead.";
+
   static final String DRAINING_MESSAGE =
       "State diff storage was left half pruned by an interrupted prune-state-diffs. Stop the node"
           + " and run `teku debug-tools db prune-state-diffs --data-path=<data path>"
-          + " --network=<network>` until it completes, then start again.";
+          + " --network=<network>` until it completes, then start again."
+          + PRUNE_STOPPED_AT_A_NODE_NOTE;
 
   private final KvStoreCombinedDao dao;
   private final StateDiffDag dag;
@@ -369,7 +378,8 @@ class StateDiffHotStateStorage implements HotStateStorage {
               + storageMode
               + " mode does not keep. Stop the node and run `teku debug-tools db prune-state-diffs"
               + " --data-path=<data path> --network=<network>` to delete them, then start again;"
-              + " or keep running with --data-storage-mode=archive.");
+              + " or keep running with --data-storage-mode=archive."
+              + PRUNE_STOPPED_AT_A_NODE_NOTE);
     }
   }
 

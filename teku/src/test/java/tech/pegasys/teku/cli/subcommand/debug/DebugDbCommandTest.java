@@ -490,8 +490,13 @@ class DebugDbCommandTest {
       assertThat(StateDiffStorageFaults.isDraining(database)).isTrue();
       assertThat(StateDiffStorageFaults.storedNodeRoots(database)).contains(undecodable);
     }
+    // The refused start says the command was interrupted, and that running it again does not help
+    // when it stops at a node
     assertThatThrownBy(() -> archive.restarted(StateStorageMode.ARCHIVE))
-        .hasStackTraceContaining("interrupted prune-state-diffs");
+        .hasStackTraceContaining("interrupted prune-state-diffs")
+        .hasStackTraceContaining(
+            "If the command stops at a node it cannot delete, running it again does not help: its"
+                + " message says what to do instead.");
   }
 
   /**

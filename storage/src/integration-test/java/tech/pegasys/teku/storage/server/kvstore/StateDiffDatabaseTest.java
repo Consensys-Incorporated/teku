@@ -1668,13 +1668,16 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
         .extracting(CorruptNode::root)
         .containsExactly(undecodable);
     // A node start is refused: in archive mode by the marker; in prune and minimal mode first by
-    // the slot index, which the run did not reach
+    // the slot index, which the run did not reach. Both say that running the command again does
+    // not help when it stops at a node
     assertThat(assertNodeStartRefused(StateStorageMode.ARCHIVE))
-        .hasMessage(StateDiffHotStateStorage.DRAINING_MESSAGE);
+        .hasMessage(StateDiffHotStateStorage.DRAINING_MESSAGE)
+        .hasMessageEndingWith(StateDiffHotStateStorage.PRUNE_STOPPED_AT_A_NODE_NOTE);
     for (final StateStorageMode mode : List.of(StateStorageMode.PRUNE, StateStorageMode.MINIMAL)) {
       assertThat(assertNodeStartRefused(mode))
           .hasMessageContaining("(from slot 0)")
-          .hasMessageContaining("debug-tools db prune-state-diffs");
+          .hasMessageContaining("debug-tools db prune-state-diffs")
+          .hasMessageEndingWith(StateDiffHotStateStorage.PRUNE_STOPPED_AT_A_NODE_NOTE);
     }
 
     // Run again, it stops at the same node, deleting nothing
