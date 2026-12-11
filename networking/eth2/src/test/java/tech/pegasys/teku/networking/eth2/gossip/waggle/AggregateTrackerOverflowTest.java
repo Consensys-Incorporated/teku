@@ -16,6 +16,7 @@ package tech.pegasys.teku.networking.eth2.gossip.waggle;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.ANNOUNCE_INTERVAL_MILLIS;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.allChunks;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.bits;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.AGGREGATOR;
@@ -398,12 +399,22 @@ class AggregateTrackerOverflowTest {
         () -> {
           throw new IllegalStateException("Unable to import");
         });
-    queueAllPieces(peer1, aggregate);
+    // Every chunk but the last, and the rounds of announcements they made, so that the next round
+    // is due as soon as the last chunk becomes valid
+    IntStream.range(0, TOTAL_PROOF_CHUNKS - 1).forEach(i -> sendPiece(peer1, aggregate, i, i == 0));
+    network.advance(2 * ANNOUNCE_INTERVAL_MILLIS);
+    final int last = TOTAL_PROOF_CHUNKS - 1;
+    network.queue(
+        peer1,
+        us,
+        aggregate.id(),
+        Optional.empty(),
+        Optional.of(network.util.piece(aggregate, last, false)));
 
     assertThatThrownBy(this::deliverAll).hasMessage("Unable to import");
 
-    // The last chunk made the aggregate complete, which every peer is told at once, also the one
-    // the chunk was not pushed to
+    // The last chunk made the aggregate complete, which every peer is told by the round that is
+    // due at once, also the one the chunk was not pushed to
     assertThat(List.of(peer2, peer3, flooder))
         .allSatisfy(
             peer ->

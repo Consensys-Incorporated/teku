@@ -14,6 +14,7 @@
 package tech.pegasys.teku.networking.eth2.gossip.waggle;
 
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.ANNOUNCE_INTERVAL_MILLIS;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.ANNOUNCE_PEERS;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.MAX_PUSH_SHARE;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.MAX_REQUESTS_PER_PEER;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.PUSH_PEERS;
@@ -24,6 +25,8 @@ import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.R
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.REQUEST_TIMEOUT_MILLIS;
 import static tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks.TOTAL_PROOF_CHUNKS;
 
+import com.google.common.hash.HashFunction;
+import com.google.common.hash.Hashing;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Collections;
@@ -391,8 +394,29 @@ final class TrackedAggregate {
    */
   private boolean superseded;
 
+  /**
+   * Whether a peer may be to be told what we have, so that a round of announcements is to be made,
+   * see {@link #announce}: what we have changed, a peer subscribed or told us what it has, or the
+   * last round left peers for the next one.
+   */
   private boolean announcementPending;
+
+  /** When we last made a round of announcements, see {@code ANNOUNCE_INTERVAL}. */
   private long lastAnnounced = NEVER;
+
+  /**
+   * Decides the order in which the rounds of announcements take our peers, see {@link
+   * #announcePosition}. Keyed with a random seed, so that the order and the peer it starts from
+   * differ from one aggregate to the next.
+   */
+  private final HashFunction announceOrder;
+
+  /**
+   * The place of the peer that the last round of announcements took last; the next round goes on
+   * behind it. A place in the order of all peers rather than in a list of them, so it holds as
+   * peers come and go, and as what we have changes. Null before the first round.
+   */
+  private AnnouncePlace announceCursor;
 
   /** Not before then, after an announcement could not be sent. */
   private long announcementRetryAt = NEVER;
@@ -421,6 +445,7 @@ final class TrackedAggregate {
     this.objectId = id.sszSerialize();
     this.context = context;
     this.trackedSince = now;
+    this.announceOrder = Hashing.sipHash24(context.random().nextLong(), 0);
     for (int i = 0; i < TOTAL_PROOF_CHUNKS; i++) {
       chunks[i] = new ChunkState();
     }
@@ -610,17 +635,17 @@ final class TrackedAggregate {
   }
 
   /**
-   * What we have may be announced to the peers that are to be told, see {@link
-   * AggregatePeer#needsAnnouncement}: {@code ANNOUNCE_INTERVAL} after the last time, or right away
-   * once we have every chunk, so that they stop sending us any.
+   * Whether a round of announcements may be made at {@code now}: {@code ANNOUNCE_INTERVAL} after
+   * the last one, or right away if there was none, and not before an announcement that could not be
+   * sent is tried again. Rounds are never closer to each other, whatever we got in the meantime,
+   * also once we have every chunk.
    */
   boolean isAnnouncementDue(final long now) {
     return now >= announcementDueAt();
   }
 
   private long announcementDueAt() {
-    final long due =
-        complete || lastAnnounced == NEVER ? 0 : lastAnnounced + ANNOUNCE_INTERVAL_MILLIS;
+    final long due = lastAnnounced == NEVER ? 0 : lastAnnounced + ANNOUNCE_INTERVAL_MILLIS;
     return Math.max(due, announcementRetryAt);
   }
 
@@ -630,9 +655,9 @@ final class TrackedAggregate {
 
   /**
    * When the tracker is to wake up for this aggregate after {@code now} if nothing else happens,
-   * {@link #NEVER} if it need not: to announce news that is held back, to check a header again, to
-   * push chunks again, or to request chunks. The frames that arrived before {@code handledUpTo} are
-   * all handled.
+   * {@link #NEVER} if it need not: to make a round of announcements that is held back, to check a
+   * header again, to push chunks again, or to request chunks. The frames that arrived before {@code
+   * handledUpTo} are all handled.
    */
   long nextWake(final long now, final long handledUpTo) {
     long wake = NEVER;
@@ -1047,13 +1072,11 @@ final class TrackedAggregate {
         }
       }
     }
-    if (carriedChunk) {
-      // The peer is pushing chunks, each with its new metadata: answering each of them would
-      // defeat coalescing our announcements, so leave it to the next one
-      markAnnouncementPending();
-    } else if (canSend) {
-      announceTo(peerId);
-    }
+    // The peer is told what we have, if it does not know yet, by the next round of announcements,
+    // unless a chunk we served it brought our metadata along. Not right away: our peers tell us
+    // what they have whenever it changes, and answering each of them would announce what we have
+    // to more peers than a round may, see ANNOUNCE_PEERS
+    markAnnouncementPending();
     return Optional.empty();
   }
 
@@ -1192,36 +1215,102 @@ final class TrackedAggregate {
 
   // ---- Announcing -------------------------------------------------------------------------------
 
-  /** Announces the news that is pending, see {@link #isAnnouncementPendingAndDue}. */
-  void flushAnnouncement(final Map<NodeId, TopicPeer> topicPeers, final long now) {
+  /** The place of a peer in the order in which the rounds of announcements take our peers. */
+  private record AnnouncePlace(long position, NodeId peerId) implements Comparable<AnnouncePlace> {
+    @Override
+    public int compareTo(final AnnouncePlace other) {
+      final int byPosition = Long.compare(position, other.position);
+      return byPosition != 0 ? byPosition : peerId.toBytes().compareTo(other.peerId.toBytes());
+    }
+  }
+
+  /**
+   * The position of {@code peerId} in the order in which the rounds of announcements take our
+   * peers, see {@link #announce}. It only depends on the peer and on the seed of the aggregate, so
+   * the order is the same in every round, whichever peers come and go in the meantime, and nothing
+   * is kept per peer for it. No peer can tell its position, or choose it.
+   */
+  private AnnouncePlace announcePosition(final NodeId peerId) {
+    return new AnnouncePlace(
+        announceOrder.hashBytes(peerId.toBytes().toArrayUnsafe()).asLong(), peerId);
+  }
+
+  /**
+   * Makes a round of announcements at {@code now}, which is due, see {@link #isAnnouncementDue}:
+   * sends our metadata to up to {@code ANNOUNCE_PEERS} of the peers that are still to be told what
+   * we have now. The peers that are left are told by the rounds that follow, {@code
+   * ANNOUNCE_INTERVAL} apart, which the round leaves pending.
+   *
+   * <p>A peer is still to be told unless it was told what we have now, on its own or along with a
+   * chunk or a request, or its announcement is omitted, see {@link
+   * AggregatePeer#needsAnnouncement}. Only the peers that are told in the round count toward {@code
+   * ANNOUNCE_PEERS}: the others take none of its announcements, and neither does a peer whose frame
+   * failed before the round was over, which stays to be told.
+   *
+   * <p>The peers are taken in turn, in an order that is random for each aggregate, see {@link
+   * #announcePosition}, from where the last round stopped. With {@code P} peers, each of them is so
+   * told within {@code ceil(P / ANNOUNCE_PEERS)} rounds. What we have changing does not start the
+   * order over: if it did, the peers at its end would never be told while chunks keep becoming
+   * valid. A round tells its peers what we have by then, so a peer is told once of the chunks that
+   * became valid since it was last told.
+   *
+   * <p>There are no more rounds once no peer is left to be told, until what we have changes or a
+   * peer subscribes or tells us what it has. If no peer is to be told, no round is made, and the
+   * next one need not wait for the interval to pass.
+   */
+  void announce(final Map<NodeId, TopicPeer> topicPeers, final long now) {
     announcementPending = false;
-    lastAnnounced = now;
-    announceToAll(topicPeers);
-  }
-
-  /**
-   * Announces what we have to every peer that does not know yet, except those that hold every chunk
-   * and those that are banned.
-   */
-  void announceToAll(final Map<NodeId, TopicPeer> topicPeers) {
-    topicPeers.keySet().forEach(this::announceTo);
-  }
-
-  /**
-   * Announces what we have to the peer, if it does not know yet. Not to a peer that holds every
-   * chunk, see {@link AggregatePeer#needsAnnouncement}: it learns what we have only from a request
-   * we make of it.
-   */
-  void announceTo(final NodeId peerId) {
     final long have = have();
+    // Nothing to announce while we hold no chunk, nor of an invalid aggregate, whose chunks we no
+    // longer serve
     if (invalid || have == 0) {
       return;
     }
-    final AggregatePeer aggregatePeer = peers.get(peerId);
-    if (aggregatePeer != null && !aggregatePeer.needsAnnouncement(have)) {
+    final List<AnnouncePlace> untold = new ArrayList<>();
+    for (final NodeId peerId : topicPeers.keySet()) {
+      final AggregatePeer aggregatePeer = peers.get(peerId);
+      // A peer we know nothing about was told nothing
+      if (aggregatePeer == null || aggregatePeer.needsAnnouncement(have)) {
+        untold.add(announcePosition(peerId));
+      }
+    }
+    if (untold.isEmpty()) {
       return;
     }
+    lastAnnounced = now;
+
+    // In turn, from behind the peer that the last round took last
+    Collections.sort(untold);
+    int start = 0;
+    if (announceCursor != null) {
+      while (start < untold.size() && untold.get(start).compareTo(announceCursor) <= 0) {
+        start++;
+      }
+    }
+    int told = 0;
+    for (int i = 0; i < untold.size() && told < ANNOUNCE_PEERS; i++) {
+      final AnnouncePlace place = untold.get((start + i) % untold.size());
+      announceCursor = place;
+      if (announceTo(place.peerId(), have)) {
+        told++;
+      }
+    }
+    // The peers that this round left out are told by the next ones. A frame that failed during the
+    // round marked the round pending already, see onSendFailed
+    if (told < untold.size()) {
+      markAnnouncementPending();
+    }
+  }
+
+  /**
+   * Tells the peer that we have {@code have}, which is what we have now. Returns whether it counts
+   * as told, which it does not if its frame failed already. Whether the peer is to be told is up to
+   * the caller, see {@link #announce}.
+   */
+  private boolean announceTo(final NodeId peerId, final long have) {
     send(peerId, have, 0, -1, false);
+    final AggregatePeer aggregatePeer = peer(peerId);
+    return aggregatePeer.announcedTo && aggregatePeer.announced == have;
   }
 
   // ---- Requesting -------------------------------------------------------------------------------
