@@ -50,6 +50,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
 import tech.pegasys.teku.storage.server.StateDiffPruneReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport.CorruptNode;
@@ -497,7 +498,8 @@ public class StateDiffDag {
    *
    * <p>A run interrupted at any commit is run again from the first step, with the marker present or
    * not, which changes nothing it computes, and ends as an uninterrupted run does. A hot chain with
-   * a hole does not stop it: the part its walk reached is retained. The keys each step deletes are
+   * a missing node does not stop it: the part its walk reached is retained. A node whose metadata
+   * cannot be decoded is not retained, so its batch meets it. The keys each step deletes are
    * collected before its first commit, so no store stream is open across a commit. Meant for
    * offline use: nothing may read or write the database meanwhile.
    *
@@ -507,6 +509,9 @@ public class StateDiffDag {
    * @throws StateDiffVerificationException when the anchor has no node or its state cannot be
    *     rebuilt, naming the node at fault, or naming the anchor and keeping the cause when the
    *     failure is of another type; nothing is written in that case
+   * @throws DatabaseInconsistencyException when a node of a batch fails the delete rule, naming it
+   *     and the failed check: that batch is not committed, the batches before it stay committed and
+   *     the draining marker stays set. A run against the same damage stops at the same node
    */
   public StateDiffPruneReport drain(
       final KvStoreCombinedDao dao,

@@ -37,6 +37,7 @@ import tech.pegasys.teku.infrastructure.statediff.TreeDiff;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiffCodec;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
 import tech.pegasys.teku.storage.server.kvstore.ColumnEntry;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag.ChainLink;
@@ -141,8 +142,6 @@ public class StateDiffDagTransaction {
 
   // Outcomes of this transaction, counted by publishAfterCommit
   private int deletedNodes;
-  private int deletedCorruptNodes;
-  private int refsRebuiltNodes;
   private int anchorsCreatedLate;
   private int anchorsRepaired;
 
@@ -412,11 +411,11 @@ public class StateDiffDagTransaction {
    * Moves the finalized anchor to {@code anchorRoot} and applies {@code retention}: creates the
    * anchor's node late when it has none, checks the anchor's chain by metadata, repairs the anchor
    * as a snapshot of {@code anchorState} when that chain is broken or the node cannot be created or
-   * decoded, then, after a repair too, keeps in prune and minimal mode exactly the chains of the
-   * anchor and of the hot roots, or in archive mode everything but the pruned fork nodes, indexing
-   * the finalized nodes by state slot. See {@link FinalizedChainMaintenance#onAnchorFinalized} for
-   * the rules. Reads no payload unless it writes a node, or a deleted node's reference list is
-   * unusable or its metadata cannot be read.
+   * decoded, unless the anchor's own stored node fails the delete rule, which aborts, then, after a
+   * repair too, keeps in prune and minimal mode exactly the chains of the anchor and of the hot
+   * roots, or in archive mode everything but the pruned fork nodes, indexing the finalized nodes by
+   * state slot. See {@link FinalizedChainMaintenance#onAnchorFinalized} for the rules. Reads no
+   * payload unless it writes a node.
    *
    * <p>Counts {@code nodes_total{state=anchor_created_late}} when the anchor node is created here
    * and {@code nodes_total{state=anchor_repaired}} when it is repaired, on publication.
@@ -484,62 +483,63 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Deletes the nodes stored for {@code blockRoots} as {@link #deleteExistingNode} does, each
-   * releasing its supernode references by the delete rule of {@link #resolveReferences}. Roots
-   * without a node, that is without metadata, are ignored: each costs one read, of its metadata.
+   * Deletes the nodes stored for {@code blockRoots} as {@link #deleteExistingNode} does, by the
+   * delete rule of {@link #checkedReferences}. Roots without a node, that is without metadata, are
+   * ignored: each costs one read, of its metadata.
    *
    * <p>No production path calls it: node data is deleted only by a transaction that moves the
    * finalized checkpoint ({@link #onAnchorFinalized}) or by the offline drain, through {@link
    * #deleteNodeWithMeta} and {@link #deleteNodeIfStored}. It is the package entry the tests use to
    * exercise the delete rule on the nodes they choose.
+   *
+   * @throws DatabaseInconsistencyException as {@link #checkedReferences} does
    */
   @VisibleForTesting
   void deleteNodes(final Collection<Bytes32> blockRoots) {
     checkOpen();
     for (final Bytes32 blockRoot : blockRoots) {
       if (hasNode(blockRoot)) {
-        deleteExistingNode(blockRoot, reader.getRefs(blockRoot));
+        deleteExistingNode(blockRoot);
       }
     }
   }
 
   /**
-   * Deletes the node of {@code blockRoot} as {@link #deleteExistingNode} does, releasing its
-   * supernode references by the delete rule of {@link #resolveReferences}, if anything says there
-   * is one: its reference list or its metadata, so that a node whose metadata alone was lost is
-   * found too. Reads the reference list, then the metadata; when neither exists there is no node
-   * and the payload is not read.
+   * Deletes the node of {@code blockRoot} as {@link #deleteExistingNode} does, by the delete rule
+   * of {@link #checkedReferences}, if it has one: if its metadata exists. Reads its metadata, and
+   * only when that exists its reference list. A root without metadata has no node: nothing else is
+   * read, released or deleted, even when a payload or a reference list is stored under it.
    *
    * @return whether a node was deleted
+   * @throws DatabaseInconsistencyException as {@link #checkedReferences} does
    */
   boolean deleteNodeIfStored(final Bytes32 blockRoot) {
     checkOpen();
-    final Optional<Bytes> refs = reader.getRefs(blockRoot);
-    if (refs.isEmpty() && reader.getEncodedMeta(blockRoot).isEmpty()) {
+    if (!hasNode(blockRoot)) {
       return false;
     }
-    deleteExistingNode(blockRoot, refs);
+    deleteExistingNode(blockRoot);
     return true;
   }
 
   /**
-   * Deletes the stored node of {@code blockRoot} as {@link #deleteExistingNode} does, releasing its
-   * supernode references by the delete rule of {@link #resolveReferences}, given its metadata
-   * {@code encodedMeta} as the caller has read it, so it is not read again: reads its reference
-   * list, and its payload only when the delete rule needs it.
+   * Deletes the stored node of {@code blockRoot} as {@link #deleteExistingNode} does, by the delete
+   * rule of {@link #checkedReferences}, given its metadata {@code encodedMeta} as the caller has
+   * read it, so it is not read again: reads its reference list only.
    *
    * <p>The metadata must still be the stored one. A finalization passes what its own scan read; the
    * offline drain passes what its scan read before earlier batches committed, which holds only
    * because nothing else writes the database while it runs.
    *
    * @return whether a node was deleted: false when this transaction has deleted it already
+   * @throws DatabaseInconsistencyException as {@link #checkedReferences} does
    */
   boolean deleteNodeWithMeta(final Bytes32 blockRoot, final Bytes encodedMeta) {
     checkOpen();
     if (!memoizeMeta(blockRoot, encodedMeta)) {
       return false;
     }
-    deleteExistingNode(blockRoot, reader.getRefs(blockRoot));
+    deleteExistingNode(blockRoot);
     return true;
   }
 
@@ -557,204 +557,105 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Deletes the three values of the node of {@code blockRoot}, releasing the references {@link
-   * #resolveReferences}, the delete rule, finds for it. Every path that deletes a node comes here.
-   *
-   * <p>A node is deleted even when no two of its values agree on its references: it is then deleted
-   * without releasing them (counted as {@code deleted_corrupt} and logged at ERROR) rather than
-   * failing the transaction, since a pruned node is garbage either way and throwing would fail
-   * every retry of the storage update that prunes it. Its supernodes keep a reference too many: a
-   * leak, never a missing supernode.
+   * Deletes the three values of the node of {@code blockRoot}, which exists as this transaction
+   * sees it, releasing one reference of each hash of its reference list, as checked by {@link
+   * #checkedReferences}, the delete rule. Every path that deletes a node comes here.
    *
    * <p>A node this transaction wrote can be deleted too: its puts are followed by deletes of the
    * same keys, which every store resolves as deleted, and the references it added are released, so
    * a supernode only it referenced is never stored. A node this transaction deleted cannot be
    * written again in it.
    *
-   * @param refs the node's reference list, as read by the caller
+   * @throws DatabaseInconsistencyException as {@link #checkedReferences} does, before anything of
+   *     the node is released or deleted
    */
-  private void deleteExistingNode(final Bytes32 blockRoot, final Optional<Bytes> refs) {
-    releaseReferences(blockRoot, refs, true);
+  private void deleteExistingNode(final Bytes32 blockRoot) {
+    releaseReferences(blockRoot);
     setNode(blockRoot, Optional.empty());
     updater.deleteStateDiffNode(blockRoot);
     deletedRoots.add(blockRoot);
+    deletedNodes++;
   }
 
   /**
-   * Releases one reference of each supernode hash {@link #resolveReferences} finds for the node of
-   * {@code blockRoot}, if any.
+   * Releases one reference of each supernode hash of the node of {@code blockRoot}, which exists as
+   * this transaction sees it, as {@link #checkedReferences} gives them.
    *
-   * @param refs the node's reference list, as read by the caller
-   * @param deleting whether the node is deleted, counted as {@code deleted} once its references are
-   *     released, rather than replaced
+   * @throws DatabaseInconsistencyException as {@link #checkedReferences} does, before anything is
+   *     released
    */
-  private void releaseReferences(
-      final Bytes32 blockRoot, final Optional<Bytes> refs, final boolean deleting) {
+  private void releaseReferences(final Bytes32 blockRoot) {
+    final List<Bytes32> hashes = checkedReferences(blockRoot);
     // A repaired node released again no longer holds what its snapshot references
     repairedSnapshotHashes.values().removeIf(blockRoot::equals);
-    final Optional<List<Bytes32>> hashes = resolveReferences(blockRoot, refs);
-    if (hashes.isEmpty()) {
-      return;
-    }
-    hashes.get().forEach(hash -> addRefCountDelta(hash, -1));
-    if (deleting) {
-      deletedNodes++;
-    }
+    hashes.forEach(hash -> addRefCountDelta(hash, -1));
   }
 
   /**
-   * The delete rule: the supernode hashes the node of {@code blockRoot} holds, one reference each,
-   * as every path that deletes or replaces a node releases them. A reference is released only when
-   * two values of the node agree on it, never on the word of one value:
+   * The delete rule: the supernode hashes the node of {@code blockRoot}, which exists as this
+   * transaction sees it, holds one reference each, as every path that deletes or replaces a node
+   * releases them. Its metadata must decode, and its reference list must be present, a whole number
+   * of 32-byte hashes, and match the checksum of the metadata. Reads the metadata, unless this
+   * transaction has read it already, and the reference list; never the payload.
    *
-   * <ul>
-   *   <li>When its metadata decodes: its reference list if present and matching the checksum of the
-   *       metadata; otherwise the list rebuilt from its payload, the only payload read, if that
-   *       matches the checksum, counted as {@code refs_rebuilt} and logged at ERROR.
-   *   <li>When its metadata is missing or cannot be decoded, so there is no checksum: its reference
-   *       list if present and equal, byte for byte, to the canonical list rebuilt from its payload,
-   *       logged at ERROR for the metadata. Its payload is read only when the list is present and a
-   *       whole number of hashes.
-   * </ul>
+   * <p>A node that fails any of these checks is a confirmed inconsistency of the stored data: which
+   * references it holds cannot be told without guessing from damaged values, so the write that
+   * meets it stops rather than releasing or deleting anything of it.
    *
-   * <p>Otherwise nothing is released: counted as {@code deleted_corrupt} and logged at ERROR,
-   * naming the values that could not be used or that disagree. Its supernodes then keep a reference
-   * too many, a leak, but none goes below the number of stored nodes referencing it: a value that
-   * disagrees with the others may name a supernode the node never held, whose last reference may
-   * belong to a retained node.
-   *
-   * @param refs the node's reference list, as read by the caller
-   * @return empty when no two values of the node agree on its references
+   * @throws DatabaseInconsistencyException naming the node, the failed check and {@code
+   *     verify-state-diffs}, when its metadata cannot be decoded, or its reference list is missing,
+   *     malformed, or fails the checksum of its metadata. Nothing has been released or deleted
    */
-  private Optional<List<Bytes32>> resolveReferences(
-      final Bytes32 blockRoot, final Optional<Bytes> refs) {
-    final MetaRead metaRead = readMetaToDelete(blockRoot);
-    final Optional<StateDiffNodeMeta> meta = metaRead.meta();
-    if (meta.isEmpty()) {
-      return resolveReferencesWithoutMeta(blockRoot, metaRead.problem(), refs);
+  private List<Bytes32> checkedReferences(final Bytes32 blockRoot) {
+    final StateDiffNodeMeta meta;
+    try {
+      meta =
+          reader
+              .getMeta(blockRoot)
+              .orElseThrow(
+                  () ->
+                      new IllegalStateException("No state diff node " + blockRoot + " to delete"));
+    } catch (final StateDiffVerificationException e) {
+      throw refuseDelete(blockRoot, "its metadata cannot be decoded (" + e.getMessage() + ")", e);
     }
-
-    if (refs.isPresent()
-        && isWholeHashes(refs.get())
-        && StateDiffNodeRefs.checksum(refs.get()) == meta.get().refsChecksum()) {
-      return Optional.of(StateDiffNodeRefs.hashes(refs.get()));
-    }
-    final String listProblem =
-        refs.map(
-                list ->
-                    isWholeHashes(list)
-                        ? "reference list fails the checksum of its metadata"
-                        : describeNotWholeHashes(list))
-            .orElse("reference list missing");
-
-    final Optional<Bytes> payload = reader.getPayload(blockRoot);
-    final String payloadProblem;
-    if (payload.isEmpty()) {
-      payloadProblem = "payload missing";
-    } else {
-      final Optional<Bytes> rebuilt = refsOfPayload(payload.get());
-      if (rebuilt.isPresent()
-          && StateDiffNodeRefs.checksum(rebuilt.get()) == meta.get().refsChecksum()) {
-        refsRebuiltNodes++;
-        LOG.error(
-            "State diff node {}: {}; releasing the references of the list rebuilt from its"
-                + " payload",
-            blockRoot,
-            listProblem);
-        return Optional.of(StateDiffNodeRefs.hashes(rebuilt.get()));
-      }
-      payloadProblem =
-          rebuilt.isEmpty()
-              ? "payload undecodable"
-              : "the list rebuilt from its payload fails the checksum of its metadata too";
-    }
-    return releaseNone(blockRoot, listProblem + ", " + payloadProblem);
-  }
-
-  /**
-   * The delete rule for a node whose metadata is missing or cannot be decoded, as {@code
-   * metaProblem} says: its reference list, only when it equals the canonical list rebuilt from its
-   * payload.
-   */
-  private Optional<List<Bytes32>> resolveReferencesWithoutMeta(
-      final Bytes32 blockRoot, final String metaProblem, final Optional<Bytes> refs) {
+    final Optional<Bytes> refs = reader.getRefs(blockRoot);
     if (refs.isEmpty()) {
-      return releaseNone(blockRoot, metaProblem + ", reference list missing");
+      throw refuseDelete(blockRoot, "its reference list is missing", null);
     }
-    if (!isWholeHashes(refs.get())) {
-      return releaseNone(blockRoot, metaProblem + ", " + describeNotWholeHashes(refs.get()));
-    }
-    final Optional<Bytes> payload = reader.getPayload(blockRoot);
-    if (payload.isEmpty()) {
-      return releaseNone(blockRoot, metaProblem + ", payload missing");
-    }
-    final Optional<Bytes> rebuilt = refsOfPayload(payload.get());
-    if (rebuilt.isEmpty()) {
-      return releaseNone(blockRoot, metaProblem + ", payload undecodable");
-    }
-    if (!rebuilt.get().equals(refs.get())) {
-      return releaseNone(
+    if (refs.get().size() % Bytes32.SIZE != 0) {
+      throw refuseDelete(
           blockRoot,
-          metaProblem + ", its reference list differs from the list rebuilt from its payload");
+          "its reference list is malformed: "
+              + refs.get().size()
+              + " bytes, not a whole number of 32-byte hashes",
+          null);
     }
-    LOG.error(
-        "State diff node {}: {}; releasing the references of its reference list, which equals the"
-            + " list rebuilt from its payload",
-        blockRoot,
-        metaProblem);
-    return Optional.of(StateDiffNodeRefs.hashes(refs.get()));
-  }
-
-  /**
-   * Releases none of the references of the node of {@code blockRoot}, as {@code problems} say why:
-   * counted as {@code deleted_corrupt} and logged at ERROR.
-   *
-   * @return empty, as {@link #resolveReferences} returns it
-   */
-  private Optional<List<Bytes32>> releaseNone(final Bytes32 blockRoot, final String problems) {
-    deletedCorruptNodes++;
-    LOG.error(
-        "State diff node {}: {}; releasing none of its supernode references, which keep one"
-            + " reference too many",
-        blockRoot,
-        problems);
-    return Optional.empty();
-  }
-
-  /** The canonical reference list of {@code payload}, empty when it cannot be decoded. */
-  private static Optional<Bytes> refsOfPayload(final Bytes payload) {
-    try {
-      return Optional.of(StateDiffNodeRefs.ofPayload(payload));
-    } catch (final StateDiffVerificationException e) {
-      return Optional.empty();
+    if (StateDiffNodeRefs.checksum(refs.get()) != meta.refsChecksum()) {
+      throw refuseDelete(
+          blockRoot,
+          "its reference list fails the checksum of its metadata (checksum mismatch)",
+          null);
     }
+    return StateDiffNodeRefs.hashes(refs.get());
   }
 
-  private static boolean isWholeHashes(final Bytes refs) {
-    return refs.size() % Bytes32.SIZE == 0;
-  }
-
-  private static String describeNotWholeHashes(final Bytes refs) {
-    return "reference list of " + refs.size() + " bytes not a whole number of hashes";
-  }
-
-  /**
-   * The metadata of the node of {@code blockRoot} for the delete rule, with what is wrong with it
-   * when it cannot be used.
-   */
-  private MetaRead readMetaToDelete(final Bytes32 blockRoot) {
-    try {
-      return new MetaRead(reader.getMeta(blockRoot), "metadata missing");
-    } catch (final StateDiffVerificationException e) {
-      return new MetaRead(Optional.empty(), "metadata undecodable (" + e.getMessage() + ")");
-    }
+  /** The failure of the delete rule for the node of {@code blockRoot}, as {@code check} says. */
+  private static DatabaseInconsistencyException refuseDelete(
+      final Bytes32 blockRoot, final String check, final Throwable cause) {
+    return new DatabaseInconsistencyException(
+        "Cannot delete state diff node "
+            + blockRoot
+            + ": "
+            + check
+            + ". Which supernodes it references is unknown, so nothing of it is released or"
+            + " deleted. Run verify-state-diffs to inspect the database",
+        cause);
   }
 
   /**
    * Rewrites the node of {@code blockRoot} as a snapshot of {@code state} at {@code level}. The
    * supernode references of the node it replaces are released by the delete rule of {@link
-   * #resolveReferences}, which counts a node whose values do not agree on its references as {@code
-   * deleted_corrupt}; its three values are not deleted but put over.
+   * #checkedReferences}; its three values are not deleted but put over.
    *
    * <p>The supernodes the new snapshot references are marked, so that {@link #flushToUpdater()}
    * fails for one whose count was lost, with or without its bytes, rather than guess how many nodes
@@ -764,11 +665,13 @@ public class StateDiffDagTransaction {
    * in this transaction.
    *
    * @throws IllegalStateException when this transaction has deleted the node of {@code blockRoot}
+   * @throws DatabaseInconsistencyException when the node it replaces fails the delete rule of
+   *     {@link #checkedReferences}; nothing of it is released or rewritten then
    */
   void replaceNodeWithSnapshot(final Bytes32 blockRoot, final BeaconState state, final int level) {
     checkOpen();
     if (hasNode(blockRoot)) {
-      releaseReferences(blockRoot, reader.getRefs(blockRoot), false);
+      releaseReferences(blockRoot);
       // Forgotten rather than deleted, since its three values are put again below, each over its
       // key: a delete followed by a put of one key in one batch loses the put in the in-memory
       // store, which applies its deletes last (RocksDB and LevelDB apply a batch in order)
@@ -893,12 +796,6 @@ public class StateDiffDagTransaction {
     }
     for (int i = 0; i < deletedNodes; i++) {
       metrics.onNodeDeleted();
-    }
-    for (int i = 0; i < deletedCorruptNodes; i++) {
-      metrics.onNodeDeletedCorrupt();
-    }
-    for (int i = 0; i < refsRebuiltNodes; i++) {
-      metrics.onNodeRefsRebuilt();
     }
     writtenNodes.forEach(this::recordWritten);
     for (int i = 0; i < anchorsCreatedLate; i++) {
@@ -1086,13 +983,6 @@ public class StateDiffDagTransaction {
   private record SupernodeChanges(List<Integer> insertedBytes, int incremented, int deleted) {
     static final SupernodeChanges NONE = new SupernodeChanges(List.of(), 0, 0);
   }
-
-  /**
-   * The metadata of a node read for the delete rule.
-   *
-   * @param problem what is wrong with the metadata, meaningful only when it is empty
-   */
-  private record MetaRead(Optional<StateDiffNodeMeta> meta, String problem) {}
 
   /** The three values of a node as written. */
   private record NodeValues(Bytes meta, Bytes payload, Bytes refs) {
