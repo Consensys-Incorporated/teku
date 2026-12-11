@@ -4352,38 +4352,42 @@ class StateDiffDagTest {
     assertThat(report.refCountMismatches()).isEmpty();
   }
 
-  @Test
-  void verifyReportsAnIndexEntryThatNamesNoNode() {
-    buildChain(3);
-    writeEpochs(0, 2);
-    setFinalizedCheckpoint(2);
-    indexEveryNode();
-    final Bytes32 unknownRoot = dataStructureUtil.randomBytes32();
-    final UInt64 slot = meta(roots.get(2)).stateSlot().plus(1);
-    updateDao(updater -> updater.putStateDiffFinalizedNodeBySlot(slot, unknownRoot));
+  /** An invalid entry of the slot index, and the problem verify reports for it. */
+  enum InvalidIndexEntry {
+    // An unknown root, at the slot after the last node
+    UNKNOWN_ROOT(IndexProblem.Kind.NO_NODE),
+    // A stored node, at the slot after its own
+    KNOWN_ROOT_AT_ANOTHER_SLOT(IndexProblem.Kind.SLOT_MISMATCH);
 
-    final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
+    private final IndexProblem.Kind kind;
 
-    assertThat(report.indexProblems())
-        .containsExactly(new IndexProblem(slot, unknownRoot, IndexProblem.Kind.NO_NODE));
-    assertThat(report.nodeValueProblems()).isEmpty();
-    assertThat(report.hasProblems()).isTrue();
+    InvalidIndexEntry(final IndexProblem.Kind kind) {
+      this.kind = kind;
+    }
   }
 
-  @Test
-  void verifyReportsAnIndexEntryWhoseSlotIsNotTheStateSlotOfItsNode() {
+  @ParameterizedTest
+  @EnumSource(InvalidIndexEntry.class)
+  void verifyReportsAnInvalidIndexEntry(final InvalidIndexEntry entry) {
     buildChain(3);
     writeEpochs(0, 2);
     setFinalizedCheckpoint(2);
     indexEveryNode();
-    final UInt64 wrongSlot = meta(roots.get(1)).stateSlot().plus(1);
-    updateDao(updater -> updater.putStateDiffFinalizedNodeBySlot(wrongSlot, roots.get(1)));
+    final Bytes32 root =
+        switch (entry) {
+          case UNKNOWN_ROOT -> dataStructureUtil.randomBytes32();
+          case KNOWN_ROOT_AT_ANOTHER_SLOT -> roots.get(1);
+        };
+    final UInt64 slot =
+        switch (entry) {
+          case UNKNOWN_ROOT -> meta(roots.get(2)).stateSlot().plus(1);
+          case KNOWN_ROOT_AT_ANOTHER_SLOT -> meta(roots.get(1)).stateSlot().plus(1);
+        };
+    updateDao(updater -> updater.putStateDiffFinalizedNodeBySlot(slot, root));
 
     final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
 
-    assertThat(report.indexProblems())
-        .containsExactly(
-            new IndexProblem(wrongSlot, roots.get(1), IndexProblem.Kind.SLOT_MISMATCH));
+    assertThat(report.indexProblems()).containsExactly(new IndexProblem(slot, root, entry.kind));
     assertThat(report.nodeValueProblems()).isEmpty();
     assertThat(report.hasProblems()).isTrue();
   }
