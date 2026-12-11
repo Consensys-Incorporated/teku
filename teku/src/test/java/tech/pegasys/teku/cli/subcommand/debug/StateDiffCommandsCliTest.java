@@ -21,6 +21,8 @@ import java.util.Optional;
 import org.hyperledger.besu.metrics.noop.NoOpMetricsSystem;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.cli.AbstractBeaconNodeCommandTest;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networks.Eth2NetworkConfiguration;
@@ -35,20 +37,22 @@ import tech.pegasys.teku.storage.server.VersionedDatabaseFactory;
 class StateDiffCommandsCliTest extends AbstractBeaconNodeCommandTest {
   @TempDir private Path dataPath;
 
-  @Test
-  void verifyStateDiffsShouldLeaveADataPathWithoutADatabaseUntouched() {
-    assertThat(verifyStateDiffs()).isEqualTo(1);
+  @ParameterizedTest
+  @ValueSource(strings = {"prune-state-diffs", "verify-state-diffs"})
+  void shouldLeaveADataPathWithoutADatabaseUntouched(final String command) {
+    assertThat(run(command)).isEqualTo(1);
 
     assertThat(getCommandLineOutput())
         .contains("No database found in " + dataPath.resolve("beacon"));
     assertThat(dataPath).isEmptyDirectory();
   }
 
-  @Test
-  void verifyStateDiffsShouldRefuseADatabaseWithoutStateDiffStorage() throws Exception {
+  @ParameterizedTest
+  @ValueSource(strings = {"prune-state-diffs", "verify-state-diffs"})
+  void shouldRefuseADatabaseWithoutStateDiffStorage(final String command) throws Exception {
     createDatabase(false);
 
-    assertThat(verifyStateDiffs()).isEqualTo(2);
+    assertThat(run(command)).isEqualTo(2);
 
     assertThat(getCommandLineOutput()).contains("The database does not use state diff storage.");
   }
@@ -57,38 +61,38 @@ class StateDiffCommandsCliTest extends AbstractBeaconNodeCommandTest {
   void verifyStateDiffsShouldReconstructTheStoredAnchor() throws Exception {
     createDatabase(true);
 
-    assertThat(verifyStateDiffs()).isZero();
+    assertThat(run("verify-state-diffs")).isZero();
     assertThat(getCommandLineOutput())
         .contains("Anchor reconstruction:       OK", "No problems found.");
   }
 
-  @Test
-  void verifyStateDiffsShouldReportADatabaseThatCannotBeOpened() throws Exception {
+  @ParameterizedTest
+  @ValueSource(strings = {"prune-state-diffs", "verify-state-diffs"})
+  void shouldReportADatabaseThatCannotBeOpened(final String command) throws Exception {
     final Path beaconDataDirectory = dataPath.resolve("beacon");
     Files.createDirectories(beaconDataDirectory.resolve(VersionedDatabaseFactory.DB_PATH));
     Files.writeString(
         beaconDataDirectory.resolve(VersionedDatabaseFactory.DB_VERSION_FILENAME), "99");
 
-    assertThat(verifyStateDiffs()).isEqualTo(1);
+    assertThat(run(command)).isEqualTo(1);
 
     assertThat(getCommandLineOutput())
         .contains("Cannot open the database: Unrecognized database version: 99");
   }
 
-  @Test
-  void verifyStateDiffsShouldListTheDataPathAndNetworkInTheHelp() {
-    assertThat(
-            beaconNodeCommand.parse(
-                new String[] {"debug-tools", "db", "verify-state-diffs", "--help"}))
+  @ParameterizedTest
+  @ValueSource(strings = {"prune-state-diffs", "verify-state-diffs"})
+  void shouldListTheDataPathAndNetworkInTheHelp(final String command) {
+    assertThat(beaconNodeCommand.parse(new String[] {"debug-tools", "db", command, "--help"}))
         .isZero();
 
     assertThat(getCommandLineOutput()).contains("--data-path").contains("--network");
   }
 
-  private int verifyStateDiffs() {
+  private int run(final String command) {
     return beaconNodeCommand.parse(
         new String[] {
-          "debug-tools", "db", "verify-state-diffs", "--data-path=" + dataPath, "--network=minimal"
+          "debug-tools", "db", command, "--data-path=" + dataPath, "--network=minimal"
         });
   }
 
