@@ -83,6 +83,7 @@ class RocksDbInstanceTest {
       KvStoreColumn.create(1, UINT64_SERIALIZER, UINT64_SERIALIZER);
 
   @TempDir Path databaseDir;
+  @TempDir Path blobDatabaseDir;
   private final KvStoreColumn<UInt64, UInt64> unwrittenColumn =
       KvStoreColumn.create(2, UINT64_SERIALIZER, UINT64_SERIALIZER);
 
@@ -175,6 +176,31 @@ class RocksDbInstanceTest {
 
     assertThat(instance.get(column, putThenDeleted)).isEmpty();
     assertThat(instance.get(column, deletedThenPut)).contains(UInt64.ONE);
+  }
+
+  @Test
+  void emptyValueIsReadBackAsPresent() throws Exception {
+    // The factory enables blob files for a column holding static data when BlobDB is enabled
+    final KvStoreColumn<Bytes32, Bytes> blobColumn =
+        KvStoreColumn.create(3, BYTES32_SERIALIZER, BYTES_SERIALIZER, true);
+    final KvStoreColumn<Bytes32, Bytes> plainColumn =
+        KvStoreColumn.create(4, BYTES32_SERIALIZER, BYTES_SERIALIZER, false);
+    final Bytes32 key = Bytes32.fromHexStringLenient("0x01");
+    try (final KvStoreAccessor blobInstance = createBlobDbInstance(blobColumn, plainColumn)) {
+      try (final KvStoreTransaction transaction = blobInstance.startTransaction()) {
+        transaction.put(blobColumn, key, Bytes.EMPTY);
+        transaction.put(plainColumn, key, Bytes.EMPTY);
+        transaction.commit();
+      }
+
+      assertThat(blobInstance.get(blobColumn, key)).contains(Bytes.EMPTY);
+      assertThat(blobInstance.get(plainColumn, key)).contains(Bytes.EMPTY);
+
+      // Again once the values are in data files rather than in memory
+      blobInstance.compact();
+      assertThat(blobInstance.get(blobColumn, key)).contains(Bytes.EMPTY);
+      assertThat(blobInstance.get(plainColumn, key)).contains(Bytes.EMPTY);
+    }
   }
 
   @Test
@@ -514,39 +540,21 @@ class RocksDbInstanceTest {
     };
   }
 
-  @Test
-  void emptyValueIsReadBackAsPresent() throws Exception {
-    // The factory enables blob files for a column holding static data when BlobDB is enabled
-    final KvStoreColumn<Bytes32, Bytes> blobColumn =
-        KvStoreColumn.create(3, BYTES32_SERIALIZER, BYTES_SERIALIZER, true);
-    final KvStoreColumn<Bytes32, Bytes> plainColumn =
-        KvStoreColumn.create(4, BYTES32_SERIALIZER, BYTES_SERIALIZER, false);
-    final Bytes32 key = Bytes32.fromHexStringLenient("0x01");
-    try (final KvStoreAccessor blobInstance =
-        RocksDbInstanceFactory.create(
-            new StubMetricsSystem(),
-            STORAGE,
-            KvStoreConfiguration.v6SingleDefaults()
-                .withDatabaseDir(databaseDir.resolve("blob"))
-                .withBlobDbEnabled(true),
-            List.of(blobColumn, plainColumn),
-            List.of(),
-            List.of(),
-            List.of())) {
-      try (final KvStoreTransaction transaction = blobInstance.startTransaction()) {
-        transaction.put(blobColumn, key, Bytes.EMPTY);
-        transaction.put(plainColumn, key, Bytes.EMPTY);
-        transaction.commit();
-      }
-
-      assertThat(blobInstance.get(blobColumn, key)).contains(Bytes.EMPTY);
-      assertThat(blobInstance.get(plainColumn, key)).contains(Bytes.EMPTY);
-
-      // Again once the values are in data files rather than in memory
-      blobInstance.compact();
-      assertThat(blobInstance.get(blobColumn, key)).contains(Bytes.EMPTY);
-      assertThat(blobInstance.get(plainColumn, key)).contains(Bytes.EMPTY);
-    }
+  /**
+   * Opens, through the factory and with BlobDB enabled, a database of {@code columns} of its own in
+   * {@link #blobDatabaseDir}, apart from the one {@link #setUp()} opens.
+   */
+  private KvStoreAccessor createBlobDbInstance(final KvStoreColumn<?, ?>... columns) {
+    return RocksDbInstanceFactory.create(
+        new StubMetricsSystem(),
+        STORAGE,
+        KvStoreConfiguration.v6SingleDefaults()
+            .withDatabaseDir(blobDatabaseDir)
+            .withBlobDbEnabled(true),
+        List.of(columns),
+        List.of(),
+        List.of(),
+        List.of());
   }
 
   private void flush() throws Exception {
