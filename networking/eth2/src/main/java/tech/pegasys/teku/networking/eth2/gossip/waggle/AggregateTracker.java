@@ -736,7 +736,7 @@ public class AggregateTracker {
         aggregate.banPeer(peer);
       }
       aggregate.pushChunks(allChunks, peers, now);
-      aggregate.markAnnouncementPending();
+      aggregate.markAnnouncementPendingFor(peer);
     }
     // It may have chunks we lack, as it told us before
     requestsPending.addAll(aggregates.keySet());
@@ -861,11 +861,7 @@ public class AggregateTracker {
               if (!aggregate.peer(peer).isBanned()) {
                 aggregate
                     .onMetadata(
-                        peer,
-                        fromSsz(metadata.getHave()),
-                        fromSsz(metadata.getRequest()),
-                        message.piece().isPresent(),
-                        peers)
+                        peer, fromSsz(metadata.getHave()), fromSsz(metadata.getRequest()), peers)
                     .ifPresent(penalty -> penalize(peer, Optional.of(aggregate), penalty));
               }
             });

@@ -1440,7 +1440,8 @@ class AggregateTrackerTest {
             network.framesTo(peer4).stream()
                 .filter(decoded -> decoded.id().equals(subset.id()))
                 .flatMap(decoded -> decoded.chunkIndex().stream().boxed()))
-        .containsOnlyOnce(0);
+        .containsOnlyOnce(0)
+        .isSubsetOf(0, 1);
     assertThat(node.tracker.getHeldChunks(subset.id())).isEqualTo(bits(0, 1));
     assertThat(node.penalties).isEmpty();
   }
@@ -1962,28 +1963,25 @@ class AggregateTrackerTest {
   }
 
   @Test
-  void aPeerThatMayHaveDroppedTheChunksWeSentItIsToldWhatWeHoldAfterItsAnnouncement() {
+  void
+      aPeerThatMayHaveDroppedTheChunksWeSentItIsToldWhatWeHoldOnceAndNotInAnswerToItsAnnouncement() {
     final int refused = publishToPeer1WithTheHeaderFrameRefused();
 
     // It got the chunk we did not send it from another peer. Those we sent it reached it before
-    // any header: it holds none of them, and needs to know that we have them to request them
+    // any header: it holds none of them, and was told that we have them to request them
     announce(peer1, bits(refused), 0);
-
-    // By the next round of announcements, not in answer to its own
-    assertThat(announcementsTo(peer1)).isEmpty();
-    network.advance(AggregateTracker.REQUEST_RETRY_DELAY_MILLIS);
+    network.advance(2 * ANNOUNCE_INTERVAL_MILLIS);
 
     assertThat(announcementsTo(peer1)).containsExactly(allChunks());
   }
 
   @Test
-  void aPeerThatMayHaveDroppedTheChunksWeSentItIsToldWhatWeHoldOnceTheAnnouncementIsMadeAgain() {
+  void aPeerThatMayHaveDroppedTheChunksWeSentItIsToldWhatWeHoldOnceWhenItSendsUsAChunk() {
     final int refused = publishToPeer1WithTheHeaderFrameRefused();
 
     // It sends us the chunk we did not send it, and tells us nothing
     sendPiece(peer1, aggregate, refused, false);
-    assertThat(announcementsTo(peer1)).isEmpty();
-    network.advance(AggregateTracker.REQUEST_RETRY_DELAY_MILLIS);
+    network.advance(2 * ANNOUNCE_INTERVAL_MILLIS);
 
     assertThat(announcementsTo(peer1)).containsExactly(allChunks());
     assertThat(node.penalties).isEmpty();
@@ -1991,8 +1989,9 @@ class AggregateTrackerTest {
 
   /**
    * We publish with peer1 as our only peer, and the frame with the header, which tells it what we
-   * hold, is refused: the chunks after it are written without a header. Returns the chunk of the
-   * refused frame.
+   * hold, is refused: the chunks after it are written without a header. The round of announcements
+   * made once the frame failed tells it what we hold, as no round was made before. Returns the
+   * chunk of the refused frame.
    */
   private int publishToPeer1WithTheHeaderFrameRefused() {
     network.disconnect(us, peer2);
@@ -2008,7 +2007,7 @@ class AggregateTrackerTest {
     network.pump();
     assertThat(refused).hasSize(1);
     assertThat(chunksTo(peer1)).hasSize(TOTAL_PROOF_CHUNKS - 1).noneMatch(SentChunk::withHeader);
-    assertThat(announcementsTo(peer1)).isEmpty();
+    assertThat(announcementsTo(peer1)).containsExactly(allChunks());
     return refused.getFirst();
   }
 
@@ -2065,17 +2064,16 @@ class AggregateTrackerTest {
     network.hub.stall(peer2);
     announce(peer2, allChunks() & ~bits(0, 1), bits(0));
     sendPiece(peer2, aggregate, 1, false);
-    // Past ANNOUNCE_INTERVAL after peer3 was told, so that only the retry delay holds back what
-    // peer2 is told next
+    // Past ANNOUNCE_INTERVAL after peer3 was told, so that nothing holds back what peer2 is told
+    // once the chunk fails
     network.advance(2 * ANNOUNCE_INTERVAL_MILLIS);
     assertThat(announcementsTo(peer3)).contains(bits(0, 1));
+    assertThat(announcementsTo(peer2)).containsExactly(bits(0));
 
     network.hub.failQueued(
         frame -> frame.to().equals(peer2) && network.util.decode(frame).chunkIndex().isPresent());
     network.hub.release(peer2);
     network.pump();
-    assertThat(announcementsTo(peer2)).containsExactly(bits(0));
-    network.advance(AggregateTracker.REQUEST_RETRY_DELAY_MILLIS);
 
     assertThat(chunksTo(peer2)).isEmpty();
     assertThat(announcementsTo(peer2)).containsExactly(bits(0), bits(0, 1));

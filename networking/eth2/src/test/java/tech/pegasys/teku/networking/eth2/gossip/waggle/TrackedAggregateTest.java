@@ -74,18 +74,19 @@ class TrackedAggregateTest {
   private record Frame(NodeId peer, boolean withMetadata, boolean withPieces) {}
 
   private final List<Frame> frames = new ArrayList<>();
-  // The frames to these peers fail at once
-  private Predicate<NodeId> refused = __ -> false;
-  private final List<NodeId> refusedTo = new ArrayList<>();
+  // The frames to these peers stay in flight until the test ends them, as the network's do
+  private Predicate<NodeId> held = __ -> false;
+  private final Map<NodeId, SafeFuture<Void>> inFlight = new LinkedHashMap<>();
   private final Context context =
       new Context(
           (peer, objectId, metadata, pieces) -> {
             sentTo.add(peer);
-            if (refused.test(peer)) {
-              refusedTo.add(peer);
-              return SafeFuture.failedFuture(new IllegalStateException("Refused"));
-            }
             frames.add(new Frame(peer, metadata.isPresent(), pieces.isPresent()));
+            if (held.test(peer)) {
+              final SafeFuture<Void> result = new SafeFuture<>();
+              inFlight.put(peer, result);
+              return result;
+            }
             return SafeFuture.COMPLETE;
           },
           new AggregatePieceCodec(util.getSchemas()),
@@ -148,7 +149,7 @@ class TrackedAggregateTest {
     final NodeId peer = new MockNodeId(1);
     final Map<NodeId, TopicPeer> peers = Map.of(peer, new TopicPeer());
     tracked.setHeader(new Held(aggregate.signedHeader()));
-    tracked.onMetadata(peer, allChunks(), 0, false, peers);
+    tracked.onMetadata(peer, allChunks(), 0, peers);
     tracked.onChunkValid(0, aggregate.chunk(0), peer, peers, TRACKED_SINCE, TRACKED_SINCE);
 
     tracked.requestMissingChunks(peers, REQUESTS_FROM, REQUESTS_FROM);
@@ -167,7 +168,7 @@ class TrackedAggregateTest {
     final Map<NodeId, TopicPeer> peers =
         Map.of(sender, new TopicPeer(), new MockNodeId(2), new TopicPeer());
     tracked.setHeader(new Held(aggregate.signedHeader()));
-    peers.keySet().forEach(peer -> tracked.onMetadata(peer, allChunks(), 0, false, peers));
+    peers.keySet().forEach(peer -> tracked.onMetadata(peer, allChunks(), 0, peers));
     tracked.onChunkValid(0, aggregate.chunk(0), sender, peers, TRACKED_SINCE, TRACKED_SINCE);
     tracked.requestMissingChunks(peers, REQUESTS_FROM, REQUESTS_FROM);
     final int sent = sentTo.size();
@@ -192,7 +193,7 @@ class TrackedAggregateTest {
     final NodeId peer = new MockNodeId(1);
     final Map<NodeId, TopicPeer> peers = Map.of(peer, new TopicPeer());
     tracked.setHeader(new Held(aggregate.signedHeader()));
-    tracked.onMetadata(peer, allChunks(), 0, false, peers);
+    tracked.onMetadata(peer, allChunks(), 0, peers);
     tracked.onChunkValid(0, aggregate.chunk(0), peer, peers, TRACKED_SINCE, TRACKED_SINCE);
     assertThat(tracked.nextWake(TRACKED_SINCE, TRACKED_SINCE)).isEqualTo(REQUESTS_FROM);
 
@@ -277,7 +278,7 @@ class TrackedAggregateTest {
     final NodeId other = new MockNodeId(2);
     final Map<NodeId, TopicPeer> peers = Map.of(asked, new TopicPeer(), other, new TopicPeer());
     tracked.setHeader(new Held(aggregate.signedHeader()));
-    tracked.onMetadata(asked, bit(1), 0, false, peers);
+    tracked.onMetadata(asked, bit(1), 0, peers);
     tracked.requestMissingChunks(peers, REQUESTS_FROM, REQUESTS_FROM);
 
     final long inTime = REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS - 1;
@@ -293,7 +294,7 @@ class TrackedAggregateTest {
     final NodeId other = new MockNodeId(2);
     final Map<NodeId, TopicPeer> peers = Map.of(asked, new TopicPeer(), other, new TopicPeer());
     requestChunk1Of(asked, peers);
-    tracked.onMetadata(other, bit(1), 0, false, peers);
+    tracked.onMetadata(other, bit(1), 0, peers);
     final long timedOutAt = REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS;
 
     tracked.requestMissingChunks(peers, timedOutAt, timedOutAt);
@@ -313,7 +314,7 @@ class TrackedAggregateTest {
     final NodeId other = new MockNodeId(2);
     final Map<NodeId, TopicPeer> peers = Map.of(asked, new TopicPeer(), other, new TopicPeer());
     requestChunk1Of(asked, peers);
-    tracked.onMetadata(other, bit(1), 0, false, peers);
+    tracked.onMetadata(other, bit(1), 0, peers);
 
     tracked.forgetRequestsTo(asked);
     final long timedOutAt = REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS;
@@ -326,7 +327,7 @@ class TrackedAggregateTest {
   private void requestChunk1Of(final NodeId peer, final Map<NodeId, TopicPeer> peers) {
     tracked.setHeader(new Held(aggregate.signedHeader()));
     tracked.onChunkValid(0, aggregate.chunk(0), SENDER, peers, TRACKED_SINCE, TRACKED_SINCE);
-    tracked.onMetadata(peer, bit(1), 0, false, peers);
+    tracked.onMetadata(peer, bit(1), 0, peers);
     tracked.requestMissingChunks(peers, REQUESTS_FROM, REQUESTS_FROM);
   }
 
@@ -429,11 +430,11 @@ class TrackedAggregateTest {
     holdChunk0WithoutRequests();
     // Peers 1 to 3 hold every chunk, so their announcement is omitted, and peer 4 is banned
     for (int i = 1; i <= 3; i++) {
-      tracked.onMetadata(new MockNodeId(i), allChunks(), 0, false, peers);
+      tracked.onMetadata(new MockNodeId(i), allChunks(), 0, peers);
     }
     tracked.banPeer(new MockNodeId(4));
     // Peer 5 asks for chunk 0, which brings what we have along
-    tracked.onMetadata(new MockNodeId(5), 0, bit(0), false, peers);
+    tracked.onMetadata(new MockNodeId(5), 0, bit(0), peers);
     assertThat(frames).containsExactly(new Frame(new MockNodeId(5), true, true));
     frames.clear();
 
@@ -504,7 +505,7 @@ class TrackedAggregateTest {
   void noRoundIsMadeWhileNoPeerIsToBeToldSoTheNextOneIsNotHeldBack() {
     final Map<NodeId, TopicPeer> peers = topicPeers(2);
     holdChunk0WithoutRequests();
-    peers.keySet().forEach(peer -> tracked.onMetadata(peer, allChunks(), 0, false, peers));
+    peers.keySet().forEach(peer -> tracked.onMetadata(peer, allChunks(), 0, peers));
     tracked.announce(peers, TRACKED_SINCE);
     assertThat(takeAnnouncements()).isEmpty();
     assertThat(tracked.nextWake(TRACKED_SINCE, TRACKED_SINCE)).isEqualTo(TrackedAggregate.NEVER);
@@ -519,30 +520,41 @@ class TrackedAggregateTest {
     assertThat(takeAnnouncements()).containsExactly(newPeer);
   }
 
+  /**
+   * A frame fails only after it was handed to the network, once the round that sent it is over: the
+   * peer took its place in that round, and is told again once the rounds come back to it, without
+   * holding back the rounds of the other peers.
+   */
   @Test
-  void aPeerWhoseFrameFailsDuringTheRoundTakesNoPlaceInItAndStaysToBeTold() {
+  void aPeerWhoseAnnouncementFailsIsToldAgainInTurnAndHoldsBackNoRound() {
     final Map<NodeId, TopicPeer> peers = topicPeers(12);
     holdChunk0WithoutRequests();
-    // The first announcement of the round fails at once
-    final AtomicBoolean refusedOne = new AtomicBoolean();
-    refused = __ -> refusedOne.compareAndSet(false, true);
+    // The first announcement of the round stays in flight
+    final AtomicBoolean heldOne = new AtomicBoolean();
+    held = __ -> heldOne.compareAndSet(false, true);
 
     tracked.announce(peers, TRACKED_SINCE);
 
-    assertThat(refusedTo).hasSize(1);
-    final NodeId failed = refusedTo.getFirst();
     final List<NodeId> first = takeAnnouncements();
-    assertThat(first).hasSize(ANNOUNCE_PEERS).doesNotContain(failed);
+    assertThat(first).hasSize(ANNOUNCE_PEERS);
+    final NodeId failed = first.getFirst();
+    assertThat(inFlight).containsOnlyKeys(failed);
 
-    // It is told by the next round, made once the failed announcement is to be tried again
-    final long retryAt = TRACKED_SINCE + REQUEST_RETRY_DELAY_MILLIS;
-    assertThat(tracked.nextWake(TRACKED_SINCE, TRACKED_SINCE)).isEqualTo(retryAt);
-    tracked.announce(peers, retryAt);
-    assertThat(takeAnnouncements())
-        .hasSize(ANNOUNCE_PEERS)
-        .contains(failed)
-        .doesNotContainAnyElementsOf(first);
-    assertThat(tracked.nextWake(retryAt, retryAt)).isEqualTo(TrackedAggregate.NEVER);
+    // It fails once the round is over
+    inFlight.get(failed).completeExceptionally(new IllegalStateException("Refused"));
+
+    // The next round is an interval later, and tells the six peers that were not told yet
+    final long second = TRACKED_SINCE + ANNOUNCE_INTERVAL_MILLIS;
+    assertThat(tracked.nextWake(TRACKED_SINCE, TRACKED_SINCE)).isEqualTo(second);
+    tracked.announce(peers, second);
+    assertThat(takeAnnouncements()).hasSize(ANNOUNCE_PEERS).doesNotContainAnyElementsOf(first);
+
+    // The one after it tells the peer whose announcement failed, in its turn
+    final long third = second + ANNOUNCE_INTERVAL_MILLIS;
+    assertThat(tracked.nextWake(second, second)).isEqualTo(third);
+    tracked.announce(peers, third);
+    assertThat(takeAnnouncements()).containsExactly(failed);
+    assertThat(tracked.nextWake(third, third)).isEqualTo(TrackedAggregate.NEVER);
   }
 
   @Test
