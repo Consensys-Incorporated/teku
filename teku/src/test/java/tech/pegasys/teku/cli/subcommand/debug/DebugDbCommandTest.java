@@ -14,6 +14,7 @@
 package tech.pegasys.teku.cli.subcommand.debug;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -43,6 +44,7 @@ import tech.pegasys.teku.storage.server.StateDiffVerificationReport.IndexProblem
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport.NodeValueProblem;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport.RefCountMismatch;
 import tech.pegasys.teku.storage.server.StateStorageMode;
+import tech.pegasys.teku.storage.server.kvstore.StateDiffStorageFaults;
 import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
 import tech.pegasys.teku.storage.storageSystem.StorageSystem;
 
@@ -405,20 +407,9 @@ class DebugDbCommandTest {
    */
   @Test
   void pruneStateDiffsTurnsAnArchiveDatabaseIntoOneThatStartsInPruneMode() throws Exception {
-    final Spec spec = TestSpecFactory.createMinimalPhase0();
-    final StorageSystem archive =
-        InMemoryStorageSystemBuilder.create()
-            .specProvider(spec)
-            .version(DatabaseVersion.V6)
-            .storageMode(StateStorageMode.ARCHIVE)
-            .stateDiffsEnabled(true)
-            .build();
-    archive.chainUpdater().initializeGenesis();
     // One block per epoch: past epoch 32 the anchor's chain leaves most finalized nodes behind
-    for (int epoch = 1; epoch <= 40; epoch++) {
-      archive.chainUpdater().advanceChain(spec.computeStartSlotAtEpoch(UInt64.valueOf(epoch)));
-    }
-    archive.chainUpdater().finalizeEpoch(36);
+    final StorageSystem archive =
+        archiveWithOneBlockPerEpoch(TestSpecFactory.createMinimalPhase0(), 40, 36);
 
     final PruneRun first;
     try (final Database database = archive.reopenedOffline(StateStorageMode.ARCHIVE)) {
@@ -444,6 +435,119 @@ class DebugDbCommandTest {
     try (final StorageSystem prune = archive.restarted(StateStorageMode.PRUNE)) {
       assertThat(prune.database().verifyStateDiffs().hasProblems()).isFalse();
     }
+  }
+
+  /**
+   * The command on a real archive database with a node to delete whose metadata cannot be decoded,
+   * met in its second batch of deletions: it exits with 1 and a diagnostic rather than a stack
+   * trace, the first batch stays deleted, the draining marker stays set and a node start is
+   * refused.
+   */
+  @Test
+  void pruneStateDiffsStopsWithADiagnosticAtANodeItCannotDelete() throws Exception {
+    final Spec spec = TestSpecFactory.createMinimalPhase0();
+    final StorageSystem archive = archiveWithOneBlockPerEpoch(spec, 100, 98);
+    final Bytes32 undecodable;
+    try (final Database database = archive.reopenedOffline(StateStorageMode.ARCHIVE)) {
+      final List<Bytes32> deletable = StateDiffStorageFaults.unretainedNodesInScanOrder(database);
+      assertThat(deletable).hasSizeGreaterThan(64);
+      undecodable = deletable.get(64);
+      StateDiffStorageFaults.makeMetadataUndecodable(database, undecodable);
+    }
+
+    final PruneRun run;
+    try (final Database database = archive.reopenedOffline(StateStorageMode.ARCHIVE)) {
+      run = pruneStateDiffs(database);
+    }
+
+    assertThat(run.exitCode()).isEqualTo(1);
+    assertThat(run.out())
+        .startsWith("Rebuilding the finalized state before anything is deleted\n")
+        .contains("nodes deleted: 64,")
+        .doesNotContain("nodes deleted: 65");
+    assertThat(run.err())
+        .startsWith(
+            "Cannot delete state diff node " + undecodable + ": its metadata cannot be decoded")
+        .contains(
+            "prune-state-diffs stopped after deleting 64 nodes in this run. The draining marker"
+                + " stays set, so no node starts on this database, and running the command again"
+                + " stops at the same node.")
+        .contains(
+            "The archive may be partly drained: the finalized states of the nodes that this or an"
+                + " earlier run deleted are gone.")
+        .contains(
+            "The database is kept as it is for inspection, not wiped: inspect it with `teku"
+                + " debug-tools db verify-state-diffs")
+        .contains(
+            "This is an archive database: a backup restores its history, while a fresh"
+                + " checkpoint sync starts history at its checkpoint")
+        .doesNotContain("\tat ")
+        .doesNotContain("run this command again until it completes")
+        .endsWith("\n")
+        .hasLineCount(1);
+
+    try (final Database database = archive.reopenedOffline(StateStorageMode.ARCHIVE)) {
+      assertThat(StateDiffStorageFaults.isDraining(database)).isTrue();
+      assertThat(StateDiffStorageFaults.storedNodeRoots(database)).contains(undecodable);
+    }
+    assertThatThrownBy(() -> archive.restarted(StateStorageMode.ARCHIVE))
+        .hasStackTraceContaining("interrupted prune-state-diffs");
+  }
+
+  /**
+   * The command on a real archive database whose finalized state cannot be rebuilt: it exits with 1
+   * before writing anything.
+   */
+  @Test
+  void pruneStateDiffsWritesNothingOnARealDatabaseWhoseFinalizedStateCannotBeRebuilt()
+      throws Exception {
+    final Spec spec = TestSpecFactory.createMinimalPhase0();
+    final StorageSystem archive = archiveWithOneBlockPerEpoch(spec, 40, 36);
+    final List<Bytes32> nodes;
+    final Bytes32 lostLink;
+    try (final Database database = archive.reopenedOffline(StateStorageMode.ARCHIVE)) {
+      final Bytes32 anchor = database.getFinalizedCheckpoint().orElseThrow().getRoot();
+      lostLink = StateDiffStorageFaults.parentNodeRoot(database, anchor);
+      StateDiffStorageFaults.deleteNode(database, lostLink);
+      nodes = StateDiffStorageFaults.storedNodeRoots(database);
+    }
+
+    final PruneRun run;
+    try (final Database database = archive.reopenedOffline(StateStorageMode.ARCHIVE)) {
+      run = pruneStateDiffs(database);
+    }
+
+    assertThat(run.exitCode()).isEqualTo(1);
+    assertThat(run.out()).isEqualTo("Rebuilding the finalized state before anything is deleted\n");
+    assertThat(run.err())
+        .startsWith("Cannot prune state diff storage: ")
+        .contains(lostLink.toHexString())
+        .contains("Nothing was written");
+    try (final Database database = archive.reopenedOffline(StateStorageMode.ARCHIVE)) {
+      assertThat(StateDiffStorageFaults.isDraining(database)).isFalse();
+      assertThat(StateDiffStorageFaults.storedNodeRoots(database)).isEqualTo(nodes);
+    }
+  }
+
+  /**
+   * An archive database with one block per epoch, on its start slot, up to {@code headEpoch}, and
+   * the checkpoint of {@code finalizedEpoch} finalized: every block has a node.
+   */
+  private static StorageSystem archiveWithOneBlockPerEpoch(
+      final Spec spec, final int headEpoch, final int finalizedEpoch) {
+    final StorageSystem archive =
+        InMemoryStorageSystemBuilder.create()
+            .specProvider(spec)
+            .version(DatabaseVersion.V6)
+            .storageMode(StateStorageMode.ARCHIVE)
+            .stateDiffsEnabled(true)
+            .build();
+    archive.chainUpdater().initializeGenesis();
+    for (int epoch = 1; epoch <= headEpoch; epoch++) {
+      archive.chainUpdater().advanceChain(spec.computeStartSlotAtEpoch(UInt64.valueOf(epoch)));
+    }
+    archive.chainUpdater().finalizeEpoch(finalizedEpoch);
+    return archive;
   }
 
   private static PruneRun pruneStateDiffs(final Database database) {

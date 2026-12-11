@@ -67,6 +67,7 @@ import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.spec.datastructures.util.SlotAndBlockRootAndBlobIndex;
 import tech.pegasys.teku.storage.api.OnDiskStoreData;
 import tech.pegasys.teku.storage.server.Database;
+import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
 import tech.pegasys.teku.storage.server.DatabaseStorageException;
 import tech.pegasys.teku.storage.server.StateDiffPruneReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
@@ -615,8 +616,9 @@ public class DebugDbCommand implements Runnable {
               + " to its end. It then verifies the storage as verify-state-diffs does. On a prune"
               + " or minimal database it deletes the nodes no chain keeps. The database is opened"
               + " in the storage mode it records. Exits with 1 when the database cannot be opened,"
-              + " the finalized state cannot be rebuilt or the storage then has a problem, and"
-              + " with 2 when the database does not use state diff storage.",
+              + " the finalized state cannot be rebuilt, a node to delete is found damaged, which"
+              + " leaves the marker set and is not repaired by running again, or the storage then"
+              + " has a problem, and with 2 when the database does not use state diff storage.",
       mixinStandardHelpOptions = true,
       showDefaultValues = true,
       abbreviateSynopsis = true,
@@ -672,6 +674,11 @@ public class DebugDbCommand implements Runnable {
                   out.printf(
                       "Nodes read: %d, nodes deleted: %d, index entries deleted: %d%n",
                       progress.nodes(), progress.deletedNodes(), progress.deletedIndexEntries()));
+    } catch (final DatabaseInconsistencyException e) {
+      // A node failed the delete rule: the message says what was deleted before, that a run again
+      // stops at the same node, and what to do instead
+      err.println(e.getMessage());
+      return 1;
     } catch (final DatabaseStorageException e) {
       // When the finalized state cannot be rebuilt, the message says nothing was written and names
       // verify-state-diffs

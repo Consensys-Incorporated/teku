@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
@@ -694,6 +695,11 @@ class StateDiffHotStateStorage implements HotStateStorage {
    *
    * @throws DatabaseStorageException unrecoverable, naming {@code verify-state-diffs}, when the
    *     anchor's state cannot be rebuilt; nothing is written in that case
+   * @throws DatabaseInconsistencyException when a node to delete fails the delete rule, after the
+   *     draining marker was committed: its batch commits nothing, the batches before it stay
+   *     committed and the marker stays set. The message is the failed check's, naming the node,
+   *     followed by how many nodes this run deleted, that a run again stops at the same node, and
+   *     what the operator does next; the failed check is its cause
    */
   @Override
   public StateDiffPruneReport pruneNodes(
@@ -702,8 +708,18 @@ class StateDiffHotStateStorage implements HotStateStorage {
         dao.getFinalizedCheckpoint()
             .orElseThrow(() -> new IllegalStateException("No finalized checkpoint"))
             .getRoot();
+    // The totals of the batches committed so far
+    final AtomicLong deletedNodes = new AtomicLong();
     try {
-      return dag.drain(dao, hotUpdaters, anchorRoot, storedHotRoots(), progress);
+      return dag.drain(
+          dao,
+          hotUpdaters,
+          anchorRoot,
+          storedHotRoots(),
+          report -> {
+            deletedNodes.set(report.deletedNodes());
+            progress.accept(report);
+          });
     } catch (final StateDiffVerificationException e) {
       throw DatabaseStorageException.unrecoverable(
           "Cannot prune state diff storage: "
@@ -711,7 +727,28 @@ class StateDiffHotStateStorage implements HotStateStorage {
               + ". Nothing was written. Run `teku debug-tools db verify-state-diffs"
               + " --data-path=<data path> --network=<network>` to inspect.",
           e);
+    } catch (final DatabaseInconsistencyException e) {
+      throw new DatabaseInconsistencyException(
+          drainStoppedMessage(e.getMessage(), deletedNodes.get()), e);
     }
+  }
+
+  /**
+   * The message of a drain stopped by a node that fails the delete rule, {@code failure}, after the
+   * batches this run committed before it deleted {@code deletedNodes} nodes.
+   */
+  private String drainStoppedMessage(final String failure, final long deletedNodes) {
+    return failure
+        + ". prune-state-diffs stopped after deleting "
+        + (deletedNodes == 1 ? "1 node" : deletedNodes + " nodes")
+        + " in this run. The draining marker stays set, so no node starts on this database, and"
+        + " running the command again stops at the same node."
+        + (storesFinalizedStates
+            ? " The archive may be partly drained: the finalized states of the nodes that this or"
+                + " an earlier run deleted are gone."
+            : "")
+        + " "
+        + recoveryAdvice(storesFinalizedStates);
   }
 
   private record ReconstructedAnchor(Bytes32 blockRoot, BeaconState state) {}

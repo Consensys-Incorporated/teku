@@ -148,6 +148,9 @@ public interface Database extends AutoCloseable {
    * @throws IllegalStateException when state diff storage is not active
    * @throws DatabaseStorageException when the finalized anchor's state cannot be rebuilt; nothing
    *     is written in that case
+   * @throws DatabaseInconsistencyException when a node to delete is found damaged: the batches
+   *     committed before stay, the draining marker stays set, and running again stops at the same
+   *     node. The message names the node and says what the operator does next
    */
   StateDiffPruneReport pruneStateDiffs(Consumer<StateDiffPruneReport> progress);
 
