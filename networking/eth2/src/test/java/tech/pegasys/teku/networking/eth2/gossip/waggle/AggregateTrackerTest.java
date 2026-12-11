@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.tuple;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.ANNOUNCE_INTERVAL_MILLIS;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.PUSH_PEERS;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.REQUEST_DELAY_MILLIS;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.REQUEST_RETRY_DELAY_MILLIS;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.REQUEST_TIMEOUT_MILLIS;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.allChunks;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.bits;
@@ -1088,6 +1089,185 @@ class AggregateTrackerTest {
     network.disconnect(us, peer2);
 
     assertThat(requestsTo(peer3)).containsExactly(bits(1));
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
+  void aPeerThatLeftARequestOfAnotherAggregateUnansweredIsAskedLast(final long seed) {
+    setUp(seed);
+    letPeer1LeaveARequestUnanswered();
+    final TestAggregate other = otherAggregate();
+    // Both announce the chunk while its header is checked, so that both can be asked at once
+    final SafeFuture<InternalValidationResult> check = new SafeFuture<>();
+    node.chain.setHeaderCheck(__ -> check);
+    sendPiece(peer3, other, 0, true);
+    announce(peer1, other, bits(1));
+    announce(peer2, other, bits(1));
+
+    check.complete(InternalValidationResult.ACCEPT);
+    network.pump();
+    network.advance(REQUEST_DELAY_MILLIS);
+
+    assertThat(requestsTo(peer2, other)).containsExactly(bits(1));
+    assertThat(requestsTo(peer1, other)).isEmpty();
+  }
+
+  @Test
+  void aPeerThatLeftARequestUnansweredIsStillAskedForTheChunksOnlyItHas() {
+    letPeer1LeaveARequestUnanswered();
+    final TestAggregate other = otherAggregate();
+    sendPiece(peer3, other, 0, true);
+    announce(peer1, other, bits(1));
+
+    network.advance(REQUEST_DELAY_MILLIS);
+
+    assertThat(requestsTo(peer1, other)).containsExactly(bits(1));
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void aChunkWeLackedPaysBackOneUnansweredRequestOfItsSender() {
+    letPeer1LeaveARequestUnanswered();
+
+    sendPiece(peer1, aggregate, 1, false);
+
+    assertThat(node.tracker.getUnansweredRequests(peer1)).isZero();
+
+    // Not below zero
+    sendPiece(peer1, aggregate, 2, false);
+
+    assertThat(node.tracker.getUnansweredRequests(peer1)).isZero();
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0, 1, 2));
+  }
+
+  @Test
+  void theUnansweredRequestsOfAPeerAreForgottenOnceItLeavesTheTopic() {
+    letPeer1LeaveARequestUnanswered();
+
+    network.disconnect(us, peer1);
+    network.connect(us, peer1);
+
+    assertThat(node.tracker.getUnansweredRequests(peer1)).isZero();
+  }
+
+  @Test
+  void aRequestForgottenAsItsPeerWasBannedIsNotUnanswered() {
+    sendPiece(peer3, aggregate, 0, true);
+    announce(peer1, bits(1, 2), 0);
+    network.advance(REQUEST_DELAY_MILLIS);
+    assertThat(requestsTo(peer1)).hasSize(1);
+
+    // Its have shrinks
+    announce(peer1, bits(1), 0);
+    assertThat(node.penalties).containsExactly(penalty(peer1, AggregatePenalty.LOST_CHUNK));
+    announce(peer2, bits(1, 2), 0);
+    network.advance(REQUEST_DELAY_MILLIS + 2 * REQUEST_TIMEOUT_MILLIS);
+
+    assertThat(requestsTo(peer2)).isNotEmpty();
+    assertThat(node.tracker.getUnansweredRequests(peer1)).isZero();
+  }
+
+  @Test
+  void aRequestThatCouldNotBeSentIsNotUnanswered() {
+    sendPiece(peer3, aggregate, 0, true);
+    final AtomicBoolean refusedOne = new AtomicBoolean();
+    network.hub.refuseFrames(
+        frame ->
+            frame.to().equals(peer1)
+                && network.util.decode(frame).request().isPresent()
+                && refusedOne.compareAndSet(false, true));
+    announce(peer1, bits(1), 0);
+
+    network.advance(REQUEST_DELAY_MILLIS + REQUEST_RETRY_DELAY_MILLIS + 10);
+
+    assertThat(refusedOne).isTrue();
+    assertThat(requestsTo(peer1)).containsExactly(bits(1));
+    assertThat(node.tracker.getUnansweredRequests(peer1)).isZero();
+  }
+
+  @Test
+  void aChunkAnsweredWithoutTheHeaderIsNotAnUnansweredRequest() {
+    final int index = requestAChunkOfPeer1();
+    announce(peer2, bits(index), 0);
+    sendPiece(peer1, aggregate, index, false);
+    assertThat(requestsTo(peer2)).containsExactly(bits(index));
+
+    network.advance(REQUEST_TIMEOUT_MILLIS + 10);
+    sendPiece(peer2, aggregate, index, true);
+
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(index));
+    assertThat(node.tracker.getUnansweredRequests(peer1)).isZero();
+  }
+
+  @Test
+  void aChunkAnsweredWithoutTheHeaderThatWaitedForARejectedHeaderIsNotAnUnansweredRequest() {
+    final SafeFuture<InternalValidationResult> check = new SafeFuture<>();
+    node.chain.setHeaderCheck(__ -> check);
+    // Each the only one to announce its chunk, so that it is asked for it again
+    announce(peer1, bits(1), 0);
+    announce(peer2, bits(2), 0);
+    network.advance(REQUEST_DELAY_MILLIS);
+    assertThat(requestsTo(peer1)).containsExactly(bits(1));
+    assertThat(requestsTo(peer2)).containsExactly(bits(2));
+    sendPiece(peer3, aggregate, 0, true);
+    sendPiece(peer1, aggregate, 1, false);
+    sendPiece(peer2, aggregate, 2, false);
+    check.complete(InternalValidationResult.reject("Invalid signature"));
+    network.pump();
+    final long rejectedAt = now();
+
+    network.advanceTo(rejectedAt + REQUEST_TIMEOUT_MILLIS + 5);
+
+    // Asked again once their holds are over, and charged nothing for what they answered
+    assertThat(requestsTo(peer1)).containsExactly(bits(1), bits(1));
+    assertThat(requestsTo(peer2)).containsExactly(bits(2), bits(2));
+    assertThat(node.tracker.getUnansweredRequests(peer1)).isZero();
+    assertThat(node.tracker.getUnansweredRequests(peer2)).isZero();
+  }
+
+  /**
+   * The chunk the peer asked sent us waited for a header check that took longer than the request
+   * timeout, behind the copy of another peer, which is kept first.
+   */
+  @Test
+  void aPeerThatSentTheChunkRequestedOfItIsNotChargedForTheCopyOfAnotherPeer() {
+    final SafeFuture<InternalValidationResult> check = new SafeFuture<>();
+    node.chain.setHeaderCheck(__ -> check);
+    final int index = requestAChunkOfPeer1();
+    announce(peer2, allChunks(), 0);
+    network.advance(REQUEST_DELAY_MILLIS);
+    final int other = Long.numberOfTrailingZeros(requestsTo(peer2).getFirst());
+    sendPiece(peer2, aggregate, other, true);
+    sendPiece(peer3, aggregate, index, true);
+    sendPiece(peer1, aggregate, index, true);
+
+    network.advance(REQUEST_TIMEOUT_MILLIS + 10);
+    check.complete(InternalValidationResult.ACCEPT);
+    network.pump();
+
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(index, other));
+    assertThat(node.tracker.getUnansweredRequests(peer1)).isZero();
+    assertThat(node.penalties).isEmpty();
+  }
+
+  /**
+   * Has peer1 let the request of chunk 1 of the aggregate time out, the only peer to announce it,
+   * so that the chunk is requested of it again.
+   */
+  private void letPeer1LeaveARequestUnanswered() {
+    sendPiece(peer3, aggregate, 0, true);
+    announce(peer1, bits(1), 0);
+    network.advance(REQUEST_DELAY_MILLIS);
+    assertThat(requestsTo(peer1)).containsExactly(bits(1));
+
+    network.advance(REQUEST_TIMEOUT_MILLIS + 10);
+
+    assertThat(requestsTo(peer1)).containsExactly(bits(1), bits(1));
+    assertThat(node.tracker.getUnansweredRequests(peer1)).isEqualTo(1);
+  }
+
+  private TestAggregate otherAggregate() {
+    return network.util.aggregate(SLOT, AGGREGATOR.plus(1), PROOF_SIZE, 2);
   }
 
   @Test

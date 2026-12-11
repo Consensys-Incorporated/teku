@@ -154,8 +154,35 @@ public class AggregateTracker {
   static final class TopicPeer {
     private int inFlight;
 
+    /**
+     * The requests the peer left unanswered, of any aggregate, less the chunks we lacked that it
+     * sent us since, much as Lighthouse counts them. Among the peers that have a chunk, the ones
+     * that left the fewest unanswered are asked first. A peer is still asked for the chunks only it
+     * has, and is not penalised: an honest one with a slow uplink leaves requests unanswered too.
+     *
+     * <p>Unlike Lighthouse, a request the peer answered with a chunk without the header while we
+     * hold none is not counted: the peer did answer, and the request is forgotten so that the chunk
+     * is requested of another peer at once, see {@link TrackedAggregate#onChunkWithoutHeader}.
+     * Lighthouse leaves it outstanding and counts it when it requests the chunk again.
+     */
+    private int unansweredRequests;
+
     int getInFlight() {
       return inFlight;
+    }
+
+    int getUnansweredRequests() {
+      return unansweredRequests;
+    }
+
+    /** The peer did not send a chunk we requested of it within the timeout. */
+    void requestTimedOut() {
+      unansweredRequests++;
+    }
+
+    /** The peer sent us a chunk we lacked, which makes up for an unanswered request. */
+    void sentNewChunk() {
+      unansweredRequests = Math.max(0, unansweredRequests - 1);
     }
   }
 
@@ -345,6 +372,12 @@ public class AggregateTracker {
   long getHeldChunks(final AggregateId id) {
     final TrackedAggregate aggregate = aggregates.get(id);
     return aggregate == null ? 0 : aggregate.have();
+  }
+
+  @VisibleForTesting
+  int getUnansweredRequests(final NodeId peer) {
+    final TopicPeer topicPeer = peers.get(peer);
+    return topicPeer == null ? 0 : topicPeer.getUnansweredRequests();
   }
 
   @VisibleForTesting
@@ -886,7 +919,7 @@ public class AggregateTracker {
     if (!local.isValid()) {
       // Before the chunk is pushed on, which is no part of receiving it
       aggregate.getMeasurement().pieceKept(index);
-      if (aggregate.onChunkValid(index, chunk, peers, now)) {
+      if (aggregate.onChunkValid(index, chunk, peer, peers, now)) {
         handOver(aggregate, signedHeader.get(), peer);
       }
     }
