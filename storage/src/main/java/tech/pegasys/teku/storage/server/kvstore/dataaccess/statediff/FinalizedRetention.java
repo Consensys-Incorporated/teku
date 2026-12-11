@@ -20,7 +20,7 @@ import org.apache.tuweni.bytes.Bytes32;
 
 /**
  * Which nodes of the state diff DAG are kept when the finalized anchor moves, after the anchor's
- * chain has been checked and, when broken, the anchor repaired. See {@link
+ * node has been created when missing and its chain checked. See {@link
  * FinalizedChainMaintenance#onAnchorFinalized}.
  */
 public sealed interface FinalizedRetention {

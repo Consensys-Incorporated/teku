@@ -62,8 +62,8 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffMe
  *   <li>The caller commits the updater.
  *   <li>Only once that commit has succeeded, the caller calls {@link #publishAfterCommit()}, which
  *       makes the transaction's outcomes visible outside it: the base cache entries of the nodes it
- *       wrote, and the metrics of its node writes and deletions, supernode changes, anchor
- *       creations and repairs.
+ *       wrote, and the metrics of its node writes and deletions, supernode changes and late anchor
+ *       creations.
  * </ol>
  *
  * <p>If any operation, {@link #flushToUpdater()} included, throws, or the commit of the updater
@@ -75,10 +75,10 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffMe
  * <p>A node references each distinct supernode hash of its payload once, so a supernode's count is
  * the number of stored nodes whose payload references it.
  *
- * <p>Anchor recovery and finalized retention ({@link #onAnchorFinalized}) are delegated to a {@link
- * FinalizedChainMaintenance}, which reads and changes nodes only through this transaction: the
- * prune scan ({@link #scanNodes}), the deletions and the slot index puts ({@link
- * #indexFinalizedNode}).
+ * <p>The anchor handling and finalized retention of a finalization ({@link #onAnchorFinalized}) are
+ * delegated to a {@link FinalizedChainMaintenance}, which reads and changes nodes only through this
+ * transaction: the late anchor node, the prune scan ({@link #scanNodes}), the deletions and the
+ * slot index puts ({@link #indexFinalizedNode}).
  */
 public class StateDiffDagTransaction {
 
@@ -131,27 +131,18 @@ public class StateDiffDagTransaction {
   private final Set<Bytes32> releasedFromStoredNodes = new HashSet<>();
 
   /**
-   * The supernode hashes the snapshots written by {@link #replaceNodeWithSnapshot} reference, with
-   * the root of the repaired node: {@link #flushToUpdater()} reads their counts even at a net
-   * change of 0, and fails for one without a count. Empty in a transaction that repairs nothing. A
-   * repaired node's marks are dropped when this transaction releases its references again.
-   */
-  private final Map<Bytes32, Bytes32> repairedSnapshotHashes = new HashMap<>();
-
-  /**
-   * Nodes written in this transaction by root, in the order of their latest write. Their state
-   * trees are visible within the transaction only, as the diff bases of its later nodes and the
-   * start of the reconstructions through them. Their base cache entries and metrics are published
-   * by {@link #publishAfterCommit()}, so a transaction whose updater is not committed neither
-   * caches nor counts them. A node written twice, as an anchor created late and then repaired, is
-   * published once, as last written.
+   * Nodes written in this transaction by root, in the order of their writes. A root is written at
+   * most once: a node that exists is not written again, and one this transaction deleted cannot be.
+   * Their state trees are visible within the transaction only, as the diff bases of its later nodes
+   * and the start of the reconstructions through them. Their base cache entries and metrics are
+   * published by {@link #publishAfterCommit()}, so a transaction whose updater is not committed
+   * neither caches nor counts them.
    */
   private final Map<Bytes32, WrittenNode> writtenNodes = new LinkedHashMap<>();
 
   // Outcomes of this transaction, counted by publishAfterCommit
   private int deletedNodes;
   private int anchorsCreatedLate;
-  private int anchorsRepaired;
 
   /** The supernode changes staged by {@link #flushToUpdater()}, counted after the commit. */
   private SupernodeChanges stagedSupernodeChanges = SupernodeChanges.NONE;
@@ -310,6 +301,41 @@ public class StateDiffDagTransaction {
       final int level,
       final List<Bytes32> ancestorCheckpointRoots,
       final boolean forceSnapshot) {
+    writeNode(blockRoot, state, servedEpochs, level, ancestorCheckpointRoots, forceSnapshot, false);
+  }
+
+  /**
+   * Writes the node of {@code blockRoot} at {@code level}, unless it already exists, as {@link
+   * #writeNode(Bytes32, BeaconState, Optional, int, List, boolean)} does without forcing a
+   * snapshot, and writes it as a diff only on a parent whose chain loads by metadata down to its
+   * snapshot. The chain of the node written is then whole by metadata: the node and its parent's
+   * chain. The parent's chain is walked before its diff base is looked up, so a base served from
+   * the cache or from this transaction does not hide a broken link below it. Reads metadata only
+   * for that check.
+   *
+   * @param servedEpochs the epochs the node serves, for the logs only; empty when unknown
+   * @throws StateDiffVerificationException when an earlier node's metadata cannot be decoded, a
+   *     link of the parent's chain is missing or cannot be decoded, or the diff base cannot be
+   *     reconstructed. Nothing of the attempt is in the transaction then
+   * @throws IllegalStateException when this transaction has deleted the node of {@code blockRoot}
+   */
+  void writeNodeOnLoadableChain(
+      final Bytes32 blockRoot,
+      final BeaconState state,
+      final Optional<String> servedEpochs,
+      final int level,
+      final List<Bytes32> ancestorCheckpointRoots) {
+    writeNode(blockRoot, state, servedEpochs, level, ancestorCheckpointRoots, false, true);
+  }
+
+  private void writeNode(
+      final Bytes32 blockRoot,
+      final BeaconState state,
+      final Optional<String> servedEpochs,
+      final int level,
+      final List<Bytes32> ancestorCheckpointRoots,
+      final boolean forceSnapshot,
+      final boolean requireLoadableParentChain) {
     checkOpen();
     // Before any work: the write could not be sent anyway
     checkState(
@@ -361,6 +387,10 @@ public class StateDiffDagTransaction {
       snapshotReason = Optional.empty();
     }
     final boolean snapshot = snapshotReason.isPresent();
+    if (!snapshot && requireLoadableParentChain) {
+      // Fails on a missing or undecodable link before anything is written
+      dag.loadChain(reader, parent.get().root());
+    }
 
     final TreeNode base =
         snapshot
@@ -397,8 +427,6 @@ public class StateDiffDagTransaction {
 
     final long end = System.nanoTime();
 
-    // Removed first so that a rewritten node moves to the end of the write order
-    writtenNodes.remove(blockRoot);
     writtenNodes.put(
         blockRoot,
         new WrittenNode(
@@ -417,22 +445,23 @@ public class StateDiffDagTransaction {
 
   /**
    * Moves the finalized anchor to {@code anchorRoot} and applies {@code retention}: creates the
-   * anchor's node late when it has none, checks the anchor's chain by metadata, repairs the anchor
-   * as a snapshot of {@code anchorState} when that chain is broken or the node cannot be created or
-   * decoded, unless the anchor's own stored node fails the delete rule, which aborts, then, after a
-   * repair too, keeps in prune and minimal mode exactly the chains of the anchor and of the hot
-   * roots, or in archive mode everything but the pruned fork nodes, indexing the finalized nodes by
-   * state slot. See {@link FinalizedChainMaintenance#onAnchorFinalized} for the rules. Reads no
-   * payload unless it writes a node.
+   * anchor's node late from {@code anchorState} when it has none, as a snapshot when its diff base
+   * cannot be had, checks the anchor's chain by metadata, which aborts when the chain of a node
+   * that existed is broken, then keeps in prune and minimal mode exactly the chains of the anchor
+   * and of the hot roots, or in archive mode everything but the pruned fork nodes, indexing the
+   * finalized nodes by state slot. See {@link FinalizedChainMaintenance#onAnchorFinalized} for the
+   * rules. Reads no payload unless it writes a node.
    *
-   * <p>Counts {@code nodes_total{state=anchor_created_late}} when the anchor node is created here
-   * and {@code nodes_total{state=anchor_repaired}} when it is repaired, on publication.
+   * <p>Counts {@code nodes_total{state=anchor_created_late}} when the anchor node is created here,
+   * on publication.
    *
    * @param anchorEpoch the epoch served by the anchor node when it has to be written
    * @param finalizedAncestorRoots the anchor's ancestors finalized by this move, nearest first,
    *     followed by the previous anchor: the ancestors a node created late is chained through, its
    *     parent being the nearest of them that has a node
    * @param retention the retention rule of the database's mode
+   * @throws DatabaseInconsistencyException as {@link FinalizedChainMaintenance#onAnchorFinalized}
+   *     says, naming the node at fault and {@code verify-state-diffs}
    */
   public void onAnchorFinalized(
       final Bytes32 anchorRoot,
@@ -465,8 +494,8 @@ public class StateDiffDagTransaction {
   /**
    * Puts state slot → root for a stored node: the slot index entry of the node of {@code
    * blockRoot}, under the slot of its state, never of its block, as this transaction sees the node,
-   * so a node it wrote or repaired is indexed at its new state slot. Reads the node's metadata,
-   * once per transaction.
+   * so a node it wrote is indexed at the state slot it wrote. Reads the node's metadata, once per
+   * transaction.
    *
    * @return false when the root has no node
    * @throws StateDiffVerificationException when the node's metadata cannot be decoded; nothing is
@@ -598,17 +627,15 @@ public class StateDiffDagTransaction {
     if (!changedNodes.containsKey(blockRoot)) {
       releasedFromStoredNodes.addAll(hashes);
     }
-    // A repaired node released again no longer holds what its snapshot references
-    repairedSnapshotHashes.values().removeIf(blockRoot::equals);
     hashes.forEach(hash -> addRefCountDelta(hash, -1));
   }
 
   /**
    * The delete rule: the supernode hashes the node of {@code blockRoot}, which exists as this
-   * transaction sees it, holds one reference each, as every path that deletes or replaces a node
-   * releases them. Its metadata must decode, and its reference list must be present, a whole number
-   * of 32-byte hashes, and match the checksum of the metadata. Reads the metadata, unless this
-   * transaction has read it already, and the reference list; never the payload.
+   * transaction sees it, holds one reference each, as every path that deletes a node releases them.
+   * Its metadata must decode, and its reference list must be present, a whole number of 32-byte
+   * hashes, and match the checksum of the metadata. Reads the metadata, unless this transaction has
+   * read it already, and the reference list; never the payload.
    *
    * <p>A node that fails any of these checks is a confirmed inconsistency of the stored data: which
    * references it holds cannot be told without guessing from damaged values, so the write that
@@ -665,46 +692,14 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Rewrites the node of {@code blockRoot} as a snapshot of {@code state} at {@code level}. The
-   * supernode references of the node it replaces are released by the delete rule of {@link
-   * #checkedReferences}; its three values are not deleted but put over.
-   *
-   * <p>The supernodes the new snapshot references are marked, so that {@link #flushToUpdater()}
-   * fails for one whose count was lost, with or without its bytes, rather than guess how many nodes
-   * reference it. The released reference of the old node and the new snapshot's reference of such a
-   * supernode cancel out, so the repair would otherwise commit a node referencing a supernode with
-   * no count, and maybe no bytes. The marks go when the repaired node is deleted or repaired again
-   * in this transaction.
-   *
-   * @throws IllegalStateException when this transaction has deleted the node of {@code blockRoot}
-   * @throws DatabaseInconsistencyException when the node it replaces fails the delete rule of
-   *     {@link #checkedReferences}; nothing of it is released or rewritten then
-   */
-  void replaceNodeWithSnapshot(final Bytes32 blockRoot, final BeaconState state, final int level) {
-    checkOpen();
-    if (hasNode(blockRoot)) {
-      releaseReferences(blockRoot);
-      // Forgotten rather than deleted, since its three values are put again below, each over its
-      // key: a delete followed by a put of one key in one batch loses the put in the in-memory
-      // store, which applies its deletes last (RocksDB and LevelDB apply a batch in order)
-      setNode(blockRoot, Optional.empty());
-    }
-    writeNode(blockRoot, state, Optional.empty(), level, List.of(), true);
-    final NodeValues snapshot = changedNodes.get(blockRoot).orElseThrow();
-    StateDiffNodeRefs.hashes(snapshot.refs())
-        .forEach(hash -> repairedSnapshotHashes.put(hash, blockRoot));
-  }
-
-  /**
    * Stages the remaining changes of this transaction in the updater, which is not committed, so
    * nothing is durable yet: inserts the SSZ of supernodes gaining their first reference, updates
    * counts, and deletes supernodes whose count reaches zero. Every count change is checked before
    * any is staged. Ends the changes of this transaction: once called, whether or not it succeeds,
    * no operation changing the transaction is accepted and it cannot be called again.
    *
-   * <p>It reads the counts of the supernodes whose count changes, and of those a snapshot written
-   * by {@link #replaceNodeWithSnapshot} references, and no other; the checks below add no read.
-   * Each of these finds the stored counts inconsistent and fails the flush:
+   * <p>It reads the counts of the supernodes whose count changes, and no other; the checks below
+   * add no read. Each of these finds the stored counts inconsistent and fails the flush:
    *
    * <ul>
    *   <li>A net release of a supernode whose count is missing, or whose count it would take below
@@ -714,15 +709,13 @@ public class StateDiffDagTransaction {
    *       so the count was lost, and treating the supernode as new would count only this
    *       transaction's references. This holds at a positive net change too, as when one stored
    *       node referencing the supernode is deleted and two new ones reference it.
-   *   <li>A supernode that a snapshot written by {@link #replaceNodeWithSnapshot} references, whose
-   *       count changes by 0 and is missing: the repair cannot tell how many nodes reference it.
    * </ul>
    *
    * <p>Two cases of a lost count stay undetected, since telling them needs a read the flush does
    * not make:
    *
    * <ul>
-   *   <li>A net change of 0, outside a repair: the count is not read, so a lost count stays lost.
+   *   <li>A net change of 0: the count is not read, so a lost count stays lost.
    *   <li>A positive net change with no release from a node stored before the transaction: the
    *       supernode is taken as new, its bytes are put again and its count is created from this
    *       transaction's references alone. A lost count cannot be told from a new supernode without
@@ -738,15 +731,14 @@ public class StateDiffDagTransaction {
     checkPhase(Phase.OPEN, "flush");
     // Until it succeeds the flush has failed: neither a retry nor a publication is allowed
     phase = Phase.FLUSH_FAILED;
-    final Set<Bytes32> touchedHashes = new LinkedHashSet<>();
+    final Set<Bytes32> changedHashes = new LinkedHashSet<>();
     refCountDeltas.forEach(
         (hash, delta) -> {
           if (delta != 0) {
-            touchedHashes.add(hash);
+            changedHashes.add(hash);
           }
         });
-    touchedHashes.addAll(repairedSnapshotHashes.keySet());
-    final Map<Bytes32, UInt64> currentCounts = dao.getStateSupernodeRefCounts(touchedHashes);
+    final Map<Bytes32, UInt64> currentCounts = dao.getStateSupernodeRefCounts(changedHashes);
     final List<Runnable> writes = new ArrayList<>();
     final List<Integer> insertedBytes = new ArrayList<>();
     int incremented = 0;
@@ -755,16 +747,6 @@ public class StateDiffDagTransaction {
       final Bytes32 hash = entry.getKey();
       final long delta = entry.getValue();
       if (delta == 0) {
-        final Bytes32 repairedRoot = repairedSnapshotHashes.get(hash);
-        if (repairedRoot != null && !currentCounts.containsKey(hash)) {
-          throw new DatabaseInconsistencyException(
-              "Repairing state diff node "
-                  + repairedRoot
-                  + ": the reference count of supernode "
-                  + hash
-                  + ", which its snapshot references, is missing, so the repair cannot tell how"
-                  + " many nodes reference it. Run verify-state-diffs");
-        }
         continue;
       }
       final Optional<UInt64> current = Optional.ofNullable(currentCounts.get(hash));
@@ -821,9 +803,9 @@ public class StateDiffDagTransaction {
   /**
    * Publishes the outcomes of this transaction once the caller has committed its updater: puts the
    * nodes it wrote, unless it deleted them afterwards, in the base cache and counts its node writes
-   * and deletions, supernode changes, anchor creations and repairs. Must not be called when the
-   * commit failed or was not made, as from a {@code finally} block: the outcomes are then dropped
-   * with the transaction.
+   * and deletions, supernode changes and late anchor creations. Must not be called when the commit
+   * failed or was not made, as from a {@code finally} block: the outcomes are then dropped with the
+   * transaction.
    *
    * @throws IllegalStateException unless this transaction was flushed successfully and not
    *     published yet
@@ -846,9 +828,6 @@ public class StateDiffDagTransaction {
     for (int i = 0; i < anchorsCreatedLate; i++) {
       metrics.onAnchorCreatedLate();
     }
-    for (int i = 0; i < anchorsRepaired; i++) {
-      metrics.onAnchorRepaired();
-    }
   }
 
   /** Counts, on publication, an anchor node created on finalization. */
@@ -856,15 +835,9 @@ public class StateDiffDagTransaction {
     anchorsCreatedLate++;
   }
 
-  /** Counts, on publication, an anchor node repaired on finalization. */
-  void recordAnchorRepaired() {
-    anchorsRepaired++;
-  }
-
   private void recordWritten(final Bytes32 blockRoot, final WrittenNode node) {
     final StateDiffNodeMeta meta = node.meta();
-    // A node deleted later in this transaction is not cached. One rewritten, as by an anchor
-    // repair, is recorded once as last written and has the same state either way
+    // A node deleted later in this transaction is not cached
     if (changedNodes.getOrDefault(blockRoot, Optional.empty()).isPresent()) {
       dag.baseCache().put(LevelBaseCache.cacheLevel(meta), blockRoot, node.state());
     }
@@ -1001,7 +974,6 @@ public class StateDiffDagTransaction {
    * The metadata is read through the transaction, so a later operation of the transaction on that
    * node does not read it again.
    */
-  @VisibleForTesting
   boolean hasNode(final Bytes32 blockRoot) {
     return reader.getEncodedMeta(blockRoot).isPresent();
   }
