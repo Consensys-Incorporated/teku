@@ -493,9 +493,7 @@ public class StateDiffDag {
    *   <li>Deletes the draining marker.
    * </ol>
    *
-   * <p>Nodes whose metadata decodes are deleted before nodes whose metadata does not, so that an
-   * unchecked list never takes a reference a checked release of a later batch needs (see {@link
-   * #deletionOrder}).
+   * <p>The nodes are deleted in scan order, so a rerun cuts the same batches.
    *
    * <p>A run interrupted at any commit is run again from the first step, with the marker present or
    * not, which changes nothing it computes, and ends as an uninterrupted run does. A hot chain with
@@ -530,7 +528,8 @@ public class StateDiffDag {
       transaction.publishAfterCommit();
     }
 
-    final List<Map.Entry<Bytes32, Bytes>> deletable = deletionOrder(nodes, retained);
+    final List<Map.Entry<Bytes32, Bytes>> deletable =
+        nodes.entrySet().stream().filter(node -> !retained.contains(node.getKey())).toList();
     long deletedNodes = 0;
     for (int start = 0; start < deletable.size(); start += DELETION_BATCH_NODES) {
       final List<Map.Entry<Bytes32, Bytes>> batch =
@@ -572,38 +571,6 @@ public class StateDiffDag {
       updater.commit();
     }
     return new StateDiffPruneReport(nodes.size(), deletedNodes, deletedIndexEntries);
-  }
-
-  /**
-   * The scanned nodes outside {@code retained}, in the order the drain deletes them: every node
-   * whose metadata decodes, then every node whose metadata does not, each group in scan order, so a
-   * rerun cuts the same batches. A node whose metadata does not decode releases the references of
-   * its list unchecked, and such a list may name a supernode another deleted node holds: with this
-   * order, every checked release is committed before, or made in the same transaction as, any
-   * unchecked one, so an unchecked hash with no reference left is skipped (see {@link
-   * StateDiffDagTransaction#flushToUpdater}) instead of taking the reference a checked release of a
-   * later batch needs, whose flush would then fail on every rerun.
-   */
-  private static List<Map.Entry<Bytes32, Bytes>> deletionOrder(
-      final Map<Bytes32, Bytes> nodes, final Set<Bytes32> retained) {
-    final List<Map.Entry<Bytes32, Bytes>> decodable = new ArrayList<>();
-    final List<Map.Entry<Bytes32, Bytes>> undecodable = new ArrayList<>();
-    for (final Map.Entry<Bytes32, Bytes> node : nodes.entrySet()) {
-      if (!retained.contains(node.getKey())) {
-        (isDecodable(node.getValue()) ? decodable : undecodable).add(node);
-      }
-    }
-    decodable.addAll(undecodable);
-    return decodable;
-  }
-
-  private static boolean isDecodable(final Bytes encodedMeta) {
-    try {
-      StateDiffNodeMetaCodec.decode(encodedMeta);
-      return true;
-    } catch (final StateDiffVerificationException e) {
-      return false;
-    }
   }
 
   /**

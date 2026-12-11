@@ -83,9 +83,6 @@ public class StateDiffDagTransaction {
 
   private static final Logger LOG = LogManager.getLogger();
 
-  /** The most skipped hashes an ERROR of an unchecked release names. */
-  private static final int LOGGED_SKIPPED_HASHES = 8;
-
   private final StateDiffDag dag;
   private final KvStoreCombinedDao dao;
   private final KvStoreCombinedDao.HotUpdater updater;
@@ -123,20 +120,6 @@ public class StateDiffDagTransaction {
 
   /** Net reference count change per supernode hash, in first-touched order. */
   private final Map<Bytes32, Long> refCountDeltas = new LinkedHashMap<>();
-
-  /**
-   * The references the delete rule took unchecked, in the order taken, released by {@link
-   * #flushToUpdater()} after every other change.
-   */
-  private final List<UncheckedRelease> uncheckedReleases = new ArrayList<>();
-
-  /**
-   * The references released by this transaction per supernode hash, checked or unchecked, from the
-   * nodes it did not write: what an unchecked release is judged against, with the committed count.
-   * A node this transaction wrote releases only references its own write added, none of the
-   * committed count.
-   */
-  private final Map<Bytes32, Long> releasedReferences = new HashMap<>();
 
   /**
    * Nodes written in this transaction by root, in the order of their latest write. Their state
@@ -424,8 +407,8 @@ public class StateDiffDagTransaction {
    * decoded, then, after a repair too, keeps in prune and minimal mode exactly the chains of the
    * anchor and of the hot roots, or in archive mode everything but the pruned fork nodes, indexing
    * the finalized nodes by state slot. See {@link FinalizedChainMaintenance#onAnchorFinalized} for
-   * the rules. Reads no payload unless it writes a node or a deleted node's reference list is
-   * unusable.
+   * the rules. Reads no payload unless it writes a node, or a deleted node's reference list is
+   * unusable or its metadata cannot be read.
    *
    * <p>Counts {@code nodes_total{state=anchor_created_late}} when the anchor node is created here
    * and {@code nodes_total{state=anchor_repaired}} when it is repaired, on publication.
@@ -569,11 +552,11 @@ public class StateDiffDagTransaction {
    * Deletes the three values of the node of {@code blockRoot}, releasing the references {@link
    * #resolveReferences}, the delete rule, finds for it. Every path that deletes a node comes here.
    *
-   * <p>A node is deleted even when nothing tells its references, its reference list and its payload
-   * both unusable: it is then deleted without releasing them (counted as {@code deleted_corrupt}
-   * and logged at ERROR) rather than failing the transaction, since a pruned node is garbage either
-   * way and throwing would fail every retry of the storage update that prunes it. Its supernodes
-   * keep a reference too many: a leak, never a missing supernode.
+   * <p>A node is deleted even when no two of its values agree on its references: it is then deleted
+   * without releasing them (counted as {@code deleted_corrupt} and logged at ERROR) rather than
+   * failing the transaction, since a pruned node is garbage either way and throwing would fail
+   * every retry of the storage update that prunes it. Its supernodes keep a reference too many: a
+   * leak, never a missing supernode.
    *
    * <p>A node this transaction wrote can be deleted too: its puts are followed by deletes of the
    * same keys, which every store resolves as deleted, and the references it added are released, so
@@ -591,9 +574,7 @@ public class StateDiffDagTransaction {
 
   /**
    * Releases one reference of each supernode hash {@link #resolveReferences} finds for the node of
-   * {@code blockRoot}, if any. Hashes checked against the node's metadata are released now; hashes
-   * taken unchecked are released by {@link #flushToUpdater()}, after every checked change, each
-   * only if its count can give it.
+   * {@code blockRoot}, if any.
    *
    * @param refs the node's reference list, as read by the caller
    * @param deleting whether the node is deleted, counted as {@code deleted} once its references are
@@ -601,81 +582,60 @@ public class StateDiffDagTransaction {
    */
   private void releaseReferences(
       final Bytes32 blockRoot, final Optional<Bytes> refs, final boolean deleting) {
-    final Optional<ResolvedReferences> resolved = resolveReferences(blockRoot, refs);
-    if (resolved.isEmpty()) {
+    final Optional<List<Bytes32>> hashes = resolveReferences(blockRoot, refs);
+    if (hashes.isEmpty()) {
       return;
     }
-    if (resolved.get().checked()) {
-      // Read before the node is forgotten: a node this transaction wrote holds only references its
-      // own write added
-      final boolean committedReferences = !isWrittenInThisTransaction(blockRoot);
-      resolved.get().hashes().forEach(hash -> releaseReference(hash, committedReferences));
-      if (deleting) {
-        deletedNodes++;
-      }
-    } else {
-      uncheckedReleases.add(
-          new UncheckedRelease(
-              blockRoot, resolved.get().hashes().stream().distinct().toList(), deleting));
+    hashes.get().forEach(hash -> addRefCountDelta(hash, -1));
+    if (deleting) {
+      deletedNodes++;
     }
   }
 
   /**
    * The delete rule: the supernode hashes the node of {@code blockRoot} holds, one reference each,
-   * as every path that deletes or replaces a node releases them.
+   * as every path that deletes or replaces a node releases them. A reference is released only when
+   * two values of the node agree on it, never on the word of one value:
    *
    * <ul>
    *   <li>When its metadata decodes: its reference list if present and matching the checksum of the
    *       metadata; otherwise the list rebuilt from its payload, the only payload read, if that
-   *       matches the checksum. Both are checked.
+   *       matches the checksum, counted as {@code refs_rebuilt} and logged at ERROR.
    *   <li>When its metadata is missing or cannot be decoded, so there is no checksum: its reference
-   *       list if present and a whole number of hashes; otherwise the list rebuilt from its
-   *       payload, if the payload decodes. Both are unchecked: each distinct hash is released once,
-   *       and only if its count can give it (see {@link #flushToUpdater()}).
+   *       list if present and equal, byte for byte, to the canonical list rebuilt from its payload,
+   *       logged at ERROR for the metadata. Its payload is read only when the list is present and a
+   *       whole number of hashes.
    * </ul>
    *
-   * <p>A list taken from the payload counts {@code refs_rebuilt} and is logged at ERROR. When
-   * neither the list nor the payload can be used, a double fault, nothing is released: counted as
-   * {@code deleted_corrupt} and logged at ERROR. Its supernodes then keep a reference too many, a
-   * leak, but none goes below the number of stored nodes referencing it.
+   * <p>Otherwise nothing is released: counted as {@code deleted_corrupt} and logged at ERROR,
+   * naming the values that could not be used or that disagree. Its supernodes then keep a reference
+   * too many, a leak, but none goes below the number of stored nodes referencing it: a value that
+   * disagrees with the others may name a supernode the node never held, whose last reference may
+   * belong to a retained node.
    *
    * @param refs the node's reference list, as read by the caller
-   * @return empty when nothing tells the node's references
+   * @return empty when no two values of the node agree on its references
    */
-  private Optional<ResolvedReferences> resolveReferences(
+  private Optional<List<Bytes32>> resolveReferences(
       final Bytes32 blockRoot, final Optional<Bytes> refs) {
     final MetaRead metaRead = readMetaToDelete(blockRoot);
     final Optional<StateDiffNodeMeta> meta = metaRead.meta();
-
-    final String listProblem;
-    if (meta.isPresent()) {
-      if (refs.isPresent()
-          && isWholeHashes(refs.get())
-          && StateDiffNodeRefs.checksum(refs.get()) == meta.get().refsChecksum()) {
-        return Optional.of(new ResolvedReferences(StateDiffNodeRefs.hashes(refs.get()), true));
-      }
-      listProblem =
-          refs.map(
-                  list ->
-                      isWholeHashes(list)
-                          ? "reference list fails the checksum of its metadata"
-                          : describeNotWholeHashes(list))
-              .orElse("reference list missing");
-    } else {
-      if (refs.isPresent() && isWholeHashes(refs.get())) {
-        LOG.error(
-            "State diff node {}: {}; releasing the references of its stored reference list"
-                + " unchecked",
-            blockRoot,
-            metaRead.problem());
-        return Optional.of(new ResolvedReferences(StateDiffNodeRefs.hashes(refs.get()), false));
-      }
-      listProblem =
-          metaRead.problem()
-              + ", "
-              + refs.map(StateDiffDagTransaction::describeNotWholeHashes)
-                  .orElse("reference list missing");
+    if (meta.isEmpty()) {
+      return resolveReferencesWithoutMeta(blockRoot, metaRead.problem(), refs);
     }
+
+    if (refs.isPresent()
+        && isWholeHashes(refs.get())
+        && StateDiffNodeRefs.checksum(refs.get()) == meta.get().refsChecksum()) {
+      return Optional.of(StateDiffNodeRefs.hashes(refs.get()));
+    }
+    final String listProblem =
+        refs.map(
+                list ->
+                    isWholeHashes(list)
+                        ? "reference list fails the checksum of its metadata"
+                        : describeNotWholeHashes(list))
+            .orElse("reference list missing");
 
     final Optional<Bytes> payload = reader.getPayload(blockRoot);
     final String payloadProblem;
@@ -684,30 +644,70 @@ public class StateDiffDagTransaction {
     } else {
       final Optional<Bytes> rebuilt = refsOfPayload(payload.get());
       if (rebuilt.isPresent()
-          && meta.map(m -> m.refsChecksum() == StateDiffNodeRefs.checksum(rebuilt.get()))
-              .orElse(true)) {
+          && StateDiffNodeRefs.checksum(rebuilt.get()) == meta.get().refsChecksum()) {
         refsRebuiltNodes++;
         LOG.error(
             "State diff node {}: {}; releasing the references of the list rebuilt from its"
-                + " payload{}",
+                + " payload",
             blockRoot,
-            listProblem,
-            meta.isPresent() ? "" : " unchecked");
-        return Optional.of(
-            new ResolvedReferences(StateDiffNodeRefs.hashes(rebuilt.get()), meta.isPresent()));
+            listProblem);
+        return Optional.of(StateDiffNodeRefs.hashes(rebuilt.get()));
       }
       payloadProblem =
           rebuilt.isEmpty()
               ? "payload undecodable"
               : "the list rebuilt from its payload fails the checksum of its metadata too";
     }
+    return releaseNone(blockRoot, listProblem + ", " + payloadProblem);
+  }
+
+  /**
+   * The delete rule for a node whose metadata is missing or cannot be decoded, as {@code
+   * metaProblem} says: its reference list, only when it equals the canonical list rebuilt from its
+   * payload.
+   */
+  private Optional<List<Bytes32>> resolveReferencesWithoutMeta(
+      final Bytes32 blockRoot, final String metaProblem, final Optional<Bytes> refs) {
+    if (refs.isEmpty()) {
+      return releaseNone(blockRoot, metaProblem + ", reference list missing");
+    }
+    if (!isWholeHashes(refs.get())) {
+      return releaseNone(blockRoot, metaProblem + ", " + describeNotWholeHashes(refs.get()));
+    }
+    final Optional<Bytes> payload = reader.getPayload(blockRoot);
+    if (payload.isEmpty()) {
+      return releaseNone(blockRoot, metaProblem + ", payload missing");
+    }
+    final Optional<Bytes> rebuilt = refsOfPayload(payload.get());
+    if (rebuilt.isEmpty()) {
+      return releaseNone(blockRoot, metaProblem + ", payload undecodable");
+    }
+    if (!rebuilt.get().equals(refs.get())) {
+      return releaseNone(
+          blockRoot,
+          metaProblem + ", its reference list differs from the list rebuilt from its payload");
+    }
+    LOG.error(
+        "State diff node {}: {}; releasing the references of its reference list, which equals the"
+            + " list rebuilt from its payload",
+        blockRoot,
+        metaProblem);
+    return Optional.of(StateDiffNodeRefs.hashes(refs.get()));
+  }
+
+  /**
+   * Releases none of the references of the node of {@code blockRoot}, as {@code problems} say why:
+   * counted as {@code deleted_corrupt} and logged at ERROR.
+   *
+   * @return empty, as {@link #resolveReferences} returns it
+   */
+  private Optional<List<Bytes32>> releaseNone(final Bytes32 blockRoot, final String problems) {
     deletedCorruptNodes++;
     LOG.error(
-        "State diff node {}: {}, {}; releasing none of its supernode references, which keep one"
+        "State diff node {}: {}; releasing none of its supernode references, which keep one"
             + " reference too many",
         blockRoot,
-        listProblem,
-        payloadProblem);
+        problems);
     return Optional.empty();
   }
 
@@ -741,70 +741,9 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Releases the references taken unchecked, after every other change of this transaction: each
-   * hash only if its committed count in {@code currentCounts}, less the references of it this
-   * transaction has released already from nodes it did not write, checked or unchecked, has one
-   * left to give. The references this transaction's own writes add, and their releases when it
-   * deletes or replaces a node it wrote, are left out: a stored node cannot have held a reference a
-   * write of this transaction created. A node with a hash skipped is counted as {@code
-   * deleted_corrupt} and logged at ERROR, naming the hashes: its list named a supernode it cannot
-   * have held, so the list is wrong and its other references may leak. Without this, such a hash
-   * would make the flush fail, and so every retry of the storage update, or take a reference the
-   * transaction's own write needs.
-   */
-  private void releaseUncheckedReferences(final Map<Bytes32, UInt64> currentCounts) {
-    for (final UncheckedRelease release : uncheckedReleases) {
-      final List<Bytes32> skipped = new ArrayList<>();
-      for (final Bytes32 hash : release.hashes()) {
-        final long available =
-            Optional.ofNullable(currentCounts.get(hash)).map(UInt64::longValue).orElse(0L)
-                - releasedReferences.getOrDefault(hash, 0L);
-        if (available > 0) {
-          // A list taken unchecked is a stored node's: a node written here has decodable metadata
-          releaseReference(hash, true);
-        } else {
-          skipped.add(hash);
-        }
-      }
-      if (skipped.isEmpty()) {
-        if (release.deleting()) {
-          deletedNodes++;
-        }
-      } else {
-        deletedCorruptNodes++;
-        LOG.error(
-            "State diff node {}: its unchecked reference list names {} supernodes that have no"
-                + " reference left to release, releasing none for them: {}{}",
-            release.blockRoot(),
-            skipped.size(),
-            skipped.subList(0, Math.min(skipped.size(), LOGGED_SKIPPED_HASHES)),
-            skipped.size() > LOGGED_SKIPPED_HASHES ? " and more" : "");
-      }
-    }
-  }
-
-  /**
-   * Releases one reference of the supernode {@code hash}.
-   *
-   * @param committed whether the reference is one of the committed count, released from a node this
-   *     transaction did not write, and so counted in {@link #releasedReferences}
-   */
-  private void releaseReference(final Bytes32 hash, final boolean committed) {
-    addRefCountDelta(hash, -1);
-    if (committed) {
-      releasedReferences.merge(hash, 1L, Long::sum);
-    }
-  }
-
-  /** Whether the node of {@code blockRoot}, as this transaction sees it, is one it wrote. */
-  private boolean isWrittenInThisTransaction(final Bytes32 blockRoot) {
-    return changedNodes.getOrDefault(blockRoot, Optional.empty()).isPresent();
-  }
-
-  /**
    * Rewrites the node of {@code blockRoot} as a snapshot of {@code state} at {@code level}. The
    * supernode references of the node it replaces are released by the delete rule of {@link
-   * #resolveReferences}, which counts a node whose references nothing tells as {@code
+   * #resolveReferences}, which counts a node whose values do not agree on its references as {@code
    * deleted_corrupt}; its three values are not deleted but put over.
    *
    * @throws IllegalStateException when this transaction has deleted the node of {@code blockRoot}
@@ -828,10 +767,6 @@ public class StateDiffDagTransaction {
    * any is staged. Ends the changes of this transaction: once called, whether or not it succeeds,
    * no operation changing the transaction is accepted and it cannot be called again.
    *
-   * <p>The references the delete rule took unchecked are released here, after every other change,
-   * each only if its count can give it (see {@link #releaseUncheckedReferences}), so they never
-   * make the flush fail.
-   *
    * @throws IllegalStateException when this transaction was flushed already, or when a decrement
    *     targets a missing count or would make a count negative, in which case nothing is staged and
    *     the transaction can be neither flushed again nor published
@@ -847,9 +782,7 @@ public class StateDiffDagTransaction {
             touchedHashes.add(hash);
           }
         });
-    uncheckedReleases.forEach(release -> touchedHashes.addAll(release.hashes()));
     final Map<Bytes32, UInt64> currentCounts = dao.getStateSupernodeRefCounts(touchedHashes);
-    releaseUncheckedReferences(currentCounts);
     final List<Runnable> writes = new ArrayList<>();
     final List<Integer> insertedBytes = new ArrayList<>();
     int incremented = 0;
@@ -1113,20 +1046,6 @@ public class StateDiffDagTransaction {
   private record SupernodeChanges(List<Integer> insertedBytes, int incremented, int deleted) {
     static final SupernodeChanges NONE = new SupernodeChanges(List.of(), 0, 0);
   }
-
-  /**
-   * The supernode hashes the delete rule found for a node.
-   *
-   * @param checked whether they match the checksum of the node's metadata
-   */
-  private record ResolvedReferences(List<Bytes32> hashes, boolean checked) {}
-
-  /**
-   * References taken unchecked for the node of {@code blockRoot}, each distinct hash once.
-   *
-   * @param deleting whether the node is deleted rather than replaced
-   */
-  private record UncheckedRelease(Bytes32 blockRoot, List<Bytes32> hashes, boolean deleting) {}
 
   /**
    * The metadata of a node read for the delete rule.
