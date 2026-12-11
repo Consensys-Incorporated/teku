@@ -259,7 +259,8 @@ public class StateDiffDag {
       payloads.forEach(entry -> scan.visitPayload(dao, entry.getKey(), entry.getValue()));
     }
     final Set<Bytes32> nodeRoots = scan.nodeRoots;
-    // The nodes whose metadata has no payload
+    // The nodes whose metadata has no payload. A node already visited is skipped: the first pass
+    // read its metadata by key
     try (final Stream<ColumnEntry<Bytes32, Bytes>> nodes = dao.streamStateDiffNodeMeta()) {
       nodes
           .filter(entry -> !nodeRoots.contains(entry.getKey()))
@@ -505,8 +506,9 @@ public class StateDiffDag {
    * @param hotUpdaters opens the transaction of each commit
    * @param progress told the totals so far after each committed batch of node or index deletions
    * @return the totals: the stored nodes the scan saw, the nodes and the index entries deleted
-   * @throws StateDiffVerificationException when the anchor's state cannot be rebuilt, naming the
-   *     node at fault; nothing is written in that case
+   * @throws StateDiffVerificationException when the anchor has no node or its state cannot be
+   *     rebuilt, naming the node at fault, or naming the anchor and keeping the cause when the
+   *     failure is of another type; nothing is written in that case
    */
   public StateDiffPruneReport drain(
       final KvStoreCombinedDao dao,
@@ -936,9 +938,11 @@ public class StateDiffDag {
   }
 
   /**
-   * What {@link #verify} gathers from the stored nodes, visiting one node at a time: each node's
-   * metadata and reference list are read by key during its visit, and neither they nor its payload
-   * are kept.
+   * What {@link #verify} gathers from the stored nodes, visiting one node at a time: neither a
+   * node's metadata, its reference list nor its payload is kept past its visit. The reference list
+   * is read by key during every visit. The metadata is read by key for the nodes visited from the
+   * stream of the payloads, the first pass; the nodes without a payload, visited in the second
+   * pass, have it from the stream of the metadata.
    */
   private static class NodeScan {
     private final Set<Bytes32> nodeRoots = new HashSet<>();

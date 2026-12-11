@@ -187,20 +187,18 @@ public interface KvStoreCombinedDao extends AutoCloseable {
     return Stream.empty();
   }
 
-  /**
-   * The entry of the finalized node index with the greatest state slot at or before {@code slot}.
-   */
+  /** The entry of the slot index with the greatest state slot at or before {@code slot}. */
   default Optional<ColumnEntry<UInt64, Bytes32>> getStateDiffFinalizedNodeAtOrBefore(
       final UInt64 slot) {
     return Optional.empty();
   }
 
-  /** The entry of the finalized node index with the smallest state slot. */
+  /** The entry of the slot index with the smallest state slot. */
   default Optional<ColumnEntry<UInt64, Bytes32>> getEarliestStateDiffFinalizedNode() {
     return Optional.empty();
   }
 
-  /** All entries of the finalized node index, block roots by state slot, in slot order. */
+  /** All entries of the slot index, block roots by state slot, in slot order. */
   @MustBeClosed
   default Stream<ColumnEntry<UInt64, Bytes32>> streamStateDiffFinalizedNodesBySlot() {
     return Stream.empty();
@@ -442,29 +440,43 @@ public interface KvStoreCombinedDao extends AutoCloseable {
 
     // State diff storage requires a V6 database: the defaults below serve the V4 adapter
 
-    /** Writes the three values of a state diff DAG node in this transaction. */
+    /**
+     * Puts the three values of the state diff DAG node of {@code blockRoot}, its metadata, its
+     * payload and its reference list, each over its key, together in this one transaction.
+     */
     default void putStateDiffNode(
         final Bytes32 blockRoot, final Bytes meta, final Bytes payload, final Bytes refs) {
       throw stateDiffStorageUnsupported();
     }
 
-    /** Deletes the three values of a state diff DAG node in this transaction. */
+    /**
+     * Deletes the three values of the state diff DAG node of {@code blockRoot}, its metadata, its
+     * payload and its reference list, together in this one transaction.
+     */
     default void deleteStateDiffNode(final Bytes32 blockRoot) {
       throw stateDiffStorageUnsupported();
     }
 
+    /**
+     * Puts the slot index entry {@code stateSlot} → {@code blockRoot}: the state slot of a
+     * finalized node, never its block's slot, to the block root of the node. Replaces an entry of
+     * that slot.
+     */
     default void putStateDiffFinalizedNodeBySlot(final UInt64 stateSlot, final Bytes32 blockRoot) {
       throw stateDiffStorageUnsupported();
     }
 
+    /** Deletes the slot index entry of the state slot {@code stateSlot}, if any. */
     default void deleteStateDiffFinalizedNodeBySlot(final UInt64 stateSlot) {
       throw stateDiffStorageUnsupported();
     }
 
+    /** Puts the marker recording that the state diff DAG is being drained. */
     default void setStateDiffDraining() {
       throw stateDiffStorageUnsupported();
     }
 
+    /** Deletes the marker recording that the state diff DAG is being drained, if set. */
     default void clearStateDiffDraining() {
       throw stateDiffStorageUnsupported();
     }

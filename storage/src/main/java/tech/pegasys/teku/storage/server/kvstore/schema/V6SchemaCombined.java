@@ -87,6 +87,8 @@ public abstract class V6SchemaCombined implements SchemaCombined {
   // Small values read on every walk of the node chain, kept apart from the large payloads.
   private static final KvStoreColumn<Bytes32, Bytes> STATE_DIFF_NODE_META =
       KvStoreColumn.create(16, BYTES32_SERIALIZER, BYTES_SERIALIZER, false);
+  // The slot index: the state slot of a finalized node to its block root, written in archive mode
+  // only. A plain column, not kept in blob files.
   private static final KvStoreColumn<UInt64, Bytes32> STATE_DIFF_FINALIZED_NODES_BY_SLOT =
       KvStoreColumn.create(18, UINT64_SERIALIZER, BYTES32_SERIALIZER, false);
 
@@ -115,7 +117,7 @@ public abstract class V6SchemaCombined implements SchemaCombined {
       KvStoreVariable.create(12, UINT64_SERIALIZER);
   private static final KvStoreVariable<Bytes32> FAST_CONFIRMED_ROOT =
       KvStoreVariable.create(13, BYTES32_SERIALIZER);
-  // 14 was reserved for the state diff window start but no release wrote it.
+  // 14 is unused and must not be reused: an earlier state diff variable was reserved under it.
   private static final KvStoreVariable<Bytes> STATE_DIFF_MODE =
       KvStoreVariable.create(15, BYTES_SERIALIZER);
   private static final KvStoreVariable<Bytes> STATE_DIFF_DRAINING =

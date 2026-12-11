@@ -4567,6 +4567,102 @@ class StateDiffDagTest {
             });
   }
 
+  @Test
+  void nodeWrittenOverTheLeftoverOfALostMetadataLeavesTheLeftoversCountsOneTooHigh() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Bytes32 root = nodes.diff();
+    final List<Optional<Bytes>> leftover = storedValues(root);
+    final Set<Bytes32> leftoverReferences = supernodeHashes(root);
+    deleteRaw(schema.getColumnStateDiffNodeMeta(), root);
+    final long written = nodeCount("written");
+
+    // A snapshot of the first state, which references none of the leftover's supernodes
+    update(tx -> tx.writeNode(root, nodes.firstState(), epoch(2), epoch(2), List.of(), true));
+
+    assertThat(nodeCount("written")).isEqualTo(written + 1);
+    assertThat(meta(root).snapshot()).isTrue();
+    assertValuesOfANewNode(root, nodes.firstState(), leftover);
+    assertReconstructs(root, nodes.firstState());
+    assertOnlyTheLeftoversCountsAboveTheRecount(leftoverReferences);
+  }
+
+  @Test
+  void anchorCreatedLateOverTheLeftoverOfALostMetadataLeavesTheLeftoversCountsOneTooHigh() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Bytes32 root = nodes.diff();
+    final List<Optional<Bytes>> leftover = storedValues(root);
+    final Set<Bytes32> leftoverReferences = supernodeHashes(root);
+    deleteRaw(schema.getColumnStateDiffNodeMeta(), root);
+    // The leftover's state with the validators of its first supernode changed too: the new list
+    // holds the leftover's two supernodes and a third one
+    final BeaconState anchorState = withValidators(states.get(0), 600, i -> UInt64.valueOf(i + 1));
+
+    update(
+        tx ->
+            tx.onAnchorFinalized(
+                root,
+                anchorState,
+                epoch(2),
+                List.of(nodes.snapshot()),
+                FinalizedRetention.history(List.of(), List.of())));
+
+    assertThat(nodeCount("anchor_created_late")).isEqualTo(1);
+    assertThat(nodeCount("anchor_repaired")).isZero();
+    assertThat(meta(root).parentNodeRoot()).isEqualTo(nodes.snapshot());
+    assertThat(indexEntries()).containsExactly(entry(meta(root).stateSlot(), root));
+    assertValuesOfANewNode(root, anchorState, leftover);
+    assertReconstructs(root, anchorState);
+    assertOnlyTheLeftoversCountsAboveTheRecount(leftoverReferences);
+  }
+
+  /**
+   * Asserts that the three stored values of {@code root} are those of a node of {@code state}
+   * written over {@code leftover}, the values a lost metadata left: none of them is the leftover's,
+   * the list is the canonical list of the payload and matches the checksum of the metadata.
+   */
+  private void assertValuesOfANewNode(
+      final Bytes32 root, final BeaconState state, final List<Optional<Bytes>> leftover) {
+    final List<Optional<Bytes>> values = storedValues(root);
+    assertThat(values).allSatisfy(value -> assertThat(value).isPresent());
+    assertThat(values.get(1)).isNotEqualTo(leftover.get(1));
+    assertThat(values.get(2)).isNotEqualTo(leftover.get(2));
+    final StateDiffNodeMeta meta = meta(root);
+    assertThat(meta.stateRoot()).isEqualTo(state.hashTreeRoot());
+    final Bytes refs = values.get(2).orElseThrow();
+    assertThat(refs).isEqualTo(payloadRefs(root));
+    assertThat(StateDiffNodeRefs.checksum(refs)).isEqualTo(meta.refsChecksum());
+  }
+
+  /**
+   * Asserts with {@link StateDiffDag#verify} that no stored supernode count is below its recount,
+   * and that the counts above it are exactly those of {@code leftoverReferences}, the supernodes of
+   * the list a lost metadata left, each by the one reference the leftover still holds. The store
+   * has no other problem.
+   */
+  private void assertOnlyTheLeftoversCountsAboveTheRecount(final Set<Bytes32> leftoverReferences) {
+    final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
+    assertThat(report.refCountMismatches())
+        .describedAs("%s", report)
+        .extracting(StateDiffVerificationReport.RefCountMismatch::hash)
+        .containsExactlyInAnyOrderElementsOf(leftoverReferences);
+    assertThat(report.refCountMismatches())
+        .allSatisfy(
+            mismatch ->
+                assertThat(mismatch.storedCount())
+                    .contains(UInt64.valueOf(mismatch.referencingNodes() + 1)));
+    assertThat(
+            List.of(
+                report.missingSupernodes(),
+                report.unreferencedSupernodes(),
+                report.supernodeHashMismatches(),
+                report.nodesWithMissingParent(),
+                report.corruptNodes(),
+                report.nodeValueProblems(),
+                report.indexProblems()))
+        .describedAs("%s", report)
+        .allSatisfy(problems -> assertThat(problems).isEmpty());
+  }
+
   /** Asserts that {@code report} has exactly {@code expected} node value problems, and no other. */
   private static void assertOnlyNodeValueProblems(
       final StateDiffVerificationReport report, final NodeValueProblem... expected) {

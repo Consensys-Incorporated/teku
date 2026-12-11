@@ -160,8 +160,9 @@ class FinalizedChainMaintenance {
    * deletes the nodes of {@code prunedForkRoots}, each probed by its reference list and metadata.
    *
    * <p>A pruned fork root that is also the anchor or a newly finalized root is a contradiction in
-   * the inputs: its node is left stored, and indexed, and the root is logged at ERROR, rather than
-   * deleting the anchor's node or leaving an index entry that names no node.
+   * the inputs: its node is left stored, and indexed unless its metadata cannot be decoded, and the
+   * root is logged at ERROR, rather than deleting the anchor's node or leaving an index entry that
+   * names no node.
    */
   private void retainHistory(
       final Bytes32 anchorRoot,

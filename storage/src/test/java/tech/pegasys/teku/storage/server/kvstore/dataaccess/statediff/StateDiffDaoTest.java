@@ -40,9 +40,11 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.V4FinalizedStateSnaps
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.V4HotKvStoreDao;
 import tech.pegasys.teku.storage.server.kvstore.schema.KvStoreColumn;
 import tech.pegasys.teku.storage.server.kvstore.schema.KvStoreVariable;
+import tech.pegasys.teku.storage.server.kvstore.schema.SchemaCombined;
 import tech.pegasys.teku.storage.server.kvstore.schema.SchemaFinalizedSnapshotStateAdapter;
 import tech.pegasys.teku.storage.server.kvstore.schema.SchemaHotAdapter;
 import tech.pegasys.teku.storage.server.kvstore.schema.V6SchemaCombinedSnapshot;
+import tech.pegasys.teku.storage.server.kvstore.schema.V6SchemaCombinedTreeState;
 
 class StateDiffDaoTest {
 
@@ -274,36 +276,47 @@ class StateDiffDaoTest {
 
   @Test
   void identifiersOfTheStateDiffLayout() {
-    assertThat(schema.getColumnStateDiffNodeMeta().getId()).isEqualTo(KvStoreColumn.asColumnId(16));
-    assertThat(schema.getColumnStateDiffNodePayloads().getId())
-        .isEqualTo(KvStoreColumn.asColumnId(14));
-    assertThat(schema.getColumnStateDiffNodeRefs().getId()).isEqualTo(KvStoreColumn.asColumnId(17));
-    assertThat(schema.getColumnStateDiffFinalizedNodesBySlot().getId())
-        .isEqualTo(KvStoreColumn.asColumnId(18));
-    assertThat(schema.getColumnStateSupernodes().getId()).isEqualTo(KvStoreColumn.asColumnId(15));
-    assertThat(schema.getColumnStateSupernodeRefCounts().getId())
-        .isEqualTo(KvStoreColumn.asColumnId(13));
-    assertThat(schema.getVariableStateDiffMode().getId())
-        .isEqualTo(KvStoreVariable.asVariableId(15));
-    assertThat(schema.getVariableStateDiffDraining().getId())
-        .isEqualTo(KvStoreVariable.asVariableId(16));
-    assertThat(schema.getColumnMap())
-        .containsEntry("STATE_DIFF_NODE_META", schema.getColumnStateDiffNodeMeta())
-        .containsEntry("STATE_DIFF_NODE_PAYLOADS", schema.getColumnStateDiffNodePayloads())
-        .containsEntry("STATE_DIFF_NODE_REFS", schema.getColumnStateDiffNodeRefs())
-        .containsEntry(
-            "STATE_DIFF_FINALIZED_NODES_BY_SLOT", schema.getColumnStateDiffFinalizedNodesBySlot());
-    assertThat(schema.getVariableMap())
-        .containsEntry("STATE_DIFF_DRAINING", schema.getVariableStateDiffDraining())
-        .doesNotContainKey("STATE_DIFF_WINDOW_START");
-    assertThat(schema.getAllVariables().stream().map(KvStoreVariable::getId))
-        .doesNotContain(KvStoreVariable.asVariableId(14));
-    assertThat(schema.getAllColumns().stream().map(KvStoreColumn::getId))
-        .doesNotHaveDuplicates()
-        .doesNotContainAnyElementsOf(schema.getDeletedColumnIds());
-    assertThat(schema.getAllVariables().stream().map(KvStoreVariable::getId))
-        .doesNotHaveDuplicates()
-        .doesNotContainAnyElementsOf(schema.getDeletedVariableIds());
+    // The snapshot schema and the tree-state schema each declare their own maps
+    for (final SchemaCombined combined :
+        List.<SchemaCombined>of(schema, new V6SchemaCombinedTreeState(spec))) {
+      assertThat(combined.getColumnStateDiffNodeMeta().getId())
+          .isEqualTo(KvStoreColumn.asColumnId(16));
+      assertThat(combined.getColumnStateDiffNodePayloads().getId())
+          .isEqualTo(KvStoreColumn.asColumnId(14));
+      assertThat(combined.getColumnStateDiffNodeRefs().getId())
+          .isEqualTo(KvStoreColumn.asColumnId(17));
+      assertThat(combined.getColumnStateDiffFinalizedNodesBySlot().getId())
+          .isEqualTo(KvStoreColumn.asColumnId(18));
+      assertThat(combined.getColumnStateSupernodes().getId())
+          .isEqualTo(KvStoreColumn.asColumnId(15));
+      assertThat(combined.getColumnStateSupernodeRefCounts().getId())
+          .isEqualTo(KvStoreColumn.asColumnId(13));
+      assertThat(combined.getVariableStateDiffMode().getId())
+          .isEqualTo(KvStoreVariable.asVariableId(15));
+      assertThat(combined.getVariableStateDiffDraining().getId())
+          .isEqualTo(KvStoreVariable.asVariableId(16));
+      assertThat(combined.getColumnMap())
+          .containsEntry("STATE_DIFF_NODE_META", combined.getColumnStateDiffNodeMeta())
+          .containsEntry("STATE_DIFF_NODE_PAYLOADS", combined.getColumnStateDiffNodePayloads())
+          .containsEntry("STATE_DIFF_NODE_REFS", combined.getColumnStateDiffNodeRefs())
+          .containsEntry(
+              "STATE_DIFF_FINALIZED_NODES_BY_SLOT",
+              combined.getColumnStateDiffFinalizedNodesBySlot())
+          .containsEntry("STATE_SUPERNODES", combined.getColumnStateSupernodes())
+          .containsEntry("STATE_SUPERNODE_REFCOUNTS", combined.getColumnStateSupernodeRefCounts());
+      assertThat(combined.getVariableMap())
+          .containsEntry("STATE_DIFF_MODE", combined.getVariableStateDiffMode())
+          .containsEntry("STATE_DIFF_DRAINING", combined.getVariableStateDiffDraining())
+          .doesNotContainKey("STATE_DIFF_WINDOW_START");
+      assertThat(combined.getAllVariables().stream().map(KvStoreVariable::getId))
+          .doesNotContain(KvStoreVariable.asVariableId(14));
+      assertThat(combined.getAllColumns().stream().map(KvStoreColumn::getId))
+          .doesNotHaveDuplicates()
+          .doesNotContainAnyElementsOf(combined.getDeletedColumnIds());
+      assertThat(combined.getAllVariables().stream().map(KvStoreVariable::getId))
+          .doesNotHaveDuplicates()
+          .doesNotContainAnyElementsOf(combined.getDeletedVariableIds());
+    }
   }
 
   @Test
