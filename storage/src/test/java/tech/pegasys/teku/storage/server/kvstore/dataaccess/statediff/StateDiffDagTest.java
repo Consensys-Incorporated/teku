@@ -2301,7 +2301,7 @@ class StateDiffDagTest {
     // The three values of a snapshot of the anchor's state written directly at that level
     final List<Optional<Bytes>> stored = storedValues(anchor);
     useEmptyDb(false);
-    update(tx -> tx.writeNode(anchor, states.get(16), Optional.empty(), level, List.of(), true));
+    update(tx -> tx.writeNode(anchor, states.get(16), "16..16", level, List.of(), true));
     assertThat(stored).isEqualTo(storedValues(anchor));
   }
 
@@ -2844,12 +2844,7 @@ class StateDiffDagTest {
       assertThatThrownBy(
               () ->
                   transaction.writeNode(
-                      dataStructureUtil.randomBytes32(),
-                      states.get(0),
-                      Optional.empty(),
-                      0,
-                      List.of(),
-                      true))
+                      dataStructureUtil.randomBytes32(), states.get(0), "0..0", 0, List.of(), true))
           .isInstanceOf(IllegalStateException.class);
       assertThatThrownBy(
               () -> transaction.ensureNode(roots.get(0), states.get(0), epoch(0), List.of()))
