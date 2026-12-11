@@ -34,6 +34,7 @@ import tech.pegasys.teku.infrastructure.async.AsyncRunnerFactory;
 import tech.pegasys.teku.infrastructure.async.Cancellable;
 import tech.pegasys.teku.infrastructure.async.MetricTrackingExecutorFactory;
 import tech.pegasys.teku.infrastructure.async.OccurrenceCounter;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
 import tech.pegasys.teku.infrastructure.logging.StartupLogConfig;
 import tech.pegasys.teku.infrastructure.metrics.MetricsEndpoint;
@@ -285,7 +286,9 @@ public abstract class AbstractNode implements Node {
         .stop()
         .orTimeout(30, TimeUnit.SECONDS)
         .handleException(error -> LOG.error("Failed to stop services", error))
-        .thenCompose(__ -> metricsEndpoint.stop())
+        .join();
+
+    SafeFuture.of(metricsEndpoint.stop())
         .orTimeout(5, TimeUnit.SECONDS)
         .handleException(error -> LOG.debug("Failed to stop metrics", error))
         .join();
