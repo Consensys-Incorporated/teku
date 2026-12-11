@@ -17538,8 +17538,9 @@
 
 - name: verify_data_column_sidecar_kzg_proofs#gloas
   sources:
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/helpers/MiscHelpersGloas.java
-      search: public boolean verifyDataColumnSidecarKzgProofs(
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/fulu/helpers/MiscHelpersFulu.java
+      search: public boolean verifyDataColumnSidecarKzgProofs\(\s*final DataColumnSidecar dataColumnSidecar, final SszList<SszKZGCommitment> kzgCommitments\) \{
+      regex: true
   spec: |
     <spec fn="verify_data_column_sidecar_kzg_proofs" fork="gloas" hash="f1f4be1d">
     def verify_data_column_sidecar_kzg_proofs(
