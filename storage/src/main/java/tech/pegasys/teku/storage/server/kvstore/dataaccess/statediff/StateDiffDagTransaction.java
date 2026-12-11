@@ -131,8 +131,10 @@ public class StateDiffDagTransaction {
   private final List<UncheckedRelease> uncheckedReleases = new ArrayList<>();
 
   /**
-   * The references released by this transaction per supernode hash, checked or unchecked: what an
-   * unchecked release is judged against, with the committed count.
+   * The references released by this transaction per supernode hash, checked or unchecked, from the
+   * nodes it did not write: what an unchecked release is judged against, with the committed count.
+   * A node this transaction wrote releases only references its own write added, none of the
+   * committed count.
    */
   private final Map<Bytes32, Long> releasedReferences = new HashMap<>();
 
@@ -604,7 +606,10 @@ public class StateDiffDagTransaction {
       return;
     }
     if (resolved.get().checked()) {
-      resolved.get().hashes().forEach(this::releaseReference);
+      // Read before the node is forgotten: a node this transaction wrote holds only references its
+      // own write added
+      final boolean committedReferences = !isWrittenInThisTransaction(blockRoot);
+      resolved.get().hashes().forEach(hash -> releaseReference(hash, committedReferences));
       if (deleting) {
         deletedNodes++;
       }
@@ -738,8 +743,9 @@ public class StateDiffDagTransaction {
   /**
    * Releases the references taken unchecked, after every other change of this transaction: each
    * hash only if its committed count in {@code currentCounts}, less the references of it this
-   * transaction has released already, checked or unchecked, has one left to give. The references
-   * this transaction's own writes add are left out: a stored node cannot have held a reference a
+   * transaction has released already from nodes it did not write, checked or unchecked, has one
+   * left to give. The references this transaction's own writes add, and their releases when it
+   * deletes or replaces a node it wrote, are left out: a stored node cannot have held a reference a
    * write of this transaction created. A node with a hash skipped is counted as {@code
    * deleted_corrupt} and logged at ERROR, naming the hashes: its list named a supernode it cannot
    * have held, so the list is wrong and its other references may leak. Without this, such a hash
@@ -754,7 +760,8 @@ public class StateDiffDagTransaction {
             Optional.ofNullable(currentCounts.get(hash)).map(UInt64::longValue).orElse(0L)
                 - releasedReferences.getOrDefault(hash, 0L);
         if (available > 0) {
-          releaseReference(hash);
+          // A list taken unchecked is a stored node's: a node written here has decodable metadata
+          releaseReference(hash, true);
         } else {
           skipped.add(hash);
         }
@@ -776,10 +783,22 @@ public class StateDiffDagTransaction {
     }
   }
 
-  /** Releases one reference of the supernode {@code hash}, counting it as released. */
-  private void releaseReference(final Bytes32 hash) {
+  /**
+   * Releases one reference of the supernode {@code hash}.
+   *
+   * @param committed whether the reference is one of the committed count, released from a node this
+   *     transaction did not write, and so counted in {@link #releasedReferences}
+   */
+  private void releaseReference(final Bytes32 hash, final boolean committed) {
     addRefCountDelta(hash, -1);
-    releasedReferences.merge(hash, 1L, Long::sum);
+    if (committed) {
+      releasedReferences.merge(hash, 1L, Long::sum);
+    }
+  }
+
+  /** Whether the node of {@code blockRoot}, as this transaction sees it, is one it wrote. */
+  private boolean isWrittenInThisTransaction(final Bytes32 blockRoot) {
+    return changedNodes.getOrDefault(blockRoot, Optional.empty()).isPresent();
   }
 
   /**
