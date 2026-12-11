@@ -77,8 +77,8 @@ class FinalizedChainMaintenance {
    *         <li>{@link FinalizedRetention.History}, archive mode: deletes nothing but the nodes of
    *             the pruned fork roots, each found by one read of its metadata. Puts the anchor and
    *             each newly finalized root that has a node in the slot index, by the slot of its
-   *             state. A newly finalized root whose metadata cannot be decoded is logged at ERROR
-   *             and gets no entry.
+   *             state. A newly finalized root without metadata has no node and gets no entry; one
+   *             whose metadata cannot be decoded aborts the transaction.
    *       </ul>
    * </ol>
    *
@@ -93,7 +93,8 @@ class FinalizedChainMaintenance {
    * @param finalizedAncestorRoots the anchor's ancestors finalized by this move, nearest first,
    *     followed by the previous anchor: the ancestors a node created late is chained through
    * @throws DatabaseInconsistencyException naming the node at fault and {@code verify-state-diffs},
-   *     when the anchor's chain is broken or a deletion fails the delete rule
+   *     when the anchor's chain is broken, a deletion fails the delete rule, or a newly finalized
+   *     root's metadata cannot be decoded in archive mode
    * @throws IllegalStateException when the anchor's node cannot be written, as when this
    *     transaction deleted it
    */
@@ -199,10 +200,12 @@ class FinalizedChainMaintenance {
    * deletes the nodes of {@code prunedForkRoots} by the delete rule: one read of the metadata of
    * each tells whether it has a node; a root without metadata has none, and nothing else is read.
    *
+   * <p>A newly finalized root whose metadata cannot be decoded aborts the transaction (see {@link
+   * StateDiffDagTransaction#indexFinalizedNode}).
+   *
    * <p>A pruned fork root that is also the anchor or a newly finalized root is a contradiction in
-   * the inputs: its node is left stored, and indexed unless its metadata cannot be decoded, and the
-   * root is logged at ERROR, rather than deleting the anchor's node or leaving an index entry that
-   * names no node.
+   * the inputs: its node is left stored and indexed, and the root is logged at ERROR, rather than
+   * deleting the anchor's node or leaving an index entry that names no node.
    */
   private void retainHistory(
       final Bytes32 anchorRoot,
@@ -211,17 +214,8 @@ class FinalizedChainMaintenance {
     final boolean anchorIndexed = transaction.indexFinalizedNode(anchorRoot);
     checkState(anchorIndexed, "No state diff node for the finalized anchor %s", anchorRoot);
     for (final Bytes32 root : newlyFinalizedRoots) {
-      if (root.equals(anchorRoot)) {
-        continue;
-      }
-      try {
+      if (!root.equals(anchorRoot)) {
         transaction.indexFinalizedNode(root);
-      } catch (final StateDiffVerificationException e) {
-        LOG.error(
-            "Not indexing the state diff node of the finalized block {}: its metadata cannot be"
-                + " decoded, so its state slot is unknown and no read by slot is served from it",
-            root,
-            e);
       }
     }
     final Set<Bytes32> finalizedRoots = new HashSet<>(newlyFinalizedRoots);
