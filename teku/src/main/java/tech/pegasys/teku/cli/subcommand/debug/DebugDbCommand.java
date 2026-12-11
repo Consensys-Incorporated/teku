@@ -708,8 +708,8 @@ public class DebugDbCommand implements Runnable {
     return 0;
   }
 
-  @VisibleForTesting
-  static void printStateDiffPruneReport(final StateDiffPruneReport report, final PrintStream out) {
+  private static void printStateDiffPruneReport(
+      final StateDiffPruneReport report, final PrintStream out) {
     out.printf("Nodes read:                  %d%n", report.nodes());
     out.printf("Nodes deleted:               %d%n", report.deletedNodes());
     out.printf("Index entries deleted:       %d%n", report.deletedIndexEntries());

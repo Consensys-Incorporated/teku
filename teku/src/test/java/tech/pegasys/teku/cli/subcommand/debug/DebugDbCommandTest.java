@@ -263,22 +263,6 @@ class DebugDbCommandTest {
   }
 
   @Test
-  void printsThePruneTotals() {
-    final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-    try (final PrintStream out = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
-      DebugDbCommand.printStateDiffPruneReport(new StateDiffPruneReport(41, 30, 37), out);
-    }
-
-    assertThat(text(bytes))
-        .isEqualTo(
-            """
-            Nodes read:                  41
-            Nodes deleted:               30
-            Index entries deleted:       37
-            """);
-  }
-
-  @Test
   void pruneStateDiffsPrintsProgressTotalsAndTheVerification() {
     final Database database = mock(Database.class);
     when(database.isStateDiffStorageActive()).thenReturn(true);
