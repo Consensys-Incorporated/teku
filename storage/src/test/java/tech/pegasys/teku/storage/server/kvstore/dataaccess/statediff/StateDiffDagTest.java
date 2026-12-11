@@ -4246,39 +4246,28 @@ class StateDiffDagTest {
     assertThat(report.hasProblems()).describedAs("%s", report).isFalse();
   }
 
-  /**
-   * A value of a node stored without its metadata, and the problem verify reports for it. Each is
-   * found by another scan: the payload by the stream of the payloads, the reference list by the
-   * stream of the reference lists.
-   */
-  enum OrphanValue {
-    PAYLOAD(NodeValueProblem.Kind.PAYLOAD_WITHOUT_METADATA),
-    REFERENCE_LIST(NodeValueProblem.Kind.REFS_WITHOUT_METADATA);
-
-    private final NodeValueProblem.Kind kind;
-
-    OrphanValue(final NodeValueProblem.Kind kind) {
-      this.kind = kind;
-    }
-  }
-
   @ParameterizedTest
-  @EnumSource(OrphanValue.class)
-  void verifyReportsAValueWithoutMetadata(final OrphanValue value) {
+  @EnumSource(
+      value = NodeValueProblem.Kind.class,
+      names = {"PAYLOAD_WITHOUT_METADATA", "REFS_WITHOUT_METADATA"})
+  void verifyReportsAValueWithoutMetadata(final NodeValueProblem.Kind kind) {
     buildChain(3);
     writeEpochs(0, 2);
     setFinalizedCheckpoint(2);
     final Bytes32 leftover = dataStructureUtil.randomBytes32();
-    switch (value) {
-      case PAYLOAD ->
+    switch (kind) {
+      // Found by the stream of the payloads
+      case PAYLOAD_WITHOUT_METADATA ->
           putRaw(schema.getColumnStateDiffNodePayloads(), leftover, payload(roots.get(1)));
-      case REFERENCE_LIST ->
+      // Found by the stream of the reference lists
+      case REFS_WITHOUT_METADATA ->
           putRefs(leftover, dao.getStateDiffNodeRefs(roots.get(1)).orElseThrow());
+      default -> throw new IllegalArgumentException("Not a value without metadata: " + kind);
     }
 
     final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
 
-    assertOnlyNodeValueProblems(report, new NodeValueProblem(leftover, value.kind));
+    assertOnlyNodeValueProblems(report, new NodeValueProblem(leftover, kind));
     assertThat(report.nodeCount()).isEqualTo(3);
     assertThat(report.refCountMismatches()).isEmpty();
     assertThat(report.anchorReconstructionOk()).isTrue();
@@ -4352,42 +4341,30 @@ class StateDiffDagTest {
     assertThat(report.refCountMismatches()).isEmpty();
   }
 
-  /** An invalid entry of the slot index, and the problem verify reports for it. */
-  enum InvalidIndexEntry {
-    // An unknown root, at the slot after the last node
-    UNKNOWN_ROOT(IndexProblem.Kind.NO_NODE),
-    // A stored node, at the slot after its own
-    KNOWN_ROOT_AT_ANOTHER_SLOT(IndexProblem.Kind.SLOT_MISMATCH);
-
-    private final IndexProblem.Kind kind;
-
-    InvalidIndexEntry(final IndexProblem.Kind kind) {
-      this.kind = kind;
-    }
-  }
-
   @ParameterizedTest
-  @EnumSource(InvalidIndexEntry.class)
-  void verifyReportsAnInvalidIndexEntry(final InvalidIndexEntry entry) {
+  @EnumSource(IndexProblem.Kind.class)
+  void verifyReportsAnInvalidIndexEntry(final IndexProblem.Kind kind) {
     buildChain(3);
     writeEpochs(0, 2);
     setFinalizedCheckpoint(2);
     indexEveryNode();
     final Bytes32 root =
-        switch (entry) {
-          case UNKNOWN_ROOT -> dataStructureUtil.randomBytes32();
-          case KNOWN_ROOT_AT_ANOTHER_SLOT -> roots.get(1);
+        switch (kind) {
+          // An unknown root, at the slot after the last node
+          case NO_NODE -> dataStructureUtil.randomBytes32();
+          // A stored node, at the slot after its own
+          case SLOT_MISMATCH -> roots.get(1);
         };
     final UInt64 slot =
-        switch (entry) {
-          case UNKNOWN_ROOT -> meta(roots.get(2)).stateSlot().plus(1);
-          case KNOWN_ROOT_AT_ANOTHER_SLOT -> meta(roots.get(1)).stateSlot().plus(1);
+        switch (kind) {
+          case NO_NODE -> meta(roots.get(2)).stateSlot().plus(1);
+          case SLOT_MISMATCH -> meta(roots.get(1)).stateSlot().plus(1);
         };
     updateDao(updater -> updater.putStateDiffFinalizedNodeBySlot(slot, root));
 
     final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
 
-    assertThat(report.indexProblems()).containsExactly(new IndexProblem(slot, root, entry.kind));
+    assertThat(report.indexProblems()).containsExactly(new IndexProblem(slot, root, kind));
     assertThat(report.nodeValueProblems()).isEmpty();
     assertThat(report.hasProblems()).isTrue();
   }
