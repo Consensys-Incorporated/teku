@@ -421,6 +421,61 @@ class BatchChainTest {
   }
 
   @Test
+  void isAnchored_shouldBeTrueForFirstBatchWithConfirmedFirstBlock() {
+    final Batch batch1 = createBatch(1);
+    batch1.markFirstBlockConfirmed();
+    batchChain.add(batch1);
+    batchChain.add(createBatch(2));
+    assertThat(batchChain.isAnchored(batch1)).isTrue();
+  }
+
+  @Test
+  void isAnchored_shouldBeFalseWhenFirstBlockIsNotConfirmed() {
+    final Batch batch1 = createConfirmedBatch(1);
+    final Batch batch2 = createBatch(2);
+    batchChain.add(batch1);
+    batchChain.add(batch2);
+    assertThat(batchChain.isAnchored(batch2)).isFalse();
+  }
+
+  @Test
+  void isAnchored_shouldBeTrueWhenAllEarlierBatchesAreConfirmed() {
+    final Batch batch3 = createBatch(3);
+    batch3.markFirstBlockConfirmed();
+    batchChain.add(createConfirmedBatch(1));
+    batchChain.add(createConfirmedBatch(2));
+    batchChain.add(batch3);
+    assertThat(batchChain.isAnchored(batch3)).isTrue();
+  }
+
+  @Test
+  void isAnchored_shouldBeFalseWhenLinkedBatchesDoNotConnectToFront() {
+    // batch2 and batch3 confirm each other, but nothing confirms batch1 so they are not anchored
+    final Batch batch2 = createBatch(2);
+    batch2.markLastBlockConfirmed();
+    final Batch batch3 = createBatch(3);
+    batch3.markFirstBlockConfirmed();
+    batchChain.add(createBatch(1));
+    batchChain.add(batch2);
+    batchChain.add(batch3);
+    assertThat(batchChain.isAnchored(batch3)).isFalse();
+  }
+
+  @Test
+  void isAnchored_shouldBeFalseWhenPreviousBatchHasNotConfirmedTheLink() {
+    // batch3 still claims a confirmed first block, but batch2 was reset and re-linked only to
+    // batch1, so the batch2 -> batch3 link is no longer confirmed on batch2's side
+    final Batch batch2 = createBatch(2);
+    batch2.markFirstBlockConfirmed();
+    final Batch batch3 = createBatch(3);
+    batch3.markFirstBlockConfirmed();
+    batchChain.add(createConfirmedBatch(1));
+    batchChain.add(batch2);
+    batchChain.add(batch3);
+    assertThat(batchChain.isAnchored(batch3)).isFalse();
+  }
+
+  @Test
   void replace_shouldRemoveOldAndAddNewBatch() {
     final Batch oldBatch = createBatch(1);
     final Batch newBatch = createBatch(1);
@@ -444,6 +499,13 @@ class BatchChainTest {
         batchFactory.createBatch(targetChain, UInt64.valueOf(startSlot), UInt64.valueOf(startSlot));
     batch.requestMoreBlocks(() -> {});
     batchFactory.receiveBlocks(batch, dataStructureUtil.randomSignedBeaconBlock(2));
+    return batch;
+  }
+
+  private Batch createConfirmedBatch(final long startSlot) {
+    final Batch batch = createBatch(startSlot);
+    batch.markFirstBlockConfirmed();
+    batch.markLastBlockConfirmed();
     return batch;
   }
 

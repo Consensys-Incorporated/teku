@@ -91,6 +91,17 @@ public class BatchChain implements Iterable<Batch> {
     return Optional.empty();
   }
 
+  /**
+   * Returns true if every link from the front of the chain to this batch's first block is confirmed
+   * on both sides, meaning the batch connects back to our trusted chain. Unlike {@link
+   * Batch#isFirstBlockConfirmed()}, which only proves the batch links to its neighbour, this cannot
+   * be satisfied by batches on an unconnected fork confirming each other.
+   */
+  public boolean isAnchored(final Batch batch) {
+    return batch.isFirstBlockConfirmed()
+        && batchesBeforeExclusive(batch).stream().allMatch(Batch::isConfirmed);
+  }
+
   public void removeUpToIncluding(final Batch batch) {
     batchesBeforeInclusive(batch).clear();
   }
