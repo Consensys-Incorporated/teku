@@ -971,6 +971,39 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
   }
 
   @TestTemplate
+  public void stateDiffs_hotStateOfTheFinalizedRootWithoutANodeRaisesAndAHotRootAnswersNoState(
+      final DatabaseContext context) throws IOException {
+    initialize(context, StateStorageMode.PRUNE);
+    generateCheckpoints();
+    addBlocks(
+        chainBuilder
+            .streamBlocksAndStates(1, checkpoint3BlockAndState.getSlot().longValue())
+            .toList());
+    justifyAndFinalizeEpoch(checkpoint1.getEpoch(), checkpoint1BlockAndState);
+    justifyAndFinalizeEpoch(checkpoint2.getEpoch(), checkpoint2BlockAndState);
+    final Bytes32 anchor2 = checkpoint2BlockAndState.getRoot();
+    assertThat(dao().getFinalizedCheckpoint()).contains(checkpoint2);
+    assertThat(database.getHotState(anchor2)).contains(checkpoint2BlockAndState.getState());
+    // A hot block between two checkpoint blocks: the store wrote no node for it
+    final Bytes32 hotWithoutNode =
+        chainBuilder.getBlockAndStateAtSlot(checkpoint2BlockAndState.getSlot().plus(ONE)).getRoot();
+    assertThat(dao().getStateDiffNodeMeta(hotWithoutNode)).isEmpty();
+
+    // The three values of the finalized anchor's node are lost
+    deleteStoredNodes(Set.of(anchor2));
+    final long failures = verificationFailures();
+
+    // The finalized state has no fallback: raised and counted, never answered as no state
+    assertThatThrownBy(() -> database.getHotState(anchor2))
+        .isInstanceOf(StateDiffVerificationException.class)
+        .hasMessageContaining(anchor2.toHexString());
+    assertThat(verificationFailures()).isEqualTo(failures + 1);
+    // A hot root without a node answers no state, its caller replaying blocks, uncounted
+    assertThat(database.getHotState(hotWithoutNode)).isEmpty();
+    assertThat(verificationFailures()).isEqualTo(failures + 1);
+  }
+
+  @TestTemplate
   public void stateDiffs_readOfTheAnchorAcrossTheFinalizationThatDeletesItAnswersAsAReadAfterIt(
       final DatabaseContext context) throws IOException {
     // The anchor of epoch 5 is created late and the node of epoch 6 does not chain through it, so
@@ -1020,6 +1053,62 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     assertThat(finalized).isTrue();
     assertThat(verificationFailures(readerMetrics)).isZero();
     assertThat(dao().getStateDiffNodeMeta(anchor5)).isEmpty();
+    assertThat(state).isEqualTo(database.getHotState(anchor5)).isEmpty();
+  }
+
+  @TestTemplate
+  public void stateDiffs_readOfTheAnchorThatFindsNoNodeAcrossTheFinalizationThatMovesItIsReadAgain(
+      final DatabaseContext context) throws IOException {
+    // The anchor of epoch 5 is created late and the node of epoch 6 does not chain through it, so
+    // finalizing epoch 6 deletes it (see stateDiffs_finalizingTwiceKeepsOnlyAnchorChainAndHotNodes)
+    createStorageSystem(
+        context,
+        StateStorageMode.PRUNE,
+        StoreConfig.builder().stateCacheSize(0).epochStateCacheSize(0).build(),
+        false);
+    initGenesis();
+    chainBuilder.generateBlocksUpToSlot(39);
+    chainBuilder.generateBlockAtSlot(41);
+    chainBuilder.generateBlocksUpToSlot(48);
+    final SignedBlockAndState checkpoint5 = chainBuilder.getLatestBlockAndStateAtEpochBoundary(5);
+    final SignedBlockAndState checkpoint6 = chainBuilder.getLatestBlockAndStateAtEpochBoundary(6);
+    addBlocks(chainBuilder.streamBlocksAndStates(1, 39).toList());
+    finalizeCheckpointOfEpoch(2);
+    addBlocks(chainBuilder.streamBlocksAndStates(40, 48).toList());
+    finalizeCheckpointOfEpoch(5);
+    final Bytes32 anchor5 = checkpoint5.getRoot();
+    assertThat(stateDiffReconstructionChain(checkpoint6.getRoot())).doesNotContain(anchor5);
+    assertThat(database.getHotState(anchor5)).contains(checkpoint5.getState());
+
+    // The finalization of epoch 6 commits right after the read's first look at the finalized
+    // checkpoint: the first attempt reads the root as the anchor and finds no node for it
+    final KvStoreCombinedDao readerDao = spy(dao());
+    final AtomicInteger looks = new AtomicInteger();
+    doAnswer(
+            invocation -> {
+              final Object checkpoint = invocation.callRealMethod();
+              if (looks.incrementAndGet() == 1) {
+                finalizeCheckpointOfEpoch(6);
+                assertThat(dao().getStateDiffNodeMeta(anchor5)).isEmpty();
+              }
+              return checkpoint;
+            })
+        .when(readerDao)
+        .getFinalizedCheckpoint();
+
+    final StubMetricsSystem readerMetrics = new StubMetricsSystem();
+    final Optional<BeaconState> state;
+    try (final LogCaptor logCaptor = LogCaptor.forClass(StateDiffDag.class)) {
+      state = uncachedStorage(readerDao, readerMetrics).getHotState(anchor5);
+      assertThat(logCaptor.getErrorLogs()).isEmpty();
+    }
+
+    // Two looks around each of two attempts: the second reads the root as a hot root, no longer
+    // the anchor, and its answer is kept; the first attempt's failure is dropped, uncounted
+    assertThat(looks).hasValue(4);
+    assertThat(dao().getFinalizedCheckpoint().map(Checkpoint::getRoot))
+        .contains(checkpoint6.getRoot());
+    assertThat(verificationFailures(readerMetrics)).isZero();
     assertThat(state).isEqualTo(database.getHotState(anchor5)).isEmpty();
   }
 
