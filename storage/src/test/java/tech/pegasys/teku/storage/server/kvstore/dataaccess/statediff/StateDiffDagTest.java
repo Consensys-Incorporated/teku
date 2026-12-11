@@ -36,8 +36,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.IntFunction;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -107,8 +107,7 @@ class StateDiffDagTest {
   private static final int VALIDATOR_COUNT = 32;
 
   /** Leaves the retention check out, for the tests of the other checks. */
-  private static final Function<Set<Bytes32>, Optional<Set<Bytes32>>> NOT_CHECKED =
-      nodeRoots -> Optional.empty();
+  private static final Supplier<Optional<Set<Bytes32>>> NOT_CHECKED = Optional::empty;
 
   private Spec spec = TestSpecFactory.createMinimalElectra();
   private DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
@@ -3890,23 +3889,16 @@ class StateDiffDagTest {
     final Set<Bytes32> expected = new HashSet<>(roots);
     expected.add(strayRoot);
     anchorChain.forEach(expected::remove);
-    final Set<Bytes32> selectedFrom = new HashSet<>();
 
     final StateDiffVerificationReport report =
-        dag.verify(
-            dao,
-            nodeRoots -> {
-              selectedFrom.addAll(nodeRoots);
-              return Optional.of(Set.of(roots.get(2), dataStructureUtil.randomBytes32()));
-            });
+        dag.verify(dao, () -> Optional.of(Set.of(roots.get(2), dataStructureUtil.randomBytes32())));
 
-    assertThat(selectedFrom).containsExactlyInAnyOrderElementsOf(prepend(strayRoot, roots));
     assertThat(report.unretainedNodes()).contains(expected.stream().sorted().toList());
     // A warning, not a problem
     assertThat(report.hasProblems()).isFalse();
 
     final StateDiffVerificationReport retainingAll =
-        dag.verify(dao, nodeRoots -> Optional.of(Set.of(roots.get(2), strayRoot)));
+        dag.verify(dao, () -> Optional.of(Set.of(roots.get(2), strayRoot)));
     assertThat(retainingAll.unretainedNodes()).contains(List.of());
   }
 
@@ -3922,7 +3914,7 @@ class StateDiffDagTest {
 
     // The corrupt node is reported as such, not as unretained; the chain below it is cut off
     final StateDiffVerificationReport report =
-        dag.verify(dao, nodeRoots -> Optional.of(Set.of(roots.get(2))));
+        dag.verify(dao, () -> Optional.of(Set.of(roots.get(2))));
     assertThat(report.corruptNodes())
         .extracting(CorruptNode::root)
         .containsExactly(anchorChain.get(1));
@@ -4193,7 +4185,7 @@ class StateDiffDagTest {
     deleteRaw(schema.getColumnStateDiffNodePayloads(), nodes.diff());
 
     final StateDiffVerificationReport report =
-        dag.verify(dao, nodeRoots -> Optional.of(Set.of(nodes.diff(), nodes.otherSnapshot())));
+        dag.verify(dao, () -> Optional.of(Set.of(nodes.diff(), nodes.otherSnapshot())));
 
     assertThat(report.nodeCount()).isEqualTo(3);
     assertOnlyNodeValueProblems(
@@ -4450,7 +4442,7 @@ class StateDiffDagTest {
     final Set<Bytes32> seeds = new HashSet<>(index.values());
     seeds.add(roots.get(20));
 
-    final StateDiffVerificationReport report = dag.verify(dao, nodeRoots -> Optional.of(seeds));
+    final StateDiffVerificationReport report = dag.verify(dao, () -> Optional.of(seeds));
 
     assertThat(report.hasProblems()).describedAs("%s", report).isFalse();
     assertThat(report.nodeValueProblems()).isEmpty();
