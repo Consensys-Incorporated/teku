@@ -259,6 +259,26 @@ final class TrackedAggregate {
     private boolean banned;
 
     /**
+     * When it last sent us a chunk without the header while we held none, {@link #NEVER} if it did
+     * not since it last subscribed. It takes us to hold the header then, and may leave it out of
+     * what it sends next, so it is not asked for {@link #requestTimeout} after that while we hold
+     * no header: another peer normally brings the header well within that time.
+     *
+     * <p>Lighthouse never asks such a peer again while it holds no header. We do once the hold is
+     * over: a chunk without the header does not tell a peer that leaves it out for good from a Teku
+     * peer whose frame with the header was refused after the chunks queued behind it went through,
+     * which sends the header again when asked with an empty {@code have}, see {@link
+     * TrackedAggregate#onMetadata}, and may be the only peer that can. A peer that answers without
+     * the header again holds itself again, so it is asked at most once per request timeout.
+     */
+    private long headerlessAt = NEVER;
+
+    /** Whether it is not to be asked at {@code now} while we hold no header. */
+    private boolean isHeld(final long now, final long timeout) {
+      return headerlessAt != NEVER && now - headerlessAt < timeout;
+    }
+
+    /**
      * It announced a non-empty {@code have}, sent us a valid chunk, or a frame of ours with the
      * header was handed to the network for it, as the note counts it and Lighthouse does. A chunk
      * we send it carries the header unless this is set. Undone once every such frame in flight is
@@ -514,8 +534,29 @@ final class TrackedAggregate {
   }
 
   /**
+   * The peer sent us the chunk at {@code index} without the header while we hold none, and we
+   * dropped it: the peer is held, see {@link AggregatePeer#headerlessAt}, unless it is banned, as
+   * it is not asked anyway. If we requested the chunk of it, the request is forgotten, as answered.
+   * Lighthouse leaves it outstanding until it times out; here the chunk is requested of another
+   * peer right away, as the peer did answer.
+   */
+  void onChunkWithoutHeader(final NodeId peerId, final int index, final long now) {
+    final AggregatePeer aggregatePeer = peer(peerId);
+    if (aggregatePeer.banned) {
+      return;
+    }
+    aggregatePeer.headerlessAt = now;
+    final ChunkState chunk = chunks[index];
+    if (!chunk.isValid() && peerId.equals(chunk.requestedFrom)) {
+      chunk.requestedFrom = null;
+      chunk.requestedAt = NEVER;
+    }
+  }
+
+  /**
    * The peer may have reconnected, and what we queued for it before may not have reached it: what
-   * we announced, and the header.
+   * we announced, and the header. What it knew of us may be gone too, so it may send us the header
+   * again, see {@link AggregatePeer#headerlessAt}.
    */
   void onPeerResubscribed(final NodeId peerId) {
     existingPeer(peerId)
@@ -526,6 +567,7 @@ final class TrackedAggregate {
               aggregatePeer.headerFrames.clear();
               aggregatePeer.headerRefused = 0;
               aggregatePeer.pushRefused = 0;
+              aggregatePeer.headerlessAt = NEVER;
             });
   }
 
@@ -615,8 +657,9 @@ final class TrackedAggregate {
 
   /**
    * Once {@code REQUEST_DELAY} passed, and from then on whenever a request times out or is to be
-   * tried again. A chunk whose request timed out and that no peer can be asked for is requested
-   * once a peer tells us more, so there is nothing to wake up for.
+   * tried again, or, while we hold no header, a peer is no longer held, see {@link
+   * AggregatePeer#headerlessAt}. A chunk whose request timed out and that no peer can be asked for
+   * is requested once a peer tells us more, so there is nothing to wake up for.
    */
   private long nextRequestAt(final long now) {
     if (!requestsChunks()) {
@@ -635,6 +678,16 @@ final class TrackedAggregate {
     }
     if (requestRetryAt > now) {
       next = earliest(next, requestRetryAt);
+    }
+    if (header instanceof Unknown) {
+      // Only for the holds of peers that can be asked once they end
+      for (final AggregatePeer aggregatePeer : peers.values()) {
+        if (!aggregatePeer.banned
+            && aggregatePeer.toldUsHave
+            && aggregatePeer.isHeld(now, timeout)) {
+          next = earliest(next, aggregatePeer.headerlessAt + timeout);
+        }
+      }
     }
     return next;
   }
@@ -1147,15 +1200,21 @@ final class TrackedAggregate {
    * once that times out, from another peer if one announced it. No peer gets more than {@code
    * MAX_REQUESTS_PER_PEER} outstanding requests; the chunks the fewest peers have go first.
    *
-   * <p>As Lighthouse does, a single chunk is requested while we hold no header: it brings the
-   * header, and every further one would bring it again.
+   * <p>As Lighthouse does, we request the same way while we hold no header, from every peer that
+   * announced chunks we lack: the first chunk each of them sends brings the header, so one slow
+   * peer does not hold up the aggregate. A peer that sent us a chunk without the header is not
+   * asked for a request timeout after that, see {@link AggregatePeer#headerlessAt}, also if it is
+   * the only peer that announced chunks we lack. Unlike Lighthouse, which never asks it again while
+   * it holds no header, we do once that time passed: a Teku peer sends the header again when asked,
+   * and may be the only one that can. While a header is checked nothing is requested, and the
+   * pieces that arrive meanwhile wait for its verdict.
    */
   void requestMissingChunks(final Map<NodeId, TopicPeer> topicPeers, final long now) {
     if (!requestsChunks() || now - trackedSince < REQUEST_DELAY_MILLIS) {
       return;
     }
     requestRetryAt = NEVER;
-    final boolean holdsHeader = header instanceof Held;
+    final boolean lacksHeader = header instanceof Unknown;
     final long timeout = requestTimeout();
     final List<Integer> missing = new ArrayList<>();
     long missingBits = 0;
@@ -1172,7 +1231,7 @@ final class TrackedAggregate {
         missingBits |= bit(i);
       }
     }
-    if (missing.isEmpty() || (!holdsHeader && !outstanding.isEmpty())) {
+    if (missing.isEmpty()) {
       return;
     }
 
@@ -1182,6 +1241,7 @@ final class TrackedAggregate {
       // A peer that told us nothing yet has no chunk to ask for
       if (aggregatePeer == null
           || aggregatePeer.banned
+          || (lacksHeader && aggregatePeer.isHeld(now, timeout))
           || !aggregatePeer.toldUsHave
           || (aggregatePeer.has & missingBits) == 0) {
         continue;
@@ -1201,11 +1261,7 @@ final class TrackedAggregate {
         Comparator.comparingLong(
             index -> candidates.stream().filter(c -> isSet(c.has, index)).count()));
 
-    int requests = 0;
     for (final int index : missing) {
-      if (!holdsHeader && requests >= 1) {
-        break;
-      }
       final NodeId timedOut = chunks[index].requestedFrom;
       RequestCandidate chosen = null;
       for (final RequestCandidate candidate : candidates) {
@@ -1221,7 +1277,6 @@ final class TrackedAggregate {
       }
       chosen.outstanding++;
       chosen.request |= bit(index);
-      requests++;
     }
 
     final long have = have();
