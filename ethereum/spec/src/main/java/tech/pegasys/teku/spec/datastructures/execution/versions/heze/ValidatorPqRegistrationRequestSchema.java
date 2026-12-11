@@ -29,7 +29,7 @@ public class ValidatorPqRegistrationRequestSchema
     extends ContainerSchema3<
         ValidatorPqRegistrationRequest, SszByteVector, SszPublicKey, SszByteVector> {
 
-  public static final int PQ_DATA_SIZE = 64;
+  public static final int PQ_DATA_SIZE = 72;
 
   public ValidatorPqRegistrationRequestSchema() {
     super(

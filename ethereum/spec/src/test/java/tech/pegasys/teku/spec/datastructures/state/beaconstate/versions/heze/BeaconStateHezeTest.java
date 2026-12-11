@@ -95,7 +95,7 @@ class BeaconStateHezeTest {
                                     definitions
                                         .getValidatorPqRegistrationSchema()
                                         .create(
-                                            UInt64.valueOf(i), dataStructureUtil.randomBytes(64)));
+                                            UInt64.valueOf(i), dataStructureUtil.randomBytes(72)));
                             mutable
                                 .getBuilderPqRegistrations()
                                 .append(
@@ -103,7 +103,7 @@ class BeaconStateHezeTest {
                                         .getBuilderPqRegistrationSchema()
                                         .create(
                                             dataStructureUtil.randomPublicKey(),
-                                            dataStructureUtil.randomBytes32()));
+                                            dataStructureUtil.randomBytes(36)));
                           });
                 }));
     final BeaconStateHeze decoded =

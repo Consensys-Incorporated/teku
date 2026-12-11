@@ -13,26 +13,35 @@
 
 package tech.pegasys.teku.spec.datastructures.state.versions.heze;
 
-import org.apache.tuweni.bytes.Bytes32;
+import static com.google.common.base.Preconditions.checkArgument;
+
+import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.bls.BLSPublicKey;
+import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
 import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema2;
-import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
-import tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchemas;
+import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszByteVectorSchema;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequestSchema;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKeySchema;
 
 public class BuilderPqRegistrationSchema
-    extends ContainerSchema2<BuilderPqRegistration, SszPublicKey, SszBytes32> {
+    extends ContainerSchema2<BuilderPqRegistration, SszPublicKey, SszByteVector> {
 
   public BuilderPqRegistrationSchema() {
     super(
         "BuilderPQRegistration",
         namedSchema("builder_pubkey", SszPublicKeySchema.INSTANCE),
-        namedSchema("pq_data", SszPrimitiveSchemas.BYTES32_SCHEMA));
+        namedSchema(
+            "pq_data",
+            SszByteVectorSchema.create(BuilderPqRegistrationRequestSchema.PQ_DATA_SIZE)));
   }
 
-  public BuilderPqRegistration create(final BLSPublicKey builderPubkey, final Bytes32 pqData) {
+  public BuilderPqRegistration create(final BLSPublicKey builderPubkey, final Bytes pqData) {
+    checkArgument(
+        pqData.size() == BuilderPqRegistrationRequestSchema.PQ_DATA_SIZE,
+        "pq_data must be %s bytes",
+        BuilderPqRegistrationRequestSchema.PQ_DATA_SIZE);
     return new BuilderPqRegistration(this, builderPubkey, pqData);
   }
 

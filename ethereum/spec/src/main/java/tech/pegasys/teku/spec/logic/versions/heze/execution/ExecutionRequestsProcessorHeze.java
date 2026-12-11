@@ -22,12 +22,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.ssz.SszMutableList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigHeze;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequestSchema;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
@@ -54,7 +54,7 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
  */
 public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGloas {
 
-  private static final int XMSS_PUBKEY_SIZE = 32;
+  private static final int XMSS_PUBKEY_SIZE = BuilderPqRegistrationRequestSchema.PQ_DATA_SIZE;
 
   private final SchemaDefinitionsHeze schemaDefinitionsHeze;
   private final BeaconStateAccessorsGloas beaconStateAccessorsHeze;
@@ -99,7 +99,7 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
     final SszMutableList<ValidatorPqRegistration> registrations =
         MutableBeaconStateHeze.required(state).getValidatorPqRegistrations();
 
-    final Map<Bytes32, UInt64> registeredXmssPubkeys = new HashMap<>();
+    final Map<Bytes, UInt64> registeredXmssPubkeys = new HashMap<>();
     final Map<UInt64, Integer> registrationPositionByValidator = new HashMap<>();
     for (int i = 0; i < registrations.size(); i++) {
       final ValidatorPqRegistration registration = registrations.get(i);
@@ -123,8 +123,8 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
         continue;
       }
 
-      // Verify the validator has compounding withdrawal credentials
-      if (!predicatesHeze.hasCompoundingWithdrawalCredential(validator)) {
+      // Verify the validator has execution withdrawal credentials
+      if (!predicatesHeze.hasExecutionWithdrawalCredential(validator)) {
         continue;
       }
 
@@ -137,7 +137,7 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
       }
 
       final Bytes pqData = request.getPqData();
-      final Bytes32 xmssPubkey = xmssPubkey(pqData);
+      final Bytes xmssPubkey = xmssPubkey(pqData);
       // A validator may retain its own key while replacing the opaque second half.
       final UInt64 existingOwner = registeredXmssPubkeys.get(xmssPubkey);
       if (existingOwner != null && !existingOwner.equals(validatorIndex)) {
@@ -174,7 +174,7 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
     final SszMutableList<BuilderPqRegistration> registrations =
         stateHeze.getBuilderPqRegistrations();
 
-    final Set<Bytes32> registeredXmssPubkeys = new HashSet<>();
+    final Set<Bytes> registeredXmssPubkeys = new HashSet<>();
     final Map<BLSPublicKey, Integer> registrationPositionByBuilder = new HashMap<>();
     for (int i = 0; i < registrations.size(); i++) {
       final BuilderPqRegistration registration = registrations.get(i);
@@ -206,7 +206,7 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
       }
 
       // Verify the PQ data is not already registered
-      final Bytes32 xmssPubkey = request.getPqData();
+      final Bytes xmssPubkey = request.getPqData();
       if (registeredXmssPubkeys.contains(xmssPubkey)) {
         continue;
       }
@@ -230,7 +230,7 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
         .setPositions(registrationPositionByBuilder);
   }
 
-  private static Bytes32 xmssPubkey(final Bytes pqData) {
-    return Bytes32.wrap(pqData.slice(0, XMSS_PUBKEY_SIZE));
+  private static Bytes xmssPubkey(final Bytes pqData) {
+    return pqData.slice(0, XMSS_PUBKEY_SIZE);
   }
 }

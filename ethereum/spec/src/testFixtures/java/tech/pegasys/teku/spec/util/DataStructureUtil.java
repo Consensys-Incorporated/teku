@@ -3489,14 +3489,14 @@ public final class DataStructureUtil {
     return SchemaDefinitionsHeze.required(
             spec.forMilestone(SpecMilestone.HEZE).getSchemaDefinitions())
         .getValidatorPqRegistrationRequestSchema()
-        .create(randomEth1Address(), randomPublicKey(), randomBytes(64));
+        .create(randomEth1Address(), randomPublicKey(), randomBytes(72));
   }
 
   public BuilderPqRegistrationRequest randomBuilderPqRegistrationRequest() {
     return SchemaDefinitionsHeze.required(
             spec.forMilestone(SpecMilestone.HEZE).getSchemaDefinitions())
         .getBuilderPqRegistrationRequestSchema()
-        .create(randomEth1Address(), randomPublicKey(), randomBytes32());
+        .create(randomEth1Address(), randomPublicKey(), randomBytes(36));
   }
 
   public ExecutionRequests randomExecutionRequests(final UInt64 slot) {

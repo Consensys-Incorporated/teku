@@ -84,7 +84,8 @@ public class BeaconStateMutatorsHeze extends BeaconStateMutatorsGloas {
     }
     final SszList<ValidatorPqRegistration> registrations = stateHeze.getValidatorPqRegistrations();
     final List<ValidatorPqRegistration> remaining = new ArrayList<>(registrations.asList());
-    remaining.remove(position.orElseThrow().intValue());
+    remaining.set(position.orElseThrow(), remaining.getLast());
+    remaining.removeLast();
     stateHeze.setValidatorPqRegistrations(registrations.getSchema().createFromElements(remaining));
     BeaconStateCache.getTransitionCaches(state)
         .getValidatorPqRegistrationPositionCache()
@@ -104,7 +105,8 @@ public class BeaconStateMutatorsHeze extends BeaconStateMutatorsGloas {
     }
     final SszList<BuilderPqRegistration> registrations = stateHeze.getBuilderPqRegistrations();
     final List<BuilderPqRegistration> remaining = new ArrayList<>(registrations.asList());
-    remaining.remove(position.orElseThrow().intValue());
+    remaining.set(position.orElseThrow(), remaining.getLast());
+    remaining.removeLast();
     stateHeze.setBuilderPqRegistrations(registrations.getSchema().createFromElements(remaining));
     BeaconStateCache.getTransitionCaches(state)
         .getBuilderPqRegistrationPositionCache()
