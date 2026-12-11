@@ -15,6 +15,7 @@ package tech.pegasys.teku.infrastructure.json;
 
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.JsonToken;
@@ -173,12 +174,14 @@ public class JsonUtil {
       final String... path)
       throws IOException {
     if (!JsonToken.START_OBJECT.equals(parser.nextToken())) {
-      throw new IllegalStateException("getAttribute was not passed an object");
+      throw new JsonParseException(parser, "Expected JSON object when locating attribute");
     }
     final String fieldName = path[i];
     while (!parser.isClosed()) {
       final JsonToken jsonToken = parser.nextToken();
-      if (JsonToken.FIELD_NAME.equals(jsonToken)) {
+      if (JsonToken.END_OBJECT.equals(jsonToken)) {
+        return Optional.empty();
+      } else if (JsonToken.FIELD_NAME.equals(jsonToken)) {
         final String currentFieldName = parser.currentName();
         if (currentFieldName.equals(fieldName)) {
           if (path.length == i + 1) {

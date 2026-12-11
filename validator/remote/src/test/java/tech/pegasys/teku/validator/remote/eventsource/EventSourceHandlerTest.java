@@ -26,10 +26,15 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import com.launchdarkly.eventsource.MessageEvent;
 import java.io.IOException;
+import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes32;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestTemplate;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import tech.pegasys.teku.api.response.EventType;
 import tech.pegasys.teku.infrastructure.json.JsonUtil;
 import tech.pegasys.teku.infrastructure.logging.ValidatorLogger;
@@ -37,13 +42,18 @@ import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecFactory;
+import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.forkchoice.PayloadStatus;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashingSchema;
 import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestation;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
+import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.api.ValidatorTimingChannel;
 import tech.pegasys.teku.validator.remote.eventsource.HeadV2Event.Data;
@@ -51,6 +61,9 @@ import tech.pegasys.teku.validator.remote.eventsource.HeadV2Event.Data;
 class EventSourceHandlerTest {
 
   final Spec spec = TestSpecFactory.createDefault();
+  private final Spec mainnetSpec =
+      SpecFactory.create(
+          "mainnet", false, builder -> builder.gloasForkEpoch(UInt64.valueOf(500000)));
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
   private final ValidatorTimingChannel validatorTimingChannel = mock(ValidatorTimingChannel.class);
   final StubMetricsSystem metricsSystem = new StubMetricsSystem();
@@ -167,6 +180,109 @@ class EventSourceHandlerTest {
 
     verify(validatorTimingChannel).onAttesterSlashing(eq(attesterSlashing));
     verifyNoMoreInteractions(validatorTimingChannel);
+  }
+
+  @Nested
+  @TestSpecContext(
+      milestone = {
+        SpecMilestone.PHASE0,
+        SpecMilestone.ELECTRA,
+        SpecMilestone.FULU,
+        SpecMilestone.GLOAS
+      },
+      network = Eth2Network.MAINNET)
+  class AttesterSlashingForks {
+
+    @TestTemplate
+    void onMessage_shouldHandleAttesterSlashingEventsFromDifferentForks(
+        final SpecContext specContext) throws Exception {
+      final UInt64 slot =
+          mainnetSpec.computeStartSlotAtEpoch(
+              mainnetSpec.getForkSchedule().getFork(specContext.getSpecMilestone()).getEpoch());
+      assertAttesterSlashingEventHandled(
+          specContext.getDataStructureUtil().randomAttesterSlashingAtSlot(slot));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {2048, 2049, 33000})
+  void onMessage_shouldHandleElectraAttesterSlashingEvent(final int indexCount) throws Exception {
+    final UInt64[] indices =
+        IntStream.range(0, indexCount).mapToObj(UInt64::valueOf).toArray(UInt64[]::new);
+    final DataStructureUtil electraData =
+        new DataStructureUtil(TestSpecFactory.createMainnetElectra());
+    final UInt64 slot =
+        mainnetSpec.computeStartSlotAtEpoch(
+            mainnetSpec.getForkSchedule().getFork(SpecMilestone.ELECTRA).getEpoch());
+    final AttesterSlashing attesterSlashing =
+        mainnetSpec
+            .atSlot(slot)
+            .getSchemaDefinitions()
+            .getAttesterSlashingSchema()
+            .create(
+                electraData.randomIndexedAttestation(
+                    electraData.randomAttestationData(slot), indices),
+                electraData.randomIndexedAttestation(
+                    electraData.randomAttestationData(slot), indices));
+
+    assertAttesterSlashingEventHandled(attesterSlashing);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {-1, 0})
+  void onMessage_shouldSelectAttesterSlashingSchemaAtElectraBoundary(final int slotOffset)
+      throws Exception {
+    final UInt64 forkSlot =
+        mainnetSpec.computeStartSlotAtEpoch(
+            mainnetSpec.getForkSchedule().getFork(SpecMilestone.ELECTRA).getEpoch());
+    final UInt64 slot = slotOffset < 0 ? forkSlot.minus(1) : forkSlot;
+
+    assertAttesterSlashingEventHandled(
+        new DataStructureUtil(mainnetSpec).randomAttesterSlashingAtSlot(slot));
+  }
+
+  @Test
+  void onMessage_shouldHandleAttesterSlashingAcrossElectraFork() throws Exception {
+    final DataStructureUtil electraData =
+        new DataStructureUtil(TestSpecFactory.createMainnetElectra());
+    final UInt64 forkSlot =
+        mainnetSpec.computeStartSlotAtEpoch(
+            mainnetSpec.getForkSchedule().getFork(SpecMilestone.ELECTRA).getEpoch());
+    final UInt64[] indices = {UInt64.ONE, UInt64.valueOf(2)};
+    final AttesterSlashing attesterSlashing =
+        mainnetSpec
+            .atSlot(forkSlot)
+            .getSchemaDefinitions()
+            .getAttesterSlashingSchema()
+            .create(
+                electraData.randomIndexedAttestation(
+                    electraData.randomAttestationData(forkSlot), indices),
+                electraData.randomIndexedAttestation(
+                    electraData.randomAttestationData(forkSlot.minus(1)), indices));
+
+    assertAttesterSlashingEventHandled(attesterSlashing);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{}",
+        "{",
+        "[]",
+        "{\"attestation_1\":null}",
+        "{\"attestation_1\":{\"data\":null}}",
+        "{\"attestation_1\":{\"data\":{\"slot\":\"invalid\"}}}"
+      })
+  void onMessage_shouldCountInvalidAttesterSlashingEvents(final String json) {
+    assertDoesNotThrow(
+        () -> handler.onMessage(EventType.attester_slashing.name(), new MessageEvent(json)));
+
+    verifyNoInteractions(validatorTimingChannel);
+    assertThat(getEventCount(EventType.attester_slashing)).isZero();
+    assertThat(
+            metricsSystem.getCounterValue(
+                TekuMetricCategory.VALIDATOR, "event_stream_invalid_events_total"))
+        .isEqualTo(1);
   }
 
   @Test
@@ -465,6 +581,37 @@ class EventSourceHandlerTest {
             metricsSystem.getCounterValue(
                 TekuMetricCategory.VALIDATOR, "event_stream_invalid_events_total"))
         .isEqualTo(1);
+  }
+
+  private void assertAttesterSlashingEventHandled(final AttesterSlashing attesterSlashing)
+      throws Exception {
+    final EventSourceHandler mainnetHandler =
+        new EventSourceHandler(
+            validatorTimingChannel, metricsSystem, false, mainnetSpec, validatorLogger, ENDPOINT);
+    final String json =
+        JsonUtil.serialize(attesterSlashing, attesterSlashing.getSchema().getJsonTypeDefinition());
+
+    mainnetHandler.onMessage(EventType.attester_slashing.name(), new MessageEvent(json));
+
+    final ArgumentCaptor<AttesterSlashing> captor = ArgumentCaptor.forClass(AttesterSlashing.class);
+    verify(validatorTimingChannel).onAttesterSlashing(captor.capture());
+    verifyNoMoreInteractions(validatorTimingChannel);
+    final AttesterSlashing received = captor.getValue();
+    assertThat(received.getSchema())
+        .isSameAs(
+            mainnetSpec
+                .atSlot(attesterSlashing.getAttestation1().getData().getSlot())
+                .getSchemaDefinitions()
+                .getAttesterSlashingSchema());
+    assertThat(JsonUtil.serialize(received, received.getSchema().getJsonTypeDefinition()))
+        .isEqualTo(json);
+    assertThat(received.getIntersectingValidatorIndices())
+        .containsExactlyInAnyOrderElementsOf(attesterSlashing.getIntersectingValidatorIndices());
+    assertThat(getEventCount(EventType.attester_slashing)).isEqualTo(1);
+    assertThat(
+            metricsSystem.getCounterValue(
+                TekuMetricCategory.VALIDATOR, "event_stream_invalid_events_total"))
+        .isZero();
   }
 
   private EventSourceHandler createHandler(final boolean generateEarlyAttestations) {
