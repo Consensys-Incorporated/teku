@@ -18,6 +18,8 @@ import static tech.pegasys.teku.networks.Eth2NetworkConfiguration.DEFAULT_ASYNC_
 import static tech.pegasys.teku.networks.Eth2NetworkConfiguration.DEFAULT_ASYNC_P2P_MAX_THREADS;
 import static tech.pegasys.teku.spec.constants.NetworkConstants.DEFAULT_SAFE_SLOTS_TO_IMPORT_OPTIMISTICALLY;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.function.Consumer;
@@ -209,6 +211,18 @@ public class Eth2NetworkOptions {
       hidden = true)
   private int attestationWaitlimitMillis =
       Eth2NetworkConfiguration.DEFAULT_ATTESTATION_WAIT_TIMEOUT_MILLIS;
+
+  @Option(
+      names = {"--Xblock-root-denylist"},
+      paramLabel = "<BLOCK_ROOTS>",
+      description =
+          "Comma-separated list of block roots that will never be imported, so their descendants "
+              + "cannot be imported either. Adds to any roots the network denylists by default.",
+      split = ",",
+      arity = "1",
+      converter = Bytes32Converter.class,
+      hidden = true)
+  private final List<Bytes32> blockRootDenylist = new ArrayList<>();
 
   @Option(
       names = {"--Xnetwork-altair-fork-epoch"},
@@ -588,6 +602,7 @@ public class Eth2NetworkOptions {
       builder.eth1DepositContractDeployBlock(eth1DepositContractDeployBlockOverride);
     }
     builder
+        .blockRootDenylist(blockRootDenylist)
         .ignoreWeakSubjectivityPeriodEnabled(ignoreWeakSubjectivityPeriodEnabled)
         .safeSlotsToImportOptimistically(safeSlotsToImportOptimistically)
         .asyncP2pMaxThreads(asyncP2pMaxThreads)

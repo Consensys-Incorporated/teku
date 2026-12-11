@@ -53,6 +53,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -217,16 +218,35 @@ public class BlockManagerTest {
             transitionBlockValidator,
             metricsSystem);
     this.executionLayer = spy(new ExecutionLayerChannelStub(spec, false));
-    this.blockImporter =
-        new BlockImporter(
-            asyncRunner,
-            spec,
-            receivedBlockEventsChannelPublisher,
-            localRecentChainData,
-            forkChoice,
-            WeakSubjectivityFactory.lenientValidator(),
-            executionLayer);
-    this.blockManager =
+    this.blockImporter = createBlockImporter(Set.of());
+    this.blockManager = createBlockManager(blockImporter);
+    localChain
+        .chainUpdater()
+        .initializeGenesisWithPayload(false, dataStructureUtil.randomExecutionPayloadHeader());
+    assertThat(blockManager.start()).isCompleted();
+    when(blobSidecarManager.createAvailabilityChecker(any()))
+        .thenReturn(AvailabilityChecker.NOOP_BLOB_SIDECAR);
+    when(blockValidator.initiateBroadcastValidation(any(), any()))
+        .thenReturn(blockBroadcastValidator);
+    when(blockValidator.validateProposerSignature(any()))
+        .thenReturn(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
+    when(blockBroadcastValidator.getResult()).thenReturn(SafeFuture.completedFuture(SUCCESS));
+  }
+
+  private BlockImporter createBlockImporter(final Set<Bytes32> blockRootDenylist) {
+    return new BlockImporter(
+        asyncRunner,
+        spec,
+        receivedBlockEventsChannelPublisher,
+        localRecentChainData,
+        forkChoice,
+        WeakSubjectivityFactory.lenientValidator(),
+        executionLayer,
+        blockRootDenylist);
+  }
+
+  private BlockManager createBlockManager(final BlockImporter blockImporter) {
+    final BlockManager blockManager =
         new BlockManager(
             localRecentChainData,
             blockImporter,
@@ -240,17 +260,7 @@ public class BlockManagerTest {
             eventLogger,
             Optional.of(mock(BlockImportMetrics.class)));
     forwardBlockImportedNotificationsTo(blockManager);
-    localChain
-        .chainUpdater()
-        .initializeGenesisWithPayload(false, dataStructureUtil.randomExecutionPayloadHeader());
-    assertThat(blockManager.start()).isCompleted();
-    when(blobSidecarManager.createAvailabilityChecker(any()))
-        .thenReturn(AvailabilityChecker.NOOP_BLOB_SIDECAR);
-    when(blockValidator.initiateBroadcastValidation(any(), any()))
-        .thenReturn(blockBroadcastValidator);
-    when(blockValidator.validateProposerSignature(any()))
-        .thenReturn(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
-    when(blockBroadcastValidator.getResult()).thenReturn(SafeFuture.completedFuture(SUCCESS));
+    return blockManager;
   }
 
   private void forwardBlockImportedNotificationsTo(final BlockManager blockManager) {
@@ -897,6 +907,23 @@ public class BlockManagerTest {
 
     assertThat(localRecentChainData.containsBlock(block.getRoot())).isTrue();
     verify(blockValidator, never()).validateProposerSignature(any());
+  }
+
+  @Test
+  public void onDenylistedBlock_shouldRefuseBlockAndDescendants() {
+    final SignedBeaconBlock deniedBlock =
+        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
+    final SignedBeaconBlock deniedBlockChild =
+        dataStructureUtil.randomSignedBeaconBlock(
+            incrementSlot().longValue(), deniedBlock.getRoot());
+    assertThat(blockManager.stop()).isCompleted();
+    blockManager = createBlockManager(createBlockImporter(Set.of(deniedBlock.getRoot())));
+    assertThat(blockManager.start()).isCompleted();
+
+    assertImportBlockWithResult(deniedBlock, BlockImportResult.FAILED_BLOCK_ROOT_DENYLISTED);
+    assertThat(localRecentChainData.containsBlock(deniedBlock.getRoot())).isFalse();
+    assertImportBlockWithResult(
+        deniedBlockChild, BlockImportResult.FAILED_DESCENDANT_OF_INVALID_BLOCK);
   }
 
   @Test

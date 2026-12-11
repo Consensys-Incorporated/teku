@@ -2117,6 +2117,16 @@ public class KvStoreDatabase implements Database {
     }
   }
 
+  /**
+   * Deleted hot blocks are only kept as non-canonical blocks by an update that finalizes something
+   * (see {@link #updateFinalizedData}), and their sidecars follow the same rule. Hot blocks deleted
+   * on their own, such as a denylisted branch, are removed along with their sidecars.
+   */
+  private boolean keepsDeletedHotBlocksAsNonCanonical(
+      final Map<Bytes32, Bytes32> finalizedChildToParentMap) {
+    return storeNonCanonicalBlocks && !finalizedChildToParentMap.isEmpty();
+  }
+
   private void removeNonCanonicalBlobSidecars(
       final Map<Bytes32, UInt64> deletedHotBlocks,
       final Map<Bytes32, Bytes32> finalizedChildToParentMap) {
@@ -2127,7 +2137,7 @@ public class KvStoreDatabase implements Database {
             .map(entry -> new SlotAndBlockRoot(entry.getValue(), entry.getKey()))
             .collect(Collectors.toSet());
 
-    if (storeNonCanonicalBlocks) {
+    if (keepsDeletedHotBlocksAsNonCanonical(finalizedChildToParentMap)) {
       final Iterator<SlotAndBlockRoot> nonCanonicalBlocksIterator = nonCanonicalBlocks.iterator();
       int index = 0;
       while (nonCanonicalBlocksIterator.hasNext()) {
@@ -2175,7 +2185,7 @@ public class KvStoreDatabase implements Database {
             .map(entry -> new SlotAndBlockRoot(entry.getValue(), entry.getKey()))
             .collect(Collectors.toSet());
 
-    if (storeNonCanonicalBlocks) {
+    if (keepsDeletedHotBlocksAsNonCanonical(finalizedChildToParentMap)) {
       final Iterator<SlotAndBlockRoot> nonCanonicalBlocksIterator = nonCanonicalBlocks.iterator();
       int index = 0;
       while (nonCanonicalBlocksIterator.hasNext()) {

@@ -19,12 +19,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static tech.pegasys.teku.networks.Eth2NetworkConfiguration.FINALIZED_STATE_URL_PATH;
 import static tech.pegasys.teku.networks.Eth2NetworkConfiguration.GENESIS_STATE_URL_PATH;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigInteger;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Optional;
 import java.util.OptionalLong;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.units.bigints.UInt256;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.cli.AbstractBeaconNodeCommandTest;
@@ -237,6 +242,70 @@ class Eth2NetworkOptionsTest extends AbstractBeaconNodeCommandTest {
             "--Xfork-choice-updated-always-send-payload-attributes", "true");
     assertThat(config.eth2NetworkConfiguration().isForkChoiceUpdatedAlwaysSendPayloadAttributes())
         .isEqualTo(true);
+  }
+
+  @Test
+  void shouldHaveEmptyBlockRootDenylistByDefault() {
+    final TekuConfiguration config = getTekuConfigurationFromArguments();
+    assertThat(config.eth2NetworkConfiguration().getBlockRootDenylist()).isEmpty();
+  }
+
+  @Test
+  void shouldLoadBlockRootDenylist() {
+    final Bytes32 root1 = Bytes32.fromHexString("0x01");
+    final Bytes32 root2 = Bytes32.fromHexString("0x02");
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments(
+            "--Xblock-root-denylist", root1.toHexString() + "," + root2.toHexString());
+    assertThat(config.eth2NetworkConfiguration().getBlockRootDenylist())
+        .containsExactlyInAnyOrder(root1, root2);
+    assertThat(config.beaconChain().storeConfig().getBlockRootDenylist())
+        .containsExactlyInAnyOrder(root1, root2);
+  }
+
+  @Test
+  void shouldAddBlockRootDenylistToNetworkDefaults() {
+    assertHoleskyDenylistWithAdditionalRoot("holesky");
+  }
+
+  @Test
+  void shouldAddHoleskyDenylistToHoleskyConfigLoadedFromFile(@TempDir final Path tempDir)
+      throws IOException {
+    final Path configFile = tempDir.resolve("custom-network.yaml");
+    try (InputStream holeskyConfig =
+        getClass().getResourceAsStream("/tech/pegasys/teku/spec/config/configs/holesky.yaml")) {
+      Files.copy(holeskyConfig, configFile);
+    }
+    assertHoleskyDenylistWithAdditionalRoot(configFile.toString());
+  }
+
+  private void assertHoleskyDenylistWithAdditionalRoot(final String network) {
+    final Bytes32 root = Bytes32.fromHexString("0x01");
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments(
+            "--network", network, "--Xblock-root-denylist", root.toHexString());
+    final Bytes32[] expected = {
+      root,
+      Bytes32.fromHexString("0xbdca18a873aec3c8d4b4461c4de229a36211175af8277d14ed287f913723712d"),
+      Bytes32.fromHexString("0x2db899881ed8546476d0b92c6aa9110bea9a4cd0dbeb5519eb0ea69575f1f359")
+    };
+    assertThat(config.eth2NetworkConfiguration().getBlockRootDenylist())
+        .containsExactlyInAnyOrder(expected);
+    assertThat(config.beaconChain().storeConfig().getBlockRootDenylist())
+        .containsExactlyInAnyOrder(expected);
+  }
+
+  @Test
+  void shouldNotAddHoleskyDenylistToOtherNetworks() {
+    final TekuConfiguration config = getTekuConfigurationFromArguments("--network", "hoodi");
+    assertThat(config.eth2NetworkConfiguration().getBlockRootDenylist()).isEmpty();
+  }
+
+  @Test
+  void shouldRejectInvalidBlockRootDenylistEntry() {
+    assertThrows(
+        AssertionError.class,
+        () -> getTekuConfigurationFromArguments("--Xblock-root-denylist", "0x1234"));
   }
 
   @Test

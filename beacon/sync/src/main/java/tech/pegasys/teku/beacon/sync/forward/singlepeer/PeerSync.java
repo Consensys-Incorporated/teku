@@ -367,6 +367,13 @@ public class PeerSync {
             block);
         disconnectFromPeer(peer);
         return PeerSyncResult.BAD_BLOCK;
+      } else if (reason.equals(BlockImportResult.FailureReason.BLOCK_ROOT_DENYLISTED)) {
+        // The peer did nothing wrong, but it follows a branch we refuse and can't be synced from.
+        // Disconnect so that sync moves on, with a short reconnect cooldown rather than the long
+        // ban REMOTE_FAULT applies, because the peer may leave that branch.
+        logWarningForFailedBlockImport(block, reason, peer);
+        peer.disconnectCleanly(DisconnectReason.UNRESPONSIVE).finishStackTrace();
+        return PeerSyncResult.BAD_BLOCK;
       } else {
         logWarningForFailedBlockImport(block, reason, peer);
         return PeerSyncResult.BLOCK_IMPORT_FAILED;

@@ -2476,7 +2476,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
             recentChainData,
             forkChoice,
             weakSubjectivityValidator,
-            executionLayer);
+            executionLayer,
+            beaconConfig.eth2NetworkConfig().getBlockRootDenylist());
   }
 
   public void initBlockManager() {
