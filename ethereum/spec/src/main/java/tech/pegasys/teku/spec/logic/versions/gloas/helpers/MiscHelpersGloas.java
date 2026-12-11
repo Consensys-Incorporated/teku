@@ -28,7 +28,6 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.TreeMap;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -38,8 +37,6 @@ import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
-import tech.pegasys.teku.kzg.KZGCell;
-import tech.pegasys.teku.kzg.KZGCellWithColumnId;
 import tech.pegasys.teku.spec.config.SpecConfigElectra;
 import tech.pegasys.teku.spec.config.SpecConfigGloas;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
@@ -59,7 +56,6 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
 import tech.pegasys.teku.spec.datastructures.type.SszKZGCommitment;
-import tech.pegasys.teku.spec.datastructures.type.SszKZGProof;
 import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.MiscHelpersFulu;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
@@ -382,35 +378,6 @@ public class MiscHelpersGloas extends MiscHelpersFulu {
       return false;
     }
     return true;
-  }
-
-  /**
-   * verify_data_column_sidecar_kzg_proofs
-   *
-   * @param dataColumnSidecar the data column sidecar to verify
-   * @param kzgCommitments the KZG commitments from the execution payload bid
-   * @return true if the KZG proofs are valid
-   */
-  @Override
-  public boolean verifyDataColumnSidecarKzgProofs(
-      final DataColumnSidecar dataColumnSidecar, final SszList<SszKZGCommitment> kzgCommitments) {
-
-    // The column index also represents the cell index
-    final List<KZGCellWithColumnId> cellWithIds =
-        IntStream.range(0, dataColumnSidecar.getColumn().size())
-            .mapToObj(
-                rowIndex ->
-                    KZGCellWithColumnId.fromCellAndColumn(
-                        new KZGCell(dataColumnSidecar.getColumn().get(rowIndex).getBytes()),
-                        dataColumnSidecar.getIndex().intValue()))
-            .collect(Collectors.toList());
-
-    // Batch verify that the cells match the corresponding commitments and proofs
-    return getKzg()
-        .verifyCellProofBatch(
-            kzgCommitments.stream().map(SszKZGCommitment::getKZGCommitment).toList(),
-            cellWithIds,
-            dataColumnSidecar.getKzgProofs().stream().map(SszKZGProof::getKZGProof).toList());
   }
 
   @Override

@@ -144,10 +144,11 @@ public class GossipBlobSidecarTestExecutor implements TestExecutor {
             () -> validationTimeMs[0]);
     final MiscHelpersDeneb miscHelpersDeneb =
         MiscHelpersDeneb.required(spec.forMilestone(SpecMilestone.DENEB).miscHelpers());
-    // The test spec ships with a NoOpKZG that accepts every proof. Only the invalid-kzg-proof case
-    // needs the kzg proof rule actually exercised, so load a real trusted setup there. Other cases
-    // keep the NoOpKZG default since their blobs are not necessarily kzg-valid.
-    if (testDefinition.getTestName().contains("reject_invalid_kzg_proof")) {
+    // The test spec ships with a NoOpKZG that accepts every proof. Only the invalid and malformed
+    // kzg cases need the kzg proof rule actually exercised, so load a real trusted setup there.
+    // Other cases keep the NoOpKZG default since their blobs are not necessarily kzg-valid.
+    if (testDefinition.getTestName().contains("reject_invalid_kzg_proof")
+        || testDefinition.getTestName().contains("reject_malformed_")) {
       final KZG kzg =
           KzgRetriever.getKzgWithLoadedTrustedSetup(spec, testDefinition.getConfigName());
       miscHelpersDeneb.setKzg(kzg);
