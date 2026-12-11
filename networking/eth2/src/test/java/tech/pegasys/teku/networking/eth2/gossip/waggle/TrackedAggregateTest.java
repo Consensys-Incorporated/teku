@@ -20,11 +20,13 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.REQUEST_DELAY_MILLIS;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.REQUEST_RETRY_DELAY_MILLIS;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.REQUEST_TIMEOUT_MILLIS;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.ProofBroadcastTestUtil.allChunks;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.AGGREGATOR;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.SLOT;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -56,9 +58,14 @@ class TrackedAggregateTest {
   private final ProofBroadcastTestUtil util =
       new ProofBroadcastTestUtil(TestSpecFactory.createMainnetPq());
   private final TestAggregate aggregate = util.aggregate(SLOT, AGGREGATOR, PROOF_SIZE, 1);
+  // The peer each frame was sent to
+  private final List<NodeId> sentTo = new ArrayList<>();
   private final Context context =
       new Context(
-          (peer, objectId, metadata, pieces) -> SafeFuture.COMPLETE,
+          (peer, objectId, metadata, pieces) -> {
+            sentTo.add(peer);
+            return SafeFuture.COMPLETE;
+          },
           new AggregatePieceCodec(util.getSchemas()),
           util.getSchemas(),
           new Random(1),
@@ -122,9 +129,39 @@ class TrackedAggregateTest {
     tracked.onMetadata(peer, allChunks(), 0, false, peers);
     tracked.onChunkValid(0, aggregate.chunk(0), peers, TRACKED_SINCE);
 
-    tracked.requestMissingChunks(peers, REQUESTS_FROM);
+    tracked.requestMissingChunks(peers, REQUESTS_FROM, REQUESTS_FROM);
 
-    assertThat(tracked.nextWake(REQUESTS_FROM)).isEqualTo(REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS);
+    assertThat(tracked.nextWake(REQUESTS_FROM, REQUESTS_FROM))
+        .isEqualTo(REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS);
+  }
+
+  /**
+   * While the event thread is behind, the answer to a request may be among the frames that wait:
+   * the peer is not late, we are.
+   */
+  @Test
+  void aRequestIsNotTakenAsUnansweredWhileFramesFromBeforeItsTimeoutWait() {
+    final Map<NodeId, TopicPeer> peers =
+        Map.of(new MockNodeId(1), new TopicPeer(), new MockNodeId(2), new TopicPeer());
+    tracked.setHeader(new Held(aggregate.signedHeader()));
+    peers.keySet().forEach(peer -> tracked.onMetadata(peer, allChunks(), 0, false, peers));
+    tracked.onChunkValid(0, aggregate.chunk(0), peers, TRACKED_SINCE);
+    tracked.requestMissingChunks(peers, REQUESTS_FROM, REQUESTS_FROM);
+    final int sent = sentTo.size();
+    final long timesOutAt = REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS;
+
+    // The oldest frame that waits arrived just before the requests timed out
+    tracked.requestMissingChunks(peers, timesOutAt, timesOutAt - 1);
+
+    assertThat(sentTo).hasSize(sent);
+    assertThat(tracked.nextWake(timesOutAt, timesOutAt - 1))
+        .isEqualTo(timesOutAt + REQUEST_RETRY_DELAY_MILLIS);
+
+    // Once every frame from before the timeout is handled, the chunks are requested again
+    assertThat(tracked.nextWake(timesOutAt, timesOutAt)).isEqualTo(TrackedAggregate.NEVER);
+    tracked.requestMissingChunks(peers, timesOutAt, timesOutAt);
+
+    assertThat(sentTo).hasSizeGreaterThan(sent);
   }
 
   @Test
@@ -134,13 +171,13 @@ class TrackedAggregateTest {
     tracked.setHeader(new Held(aggregate.signedHeader()));
     tracked.onMetadata(peer, allChunks(), 0, false, peers);
     tracked.onChunkValid(0, aggregate.chunk(0), peers, TRACKED_SINCE);
-    assertThat(tracked.nextWake(TRACKED_SINCE)).isEqualTo(REQUESTS_FROM);
+    assertThat(tracked.nextWake(TRACKED_SINCE, TRACKED_SINCE)).isEqualTo(REQUESTS_FROM);
 
     tracked.markSuperseded();
 
     assertThat(tracked.requestsChunks()).isFalse();
-    assertThat(tracked.nextWake(TRACKED_SINCE)).isEqualTo(TrackedAggregate.NEVER);
-    assertThat(tracked.nextWake(REQUESTS_FROM)).isEqualTo(TrackedAggregate.NEVER);
+    assertThat(tracked.nextWake(TRACKED_SINCE, TRACKED_SINCE)).isEqualTo(TrackedAggregate.NEVER);
+    assertThat(tracked.nextWake(REQUESTS_FROM, REQUESTS_FROM)).isEqualTo(TrackedAggregate.NEVER);
   }
 
   /**
@@ -155,8 +192,8 @@ class TrackedAggregateTest {
     tracked.onChunkValid(1, chunks.get(1), NO_PEERS, TRACKED_SINCE);
     clearInvocations(chunks.toArray());
 
-    assertThat(tracked.nextWake(REQUESTS_FROM)).isEqualTo(TrackedAggregate.NEVER);
-    tracked.requestMissingChunks(NO_PEERS, REQUESTS_FROM);
+    assertThat(tracked.nextWake(REQUESTS_FROM, REQUESTS_FROM)).isEqualTo(TrackedAggregate.NEVER);
+    tracked.requestMissingChunks(NO_PEERS, REQUESTS_FROM, REQUESTS_FROM);
     assertThat(tracked.requestTimeout()).isEqualTo(TIMEOUT_OF_FULL_CHUNKS);
 
     verifyNoInteractions(chunks.toArray());

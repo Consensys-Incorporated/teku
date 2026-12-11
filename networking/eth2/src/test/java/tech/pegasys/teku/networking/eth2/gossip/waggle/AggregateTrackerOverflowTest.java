@@ -54,8 +54,8 @@ class AggregateTrackerOverflowTest {
   /** As many frames as the queue of the event thread holds tasks in production. */
   private static final int FLOOD_FRAMES = AsyncRunnerFactory.DEFAULT_MAX_QUEUE_SIZE;
 
-  // 2 kB per chunk, so that the frames of a flood are more than a tracker lets wait
-  private static final int FLOOD_PROOF_SIZE = 128_000;
+  // 6 kB per chunk, so that the frames of a flood are more than a tracker lets wait
+  private static final int FLOOD_PROOF_SIZE = 384_000;
 
   private final TrackerTestNetwork network = new TrackerTestNetwork();
   private final BoundedEventThread eventThread =
@@ -247,6 +247,7 @@ class AggregateTrackerOverflowTest {
     final int index = Long.numberOfTrailingZeros(requestsTo(asked).getFirst());
 
     flood();
+    leaveNoRoom();
     final int shed = node.listener.framesShed;
     // The answer arrives while no more frames are taken
     network.queue(
@@ -272,6 +273,42 @@ class AggregateTrackerOverflowTest {
     // The chunk that was shed was not noted as received: it is no duplicate if it comes again
     sendPiece(asked, aggregate, index, false);
     assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(next) | bits(index));
+    assertThat(node.penalties).isEmpty();
+  }
+
+  @Test
+  void aChunkIsNotRequestedAgainWhileItsAnswerWaits() {
+    announce(peer1, allChunks(), 0);
+    announce(peer2, allChunks(), 0);
+    network.advance(AggregateTracker.REQUEST_DELAY_MILLIS);
+    final NodeId asked = requestsTo(peer1).isEmpty() ? peer2 : peer1;
+    final NodeId other = asked.equals(peer1) ? peer2 : peer1;
+    final long requested = requestsTo(asked).getFirst();
+    final int index = Long.numberOfTrailingZeros(requested);
+
+    // The answer arrives in time, but the event thread is behind until the request timed out
+    eventThread.setBusy(true);
+    network.queue(
+        asked,
+        us,
+        aggregate.id(),
+        Optional.empty(),
+        Optional.of(network.util.piece(aggregate, index, true)));
+    assertThat(network.hub.deliverNext(asked, us)).isPresent();
+    network.time.advanceTimeByMillis(2 * AggregateTracker.REQUEST_TIMEOUT_MILLIS);
+    network.asyncRunner.executeDueActions();
+    catchUp();
+
+    // The wake is handled before the answer, and does not take the request as unanswered: the
+    // other peer is asked for nothing until the answer is handled, and never for its chunk
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(requested);
+    assertThat(framesTo(other).stream().filter(frame -> frame.request().isPresent()))
+        .isNotEmpty()
+        .allSatisfy(
+            frame -> {
+              assertThat(frame.have()).contains(requested);
+              assertThat(frame.request().orElseThrow() & requested).isZero();
+            });
     assertThat(node.penalties).isEmpty();
   }
 
@@ -378,6 +415,16 @@ class AggregateTrackerOverflowTest {
       // Until every frame of the flood is delivered
     }
     assertThat(node.listener.framesShed).isPositive();
+  }
+
+  /** After a flood, the smallest of frames are sent until one is shed: no frame fits any more. */
+  private void leaveNoRoom() {
+    final int shed = node.listener.framesShed;
+    final Optional<Bytes> metadata = Optional.of(network.util.metadata(0, 0));
+    while (node.listener.framesShed == shed) {
+      network.queue(flooder, us, staleAggregate().id(), metadata, Optional.empty());
+      assertThat(network.hub.deliverNext(flooder, us)).isPresent();
+    }
   }
 
   private void queueAllPieces(final NodeId from, final TestAggregate target) {

@@ -582,9 +582,10 @@ final class TrackedAggregate {
   /**
    * When the tracker is to wake up for this aggregate after {@code now} if nothing else happens,
    * {@link #NEVER} if it need not: to announce news that is held back, to check a header again, to
-   * push chunks again, or to request chunks.
+   * push chunks again, or to request chunks. The frames that arrived before {@code handledUpTo} are
+   * all handled.
    */
-  long nextWake(final long now) {
+  long nextWake(final long now, final long handledUpTo) {
     long wake = NEVER;
     if (announcementPending && !isAnnouncementDue(now)) {
       wake = announcementDueAt();
@@ -595,7 +596,7 @@ final class TrackedAggregate {
     if (pushRetry != 0) {
       wake = earliest(wake, pushRetryAt);
     }
-    return earliest(wake, nextRequestAt(now));
+    return earliest(wake, nextRequestAt(now, handledUpTo));
   }
 
   private static long earliest(final long a, final long b) {
@@ -616,9 +617,10 @@ final class TrackedAggregate {
   /**
    * Once {@code REQUEST_DELAY} passed, and from then on whenever a request times out or is to be
    * tried again. A chunk whose request timed out and that no peer can be asked for is requested
-   * once a peer tells us more, so there is nothing to wake up for.
+   * once a peer tells us more, so there is nothing to wake up for. A request whose timeout passed
+   * while frames from before it still wait is looked at again after {@code REQUEST_RETRY_DELAY}.
    */
-  private long nextRequestAt(final long now) {
+  private long nextRequestAt(final long now, final long handledUpTo) {
     if (!requestsChunks()) {
       return NEVER;
     }
@@ -629,8 +631,14 @@ final class TrackedAggregate {
     final long timeout = requestTimeout();
     long next = NEVER;
     for (final ChunkState chunk : chunks) {
-      if (!chunk.isValid() && chunk.requestedAt != NEVER && chunk.requestedAt + timeout > now) {
-        next = earliest(next, chunk.requestedAt + timeout);
+      if (chunk.isValid() || chunk.requestedAt == NEVER) {
+        continue;
+      }
+      final long timesOutAt = chunk.requestedAt + timeout;
+      if (timesOutAt > now) {
+        next = earliest(next, timesOutAt);
+      } else if (timesOutAt > handledUpTo) {
+        next = earliest(next, now + REQUEST_RETRY_DELAY_MILLIS);
       }
     }
     if (requestRetryAt > now) {
@@ -1147,10 +1155,14 @@ final class TrackedAggregate {
    * once that times out, from another peer if one announced it. No peer gets more than {@code
    * MAX_REQUESTS_PER_PEER} outstanding requests; the chunks the fewest peers have go first.
    *
+   * <p>A request times out once the frames that arrived before its timeout are all handled, which
+   * is at {@code handledUpTo}: until then its answer may be one of those that wait.
+   *
    * <p>As Lighthouse does, a single chunk is requested while we hold no header: it brings the
    * header, and every further one would bring it again.
    */
-  void requestMissingChunks(final Map<NodeId, TopicPeer> topicPeers, final long now) {
+  void requestMissingChunks(
+      final Map<NodeId, TopicPeer> topicPeers, final long now, final long handledUpTo) {
     if (!requestsChunks() || now - trackedSince < REQUEST_DELAY_MILLIS) {
       return;
     }
@@ -1165,7 +1177,7 @@ final class TrackedAggregate {
       if (chunk.isValid()) {
         continue;
       }
-      if (chunk.requestedFrom != null && now - chunk.requestedAt < timeout) {
+      if (chunk.requestedFrom != null && handledUpTo - chunk.requestedAt < timeout) {
         outstanding.merge(chunk.requestedFrom, 1, Integer::sum);
       } else {
         missing.add(i);

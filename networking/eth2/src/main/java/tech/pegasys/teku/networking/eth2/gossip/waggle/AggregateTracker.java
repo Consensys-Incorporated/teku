@@ -150,12 +150,12 @@ public class AggregateTracker {
 
   /**
    * How much of the frames of peers waits for the event thread, each frame counting {@link
-   * #QUEUED_FRAME_OVERHEAD_BYTES} beside what it carries. Enough for the frames that reach a node
-   * with 68 peers within a second of a slot with 36 aggregates, most of them announcements, so that
-   * a process that stood still for a second sheds nothing, while a peer cannot make the node hold
-   * more than this.
+   * #QUEUED_FRAME_OVERHEAD_BYTES} beside what it carries. With 68 peers and 36 aggregates per slot
+   * of 250 kB proofs, about 31,000 frames reach a node over a slot, 6,300 of them with a chunk, and
+   * count 36 MB here: so a node that stood still while the frames of a slot arrived sheds none of
+   * them, while a peer cannot make the node hold more than this.
    */
-  static final long MAX_QUEUED_FRAME_BYTES = 16L * 1024 * 1024;
+  static final long MAX_QUEUED_FRAME_BYTES = 48L * 1024 * 1024;
 
   /** What a frame that waits takes beside its object id, metadata and pieces, roughly. */
   static final long QUEUED_FRAME_OVERHEAD_BYTES = 256;
@@ -185,9 +185,13 @@ public class AggregateTracker {
   private record Message(
       AggregateId id, Optional<ProofChunkMetadata> metadata, Optional<AggregatePiece> piece) {}
 
-  /** A frame of a peer that waits for the event thread. */
+  /** A frame of a peer that waits for the event thread since {@code arrivedAt}. */
   private record Frame(
-      NodeId peer, Bytes objectId, Optional<Bytes> metadata, Optional<Bytes> pieces) {
+      NodeId peer,
+      Bytes objectId,
+      Optional<Bytes> metadata,
+      Optional<Bytes> pieces,
+      long arrivedAt) {
     long queuedBytes() {
       return QUEUED_FRAME_OVERHEAD_BYTES
           + objectId.size()
@@ -492,14 +496,25 @@ public class AggregateTracker {
     return () -> onMessage(frame.peer(), frame.objectId(), frame.metadata(), frame.pieces());
   }
 
+  /**
+   * When the frames that arrived before are all handled: now, unless frames wait. A request is
+   * taken as unanswered once that is past its timeout, and not while its answer may be among the
+   * frames that wait: when the event thread is behind, the peer is not.
+   */
+  private long handledUpTo(final long now) {
+    final Frame oldest = frames.peek();
+    return oldest == null ? now : Math.min(now, oldest.arrivedAt());
+  }
+
   private void afterEvent() {
     final long now = now();
+    final long handledUpTo = handledUpTo(now);
     final List<AggregateId> pending = new ArrayList<>(requestsPending);
     requestsPending.clear();
     for (final AggregateId id : pending) {
       final TrackedAggregate aggregate = aggregates.get(id);
       if (aggregate != null) {
-        aggregate.requestMissingChunks(peers, now);
+        aggregate.requestMissingChunks(peers, now, handledUpTo);
       }
     }
     for (final TrackedAggregate aggregate : aggregates.values()) {
@@ -508,16 +523,16 @@ public class AggregateTracker {
         aggregate.flushAnnouncement(peers, now);
       }
     }
-    scheduleWake(now);
+    scheduleWake(now, handledUpTo);
   }
 
-  private void scheduleWake(final long now) {
+  private void scheduleWake(final long now, final long handledUpTo) {
     if (nextCleanUp == NEVER) {
       nextCleanUp = nextCleanUpAfter(now);
     }
     long wake = nextCleanUp;
     for (final TrackedAggregate aggregate : aggregates.values()) {
-      final long aggregateWake = aggregate.nextWake(now);
+      final long aggregateWake = aggregate.nextWake(now, handledUpTo);
       if (aggregateWake != NEVER) {
         wake = Math.min(wake, aggregateWake);
       }
@@ -717,7 +732,7 @@ public class AggregateTracker {
       final Bytes objectId,
       final Optional<Bytes> metadata,
       final Optional<Bytes> pieces) {
-    final Frame frame = new Frame(peer, objectId, metadata, pieces);
+    final Frame frame = new Frame(peer, objectId, metadata, pieces, now());
     final long bytes = frame.queuedBytes();
     if (queuedFrameBytes.addAndGet(bytes) > MAX_QUEUED_FRAME_BYTES) {
       queuedFrameBytes.addAndGet(-bytes);

@@ -64,8 +64,8 @@ class AggregateTrackerEventThreadTest {
   private static final String EVENT_THREAD_NAME = "pq_aggregate_waggle_test";
   private static final Bytes4 FORK_DIGEST = Bytes4.fromHexString("0x01020304");
   private static final int PROOF_SIZE = 6_400;
-  // 2 kB per chunk, so that the frames of the flood are more than a tracker lets wait
-  private static final int FLOOD_PROOF_SIZE = 128_000;
+  // 6 kB per chunk, so that the frames of the flood are more than a tracker lets wait
+  private static final int FLOOD_PROOF_SIZE = 384_000;
   // More than the queue of the event thread holds tasks
   private static final int FLOOD_FRAMES = AsyncRunnerFactory.DEFAULT_MAX_QUEUE_SIZE + 500;
 
