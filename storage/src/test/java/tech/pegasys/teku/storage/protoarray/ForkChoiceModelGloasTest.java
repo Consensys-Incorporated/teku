@@ -16,10 +16,13 @@ package tech.pegasys.teku.storage.protoarray;
 import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ONE;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ZERO;
+import static tech.pegasys.teku.spec.executionlayer.ExecutionPayloadStatus.VALID;
 
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -127,6 +130,51 @@ class ForkChoiceModelGloasTest {
             forkModel.getSupportedNode(
                 gloasRoot, firstGloasSlot.plus(1), true, protoArray, variants))
         .isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void validFullShouldValidateEmptyVariantsAlongItsAncestry(final boolean forkChoiceUpdated) {
+    final Bytes32 genesis = dataStructureUtil.randomBytes32();
+    final Bytes32 parent = dataStructureUtil.randomBytes32();
+    final Bytes32 child = dataStructureUtil.randomBytes32();
+    processBlock(ZERO, genesis, Bytes32.ZERO, Bytes32.ZERO);
+    final Bytes32 genesisPayload = importPayload(genesis, true);
+    processBlock(ONE, parent, genesis, genesisPayload);
+    final Bytes32 parentPayload = importPayload(parent, true);
+    processBlock(UInt64.valueOf(2), child, parent, parentPayload);
+    importPayload(child, forkChoiceUpdated);
+
+    final ProtoNode parentEmpty =
+        protoArray.getNode(ForkChoiceNode.createEmpty(parent)).orElseThrow();
+    final ProtoNode childEmpty =
+        protoArray.getNode(ForkChoiceNode.createEmpty(child)).orElseThrow();
+    assertThat(parentEmpty.isOptimistic()).isTrue();
+    assertThat(childEmpty.isOptimistic()).isTrue();
+    final HeadSelectionContext context =
+        new HeadSelectionContext(model, variants, ZERO, Optional.empty());
+    if (forkChoiceUpdated) {
+      model.onForkChoiceUpdatedResult(
+          protoArray,
+          variants,
+          ForkChoiceNode.createFull(child),
+          VALID,
+          Optional.empty(),
+          false,
+          context);
+    } else {
+      model.onExecutionPayloadResult(
+          protoArray, variants, child, VALID, Optional.empty(), false, context);
+    }
+
+    assertThat(parentEmpty.isFullyValidated()).isTrue();
+    assertThat(childEmpty.isFullyValidated()).isTrue();
+  }
+
+  private Bytes32 importPayload(final Bytes32 root, final boolean optimistic) {
+    final Bytes32 payloadHash = dataStructureUtil.randomBytes32();
+    model.onExecutionPayload(protoArray, variants, root, ONE, payloadHash, optimistic);
+    return payloadHash;
   }
 
   private void processBlock(

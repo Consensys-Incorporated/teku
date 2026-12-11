@@ -171,10 +171,6 @@ gradle.startParameter.taskNames = expandedTaskList.flatten() as Iterable<String>
 
 def userHome = System.getProperty("user.home")
 
-def cloudsmithUser = project.hasProperty('cloudsmithUser') ? project.property('cloudsmithUser') : System.getenv('CLOUDSMITH_USER')
-def cloudsmithKey = project.hasProperty('cloudsmithApiKey') ? project.property('cloudsmithApiKey') : System.getenv('CLOUDSMITH_API_KEY')
-
-
 var baseInfrastructureProjects = [
 	':infrastructure:bytes',
 	':infrastructure:collections',
@@ -339,9 +335,11 @@ allprojects {
 		}
 		mavenCentral()
 		maven { url = "https://jitpack.io" }
+		// jvm-libp2p depends on tech.pegasys:noise-java, which is only published to Cloudsmith.
+		// Remove once noise-java is available on Maven Central.
 		maven {
 			url = "https://artifacts.consensys.net/public/maven/maven/"
-			content { includeGroupByRegex('tech\\.pegasys($|\\..*)')}
+			content { includeModule('tech.pegasys', 'noise-java') }
 		}
 		maven {
 			url = "https://dl.cloudsmith.io/public/libp2p/jvm-libp2p/maven/"
@@ -355,7 +353,7 @@ allprojects {
 
 	dependencies {
 		errorprone("com.google.errorprone:error_prone_core")
-		errorprone("tech.pegasys.tools.epchecks:errorprone-checks")
+		errorprone("io.consensys.protocols:errorprone-checks")
 		testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 	}
 
@@ -1251,14 +1249,6 @@ subprojects {
 		publishing {
 			repositories {
 				maven {
-					name = "cloudsmith"
-					url = "https://api-g.cloudsmith.io/maven/consensys/teku/"
-					credentials {
-						username = cloudsmithUser
-						password = cloudsmithKey
-					}
-				}
-				maven {
 					name = "staging"
 					url = rootProject.layout.buildDirectory.dir("staging-deploy")
 				}
@@ -1601,7 +1591,7 @@ run {
 dependencies {
 	implementation project(':teku')
 	errorprone 'com.google.errorprone:error_prone_core'
-	errorprone 'tech.pegasys.tools.epchecks:errorprone-checks'
+	errorprone 'io.consensys.protocols:errorprone-checks'
 }
 
 distributions {
@@ -1671,13 +1661,8 @@ def calculateVersion() {
 	return version
 }
 
+// Read by Consensys-Incorporated/github-actions/java-get-project-version in CI.
 tasks.register('printVersion') {
-	doFirst {
-		print "Specific version: ${specificVersion}  Publish version: ${project.version}"
-	}
-}
-
-tasks.register('buildPrintVersion') {
 	doFirst {
 		println "specific-version=${specificVersion}"
 		println "publish-version=${project.version}"
@@ -1687,14 +1672,4 @@ tasks.register('buildPrintVersion') {
 def getCheckedOutGitCommitHash() {
 	def takeFromHash = 8
 	isGitCheckout ? gitCommitHash().take(takeFromHash) : 'UNKNOWN'
-}
-
-tasks.register('cloudsmithUpload') {
-	dependsOn([distTar, distZip])
-	doLast {
-		system.executor.exec {
-			executable project.file("scripts/cloudsmith-upload.sh")
-			args rootProject.version, distTar.archiveFile.get(), distZip.archiveFile.get()
-		}
-	}
 }

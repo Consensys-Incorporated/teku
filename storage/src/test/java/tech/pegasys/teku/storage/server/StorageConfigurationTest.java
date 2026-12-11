@@ -15,10 +15,13 @@ package tech.pegasys.teku.storage.server;
 
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import static org.assertj.core.api.AssertionsForInterfaceTypes.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.condition.OS.WINDOWS;
 import static tech.pegasys.teku.storage.server.StateStorageMode.ARCHIVE;
 import static tech.pegasys.teku.storage.server.StateStorageMode.MINIMAL;
 import static tech.pegasys.teku.storage.server.StateStorageMode.NOT_SET;
 import static tech.pegasys.teku.storage.server.StateStorageMode.PRUNE;
+import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.DB_PATH;
 import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.STORAGE_MODE_FILENAME;
 
 import java.io.IOException;
@@ -27,12 +30,15 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.service.serviceutils.layout.DataConfig;
@@ -106,6 +112,104 @@ public class StorageConfigurationTest {
             .build();
 
     assertThat(storageConfig.getDataStorageMode()).isEqualTo(ARCHIVE);
+  }
+
+  @Test
+  public void shouldUseNewNodeDefaultWhenOnlyNodeIdentityRemains(@TempDir final Path dir)
+      throws IOException {
+    Files.createDirectory(dir.resolve("kvstore"));
+
+    assertThat(storageConfigBuilder(dir).build().getDataStorageMode()).isEqualTo(MINIMAL);
+  }
+
+  @Test
+  public void shouldKeepPruneFallbackForDatabaseWithoutStorageModeFile(@TempDir final Path dir)
+      throws IOException {
+    Files.createDirectory(dir.resolve(DB_PATH));
+
+    assertThat(storageConfigBuilder(dir).build().getDataStorageMode()).isEqualTo(PRUNE);
+  }
+
+  @Test
+  public void shouldIgnoreStoredStorageModeWhenForceClearDb(@TempDir final Path dir)
+      throws IOException {
+    Files.createDirectory(dir.resolve(DB_PATH));
+    Files.writeString(dir.resolve(STORAGE_MODE_FILENAME), ARCHIVE.name());
+
+    assertThat(storageConfigBuilder(dir).forceClearDb(true).build().getDataStorageMode())
+        .isEqualTo(MINIMAL);
+  }
+
+  @Test
+  public void shouldIgnoreInvalidStoredStorageModeWhenForceClearDb(@TempDir final Path dir)
+      throws IOException {
+    Files.createDirectory(dir.resolve(DB_PATH));
+    createInvalidStorageModeFile(dir);
+
+    assertThat(storageConfigBuilder(dir).forceClearDb(true).build().getDataStorageMode())
+        .isEqualTo(MINIMAL);
+  }
+
+  @Test
+  public void shouldHonourExplicitStorageModeWhenForceClearDb(@TempDir final Path dir)
+      throws IOException {
+    Files.createDirectory(dir.resolve(DB_PATH));
+    Files.writeString(dir.resolve(STORAGE_MODE_FILENAME), ARCHIVE.name());
+
+    assertThat(
+            storageConfigBuilder(dir)
+                .forceClearDb(true)
+                .dataStorageMode(PRUNE)
+                .build()
+                .getDataStorageMode())
+        .isEqualTo(PRUNE);
+  }
+
+  @Test
+  public void shouldWarnWhenForceClearDbDropsStoredStorageMode(@TempDir final Path dir)
+      throws IOException {
+    Files.createDirectory(dir.resolve(DB_PATH));
+    Files.writeString(dir.resolve(STORAGE_MODE_FILENAME), ARCHIVE.name());
+
+    try (LogCaptor logCaptor = LogCaptor.forClass(StorageConfiguration.Builder.class)) {
+      storageConfigBuilder(dir).forceClearDb(true).build();
+
+      logCaptor.assertWarnLog("--data-storage-mode=archive");
+    }
+  }
+
+  @Test
+  @DisabledOnOs(WINDOWS)
+  public void shouldIgnoreUnreadableStoredStorageModeWhenForceClearDb(@TempDir final Path dir)
+      throws IOException {
+    Files.createDirectory(dir.resolve(DB_PATH));
+    final Path storageModeFile =
+        Files.writeString(dir.resolve(STORAGE_MODE_FILENAME), ARCHIVE.name());
+    Files.setPosixFilePermissions(storageModeFile, Set.of());
+    assumeFalse(Files.isReadable(storageModeFile), "permissions are not enforced");
+
+    assertThat(storageConfigBuilder(dir).forceClearDb(true).build().getDataStorageMode())
+        .isEqualTo(MINIMAL);
+  }
+
+  @Test
+  public void shouldNotWarnWhenForceClearDbIsGivenStorageMode(@TempDir final Path dir)
+      throws IOException {
+    Files.createDirectory(dir.resolve(DB_PATH));
+    Files.writeString(dir.resolve(STORAGE_MODE_FILENAME), ARCHIVE.name());
+
+    try (LogCaptor logCaptor = LogCaptor.forClass(StorageConfiguration.Builder.class)) {
+      storageConfigBuilder(dir).forceClearDb(true).dataStorageMode(PRUNE).build();
+
+      assertThat(logCaptor.getWarnLogs()).isEmpty();
+    }
+  }
+
+  private StorageConfiguration.Builder storageConfigBuilder(final Path beaconDataDirectory) {
+    return StorageConfiguration.builder()
+        .specProvider(spec)
+        .dataConfig(DataConfig.builder().beaconDataPath(beaconDataDirectory).build())
+        .eth1DepositContract(eth1Address);
   }
 
   @Test
