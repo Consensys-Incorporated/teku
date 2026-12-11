@@ -46,6 +46,7 @@ import tech.pegasys.teku.kzg.KZGCell;
 import tech.pegasys.teku.kzg.KZGCellAndProof;
 import tech.pegasys.teku.kzg.KZGCellID;
 import tech.pegasys.teku.kzg.KZGCellWithColumnId;
+import tech.pegasys.teku.kzg.KZGException;
 import tech.pegasys.teku.spec.config.SpecConfigElectra;
 import tech.pegasys.teku.spec.config.SpecConfigFulu;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSchema;
@@ -230,8 +231,11 @@ public class MiscHelpersFulu extends MiscHelpersElectra {
 
   public UInt64 getValidatorsCustodyRequirement(
       final BeaconState state, final Set<UInt64> validatorIndices) {
+    final int validatorCount = state.getValidators().size();
     final UInt64 totalNodeBalance =
         validatorIndices.stream()
+            // An index not yet in the state (e.g. a deposit that is not finalized) adds no balance
+            .filter(validatorIndex -> validatorIndex.isLessThan(validatorCount))
             .map(
                 proposerIndex -> {
                   final Validator validator = state.getValidators().get(proposerIndex.intValue());
@@ -306,11 +310,17 @@ public class MiscHelpersFulu extends MiscHelpersElectra {
                         new KZGCell(dataColumnSidecar.getColumn().get(rowIndex).getBytes()),
                         dataColumnSidecar.getIndex().intValue()))
             .collect(Collectors.toList());
-    return getKzg()
-        .verifyCellProofBatch(
-            kzgCommitments.stream().map(SszKZGCommitment::getKZGCommitment).toList(),
-            cellWithIds,
-            dataColumnSidecar.getKzgProofs().stream().map(SszKZGProof::getKZGProof).toList());
+    try {
+      return getKzg()
+          .verifyCellProofBatch(
+              kzgCommitments.stream().map(SszKZGCommitment::getKZGCommitment).toList(),
+              cellWithIds,
+              dataColumnSidecar.getKzgProofs().stream().map(SszKZGProof::getKZGProof).toList());
+    } catch (final KZGException e) {
+      // verify_data_column_sidecar_kzg_proofs returns False for malformed KZG inputs
+      LOG.debug("DataColumnSidecar has malformed KZG inputs", e);
+      return false;
+    }
   }
 
   public boolean verifyDataColumnSidecarKzgProofsBatch(

@@ -178,7 +178,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/block/BlockProcessorGloas.java
       search: public void applyParentExecutionPayload(
   spec: |
-    <spec fn="apply_parent_execution_payload" fork="gloas" hash="de5916a9">
+    <spec fn="apply_parent_execution_payload" fork="gloas" hash="ee7713bc">
     def apply_parent_execution_payload(
         state: BeaconState,
         requests: ExecutionRequests,
@@ -186,11 +186,6 @@
         parent_bid = state.latest_execution_payload_bid
         parent_slot = state.latest_block_header.slot
         parent_epoch = compute_epoch_at_slot(parent_slot)
-
-        assert len(requests.withdrawals) <= MAX_WITHDRAWAL_REQUESTS_PER_PAYLOAD
-        assert len(requests.consolidations) <= MAX_CONSOLIDATION_REQUESTS_PER_PAYLOAD
-        assert len(requests.builder_deposits) <= MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD
-        assert len(requests.builder_exits) <= MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD
 
         # Settle the builder payment before the requests so that a builder exit
         # request is rejected while the payment is pending
@@ -439,6 +434,31 @@
                 data=compute_merkle_proof(block.message.body, EXECUTION_BLOCK_HASH_GINDEX_GLOAS)
             ),
         )
+    </spec>
+
+- name: bls_aggregate_signatures#phase0
+  sources:
+    - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/attestation/MatchingDataAttestationGroupV2.java
+      search: private static boolean hasInfinitySignature(
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/util/SyncCommitteeUtil.java
+      search: if (aggregatedSignature.isInfinity()) {
+    - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/synccommittee/SyncCommitteeMessagePool.java
+      search: if (aggregatedSignature.isInfinity()) {
+    - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/payloadattestation/MatchingDataPayloadAttestationGroup.java
+      search: if (aggregatedSignature.isInfinity()) {
+  spec: |
+    <spec fn="bls_aggregate_signatures" fork="phase0" hash="b3d7aff0">
+    def bls_aggregate_signatures(signatures: Sequence[BLSSignature]) -> BLSSignature | None:
+        """
+        Wrapper to ``bls.Aggregate`` returning ``None`` for an aggregate at the
+        point at infinity, which ``bls.FastAggregateVerify`` rejects. Valid
+        signatures on a shared message add up to it when their signers' public keys
+        do, e.g., ``P`` and ``-P``.
+        """
+        signature = bls.Aggregate(signatures)
+        if signature == bls.G2_POINT_AT_INFINITY:
+            return None
+        return signature
     </spec>
 
 - name: bytes_to_uint64#phase0
@@ -1447,8 +1467,8 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/attestation/PooledAttestationWithData.java
       search: public Attestation toAttestation(
   spec: |
-    <spec fn="compute_on_chain_aggregate" fork="electra" hash="f8d5b525">
-    def compute_on_chain_aggregate(network_aggregates: Sequence[Attestation]) -> Attestation:
+    <spec fn="compute_on_chain_aggregate" fork="electra" hash="93a0d217">
+    def compute_on_chain_aggregate(network_aggregates: Sequence[Attestation]) -> Attestation | None:
         aggregates = sorted(
             network_aggregates, key=lambda a: get_committee_indices(a.committee_bits)[0]
         )
@@ -1459,7 +1479,9 @@
             for b in a.aggregation_bits:
                 aggregation_bits.append(b)
 
-        signature = bls.Aggregate([aggregate.signature for aggregate in aggregates])
+        signature = bls_aggregate_signatures([aggregate.signature for aggregate in aggregates])
+        if signature is None:
+            return None
 
         committee_indices = [
             get_committee_indices(aggregate.committee_bits)[0] for aggregate in aggregates
@@ -2180,7 +2202,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/util/LightClientUtil.java
       search: public LightClientUpdate createLightClientUpdate(
   spec: |
-    <spec fn="create_light_client_update" fork="altair" hash="259a8786">
+    <spec fn="create_light_client_update" fork="altair" hash="b66b5cab">
     def create_light_client_update(
         state: BeaconState,
         block: SignedBeaconBlock,
@@ -2226,14 +2248,14 @@
 
         # Indicate finality whenever possible
         if finalized_block is not None:
-            if finalized_block.message.slot != GENESIS_SLOT:
+            if attested_state.finalized_checkpoint.root != Bytes32():
                 update.finalized_header = block_to_light_client_header(finalized_block)
                 assert (
                     hash_tree_root(update.finalized_header.beacon)
                     == attested_state.finalized_checkpoint.root
                 )
             else:
-                assert attested_state.finalized_checkpoint.root == Bytes32()
+                assert finalized_block.message.slot == GENESIS_SLOT
             update.finality_branch = FinalityBranch(
                 data=compute_merkle_proof(
                     attested_state,
@@ -2634,10 +2656,10 @@
     - file: infrastructure/bls/src/main/java/tech/pegasys/teku/bls/BLS.java
       search: public static BLSSignature aggregate(final List<BLSSignature> signatures) throws BlsException {
   spec: |
-    <spec fn="get_aggregate_signature" fork="phase0" hash="1797b223">
-    def get_aggregate_signature(attestations: Sequence[Attestation]) -> BLSSignature:
+    <spec fn="get_aggregate_signature" fork="phase0" hash="aa06d98f">
+    def get_aggregate_signature(attestations: Sequence[Attestation]) -> BLSSignature | None:
         signatures = [attestation.signature for attestation in attestations]
-        return bls.Aggregate(signatures)
+        return bls_aggregate_signatures(signatures)
     </spec>
 
 - name: get_ancestor#phase0
@@ -6029,29 +6051,6 @@
         return get_ancestor(store, node, dependent_slot).root
     </spec>
 
-- name: get_signed_inclusion_list#heze
-  sources: []
-  spec: |
-    <spec fn="get_signed_inclusion_list" fork="heze" hash="138553a7">
-    def get_signed_inclusion_list(
-        store: Store,
-        state: BeaconState,
-        head_root: Root,
-        slot: Slot,
-        validator_index: ValidatorIndex,
-        inclusion_list_transactions: Sequence[Transaction],
-        privkey: int,
-    ) -> SignedInclusionList:
-        inclusion_list = InclusionList(
-            slot=slot,
-            validator_index=validator_index,
-            dependent_root=get_shuffling_dependent_root(store, head_root, compute_epoch_at_slot(slot)),
-            transactions=Transactions(data=inclusion_list_transactions),
-        )
-        signature = get_inclusion_list_signature(state, inclusion_list, privkey)
-        return SignedInclusionList(message=inclusion_list, signature=signature)
-    </spec>
-
 - name: get_signed_proposer_preferences#gloas
   sources:
     - file: validator/client/src/main/java/tech/pegasys/teku/validator/client/ProposerPreferencesPublisher.java
@@ -6550,12 +6549,14 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/fulu/helpers/MiscHelpersFulu.java
       search: public UInt64 getValidatorsCustodyRequirement(
   spec: |
-    <spec fn="get_validators_custody_requirement" fork="fulu" hash="0f12230b">
+    <spec fn="get_validators_custody_requirement" fork="fulu" hash="6192b48b">
     def get_validators_custody_requirement(
         state: BeaconState, validator_indices: Sequence[ValidatorIndex]
     ) -> Uint64:
         total_node_balance = sum(
-            state.validators[index].effective_balance for index in validator_indices
+            state.validators[index].effective_balance
+            for index in validator_indices
+            if index < len(state.validators)
         )
         count = total_node_balance // BALANCE_PER_ADDITIONAL_CUSTODY_GROUP
         return min(max(count, VALIDATOR_CUSTODY_REQUIREMENT), NUMBER_OF_CUSTODY_GROUPS)
@@ -7675,7 +7676,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/GossipValidationHelper.java
       search: public boolean isEpochFromFuture(
   spec: |
-    <spec fn="is_future_epoch" fork="phase0" hash="f1bbea8c">
+    <spec fn="is_future_epoch" fork="phase0" hash="c5ab6689">
     def is_future_epoch(
         store: Store,
         epoch: Epoch,
@@ -7686,6 +7687,8 @@
         (with MAXIMUM_GOSSIP_CLOCK_DISPARITY allowance).
         """
         current_time_with_disparity_ms = current_time_ms + MAXIMUM_GOSSIP_CLOCK_DISPARITY
+        if current_time_with_disparity_ms < store.genesis_time_ms:
+            return True
         current_slot = compute_slot_at_time_ms(store.genesis_time_ms, current_time_with_disparity_ms)
         return compute_epoch_at_slot(current_slot) < epoch
     </spec>
@@ -7695,7 +7698,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/GossipValidationHelper.java
       search: public boolean isSlotFromFuture(
   spec: |
-    <spec fn="is_future_slot" fork="phase0" hash="30761290">
+    <spec fn="is_future_slot" fork="phase0" hash="5193fd84">
     def is_future_slot(
         store: Store,
         slot: Slot,
@@ -7705,8 +7708,11 @@
         Check if the given slot is in the future
         (with MAXIMUM_GOSSIP_CLOCK_DISPARITY allowance).
         """
-        slot_time_ms = compute_time_at_slot_ms(store.genesis_time_ms, slot)
-        return current_time_ms + MAXIMUM_GOSSIP_CLOCK_DISPARITY < slot_time_ms
+        current_time_with_disparity_ms = current_time_ms + MAXIMUM_GOSSIP_CLOCK_DISPARITY
+        if current_time_with_disparity_ms < store.genesis_time_ms:
+            return True
+        current_slot = compute_slot_at_time_ms(store.genesis_time_ms, current_time_with_disparity_ms)
+        return current_slot < slot
     </spec>
 
 - name: is_gas_limit_target_compatible#gloas
@@ -8033,7 +8039,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/GossipValidationHelper.java
       search: public boolean hasSlotStarted(
   spec: |
-    <spec fn="is_past_slot" fork="gloas" hash="ad519271">
+    <spec fn="is_past_slot" fork="gloas" hash="72642536">
     def is_past_slot(
         store: Store,
         slot: Slot,
@@ -8043,6 +8049,8 @@
         Check if the given slot is in the past
         (with MAXIMUM_GOSSIP_CLOCK_DISPARITY allowance).
         """
+        if is_future_slot(store, slot, current_time_ms):
+            return False
         slot_time_ms = compute_time_at_slot_ms(store.genesis_time_ms, slot)
         return current_time_ms > slot_time_ms + MAXIMUM_GOSSIP_CLOCK_DISPARITY
     </spec>
@@ -8324,7 +8332,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/config/SpecConfigElectra.java
       search: default long getMaxValidatorsPerAttestation()
   spec: |
-    <spec fn="is_valid_indexed_attestation" fork="gloas" hash="31f5cc96">
+    <spec fn="is_valid_indexed_attestation" fork="gloas" hash="d8c6b9c1">
     def is_valid_indexed_attestation(
         state: BeaconState, indexed_attestation: IndexedAttestation
     ) -> bool:
@@ -8333,12 +8341,7 @@
         """
         # Verify indices are sorted and unique
         indices = indexed_attestation.attesting_indices
-        if (
-            len(indices) == 0
-            # [New in Gloas:EIP7688]
-            or len(indices) > MAX_VALIDATORS_PER_COMMITTEE * MAX_COMMITTEES_PER_SLOT
-            or list(indices) != sorted(set(indices))
-        ):
+        if len(indices) == 0 or list(indices) != sorted(set(indices)):
             return False
         # Verify aggregate signature
         pubkeys = [state.validators[index].pubkey for index in indices]
@@ -8541,7 +8544,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/phase0/util/AttestationUtilPhase0.java
       search: public Optional<SlotInclusionGossipValidationResult> performSlotInclusionGossipValidation(
   spec: |
-    <spec fn="is_within_slot_range" fork="phase0" hash="8d4c066f">
+    <spec fn="is_within_slot_range" fork="phase0" hash="0b3114fc">
     def is_within_slot_range(
         store: Store,
         slot: Slot,
@@ -8552,8 +8555,7 @@
         Check if the current time is within the inclusive slot range ``[slot, slot + slot_range]``
         (with MAXIMUM_GOSSIP_CLOCK_DISPARITY allowance on both ends).
         """
-        start_time_ms = compute_time_at_slot_ms(store.genesis_time_ms, slot)
-        if current_time_ms + MAXIMUM_GOSSIP_CLOCK_DISPARITY < start_time_ms:
+        if is_future_slot(store, slot, current_time_ms):
             return False
         end_time_ms = compute_time_at_slot_ms(store.genesis_time_ms, slot + slot_range + 1)
         if end_time_ms + MAXIMUM_GOSSIP_CLOCK_DISPARITY < current_time_ms:
@@ -9375,7 +9377,7 @@
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ForkChoiceModelGloas.java
       search: private boolean payloadDataAvailability(
   spec: |
-    <spec fn="payload_data_availability" fork="gloas" hash="3c04b6ec">
+    <spec fn="payload_data_availability" fork="gloas" hash="816ccc33">
     def payload_data_availability(store: Store, root: Root, available: bool) -> bool:
         """
         Return whether the blob data for the beacon block with root ``root`` is
@@ -9391,7 +9393,8 @@
             return not available
 
         votes = [bool(vote) for vote in store.payload_data_availability_vote[root] if vote is not None]
-        return sum(vote == available for vote in votes) > DATA_AVAILABILITY_TIMELY_THRESHOLD
+        threshold = PTC_SIZE // DATA_AVAILABILITY_THRESHOLD_DENOMINATOR
+        return sum(vote == available for vote in votes) > threshold
     </spec>
 
 - name: payload_timeliness#gloas
@@ -9399,7 +9402,7 @@
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ForkChoiceModelGloas.java
       search: private boolean payloadTimeliness(
   spec: |
-    <spec fn="payload_timeliness" fork="gloas" hash="841f53bf">
+    <spec fn="payload_timeliness" fork="gloas" hash="eb02ee12">
     def payload_timeliness(store: Store, root: Root, timely: bool) -> bool:
         """
         Return whether the execution payload for the beacon block with root ``root``
@@ -9415,7 +9418,8 @@
             return not timely
 
         votes = [bool(vote) for vote in store.payload_timeliness_vote[root] if vote is not None]
-        return sum(vote == timely for vote in votes) > PAYLOAD_TIMELY_THRESHOLD
+        threshold = PTC_SIZE // PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR
+        return sum(vote == timely for vote in votes) > threshold
     </spec>
 
 - name: prepare_execution_payload#bellatrix
@@ -11209,27 +11213,17 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/block/BlockProcessorGloas.java
       search: protected void processOperationsNoValidation(
   spec: |
-    <spec fn="process_operations" fork="gloas" hash="52aee81b">
+    <spec fn="process_operations" fork="gloas" hash="d3a6e772">
     def process_operations(
         state: BeaconState,
         body: BeaconBlockBody,
         # [New in Gloas:EIP7732]
         parent_slot: Slot,
     ) -> None:
-        assert len(body.deposits) == 0
-
         # [Modified in Gloas:EIP7732]
         def for_ops(operations: Sequence[Any], fn: Callable[..., None], *args: Any) -> None:
             for operation in operations:
                 fn(state, operation, *args)
-
-        # [New in Gloas:EIP7688]
-        assert len(body.proposer_slashings) <= MAX_PROPOSER_SLASHINGS
-        assert len(body.attester_slashings) <= MAX_ATTESTER_SLASHINGS_ELECTRA
-        assert len(body.attestations) <= MAX_ATTESTATIONS_ELECTRA
-        assert len(body.voluntary_exits) <= MAX_VOLUNTARY_EXITS
-        assert len(body.bls_to_execution_changes) <= MAX_BLS_TO_EXECUTION_CHANGES
-        assert len(body.payload_attestations) <= MAX_PAYLOAD_ATTESTATIONS
 
         # [Modified in Gloas:EIP7732]
         for_ops(body.proposer_slashings, process_proposer_slashing)
@@ -12001,7 +11995,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/util/SyncCommitteeUtil.java
       search: public SyncAggregate createSyncAggregate(
   spec: |
-    <spec fn="process_sync_committee_contributions" fork="altair" hash="24d187fa">
+    <spec fn="process_sync_committee_contributions" fork="altair" hash="35bfd373">
     def process_sync_committee_contributions(
         block: BeaconBlock, contributions: set[SyncCommitteeContribution]
     ) -> None:
@@ -12017,7 +12011,14 @@
                     sync_aggregate.sync_committee_bits[participant_index] = Boolean(True)
             signatures.append(contribution.signature)
 
-        sync_aggregate.sync_committee_signature = bls.Aggregate(signatures)
+        signature = bls_aggregate_signatures(signatures)
+        if signature is None:
+            sync_aggregate = SyncAggregate(
+                sync_committee_bits=SyncCommitteeBits(),
+                sync_committee_signature=G2_POINT_AT_INFINITY,
+            )
+        else:
+            sync_aggregate.sync_committee_signature = signature
 
         block.body.sync_aggregate = sync_aggregate
     </spec>
@@ -15435,7 +15436,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/BlockGossipValidator.java
       search: public SafeFuture<InternalValidationResult> validate(
   spec: |
-    <spec fn="validate_beacon_block_gossip" fork="gloas" hash="b2e4ead4">
+    <spec fn="validate_beacon_block_gossip" fork="gloas" hash="423dcaae">
     def validate_beacon_block_gossip(
         seen: Seen,
         store: Store,
@@ -15467,14 +15468,6 @@
         finalized_slot = compute_start_slot_at_epoch(store.finalized_checkpoint.epoch)
         if block.slot <= finalized_slot:
             raise GossipIgnore("block is not from a slot greater than the latest finalized slot")
-
-        # [New in Gloas:EIP7688]
-        # [REJECT] The block body operation counts are within their limits
-        verify_block_body_operation_limits(block.body)
-
-        # [New in Gloas:EIP7688]
-        # [REJECT] The parent execution request counts are within their limits
-        verify_execution_requests_limits(block.body.parent_execution_requests)
 
         # [IGNORE] The block's parent has been seen (via gossip or non-gossip sources)
         # (MAY be queued until parent is retrieved)
@@ -15548,7 +15541,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/BlobSidecarGossipValidator.java
       search: public SafeFuture<InternalValidationResult> validate(final BlobSidecar blobSidecar)
   spec: |
-    <spec fn="validate_blob_sidecar_gossip" fork="deneb" hash="1d982b79">
+    <spec fn="validate_blob_sidecar_gossip" fork="deneb" hash="2e40e0c4">
     def validate_blob_sidecar_gossip(
         seen: Seen,
         store: Store,
@@ -15624,10 +15617,12 @@
             raise GossipReject("invalid blob sidecar inclusion proof")
 
         # [REJECT] The sidecar's blob is valid as verified by verify_blob_kzg_proof
-        if not kzg.verify_blob_kzg_proof(
-            blob_sidecar.blob, blob_sidecar.kzg_commitment, blob_sidecar.kzg_proof
-        ):
-            raise GossipReject("invalid blob kzg proof")
+        try:
+            assert kzg.verify_blob_kzg_proof(
+                blob_sidecar.blob, blob_sidecar.kzg_commitment, blob_sidecar.kzg_proof
+            )
+        except Exception:
+            raise GossipReject("invalid blob kzg proof") from None
 
         # [REJECT] The sidecar is proposed by the expected proposer_index
         # (if shuffling is not available, IGNORE instead and MAY be queued for later)
@@ -15646,7 +15641,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/BlobSidecarGossipValidator.java
       search: public SafeFuture<InternalValidationResult> validate(final BlobSidecar blobSidecar)
   spec: |
-    <spec fn="validate_blob_sidecar_gossip" fork="electra" hash="a38ab71f">
+    <spec fn="validate_blob_sidecar_gossip" fork="electra" hash="7614cb0a">
     def validate_blob_sidecar_gossip(
         seen: Seen,
         store: Store,
@@ -15723,10 +15718,12 @@
             raise GossipReject("invalid blob sidecar inclusion proof")
 
         # [REJECT] The sidecar's blob is valid as verified by verify_blob_kzg_proof
-        if not kzg.verify_blob_kzg_proof(
-            blob_sidecar.blob, blob_sidecar.kzg_commitment, blob_sidecar.kzg_proof
-        ):
-            raise GossipReject("invalid blob kzg proof")
+        try:
+            assert kzg.verify_blob_kzg_proof(
+                blob_sidecar.blob, blob_sidecar.kzg_commitment, blob_sidecar.kzg_proof
+            )
+        except Exception:
+            raise GossipReject("invalid blob kzg proof") from None
 
         # [REJECT] The sidecar is proposed by the expected proposer_index
         # (if shuffling is not available, IGNORE instead and MAY be queued for later)
@@ -16107,7 +16104,7 @@
 - name: validate_execution_payload_bid_gossip#heze
   sources: []
   spec: |
-    <spec fn="validate_execution_payload_bid_gossip" fork="heze" hash="0c3ae3f4">
+    <spec fn="validate_execution_payload_bid_gossip" fork="heze" hash="c466743e">
     def validate_execution_payload_bid_gossip(
         seen: Seen,
         store: Store,
@@ -16236,20 +16233,6 @@
                     if request.source_address == builder.execution_address:
                         raise GossipIgnore("builder may exit")
 
-        # [New in Heze:EIP7805]
-        # [IGNORE] The bid's inclusion list bits is inclusive
-        inclusion_list_slot = bid.slot - 1
-        inclusion_list_epoch = compute_epoch_at_slot(inclusion_list_slot)
-        if not is_inclusion_list_bits_inclusive(
-            get_inclusion_list_store(),
-            get_inclusion_list_committee(state, inclusion_list_slot),
-            inclusion_list_slot,
-            get_shuffling_dependent_root(store, bid.parent_block_root, inclusion_list_epoch),
-            bid.inclusion_list_bits,
-            only_timely=True,
-        ):
-            raise GossipIgnore("bid's inclusion list bits is not inclusive")
-
         # [REJECT] The bid signature is valid
         if not verify_execution_payload_bid_signature(state, signed_execution_payload_bid):
             raise GossipReject("invalid bid signature")
@@ -16264,7 +16247,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/ExecutionPayloadGossipValidator.java
       search: final Optional<BroadcastValidationLevel> broadcastValidationLevel) {
   spec: |
-    <spec fn="validate_execution_payload_envelope_gossip" fork="gloas" hash="ee7ca239">
+    <spec fn="validate_execution_payload_envelope_gossip" fork="gloas" hash="9b878db2">
     def validate_execution_payload_envelope_gossip(
         seen: Seen,
         store: Store,
@@ -16330,13 +16313,6 @@
         if hash_tree_root(envelope.execution_requests) != bid.execution_requests_root:
             raise GossipReject("envelope's execution requests root does not match the bid's")
 
-        # [REJECT] The execution request counts are within their limits
-        verify_execution_requests_limits(envelope.execution_requests)
-
-        # [REJECT] The number of withdrawals is within the limit
-        if len(payload.withdrawals) > MAX_WITHDRAWALS_PER_PAYLOAD:
-            raise GossipReject("too many withdrawals")
-
         # [REJECT] The number of transactions is within the limit implied by the parent payload's gas limit
         max_gas_limit = get_max_payload_gas_limit(store, block)
         max_payload_transactions = max_gas_limit // MIN_TRANSACTION_GAS
@@ -16377,86 +16353,10 @@
         seen.execution_payloads[payload.block_hash] = payload
     </spec>
 
-- name: validate_inclusion_list_gossip#heze
-  sources: []
-  spec: |
-    <spec fn="validate_inclusion_list_gossip" fork="heze" hash="fd58a724">
-    def validate_inclusion_list_gossip(
-        seen: Seen,
-        store: Store,
-        signed_inclusion_list: SignedInclusionList,
-        current_time_ms: Uint64,
-    ) -> None:
-        """
-        Validate a SignedInclusionList for gossip propagation.
-        Raises GossipIgnore or GossipReject on validation failure.
-        """
-        inclusion_list = signed_inclusion_list.message
-
-        # [IGNORE] This is the first or second valid message from this validator
-        includer_index = inclusion_list.validator_index
-        inclusion_list_key = (inclusion_list.slot, inclusion_list.dependent_root, includer_index)
-        if seen.inclusion_list_counts[inclusion_list_key] >= 2:
-            raise GossipIgnore("already seen two valid inclusion lists from this validator")
-
-        # [IGNORE] The inclusion list's slot is for the current slot
-        if not is_current_slot(store, inclusion_list.slot, current_time_ms):
-            raise GossipIgnore("inclusion list is not for the current slot")
-
-        transactions_size = sum(len(transaction) for transaction in inclusion_list.transactions)
-
-        # [IGNORE] The size of inclusion list transactions must be non-empty
-        if transactions_size == 0:
-            raise GossipIgnore("inclusion list contains no transactions")
-
-        # [REJECT] The size of inclusion list transactions must not exceed the maximum size
-        if transactions_size > MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST:
-            raise GossipReject("inclusion list transactions exceed the maximum size")
-
-        # [REJECT] Every transaction must be non-empty
-        if any(len(transaction) == 0 for transaction in inclusion_list.transactions):
-            raise GossipReject("inclusion list contains an empty transaction")
-
-        # [IGNORE] The dependent block has been seen (via gossip or non-gossip sources)
-        # (MAY be queued until block is retrieved)
-        if inclusion_list.dependent_root not in store.blocks:
-            raise GossipIgnore("dependent block has not been seen")
-
-        # [IGNORE] The dependent block passes validation
-        if inclusion_list.dependent_root not in store.block_states:
-            raise GossipIgnore("dependent block failed validation")
-
-        # [REJECT] The dependent block's slot is not after the shuffling dependent slot
-        epoch = compute_epoch_at_slot(inclusion_list.slot)
-        dependent_slot = compute_shuffling_dependent_slot(epoch)
-        if store.blocks[inclusion_list.dependent_root].slot > dependent_slot:
-            raise GossipReject("dependent block is after the shuffling dependent slot")
-
-        # [IGNORE] The dependent block is a possible dependent block for the committee lookahead
-        if not is_valid_dependent_root(store, inclusion_list.dependent_root, dependent_slot):
-            raise GossipIgnore("dependent block is not a possible dependent block")
-
-        state = store.block_states[inclusion_list.dependent_root].copy()
-        lookahead_start_slot = compute_shuffling_lookahead_start_slot(epoch)
-        if state.slot < lookahead_start_slot:
-            process_slots(state, lookahead_start_slot)
-
-        # [REJECT] The includer is a member of the committee
-        if includer_index not in get_inclusion_list_committee(state, inclusion_list.slot):
-            raise GossipReject("includer is not a member of the committee")
-
-        # [REJECT] The signature is valid
-        if not is_valid_inclusion_list_signature(state, signed_inclusion_list):
-            raise GossipReject("invalid inclusion list signature")
-
-        # Mark this inclusion list as seen
-        seen.inclusion_list_counts[inclusion_list_key] += 1
-    </spec>
-
 - name: validate_light_client_update#altair
   sources: []
   spec: |
-    <spec fn="validate_light_client_update" fork="altair" hash="cce61c12">
+    <spec fn="validate_light_client_update" fork="altair" hash="86bc9598">
     def validate_light_client_update(
         store: LightClientStore,
         update: LightClientUpdate,
@@ -16494,8 +16394,7 @@
         if not is_finality_update(update):
             assert update.finalized_header == LightClientHeader.empty()
         else:
-            if update_finalized_slot == GENESIS_SLOT:
-                assert update.finalized_header == LightClientHeader.empty()
+            if update.finalized_header == LightClientHeader.empty():
                 finalized_root = Bytes32()
             else:
                 assert is_valid_light_client_header(update.finalized_header)
@@ -17509,46 +17408,6 @@
         )
     </spec>
 
-- name: verify_block_body_operation_limits#gloas
-  sources:
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/blocks/blockbody/versions/gloas/BeaconBlockBodySchemaGloasImpl.java
-      search: public static BeaconBlockBodySchemaGloasImpl create(
-  spec: |
-    <spec fn="verify_block_body_operation_limits" fork="gloas" hash="cc23d563">
-    def verify_block_body_operation_limits(body: BeaconBlockBody) -> None:
-        """
-        Verify that each block body operation count is within its limit.
-        Raises GossipReject on validation failure.
-        """
-        # [REJECT] The proposer slashing count is within the limit
-        if len(body.proposer_slashings) > MAX_PROPOSER_SLASHINGS:
-            raise GossipReject("too many proposer slashings")
-
-        # [REJECT] The attester slashing count is within the limit
-        if len(body.attester_slashings) > MAX_ATTESTER_SLASHINGS_ELECTRA:
-            raise GossipReject("too many attester slashings")
-
-        # [REJECT] The attestation count is within the limit
-        if len(body.attestations) > MAX_ATTESTATIONS_ELECTRA:
-            raise GossipReject("too many attestations")
-
-        # [REJECT] The block contains no deposits
-        if len(body.deposits) != 0:
-            raise GossipReject("block must not contain deposits")
-
-        # [REJECT] The voluntary exit count is within the limit
-        if len(body.voluntary_exits) > MAX_VOLUNTARY_EXITS:
-            raise GossipReject("too many voluntary exits")
-
-        # [REJECT] The BLS to execution change count is within the limit
-        if len(body.bls_to_execution_changes) > MAX_BLS_TO_EXECUTION_CHANGES:
-            raise GossipReject("too many bls to execution changes")
-
-        # [REJECT] The payload attestation count is within the limit
-        if len(body.payload_attestations) > MAX_PAYLOAD_ATTESTATIONS:
-            raise GossipReject("too many payload attestations")
-    </spec>
-
 - name: verify_block_signature#phase0
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/block/AbstractBlockProcessor.java
@@ -17657,7 +17516,7 @@
       search: public boolean verifyDataColumnSidecarKzgProofs\(\s*final DataColumnSidecar dataColumnSidecar, final SszList<SszKZGCommitment> kzgCommitments\) \{
       regex: true
   spec: |
-    <spec fn="verify_data_column_sidecar_kzg_proofs" fork="fulu" hash="34fa68b5">
+    <spec fn="verify_data_column_sidecar_kzg_proofs" fork="fulu" hash="e9e3230f">
     def verify_data_column_sidecar_kzg_proofs(sidecar: DataColumnSidecar) -> bool:
         """
         Verify if the KZG proofs are correct.
@@ -17666,12 +17525,15 @@
         cell_indices = [CellIndex(sidecar.index)] * len(sidecar.column)
 
         # Batch verify that the cells match the corresponding commitments and proofs
-        return kzg.verify_cell_kzg_proof_batch(
-            commitments_bytes=sidecar.kzg_commitments,
-            cell_indices=cell_indices,
-            cells=sidecar.column,
-            proofs_bytes=sidecar.kzg_proofs,
-        )
+        try:
+            return kzg.verify_cell_kzg_proof_batch(
+                commitments_bytes=sidecar.kzg_commitments,
+                cell_indices=cell_indices,
+                cells=sidecar.column,
+                proofs_bytes=sidecar.kzg_proofs,
+            )
+        except Exception:
+            return False
     </spec>
 
 - name: verify_data_column_sidecar_kzg_proofs#gloas
@@ -17679,7 +17541,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/helpers/MiscHelpersGloas.java
       search: public boolean verifyDataColumnSidecarKzgProofs(
   spec: |
-    <spec fn="verify_data_column_sidecar_kzg_proofs" fork="gloas" hash="d5a97c26">
+    <spec fn="verify_data_column_sidecar_kzg_proofs" fork="gloas" hash="f1f4be1d">
     def verify_data_column_sidecar_kzg_proofs(
         sidecar: DataColumnSidecar,
         # [New in Gloas:EIP7732]
@@ -17692,13 +17554,16 @@
         cell_indices = [CellIndex(sidecar.index)] * len(sidecar.column)
 
         # Batch verify that the cells match the corresponding commitments and proofs
-        return kzg.verify_cell_kzg_proof_batch(
-            # [Modified in Gloas:EIP7732]
-            commitments_bytes=kzg_commitments,
-            cell_indices=cell_indices,
-            cells=sidecar.column,
-            proofs_bytes=sidecar.kzg_proofs,
-        )
+        try:
+            return kzg.verify_cell_kzg_proof_batch(
+                # [Modified in Gloas:EIP7732]
+                commitments_bytes=kzg_commitments,
+                cell_indices=cell_indices,
+                cells=sidecar.column,
+                proofs_bytes=sidecar.kzg_proofs,
+            )
+        except Exception:
+            return False
     </spec>
 
 - name: verify_execution_payload_bid_signature#gloas
@@ -17789,40 +17654,6 @@
             signed_envelope.message, get_domain(state, DOMAIN_BEACON_BUILDER)
         )
         return bls.Verify(pubkey, signing_root, signed_envelope.signature)
-    </spec>
-
-- name: verify_execution_requests_limits#gloas
-  sources:
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/schemas/registry/SchemaRegistryBuilder.java
-      search: private static SchemaProvider<?> createWithdrawalRequestsSchemaProvider() {
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/schemas/registry/SchemaRegistryBuilder.java
-      search: private static SchemaProvider<?> createConsolidationRequestsSchemaProvider() {
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/schemas/registry/SchemaRegistryBuilder.java
-      search: private static SchemaProvider<?> createBuilderDepositRequestsSchemaProvider() {
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/schemas/registry/SchemaRegistryBuilder.java
-      search: private static SchemaProvider<?> createBuilderExitRequestsSchemaProvider() {
-  spec: |
-    <spec fn="verify_execution_requests_limits" fork="gloas" hash="a15850cf">
-    def verify_execution_requests_limits(execution_requests: ExecutionRequests) -> None:
-        """
-        Verify that each execution request count is within its limit.
-        Raises GossipReject on validation failure.
-        """
-        # [REJECT] The withdrawal request count is within the limit
-        if len(execution_requests.withdrawals) > MAX_WITHDRAWAL_REQUESTS_PER_PAYLOAD:
-            raise GossipReject("too many withdrawal requests")
-
-        # [REJECT] The consolidation request count is within the limit
-        if len(execution_requests.consolidations) > MAX_CONSOLIDATION_REQUESTS_PER_PAYLOAD:
-            raise GossipReject("too many consolidation requests")
-
-        # [REJECT] The builder deposit request count is within the limit
-        if len(execution_requests.builder_deposits) > MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD:
-            raise GossipReject("too many builder deposit requests")
-
-        # [REJECT] The builder exit request count is within the limit
-        if len(execution_requests.builder_exits) > MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD:
-            raise GossipReject("too many builder exit requests")
     </spec>
 
 - name: voting_period_start_time#phase0
