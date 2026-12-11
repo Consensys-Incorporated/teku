@@ -177,15 +177,6 @@ public class StateDiffDagTransaction {
           }
 
           @Override
-          public Optional<Bytes> getRefs(final Bytes32 blockRoot) {
-            final Optional<NodeValues> changed = changedNodes.get(blockRoot);
-            if (changed != null) {
-              return changed.map(NodeValues::refs);
-            }
-            return dao.getStateDiffNodeRefs(blockRoot);
-          }
-
-          @Override
           public Optional<StateDiffNodeMeta> getMeta(final Bytes32 blockRoot) {
             final Optional<StateDiffNodeMeta> decoded = decodedMeta.get(blockRoot);
             if (decoded != null) {
@@ -651,7 +642,7 @@ public class StateDiffDagTransaction {
     } catch (final StateDiffVerificationException e) {
       throw refuseDelete(blockRoot, "its metadata cannot be decoded (" + e.getMessage() + ")", e);
     }
-    final Optional<Bytes> refs = reader.getRefs(blockRoot);
+    final Optional<Bytes> refs = getRefs(blockRoot);
     if (refs.isEmpty()) {
       throw refuseDelete(blockRoot, "its reference list is missing", null);
     }
@@ -978,6 +969,18 @@ public class StateDiffDagTransaction {
    */
   boolean hasNode(final Bytes32 blockRoot) {
     return reader.getEncodedMeta(blockRoot).isPresent();
+  }
+
+  /**
+   * The reference list of the node of {@code blockRoot} as this transaction sees it: the one it
+   * wrote, none for a node it deleted, otherwise the committed one, read each time.
+   */
+  Optional<Bytes> getRefs(final Bytes32 blockRoot) {
+    final Optional<NodeValues> changed = changedNodes.get(blockRoot);
+    if (changed != null) {
+      return changed.map(NodeValues::refs);
+    }
+    return dao.getStateDiffNodeRefs(blockRoot);
   }
 
   /** Reads nodes and supernodes as this transaction sees them, its own writes included. */

@@ -1075,8 +1075,9 @@ public class StateDiffDag {
   }
 
   /**
-   * Read access to the three values of nodes and to supernodes, either committed or as seen inside
-   * a transaction. A reader is the {@link SupernodeSource} of the reconstructions it serves.
+   * Read access to the metadata and the payloads of nodes and to supernodes, either committed or as
+   * seen inside a transaction. A reader is the {@link SupernodeSource} of the reconstructions it
+   * serves.
    */
   interface NodeReader extends MetaReader, SupernodeSource {
 
@@ -1085,9 +1086,6 @@ public class StateDiffDag {
 
     /** The payload of the node of {@code blockRoot}. */
     Optional<Bytes> getPayload(Bytes32 blockRoot);
-
-    /** The reference list of the node of {@code blockRoot}. */
-    Optional<Bytes> getRefs(Bytes32 blockRoot);
 
     /** Reads and decodes the metadata of the node of {@code blockRoot}. */
     @Override
@@ -1120,11 +1118,6 @@ public class StateDiffDag {
     @Override
     public Optional<Bytes> getPayload(final Bytes32 blockRoot) {
       return dao.getStateDiffNodePayload(blockRoot);
-    }
-
-    @Override
-    public Optional<Bytes> getRefs(final Bytes32 blockRoot) {
-      return dao.getStateDiffNodeRefs(blockRoot);
     }
 
     @Override

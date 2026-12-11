@@ -707,7 +707,7 @@ class StateDiffDagTest {
           // Each of the three values of a committed node the transaction deleted reads as absent
           assertThat(tx.reader().getMeta(roots.get(0))).isEmpty();
           assertThat(tx.reader().getPayload(roots.get(0))).isEmpty();
-          assertThat(tx.reader().getRefs(roots.get(0))).isEmpty();
+          assertThat(tx.getRefs(roots.get(0))).isEmpty();
         });
 
     assertThat(isStored(roots.get(0))).isFalse();
@@ -1537,7 +1537,7 @@ class StateDiffDagTest {
           assertThat(dao.getStateDiffNodeMeta(alone)).isEmpty();
           assertThat(tx.reader().getMeta(alone).orElseThrow().stateRoot())
               .isEqualTo(withChangedValidator(states.get(0)).hashTreeRoot());
-          assertThat(tx.reader().getRefs(alone))
+          assertThat(tx.getRefs(alone))
               .contains(StateDiffNodeRefs.ofPayload(tx.reader().getPayload(alone).orElseThrow()));
 
           tx.deleteNodeIfStored(sharing);
@@ -1549,7 +1549,7 @@ class StateDiffDagTest {
           for (final Bytes32 root : List.of(sharing, alone)) {
             assertThat(tx.reader().getEncodedMeta(root)).isEmpty();
             assertThat(tx.reader().getPayload(root)).isEmpty();
-            assertThat(tx.reader().getRefs(root)).isEmpty();
+            assertThat(tx.getRefs(root)).isEmpty();
           }
         });
 
