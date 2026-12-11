@@ -30,14 +30,17 @@ import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.exceptions.ExitConstants;
 import tech.pegasys.teku.infrastructure.exceptions.FatalServiceFailureException;
 import tech.pegasys.teku.infrastructure.logging.StatusLogger;
+import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
 import tech.pegasys.teku.storage.server.DatabaseStorageException;
+import tech.pegasys.teku.storage.server.RetryingStorageUpdateChannel;
 
 class TekuDefaultExceptionHandlerTest {
 
   private final StatusLogger log = mock(StatusLogger.class);
   private final List<Integer> haltedWith = new ArrayList<>();
+  private final List<Integer> exitedWith = new ArrayList<>();
   private final TekuDefaultExceptionHandler exceptionHandler =
-      new TekuDefaultExceptionHandler(log, haltedWith::add);
+      new TekuDefaultExceptionHandler(log, haltedWith::add, exitedWith::add);
 
   @Test
   void logWarningIfAssertFails() {
@@ -46,6 +49,7 @@ class TekuDefaultExceptionHandlerTest {
 
     verify(log).specificationFailure(any(), eq(exception));
     assertThat(haltedWith).isEmpty();
+    assertThat(exitedWith).isEmpty();
   }
 
   @Test
@@ -55,6 +59,61 @@ class TekuDefaultExceptionHandlerTest {
     exceptionHandler.uncaughtException(Thread.currentThread(), exception);
 
     verify(log).unexpectedFailure(anyString(), eq(exception));
+    assertThat(haltedWith).isEmpty();
+    assertThat(exitedWith).isEmpty();
+  }
+
+  @Test
+  void shouldExitWhenStorageUpdatesGiveUp() {
+    // As RetryingStorageUpdateChannel reports giving up on a storage update
+    final Throwable error =
+        new FatalServiceFailureException(
+            RetryingStorageUpdateChannel.class,
+            new CompletionException(new RuntimeException("write failed")));
+
+    exceptionHandler.uncaughtException(Thread.currentThread(), error);
+
+    verify(log).fatalError(eq("RetryingStorageUpdateChannel"), eq(error));
+    assertThat(exitedWith).containsExactly(ExitConstants.FATAL_EXIT_CODE);
+    assertThat(haltedWith).isEmpty();
+  }
+
+  @Test
+  void shouldExitWhenAFatalServiceFailureArrivesWrapped() {
+    final Throwable error =
+        new CompletionException(
+            new FatalServiceFailureException(
+                RetryingStorageUpdateChannel.class, new RuntimeException("write failed")));
+
+    exceptionHandler.uncaughtException(Thread.currentThread(), error);
+
+    verify(log).fatalError(eq("RetryingStorageUpdateChannel"), eq(error));
+    assertThat(exitedWith).containsExactly(ExitConstants.FATAL_EXIT_CODE);
+  }
+
+  @Test
+  void shouldExitOnAConfirmedStorageInconsistencyAsTheStorageChannelReportsIt() {
+    final Throwable error =
+        new FatalServiceFailureException(
+            RetryingStorageUpdateChannel.class,
+            new CompletionException(new DatabaseInconsistencyException("stored record is bad")));
+
+    exceptionHandler.uncaughtException(Thread.currentThread(), error);
+
+    verify(log).fatalError(eq("RetryingStorageUpdateChannel"), eq(error));
+    assertThat(exitedWith).containsExactly(ExitConstants.FATAL_EXIT_CODE);
+    assertThat(haltedWith).isEmpty();
+  }
+
+  @Test
+  void shouldExitOnAConfirmedStorageInconsistencyWrappedInACompletionException() {
+    final Throwable error =
+        new CompletionException(new DatabaseInconsistencyException("stored record is bad"));
+
+    exceptionHandler.uncaughtException(Thread.currentThread(), error);
+
+    verify(log).fatalError(anyString(), eq(error));
+    assertThat(exitedWith).containsExactly(ExitConstants.FATAL_EXIT_CODE);
     assertThat(haltedWith).isEmpty();
   }
 

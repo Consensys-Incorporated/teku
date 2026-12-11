@@ -14,6 +14,7 @@
 - The light client server is now enabled by default. Use `--Xlight-client-server-enabled=false` to disable it. [#11811](https://github.com/Consensys-Incorporated/teku/pull/11811)
 
 ### Bug Fixes
+- Teku now exits when a database update has failed for a minute and storage gives up retrying it. Previously the node only logged the error and kept running with its database writes stopped, so nothing more was stored until it was restarted.
 - Teku now waits up to 30 seconds for its services to stop on shutdown, as intended, so the database is closed. A 5-second limit meant for the metrics endpoint covered the whole stop, so on a node with peers shutdown often ended before the database was closed, and the next start had to recover from the RocksDB write-ahead log.
 - `--force-clear-db` now also deletes `blob-db-mode.txt`. [#11810](https://github.com/Consensys-Incorporated/teku/issues/11810)
 - The Ephemery database reset now deletes the whole beacon chain database, as `--force-clear-db` does. A node with a V4 or V5 database previously kept the finalized data of the previous period in `archive`, along with `db.version`, `blob-db-mode.txt` and `metadata.yml`. The new database keeps the node's data storage mode and is created with the configured database version. Slashing protection is now deleted before the database, so a reset that fails or stops part way, including while deleting slashing protection, is done again on the next start. [#11810](https://github.com/Consensys-Incorporated/teku/issues/11810)

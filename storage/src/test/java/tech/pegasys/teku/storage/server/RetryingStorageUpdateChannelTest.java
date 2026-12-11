@@ -25,19 +25,31 @@ import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 import static tech.pegasys.teku.storage.server.RetryingStorageUpdateChannel.MAX_RETRY_TIME;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import java.util.stream.Stream;
+import org.apache.tuweni.bytes.Bytes32;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import tech.pegasys.teku.ethereum.pow.api.DepositTreeSnapshot;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.async.TrackingUncaughtExceptionHandler;
 import tech.pegasys.teku.infrastructure.exceptions.FatalServiceFailureException;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.state.AnchorPoint;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.storage.api.StorageUpdate;
 import tech.pegasys.teku.storage.api.StorageUpdateChannel;
 import tech.pegasys.teku.storage.api.UpdateResult;
@@ -46,8 +58,11 @@ import tech.pegasys.teku.storage.api.WeakSubjectivityUpdate;
 class RetryingStorageUpdateChannelTest {
   private final StorageUpdateChannel delegate = mock(StorageUpdateChannel.class);
   private final StubTimeProvider timeProvider = StubTimeProvider.withTimeInSeconds(100);
+  private final AtomicInteger pauses = new AtomicInteger(0);
+  private final List<Throwable> fatalFailures = new ArrayList<>();
   private final RetryingStorageUpdateChannel retryingChannel =
-      new RetryingStorageUpdateChannel(delegate, timeProvider, 1);
+      new RetryingStorageUpdateChannel(
+          delegate, timeProvider, pauses::incrementAndGet, fatalFailures::add);
 
   @Test
   void onStorageUpdate_shouldRetryUntilSuccess() {
@@ -61,6 +76,8 @@ class RetryingStorageUpdateChannelTest {
 
     assertThat(result).isCompletedWithValue(UpdateResult.EMPTY);
     verify(delegate, times(3)).onStorageUpdate(event);
+    assertThat(pauses).hasValue(2);
+    assertThat(fatalFailures).isEmpty();
   }
 
   @Test
@@ -115,21 +132,211 @@ class RetryingStorageUpdateChannelTest {
   }
 
   @Test
-  void shouldThrowFatalExceptionWhenUpdateFailsForTooLong() {
+  void shouldReportFatalFailureWhenUpdateFailsForTooLong() {
     final int timeAdvanceSecondsPerRetry = 10;
     final StorageUpdate event = mock(StorageUpdate.class);
+    final RuntimeException failure = new RuntimeException("Failed");
     when(delegate.onStorageUpdate(event))
         .thenAnswer(
             invocation -> {
               // Increase time a bit on each call
               timeProvider.advanceTimeBySeconds(timeAdvanceSecondsPerRetry);
+              return SafeFuture.failedFuture(failure);
+            });
+
+    final SafeFuture<UpdateResult> result = retryingChannel.onStorageUpdate(event);
+
+    assertThatSafeFuture(result).isCompletedExceptionallyWith(FatalServiceFailureException.class);
+    final int expectedRetries = (int) (MAX_RETRY_TIME.toSeconds() / timeAdvanceSecondsPerRetry + 1);
+    verify(delegate, times(expectedRetries)).onStorageUpdate(event);
+    assertThat(pauses).hasValue(expectedRetries - 1);
+    assertThat(fatalFailures).hasSize(1);
+    assertThat(fatalFailures.getFirst())
+        .isInstanceOf(FatalServiceFailureException.class)
+        .hasRootCause(failure);
+  }
+
+  @ParameterizedTest
+  @MethodSource("updateMethods")
+  void shouldReportFatalFailureFromEveryUpdateMethodThatReturnsAFuture(
+      final Function<StorageUpdateChannel, SafeFuture<?>> updateMethod) {
+    when(updateMethod.apply(delegate))
+        .thenAnswer(
+            invocation -> {
+              // Increase time so the retry times out.
+              timeProvider.advanceTimeBySeconds(1000);
               return SafeFuture.failedFuture(new RuntimeException("Failed"));
             });
 
-    assertThatThrownBy(() -> retryingChannel.onStorageUpdate(event))
+    final SafeFuture<?> result = updateMethod.apply(retryingChannel);
+
+    assertThatSafeFuture(result).isCompletedExceptionallyWith(FatalServiceFailureException.class);
+    assertThat(fatalFailures).hasSize(1);
+    assertThat(fatalFailures.getFirst()).isInstanceOf(FatalServiceFailureException.class);
+  }
+
+  static Stream<Arguments> updateMethods() {
+    final StorageUpdate storageUpdate = mock(StorageUpdate.class);
+    final BeaconState state = mock(BeaconState.class);
+    final DepositTreeSnapshot depositTreeSnapshot = mock(DepositTreeSnapshot.class);
+    final WeakSubjectivityUpdate weakSubjectivityUpdate =
+        WeakSubjectivityUpdate.clearWeakSubjectivityCheckpoint();
+    return Stream.of(
+        updateMethod("onStorageUpdate", channel -> channel.onStorageUpdate(storageUpdate)),
+        updateMethod(
+            "onFinalizedBlocks",
+            channel ->
+                channel.onFinalizedBlocks(
+                    Collections.emptyList(), Map.of(), Map.of(), Optional.empty())),
+        updateMethod(
+            "onReconstructedFinalizedState",
+            channel -> channel.onReconstructedFinalizedState(state, Bytes32.ZERO)),
+        updateMethod(
+            "onWeakSubjectivityUpdate",
+            channel -> channel.onWeakSubjectivityUpdate(weakSubjectivityUpdate)),
+        updateMethod(
+            "onFinalizedDepositSnapshot",
+            channel -> channel.onFinalizedDepositSnapshot(depositTreeSnapshot)));
+  }
+
+  private static Arguments updateMethod(
+      final String name, final Function<StorageUpdateChannel, SafeFuture<?>> updateMethod) {
+    return Arguments.of(Named.of(name, updateMethod));
+  }
+
+  @Test
+  void onChainInitialized_shouldThrowFatalFailureForTheEventChannelToReport() {
+    final AnchorPoint anchor = mock(AnchorPoint.class);
+    doAnswer(
+            invocation -> {
+              timeProvider.advanceTimeBySeconds(1000);
+              throw new RuntimeException("Failed");
+            })
+        .when(delegate)
+        .onChainInitialized(anchor);
+
+    assertThatThrownBy(() -> retryingChannel.onChainInitialized(anchor))
         .isInstanceOf(FatalServiceFailureException.class);
-    final int expectedRetries = (int) (MAX_RETRY_TIME.toSeconds() / timeAdvanceSecondsPerRetry + 1);
-    verify(delegate, times(expectedRetries)).onStorageUpdate(event);
+
+    // Not reported here as well: the event channel passes the exception to its handler
+    assertThat(fatalFailures).isEmpty();
+  }
+
+  @Test
+  void shouldReportFatalFailureToTheUncaughtExceptionHandlerOfTheDeliveringThreadByDefault()
+      throws InterruptedException {
+    final RetryingStorageUpdateChannel defaultChannel =
+        new RetryingStorageUpdateChannel(delegate, timeProvider);
+    final StorageUpdate event = mock(StorageUpdate.class);
+    when(delegate.onStorageUpdate(event))
+        .thenAnswer(
+            invocation -> {
+              // Time out on the first failure so that the default retry pause is never reached
+              timeProvider.advanceTimeBySeconds(1000);
+              return SafeFuture.failedFuture(new RuntimeException("Failed"));
+            });
+    final TrackingUncaughtExceptionHandler uncaughtExceptionHandler =
+        new TrackingUncaughtExceptionHandler();
+    final AtomicReference<SafeFuture<UpdateResult>> result = new AtomicReference<>();
+    final Thread deliveringThread =
+        new Thread(() -> result.set(defaultChannel.onStorageUpdate(event)));
+    deliveringThread.setUncaughtExceptionHandler(uncaughtExceptionHandler);
+
+    deliveringThread.start();
+    deliveringThread.join();
+
+    assertThatSafeFuture(result.get())
+        .isCompletedExceptionallyWith(FatalServiceFailureException.class);
+    assertThat(uncaughtExceptionHandler.getUncaughtExceptions())
+        .singleElement()
+        .isInstanceOf(FatalServiceFailureException.class);
+  }
+
+  @Test
+  void shouldGiveUpAtOnceOnAConfirmedInconsistency() {
+    final StorageUpdate event = mock(StorageUpdate.class);
+    final DatabaseInconsistencyException inconsistency =
+        new DatabaseInconsistencyException("stored record is inconsistent");
+    when(delegate.onStorageUpdate(event))
+        .thenAnswer(
+            invocation -> {
+              // Each attempt takes a second, so that retrying would eventually time out
+              timeProvider.advanceTimeBySeconds(1);
+              return SafeFuture.failedFuture(inconsistency);
+            });
+
+    final SafeFuture<UpdateResult> result = retryingChannel.onStorageUpdate(event);
+
+    assertThatSafeFuture(result).isCompletedExceptionallyWith(FatalServiceFailureException.class);
+    verify(delegate, times(1)).onStorageUpdate(event);
+    assertThat(pauses).hasValue(0);
+    assertThat(fatalFailures)
+        .singleElement()
+        .satisfies(error -> assertThat(error).hasRootCause(inconsistency));
+
+    // Terminal for the writer: later updates never reach storage
+    assertThatSafeFuture(retryingChannel.onStorageUpdate(event))
+        .isCompletedExceptionallyWith(ShuttingDownException.class);
+    verify(delegate, times(1)).onStorageUpdate(event);
+    assertThat(fatalFailures).hasSize(1);
+  }
+
+  @Test
+  void shouldGiveUpAtOnceOnAConfirmedInconsistencyThrownDirectly() {
+    final StorageUpdate event = mock(StorageUpdate.class);
+    final DatabaseInconsistencyException inconsistency =
+        new DatabaseInconsistencyException("stored record is inconsistent");
+    when(delegate.onStorageUpdate(event))
+        .thenAnswer(
+            invocation -> {
+              timeProvider.advanceTimeBySeconds(1);
+              throw inconsistency;
+            });
+
+    final SafeFuture<UpdateResult> result = retryingChannel.onStorageUpdate(event);
+
+    assertThatSafeFuture(result).isCompletedExceptionallyWith(FatalServiceFailureException.class);
+    verify(delegate, times(1)).onStorageUpdate(event);
+    assertThat(pauses).hasValue(0);
+    assertThat(fatalFailures)
+        .singleElement()
+        .satisfies(error -> assertThat(error).hasCause(inconsistency));
+  }
+
+  @Test
+  void onChainInitialized_shouldGiveUpAtOnceOnAConfirmedInconsistency() {
+    final AnchorPoint anchor = mock(AnchorPoint.class);
+    final DatabaseInconsistencyException inconsistency =
+        new DatabaseInconsistencyException("stored record is inconsistent");
+    doAnswer(
+            invocation -> {
+              timeProvider.advanceTimeBySeconds(1);
+              throw inconsistency;
+            })
+        .when(delegate)
+        .onChainInitialized(anchor);
+
+    assertThatThrownBy(() -> retryingChannel.onChainInitialized(anchor))
+        .isInstanceOf(FatalServiceFailureException.class)
+        .hasCause(inconsistency);
+    verify(delegate, times(1)).onChainInitialized(anchor);
+    assertThat(pauses).hasValue(0);
+    assertThat(fatalFailures).isEmpty();
+  }
+
+  @Test
+  void shouldRetryAnUnrecoverableStorageErrorThatIsNotAConfirmedInconsistency() {
+    final StorageUpdate event = mock(StorageUpdate.class);
+    when(delegate.onStorageUpdate(event))
+        .thenReturn(SafeFuture.failedFuture(DatabaseStorageException.unrecoverable("I/O error")))
+        .thenReturn(SafeFuture.completedFuture(UpdateResult.EMPTY));
+
+    final SafeFuture<UpdateResult> result = retryingChannel.onStorageUpdate(event);
+
+    assertThat(result).isCompletedWithValue(UpdateResult.EMPTY);
+    verify(delegate, times(2)).onStorageUpdate(event);
+    assertThat(pauses).hasValue(1);
+    assertThat(fatalFailures).isEmpty();
   }
 
   @Test
@@ -143,13 +350,14 @@ class RetryingStorageUpdateChannelTest {
               return SafeFuture.failedFuture(new RuntimeException("Failed"));
             });
 
-    assertThatThrownBy(() -> retryingChannel.onStorageUpdate(event))
-        .isInstanceOf(FatalServiceFailureException.class);
+    assertThatSafeFuture(retryingChannel.onStorageUpdate(event))
+        .isCompletedExceptionallyWith(FatalServiceFailureException.class);
 
     assertThatSafeFuture(
             retryingChannel.onFinalizedBlocks(
                 Collections.emptyList(), Map.of(), Map.of(), Optional.empty()))
         .isCompletedExceptionallyWith(ShuttingDownException.class);
     verify(delegate, never()).onFinalizedBlocks(any(), any(), any(), any());
+    assertThat(fatalFailures).hasSize(1);
   }
 }

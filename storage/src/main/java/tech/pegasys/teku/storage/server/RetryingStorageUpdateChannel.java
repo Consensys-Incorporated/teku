@@ -20,12 +20,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.ethereum.pow.api.DepositTreeSnapshot;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.exceptions.ExceptionUtil;
 import tech.pegasys.teku.infrastructure.exceptions.FatalServiceFailureException;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -55,6 +57,14 @@ import tech.pegasys.teku.storage.api.WeakSubjectivityUpdate;
  * succeeds, would be to restart the node at which point it will revert back to the on-disk version
  * and start again from there. If a retry fails for long enough, we give up and crash to trigger
  * this revert.
+ *
+ * <p>A {@link DatabaseInconsistencyException} is not retried: the update is given up at once.
+ *
+ * <p>Callers of the methods that return a future usually do not wait for it, so giving up is
+ * reported to the fatal failure handler here rather than left to the caller. By default that is the
+ * uncaught exception handler of the thread delivering the update, which on a running node is Teku's
+ * fatal handler. {@link #onChainInitialized(AnchorPoint)} instead throws, and the event channel
+ * passes the exception to its exception handler.
  */
 public class RetryingStorageUpdateChannel implements StorageUpdateChannel {
 
@@ -64,27 +74,34 @@ public class RetryingStorageUpdateChannel implements StorageUpdateChannel {
 
   private final StorageUpdateChannel delegate;
   private final TimeProvider timeProvider;
-  private final long retryDelayMs;
+  private final Runnable pauseBeforeRetry;
+  private final Consumer<Throwable> fatalFailureHandler;
   private final AtomicBoolean aborting = new AtomicBoolean(false);
 
   public RetryingStorageUpdateChannel(
       final StorageUpdateChannel delegate, final TimeProvider timeProvider) {
-    this(delegate, timeProvider, RETRY_DELAY_MS);
+    this(
+        delegate,
+        timeProvider,
+        RetryingStorageUpdateChannel::pauseALittle,
+        RetryingStorageUpdateChannel::reportToUncaughtExceptionHandler);
   }
 
   @VisibleForTesting
   RetryingStorageUpdateChannel(
       final StorageUpdateChannel delegate,
       final TimeProvider timeProvider,
-      final long retryDelayMs) {
+      final Runnable pauseBeforeRetry,
+      final Consumer<Throwable> fatalFailureHandler) {
     this.delegate = delegate;
     this.timeProvider = timeProvider;
-    this.retryDelayMs = retryDelayMs;
+    this.pauseBeforeRetry = pauseBeforeRetry;
+    this.fatalFailureHandler = fatalFailureHandler;
   }
 
   @Override
   public SafeFuture<UpdateResult> onStorageUpdate(final StorageUpdate event) {
-    return retry(() -> delegate.onStorageUpdate(event));
+    return retryReportingFatalFailure(() -> delegate.onStorageUpdate(event));
   }
 
   @Override
@@ -93,7 +110,7 @@ public class RetryingStorageUpdateChannel implements StorageUpdateChannel {
       final Map<SlotAndBlockRoot, List<BlobSidecar>> blobSidecarsBySlot,
       final Map<Bytes32, SignedBlindedExecutionPayloadEnvelope> blindedExecutionPayloads,
       final Optional<UInt64> maybeEarliestBlobSidecarSlot) {
-    return retry(
+    return retryReportingFatalFailure(
         () ->
             delegate.onFinalizedBlocks(
                 finalizedBlocks,
@@ -105,29 +122,46 @@ public class RetryingStorageUpdateChannel implements StorageUpdateChannel {
   @Override
   public SafeFuture<Void> onReconstructedFinalizedState(
       final BeaconState finalizedState, final Bytes32 blockRoot) {
-    return this.retry(() -> delegate.onReconstructedFinalizedState(finalizedState, blockRoot));
+    return retryReportingFatalFailure(
+        () -> delegate.onReconstructedFinalizedState(finalizedState, blockRoot));
   }
 
   @Override
   public SafeFuture<Void> onWeakSubjectivityUpdate(
       final WeakSubjectivityUpdate weakSubjectivityUpdate) {
-    return retry(() -> delegate.onWeakSubjectivityUpdate(weakSubjectivityUpdate));
+    return retryReportingFatalFailure(
+        () -> delegate.onWeakSubjectivityUpdate(weakSubjectivityUpdate));
   }
 
   @Override
   public SafeFuture<Void> onFinalizedDepositSnapshot(
       final DepositTreeSnapshot depositTreeSnapshot) {
-    return retry(() -> delegate.onFinalizedDepositSnapshot(depositTreeSnapshot));
+    return retryReportingFatalFailure(
+        () -> delegate.onFinalizedDepositSnapshot(depositTreeSnapshot));
   }
 
   @Override
   public void onChainInitialized(final AnchorPoint initialAnchor) {
+    // A fatal failure is thrown from here: the event channel hands it to its exception handler.
     this.retry(
             () -> {
               delegate.onChainInitialized(initialAnchor);
               return SafeFuture.COMPLETE;
             })
         .finishStackTrace();
+  }
+
+  /**
+   * Retries like {@link #retry(Supplier)} but reports a fatal failure to the fatal failure handler
+   * and returns it as a failed future, instead of relying on the caller to deal with it.
+   */
+  private <O> SafeFuture<O> retryReportingFatalFailure(final Supplier<SafeFuture<O>> method) {
+    try {
+      return retry(method);
+    } catch (final FatalServiceFailureException e) {
+      fatalFailureHandler.accept(e);
+      return SafeFuture.failedFuture(e);
+    }
   }
 
   private <O> SafeFuture<O> retry(final Supplier<SafeFuture<O>> method) {
@@ -138,26 +172,40 @@ public class RetryingStorageUpdateChannel implements StorageUpdateChannel {
         result.join();
         return result;
       } catch (final Throwable t) {
+        if (ExceptionUtil.hasCause(t, DatabaseInconsistencyException.class)) {
+          // The stored data is inconsistent: retrying cannot succeed and could add to the damage.
+          throw abort(t);
+        }
         final UInt64 failureTime = timeProvider.getTimeInMillis();
         if (failureTime.minusMinZero(startTime).isGreaterThan(MAX_RETRY_TIME.toMillis())) {
-          // Don't try to process any further events as they may corrupt the database
-          // or may delay shutdown while they retry until they time out.
-          aborting.set(true);
-          throw new FatalServiceFailureException(RetryingStorageUpdateChannel.class, t);
+          throw abort(t);
         }
         LOG.error("Storage update failed, retrying.", t);
         // Avoid being in a tight loop where we're going to spam logs with errors.
-        pauseALittle();
+        pauseBeforeRetry.run();
       }
     }
     return SafeFuture.failedFuture(new ShuttingDownException());
   }
 
-  private void pauseALittle() {
+  private FatalServiceFailureException abort(final Throwable cause) {
+    // Don't try to process any further events as they may corrupt the database
+    // or may delay shutdown while they retry until they time out. Set before the failure is
+    // propagated, so that no queued update can reach the database while it is being reported.
+    aborting.set(true);
+    return new FatalServiceFailureException(RetryingStorageUpdateChannel.class, cause);
+  }
+
+  private static void pauseALittle() {
     try {
-      Thread.sleep(retryDelayMs);
+      Thread.sleep(RETRY_DELAY_MS);
     } catch (final InterruptedException e) {
       LOG.trace("Interrupted while delaying between storage update retries", e);
     }
+  }
+
+  private static void reportToUncaughtExceptionHandler(final Throwable error) {
+    final Thread currentThread = Thread.currentThread();
+    currentThread.getUncaughtExceptionHandler().uncaughtException(currentThread, error);
   }
 }
