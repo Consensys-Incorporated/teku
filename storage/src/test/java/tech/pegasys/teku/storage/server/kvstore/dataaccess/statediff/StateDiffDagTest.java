@@ -1159,6 +1159,84 @@ class StateDiffDagTest {
   }
 
   @Test
+  void uncheckedListIsNotJudgedAgainstTheReleaseOfANodeOfItsOwnTransaction() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Set<Bytes32> onlyInSnapshot = new HashSet<>(supernodeHashes(nodes.snapshot()));
+    onlyInSnapshot.removeAll(supernodeHashes(nodes.otherSnapshot()));
+    final Bytes32 hash = onlyInSnapshot.iterator().next();
+    // The snapshot is the only holder of the hash, and its metadata cannot be decoded
+    assertThat(dao.getStateSupernodeRefCount(hash)).contains(UInt64.ONE);
+    corruptMeta(nodes.snapshot());
+    final Bytes32 written = dataStructureUtil.randomBytes32();
+
+    try (final LogCaptor logCaptor = LogCaptor.forClass(StateDiffDagTransaction.class)) {
+      update(
+          tx -> {
+            // A node of this transaction takes a reference of the hash and releases it
+            tx.writeNode(written, nodes.firstState(), epoch(1), epoch(1), List.of(), true);
+            assertThat(supernodeHashes(tx, written)).contains(hash);
+            tx.deleteNodes(List.of(written));
+            // The diff goes with its parent; it holds none of the snapshot's supernodes
+            tx.deleteNodes(List.of(nodes.diff(), nodes.snapshot()));
+          });
+
+      assertThat(logCaptor.getErrorLogs())
+          .noneMatch(log -> log.contains("no reference left to release"));
+    }
+
+    assertThat(isStored(written)).isFalse();
+    assertThat(isStored(nodes.snapshot())).isFalse();
+    assertThat(dao.getStateSupernodeRefCount(hash)).isEmpty();
+    assertThat(dao.getStateSupernode(hash)).isEmpty();
+    assertThat(nodeCount("deleted_corrupt")).isZero();
+    assertThat(nodeCount("deleted")).isEqualTo(3);
+    assertDagConsistent();
+    assertReconstructs(nodes.otherSnapshot(), nodes.secondState());
+  }
+
+  @Test
+  void uncheckedListIsNotJudgedAgainstTheRepairOfAnAnchorCreatedLate() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Set<Bytes32> onlyInSnapshot = new HashSet<>(supernodeHashes(nodes.snapshot()));
+    onlyInSnapshot.removeAll(supernodeHashes(nodes.otherSnapshot()));
+    assertThat(onlyInSnapshot)
+        .allSatisfy(hash -> assertThat(dao.getStateSupernodeRefCount(hash)).contains(UInt64.ONE));
+    // The snapshot below the diff cannot be decoded: an anchor created late against the cached
+    // diff has a chain that does not load, so it is repaired in the same transaction
+    corruptMeta(nodes.snapshot());
+    assertThat(dag.baseCache().find(nodes.diff())).isPresent();
+    // The anchor's state is the snapshot's: its diff against the diff, and its repaired snapshot,
+    // reference the supernodes only the undecodable snapshot holds
+    final Bytes32 anchor = dataStructureUtil.randomBytes32();
+
+    try (final LogCaptor logCaptor = LogCaptor.forClass(StateDiffDagTransaction.class)) {
+      update(
+          tx ->
+              tx.onAnchorFinalized(
+                  anchor,
+                  nodes.firstState(),
+                  epoch(2),
+                  List.of(nodes.diff()),
+                  FinalizedRetention.anchorAndHotChains(Set.of())));
+
+      assertThat(logCaptor.getErrorLogs())
+          .noneMatch(log -> log.contains("no reference left to release"));
+    }
+
+    assertThat(nodeCount("anchor_created_late")).isEqualTo(1);
+    assertThat(nodeCount("anchor_repaired")).isEqualTo(1);
+    assertThat(meta(anchor).snapshot()).isTrue();
+    // Retention keeps the anchor alone, deleting the undecodable snapshot unchecked
+    assertThat(storedNodeRoots()).containsExactly(anchor);
+    assertThat(supernodeHashes(anchor)).containsAll(onlyInSnapshot);
+    onlyInSnapshot.forEach(
+        hash -> assertThat(dao.getStateSupernodeRefCount(hash)).contains(UInt64.ONE));
+    assertThat(nodeCount("deleted_corrupt")).isZero();
+    assertDagConsistent();
+    assertReconstructs(anchor, nodes.firstState());
+  }
+
+  @Test
   void checkedListOfAHashWithoutACountStillFailsTheFlush() {
     final SupernodeNodes nodes = writeSupernodeNodes();
     final Bytes32 hash = supernodeHashes(nodes.diff()).iterator().next();
