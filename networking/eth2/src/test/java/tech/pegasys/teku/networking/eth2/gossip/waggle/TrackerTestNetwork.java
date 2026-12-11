@@ -167,7 +167,9 @@ class TrackerTestNetwork {
     // refused, as by an executor that is full or shut down
     REFUSE,
     // lost: it never runs and its future never completes
-    DROP
+    DROP,
+    // the runner fails outright
+    THROW
   }
 
   DelayedAction nextDelayedAction = DelayedAction.RUN;
@@ -212,6 +214,7 @@ class TrackerTestNetwork {
             case RUN -> asyncRunner.runAfterDelay(action, delay);
             case REFUSE -> SafeFuture.failedFuture(new RejectedExecutionException("Refused"));
             case DROP -> new SafeFuture<>();
+            case THROW -> throw new IllegalStateException("The runner failed");
           };
         }
 

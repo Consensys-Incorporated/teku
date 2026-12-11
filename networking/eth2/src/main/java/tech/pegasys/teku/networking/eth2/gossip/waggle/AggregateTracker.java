@@ -484,6 +484,8 @@ public class AggregateTracker {
   /**
    * Handles what waits, the tracker's own events before the frames. An event that fails is reported
    * as an uncaught exception of the event thread, and the ones after it are handled all the same.
+   * What follows every event follows a failed one too: it sets the timer of the next wake, which
+   * the event may just have cleared.
    *
    * <p>Nothing more is handled once the event thread is interrupted, which is how its runner stops
    * it: the chain and the network are then stopping too, and what waits is of no use any more.
@@ -498,18 +500,22 @@ public class AggregateTracker {
           if (event == null) {
             break;
           }
-          try {
-            event.run();
-            afterEvent();
-          } catch (final Throwable failure) {
-            SafeFuture.failedFuture(failure).finishStackTrace();
-          }
+          runAndReport(event);
+          runAndReport(this::afterEvent);
         }
       } finally {
         draining.set(false);
       }
       // An event queued after the last look, by a thread that saw the queues being drained
     } while (!thread.isInterrupted() && hasEvents() && draining.compareAndSet(false, true));
+  }
+
+  private static void runAndReport(final Runnable action) {
+    try {
+      action.run();
+    } catch (final Throwable failure) {
+      SafeFuture.failedFuture(failure).finishStackTrace();
+    }
   }
 
   private boolean hasEvents() {
@@ -526,7 +532,9 @@ public class AggregateTracker {
       return null;
     }
     queuedFrameBytes.addAndGet(-frame.queuedBytes());
-    return () -> onMessage(frame.peer(), frame.objectId(), frame.metadata(), frame.pieces());
+    return () ->
+        onMessage(
+            frame.peer(), frame.objectId(), frame.metadata(), frame.pieces(), frame.arrivedAt());
   }
 
   /**
@@ -725,6 +733,10 @@ public class AggregateTracker {
    * for as long as the aggregate is tracked, as Lighthouse does: if it comes back, it still counts
    * what it got from us, and a chunk sent again would be penalised. A peer that carries nothing of
    * the aggregate is forgotten at the next clean up.
+   *
+   * <p>This is handled before the frames the peer sent, if any still wait. They are handled after
+   * it like those of any peer that is gone: what they bring is kept, and nothing is sent back. A
+   * chunk whose answer is among them is requested elsewhere meanwhile, and comes twice.
    */
   private void onPeerUnsubscribed(final NodeId peer) {
     if (peers.remove(peer) == null) {
@@ -770,9 +782,11 @@ public class AggregateTracker {
     if (queuedFrameBytes.addAndGet(bytes) > MAX_QUEUED_FRAME_BYTES) {
       queuedFrameBytes.addAndGet(-bytes);
       listener.onFrameShed();
-      return;
+    } else {
+      frames.add(frame);
     }
-    frames.add(frame);
+    // Also for a frame that is shed: if the event thread did not take the last drain, what waits
+    // is only handled once something asks again, and frames may be all that arrives
     drainOnEventThread();
   }
 
@@ -780,7 +794,8 @@ public class AggregateTracker {
       final NodeId peer,
       final Bytes objectId,
       final Optional<Bytes> encodedMetadata,
-      final Optional<Bytes> encodedPieces) {
+      final Optional<Bytes> encodedPieces,
+      final long arrivedAt) {
     final long now = now();
     final Message message;
     try {
@@ -818,7 +833,8 @@ public class AggregateTracker {
     if (message.piece().isPresent()) {
       listener.onChunkReceived();
     }
-    if (message.piece().isPresent() && !handlePiece(peer, aggregate, message.piece().get(), now)) {
+    if (message.piece().isPresent()
+        && !handlePiece(peer, aggregate, message.piece().get(), now, arrivedAt)) {
       // The message is dropped, and nothing from it is used
       return;
     }
@@ -945,13 +961,15 @@ public class AggregateTracker {
   }
 
   /**
-   * Handles a piece of a tracked aggregate. Returns whether the rest of the message is to be used.
+   * Handles a piece of a tracked aggregate, whose frame arrived at {@code arrivedAt}. Returns
+   * whether the rest of the message is to be used.
    */
   private boolean handlePiece(
       final NodeId peer,
       final TrackedAggregate aggregate,
       final AggregatePiece piece,
-      final long now) {
+      final long now,
+      final long arrivedAt) {
     final ProofChunk chunk = piece.getChunk();
     final int index = chunk.getIndex();
     // Load-bearing: the inclusion proof only covers the low bits of the index
@@ -960,7 +978,7 @@ public class AggregateTracker {
       return false;
     }
     if (aggregate.getHeader() instanceof Held) {
-      return handleChunk(peer, aggregate, chunk, false, now);
+      return handleChunk(peer, aggregate, chunk, false, now, arrivedAt);
     }
     if (aggregate.getHeader() instanceof Verifying verifying) {
       if (aggregate.peer(peer).sentUs(index)) {
@@ -989,7 +1007,7 @@ public class AggregateTracker {
         return false;
       }
       aggregate.setReceivedFrom(peer, index, true);
-      verifying.add(peer, piece.getSignedHeader(), waiting.orElse(chunk));
+      verifying.add(peer, piece.getSignedHeader(), waiting.orElse(chunk), arrivedAt);
       return true;
     }
     if (piece.getSignedHeader().isEmpty()) {
@@ -1018,7 +1036,7 @@ public class AggregateTracker {
     }
     aggregate.setReceivedFrom(peer, index, true);
     final List<PendingPiece> pending = new ArrayList<>();
-    pending.add(new PendingPiece(peer, Optional.of(signedHeader), chunk));
+    pending.add(new PendingPiece(peer, Optional.of(signedHeader), chunk, arrivedAt));
     listener.onFirstPiece(aggregate.getId(), peer);
     verifyHeader(aggregate, new Verifying(peer, signedHeader, pending));
     return true;
@@ -1034,14 +1052,15 @@ public class AggregateTracker {
   /**
    * Handles a chunk of an aggregate whose header we hold. Returns whether it is valid. {@code
    * waited} is whether it waited for the header: it was then noted as received from the peer, and
-   * checked against the header, when it arrived.
+   * checked against the header, when it arrived, which was at {@code arrivedAt}.
    */
   private boolean handleChunk(
       final NodeId peer,
       final TrackedAggregate aggregate,
       final ProofChunk chunk,
       final boolean waited,
-      final long now) {
+      final long now,
+      final long arrivedAt) {
     final Optional<SignedAggregateHeader> signedHeader = aggregate.heldHeader();
     if (signedHeader.isEmpty() || aggregate.peer(peer).isBanned()) {
       return false;
@@ -1070,7 +1089,7 @@ public class AggregateTracker {
     if (!local.isValid()) {
       // Before the chunk is pushed on, which is no part of receiving it
       aggregate.getMeasurement().pieceKept(index);
-      if (aggregate.onChunkValid(index, chunk, peer, peers, now)) {
+      if (aggregate.onChunkValid(index, chunk, peer, peers, now, arrivedAt)) {
         handOver(aggregate, signedHeader.get(), peer);
       }
     }
@@ -1144,7 +1163,7 @@ public class AggregateTracker {
       onHeaderHeld(id);
       final long now = now();
       for (final PendingPiece piece : verifying.pending()) {
-        handleChunk(piece.peer(), aggregate, piece.chunk(), true, now);
+        handleChunk(piece.peer(), aggregate, piece.chunk(), true, now, piece.arrivedAt());
       }
       // A valid aggregate with all of its attesters may be known already
       updateSuperseded(aggregate);

@@ -290,6 +290,65 @@ class AggregateTrackerOverflowTest {
     assertThat(node.penalties).isEmpty();
   }
 
+  /**
+   * The copy of another peer and the answer both arrived in time, the copy first, and the event
+   * thread got to them after the timeout: the peer asked did answer.
+   */
+  @Test
+  void aRequestAnsweredInTimeIsNotCountedUnansweredWhenACopyIsHandledFirst() {
+    final int index = requestOneChunkOfPeer1();
+    final Optional<Bytes> piece = Optional.of(network.util.piece(aggregate, index, false));
+
+    eventThread.setBusy(true);
+    network.time.advanceTimeByMillis(100);
+    network.queue(peer2, us, aggregate.id(), Optional.empty(), piece);
+    assertThat(network.hub.deliverNext(peer2, us)).isPresent();
+    network.time.advanceTimeByMillis(100);
+    network.queue(peer1, us, aggregate.id(), Optional.empty(), piece);
+    assertThat(network.hub.deliverNext(peer1, us)).isPresent();
+    network.time.advanceTimeByMillis(AggregateTracker.REQUEST_TIMEOUT_MILLIS + 100);
+    network.asyncRunner.executeDueActions();
+    catchUp();
+
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0, index));
+    assertThat(node.tracker.getUnansweredRequests(peer1)).isZero();
+    assertThat(node.listener.chunkRequestRetries).isZero();
+    assertThat(node.penalties).isEmpty();
+  }
+
+  /**
+   * The tracker's own events go first, so a peer is taken as gone before the frames it sent are
+   * handled. The chunks requested of it are requested of another peer at once, though its answers
+   * wait: that costs a second copy of each, and nothing else.
+   */
+  @Test
+  void theFramesOfAPeerThatLeftAreStillUsed() {
+    final int index = requestOneChunkOfPeer1();
+    final int sentBefore = sentTo(peer1).size();
+
+    eventThread.setBusy(true);
+    network.queue(
+        peer1,
+        us,
+        aggregate.id(),
+        Optional.of(network.util.metadata(allChunks(), 0)),
+        Optional.of(network.util.piece(aggregate, index, false)));
+    assertThat(network.hub.deliverNext(peer1, us)).isPresent();
+    network.hub.disconnect(us, peer1);
+    catchUp();
+
+    assertThat(node.tracker.getPeers()).doesNotContain(peer1);
+    assertThat(node.tracker.getHeldChunks(aggregate.id())).isEqualTo(bits(0, index));
+    // Nothing is sent to it from then on
+    assertThat(sentTo(peer1)).hasSize(sentBefore);
+    // The chunk was requested of the other peer that has it, whose copy is no duplicate
+    assertThat(requestsTo(peer2)).containsExactly(bits(index));
+    sendPiece(peer2, aggregate, index, false);
+    assertThat(node.tracker.getUnansweredRequests(peer2)).isZero();
+    assertThat(node.listener.chunkRequestRetries).isZero();
+    assertThat(node.penalties).isEmpty();
+  }
+
   // ---- Events that fail, and an event thread that does not take them
   // -----------------------------
 
@@ -329,9 +388,48 @@ class AggregateTrackerOverflowTest {
     assertThat(node.tracker.hasPeerEntry(third.id(), peer1)).isTrue();
   }
 
+  /**
+   * What follows every event sets the timer of the next wake, and tells peers what we hold: an
+   * event that fails must not leave the tracker without it.
+   */
+  @Test
+  void whatFollowsAnEventFollowsOneThatFailsToo() {
+    node.chain.setOnImport(
+        () -> {
+          throw new IllegalStateException("Unable to import");
+        });
+    queueAllPieces(peer1, aggregate);
+
+    assertThatThrownBy(this::deliverAll).hasMessage("Unable to import");
+
+    // The last chunk made the aggregate complete, which every peer is told at once, also the one
+    // the chunk was not pushed to
+    assertThat(List.of(peer2, peer3, flooder))
+        .allSatisfy(
+            peer ->
+                assertThat(sentTo(peer))
+                    .last()
+                    .extracting(Decoded::have)
+                    .isEqualTo(Optional.of(allChunks())));
+  }
+
+  @Test
+  void aFailureOfWhatFollowsAnEventIsReportedAndTheNextEventIsHandled() {
+    // The runner fails to set the timer of the wake
+    network.nextDelayedAction = TrackerTestNetwork.DelayedAction.THROW;
+
+    assertThatThrownBy(() -> announce(peer1, allChunks(), 0)).hasMessage("The runner failed");
+
+    assertThat(eventThread.getReported()).hasSize(1);
+    assertThat(node.tracker.hasPeerEntry(aggregate.id(), peer1)).isTrue();
+    announce(peer2, allChunks(), 0);
+    assertThat(node.tracker.hasPeerEntry(aggregate.id(), peer2)).isTrue();
+    assertThat(eventThread.getReported()).hasSize(1);
+  }
+
   @Test
   void eventsTheEventThreadDidNotTakeAreHandledWithTheNextOne() {
-    eventThread.refuseNext();
+    eventThread.setRefusing(true);
     node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
     network.pump();
 
@@ -339,10 +437,33 @@ class AggregateTrackerOverflowTest {
     assertThat(node.listener.events).isEmpty();
 
     // Any event has the event thread asked again, for everything that waits
+    eventThread.setRefusing(false);
     announce(peer1, allChunks(), 0);
 
     assertThat(eventThread.getRefused()).isEqualTo(1);
     assertThat(node.listener.events).containsExactly(new Event("published", aggregate.id(), ""));
+    assertThat(node.tracker.hasPeerEntry(aggregate.id(), peer1)).isTrue();
+  }
+
+  @Test
+  void aFrameThatIsShedHasTheEventThreadAskedAgainToo() {
+    // The event thread takes nothing while a peer sends more frames than the tracker lets wait
+    eventThread.setRefusing(true);
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    sendFlood();
+    leaveNoRoom();
+    final int shed = node.listener.framesShed;
+    assertThat(node.listener.events).isEmpty();
+
+    // Nothing but a frame arrives once it takes tasks again, and that frame is shed
+    eventThread.setRefusing(false);
+    network.send(flooder, us, staleAggregate().id(), Optional.empty(), Optional.of(floodPiece()));
+
+    assertThat(node.listener.framesShed).isEqualTo(shed + 1);
+    assertThat(node.listener.events).containsExactly(new Event("published", aggregate.id(), ""));
+    // There is room again
+    announce(peer1, allChunks(), 0);
+    assertThat(node.listener.framesShed).isEqualTo(shed + 1);
     assertThat(node.tracker.hasPeerEntry(aggregate.id(), peer1)).isTrue();
   }
 
@@ -383,9 +504,14 @@ class AggregateTrackerOverflowTest {
    * tracking window is over, so each of them is dropped once handled.
    */
   private void flood() {
+    eventThread.setBusy(true);
+    sendFlood();
+  }
+
+  /** The frames of a flood, of which the last ones are shed. */
+  private void sendFlood() {
     final TestAggregate stale = staleAggregate();
     final Optional<Bytes> piece = Optional.of(floodPiece());
-    eventThread.setBusy(true);
     for (int i = 0; i < FLOOD_FRAMES; i++) {
       network.queue(flooder, us, stale.id(), Optional.empty(), piece);
     }
@@ -477,6 +603,15 @@ class AggregateTrackerOverflowTest {
 
   private List<Decoded> framesTo(final NodeId peer) {
     return network.framesTo(peer).stream()
+        .filter(decoded -> decoded.id().equals(aggregate.id()))
+        .toList();
+  }
+
+  /** What was handed to the network for the peer, also the frames that did not reach it yet. */
+  private List<Decoded> sentTo(final NodeId peer) {
+    return network.hub.getSent().stream()
+        .filter(frame -> frame.to().equals(peer))
+        .map(network.util::decode)
         .filter(decoded -> decoded.id().equals(aggregate.id()))
         .toList();
   }

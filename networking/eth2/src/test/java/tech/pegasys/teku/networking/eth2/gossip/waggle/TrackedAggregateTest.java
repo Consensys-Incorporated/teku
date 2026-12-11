@@ -129,7 +129,7 @@ class TrackedAggregateTest {
     final Map<NodeId, TopicPeer> peers = Map.of(peer, new TopicPeer());
     tracked.setHeader(new Held(aggregate.signedHeader()));
     tracked.onMetadata(peer, allChunks(), 0, false, peers);
-    tracked.onChunkValid(0, aggregate.chunk(0), peer, peers, TRACKED_SINCE);
+    tracked.onChunkValid(0, aggregate.chunk(0), peer, peers, TRACKED_SINCE, TRACKED_SINCE);
 
     tracked.requestMissingChunks(peers, REQUESTS_FROM, REQUESTS_FROM);
 
@@ -148,7 +148,7 @@ class TrackedAggregateTest {
         Map.of(sender, new TopicPeer(), new MockNodeId(2), new TopicPeer());
     tracked.setHeader(new Held(aggregate.signedHeader()));
     peers.keySet().forEach(peer -> tracked.onMetadata(peer, allChunks(), 0, false, peers));
-    tracked.onChunkValid(0, aggregate.chunk(0), sender, peers, TRACKED_SINCE);
+    tracked.onChunkValid(0, aggregate.chunk(0), sender, peers, TRACKED_SINCE, TRACKED_SINCE);
     tracked.requestMissingChunks(peers, REQUESTS_FROM, REQUESTS_FROM);
     final int sent = sentTo.size();
     final long timesOutAt = REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS;
@@ -173,7 +173,7 @@ class TrackedAggregateTest {
     final Map<NodeId, TopicPeer> peers = Map.of(peer, new TopicPeer());
     tracked.setHeader(new Held(aggregate.signedHeader()));
     tracked.onMetadata(peer, allChunks(), 0, false, peers);
-    tracked.onChunkValid(0, aggregate.chunk(0), peer, peers, TRACKED_SINCE);
+    tracked.onChunkValid(0, aggregate.chunk(0), peer, peers, TRACKED_SINCE, TRACKED_SINCE);
     assertThat(tracked.nextWake(TRACKED_SINCE, TRACKED_SINCE)).isEqualTo(REQUESTS_FROM);
 
     tracked.markSuperseded();
@@ -191,7 +191,7 @@ class TrackedAggregateTest {
     requestChunk1Of(asked, peers);
     final long timedOutAt = REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS;
 
-    tracked.onChunkValid(1, aggregate.chunk(1), other, peers, timedOutAt);
+    tracked.onChunkValid(1, aggregate.chunk(1), other, peers, timedOutAt, timedOutAt);
 
     assertThat(peers.get(asked).getUnansweredRequests()).isEqualTo(1);
     assertThat(peers.get(other).getUnansweredRequests()).isZero();
@@ -210,10 +210,40 @@ class TrackedAggregateTest {
     final Map<NodeId, TopicPeer> peers = Map.of(asked, new TopicPeer(), other, new TopicPeer());
     requestChunk1Of(asked, peers);
 
-    tracked.onChunkValid(
-        1, aggregate.chunk(1), other, peers, REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS - 1);
+    final long inTime = REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS - 1;
+    tracked.onChunkValid(1, aggregate.chunk(1), other, peers, inTime, inTime);
 
     assertThat(peers.get(asked).getUnansweredRequests()).isZero();
+  }
+
+  /**
+   * The event thread may be behind: what counts is when the copy arrived, as the answer of the peer
+   * asked may wait behind it.
+   */
+  @Test
+  void aCopyThatArrivedBeforeTheRequestTimedOutCountsAsUnansweredByNobodyHoweverLateItIsHandled() {
+    final NodeId asked = new MockNodeId(1);
+    final NodeId other = new MockNodeId(2);
+    final Map<NodeId, TopicPeer> peers = Map.of(asked, new TopicPeer(), other, new TopicPeer());
+    requestChunk1Of(asked, peers);
+    final long timedOutAt = REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS;
+
+    tracked.onChunkValid(1, aggregate.chunk(1), other, peers, timedOutAt + 300, timedOutAt - 1);
+
+    assertThat(peers.get(asked).getUnansweredRequests()).isZero();
+  }
+
+  @Test
+  void aCopyThatArrivedOnceTheRequestTimedOutCountsAsUnansweredByThePeerAskedWhenHandledLater() {
+    final NodeId asked = new MockNodeId(1);
+    final NodeId other = new MockNodeId(2);
+    final Map<NodeId, TopicPeer> peers = Map.of(asked, new TopicPeer(), other, new TopicPeer());
+    requestChunk1Of(asked, peers);
+    final long timedOutAt = REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS;
+
+    tracked.onChunkValid(1, aggregate.chunk(1), other, peers, timedOutAt + 300, timedOutAt);
+
+    assertThat(peers.get(asked).getUnansweredRequests()).isEqualTo(1);
   }
 
   /**
@@ -230,8 +260,8 @@ class TrackedAggregateTest {
     tracked.onMetadata(asked, bit(1), 0, false, peers);
     tracked.requestMissingChunks(peers, REQUESTS_FROM, REQUESTS_FROM);
 
-    tracked.onChunkValid(
-        1, aggregate.chunk(1), other, peers, REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS - 1);
+    final long inTime = REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS - 1;
+    tracked.onChunkValid(1, aggregate.chunk(1), other, peers, inTime, inTime);
 
     assertThat(REQUEST_TIMEOUT_MILLIS).isLessThan(TIMEOUT_OF_FULL_CHUNKS - 1);
     assertThat(peers.get(asked).getUnansweredRequests()).isZero();
@@ -251,7 +281,7 @@ class TrackedAggregateTest {
     assertThat(peers.get(asked).getUnansweredRequests()).isEqualTo(1);
 
     // The request it answers is the one made of the other peer, which did not time out
-    tracked.onChunkValid(1, aggregate.chunk(1), other, peers, timedOutAt + 1);
+    tracked.onChunkValid(1, aggregate.chunk(1), other, peers, timedOutAt + 1, timedOutAt + 1);
 
     assertThat(peers.get(asked).getUnansweredRequests()).isEqualTo(1);
     assertThat(peers.get(other).getUnansweredRequests()).isZero();
@@ -266,8 +296,8 @@ class TrackedAggregateTest {
     tracked.onMetadata(other, bit(1), 0, false, peers);
 
     tracked.forgetRequestsTo(asked);
-    tracked.onChunkValid(
-        1, aggregate.chunk(1), other, peers, REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS);
+    final long timedOutAt = REQUESTS_FROM + TIMEOUT_OF_FULL_CHUNKS;
+    tracked.onChunkValid(1, aggregate.chunk(1), other, peers, timedOutAt, timedOutAt);
 
     assertThat(peers.get(asked).getUnansweredRequests()).isZero();
   }
@@ -275,7 +305,7 @@ class TrackedAggregateTest {
   /** Holds the header and chunk 0, and requests chunk 1 of {@code peer}, which announced it. */
   private void requestChunk1Of(final NodeId peer, final Map<NodeId, TopicPeer> peers) {
     tracked.setHeader(new Held(aggregate.signedHeader()));
-    tracked.onChunkValid(0, aggregate.chunk(0), SENDER, peers, TRACKED_SINCE);
+    tracked.onChunkValid(0, aggregate.chunk(0), SENDER, peers, TRACKED_SINCE, TRACKED_SINCE);
     tracked.onMetadata(peer, bit(1), 0, false, peers);
     tracked.requestMissingChunks(peers, REQUESTS_FROM, REQUESTS_FROM);
   }
@@ -288,8 +318,8 @@ class TrackedAggregateTest {
   @Test
   void theChunksReceivedAreNotReadForTheRequestTimeout() {
     final List<ProofChunk> chunks = List.of(spy(aggregate.chunk(0)), spy(aggregate.chunk(1)));
-    tracked.onChunkValid(0, chunks.get(0), SENDER, NO_PEERS, TRACKED_SINCE);
-    tracked.onChunkValid(1, chunks.get(1), SENDER, NO_PEERS, TRACKED_SINCE);
+    tracked.onChunkValid(0, chunks.get(0), SENDER, NO_PEERS, TRACKED_SINCE, TRACKED_SINCE);
+    tracked.onChunkValid(1, chunks.get(1), SENDER, NO_PEERS, TRACKED_SINCE, TRACKED_SINCE);
     clearInvocations(chunks.toArray());
 
     assertThat(tracked.nextWake(REQUESTS_FROM, REQUESTS_FROM)).isEqualTo(TrackedAggregate.NEVER);
@@ -315,7 +345,7 @@ class TrackedAggregateTest {
   void aChunkReceivedIsHeldWithoutReadingItsBytes() {
     final ProofChunk chunk = spy(aggregate.chunk(0));
 
-    tracked.onChunkValid(0, chunk, SENDER, NO_PEERS, TRACKED_SINCE);
+    tracked.onChunkValid(0, chunk, SENDER, NO_PEERS, TRACKED_SINCE, TRACKED_SINCE);
 
     verify(chunk, never()).getChunk();
     assertThat(tracked.requestTimeout()).isEqualTo(TIMEOUT_OF_FULL_CHUNKS);
@@ -332,6 +362,7 @@ class TrackedAggregateTest {
   }
 
   private void receive(final int index) {
-    tracked.onChunkValid(index, aggregate.chunk(index), SENDER, NO_PEERS, TRACKED_SINCE);
+    tracked.onChunkValid(
+        index, aggregate.chunk(index), SENDER, NO_PEERS, TRACKED_SINCE, TRACKED_SINCE);
   }
 }

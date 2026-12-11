@@ -42,7 +42,7 @@ class BoundedEventThread implements EventThread {
   private final List<Throwable> reported = new ArrayList<>();
   private boolean busy;
   private boolean running;
-  private boolean refuseNext;
+  private boolean refusing;
   private int refused;
 
   BoundedEventThread(final int capacity) {
@@ -55,9 +55,9 @@ class BoundedEventThread implements EventThread {
     runPendingTasks();
   }
 
-  /** The next task handed over is refused, whatever room the queue has. */
-  void refuseNext() {
-    refuseNext = true;
+  /** While refusing, every task handed over is refused, whatever room the queue has. */
+  void setRefusing(final boolean refusing) {
+    this.refusing = refusing;
   }
 
   /** The tasks refused so far. */
@@ -102,8 +102,7 @@ class BoundedEventThread implements EventThread {
   }
 
   private boolean submit(final Runnable task) {
-    if (refuseNext || tasks.size() >= capacity) {
-      refuseNext = false;
+    if (refusing || tasks.size() >= capacity) {
       refused++;
       return false;
     }
@@ -120,7 +119,10 @@ class BoundedEventThread implements EventThread {
   @Override
   public void stop() {}
 
-  /** A task that is refused is lost without a word, as in production. */
+  /**
+   * A task that is refused is lost. Production also reports it to the uncaught exception handler of
+   * the thread that handed it over, which logs an error: that is left out here.
+   */
   @Override
   public void execute(final Runnable task) {
     if (running) {

@@ -17,17 +17,23 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.AGGREGATOR;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.SLOT;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.TrackerTestNetwork.SLOT_MILLIS;
+import static tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.ProofChunks.TOTAL_PROOF_CHUNKS;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -51,6 +57,7 @@ import tech.pegasys.teku.networking.p2p.waggle.WaggleTopicHandler;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.AggregateId;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.proofbroadcast.SignedAggregateHeader;
 import tech.pegasys.teku.statetransition.pq.measurement.PqMeasurement;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
@@ -79,6 +86,9 @@ class AggregateTrackerEventThreadTest {
 
   private final AtomicReference<WaggleTopicHandler> handler = new AtomicReference<>();
   private final AtomicInteger framesShed = new AtomicInteger();
+  private final AtomicInteger chunkFramesHandled = new AtomicInteger();
+  private final AtomicInteger published = new AtomicInteger();
+  private final AtomicInteger penalties = new AtomicInteger();
   private final CountDownLatch checking = new CountDownLatch(1);
   private final CountDownLatch checked = new CountDownLatch(1);
 
@@ -189,7 +199,7 @@ class AggregateTrackerEventThreadTest {
           FORK_DIGEST,
           network,
           chain,
-          (peer, penalty) -> {},
+          (peer, penalty) -> penalties.incrementAndGet(),
           StubTimeProvider.withTimeInMillis(SLOT.longValue() * SLOT_MILLIS + 1_000),
           timers,
           eventThread,
@@ -198,6 +208,16 @@ class AggregateTrackerEventThreadTest {
             @Override
             public void onFrameShed() {
               framesShed.incrementAndGet();
+            }
+
+            @Override
+            public void onChunkReceived() {
+              chunkFramesHandled.incrementAndGet();
+            }
+
+            @Override
+            public void onPublished(final AggregateId id) {
+              published.incrementAndGet();
             }
           });
 
@@ -257,5 +277,119 @@ class AggregateTrackerEventThreadTest {
             metricsSystem.getLabelledCounterValue(
                 TekuMetricCategory.EXECUTOR, "rejected_execution_total", EVENT_THREAD_NAME))
         .isZero();
+  }
+
+  /**
+   * Threads queue events while the event thread drains, and stop: whichever event was queued last
+   * is handled, though the drain that was under way may have looked at the queues just before.
+   */
+  @Test
+  void eventsQueuedFromSeveralThreadsAreAllHandled() throws Exception {
+    final int threads = 4;
+    final int rounds = 200;
+    final int framesPerRound = 4;
+    final int roundsPerPublication = 20;
+    // No check holds the event thread up
+    checked.countDown();
+    // Every thread sends each chunk of these as a peer of its own, a few per round
+    final List<TestAggregate> received =
+        IntStream.range(0, rounds * framesPerRound / TOTAL_PROOF_CHUNKS + 1)
+            .mapToObj(i -> util.aggregate(SLOT, UInt64.valueOf(i + 1), PROOF_SIZE, i))
+            .toList();
+    final List<Bytes> ids = received.stream().map(a -> a.id().sszSerialize()).toList();
+    final List<List<Optional<Bytes>>> pieces =
+        received.stream()
+            .map(
+                a ->
+                    IntStream.range(0, TOTAL_PROOF_CHUNKS)
+                        .mapToObj(i -> Optional.of(util.piece(a, i, true)))
+                        .toList())
+            .toList();
+    // And publishes one of these every few rounds
+    final List<TestAggregate> ours =
+        IntStream.range(0, threads * rounds / roundsPerPublication)
+            .mapToObj(i -> util.aggregate(SLOT, UInt64.valueOf(1_000 + i), PROOF_SIZE, 1_000 + i))
+            .toList();
+    assertThat(tracker.subscribe()).succeedsWithin(Duration.ofSeconds(30));
+
+    final ExecutorService executor = Executors.newFixedThreadPool(threads);
+    try {
+      for (int r = 0; r < rounds; r++) {
+        final int round = r;
+        final List<Future<?>> queued = new ArrayList<>();
+        for (int t = 0; t < threads; t++) {
+          final int thread = t;
+          queued.add(
+              executor.submit(
+                  () -> {
+                    final NodeId peer = new MockNodeId(thread + 1);
+                    for (int f = 0; f < framesPerRound; f++) {
+                      final int frame = round * framesPerRound + f;
+                      handler
+                          .get()
+                          .onMessage(
+                              peer,
+                              ids.get(frame / TOTAL_PROOF_CHUNKS),
+                              Optional.empty(),
+                              pieces
+                                  .get(frame / TOTAL_PROOF_CHUNKS)
+                                  .get(frame % TOTAL_PROOF_CHUNKS));
+                    }
+                    if (round % roundsPerPublication == 0) {
+                      final TestAggregate aggregate =
+                          ours.get(
+                              thread * rounds / roundsPerPublication
+                                  + round / roundsPerPublication);
+                      tracker.publish(aggregate.signedHeader(), aggregate.proof());
+                    }
+                  }));
+        }
+        for (final Future<?> future : queued) {
+          future.get(30, TimeUnit.SECONDS);
+        }
+        // Once the event thread is done with the drain that was asked for last, nothing waits
+        assertThat(eventThread.execute(() -> null)).succeedsWithin(Duration.ofSeconds(30));
+        assertThat(chunkFramesHandled).hasValue((round + 1) * threads * framesPerRound);
+        assertThat(published).hasValue((round / roundsPerPublication + 1) * threads);
+      }
+    } finally {
+      executor.shutdownNow();
+    }
+    assertThat(framesShed).hasValue(0);
+  }
+
+  /**
+   * A second event is queued just as the drain of the first one ends, over and over, so that some
+   * are queued after the event thread last looked at the queues and before it said it was done.
+   * Nothing else arrives, so those are only handled because it looks again.
+   */
+  @Test
+  void anEventQueuedAsADrainEndsIsHandledWithoutAnotherOne() throws Exception {
+    final NodeId peer = new MockNodeId(1);
+    // Penalised when handled, which is the last an event does, and leaves nothing behind
+    final Bytes malformed = Bytes.of(1, 2, 3);
+    checked.countDown();
+    assertThat(tracker.subscribe()).succeedsWithin(Duration.ofSeconds(30));
+    assertThat(eventThread.execute(() -> null)).succeedsWithin(Duration.ofSeconds(30));
+
+    for (int i = 0; i < 20_000; i++) {
+      final int handled = penalties.get();
+      handler.get().onMessage(peer, malformed, Optional.empty(), Optional.empty());
+      awaitPenalties(handled + 1);
+      // A little later each time, to sweep over the end of the drain
+      for (int spin = i % 200; spin > 0; spin--) {
+        Thread.onSpinWait();
+      }
+      handler.get().onMessage(peer, malformed, Optional.empty(), Optional.empty());
+      awaitPenalties(handled + 2);
+    }
+  }
+
+  private void awaitPenalties(final int count) {
+    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (penalties.get() < count) {
+      assertThat(System.nanoTime()).as("An event was left waiting").isLessThan(deadline);
+      Thread.onSpinWait();
+    }
   }
 }
