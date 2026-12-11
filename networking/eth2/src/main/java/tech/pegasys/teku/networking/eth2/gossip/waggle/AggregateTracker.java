@@ -26,9 +26,12 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Queue;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.IntStream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -75,11 +78,19 @@ import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
  * the peer this one has to get along with.
  *
  * <p>Thread model: all state is confined to {@code eventThread}, which the tracker starts when it
- * first subscribes and never stops. Waggle callbacks and timers hand over to it at once; the
- * futures of the network and of the chain hand over with {@link EventThread#executeLater}, so that
- * a future that is already complete never runs its continuation in the middle of the code that
- * started it. After every event the tracker requests what became requestable, announces what is
- * due, and sets one timer for the next thing that is due if nothing happens meanwhile.
+ * is made and never stops. Waggle callbacks, timers and the futures of the network and of the chain
+ * hand over to it at once, by queueing an event: an event is never handled in the middle of the
+ * code that queued it. After every event the tracker requests what became requestable, announces
+ * what is due, and sets one timer for the next thing that is due if nothing happens meanwhile.
+ *
+ * <p>The events wait in two queues of the tracker's own, and the event thread is only ever asked to
+ * drain them, one task at a time, so its own queue never fills. What the tracker has to handle to
+ * stay right is never refused, and goes first: the end of a send, the result of a check, a wake, a
+ * peer that subscribes or unsubscribes, an aggregate to publish. There are as many of those as
+ * frames the tracker sent, checks it started and timers it set, beside the aggregates of our
+ * validators and the peers that come and go. The frames of peers come after, and are what is shed
+ * while the event thread is behind: no more than {@link #MAX_QUEUED_FRAME_BYTES} of them wait, and
+ * a frame that arrives beyond that is dropped unhandled and counted, see {@link #onFrame}.
  *
  * <p>The tracker can leave the topic and join it again any number of times, and what it knows of
  * the aggregates in the tracking window stays: peers keep counting what we told them we hold for as
@@ -138,10 +149,22 @@ public class AggregateTracker {
   static final long HEADER_CHECK_WATCHDOG_MILLIS = 4_000;
 
   /**
-   * How late a wake is taken as lost, its timer or event refused or dropped without a word, so that
-   * the next event schedules another.
+   * How late a wake is taken as lost, its timer refused or dropped without a word, so that the next
+   * event schedules another.
    */
   static final long LOST_WAKE_MILLIS = 1_000;
+
+  /**
+   * How much of the frames of peers waits for the event thread, each frame counting {@link
+   * #QUEUED_FRAME_OVERHEAD_BYTES} beside what it carries. With 68 peers and 36 aggregates per slot
+   * of 250 kB proofs, about 31,000 frames reach a node over a slot, 6,300 of them with a chunk, and
+   * count 36 MB here: so a node that stood still while the frames of a slot arrived sheds none of
+   * them, while a peer cannot make the node hold more than this.
+   */
+  static final long MAX_QUEUED_FRAME_BYTES = 48L * 1024 * 1024;
+
+  /** What a frame that waits takes beside its object id, metadata and pieces, roughly. */
+  static final long QUEUED_FRAME_OVERHEAD_BYTES = 256;
 
   private static final int AGGREGATE_ID_LENGTH = 48;
 
@@ -195,6 +218,21 @@ public class AggregateTracker {
   private record Message(
       AggregateId id, Optional<ProofChunkMetadata> metadata, Optional<AggregatePiece> piece) {}
 
+  /** A frame of a peer that waits for the event thread since {@code arrivedAt}. */
+  private record Frame(
+      NodeId peer,
+      Bytes objectId,
+      Optional<Bytes> metadata,
+      Optional<Bytes> pieces,
+      long arrivedAt) {
+    long queuedBytes() {
+      return QUEUED_FRAME_OVERHEAD_BYTES
+          + objectId.size()
+          + metadata.map(Bytes::size).orElse(0)
+          + pieces.map(Bytes::size).orElse(0);
+    }
+  }
+
   private final Spec spec;
   private final UInt64 genesisTimeMillis;
   private final Bytes4 forkDigest;
@@ -213,6 +251,15 @@ public class AggregateTracker {
   private final long maximumGossipClockDisparityMillis;
 
   private final SubscriptionListener subscriptionListener = new SubscriptionListener();
+
+  // What waits for the event thread: the tracker's own events, then the frames of peers
+  private final Queue<Runnable> ownEvents = new ConcurrentLinkedQueue<>();
+  private final Queue<Frame> frames = new ConcurrentLinkedQueue<>();
+  private final AtomicLong queuedFrameBytes = new AtomicLong();
+  // Whether the event thread was asked to drain the queues, and has not finished doing so
+  private final AtomicBoolean draining = new AtomicBoolean();
+  // Whether the event thread did not take the last drain it was asked for
+  private final AtomicBoolean drainRefused = new AtomicBoolean();
 
   // Each change of subscription waits for the one before, as Waggle refuses a second subscription
   // to a topic
@@ -283,18 +330,16 @@ public class AggregateTracker {
         SpecConfigPq.required(pq.getConfig()).getMinAttestationInclusionDelayPq();
     this.maximumGossipClockDisparityMillis =
         spec.getNetworkingConfig().getMaximumGossipClockDisparity();
+    // Before any event can be queued: an event thread that is not started drops what it is given
+    eventThread.start();
   }
 
   public String getTopic() {
     return topic;
   }
 
-  /**
-   * Subscribes to the topic, starting the event thread the first time. If the subscription fails,
-   * the tracker is left unsubscribed.
-   */
+  /** Subscribes to the topic. If the subscription fails, the tracker is left unsubscribed. */
   public synchronized SafeFuture<Void> subscribe() {
-    eventThread.start();
     runEvent(() -> subscribed = true);
     network.addSubscriptionListener(subscriptionListener);
     final SafeFuture<Void> subscription =
@@ -358,6 +403,18 @@ public class AggregateTracker {
   }
 
   @VisibleForTesting
+  Set<NodeId> getPeers() {
+    return Set.copyOf(peers.keySet());
+  }
+
+  /** The frames handed to the network for the peer whose send is not known to have ended. */
+  @VisibleForTesting
+  int getFramesInFlight(final NodeId peer) {
+    final TopicPeer topicPeer = peers.get(peer);
+    return topicPeer == null ? 0 : topicPeer.getInFlight();
+  }
+
+  @VisibleForTesting
   boolean isTracking(final AggregateId id) {
     return aggregates.containsKey(id);
   }
@@ -392,27 +449,119 @@ public class AggregateTracker {
     return timeProvider.getTimeInMillis().longValue();
   }
 
+  /**
+   * Queues an event of the tracker's own for the event thread, from any thread. It is never
+   * refused, and handled before the frames that wait.
+   */
   private void runEvent(final Runnable event) {
-    eventThread.execute(() -> handleEvent(event));
+    ownEvents.add(event);
+    drainOnEventThread();
   }
 
-  private void runLater(final Runnable event) {
-    eventThread.executeLater(() -> handleEvent(event));
+  /**
+   * Has the event thread drain the queues, unless it was asked to and is not done: so no more than
+   * one such task waits for it at any time, and it has no reason to refuse one. Should it not take
+   * the task all the same, as when it cannot start a thread, what waits is left to the next event,
+   * which asks again.
+   */
+  private void drainOnEventThread() {
+    if (!draining.compareAndSet(false, true)) {
+      return;
+    }
+    eventThread
+        .execute(
+            () -> {
+              drain();
+              return null;
+            })
+        .finish(
+            error -> {
+              draining.set(false);
+              // Once, not for every event until the event thread takes one again
+              if (drainRefused.compareAndSet(false, true)) {
+                LOG.warn(
+                    "The event thread of the Waggle aggregate tracker took no events, they wait"
+                        + " for the next one",
+                    error);
+              }
+            });
   }
 
-  private void handleEvent(final Runnable event) {
-    event.run();
-    afterEvent();
+  /**
+   * Handles what waits, the tracker's own events before the frames. An event that fails is reported
+   * as an uncaught exception of the event thread, and the ones after it are handled all the same.
+   * What follows every event follows a failed one too: it sets the timer of the next wake, which
+   * the event may just have cleared.
+   *
+   * <p>Nothing more is handled once the event thread is interrupted, which is how its runner stops
+   * it: the chain and the network are then stopping too, and what waits is of no use any more.
+   */
+  private void drain() {
+    drainRefused.set(false);
+    final Thread thread = Thread.currentThread();
+    do {
+      try {
+        while (!thread.isInterrupted()) {
+          final Runnable event = nextEvent();
+          if (event == null) {
+            break;
+          }
+          runAndReport(event);
+          runAndReport(this::afterEvent);
+        }
+      } finally {
+        draining.set(false);
+      }
+      // An event queued after the last look, by a thread that saw the queues being drained
+    } while (!thread.isInterrupted() && hasEvents() && draining.compareAndSet(false, true));
+  }
+
+  private static void runAndReport(final Runnable action) {
+    try {
+      action.run();
+    } catch (final Throwable failure) {
+      SafeFuture.failedFuture(failure).finishStackTrace();
+    }
+  }
+
+  private boolean hasEvents() {
+    return !ownEvents.isEmpty() || !frames.isEmpty();
+  }
+
+  private Runnable nextEvent() {
+    final Runnable ownEvent = ownEvents.poll();
+    if (ownEvent != null) {
+      return ownEvent;
+    }
+    final Frame frame = frames.poll();
+    if (frame == null) {
+      return null;
+    }
+    queuedFrameBytes.addAndGet(-frame.queuedBytes());
+    return () ->
+        onMessage(
+            frame.peer(), frame.objectId(), frame.metadata(), frame.pieces(), frame.arrivedAt());
+  }
+
+  /**
+   * When the frames that arrived before are all handled: now, unless frames wait. A request is
+   * taken as unanswered once that is past its timeout, and not while its answer may be among the
+   * frames that wait: when the event thread is behind, the peer is not.
+   */
+  private long handledUpTo(final long now) {
+    final Frame oldest = frames.peek();
+    return oldest == null ? now : Math.min(now, oldest.arrivedAt());
   }
 
   private void afterEvent() {
     final long now = now();
+    final long handledUpTo = handledUpTo(now);
     final List<AggregateId> pending = new ArrayList<>(requestsPending);
     requestsPending.clear();
     for (final AggregateId id : pending) {
       final TrackedAggregate aggregate = aggregates.get(id);
       if (aggregate != null) {
-        aggregate.requestMissingChunks(peers, now);
+        aggregate.requestMissingChunks(peers, now, handledUpTo);
       }
     }
     for (final TrackedAggregate aggregate : aggregates.values()) {
@@ -421,16 +570,16 @@ public class AggregateTracker {
         aggregate.flushAnnouncement(peers, now);
       }
     }
-    scheduleWake(now);
+    scheduleWake(now, handledUpTo);
   }
 
-  private void scheduleWake(final long now) {
+  private void scheduleWake(final long now, final long handledUpTo) {
     if (nextCleanUp == NEVER) {
       nextCleanUp = nextCleanUpAfter(now);
     }
     long wake = nextCleanUp;
     for (final TrackedAggregate aggregate : aggregates.values()) {
-      final long aggregateWake = aggregate.nextWake(now);
+      final long aggregateWake = aggregate.nextWake(now, handledUpTo);
       if (aggregateWake != NEVER) {
         wake = Math.min(wake, aggregateWake);
       }
@@ -460,7 +609,7 @@ public class AggregateTracker {
             error -> {
               LOG.debug(
                   "The wake of the Waggle aggregate tracker failed, scheduling another", error);
-              runLater(
+              runEvent(
                   () -> {
                     if (scheduledWake == wakeAt) {
                       scheduledWake = NEVER;
@@ -524,8 +673,8 @@ public class AggregateTracker {
       publishing = null;
     }
     sent.finish(
-        () -> runLater(() -> onFrameDone(topicPeer, result, Optional.empty())),
-        error -> runLater(() -> onFrameDone(topicPeer, result, Optional.of(error))));
+        () -> runEvent(() -> onFrameDone(topicPeer, result, Optional.empty())),
+        error -> runEvent(() -> onFrameDone(topicPeer, result, Optional.of(error))));
     return result;
   }
 
@@ -590,6 +739,10 @@ public class AggregateTracker {
    * for as long as the aggregate is tracked, as Lighthouse does: if it comes back, it still counts
    * what it got from us, and a chunk sent again would be penalised. A peer that carries nothing of
    * the aggregate is forgotten at the next clean up.
+   *
+   * <p>This is handled before the frames the peer sent, if any still wait. They are handled after
+   * it like those of any peer that is gone: what they bring is kept, and nothing is sent back. A
+   * chunk whose answer is among them is requested elsewhere meanwhile, and comes twice.
    */
   private void onPeerUnsubscribed(final NodeId peer) {
     if (peers.remove(peer) == null) {
@@ -617,19 +770,38 @@ public class AggregateTracker {
 
   // ---- Messages ---------------------------------------------------------------------------------
 
+  /**
+   * Queues a frame of a peer for the event thread, on Waggle's thread. While {@link
+   * #MAX_QUEUED_FRAME_BYTES} of frames wait, the frame is shed: dropped unhandled, as if it were
+   * lost on the way, and counted. Nothing the tracker holds says that it arrived. Its sender takes
+   * it as delivered and does not send it again: a chunk we requested is requested of another peer
+   * once the request times out, and what the peer told us it holds we learn from its next
+   * announcement, if it makes one.
+   */
   private void onFrame(
       final NodeId peer,
       final Bytes objectId,
       final Optional<Bytes> metadata,
       final Optional<Bytes> pieces) {
-    runEvent(() -> onMessage(peer, objectId, metadata, pieces));
+    final Frame frame = new Frame(peer, objectId, metadata, pieces, now());
+    final long bytes = frame.queuedBytes();
+    if (queuedFrameBytes.addAndGet(bytes) > MAX_QUEUED_FRAME_BYTES) {
+      queuedFrameBytes.addAndGet(-bytes);
+      listener.onFrameShed();
+    } else {
+      frames.add(frame);
+    }
+    // Also for a frame that is shed: if the event thread did not take the last drain, what waits
+    // is only handled once something asks again, and frames may be all that arrives
+    drainOnEventThread();
   }
 
   private void onMessage(
       final NodeId peer,
       final Bytes objectId,
       final Optional<Bytes> encodedMetadata,
-      final Optional<Bytes> encodedPieces) {
+      final Optional<Bytes> encodedPieces,
+      final long arrivedAt) {
     final long now = now();
     final Message message;
     try {
@@ -667,7 +839,8 @@ public class AggregateTracker {
     if (message.piece().isPresent()) {
       listener.onChunkReceived();
     }
-    if (message.piece().isPresent() && !handlePiece(peer, aggregate, message.piece().get(), now)) {
+    if (message.piece().isPresent()
+        && !handlePiece(peer, aggregate, message.piece().get(), now, arrivedAt)) {
       // The message is dropped, and nothing from it is used
       return;
     }
@@ -794,13 +967,15 @@ public class AggregateTracker {
   }
 
   /**
-   * Handles a piece of a tracked aggregate. Returns whether the rest of the message is to be used.
+   * Handles a piece of a tracked aggregate, whose frame arrived at {@code arrivedAt}. Returns
+   * whether the rest of the message is to be used.
    */
   private boolean handlePiece(
       final NodeId peer,
       final TrackedAggregate aggregate,
       final AggregatePiece piece,
-      final long now) {
+      final long now,
+      final long arrivedAt) {
     final ProofChunk chunk = piece.getChunk();
     final int index = chunk.getIndex();
     // Load-bearing: the inclusion proof only covers the low bits of the index
@@ -809,7 +984,7 @@ public class AggregateTracker {
       return false;
     }
     if (aggregate.getHeader() instanceof Held) {
-      return handleChunk(peer, aggregate, chunk, false, now);
+      return handleChunk(peer, aggregate, chunk, false, now, arrivedAt);
     }
     if (aggregate.getHeader() instanceof Verifying verifying) {
       if (aggregate.peer(peer).sentUs(index)) {
@@ -838,7 +1013,7 @@ public class AggregateTracker {
         return false;
       }
       aggregate.setReceivedFrom(peer, index, true);
-      verifying.add(peer, piece.getSignedHeader(), waiting.orElse(chunk));
+      verifying.add(peer, piece.getSignedHeader(), waiting.orElse(chunk), arrivedAt);
       return true;
     }
     if (piece.getSignedHeader().isEmpty()) {
@@ -867,7 +1042,7 @@ public class AggregateTracker {
     }
     aggregate.setReceivedFrom(peer, index, true);
     final List<PendingPiece> pending = new ArrayList<>();
-    pending.add(new PendingPiece(peer, Optional.of(signedHeader), chunk));
+    pending.add(new PendingPiece(peer, Optional.of(signedHeader), chunk, arrivedAt));
     listener.onFirstPiece(aggregate.getId(), peer);
     verifyHeader(aggregate, new Verifying(peer, signedHeader, pending));
     return true;
@@ -883,14 +1058,15 @@ public class AggregateTracker {
   /**
    * Handles a chunk of an aggregate whose header we hold. Returns whether it is valid. {@code
    * waited} is whether it waited for the header: it was then noted as received from the peer, and
-   * checked against the header, when it arrived.
+   * checked against the header, when it arrived, which was at {@code arrivedAt}.
    */
   private boolean handleChunk(
       final NodeId peer,
       final TrackedAggregate aggregate,
       final ProofChunk chunk,
       final boolean waited,
-      final long now) {
+      final long now,
+      final long arrivedAt) {
     final Optional<SignedAggregateHeader> signedHeader = aggregate.heldHeader();
     if (signedHeader.isEmpty() || aggregate.peer(peer).isBanned()) {
       return false;
@@ -919,7 +1095,7 @@ public class AggregateTracker {
     if (!local.isValid()) {
       // Before the chunk is pushed on, which is no part of receiving it
       aggregate.getMeasurement().pieceKept(index);
-      if (aggregate.onChunkValid(index, chunk, peer, peers, now)) {
+      if (aggregate.onChunkValid(index, chunk, peer, peers, now, arrivedAt)) {
         handOver(aggregate, signedHeader.get(), peer);
       }
     }
@@ -946,7 +1122,7 @@ public class AggregateTracker {
               LOG.debug("Unable to check the header of aggregate {}", id, error);
               return InternalValidationResult.IGNORE;
             })
-        .thenAccept(result -> runLater(() -> onHeaderVerified(id, verifying, check, result)))
+        .thenAccept(result -> runEvent(() -> onHeaderVerified(id, verifying, check, result)))
         .finishStackTrace();
   }
 
@@ -993,7 +1169,7 @@ public class AggregateTracker {
       onHeaderHeld(id);
       final long now = now();
       for (final PendingPiece piece : verifying.pending()) {
-        handleChunk(piece.peer(), aggregate, piece.chunk(), true, now);
+        handleChunk(piece.peer(), aggregate, piece.chunk(), true, now, piece.arrivedAt());
       }
       // A valid aggregate with all of its attesters may be known already
       updateSuperseded(aggregate);
@@ -1119,7 +1295,7 @@ public class AggregateTracker {
               LOG.debug("Unable to import aggregate {}", id, error);
               return InternalValidationResult.IGNORE;
             })
-        .thenAccept(result -> runLater(() -> onAggregateChecked(id, result)))
+        .thenAccept(result -> runEvent(() -> onAggregateChecked(id, result)))
         .finishStackTrace();
   }
 

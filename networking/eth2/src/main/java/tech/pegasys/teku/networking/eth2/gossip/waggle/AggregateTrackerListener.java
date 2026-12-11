@@ -42,6 +42,12 @@ public interface AggregateTrackerListener {
   default void onChunkReceived() {}
 
   /**
+   * A frame of a peer was dropped unhandled, as too many waited for the event thread. Unlike the
+   * others, called on the thread that delivered the frame.
+   */
+  default void onFrameShed() {}
+
+  /**
    * A chunk was put in a request frame handed to the network; {@code retry} if its previous request
    * timed out, also if the frame is then refused, see {@link #onChunkRequestsRefused}. Unlike
    * Lighthouse, a chunk whose request was forgotten, as its peer left the topic or answered without

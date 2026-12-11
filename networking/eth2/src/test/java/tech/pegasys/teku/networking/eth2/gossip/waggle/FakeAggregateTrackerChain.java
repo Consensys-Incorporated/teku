@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -40,6 +41,8 @@ class FakeAggregateTrackerChain implements AggregateTrackerChain {
   private Function<SignedAggregateHeader, SafeFuture<InternalValidationResult>> headerCheck =
       __ -> SafeFuture.completedFuture(InternalValidationResult.ACCEPT);
   private InternalValidationResult importResult = InternalValidationResult.ACCEPT;
+  private Optional<SafeFuture<InternalValidationResult>> pendingImport = Optional.empty();
+  private Runnable onImport = () -> {};
   private Bytes4 forkDigest = FORK_DIGEST;
   private final List<UInt64> statesPrepared = new ArrayList<>();
   private Function<UInt64, SafeFuture<Void>> statePreparation = __ -> SafeFuture.COMPLETE;
@@ -64,6 +67,16 @@ class FakeAggregateTrackerChain implements AggregateTrackerChain {
 
   void setImportResult(final InternalValidationResult importResult) {
     this.importResult = importResult;
+  }
+
+  /** The imports from now on end when the test completes {@code pendingImport}. */
+  void setPendingImport(final SafeFuture<InternalValidationResult> pendingImport) {
+    this.pendingImport = Optional.of(pendingImport);
+  }
+
+  /** Run when an aggregate is handed over for import, before anything else: it may throw. */
+  void setOnImport(final Runnable onImport) {
+    this.onImport = onImport;
   }
 
   void setForkDigest(final Bytes4 forkDigest) {
@@ -122,11 +135,12 @@ class FakeAggregateTrackerChain implements AggregateTrackerChain {
       final SignedAggregateHeader signedHeader,
       final Bytes proof,
       final PqMeasurement.WaggleTracking tracking) {
+    onImport.run();
     tracking.received();
     imported.add(new Imported(signedHeader, proof));
     if (importResult.isAccept()) {
       validAggregates.add(signedHeader.getMessage().getAggregate());
     }
-    return SafeFuture.completedFuture(importResult);
+    return pendingImport.orElseGet(() -> SafeFuture.completedFuture(importResult));
   }
 }
