@@ -1010,7 +1010,7 @@ public class StateDiffDag {
         nodeValueProblems.add(
             new NodeValueProblem(root, NodeValueProblem.Kind.REFS_CHECKSUM_MISMATCH));
       }
-      // The canonical list of the payload's hashes, as StateDiffNodeRefs.ofPayload builds it
+      // The canonical list of the hashes of the payload's entries decoded above
       if (supernodes.isPresent()
           && !StateDiffNodeRefs.canonical(
                   supernodes.get().stream().map(SupernodeEntry::hash).toList())

@@ -22,13 +22,13 @@ import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.MutableBytes;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
-import tech.pegasys.teku.infrastructure.statediff.TreeDiffCodec;
 
 /**
  * The reference list of a node of the state diff DAG: the distinct supernode hashes its payload
- * references, ascending as unsigned bytes, 32 bytes each, concatenated. The list is the same
- * whether it is built at the write or rebuilt from the payload, so its checksum in the node's
- * metadata checks both.
+ * references, ascending as unsigned bytes, 32 bytes each, concatenated. The write builds it from
+ * the supernodes of its diff and the verification from the supernode entries of the stored payload,
+ * both with {@link #canonical}, so the two lists of an intact node are equal and the checksum in
+ * its metadata checks the stored one.
  */
 public final class StateDiffNodeRefs {
 
@@ -45,22 +45,6 @@ public final class StateDiffNodeRefs {
       list.set(i * Bytes32.SIZE, sorted.get(i));
     }
     return list;
-  }
-
-  /**
-   * The canonical list of the hashes an encoded payload references.
-   *
-   * @throws StateDiffVerificationException when the payload cannot be decoded
-   */
-  public static Bytes ofPayload(final Bytes payload) {
-    final List<Bytes32> hashes;
-    try {
-      hashes = TreeDiffCodec.supernodeHashes(payload);
-    } catch (final IllegalArgumentException e) {
-      throw new StateDiffVerificationException(
-          "Corrupt state diff node payload: " + e.getMessage(), e);
-    }
-    return canonical(hashes);
   }
 
   /** The first 4 bytes of SHA-256 of the value, as a big-endian int. */
