@@ -16,6 +16,7 @@ package tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff;
 import static com.google.common.base.Preconditions.checkState;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.collect.Lists;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -449,9 +450,7 @@ public class StateDiffDag {
       final List<Bytes32> hashes,
       final Map<Bytes32, SupernodeReference> references) {
     final List<Bytes32> mismatches = new ArrayList<>();
-    for (int start = 0; start < hashes.size(); start += VERIFY_SUPERNODE_BATCH_SIZE) {
-      final List<Bytes32> batch =
-          hashes.subList(start, Math.min(start + VERIFY_SUPERNODE_BATCH_SIZE, hashes.size()));
+    for (final List<Bytes32> batch : Lists.partition(hashes, VERIFY_SUPERNODE_BATCH_SIZE)) {
       final Map<Bytes32, Bytes> contents = dao.getStateSupernodes(batch);
       for (final Bytes32 hash : batch) {
         final Bytes content = contents.get(hash);
@@ -536,9 +535,8 @@ public class StateDiffDag {
     final List<Map.Entry<Bytes32, Bytes>> deletable =
         nodes.entrySet().stream().filter(node -> !retained.contains(node.getKey())).toList();
     long deletedNodes = 0;
-    for (int start = 0; start < deletable.size(); start += DELETION_BATCH_NODES) {
-      final List<Map.Entry<Bytes32, Bytes>> batch =
-          deletable.subList(start, Math.min(start + DELETION_BATCH_NODES, deletable.size()));
+    for (final List<Map.Entry<Bytes32, Bytes>> batch :
+        Lists.partition(deletable, DELETION_BATCH_NODES)) {
       try (final KvStoreCombinedDao.HotUpdater updater = hotUpdaters.hotUpdater()) {
         final StateDiffDagTransaction transaction = begin(dao, updater);
         for (final Map.Entry<Bytes32, Bytes> node : batch) {
@@ -559,10 +557,7 @@ public class StateDiffDag {
       indexSlots = index.map(ColumnEntry::getKey).toList();
     }
     long deletedIndexEntries = 0;
-    for (int start = 0; start < indexSlots.size(); start += INDEX_DELETION_BATCH_ENTRIES) {
-      final List<UInt64> batch =
-          indexSlots.subList(
-              start, Math.min(start + INDEX_DELETION_BATCH_ENTRIES, indexSlots.size()));
+    for (final List<UInt64> batch : Lists.partition(indexSlots, INDEX_DELETION_BATCH_ENTRIES)) {
       try (final KvStoreCombinedDao.HotUpdater updater = hotUpdaters.hotUpdater()) {
         batch.forEach(updater::deleteStateDiffFinalizedNodeBySlot);
         updater.commit();
