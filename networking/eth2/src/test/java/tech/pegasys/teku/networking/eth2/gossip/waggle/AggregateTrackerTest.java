@@ -848,6 +848,26 @@ class AggregateTrackerTest {
   }
 
   @Test
+  void aRequestTimesOutLaterTheLongerTheChunksHeldAre() {
+    // 3125 bytes per chunk
+    aggregate = network.util.aggregate(SLOT, AGGREGATOR, 200_000, 1);
+    sendPiece(peer1, aggregate, 0, true);
+    announce(peer2, bits(1), 0);
+    announce(peer3, bits(1), 0);
+    assertThat(requestsTo(peer2)).containsExactly(bits(1));
+
+    // REQUEST_TIMEOUT, and 16 microseconds for each of the 3125 bytes of a chunk
+    network.advance(545);
+
+    assertThat(requestsTo(peer3)).isEmpty();
+
+    network.advance(10);
+
+    assertThat(requestsTo(peer3)).containsExactly(bits(1));
+    assertThat(requestsTo(peer2)).hasSize(1);
+  }
+
+  @Test
   void theRequestsMadeOfAPeerThatLeftAreMadeElsewhere() {
     sendPiece(peer1, aggregate, 0, true);
     announce(peer2, bits(1), 0);

@@ -378,6 +378,9 @@ final class TrackedAggregate {
 
   private long pushRetryAt = NEVER;
 
+  /** The length of the longest chunk we hold, kept by {@link #hold} for {@link #requestTimeout}. */
+  private int longestChunkLength;
+
   private PqMeasurement.WaggleTracking measurement = PqMeasurement.WaggleTracking.NOOP;
 
   TrackedAggregate(final AggregateId id, final long now, final Context context) {
@@ -622,15 +625,21 @@ final class TrackedAggregate {
    * {@code REQUEST_TIMEOUT} plus {@code REQUEST_TIMEOUT_PER_BYTE} for every byte of a chunk. The
    * chunks of a proof are equally long but for the last ones, so, as Lighthouse does, the longest
    * chunk we have stands for all; until we have one, chunks count as empty.
+   *
+   * <p>The tracker asks after every event, for every aggregate that lacks chunks, so no chunk is
+   * read here: reading the bytes of a chunk serializes it.
    */
   long requestTimeout() {
-    int chunkLength = 0;
-    for (final ChunkState chunk : chunks) {
-      if (chunk.isValid()) {
-        chunkLength = Math.max(chunkLength, chunk.chunk.getChunk().size());
-      }
-    }
-    return REQUEST_TIMEOUT_MILLIS + (REQUEST_TIMEOUT_MICROS_PER_BYTE * chunkLength) / 1000;
+    return REQUEST_TIMEOUT_MILLIS + (REQUEST_TIMEOUT_MICROS_PER_BYTE * longestChunkLength) / 1000;
+  }
+
+  /** Keeps the chunk at {@code index}, which is valid and which we did not hold. */
+  private void hold(final int index, final ProofChunk chunk) {
+    final ChunkState held = chunks[index];
+    held.chunk = chunk;
+    held.requestedFrom = null;
+    held.requestedAt = NEVER;
+    longestChunkLength = Math.max(longestChunkLength, chunk.getChunk().size());
   }
 
   /**
@@ -642,9 +651,7 @@ final class TrackedAggregate {
       final ProofChunk chunk,
       final Map<NodeId, TopicPeer> topicPeers,
       final long now) {
-    chunks[index].chunk = chunk;
-    chunks[index].requestedFrom = null;
-    chunks[index].requestedAt = NEVER;
+    hold(index, chunk);
     if (firstChunkAt == NEVER) {
       firstChunkAt = now;
     }
@@ -665,9 +672,7 @@ final class TrackedAggregate {
     final List<Integer> added = new ArrayList<>();
     for (int i = 0; i < TOTAL_PROOF_CHUNKS; i++) {
       if (!chunks[i].isValid()) {
-        chunks[i].chunk = proofChunks.get(i);
-        chunks[i].requestedFrom = null;
-        chunks[i].requestedAt = NEVER;
+        hold(i, proofChunks.get(i));
         added.add(i);
       }
     }
