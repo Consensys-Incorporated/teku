@@ -804,7 +804,10 @@ public class AggregateTracker {
     }
     if (piece.getSignedHeader().isEmpty()) {
       // The peer is not at fault: it had reason to believe we hold the header. We get it with the
-      // first chunk of another peer
+      // first chunk of another peer. The peer may leave the header out of what it sends next, so
+      // it is not asked for a request timeout; unlike Lighthouse, it is asked after that, as a Teku
+      // peer sends the header again when asked
+      aggregate.onChunkWithoutHeader(peer, index, now);
       return false;
     }
     if (aggregate.peer(peer).sentUs(index)) {
@@ -968,8 +971,9 @@ public class AggregateTracker {
 
   /**
    * Has the next header among the pieces that waited checked. If none of them carries one, they are
-   * dropped like chunks that arrive with no header while we hold none. The chunk a header arrived
-   * with is valid, as every chunk that waits is.
+   * dropped like chunks that arrive with no header while we hold none: their senders are held, and
+   * the requests they answered forgotten, see {@link TrackedAggregate#onChunkWithoutHeader}. The
+   * chunk a header arrived with is valid, as every chunk that waits is.
    */
   private void verifyNextPendingHeader(
       final TrackedAggregate aggregate, final List<PendingPiece> pending) {
@@ -980,8 +984,12 @@ public class AggregateTracker {
                     piece.signedHeader().isPresent() && !aggregate.peer(piece.peer()).isBanned())
             .findFirst();
     if (next.isEmpty()) {
+      final long now = now();
       pending.forEach(
-          piece -> aggregate.setReceivedFrom(piece.peer(), piece.chunk().getIndex(), false));
+          piece -> {
+            aggregate.setReceivedFrom(piece.peer(), piece.chunk().getIndex(), false);
+            aggregate.onChunkWithoutHeader(piece.peer(), piece.chunk().getIndex(), now);
+          });
       return;
     }
     verifyHeader(
