@@ -16,7 +16,9 @@ package tech.pegasys.teku.networking.eth2.gossip.waggle;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.ANNOUNCE_INTERVAL_MILLIS;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.ANNOUNCE_PEERS;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.PUSH_PEERS;
+import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.PUSH_PHASE_MILLIS;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.REQUEST_DELAY_MILLIS;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.REQUEST_RETRY_DELAY_MILLIS;
 import static tech.pegasys.teku.networking.eth2.gossip.waggle.AggregateTracker.REQUEST_TIMEOUT_MILLIS;
@@ -60,6 +62,14 @@ import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 class AggregateTrackerTest {
   // 100 bytes per chunk
   private static final int PROOF_SIZE = 6_400;
+
+  /**
+   * Past the push phase, and past the interval after the rounds of announcements made at its start,
+   * the one made at once and the one made an interval later of what became valid meanwhile, so that
+   * the next round is made as soon as it is pending.
+   */
+  private static final long PAST_PUSH_PHASE_AND_ROUND =
+      Math.max(PUSH_PHASE_MILLIS, 2 * ANNOUNCE_INTERVAL_MILLIS);
 
   private TrackerTestNetwork network = new TrackerTestNetwork();
   private Node node;
@@ -662,12 +672,101 @@ class AggregateTrackerTest {
   }
 
   @Test
-  void aNewPeerIsToldWhatWeHold() {
+  void aNewPeerIsToldWhatWeHoldByTheNextRound() {
     sendPiece(peer1, aggregate, 0, true);
 
     final NodeId peer4 = addPeer(4);
 
+    // A round was just made, and the next one waits for the interval
+    assertThat(announcementsTo(peer4)).isEmpty();
+
+    network.advance(ANNOUNCE_INTERVAL_MILLIS);
+
     assertThat(announcementsTo(peer4)).containsExactly(bits(0));
+  }
+
+  @Test
+  void aPeerThatSubscribesOnceEveryPeerWasToldIsToldAtOnce() {
+    sendPiece(peer1, aggregate, 0, true);
+    network.advance(ANNOUNCE_INTERVAL_MILLIS);
+
+    final NodeId peer4 = addPeer(4);
+
+    assertThat(announcementsTo(peer4)).containsExactly(bits(0));
+  }
+
+  @Test
+  void publishingTellsAtMostAnnouncePeersPeersAtOnceAndTheOthersByTheRoundsThatFollow() {
+    final List<NodeId> receivers = addPeers(14);
+    // A peer sent us a chunk of the aggregate of our validator, which it got from another node of
+    // ours, and its push phase is over: publishing pushes no chunk
+    sendPiece(peer1, aggregate, 0, true);
+    network.advance(Math.max(PUSH_PHASE_MILLIS, 3 * ANNOUNCE_INTERVAL_MILLIS));
+    final int chunksSent = node.listener.chunksSent;
+
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+
+    assertThat(node.listener.chunksSent).isEqualTo(chunksSent);
+    assertThat(toldAllChunks(receivers)).hasSize(ANNOUNCE_PEERS);
+
+    network.advance(ANNOUNCE_INTERVAL_MILLIS - 1);
+    assertThat(toldAllChunks(receivers)).hasSize(ANNOUNCE_PEERS);
+    network.advance(1);
+    assertThat(toldAllChunks(receivers)).hasSize(2 * ANNOUNCE_PEERS);
+    network.advance(ANNOUNCE_INTERVAL_MILLIS);
+    assertThat(toldAllChunks(receivers)).hasSize(receivers.size());
+
+    // Each of them once
+    network.advance(2 * ANNOUNCE_INTERVAL_MILLIS);
+    assertThat(receivers)
+        .allSatisfy(peer -> assertThat(announcementsTo(peer)).containsOnlyOnce(allChunks()));
+  }
+
+  @Test
+  void publishingMakesNoRoundAheadOfTheInterval() {
+    final List<NodeId> receivers = addPeers(14);
+    sendPiece(peer1, aggregate, 0, true);
+    network.advance(Math.max(PUSH_PHASE_MILLIS, 3 * ANNOUNCE_INTERVAL_MILLIS));
+    // Another chunk becomes valid, and a round of announcements is made just now
+    sendPiece(peer1, aggregate, 1, false);
+    assertThat(receivers.stream().filter(peer -> announcementsTo(peer).contains(bits(0, 1))))
+        .hasSize(ANNOUNCE_PEERS);
+    network.advance(ANNOUNCE_INTERVAL_MILLIS - 1);
+
+    node.tracker.publish(aggregate.signedHeader(), aggregate.proof());
+    network.pump();
+
+    assertThat(toldAllChunks(receivers)).isEmpty();
+
+    // The round is made once the interval passed
+    network.advance(1);
+    assertThat(toldAllChunks(receivers)).hasSize(ANNOUNCE_PEERS);
+  }
+
+  @Test
+  void theTrackerWakesUpForARoundHeldBackAtTheIntervalAndNoLongerOnceEveryPeerIsTold() {
+    final List<NodeId> receivers = addPeers(14);
+    sendPiece(peer1, aggregate, 0, true);
+    final int toldFirst = toldOf(receivers, bits(0)).size();
+    assertThat(toldFirst).isLessThan(receivers.size());
+
+    // Nothing but a wake makes the next round
+    network.advance(ANNOUNCE_INTERVAL_MILLIS - 1);
+    assertThat(toldOf(receivers, bits(0))).hasSize(toldFirst);
+    network.advance(1);
+    assertThat(toldOf(receivers, bits(0))).hasSize(toldFirst + ANNOUNCE_PEERS);
+    network.advance(ANNOUNCE_INTERVAL_MILLIS);
+    assertThat(toldOf(receivers, bits(0))).hasSize(receivers.size());
+
+    // Every peer was told: no wake comes before the next thing to do, which is far off
+    final int asked = network.delaysAskedFor.size();
+    network.advance(4 * ANNOUNCE_INTERVAL_MILLIS);
+    assertThat(network.delaysAskedFor.subList(asked, network.delaysAskedFor.size()))
+        .allSatisfy(
+            delay -> assertThat(delay.toMillis()).isGreaterThan(4 * ANNOUNCE_INTERVAL_MILLIS));
+    assertThat(receivers)
+        .allSatisfy(peer -> assertThat(announcementsTo(peer)).containsOnlyOnce(bits(0)));
   }
 
   @Test
@@ -1345,11 +1444,12 @@ class AggregateTrackerTest {
         peer4, us, subset.id(), Optional.of(network.util.metadata(0, bits(0))), Optional.empty());
     sendPiece(peer2, subset, 1, false);
 
+    // It is served the chunk it asked for, once. Chunk 1 may be pushed to it
     assertThat(
             network.framesTo(peer4).stream()
                 .filter(decoded -> decoded.id().equals(subset.id()))
                 .flatMap(decoded -> decoded.chunkIndex().stream().boxed()))
-        .containsExactly(0);
+        .containsOnlyOnce(0);
     assertThat(node.tracker.getHeldChunks(subset.id())).isEqualTo(bits(0, 1));
     assertThat(node.penalties).isEmpty();
   }
@@ -1876,12 +1976,16 @@ class AggregateTrackerTest {
   }
 
   @Test
-  void aPeerThatMayHaveDroppedTheChunksWeSentItIsToldWhatWeHoldInAnswerToItsAnnouncement() {
+  void aPeerThatMayHaveDroppedTheChunksWeSentItIsToldWhatWeHoldAfterItsAnnouncement() {
     final int refused = publishToPeer1WithTheHeaderFrameRefused();
 
     // It got the chunk we did not send it from another peer. Those we sent it reached it before
     // any header: it holds none of them, and needs to know that we have them to request them
     announce(peer1, bits(refused), 0);
+
+    // By the next round of announcements, not in answer to its own
+    assertThat(announcementsTo(peer1)).isEmpty();
+    network.advance(AggregateTracker.REQUEST_RETRY_DELAY_MILLIS);
 
     assertThat(announcementsTo(peer1)).containsExactly(allChunks());
   }
@@ -1965,7 +2069,7 @@ class AggregateTrackerTest {
     network.disconnect(us, peer2);
     sendPiece(peer1, aggregate, 0, true);
     // Past the push phase peer2 is not pushed the chunk, only told that we hold it
-    network.advance(AggregateTracker.PUSH_PHASE_MILLIS);
+    network.advance(PAST_PUSH_PHASE_AND_ROUND);
     network.connect(us, peer2);
     network.pump();
     assertThat(announcementsTo(peer2)).containsExactly(bits(0));
@@ -1997,7 +2101,7 @@ class AggregateTrackerTest {
     network.disconnect(us, peer2);
     sendPiece(peer1, aggregate, 0, true);
     // Past the push phase peer2 is not pushed the chunk, only told that we hold it
-    network.advance(AggregateTracker.PUSH_PHASE_MILLIS);
+    network.advance(PAST_PUSH_PHASE_AND_ROUND);
     network.connect(us, peer2);
     network.advance(ANNOUNCE_INTERVAL_MILLIS);
     assertThat(announcementsTo(peer2)).containsExactly(bits(0));
@@ -2023,7 +2127,7 @@ class AggregateTrackerTest {
     network.disconnect(us, peer2);
     sendPiece(peer1, aggregate, 0, true);
     // Past the push phase peer2 is not pushed the chunk, only told that we hold it
-    network.advance(AggregateTracker.PUSH_PHASE_MILLIS);
+    network.advance(PAST_PUSH_PHASE_AND_ROUND);
     network.connect(us, peer2);
     network.advance(ANNOUNCE_INTERVAL_MILLIS);
     sendPiece(peer1, aggregate, 1, false);
@@ -2052,7 +2156,7 @@ class AggregateTrackerTest {
   void refusedRequestsToAPeerThatHoldsEveryChunkDoNotHoldBackTheNextAnnouncement() {
     sendPiece(peer1, aggregate, 0, true);
     // Past the push phase a chunk reaches peer3 only as an announcement
-    network.advance(AggregateTracker.PUSH_PHASE_MILLIS);
+    network.advance(PAST_PUSH_PHASE_AND_ROUND);
     assertThat(announcementsTo(peer3)).containsExactly(bits(0));
     // Every request made of peer2, the only peer that announced chunks, is refused
     final AtomicInteger refused = new AtomicInteger();
@@ -2079,7 +2183,7 @@ class AggregateTrackerTest {
   @Test
   void refusedRequestsToAPeerThatKnewWhatWeHoldDoNotHoldBackTheNextAnnouncement() {
     sendPiece(peer1, aggregate, 0, true);
-    network.advance(AggregateTracker.PUSH_PHASE_MILLIS);
+    network.advance(PAST_PUSH_PHASE_AND_ROUND);
     assertThat(announcementsTo(peer2)).containsExactly(bits(0));
     assertThat(announcementsTo(peer3)).containsExactly(bits(0));
     // Every request made of peer2 is refused, each telling it what it was told already
@@ -2150,7 +2254,7 @@ class AggregateTrackerTest {
     IntStream.range(0, 62).forEach(i -> sendPiece(peer1, aggregate, i, i == 0));
     final long held = allChunks() & ~bits(62, 63);
     // Past the push phase peer2 is not pushed the chunks, only told that we hold them
-    network.advance(AggregateTracker.PUSH_PHASE_MILLIS);
+    network.advance(PAST_PUSH_PHASE_AND_ROUND);
     network.connect(us, peer2);
     assertThat(announcementsTo(peer2)).containsExactly(held);
     assertThat(chunksTo(peer2)).isEmpty();
@@ -2515,6 +2619,24 @@ class AggregateTrackerTest {
         .filter(index -> (requested & bits(index)) == 0)
         .findFirst()
         .orElseThrow();
+  }
+
+  /** Our peers, peer1 to peer3 and as many more as it takes to have {@code count}. */
+  private List<NodeId> addPeers(final int count) {
+    final List<NodeId> receivers = new ArrayList<>(List.of(peer1, peer2, peer3));
+    for (int id = 4; id <= count; id++) {
+      receivers.add(addPeer(id));
+    }
+    return receivers;
+  }
+
+  /** The peers told, on its own or along with a chunk, that we have {@code have}. */
+  private List<NodeId> toldOf(final List<NodeId> receivers, final long have) {
+    return receivers.stream().filter(peer -> announcementsTo(peer).contains(have)).toList();
+  }
+
+  private List<NodeId> toldAllChunks(final List<NodeId> receivers) {
+    return toldOf(receivers, allChunks());
   }
 
   private List<Long> announcementsTo(final NodeId peer) {

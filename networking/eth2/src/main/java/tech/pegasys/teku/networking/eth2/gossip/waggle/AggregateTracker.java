@@ -130,9 +130,21 @@ public class AggregateTracker {
   static final long REQUEST_TIMEOUT_MICROS_PER_BYTE = 16;
 
   /**
-   * The longest we hold back the news of a valid chunk, so that one announcement covers several.
+   * How far apart the rounds of announcements of an aggregate are, each telling what we have by
+   * then to at most {@link #ANNOUNCE_PEERS} peers. Holding back the news of a valid chunk lets one
+   * announcement cover several. The first round is made right away if none was made for this long,
+   * so at most this long after a chunk became valid.
    */
   static final long ANNOUNCE_INTERVAL_MILLIS = 50;
+
+  /**
+   * The most peers each round of announcements tells what we have of an aggregate (EIP-8529). The
+   * others are told by the rounds that follow, in turn, see {@link TrackedAggregate#announce}.
+   * Without a limit every valid chunk would be announced to every peer, most of which get it
+   * elsewhere in the meantime. The peers told along with a chunk or a request, and those whose
+   * announcement is omitted, do not count.
+   */
+  static final int ANNOUNCE_PEERS = 6;
 
   /** Lighthouse's wait before requesting again, when a request could not be queued. */
   static final long REQUEST_RETRY_DELAY_MILLIS = 100;
@@ -567,7 +579,7 @@ public class AggregateTracker {
     for (final TrackedAggregate aggregate : aggregates.values()) {
       aggregate.retryPushes(peers, now);
       if (aggregate.isAnnouncementPendingAndDue(now)) {
-        aggregate.flushAnnouncement(peers, now);
+        aggregate.announce(peers, now);
       }
     }
     scheduleWake(now, handledUpTo);
@@ -711,8 +723,10 @@ public class AggregateTracker {
   }
 
   /**
-   * Tells a new peer what we hold, unless it is one that comes back and is known to hold every
-   * chunk, and pushes it the chunks not pushed to enough peers yet.
+   * Leaves a new peer to be told what we hold by the next round of announcements of each aggregate,
+   * unless it is one that comes back and is known to hold every chunk, and pushes it the chunks not
+   * pushed to enough peers yet. That round is made after the event, unless one was made less than
+   * {@code ANNOUNCE_INTERVAL} ago.
    */
   private void onPeerSubscribed(final NodeId peer) {
     if (!subscribed || peers.containsKey(peer)) {
@@ -727,8 +741,8 @@ public class AggregateTracker {
       if (namedAnother(peer, aggregate.getId())) {
         aggregate.banPeer(peer);
       }
-      aggregate.announceTo(peer);
       aggregate.pushChunks(allChunks, peers, now);
+      aggregate.markAnnouncementPending();
     }
     // It may have chunks we lack, as it told us before
     requestsPending.addAll(aggregates.keySet());
@@ -1368,8 +1382,13 @@ public class AggregateTracker {
     publication.admitted();
     publishing = publication;
     aggregate.pushChunks(added, peers, now);
-    // Right away, so that peers request what we do not push to them
-    aggregate.announceToAll(peers);
+    // Tell our peers what we have, so that they request what we do not push to them: the first
+    // round of announcements is made right away, unless one was made less than ANNOUNCE_INTERVAL
+    // ago. The peers it leaves out are told by the rounds that follow
+    aggregate.markAnnouncementPending();
+    if (aggregate.isAnnouncementDue(now)) {
+      aggregate.announce(peers, now);
+    }
     publishing = null;
     publication.returned(Optional.empty());
     listener.onPublished(id);
