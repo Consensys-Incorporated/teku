@@ -36,6 +36,7 @@ import tech.pegasys.teku.reference.phase0.shuffling.ShufflingTestExecutor;
 import tech.pegasys.teku.reference.phase0.slashing_protection_interchange.SlashingProtectionInterchangeTestExecutor;
 import tech.pegasys.teku.reference.phase0.ssz_generic.SszGenericTests;
 import tech.pegasys.teku.reference.phase0.ssz_static.SszTestExecutor;
+import tech.pegasys.teku.reference.pq.PqVectors;
 
 public abstract class Eth2ReferenceTestCase {
 
@@ -121,6 +122,9 @@ public abstract class Eth2ReferenceTestCase {
           .build();
 
   protected void runReferenceTest(final TestDefinition testDefinition) throws Throwable {
+    if (PqVectors.isPq(testDefinition)) {
+      PqVectors.checkRunnable(testDefinition);
+    }
     getExecutorFor(testDefinition).runTest(testDefinition);
   }
 
@@ -136,6 +140,7 @@ public abstract class Eth2ReferenceTestCase {
           case TestFork.ELECTRA -> ELECTRA_TEST_TYPES.get(testDefinition.getTestType());
           case TestFork.FULU -> FULU_TEST_TYPES.get(testDefinition.getTestType());
           case TestFork.GLOAS -> GLOAS_TEST_TYPES.get(testDefinition.getTestType());
+          case TestFork.PQ -> PqVectors.TEST_TYPES.get(testDefinition.getTestType());
           default -> null;
         };
 

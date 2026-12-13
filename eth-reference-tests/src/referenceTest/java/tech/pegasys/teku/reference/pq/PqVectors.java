@@ -1,0 +1,184 @@
+/*
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+
+package tech.pegasys.teku.reference.pq;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import com.google.common.collect.ImmutableMap;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.opentest4j.TestAbortedException;
+import tech.pegasys.teku.ethtests.TestFork;
+import tech.pegasys.teku.ethtests.finder.ReferenceTestRoot;
+import tech.pegasys.teku.ethtests.finder.TestDefinition;
+import tech.pegasys.teku.reference.TestExecutor;
+
+/**
+ * The rules for the PQ vectors, which come from consensus-specs branch {@code pq-orbit} and are
+ * generated locally (see {@code eth-reference-tests/PQ.md}).
+ *
+ * <ul>
+ *   <li>The vectors must come from the pinned commit: every PQ test fails when the vectors'
+ *       directory names no commit or another one.
+ *   <li>A suite Teku does not implement yet is ignored until the step that implements it.
+ *   <li>A known failure is ignored with its reason.
+ * </ul>
+ */
+public class PqVectors {
+
+  static final String SPEC_COMMIT_RESOURCE = "pq-spec-commit";
+  public static final String VECTORS_COMMIT_FILE = "consensus-specs-commit";
+
+  /** Suites Teku runs for PQ: a test type starting with one of these runs. */
+  private static final List<String> RUNNING_SUITES = List.of("ssz_static/");
+
+  /**
+   * Executors for PQ that replace the common ones. Until the PQ schemas are switched on (D9), a new
+   * container is checked here against its {@code ssz_static} vectors with its own schema.
+   */
+  public static final ImmutableMap<String, TestExecutor> TEST_TYPES =
+      ImmutableMap.<String, TestExecutor>builder().build();
+
+  /**
+   * The {@code ssz_static} types whose PQ container Teku does not have yet, each removed by the
+   * step of docs/pq-fast/pq-fast-plan.md that adds it.
+   */
+  static final Set<String> PENDING_SSZ_TYPES =
+      Stream.of(
+              // D1
+              "Validator",
+              "Builder",
+              // D2
+              "ValidatorPreregistration",
+              "BuilderPreregistration",
+              "ValidatorPreregistrationRequest",
+              "ValidatorPreregistrationRequests",
+              "BuilderPreregistrationRequest",
+              "BuilderPreregistrationRequests",
+              "VoluntaryExitRequest",
+              "VoluntaryExitRequests",
+              // D3
+              "ExecutionRequests",
+              "ValidatorPQRegistrationRequest",
+              "ValidatorPQRegistrationRequests",
+              "BuilderPQRegistrationRequest",
+              "BuilderPQRegistrationRequests",
+              // D4
+              "Attestation",
+              "Attestations",
+              "AttesterSlashing",
+              "AttesterSlashings",
+              "IndexedAttestation",
+              "SingleAttestation",
+              "XMSSSignatures",
+              // D5
+              "AttestingSet",
+              "AttestingSetIndices",
+              // D6
+              "BeaconState",
+              // D8
+              "BeaconBlockBody",
+              "BeaconBlock",
+              "SignedBeaconBlock",
+              "SignedBeaconBlockHeader",
+              "ProposerSlashing",
+              "ProposerSlashings",
+              // D9: their XMSS-signed schemas exist (C3, C4) and are switched on with the rest
+              "ExecutionPayloadEnvelope",
+              "SignedExecutionPayloadEnvelope",
+              "SignedExecutionPayloadBid",
+              "SignedProposerPreferences",
+              "PayloadAttestationMessage")
+          .map(type -> "ssz_static/" + type)
+          .collect(Collectors.toUnmodifiableSet());
+
+  /** PQ tests that fail for reasons outside PQ, each with its reason. */
+  private static final Map<String, String> KNOWN_FAILURES = Map.of();
+
+  private static final Map<Path, String> VECTORS_COMMITS = new ConcurrentHashMap<>();
+
+  private PqVectors() {}
+
+  public static boolean isPq(final TestDefinition testDefinition) {
+    return testDefinition.getFork().equals(TestFork.PQ);
+  }
+
+  /**
+   * Checks the vectors' commit, then aborts a test of a suite Teku does not run yet or a known
+   * failure.
+   */
+  public static void checkRunnable(final TestDefinition testDefinition) {
+    checkVectorsCommit(testDefinition);
+    final String testType = testDefinition.getTestType();
+    if (!TEST_TYPES.containsKey(testType)
+        && (RUNNING_SUITES.stream().noneMatch(testType::startsWith)
+            || PENDING_SSZ_TYPES.contains(testType))) {
+      throw new TestAbortedException(
+          "Test " + testDefinition.getDisplayName() + " is not run for PQ yet");
+    }
+    final String knownFailure = KNOWN_FAILURES.get(testDefinition.getDisplayName());
+    if (knownFailure != null) {
+      throw new TestAbortedException(
+          "Test " + testDefinition.getDisplayName() + " is a known failure: " + knownFailure);
+    }
+  }
+
+  static void checkVectorsCommit(final TestDefinition testDefinition) {
+    final String pinned = pinnedCommit();
+    final Path commitFile =
+        ReferenceTestRoot.fromSystemProperties()
+            .getSpecDirectory(testDefinition.getConfigName())
+            .resolveSibling(VECTORS_COMMIT_FILE);
+    final String vectorsCommit = VECTORS_COMMITS.computeIfAbsent(commitFile, PqVectors::readCommit);
+    if (!vectorsCommit.equals(pinned)) {
+      throw new AssertionError(
+          "The PQ vectors must come from consensus-specs commit "
+              + pinned
+              + ", but "
+              + commitFile
+              + (vectorsCommit.isEmpty() ? " is missing" : " names " + vectorsCommit));
+    }
+  }
+
+  static String pinnedCommit() {
+    try (InputStream in = PqVectors.class.getResourceAsStream(SPEC_COMMIT_RESOURCE)) {
+      if (in == null) {
+        throw new IllegalStateException("Resource " + SPEC_COMMIT_RESOURCE + " not found");
+      }
+      return new String(in.readAllBytes(), UTF_8).trim();
+    } catch (final IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  private static String readCommit(final Path commitFile) {
+    if (!Files.isRegularFile(commitFile)) {
+      return "";
+    }
+    try {
+      return Files.readString(commitFile, UTF_8).trim();
+    } catch (final IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+}

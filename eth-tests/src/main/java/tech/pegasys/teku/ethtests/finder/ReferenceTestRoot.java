@@ -83,7 +83,8 @@ public class ReferenceTestRoot {
   @MustBeClosed
   public Stream<Path> listSpecDirectories() throws IOException {
     if (rootDir.isPresent()) {
-      return Files.list(rootDir.get());
+      // Locally generated vectors may sit next to files, such as consensus-specs-commit
+      return Files.list(rootDir.get()).filter(Files::isDirectory);
     }
     return Files.list(archivesDir.orElseThrow())
         .filter(path -> path.getFileName().toString().endsWith(".zip"))

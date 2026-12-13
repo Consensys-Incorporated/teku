@@ -28,6 +28,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tech.pegasys.teku.spec.SpecMilestone;
 
 class ReferenceTestFinderTest {
 
@@ -108,6 +109,32 @@ class ReferenceTestFinderTest {
                 "slashing-protection-interchange",
                 "a.json",
                 ""));
+  }
+
+  @Test
+  void shouldFindPqTestsInALocalDirectory() throws IOException {
+    final Path vectors = tmp.resolve("vectors");
+    final Path testCase =
+        vectors.resolve("minimal/pq/ssz_static/Checkpoint/ssz_random/case_0/serialized.ssz_snappy");
+    Files.createDirectories(testCase.getParent());
+    Files.writeString(testCase, "{}");
+    Files.writeString(vectors.resolve("consensus-specs-commit"), "abc\n");
+
+    final List<TestDefinition> tests;
+    try (Stream<TestDefinition> stream =
+        ReferenceTestFinder.findReferenceTests(ReferenceTestRoot.ofDirectory(vectors))) {
+      tests = stream.toList();
+    }
+
+    assertThat(tests)
+        .extracting(
+            TestDefinition::getFork,
+            TestDefinition::getMilestone,
+            TestDefinition::getConfigName,
+            TestDefinition::getTestType,
+            TestDefinition::getTestName)
+        .containsExactly(
+            tuple("pq", SpecMilestone.PQ, "minimal", "ssz_static/Checkpoint", "ssz_random/case_0"));
   }
 
   @Test
