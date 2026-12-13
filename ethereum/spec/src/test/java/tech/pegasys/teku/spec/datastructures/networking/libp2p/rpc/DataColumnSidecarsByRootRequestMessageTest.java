@@ -58,7 +58,7 @@ class DataColumnSidecarsByRootRequestMessageTest {
 
   @Test
   public void verifyMaxLengthOfContainerIsGreaterOrEqualToMaxRequestDataColumnSidecars() {
-    // TODO: back to getAllMilestonesFrom() once PQ has a spec
+    // TODO: back to getAllMilestonesFrom() once PQ runs its own logic
     final List<SpecMilestone> peerDasMilestones =
         List.copyOf(EnumSet.range(SpecMilestone.FULU, SpecMilestone.HEZE));
 
@@ -77,7 +77,7 @@ class DataColumnSidecarsByRootRequestMessageTest {
 
   @Test
   public void verifyImpossibleToOverflowIntegerWithMaxChunksCount() {
-    // TODO: back to getAllMilestonesFrom() once PQ has a spec
+    // TODO: back to getAllMilestonesFrom() once PQ runs its own logic
     final List<SpecMilestone> peerDasMilestones =
         List.copyOf(EnumSet.range(SpecMilestone.FULU, SpecMilestone.HEZE));
     final UInt64 maxInteger = UInt64.valueOf(Integer.MAX_VALUE);

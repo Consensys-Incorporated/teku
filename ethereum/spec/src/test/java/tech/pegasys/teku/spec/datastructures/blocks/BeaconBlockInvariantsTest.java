@@ -85,7 +85,7 @@ class BeaconBlockInvariantsTest {
   }
 
   static List<Arguments> blocksFromMilestones() {
-    // TODO: back to SpecMilestone.values() once PQ has a spec
+    // TODO: back to SpecMilestone.values() once PQ runs its own logic
     return SpecMilestone.getMilestonesUpTo(SpecMilestone.HEZE).stream()
         .map(milestone -> TestSpecFactory.create(milestone, Eth2Network.MINIMAL))
         .map(DataStructureUtil::new)

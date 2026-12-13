@@ -107,7 +107,7 @@ public abstract class AbstractRpcMethodIntegrationTest {
         checkState(nextSpecMilestone.equals(SpecMilestone.HEZE), "next spec should be heze");
         nextSpec = Optional.of(TestSpecFactory.createMinimalWithHezeForkEpoch(nextSpecEpoch));
       }
-      // TODO: handle PQ once it has a spec
+      // TODO: handle PQ once it runs its own logic
       case HEZE, PQ ->
           throw new RuntimeException("Base spec is already latest supported milestone");
     }
@@ -241,7 +241,7 @@ public abstract class AbstractRpcMethodIntegrationTest {
   public record PeerAndNetwork(Eth2Peer peer, Eth2P2PNetwork network) {}
 
   protected static Stream<Arguments> generateSpecTransitionWithCombinationParams() {
-    // TODO: back to getAllMilestonesFrom() once PQ has a spec
+    // TODO: back to getAllMilestonesFrom() once PQ runs its own logic
     return EnumSet.range(SpecMilestone.ALTAIR, SpecMilestone.HEZE).stream()
         .flatMap(
             milestone -> {
@@ -255,13 +255,13 @@ public abstract class AbstractRpcMethodIntegrationTest {
   }
 
   protected static Stream<Arguments> generateSpecTransition() {
-    // TODO: back to getAllMilestonesFrom() once PQ has a spec
+    // TODO: back to getAllMilestonesFrom() once PQ runs its own logic
     return EnumSet.range(SpecMilestone.ALTAIR, SpecMilestone.HEZE).stream()
         .map(milestone -> Arguments.of(milestone.getPreviousMilestone(), milestone));
   }
 
   protected static Stream<Arguments> generateSpec() {
-    // TODO: back to SpecMilestone.values() once PQ has a spec
+    // TODO: back to SpecMilestone.values() once PQ runs its own logic
     return EnumSet.range(SpecMilestone.PHASE0, SpecMilestone.HEZE).stream().map(Arguments::of);
   }
 

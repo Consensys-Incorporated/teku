@@ -56,7 +56,7 @@ class BlobSidecarsByRootRequestMessageTest {
 
   @Test
   public void verifyMaxLengthOfContainerIsMaxRequestBlobSidecarsOfTheMilestone() {
-    // TODO: back to getAllMilestonesFrom() once PQ has a spec
+    // TODO: back to getAllMilestonesFrom() once PQ runs its own logic
     final List<SpecMilestone> shardingMilestones =
         List.copyOf(EnumSet.range(SpecMilestone.DENEB, SpecMilestone.HEZE));
 

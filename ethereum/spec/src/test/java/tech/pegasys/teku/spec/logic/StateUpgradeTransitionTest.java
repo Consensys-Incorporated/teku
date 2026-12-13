@@ -52,7 +52,8 @@ import tech.pegasys.teku.spec.datastructures.util.DepositGenerator;
       SpecMilestone.ELECTRA,
       SpecMilestone.FULU,
       SpecMilestone.GLOAS,
-      SpecMilestone.HEZE
+      SpecMilestone.HEZE,
+      SpecMilestone.PQ
     },
     doNotGenerateSpec = true)
 public class StateUpgradeTransitionTest {
@@ -113,8 +114,12 @@ public class StateUpgradeTransitionTest {
             afterBeaconStateClass = BeaconStateGloas.class;
             yield TestSpecFactory.createMinimalWithHezeForkEpoch(milestoneTransitionEpoch);
           }
-          // TODO: handle PQ once it has a spec
-          case PQ -> throw new IllegalArgumentException("PQ is an unsupported milestone");
+          case PQ -> {
+            // Heze's state, until PQ has its own
+            beforeBeaconStateClass = BeaconStateGloas.class;
+            afterBeaconStateClass = BeaconStateGloas.class;
+            yield TestSpecFactory.createMinimalWithPqForkEpoch(milestoneTransitionEpoch);
+          }
         };
 
     genesis = createGenesis(spec);

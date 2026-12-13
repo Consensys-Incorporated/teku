@@ -71,7 +71,7 @@ public class BlobSidecarsByRootListenerValidatingProxyTest {
           case FULU -> TestSpecFactory.createMinimalWithFuluForkEpoch(currentForkEpoch);
           case GLOAS -> TestSpecFactory.createMinimalWithGloasForkEpoch(currentForkEpoch);
           case HEZE -> TestSpecFactory.createMinimalWithHezeForkEpoch(currentForkEpoch);
-          // TODO: handle PQ once it has a spec
+          // TODO: handle PQ once it runs its own logic
           case PQ -> throw new IllegalArgumentException("PQ is an unsupported milestone");
         };
     dataStructureUtil = new DataStructureUtil(spec);

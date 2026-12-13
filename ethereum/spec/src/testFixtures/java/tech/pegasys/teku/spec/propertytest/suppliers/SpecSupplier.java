@@ -32,7 +32,7 @@ public class SpecSupplier implements ArbitrarySupplier<Spec> {
   }
 
   public SpecSupplier(final SpecMilestone minimumSpecMilestone) {
-    // TODO: back to getHighestMilestone() once PQ has a spec
+    // TODO: back to getHighestMilestone() once PQ runs its own logic
     this(minimumSpecMilestone, SpecMilestone.HEZE);
   }
 

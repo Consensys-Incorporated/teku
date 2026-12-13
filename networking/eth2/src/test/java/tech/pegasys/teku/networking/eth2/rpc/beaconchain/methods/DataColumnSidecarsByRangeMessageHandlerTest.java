@@ -111,7 +111,7 @@ public class DataColumnSidecarsByRangeMessageHandlerTest {
   public void setUp(final TestSpecInvocationContextProvider.SpecContext specContext) {
     final Spec spec =
         switch (specContext.getSpecMilestone()) {
-          // TODO: handle PQ once it has a spec
+          // TODO: handle PQ once it runs its own logic
           case PHASE0, ALTAIR, BELLATRIX, CAPELLA, DENEB, ELECTRA, PQ ->
               throw new IllegalArgumentException("Milestone is not supported");
           case FULU -> TestSpecFactory.createMinimalWithFuluForkEpoch(currentForkEpoch);
