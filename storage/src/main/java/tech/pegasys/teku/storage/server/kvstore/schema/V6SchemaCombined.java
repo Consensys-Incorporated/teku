@@ -75,6 +75,7 @@ public abstract class V6SchemaCombined implements SchemaCombined {
   // Large opaque values, kept in RocksDB blob files when the blob DB is enabled.
   // Not 10 or 11: the light client bootstrap and sync committee columns. Not 12: with the V4
   // finalized offset of 0 the hot blob sidecar column is finalizedOffset + 12.
+  // V4 hot and finalized columns live in separate stores, so their IDs may overlap.
   private static final KvStoreColumn<Bytes32, Bytes> STATE_DIFF_NODE_PAYLOADS =
       KvStoreColumn.create(14, BYTES32_SERIALIZER, BYTES_SERIALIZER, true);
   private static final KvStoreColumn<Bytes32, Bytes> STATE_DIFF_NODE_REFS =
