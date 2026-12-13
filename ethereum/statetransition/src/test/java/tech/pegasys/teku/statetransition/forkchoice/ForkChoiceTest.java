@@ -535,6 +535,36 @@ class ForkChoiceTest {
   }
 
   @Test
+  void onBlock_shouldNotReportProposerSignatureFailureWhenSignatureInBlockBodyIsInvalid() {
+    final UInt64 blockSlot = UInt64.valueOf(2);
+    chainBuilder.generateBlockAtSlot(ONE);
+    final Attestation validAttestation =
+        chainBuilder.streamValidAttestationsForBlockAtSlot(blockSlot).findFirst().orElseThrow();
+    final Attestation badlySignedAttestation =
+        validAttestation
+            .getSchema()
+            .create(
+                validAttestation.getAggregationBits(),
+                validAttestation.getData(),
+                dataStructureUtil.randomSignature());
+    // the proposer signs the block containing the bad attestation, so its own signature is valid
+    final SignedBlockAndState blockAndState =
+        chainBuilder.generateBlockAtSlot(
+            blockSlot, BlockOptions.create().addAttestation(badlySignedAttestation));
+    importBlock(chainBuilder.getBlockAndStateAtSlot(ONE));
+    storageSystem.chainUpdater().advanceCurrentSlotToAtLeast(blockSlot);
+
+    final SafeFuture<BlockImportResult> result =
+        forkChoice.onBlock(
+            blockAndState.getBlock(), Optional.empty(), blockBroadcastValidator, executionLayer);
+
+    assertBlockImportFailure(result, FailureReason.FAILED_STATE_TRANSITION);
+    assertThat(safeJoin(result).getFailureCause().orElseThrow())
+        .isNotInstanceOf(BlockSignatureVerificationException.class)
+        .hasMessageContaining("Batch signature verification failed");
+  }
+
+  @Test
   void onBlock_consensusValidationShouldReturnRegardlessExecutionPayloadValidation() {
     setupWithSpec(TestSpecFactory.createMinimalDeneb());
     final SignedBlockAndState blockAndState = chainBuilder.generateBlockAtSlot(ONE);

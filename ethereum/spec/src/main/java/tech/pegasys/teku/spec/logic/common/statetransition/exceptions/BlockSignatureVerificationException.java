@@ -13,7 +13,10 @@
 
 package tech.pegasys.teku.spec.logic.common.statetransition.exceptions;
 
-/** A block failed because one of its signatures, possibly the proposer's, did not verify. */
+/**
+ * The proposer signature of a block did not verify. It is not part of the block root, so this does
+ * not prove that the block with that root is invalid.
+ */
 public class BlockSignatureVerificationException extends StateTransitionException {
 
   public BlockSignatureVerificationException(final String message) {

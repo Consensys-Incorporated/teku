@@ -205,8 +205,8 @@ public class BatchImporter {
   }
 
   private SingleImportResult toSingleImportResult(final BlockImportResult result) {
-    // A bad signature does not prove the block is invalid: the proposer signature is not part of
-    // the block root, so batches linking to that root may still be the honest chain.
+    // A bad proposer signature does not prove the block is invalid: it is not part of the block
+    // root, so batches linking to that root may still be the honest chain.
     final boolean blockInvalid =
         (result.getFailureReason() == BlockImportResult.FailureReason.FAILED_STATE_TRANSITION
                 && !(result.getFailureCause().orElse(null)
