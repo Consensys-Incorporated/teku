@@ -33,7 +33,6 @@ import tech.pegasys.teku.networking.p2p.peer.DisconnectReason;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
-import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.BlockSignatureVerificationException;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayloadImportResult;
 import tech.pegasys.teku.statetransition.blobs.BlockBlobSidecarsTrackersPool;
@@ -138,9 +137,7 @@ public class BatchImporter {
         batch,
         lastImportResult.failureReason(),
         lastImportResult.failureCause().orElse(null));
-    return lastImportResult.blockInvalid()
-        ? BatchImportResult.INVALID_BLOCK
-        : BatchImportResult.IMPORT_FAILED;
+    return BatchImportResult.IMPORT_FAILED;
   }
 
   private SafeFuture<SingleImportResult> importBlock(
@@ -205,19 +202,10 @@ public class BatchImporter {
   }
 
   private SingleImportResult toSingleImportResult(final BlockImportResult result) {
-    // A bad proposer signature does not prove the block is invalid: it is not part of the block
-    // root, so batches linking to that root may still be the honest chain.
-    final boolean blockInvalid =
-        (result.getFailureReason() == BlockImportResult.FailureReason.FAILED_STATE_TRANSITION
-                && !(result.getFailureCause().orElse(null)
-                    instanceof BlockSignatureVerificationException))
-            || result.getFailureReason()
-                == BlockImportResult.FailureReason.DESCENDANT_OF_INVALID_BLOCK;
     return new SingleImportResult(
         result.isSuccessful(),
         result.hasFailedExecutingExecutionPayload(),
         result.isDataNotAvailable(),
-        blockInvalid,
         result.getFailureReason() == BlockImportResult.FailureReason.INTERNAL_ERROR,
         Optional.ofNullable(result.getFailureReason()).map(Enum::name).orElse(null),
         result.getFailureCause());
@@ -228,7 +216,6 @@ public class BatchImporter {
         result.isSuccessful(),
         result.hasFailedExecution(),
         result.isDataNotAvailable(),
-        false,
         result.getFailureReason() == ExecutionPayloadImportResult.FailureReason.INTERNAL_ERROR,
         Optional.ofNullable(result.getFailureReason()).map(Enum::name).orElse(null),
         result.getFailureCause());
@@ -421,7 +408,6 @@ public class BatchImporter {
       boolean isSuccessful,
       boolean failedPayloadExecution,
       boolean dataNotAvailable,
-      boolean blockInvalid,
       boolean internalError,
       String failureReason,
       Optional<Throwable> failureCause) {}
@@ -429,13 +415,12 @@ public class BatchImporter {
   public enum BatchImportResult {
     IMPORTED_ALL_BLOCKS,
     IMPORT_FAILED,
-    INVALID_BLOCK,
     IMPORT_ERRORED,
     EXECUTION_CLIENT_OFFLINE,
     DATA_NOT_AVAILABLE;
 
     public boolean isFailure() {
-      return this == IMPORT_FAILED || this == INVALID_BLOCK;
+      return this == IMPORT_FAILED;
     }
   }
 }

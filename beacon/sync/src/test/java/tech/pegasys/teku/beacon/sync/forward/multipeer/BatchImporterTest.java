@@ -46,7 +46,6 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
-import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.BlockSignatureVerificationException;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayloadImportResult;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
@@ -213,39 +212,8 @@ class BatchImporterTest {
 
     importResult2.complete(
         BlockImportResult.failedStateTransition(new Exception("Naughty block!")));
-    assertThat(result).isCompletedWithValue(BatchImportResult.INVALID_BLOCK);
+    assertThat(result).isCompletedWithValue(BatchImportResult.IMPORT_FAILED);
     verifyNoMoreInteractions(blockImporter);
-  }
-
-  @Test
-  void shouldNotReportInvalidBlockWhenBlockDoesNotDescendFromFinalized() {
-    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(1);
-    when(batch.getBlocks()).thenReturn(List.of(block));
-    when(blockImporter.importBlock(block))
-        .thenReturn(SafeFuture.completedFuture(BlockImportResult.FAILED_INVALID_ANCESTRY));
-
-    final SafeFuture<BatchImportResult> result = importer.importBatch(batch);
-    asyncRunner.executeQueuedActions();
-
-    // a valid block on a fork we finalized past fails the same way, so it proves nothing invalid
-    assertThat(result).isCompletedWithValue(BatchImportResult.IMPORT_FAILED);
-  }
-
-  @Test
-  void shouldNotReportInvalidBlockWhenBlockSignatureIsInvalid() {
-    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(1);
-    when(batch.getBlocks()).thenReturn(List.of(block));
-    when(blockImporter.importBlock(block))
-        .thenReturn(
-            SafeFuture.completedFuture(
-                BlockImportResult.failedStateTransition(
-                    new BlockSignatureVerificationException("Bad signature"))));
-
-    final SafeFuture<BatchImportResult> result = importer.importBatch(batch);
-    asyncRunner.executeQueuedActions();
-
-    // the proposer signature is not in the block root, so later batches may be the honest chain
-    assertThat(result).isCompletedWithValue(BatchImportResult.IMPORT_FAILED);
   }
 
   @Test

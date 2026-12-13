@@ -150,9 +150,9 @@ public class EventThreadOnlyBatch implements Batch {
   }
 
   @Override
-  public void markAsImportErrored() {
+  public void discardWithoutPenalty() {
     eventThread.checkOnEventThread();
-    delegate.markAsImportErrored();
+    delegate.discardWithoutPenalty();
   }
 
   @Override

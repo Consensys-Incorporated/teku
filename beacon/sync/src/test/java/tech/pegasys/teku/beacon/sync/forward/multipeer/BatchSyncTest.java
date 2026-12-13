@@ -26,7 +26,6 @@ import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.beacon.sync.forward.multipeer.BatchImporter.BatchImportResult.EXECUTION_CLIENT_OFFLINE;
 import static tech.pegasys.teku.beacon.sync.forward.multipeer.BatchImporter.BatchImportResult.IMPORTED_ALL_BLOCKS;
 import static tech.pegasys.teku.beacon.sync.forward.multipeer.BatchImporter.BatchImportResult.IMPORT_FAILED;
-import static tech.pegasys.teku.beacon.sync.forward.multipeer.BatchImporter.BatchImportResult.INVALID_BLOCK;
 import static tech.pegasys.teku.beacon.sync.forward.multipeer.batches.BatchAssert.assertThatBatch;
 import static tech.pegasys.teku.beacon.sync.forward.multipeer.chains.TargetChainTestUtil.chainWith;
 import static tech.pegasys.teku.infrastructure.async.SafeFuture.completedFuture;
@@ -1182,26 +1181,31 @@ class BatchSyncTest {
   }
 
   @Test
-  void shouldMarkFollowingBatchesInvalidWhenImportedBatchContainsInvalidBlock() {
+  void shouldRedownloadEmptyFollowingBatchWithoutPenaltyWhenImportFails() {
     assertThat(sync.syncToChain(targetChain)).isNotDone();
 
     final Batch batch0 = batches.get(0);
-    final Batch batch1 = batches.get(1);
+    final Batch emptyBatch = batches.get(1);
     final Batch batch2 = batches.get(2);
 
     batches.receiveBlocks(batch0, chainBuilder.generateBlockAtSlot(1).getBlock());
-    batches.receiveBlocks(batch1, chainBuilder.generateBlockAtSlot(BATCH_SIZE.plus(1)).getBlock());
+    batches.receiveBlocks(emptyBatch);
     batches.receiveBlocks(
         batch2, chainBuilder.generateBlockAtSlot(BATCH_SIZE.times(2).plus(1)).getBlock());
+    assertThatBatch(emptyBatch).isConfirmedAsEmpty();
 
-    batches.getImportResult(batch0).complete(INVALID_BLOCK);
+    batches.getImportResult(batch0).complete(IMPORT_FAILED);
 
-    // batches 1 and 2 build on a provably invalid block, so their peers are penalised as invalid
     batches.assertMarkedInvalid(batch0);
-    batches.assertMarkedInvalid(batch1);
-    batches.assertNotMarkedContested(batch1);
-    batches.assertMarkedInvalid(batch2);
-    batches.assertNotMarkedContested(batch2);
+    // The empty batch's peer served nothing that built on the failed batch
+    batches.assertNotMarkedInvalid(emptyBatch);
+    batches.assertNotMarkedContested(emptyBatch);
+    // But the batches that confirmed it as empty are gone, so it is requested again
+    assertThatBatch(emptyBatch).isNotConfirmed();
+    assertThatBatch(emptyBatch).isAwaitingBlocks();
+    // And the batch after it, which does contain blocks, only gets a small penalty
+    batches.assertNotMarkedInvalid(batch2);
+    batches.assertMarkedContested(batch2);
   }
 
   @Test

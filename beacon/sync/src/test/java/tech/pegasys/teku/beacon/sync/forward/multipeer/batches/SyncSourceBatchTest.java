@@ -1245,24 +1245,24 @@ public class SyncSourceBatchTest {
   }
 
   @Test
-  void markAsImportErrored_shouldNotPenalizeSource() {
+  void discardWithoutPenalty_shouldNotPenalizeSource() {
     final Batch batch = createBatch(5, 10);
     batch.requestMoreBlocks(() -> {});
     receiveBlocks(batch, dataStructureUtil.randomSignedBeaconBlock(14));
 
-    batch.markAsImportErrored();
+    batch.discardWithoutPenalty();
 
     verifyNoInteractions(conflictResolutionStrategy);
   }
 
   @Test
-  void markAsImportErrored_shouldDiscardCurrentStateAndRerequestFromNewlySelectedSource() {
+  void discardWithoutPenalty_shouldDiscardCurrentStateAndRerequestFromNewlySelectedSource() {
     final Batch batch = createBatch(5, 10);
     batch.requestMoreBlocks(() -> {});
     receiveBlocks(batch, dataStructureUtil.randomSignedBeaconBlock(14));
     assertThatBatch(batch).isComplete();
 
-    batch.markAsImportErrored();
+    batch.discardWithoutPenalty();
 
     assertThatBatch(batch).isNotComplete();
     assertThatBatch(batch).isEmpty();

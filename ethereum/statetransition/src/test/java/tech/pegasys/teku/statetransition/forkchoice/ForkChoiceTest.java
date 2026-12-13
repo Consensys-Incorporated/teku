@@ -91,7 +91,6 @@ import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.blocks.MinimalBeaconBlockSummary;
-import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodyGloas;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodySchemaGloas;
@@ -129,7 +128,6 @@ import tech.pegasys.teku.spec.logic.common.block.BlockProcessor;
 import tech.pegasys.teku.spec.logic.common.statetransition.availability.AvailabilityChecker;
 import tech.pegasys.teku.spec.logic.common.statetransition.availability.AvailabilityCheckerFactory;
 import tech.pegasys.teku.spec.logic.common.statetransition.availability.DataAndValidationResult;
-import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.BlockSignatureVerificationException;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.StateTransitionException;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult.FailureReason;
@@ -514,54 +512,6 @@ class ForkChoiceTest {
             eq(FailureReason.FAILED_STATE_TRANSITION.toString()),
             eq(Optional.of(blockException)));
     verify(blockBroadcastValidator, never()).onConsensusValidationSucceeded();
-  }
-
-  @Test
-  void onBlock_shouldReportSignatureFailureWhenProposerSignatureIsInvalid() {
-    final SignedBlockAndState blockAndState = chainBuilder.generateBlockAtSlot(ONE);
-    // same message, so same root as the valid block: only the signature is bad
-    final SignedBeaconBlock badlySignedBlock =
-        SignedBeaconBlock.create(
-            spec, blockAndState.getBlock().getMessage(), dataStructureUtil.randomSignature());
-    storageSystem.chainUpdater().advanceCurrentSlotToAtLeast(ONE);
-
-    final SafeFuture<BlockImportResult> result =
-        forkChoice.onBlock(
-            badlySignedBlock, Optional.empty(), blockBroadcastValidator, executionLayer);
-
-    assertBlockImportFailure(result, FailureReason.FAILED_STATE_TRANSITION);
-    assertThat(safeJoin(result).getFailureCause())
-        .containsInstanceOf(BlockSignatureVerificationException.class);
-  }
-
-  @Test
-  void onBlock_shouldNotReportProposerSignatureFailureWhenSignatureInBlockBodyIsInvalid() {
-    final UInt64 blockSlot = UInt64.valueOf(2);
-    chainBuilder.generateBlockAtSlot(ONE);
-    final Attestation validAttestation =
-        chainBuilder.streamValidAttestationsForBlockAtSlot(blockSlot).findFirst().orElseThrow();
-    final Attestation badlySignedAttestation =
-        validAttestation
-            .getSchema()
-            .create(
-                validAttestation.getAggregationBits(),
-                validAttestation.getData(),
-                dataStructureUtil.randomSignature());
-    // the proposer signs the block containing the bad attestation, so its own signature is valid
-    final SignedBlockAndState blockAndState =
-        chainBuilder.generateBlockAtSlot(
-            blockSlot, BlockOptions.create().addAttestation(badlySignedAttestation));
-    importBlock(chainBuilder.getBlockAndStateAtSlot(ONE));
-    storageSystem.chainUpdater().advanceCurrentSlotToAtLeast(blockSlot);
-
-    final SafeFuture<BlockImportResult> result =
-        forkChoice.onBlock(
-            blockAndState.getBlock(), Optional.empty(), blockBroadcastValidator, executionLayer);
-
-    assertBlockImportFailure(result, FailureReason.FAILED_STATE_TRANSITION);
-    assertThat(safeJoin(result).getFailureCause().orElseThrow())
-        .isNotInstanceOf(BlockSignatureVerificationException.class)
-        .hasMessageContaining("Batch signature verification failed");
   }
 
   @Test

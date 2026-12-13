@@ -70,7 +70,6 @@ import tech.pegasys.teku.spec.logic.common.operations.validation.OperationValida
 import tech.pegasys.teku.spec.logic.common.statetransition.blockvalidator.BatchSignatureVerifier;
 import tech.pegasys.teku.spec.logic.common.statetransition.blockvalidator.BlockValidationResult;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.BlockProcessingException;
-import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.BlockSignatureVerificationException;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.StateTransitionException;
 import tech.pegasys.teku.spec.logic.common.util.AttestationUtil;
 import tech.pegasys.teku.spec.logic.common.util.BeaconStateUtil;
@@ -144,13 +143,8 @@ public abstract class AbstractBlockProcessor implements BlockProcessor {
             signatureVerifier,
             payloadExecutor);
     if (!signatureVerifier.batchVerify()) {
-      final String failureMessage =
-          "Batch signature verification failed for block " + signedBlock.toLogString();
-      if (!verifyBlockSignature(blockSlotState, signedBlock, BLSSignatureVerifier.SIMPLE)
-          .isValid()) {
-        throw new BlockSignatureVerificationException(failureMessage);
-      }
-      throw new StateTransitionException(failureMessage);
+      throw new StateTransitionException(
+          "Batch signature verification failed for block " + signedBlock.toLogString());
     }
     return result;
   }

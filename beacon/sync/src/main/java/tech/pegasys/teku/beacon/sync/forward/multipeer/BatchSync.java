@@ -511,29 +511,31 @@ public class BatchSync implements Sync {
     }
 
     if (result.isFailure() || result == BatchImportResult.IMPORT_ERRORED) {
-      // The imported batch failed. If a block in it is itself invalid, batches chained after it
-      // build on a provably invalid block, which an honest peer would never have. Otherwise the
-      // failure may come from data only the imported batch's peer supplied (sidecars, payload
-      // envelopes), so the chained batches' peers are not proven at fault: discard them with a
-      // small penalty. If the import errored locally, no peer is at fault, so every chained batch,
-      // the imported one included, is discarded without a penalty, leaving the followers confirmed
-      // would let them import ahead of the re-downloaded batch and fail on an unknown parent.
+      // The imported batch failed, so its peer is penalised. The peers of the batches chained after
+      // it only served blocks that linked to what we had, so those batches are discarded with at
+      // most a small penalty. If the import errored locally, no peer is at fault, so every chained
+      // batch, the imported one included, is discarded without a penalty. Leaving the followers
+      // confirmed would let them import ahead of the re-downloaded batch and fail on an unknown
+      // parent.
+      // An empty batch built on nothing, so its peer is never at fault, but it was only confirmed
+      // empty by the batches around it, so it has to be re-downloaded too.
       for (Batch batch : activeBatches.batchesAfterInclusive(importedBatch)) {
         if (!batch.isFirstBlockConfirmed()) {
           break;
         }
-        if (result == BatchImportResult.IMPORT_ERRORED) {
-          LOG.debug("Discarding batch {} without penalty because an import errored", batch);
-          batch.markAsImportErrored();
+        if (result == BatchImportResult.IMPORT_ERRORED || batch.isEmpty()) {
+          LOG.debug(
+              "Discarding batch {} without penalty because the import result ({}) does not implicate its peer",
+              batch,
+              result);
+          batch.discardWithoutPenalty();
         } else if (batch.equals(importedBatch)) {
           LOG.debug("Marking batch {} as invalid because it failed to import", batch);
           batch.markAsInvalid();
-        } else if (result == BatchImportResult.INVALID_BLOCK) {
-          LOG.debug("Marking batch {} as invalid because it extends from an invalid block", batch);
-          batch.markAsInvalid();
         } else {
           LOG.debug(
-              "Marking batch {} as contested because it extends from an invalid block", batch);
+              "Marking batch {} as contested because it extends from a batch that failed to import",
+              batch);
           batch.markAsContested();
         }
       }

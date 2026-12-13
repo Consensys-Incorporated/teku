@@ -234,7 +234,7 @@ public class SyncSourceBatch implements Batch {
   }
 
   @Override
-  public void markAsImportErrored() {
+  public void discardWithoutPenalty() {
     currentSyncSource = Optional.empty();
     reset();
   }

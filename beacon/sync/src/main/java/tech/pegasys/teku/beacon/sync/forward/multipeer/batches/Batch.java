@@ -78,7 +78,7 @@ public interface Batch {
 
   void markAsContested();
 
-  void markAsImportErrored();
+  void discardWithoutPenalty();
 
   /**
    * Record that this batch was left out of a contested set even though the next batch failed to
