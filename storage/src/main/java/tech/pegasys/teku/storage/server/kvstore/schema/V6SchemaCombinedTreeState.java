@@ -221,7 +221,7 @@ public class V6SchemaCombinedTreeState extends V6SchemaCombined implements Schem
         .put("LAST_DATA_COLUMN_SLOT_PRUNED", getVariableLastDataColumnSidecarPrunedSlot())
         .put("LAST_DATA_COLUMN_SLOT_ARCHIVED", getVariableLastDataColumnSidecarArchivedSlot())
         .put("STATE_DIFF_MODE", getVariableStateDiffMode())
-        .put("STATE_DIFF_WINDOW_START", getVariableStateDiffWindowStart())
+        .put("STATE_DIFF_DRAINING", getVariableStateDiffDraining())
         .build();
   }
 
@@ -263,7 +263,10 @@ public class V6SchemaCombinedTreeState extends V6SchemaCombined implements Schem
             getBestLightClientUpdateSignatureBlockRootsByPeriod())
         .put("LIGHT_CLIENT_BOOTSTRAPS_BY_SLOT", getLightClientBootstrapsBySlot())
         .put("LIGHT_CLIENT_SYNC_COMMITTEES_BY_PERIOD", getLightClientSyncCommitteesByPeriod())
-        .put("STATE_DIFF_NODES", getColumnStateDiffNodes())
+        .put("STATE_DIFF_NODE_META", getColumnStateDiffNodeMeta())
+        .put("STATE_DIFF_NODE_PAYLOADS", getColumnStateDiffNodePayloads())
+        .put("STATE_DIFF_NODE_REFS", getColumnStateDiffNodeRefs())
+        .put("STATE_DIFF_FINALIZED_NODES_BY_SLOT", getColumnStateDiffFinalizedNodesBySlot())
         .put("STATE_SUPERNODES", getColumnStateSupernodes())
         .put("STATE_SUPERNODE_REFCOUNTS", getColumnStateSupernodeRefCounts())
         .build();
