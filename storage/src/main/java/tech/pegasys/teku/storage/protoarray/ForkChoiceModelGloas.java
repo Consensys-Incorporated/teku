@@ -421,7 +421,14 @@ class ForkChoiceModelGloas implements ForkChoiceModel {
 
     final Optional<UInt64> blockSlot =
         protoArray.getNode(maybeBaseNode.get()).map(ProtoNode::getBlockSlot);
-    if (blockSlot.isPresent() && voteSlot.isLessThanOrEqualTo(blockSlot.get())) {
+    // Spec mapping: get_supported_node(store, message)
+    // A pre-Gloas block only has a BASE node (the spec's PENDING node), which every vote for the
+    // block supports whatever its slot or payload hint. Resolving such a vote to a FULL or EMPTY
+    // variant that was never created would drop it, and would leave weight credited before the
+    // fork on the block after the validator has moved its vote.
+    if (blockSlot.isPresent()
+        && (voteSlot.isLessThanOrEqualTo(blockSlot.get())
+            || blockSlot.get().isLessThan(firstGloasSlot))) {
       return maybeBaseNode;
     }
     if (payloadPresent) {
