@@ -64,6 +64,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.fulu.Bea
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
+import tech.pegasys.teku.spec.datastructures.state.versions.gloas.BuilderGloas;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 import tech.pegasys.teku.spec.datastructures.type.SszSignature;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateAccessorsGloas;
@@ -470,7 +471,7 @@ class GloasStateUpgradeTest {
         continue;
       }
       builders.add(
-          new Builder(
+          new BuilderGloas(
               pubkey,
               PAYLOAD_BUILDER_VERSION,
               Eth1Address.fromBytes(deposit.getWithdrawalCredentials().slice(12)),
