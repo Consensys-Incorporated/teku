@@ -4,7 +4,8 @@
   "required" : [ "index", "message" ],
   "properties" : {
     "index" : {
-      "type" : "number"
+      "type" : "number",
+      "description" : "Index of item in the request list that caused the error"
     },
     "message" : {
       "type" : "string"

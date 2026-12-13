@@ -26,7 +26,12 @@ public record SubmitDataError(UInt64 index, String message) {
         .name("SubmitDataError")
         .initializer(SubmitDataErrorBuilder::new)
         .finisher(SubmitDataErrorBuilder::build)
-        .withField("index", RAW_UINT64_TYPE, SubmitDataError::index, SubmitDataErrorBuilder::index)
+        .withField(
+            "index",
+            RAW_UINT64_TYPE.withDescription(
+                "Index of item in the request list that caused the error"),
+            SubmitDataError::index,
+            SubmitDataErrorBuilder::index)
         .withField(
             "message", STRING_TYPE, SubmitDataError::message, SubmitDataErrorBuilder::message)
         .build();
