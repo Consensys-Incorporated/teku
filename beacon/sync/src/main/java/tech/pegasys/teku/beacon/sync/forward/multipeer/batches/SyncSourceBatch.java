@@ -394,6 +394,12 @@ public class SyncSourceBatch implements Batch {
 
     awaitingBlocks = false;
 
+    if (currentSyncSource.isEmpty()) {
+      // The batch was reset while this request was in progress. The response only covers what was
+      // missing at the time, so ignore it and let the whole range be requested again.
+      return;
+    }
+
     if (!validateNewBlocks(newBlocks, lastBlock)) {
       markAsInvalid();
       return;

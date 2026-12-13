@@ -293,6 +293,26 @@ class BatchSyncTest {
   }
 
   @Test
+  void shouldNotContestFollowingBatchBecauseOfResponseRequestedBeforeReset() {
+    final SignedBeaconBlock block5 = chainBuilder.generateBlockAtSlot(5).getBlock();
+    final SignedBeaconBlock block50 = chainBuilder.generateBlockAtSlot(50).getBlock();
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch0 = batches.get(0);
+    final Batch batch1 = batches.get(1);
+    // batch0 is confirmed by batch1 while the request for the rest of its range is in progress
+    batches.receiveBlocks(batch0, block5);
+    batches.receiveBlocks(batch1, block50);
+    batches.getImportResult(batch0).completeExceptionally(new RuntimeException("Import blew up"));
+
+    // There are no more blocks after block5, but that doesn't mean the discarded batch0 is empty
+    batches.receiveBlocks(batch0);
+    batches.receiveBlocks(batch1, block50);
+
+    batches.assertNotMarkedContested(batch1);
+  }
+
+  @Test
   void shouldNotImportPreviousBatchWhenBoundaryParentExecutionPayloadIsMissing() {
     final UInt64 gloasForkEpoch = UInt64.valueOf(1000);
     final Spec gloasSpec =
@@ -875,13 +895,13 @@ class BatchSyncTest {
 
     for (int i = 0; i < BatchSync.MAX_EXONERATIONS; i++) {
       batches.receiveBlocks(
-          batch2, dataStructureUtil.randomSignedBeaconBlock(batch2.getFirstSlot()));
+          batch2, dataStructureUtil.randomSignedBeaconBlock(batch2.getLastSlot()));
       batches.receiveBlocks(batch1);
       batches.assertMarkedContested(batch2);
       batches.assertNotMarkedContested(batch0);
     }
 
-    batches.receiveBlocks(batch2, dataStructureUtil.randomSignedBeaconBlock(batch2.getFirstSlot()));
+    batches.receiveBlocks(batch2, dataStructureUtil.randomSignedBeaconBlock(batch2.getLastSlot()));
     batches.receiveBlocks(batch1);
 
     batches.assertMarkedContested(batch0);

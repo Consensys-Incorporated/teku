@@ -1273,6 +1273,30 @@ public class SyncSourceBatchTest {
   }
 
   @Test
+  void shouldIgnoreResponseToRequestMadeBeforeBatchWasReset() {
+    final Batch batch = createBatch(5, 10);
+    final SignedBeaconBlock firstBlock = dataStructureUtil.randomSignedBeaconBlock(6);
+    batch.requestMoreBlocks(() -> {});
+    receiveBlocks(batch, firstBlock);
+    final Runnable callback = mock(Runnable.class);
+    batch.requestMoreBlocks(callback);
+
+    batch.discardWithoutPenalty();
+    // The rest of the range arrives, but the blocks before it are gone
+    receiveBlocks(batch, dataStructureUtil.randomSignedBeaconBlock(14, firstBlock.getRoot()));
+
+    assertThatBatch(batch).isEmpty();
+    assertThatBatch(batch).isNotComplete();
+    assertThatBatch(batch).isNotAwaitingBlocks();
+    verify(callback).run();
+    verifyNoInteractions(conflictResolutionStrategy);
+
+    // So the whole range is requested again
+    batch.requestMoreBlocks(() -> {});
+    getSyncSource(batch).assertRequestedBlocks(5, 10);
+  }
+
+  @Test
   void markInvalid_shouldNotThrowWhenSourceIsAbsent() {
     final Batch batch = createBatch(0, 1);
     syncSources.put(batch, new ArrayList<>());
