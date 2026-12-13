@@ -78,6 +78,10 @@ public interface SpecConfig extends NetworkingSpecConfig {
 
   UInt64 getHezeForkEpoch();
 
+  Bytes4 getPqForkVersion();
+
+  UInt64 getPqForkEpoch();
+
   // Config: Time parameters
   int getSecondsPerSlot();
 
@@ -245,6 +249,10 @@ public interface SpecConfig extends NetworkingSpecConfig {
   }
 
   default Optional<SpecConfigHeze> toVersionHeze() {
+    return Optional.empty();
+  }
+
+  default Optional<SpecConfigPq> toVersionPq() {
     return Optional.empty();
   }
 

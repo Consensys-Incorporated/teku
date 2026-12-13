@@ -6,6 +6,7 @@ dependencies {
 	api project(':infrastructure:collections')
 	api project(':infrastructure:ssz')
 	api project(':infrastructure:kzg')
+	api project(':infrastructure:xmss')
 
 	implementation 'com.google.errorprone:error_prone_annotations'
 	implementation 'com.fasterxml.jackson.core:jackson-databind'

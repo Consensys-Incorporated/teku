@@ -74,7 +74,9 @@ public class MiscHelpers {
 
   // compute_fork_version
   public Bytes4 computeForkVersion(final UInt64 epoch) {
-    if (epoch.isGreaterThanOrEqualTo(specConfig.getHezeForkEpoch())) {
+    if (epoch.isGreaterThanOrEqualTo(specConfig.getPqForkEpoch())) {
+      return specConfig.getPqForkVersion();
+    } else if (epoch.isGreaterThanOrEqualTo(specConfig.getHezeForkEpoch())) {
       return specConfig.getHezeForkVersion();
     } else if (epoch.isGreaterThanOrEqualTo(specConfig.getGloasForkEpoch())) {
       return specConfig.getGloasForkVersion();

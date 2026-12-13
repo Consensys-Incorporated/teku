@@ -458,8 +458,10 @@ public class SpecMilestoneTest {
   }
 
   @Test
-  void pqHasNoForkUntilAConfigCarriesIt() {
-    assertThat(SpecMilestone.getForkVersion(PHASE0_SPEC_CONFIG, PQ)).isEmpty();
-    assertThat(SpecMilestone.getForkEpoch(PHASE0_SPEC_CONFIG, PQ)).isEmpty();
+  void pqForkComesFromAPqConfig() {
+    final SpecConfig pqConfig =
+        SpecConfigLoader.loadConfig(Eth2Network.MINIMAL.configName()).specConfig();
+    assertThat(SpecMilestone.getForkVersion(pqConfig, PQ)).contains(pqConfig.getPqForkVersion());
+    assertThat(SpecMilestone.getForkEpoch(pqConfig, PQ)).contains(pqConfig.getPqForkEpoch());
   }
 }

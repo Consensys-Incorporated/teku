@@ -1,0 +1,52 @@
+/*
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+
+package tech.pegasys.teku.spec.constants;
+
+import java.nio.charset.StandardCharsets;
+import org.apache.tuweni.bytes.Bytes;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+
+public class PqConstants {
+  // XMSS
+  public static final int XMSS_SIGNATURE_SIZE = 1894;
+  public static final int XMSS_PUBKEY_SIZE = 36;
+
+  // Incentivization weights, over IncentivizationWeights.WEIGHT_DENOMINATOR (unchanged at 64)
+  public static final UInt64 TIMELY_SOURCE_WEIGHT = UInt64.valueOf(15);
+  public static final UInt64 TIMELY_TARGET_WEIGHT = UInt64.valueOf(26);
+  public static final UInt64 TIMELY_HEAD_WEIGHT = UInt64.valueOf(15);
+  public static final UInt64 SYNC_REWARD_WEIGHT = UInt64.ZERO;
+  public static final UInt64 PROPOSER_WEIGHT = UInt64.valueOf(8);
+
+  // VRF
+  public static final int VRF_TREE_DEPTH = 32;
+  public static final int VRF_NODE_SIZE = 36;
+  public static final Bytes VRF_LEAF_DOMAIN =
+      Bytes.wrap("VRF_LEAF".getBytes(StandardCharsets.US_ASCII));
+
+  // Deposits: a deposit's key field is this prefix and the XMSS key
+  public static final Bytes XMSS_DEPOSIT_PREFIX = Bytes.wrap(new byte[12]);
+
+  // Legacy domains
+  public static final Bytes LEGACY_XMSS_PUBKEY_DOMAIN = Bytes.of(0x00);
+  public static final Bytes LEGACY_VRF_ROOT_DOMAIN = Bytes.of(0x01);
+
+  // Validator guide
+  public static final Bytes VRF_SECRET_DOMAIN =
+      Bytes.wrap("VRF_SECRET".getBytes(StandardCharsets.US_ASCII));
+  public static final int VRF_SECRET_BATCH_SIZE = 1024;
+  public static final UInt64 XMSS_KEY_LEAVES = UInt64.valueOf(1L << 32);
+
+  private PqConstants() {}
+}
