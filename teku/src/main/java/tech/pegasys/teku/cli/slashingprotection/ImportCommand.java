@@ -29,6 +29,7 @@ import tech.pegasys.teku.cli.options.ValidatorClientDataOptions;
 import tech.pegasys.teku.cli.util.SlashingProtectionCommandUtils;
 import tech.pegasys.teku.data.SlashingProtectionImporter;
 import tech.pegasys.teku.infrastructure.logging.SubCommandLogger;
+import tech.pegasys.teku.spec.networks.Eth2Network;
 
 @CommandLine.Command(
     name = "import",
@@ -58,11 +59,18 @@ public class ImportCommand implements Callable<Integer> {
   private String fromFileName = Strings.EMPTY;
 
   @CommandLine.Option(
+      names = {"-n", "--network"},
+      paramLabel = "<NETWORK>",
+      description =
+          "Destination network. Defaults to mainnet when neither network nor root is supplied.")
+  private String network;
+
+  @CommandLine.Option(
       names = "--genesis-validators-root",
       paramLabel = "<BYTES32>",
       description =
-          "Genesis validators root of the destination network (from /eth/v1/beacon/genesis).",
-      required = true,
+          "Genesis validators root of the destination network, from /eth/v1/beacon/genesis. "
+              + "Required for networks without a known root. Must match --network if both are set.",
       converter = Bytes32Converter.class)
   private Bytes32 genesisValidatorsRoot;
 
@@ -71,10 +79,41 @@ public class ImportCommand implements Callable<Integer> {
     final Path slashProtectionPath =
         SlashingProtectionCommandUtils.getSlashingProtectionPath(dataOptions);
     final File importFile = new File(fromFileName);
-    verifyImportFileExists(importFile);
+    final String destination = network == null ? Eth2Network.MAINNET.configName() : network;
+    final Optional<Eth2Network> knownNetwork = Eth2Network.fromStringLenient(destination);
+    final Optional<Bytes32> networkRoot = knownNetwork.flatMap(Eth2Network::genesisValidatorsRoot);
+    if (genesisValidatorsRoot == null && networkRoot.isEmpty()) {
+      SUB_COMMAND_LOG.error(
+          (knownNetwork.isEmpty() ? "Unknown network " : "No known genesis validators root for ")
+              + destination
+              + ". Supply --genesis-validators-root.");
+      return 1;
+    }
+    if (network != null
+        && genesisValidatorsRoot != null
+        && networkRoot.isPresent()
+        && !networkRoot.get().equals(genesisValidatorsRoot)) {
+      SUB_COMMAND_LOG.error(
+          "--genesis-validators-root does not match --network "
+              + network
+              + " (expected "
+              + networkRoot.get()
+              + ").");
+      return 1;
+    }
+    final Bytes32 expectedRoot =
+        genesisValidatorsRoot == null ? networkRoot.orElseThrow() : genesisValidatorsRoot;
+
+    final Optional<String> pathError =
+        verifyImportFileExists(importFile)
+            .or(() -> prepareOutputPath(slashProtectionPath.toFile()));
+    if (pathError.isPresent()) {
+      SUB_COMMAND_LOG.error(pathError.get());
+      return 1;
+    }
 
     final SlashingProtectionImporter importer =
-        new SlashingProtectionImporter(slashProtectionPath, genesisValidatorsRoot);
+        new SlashingProtectionImporter(slashProtectionPath, expectedRoot);
 
     try {
       SUB_COMMAND_LOG.display("Reading slashing protection data from: " + importFile);
@@ -90,7 +129,6 @@ public class ImportCommand implements Callable<Integer> {
       return 1;
     }
 
-    prepareOutputPath(slashProtectionPath.toFile());
     SUB_COMMAND_LOG.display("Writing slashing protection data to: " + slashProtectionPath);
     return updateLocalRecords(importer, SUB_COMMAND_LOG) ? 0 : 1;
   }
@@ -111,19 +149,20 @@ public class ImportCommand implements Callable<Integer> {
     return false;
   }
 
-  private void verifyImportFileExists(final File importFile) {
+  private Optional<String> verifyImportFileExists(final File importFile) {
     if (!importFile.exists() || !importFile.isFile() || !importFile.canRead()) {
-      SUB_COMMAND_LOG.exit(1, "Cannot open " + importFile.toString() + " for reading.");
+      return Optional.of("Cannot open " + importFile + " for reading.");
     }
+    return Optional.empty();
   }
 
-  private void prepareOutputPath(final File outputPath) {
+  private Optional<String> prepareOutputPath(final File outputPath) {
     if (!outputPath.exists() && !outputPath.mkdirs()) {
-      SUB_COMMAND_LOG.exit(
-          1, "Failed to create path to store slashing protection data " + outputPath);
+      return Optional.of("Failed to create path to store slashing protection data " + outputPath);
     }
     if (!outputPath.isDirectory() || !outputPath.canWrite()) {
-      SUB_COMMAND_LOG.exit(1, "Path " + outputPath + " is not a directory or can't be written to.");
+      return Optional.of("Path " + outputPath + " is not a directory or can't be written to.");
     }
+    return Optional.empty();
   }
 }

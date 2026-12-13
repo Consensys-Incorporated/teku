@@ -7,7 +7,7 @@
 ## Unreleased Changes
 
 ### Breaking Changes
-- `teku slashing-protection import` now requires `--genesis-validators-root` to check that the interchange belongs to the destination network. Use `data.genesis_validators_root` from that network's `GET /eth/v1/beacon/genesis` response.
+- `teku slashing-protection import` now rejects interchanges from another network. Set the destination network with `--network`, or with `--genesis-validators-root` (`data.genesis_validators_root` from that network's `GET /eth/v1/beacon/genesis` response) for networks Teku has no known root for. Without either option the destination network is mainnet.
 
 ### Additions and Improvements
 - The light client server is now enabled by default. Use `--Xlight-client-server-enabled=false` to disable it. [#11811](https://github.com/Consensys-Incorporated/teku/pull/11811)

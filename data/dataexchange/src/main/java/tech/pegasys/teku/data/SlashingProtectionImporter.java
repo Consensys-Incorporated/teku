@@ -60,7 +60,9 @@ public class SlashingProtectionImporter {
   }
 
   public Optional<String> initialise(final File inputFile) throws IOException {
-    return initialise(new FileInputStream(inputFile));
+    try (final InputStream inputStream = new FileInputStream(inputFile)) {
+      return initialise(inputStream);
+    }
   }
 
   public Optional<String> initialise(final InputStream inputStream) throws IOException {
@@ -210,14 +212,12 @@ public class SlashingProtectionImporter {
         return Optional.of("unable to load existing record.");
       }
     }
+    // initialise() rejected interchanges from another network, so the expected root also covers
+    // interchanges that have no root
     if (existingRecord.isPresent()
         && existingRecord.get().genesisValidatorsRoot().isPresent()
-        && metadata.genesisValidatorsRoot().isPresent()
-        && metadata
-                .genesisValidatorsRoot()
-                .get()
-                .compareTo(existingRecord.get().genesisValidatorsRoot().get())
-            != 0) {
+        && !expectedGenesisValidatorsRoot.equals(
+            existingRecord.get().genesisValidatorsRoot().get())) {
       statusConsumer.accept(
           "Validator "
               + hexValidatorPubkey
@@ -225,16 +225,11 @@ public class SlashingProtectionImporter {
       return Optional.of("Genesis validators root did not match what was expected.");
     }
 
-    // Keep the existing root if the import data has none, or the wrong chain check would be lost
-    final Optional<Bytes32> existingGenesisValidatorsRoot =
-        existingRecord.flatMap(ValidatorSigningRecord::genesisValidatorsRoot);
-    final Optional<Bytes32> genesisValidatorsRoot =
-        metadata.genesisValidatorsRoot().or(() -> existingGenesisValidatorsRoot);
     try {
       syncDataAccessor.syncedWrite(
           outputFile,
           signingHistory
-              .toValidatorSigningRecord(existingRecord, genesisValidatorsRoot.orElse(null))
+              .toValidatorSigningRecord(existingRecord, expectedGenesisValidatorsRoot)
               .toBytes());
     } catch (IOException e) {
       statusConsumer.accept("Validator " + hexValidatorPubkey + " was not updated.");

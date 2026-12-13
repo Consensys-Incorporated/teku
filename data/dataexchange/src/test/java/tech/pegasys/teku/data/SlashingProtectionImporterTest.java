@@ -111,7 +111,7 @@ public class SlashingProtectionImporterTest {
     final SlashingProtectionExporter exporter = new SlashingProtectionExporter(tempDir);
     final File ruleFile = usingResourceFile("slashProtection.yml", tempDir);
     final Optional<String> exportError = exporter.readSlashProtectionFile(ruleFile, LOG::debug);
-    final String originalFileContent = Files.readString(ruleFile.toPath());
+    final ValidatorSigningRecord originalRecord = loadSigningRecord(ruleFile);
     assertThat(exportError).isEmpty();
 
     assertThat(Files.exists(ruleFile.toPath())).isTrue();
@@ -121,13 +121,22 @@ public class SlashingProtectionImporterTest {
     assertThat(Files.exists(exportedFile)).isTrue();
     assertThat(Files.exists(ruleFile.toPath())).isFalse();
 
-    SlashingProtectionImporter importer = new SlashingProtectionImporter(tempDir, GENESIS_ROOT);
-    importer.initialise(new File(exportedFile.toString()));
+    final SlashingProtectionImporter importer =
+        new SlashingProtectionImporter(tempDir, GENESIS_ROOT);
+    assertThat(importer.initialise(new File(exportedFile.toString()))).isEmpty();
     final Map<BLSPublicKey, String> errors = importer.updateLocalRecords((__) -> {});
     assertThat(errors).isEmpty();
     assertThat(Files.exists(ruleFile.toPath())).isTrue();
 
-    assertThat(originalFileContent).isEqualTo(Files.readString(ruleFile.toPath()));
+    // The export has no genesis validators root, so the import adds the expected one
+    assertThat(originalRecord.genesisValidatorsRoot()).isEmpty();
+    assertThat(loadSigningRecord(ruleFile))
+        .isEqualTo(
+            new ValidatorSigningRecord(
+                Optional.of(GENESIS_ROOT),
+                originalRecord.blockSlot(),
+                originalRecord.attestationSourceEpoch(),
+                originalRecord.attestationTargetEpoch()));
   }
 
   @Test
@@ -176,6 +185,44 @@ public class SlashingProtectionImporterTest {
         .isEqualTo(
             new ValidatorSigningRecord(
                 initialRecord.genesisValidatorsRoot(), repairedSlot, repairedEpoch, repairedEpoch));
+  }
+
+  @Test
+  void shouldWriteExpectedGenesisValidatorsRootWhenInterchangeHasNone(@TempDir final Path tempDir)
+      throws IOException {
+    final Path importFile = tempDir.resolve("import.json");
+    Files.writeString(importFile, rootlessInterchangeJson(signingHistoryJson(publicKey, "3", "4")));
+
+    final SlashingProtectionImporter importer =
+        new SlashingProtectionImporter(tempDir, GENESIS_ROOT);
+    assertThat(importer.initialise(importFile.toFile())).isEmpty();
+    assertThat(importer.updateLocalRecords(__ -> {})).isEmpty();
+
+    assertThat(loadSigningRecord(tempDir.resolve(pubkey + ".yml").toFile()))
+        .isEqualTo(
+            new ValidatorSigningRecord(
+                Optional.of(GENESIS_ROOT), UInt64.ZERO, UInt64.valueOf(3), UInt64.valueOf(4)));
+  }
+
+  @Test
+  void shouldRejectInterchangeWithNoRootForExistingRecordFromAnotherNetwork(
+      @TempDir final Path tempDir) throws IOException {
+    final Path recordFile = tempDir.resolve(pubkey + ".yml");
+    final ValidatorSigningRecord existingRecord =
+        new ValidatorSigningRecord(
+            Optional.of(Bytes32.ZERO), UInt64.valueOf(5), UInt64.ONE, UInt64.valueOf(2));
+    Files.write(recordFile, existingRecord.toBytes().toArrayUnsafe());
+    final Path importFile = tempDir.resolve("import.json");
+    Files.writeString(importFile, rootlessInterchangeJson(signingHistoryJson(publicKey, "3", "4")));
+
+    final SlashingProtectionImporter importer =
+        new SlashingProtectionImporter(tempDir, GENESIS_ROOT);
+    assertThat(importer.initialise(importFile.toFile())).isEmpty();
+
+    assertThat(importer.updateLocalRecords(__ -> {}))
+        .containsExactly(
+            Map.entry(publicKey, "Genesis validators root did not match what was expected."));
+    assertThat(loadSigningRecord(recordFile.toFile())).isEqualTo(existingRecord);
   }
 
   @Test
@@ -407,6 +454,12 @@ public class SlashingProtectionImporterTest {
         + "]}";
   }
 
+  private static String rootlessInterchangeJson(final String... signingHistories) {
+    return "{\"metadata\":{\"interchange_format_version\":\"5\"},\"data\":["
+        + String.join(",", signingHistories)
+        + "]}";
+  }
+
   private static String signingHistoryJson(
       final BLSPublicKey publicKey, final String sourceEpoch, final String targetEpoch) {
     return signingHistoryJson(publicKey, List.of(Map.entry(sourceEpoch, targetEpoch)));
@@ -441,7 +494,8 @@ public class SlashingProtectionImporterTest {
 
   private String loadAndGetErrorText(final String resourceFile, final Path tempDir)
       throws URISyntaxException, IOException {
-    SlashingProtectionImporter importer = new SlashingProtectionImporter(tempDir, GENESIS_ROOT);
+    final SlashingProtectionImporter importer =
+        new SlashingProtectionImporter(tempDir, GENESIS_ROOT);
 
     final Optional<String> errorString =
         importer.initialise(new File(Resources.getResource(resourceFile).toURI()));

@@ -20,10 +20,12 @@ import java.io.UncheckedIOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Optional;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
+import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.data.SlashingProtectionImporter;
 import tech.pegasys.teku.data.slashinginterchange.SlashingProtectionInterchangeFormat;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
@@ -78,11 +80,17 @@ public class SlashingProtectionInterchangeTestExecutor implements TestExecutor {
       final SlashingProtectionImporter importer,
       final LocalSlashingProtector slashingProtector,
       final Bytes32 genesisValidatorsRoot) {
-    final boolean imported = importInterchange(importer, step.interchange());
-    if (step.shouldSucceed() && step.containsSlashableData() && !imported) {
-      return false;
+    final Optional<String> initialiseError = initialise(importer, step.interchange());
+    if (step.shouldSucceed()) {
+      assertThat(initialiseError).isEmpty();
+      final Map<BLSPublicKey, String> importErrors = updateLocalRecords(importer);
+      if (step.containsSlashableData() && !importErrors.isEmpty()) {
+        return false;
+      }
+      assertThat(importErrors).isEmpty();
+    } else if (initialiseError.isEmpty()) {
+      assertThat(updateLocalRecords(importer)).isNotEmpty();
     }
-    assertThat(imported).isEqualTo(step.shouldSucceed());
     step.blocks()
         .forEach(
             block ->
@@ -103,7 +111,7 @@ public class SlashingProtectionInterchangeTestExecutor implements TestExecutor {
     return true;
   }
 
-  private boolean importInterchange(
+  private Optional<String> initialise(
       final SlashingProtectionImporter importer,
       final SlashingProtectionInterchangeFormat interchange) {
     try {
@@ -115,14 +123,15 @@ public class SlashingProtectionInterchangeTestExecutor implements TestExecutor {
       final Optional<String> initialiseError = importer.initialise(importFile.toFile());
       // cleanup
       Files.delete(importFile);
-      if (initialiseError.isPresent()) {
-        LOG.info("Import rejected: {}", initialiseError.get());
-        return false;
-      }
+      initialiseError.ifPresent(error -> LOG.info("Import rejected: {}", error));
+      return initialiseError;
     } catch (IOException ex) {
       throw new UncheckedIOException(ex);
     }
-    return importer.updateLocalRecords(status -> LOG.info("Import status: " + status)).isEmpty();
+  }
+
+  private Map<BLSPublicKey, String> updateLocalRecords(final SlashingProtectionImporter importer) {
+    return importer.updateLocalRecords(status -> LOG.info("Import status: " + status));
   }
 
   private void deleteDirectory(final Path dir) {
