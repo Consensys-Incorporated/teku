@@ -253,14 +253,14 @@ class BatchSyncTest {
 
   @Test
   void shouldRedownloadBatchesWithoutPenaltyWhenImportErrors() {
-    final SignedBlockAndState block5 = chainBuilder.generateBlockAtSlot(5);
-    final SignedBlockAndState block26 = chainBuilder.generateBlockAtSlot(26);
+    final SignedBlockAndState block25 = chainBuilder.generateBlockAtSlot(25);
+    final SignedBlockAndState block50 = chainBuilder.generateBlockAtSlot(50);
     final SafeFuture<SyncResult> syncResult = sync.syncToChain(targetChain);
 
     final Batch batch0 = batches.get(0);
     final Batch batch1 = batches.get(1);
-    batches.receiveBlocks(batch0, block5.getBlock());
-    batches.receiveBlocks(batch1, block26.getBlock());
+    batches.receiveBlocks(batch0, block25.getBlock());
+    batches.receiveBlocks(batch1, block50.getBlock());
     final SafeFuture<BatchImportResult> importResult = batches.getImportResult(batch0);
 
     importResult.completeExceptionally(new RuntimeException("Import blew up"));
@@ -271,16 +271,24 @@ class BatchSyncTest {
     batches.assertNotMarkedInvalid(batch1);
     batches.assertNotMarkedContested(batch1);
 
-    // But the data of both batches is discarded and requested again
+    // But the data of both batches is discarded
     assertThatBatch(batch0).isEmpty();
-    assertThatBatch(batch0).isAwaitingBlocks();
     assertThatBatch(batch1).isEmpty();
+
+    // And only requested again after a pause, so a persistent local error isn't retried constantly
+    timeProvider.advanceTimeBySeconds(4);
+    asyncRunner.executeDueActions();
+    assertThatBatch(batch0).isNotAwaitingBlocks();
+    assertThatBatch(batch1).isNotAwaitingBlocks();
+    timeProvider.advanceTimeBySeconds(1);
+    asyncRunner.executeDueActions();
+    assertThatBatch(batch0).isAwaitingBlocks();
     assertThatBatch(batch1).isAwaitingBlocks();
     assertThat(syncResult).isNotDone();
 
     // And the importing state was released so the re-requested batch can be imported again
-    batches.receiveBlocks(batch0, block5.getBlock());
-    batches.receiveBlocks(batch1, block26.getBlock());
+    batches.receiveBlocks(batch0, block25.getBlock());
+    batches.receiveBlocks(batch1, block50.getBlock());
     verify(batchImporter, times(2)).importBatch(batches.getEventThreadOnlyBatch(batch0));
   }
 

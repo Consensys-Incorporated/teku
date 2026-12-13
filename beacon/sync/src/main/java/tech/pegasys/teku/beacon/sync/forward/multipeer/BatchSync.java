@@ -45,7 +45,7 @@ import tech.pegasys.teku.storage.client.RecentChainData;
 /** Manages the sync process to reach a finalized chain. */
 public class BatchSync implements Sync {
   private static final Logger LOG = LogManager.getLogger();
-  private static final Duration PAUSE_ON_SERVICE_OFFLINE_OR_DAS_CHECK = Duration.ofSeconds(5);
+  private static final Duration PAUSE_BEFORE_RETRYING_IMPORT = Duration.ofSeconds(5);
   // How many times an anchored batch can be left out of a contested set before it is contested
   // too.
   static final int MAX_EXONERATIONS = 3;
@@ -542,6 +542,11 @@ public class BatchSync implements Sync {
           batch.markAsContested();
         }
       }
+      if (result == BatchImportResult.IMPORT_ERRORED) {
+        // No peer is penalised, so nothing else slows down retrying if the local error persists
+        progressSyncAfterPause();
+        return;
+      }
     } else if (result == BatchImportResult.EXECUTION_CLIENT_OFFLINE
         || result == BatchImportResult.DATA_NOT_AVAILABLE) {
       if (!scheduledProgressSync) {
@@ -550,18 +555,8 @@ public class BatchSync implements Sync {
             importedBatch.getFirstSlot(),
             importedBatch.getLastSlot(),
             result);
-        asyncRunner
-            .runAfterDelay(
-                () ->
-                    eventThread.execute(
-                        () -> {
-                          scheduledProgressSync = false;
-                          progressSync();
-                        }),
-                PAUSE_ON_SERVICE_OFFLINE_OR_DAS_CHECK)
-            .finishStackTrace();
-        scheduledProgressSync = true;
       }
+      progressSyncAfterPause();
       return;
     } else {
       // Everything prior to this batch must already exist on our chain so we can drop them all
@@ -573,6 +568,23 @@ public class BatchSync implements Sync {
       LOG.trace("Marking sync to {} as complete", targetChain);
       syncResult.complete(SyncResult.COMPLETE);
     }
+  }
+
+  private void progressSyncAfterPause() {
+    if (scheduledProgressSync) {
+      return;
+    }
+    asyncRunner
+        .runAfterDelay(
+            () ->
+                eventThread.execute(
+                    () -> {
+                      scheduledProgressSync = false;
+                      progressSync();
+                    }),
+            PAUSE_BEFORE_RETRYING_IMPORT)
+        .finishStackTrace();
+    scheduledProgressSync = true;
   }
 
   private Boolean isCurrentlyImportingBatch(final Batch importedBatch) {
