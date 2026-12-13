@@ -45,6 +45,7 @@ import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashingSchema;
 import tech.pegasys.teku.spec.datastructures.operations.SingleAttestationSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.IndexedAttestationPqSchema;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSetSchema;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
@@ -148,6 +149,13 @@ public class PqVectors {
               "ssz_static/XMSSSignatures",
               new SszTestExecutor<>(
                   schemas -> AttestationPqSchema.xmssSignaturesSchema(config(schemas))))
+          .put(
+              "ssz_static/AttestingSet",
+              new SszTestExecutor<>(schemas -> new AttestingSetSchema(config(schemas))))
+          .put(
+              "ssz_static/AttestingSetIndices",
+              new SszTestExecutor<>(
+                  schemas -> new AttestingSetSchema(config(schemas)).getIndicesSchema()))
           .build();
 
   /**
@@ -156,9 +164,6 @@ public class PqVectors {
    */
   static final Set<String> PENDING_SSZ_TYPES =
       Stream.of(
-              // D5
-              "AttestingSet",
-              "AttestingSetIndices",
               // D6
               "BeaconState",
               // D8

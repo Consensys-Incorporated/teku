@@ -25,8 +25,16 @@ public class PayloadTimelinessCommitteeWindowSchema
     extends AbstractSszVectorSchema<SszUInt64Vector, SszVector<SszUInt64Vector>> {
 
   public PayloadTimelinessCommitteeWindowSchema(final SpecConfigGloas config) {
+    this(config, config.getPayloadTimelinessCommitteeSize());
+  }
+
+  /**
+   * @param ptcSize the size of a committee: {@code PTC_SIZE} up to Heze, {@code PTC_SIZE_PQ} from
+   *     PQ
+   */
+  public PayloadTimelinessCommitteeWindowSchema(final SpecConfigGloas config, final int ptcSize) {
     super(
-        SszUInt64VectorSchema.create(config.getPayloadTimelinessCommitteeSize()),
+        SszUInt64VectorSchema.create(ptcSize),
         (long) (2 + config.getMinSeedLookahead()) * config.getSlotsPerEpoch());
   }
 
