@@ -23,10 +23,15 @@ public class AttesterSlashingSchema
     extends ContainerSchema2<AttesterSlashing, IndexedAttestation, IndexedAttestation> {
 
   public AttesterSlashingSchema(final String containerName, final SchemaRegistry schemaRegistry) {
+    this(containerName, schemaRegistry.get(INDEXED_ATTESTATION_SCHEMA));
+  }
+
+  public AttesterSlashingSchema(
+      final String containerName, final IndexedAttestationSchema indexedAttestationSchema) {
     super(
         containerName,
-        namedSchema("attestation_1", schemaRegistry.get(INDEXED_ATTESTATION_SCHEMA)),
-        namedSchema("attestation_2", schemaRegistry.get(INDEXED_ATTESTATION_SCHEMA)));
+        namedSchema("attestation_1", indexedAttestationSchema),
+        namedSchema("attestation_2", indexedAttestationSchema));
   }
 
   @Override

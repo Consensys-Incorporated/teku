@@ -13,14 +13,22 @@
 
 package tech.pegasys.teku.spec.datastructures.operations;
 
+import java.util.List;
 import tech.pegasys.teku.bls.BLSSignature;
+import tech.pegasys.teku.infrastructure.ssz.SszData;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszUInt64List;
 import tech.pegasys.teku.infrastructure.ssz.containers.Container3;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.spec.datastructures.type.SszSignature;
+import tech.pegasys.teku.spec.datastructures.type.SszSignatures;
+import tech.pegasys.teku.xmss.XmssSignature;
 
+/**
+ * An indexed attestation. Its signature is one BLS aggregate up to Heze and, from PQ, the leanXMSS
+ * signatures of its attesters in index order, as its schema says.
+ */
 public class IndexedAttestation
-    extends Container3<IndexedAttestation, SszUInt64List, AttestationData, SszSignature> {
+    extends Container3<IndexedAttestation, SszUInt64List, AttestationData, SszData> {
 
   IndexedAttestation(final IndexedAttestationSchema type, final TreeNode backingNode) {
     super(type, backingNode);
@@ -32,6 +40,18 @@ public class IndexedAttestation
       final AttestationData data,
       final BLSSignature signature) {
     super(schema, attestingIndices, data, new SszSignature(signature));
+  }
+
+  IndexedAttestation(
+      final IndexedAttestationSchema schema,
+      final SszUInt64List attestingIndices,
+      final AttestationData data,
+      final List<XmssSignature> signatures) {
+    super(
+        schema,
+        attestingIndices,
+        data,
+        SszSignatures.toSszXmssSignatures(schema.getXmssSignaturesSchema(), signatures));
   }
 
   @Override
@@ -47,7 +67,23 @@ public class IndexedAttestation
     return getField1();
   }
 
+  /**
+   * @throws UnsupportedOperationException if signed with leanXMSS
+   */
   public BLSSignature getSignature() {
-    return getField2().getSignature();
+    return SszSignatures.blsSignature(getField2());
+  }
+
+  /**
+   * The leanXMSS signatures of the attesters, in the order of {@link #getAttestingIndices()}.
+   *
+   * @throws UnsupportedOperationException if signed with BLS
+   */
+  public List<XmssSignature> getXmssSignatures() {
+    return SszSignatures.xmssSignatures(getField2());
+  }
+
+  public boolean isXmssSigned() {
+    return getSchema().isXmssSigned();
   }
 }

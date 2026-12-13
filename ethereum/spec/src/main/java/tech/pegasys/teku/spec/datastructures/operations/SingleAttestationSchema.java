@@ -13,31 +13,51 @@
 
 package tech.pegasys.teku.spec.datastructures.operations;
 
+import static com.google.common.base.Preconditions.checkState;
+
 import java.util.Optional;
 import java.util.function.Supplier;
 import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszBitlist;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszBitvector;
+import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
 import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema4;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchemas;
 import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszBitlistSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszBitvectorSchema;
+import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszByteVectorSchema;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
-import tech.pegasys.teku.spec.datastructures.type.SszSignature;
 import tech.pegasys.teku.spec.datastructures.type.SszSignatureSchema;
+import tech.pegasys.teku.spec.datastructures.type.SszSignatures;
+import tech.pegasys.teku.spec.datastructures.type.SszXmssSignatureSchema;
+import tech.pegasys.teku.xmss.XmssSignature;
 
 public class SingleAttestationSchema
-    extends ContainerSchema4<SingleAttestation, SszUInt64, SszUInt64, AttestationData, SszSignature>
+    extends ContainerSchema4<
+        SingleAttestation, SszUInt64, SszUInt64, AttestationData, SszByteVector>
     implements AttestationSchema<SingleAttestation> {
   public SingleAttestationSchema() {
+    this("SingleAttestation", SszSignatureSchema.INSTANCE);
+  }
+
+  /**
+   * @param signatureSchema {@link SszSignatureSchema} up to Heze, {@link SszXmssSignatureSchema}
+   *     from PQ
+   */
+  public SingleAttestationSchema(
+      final String containerName, final SszByteVectorSchema<?> signatureSchema) {
     super(
-        "SingleAttestation",
+        containerName,
         namedSchema("committee_index", SszPrimitiveSchemas.UINT64_SCHEMA),
         namedSchema("attester_index", SszPrimitiveSchemas.UINT64_SCHEMA),
         namedSchema("data", AttestationData.SSZ_SCHEMA),
-        namedSchema("signature", SszSignatureSchema.INSTANCE));
+        namedSchema("signature", SszSignatures.asSignatureFieldSchema(signatureSchema)));
+  }
+
+  public boolean isXmssSigned() {
+    return getChildSchema(3) instanceof SszXmssSignatureSchema;
   }
 
   @Override
@@ -50,6 +70,16 @@ public class SingleAttestationSchema
       final UInt64 attesterIndex,
       final AttestationData data,
       final BLSSignature signature) {
+    checkState(!isXmssSigned(), "%s is signed with leanXMSS", getContainerName());
+    return new SingleAttestation(this, committeeIndex, attesterIndex, data, signature);
+  }
+
+  public SingleAttestation create(
+      final UInt64 committeeIndex,
+      final UInt64 attesterIndex,
+      final AttestationData data,
+      final XmssSignature signature) {
+    checkState(isXmssSigned(), "%s is signed with BLS", getContainerName());
     return new SingleAttestation(this, committeeIndex, attesterIndex, data, signature);
   }
 

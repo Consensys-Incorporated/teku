@@ -31,18 +31,25 @@ import org.opentest4j.TestAbortedException;
 import tech.pegasys.teku.ethtests.TestFork;
 import tech.pegasys.teku.ethtests.finder.ReferenceTestRoot;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
+import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveListSchema;
 import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.reference.phase0.ssz_static.SszTestExecutor;
+import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
+import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashingSchema;
+import tech.pegasys.teku.spec.datastructures.operations.SingleAttestationSchema;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.IndexedAttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
+import tech.pegasys.teku.spec.datastructures.type.SszXmssSignatureSchema;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
 
 /**
@@ -115,6 +122,32 @@ public class PqVectors {
               new SszTestExecutor<>(
                   schemas -> executionRequests(schemas).getBuilderPqRegistrationRequestsSchema()))
           .put("ssz_static/ExecutionRequests", new SszTestExecutor<>(PqVectors::executionRequests))
+          .put("ssz_static/Attestation", new SszTestExecutor<>(PqVectors::attestation))
+          .put(
+              "ssz_static/Attestations",
+              new SszTestExecutor<>(
+                  schemas ->
+                      SszProgressiveListSchema.create(
+                          attestation(schemas), config(schemas).getMaxAttestationsPq())))
+          .put(
+              "ssz_static/IndexedAttestation", new SszTestExecutor<>(PqVectors::indexedAttestation))
+          .put("ssz_static/AttesterSlashing", new SszTestExecutor<>(PqVectors::attesterSlashing))
+          .put(
+              "ssz_static/AttesterSlashings",
+              new SszTestExecutor<>(
+                  schemas ->
+                      SszProgressiveListSchema.create(
+                          attesterSlashing(schemas), config(schemas).getMaxAttesterSlashingsPq())))
+          .put(
+              "ssz_static/SingleAttestation",
+              new SszTestExecutor<>(
+                  schemas ->
+                      new SingleAttestationSchema(
+                          "SingleAttestationPq", SszXmssSignatureSchema.INSTANCE)))
+          .put(
+              "ssz_static/XMSSSignatures",
+              new SszTestExecutor<>(
+                  schemas -> AttestationPqSchema.xmssSignaturesSchema(config(schemas))))
           .build();
 
   /**
@@ -123,14 +156,6 @@ public class PqVectors {
    */
   static final Set<String> PENDING_SSZ_TYPES =
       Stream.of(
-              // D4
-              "Attestation",
-              "Attestations",
-              "AttesterSlashing",
-              "AttesterSlashings",
-              "IndexedAttestation",
-              "SingleAttestation",
-              "XMSSSignatures",
               // D5
               "AttestingSet",
               "AttestingSetIndices",
@@ -161,6 +186,23 @@ public class PqVectors {
 
   private static ExecutionRequestsSchemaPq executionRequests(final SchemaDefinitions schemas) {
     return new ExecutionRequestsSchemaPq(schemas.getSchemaRegistry(), "ExecutionRequestsPq");
+  }
+
+  private static SpecConfigPq config(final SchemaDefinitions schemas) {
+    return SpecConfigPq.required(schemas.getSchemaRegistry().getSpecConfig());
+  }
+
+  private static AttestationPqSchema attestation(final SchemaDefinitions schemas) {
+    return new AttestationPqSchema(schemas.getSchemaRegistry(), config(schemas));
+  }
+
+  private static IndexedAttestationPqSchema indexedAttestation(final SchemaDefinitions schemas) {
+    return new IndexedAttestationPqSchema(
+        "IndexedAttestationPq", schemas.getSchemaRegistry(), config(schemas));
+  }
+
+  private static AttesterSlashingSchema attesterSlashing(final SchemaDefinitions schemas) {
+    return new AttesterSlashingSchema("AttesterSlashingPq", indexedAttestation(schemas));
   }
 
   public static boolean isPq(final TestDefinition testDefinition) {

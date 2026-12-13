@@ -13,8 +13,12 @@
 
 package tech.pegasys.teku.spec.datastructures.type;
 
+import java.util.List;
 import tech.pegasys.teku.bls.BLSSignature;
+import tech.pegasys.teku.infrastructure.ssz.SszData;
+import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
+import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveListSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszByteVectorSchema;
 import tech.pegasys.teku.xmss.XmssSignature;
@@ -31,18 +35,49 @@ public final class SszSignatures {
     return (SszSchema<SszByteVector>) (SszSchema<?>) signatureSchema;
   }
 
-  public static boolean isXmss(final SszByteVector signature) {
-    return signature instanceof SszXmssSignature;
+  /**
+   * The spec's {@code XMSSSignatures}: a progressive list of leanXMSS signatures, one per
+   * participant of an attestation.
+   */
+  public static SszProgressiveListSchema<SszXmssSignature> xmssSignaturesSchema(final long limit) {
+    return SszProgressiveListSchema.create(SszXmssSignatureSchema.INSTANCE, limit);
+  }
+
+  /** A signature field of any kind, typed as the field of a container that may hold either. */
+  @SuppressWarnings("unchecked")
+  public static SszSchema<SszData> asAnySignatureFieldSchema(final SszSchema<?> signatureSchema) {
+    return (SszSchema<SszData>) signatureSchema;
   }
 
   /**
-   * @throws UnsupportedOperationException if the field holds a leanXMSS signature
+   * @throws UnsupportedOperationException if the field does not hold one BLS signature
    */
-  public static BLSSignature blsSignature(final SszByteVector signature) {
+  public static BLSSignature blsSignature(final SszData signature) {
     if (signature instanceof SszSignature blsSignature) {
       return blsSignature.getSignature();
     }
     throw new UnsupportedOperationException("Signed with leanXMSS: there is no BLS signature");
+  }
+
+  /**
+   * @throws UnsupportedOperationException if the field is not a list of leanXMSS signatures
+   */
+  public static List<XmssSignature> xmssSignatures(final SszData signatures) {
+    if (signatures instanceof SszList<?> list
+        && list.getSchema().getElementSchema() instanceof SszXmssSignatureSchema) {
+      return list.stream().map(signature -> ((SszXmssSignature) signature).getSignature()).toList();
+    }
+    throw new UnsupportedOperationException("Signed with BLS: there are no leanXMSS signatures");
+  }
+
+  public static SszList<SszXmssSignature> toSszXmssSignatures(
+      final SszProgressiveListSchema<SszXmssSignature> schema,
+      final List<XmssSignature> signatures) {
+    return schema.createFromElements(signatures.stream().map(SszXmssSignature::new).toList());
+  }
+
+  public static boolean isXmss(final SszByteVector signature) {
+    return signature instanceof SszXmssSignature;
   }
 
   /**

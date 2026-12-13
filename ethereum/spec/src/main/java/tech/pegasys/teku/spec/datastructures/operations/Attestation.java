@@ -25,6 +25,7 @@ import tech.pegasys.teku.infrastructure.ssz.collections.SszBitvector;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.operations.versions.phase0.AttestationPhase0;
+import tech.pegasys.teku.xmss.XmssSignature;
 
 /**
  * Interface used to represent different types of attestations ({@link AttestationPhase0} and {@link
@@ -58,7 +59,20 @@ public interface Attestation extends SszContainer {
         .orElseThrow(() -> new IllegalArgumentException("Missing committee bits"));
   }
 
+  /**
+   * @throws UnsupportedOperationException for a PQ attestation, which carries leanXMSS signatures
+   */
   BLSSignature getAggregateSignature();
+
+  /**
+   * The leanXMSS signatures of a PQ attestation's participants, in the order of its attesting
+   * indices.
+   *
+   * @throws UnsupportedOperationException for a BLS-signed attestation
+   */
+  default List<XmssSignature> getXmssSignatures() {
+    throw new UnsupportedOperationException("A BLS-signed attestation has no leanXMSS signatures");
+  }
 
   default Optional<List<UInt64>> getCommitteeIndices() {
     return Optional.empty();

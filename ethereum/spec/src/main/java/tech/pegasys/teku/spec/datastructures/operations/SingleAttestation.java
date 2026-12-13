@@ -15,14 +15,22 @@ package tech.pegasys.teku.spec.datastructures.operations;
 
 import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszBitlist;
+import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
 import tech.pegasys.teku.infrastructure.ssz.containers.Container4;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.type.SszSignature;
+import tech.pegasys.teku.spec.datastructures.type.SszSignatures;
+import tech.pegasys.teku.spec.datastructures.type.SszXmssSignature;
+import tech.pegasys.teku.xmss.XmssSignature;
 
+/**
+ * One validator's attestation. Its signature is BLS up to Heze and leanXMSS from PQ, as its schema
+ * says.
+ */
 public class SingleAttestation
-    extends Container4<SingleAttestation, SszUInt64, SszUInt64, AttestationData, SszSignature>
+    extends Container4<SingleAttestation, SszUInt64, SszUInt64, AttestationData, SszByteVector>
     implements Attestation {
   public SingleAttestation(final SingleAttestationSchema type, final TreeNode backingNode) {
     super(type, backingNode);
@@ -40,6 +48,20 @@ public class SingleAttestation
         SszUInt64.of(validatorIndex),
         data,
         new SszSignature(signature));
+  }
+
+  public SingleAttestation(
+      final SingleAttestationSchema schema,
+      final UInt64 committeeIndex,
+      final UInt64 validatorIndex,
+      final AttestationData data,
+      final XmssSignature signature) {
+    super(
+        schema,
+        SszUInt64.of(committeeIndex),
+        SszUInt64.of(validatorIndex),
+        data,
+        new SszXmssSignature(signature));
   }
 
   @Override
@@ -62,13 +84,30 @@ public class SingleAttestation
     return getField0().get();
   }
 
+  /**
+   * @throws UnsupportedOperationException if signed with leanXMSS
+   */
   @Override
   public BLSSignature getAggregateSignature() {
-    return getField3().getSignature();
+    return SszSignatures.blsSignature(getField3());
   }
 
+  /**
+   * @throws UnsupportedOperationException if signed with leanXMSS
+   */
   public BLSSignature getSignature() {
-    return getField3().getSignature();
+    return SszSignatures.blsSignature(getField3());
+  }
+
+  /**
+   * @throws UnsupportedOperationException if signed with BLS
+   */
+  public XmssSignature getXmssSignature() {
+    return SszSignatures.xmssSignature(getField3());
+  }
+
+  public boolean isXmssSigned() {
+    return SszSignatures.isXmss(getField3());
   }
 
   @Override
