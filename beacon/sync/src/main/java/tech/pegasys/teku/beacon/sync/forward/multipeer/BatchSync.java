@@ -393,13 +393,13 @@ public class BatchSync implements Sync {
     // and excluding one from the contested set would mean it is never retried. Only a batch
     // verified on both ends can be excluded to avoid penalising its peer. Even then, an anchored
     // batch may hold real blocks from a branch other than the target chain, so it is only
-    // excluded MAX_EXONERATIONS times before it is contested along with secondBatch. The batch
-    // being imported is never contested: its import result decides whether it was valid.
+    // excluded MAX_EXONERATIONS times before it is contested along with secondBatch. While it is
+    // being imported it can't be contested anyway, so that doesn't count towards the limit.
     final boolean exonerateFirstBatch =
-        isCurrentlyImportingBatch(firstBatch)
-            || (batchFullyCoversItsRange(firstBatch)
-                && activeBatches.isAnchored(firstBatch)
-                && firstBatch.getExonerationCount() < MAX_EXONERATIONS);
+        !isCurrentlyImportingBatch(firstBatch)
+            && batchFullyCoversItsRange(firstBatch)
+            && activeBatches.isAnchored(firstBatch)
+            && firstBatch.getExonerationCount() < MAX_EXONERATIONS;
     if (exonerateFirstBatch) {
       firstBatch.markExonerated();
     }
@@ -469,8 +469,11 @@ public class BatchSync implements Sync {
     emptyBatch.markLastBlockConfirmed();
   }
 
+  /** The batch being imported is left out: its import result decides whether it was valid. */
   private void markBatchesAsContested(final NavigableSet<Batch> contestedBatches) {
-    contestedBatches.forEach(Batch::markAsContested);
+    contestedBatches.stream()
+        .filter(batch -> !isCurrentlyImportingBatch(batch))
+        .forEach(Batch::markAsContested);
   }
 
   /**

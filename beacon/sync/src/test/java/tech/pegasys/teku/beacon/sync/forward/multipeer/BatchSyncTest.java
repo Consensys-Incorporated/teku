@@ -908,6 +908,62 @@ class BatchSyncTest {
   }
 
   @Test
+  void shouldNotCountMismatchesWhileImportingTowardsExonerationLimit() {
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch0 = batches.get(0);
+    final Batch batch1 = batches.get(1);
+    final Batch batch2 = batches.get(2);
+
+    batches.receiveBlocks(
+        batch0, chainBuilder.generateBlockAtSlot(batch0.getLastSlot()).getBlock());
+    batches.receiveBlocks(
+        batch1, chainBuilder.generateBlockAtSlot(batch1.getFirstSlot()).getBlock());
+    batches.receiveBlocks(batch1);
+    assertBatchImported(batch0);
+    batches.receiveBlocks(batch2, dataStructureUtil.randomSignedBeaconBlock(batch2.getFirstSlot()));
+    for (int i = 0; i < BatchSync.MAX_EXONERATIONS; i++) {
+      batches.receiveBlocks(
+          batch1, dataStructureUtil.randomSignedBeaconBlock(batch1.getLastSlot()));
+    }
+
+    // The import stops without judging batch0, which is kept to be imported again later
+    batches.getImportResult(batch0).complete(EXECUTION_CLIENT_OFFLINE);
+    for (int i = 0; i < BatchSync.MAX_EXONERATIONS; i++) {
+      batches.receiveBlocks(
+          batch1, dataStructureUtil.randomSignedBeaconBlock(batch1.getLastSlot()));
+      batches.assertNotMarkedContested(batch0);
+    }
+  }
+
+  @Test
+  void shouldNotContestImportingBatchWhenLaterBatchesDoNotReachTargetHead() {
+    targetChain =
+        chainWith(
+            new SlotAndBlockRoot(BATCH_SIZE.times(2), dataStructureUtil.randomBytes32()),
+            syncSource);
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch0 = batches.get(0);
+    final Batch batch1 = batches.get(1);
+
+    batches.receiveBlocks(
+        batch0, chainBuilder.generateBlockAtSlot(batch0.getLastSlot()).getBlock());
+    batches.receiveBlocks(
+        batch1, chainBuilder.generateBlockAtSlot(batch1.getFirstSlot()).getBlock());
+    assertBatchImported(batch0);
+
+    // batch1 ends without reaching the target head so is discarded, then comes back empty
+    batches.receiveBlocks(batch1);
+    batches.assertMarkedInvalid(batch1);
+    batches.receiveBlocks(batch1);
+
+    batches.assertMarkedContested(batch1);
+    batches.assertNotMarkedContested(batch0);
+    assertThatBatch(batch0).isConfirmed();
+  }
+
+  @Test
   void shouldContestFirstBatchThatDoesNotFullyCoverItsRangeWhenChainBreaks() {
     // Regression (cursor bugbot): a batch is marked complete as soon as a follow-up request
     // comes back empty, even if its last received block falls short of getLastSlot(). Such a
