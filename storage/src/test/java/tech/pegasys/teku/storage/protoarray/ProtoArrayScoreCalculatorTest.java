@@ -65,6 +65,15 @@ public class ProtoArrayScoreCalculatorTest {
           SpecConfigGloas.required(
               TestSpecFactory.createMinimalGloas().forMilestone(SpecMilestone.GLOAS).getConfig()));
 
+  // Gloas activates at epoch 1, so slots below FIRST_GLOAS_SLOT hold pre-Gloas blocks
+  private static final UInt64 FIRST_GLOAS_SLOT = UInt64.valueOf(SPEC.getSlotsPerEpoch(ZERO));
+  private final ForkChoiceModelGloas gloasForkBoundaryModel =
+      new ForkChoiceModelGloas(
+          SpecConfigGloas.required(
+              TestSpecFactory.createMinimalWithGloasForkEpoch(UInt64.ONE)
+                  .forMilestone(SpecMilestone.GLOAS)
+                  .getConfig()));
+
   private Optional<Integer> getIndex(final Bytes32 root) {
     final int index = indices.getOrDefault(root, -1);
     return index >= 0 ? Optional.of(index) : Optional.empty();
@@ -651,6 +660,109 @@ public class ProtoArrayScoreCalculatorTest {
   }
 
   @Test
+  void computeDeltas_voteMovingFromPreGloasBlockToGloasBlockRemovesBalanceFromPreGloasBlock() {
+    final UInt64 balance = UInt64.valueOf(42);
+    final Bytes32 preGloasRoot = getHash(1);
+    final Bytes32 gloasRoot = getHash(2);
+    final UInt64 preGloasSlot = FIRST_GLOAS_SLOT.minus(5);
+    final ProtoArray protoArray = createProtoArray();
+    final BlockNodeVariantsIndex blockNodeIndex = new BlockNodeVariantsIndex();
+    addBlockNodes(protoArray, blockNodeIndex, preGloasRoot, preGloasSlot, Optional.empty(), false);
+    addBlockNodes(
+        protoArray,
+        blockNodeIndex,
+        gloasRoot,
+        FIRST_GLOAS_SLOT,
+        Optional.of(ForkChoiceNode.createBase(preGloasRoot)),
+        true);
+    oldBalances = List.of(balance);
+    newBalances = List.of(balance);
+
+    // The vote for the pre-Gloas block was applied before the fork, at a slot after the block
+    store.putVote(
+        ZERO,
+        new VoteTracker(
+            preGloasRoot,
+            gloasRoot,
+            false,
+            false,
+            FIRST_GLOAS_SLOT,
+            false,
+            preGloasSlot.plus(2),
+            false));
+
+    final List<Long> deltas = computeGloasForkBoundaryDeltas(protoArray, blockNodeIndex);
+
+    // [pre-Gloas BASE, Gloas BASE, Gloas EMPTY]
+    assertThat(deltas).containsExactly(-balance.longValue(), balance.longValue(), 0L);
+    votesShouldBeUpdated(store);
+  }
+
+  @Test
+  void computeDeltas_postForkVoteForPreGloasBlockTargetsBaseNode() {
+    final UInt64 balance = UInt64.valueOf(42);
+    final Bytes32 preGloasRoot = getHash(1);
+    final ProtoArray protoArray = createProtoArray();
+    final BlockNodeVariantsIndex blockNodeIndex = new BlockNodeVariantsIndex();
+    addBlockNodes(
+        protoArray,
+        blockNodeIndex,
+        preGloasRoot,
+        FIRST_GLOAS_SLOT.minus(1),
+        Optional.empty(),
+        false);
+    oldBalances = List.of(balance, balance);
+    newBalances = List.of(balance, balance);
+
+    // First Gloas slot is missed, so attesters vote for the last pre-Gloas block. The payload
+    // hint must not matter as the block has no FULL or EMPTY variant.
+    store.putVote(
+        ZERO,
+        new VoteTracker(
+            Bytes32.ZERO, preGloasRoot, false, false, FIRST_GLOAS_SLOT, false, ZERO, false));
+    store.putVote(
+        UInt64.ONE,
+        new VoteTracker(
+            Bytes32.ZERO, preGloasRoot, false, false, FIRST_GLOAS_SLOT, true, ZERO, false));
+
+    final List<Long> deltas = computeGloasForkBoundaryDeltas(protoArray, blockNodeIndex);
+
+    assertThat(deltas).containsExactly(balance.longValue() * 2);
+    votesShouldBeUpdated(store);
+  }
+
+  @Test
+  void computeDeltas_voteForSamePreGloasBlockAcrossForkBoundaryKeepsBalance() {
+    final UInt64 balance = UInt64.valueOf(42);
+    final Bytes32 preGloasRoot = getHash(1);
+    final UInt64 preGloasSlot = FIRST_GLOAS_SLOT.minus(1);
+    final ProtoArray protoArray = createProtoArray();
+    final BlockNodeVariantsIndex blockNodeIndex = new BlockNodeVariantsIndex();
+    addBlockNodes(protoArray, blockNodeIndex, preGloasRoot, preGloasSlot, Optional.empty(), false);
+    oldBalances = List.of(balance);
+    newBalances = List.of(balance);
+
+    // Applied same-slot vote for the last pre-Gloas block, new vote for the same block from the
+    // first Gloas slot (which was missed). The block must not lose the weight it was credited
+    // with before the fork.
+    store.putVote(
+        ZERO,
+        new VoteTracker(
+            preGloasRoot,
+            preGloasRoot,
+            false,
+            false,
+            FIRST_GLOAS_SLOT,
+            false,
+            preGloasSlot,
+            false));
+
+    final List<Long> deltas = computeGloasForkBoundaryDeltas(protoArray, blockNodeIndex);
+
+    assertThat(deltas).containsExactly(0L);
+  }
+
+  @Test
   void computeDeltas_payloadPresentVoteTargetsFullWhenFullNodeExists() {
     final UInt64 balance = UInt64.valueOf(42);
     final Bytes32 root = getHash(1);
@@ -912,6 +1024,58 @@ public class ProtoArrayScoreCalculatorTest {
     }
 
     return blockNodeIndex;
+  }
+
+  private LongList computeGloasForkBoundaryDeltas(
+      final ProtoArray protoArray, final BlockNodeVariantsIndex blockNodeIndex) {
+    return computeDeltas(
+        store,
+        protoArray.getTotalTrackedNodeCount(),
+        protoArray::getNodeIndex,
+        Optional.empty(),
+        Optional.empty(),
+        oldBalances,
+        newBalances,
+        oldProposerBoostAmount,
+        newProposerBoostAmount,
+        protoArray,
+        blockNodeIndex,
+        gloasForkBoundaryModel);
+  }
+
+  private void addBlockNodes(
+      final ProtoArray protoArray,
+      final BlockNodeVariantsIndex blockNodeIndex,
+      final Bytes32 blockRoot,
+      final UInt64 blockSlot,
+      final Optional<ForkChoiceNode> parentNode,
+      final boolean includeEmptyNode) {
+    final ForkChoiceNode baseNode = ForkChoiceNode.createBase(blockRoot);
+    protoArray.addNode(
+        baseNode,
+        blockSlot,
+        parentNode.map(ForkChoiceNode::blockRoot).orElse(Bytes32.ZERO),
+        parentNode,
+        Bytes32.ZERO,
+        GENESIS_BLOCK_CHECKPOINTS,
+        ZERO,
+        Bytes32.ZERO,
+        false);
+    blockNodeIndex.putBaseNode(blockRoot, blockSlot, baseNode);
+    if (includeEmptyNode) {
+      final ForkChoiceNode emptyNode = ForkChoiceNode.createEmpty(blockRoot);
+      protoArray.addNode(
+          emptyNode,
+          blockSlot,
+          Bytes32.ZERO,
+          Optional.of(baseNode),
+          Bytes32.ZERO,
+          GENESIS_BLOCK_CHECKPOINTS,
+          ZERO,
+          Bytes32.ZERO,
+          false);
+      blockNodeIndex.attachEmptyNode(blockRoot, emptyNode);
+    }
   }
 
   private void votesShouldBeUpdated(final VoteUpdater store) {

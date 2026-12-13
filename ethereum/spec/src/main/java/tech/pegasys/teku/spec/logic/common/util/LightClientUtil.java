@@ -178,15 +178,17 @@ public class LightClientUtil {
     final SszBytes32Vector finalityBranch;
     if (finalizedBlock.isPresent()) {
       final SignedBeaconBlock finalized = finalizedBlock.get();
-      if (finalized.getSlot().isGreaterThan(UInt64.ZERO)) {
+      // The genesis block is a real finalized header once a later epoch's checkpoint points at it,
+      // so branch on the checkpoint root rather than the block's slot
+      if (!attestedState.getFinalizedCheckpoint().getRoot().isZero()) {
         checkArgument(
             finalized.getRoot().equals(attestedState.getFinalizedCheckpoint().getRoot()),
             "Finalized block must match the attested state's finalized checkpoint");
         finalizedHeader = headerFromBlock(finalized);
       } else {
         checkArgument(
-            attestedState.getFinalizedCheckpoint().getRoot().isZero(),
-            "Genesis finalized block requires a zeroed finalized checkpoint root");
+            finalized.getSlot().equals(UInt64.ZERO),
+            "A zeroed finalized checkpoint root requires the genesis block");
         finalizedHeader = defaultHeader;
       }
       finalityBranch = attestedStateAltair.createFinalityBranchProof();

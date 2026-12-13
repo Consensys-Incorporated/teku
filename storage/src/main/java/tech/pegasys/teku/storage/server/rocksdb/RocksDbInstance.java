@@ -165,9 +165,11 @@ public class RocksDbInstance implements KvStoreAccessor {
     }
     try (final RocksIterator rocksDbIterator = db.newIterator(handle)) {
       rocksDbIterator.seekToLast();
-      return rocksDbIterator.isValid()
-          ? Optional.of(column.getKeySerializer().deserialize(rocksDbIterator.key()))
-          : Optional.empty();
+      if (!rocksDbIterator.isValid()) {
+        RocksDbIterator.checkStatus(rocksDbIterator);
+        return Optional.empty();
+      }
+      return Optional.of(column.getKeySerializer().deserialize(rocksDbIterator.key()));
     }
   }
 
