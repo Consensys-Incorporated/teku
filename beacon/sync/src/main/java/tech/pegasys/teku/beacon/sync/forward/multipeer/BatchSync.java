@@ -214,8 +214,6 @@ public class BatchSync implements Sync {
       return;
     }
 
-    syncPreImportBlockChannel.onNewPreImportBlocks(List.copyOf(batch.getBlocks()));
-
     checkBatchLinksToPrevious(batch);
 
     activeBatches
@@ -229,6 +227,8 @@ public class BatchSync implements Sync {
               }
             },
             () -> checkAgainstTargetHead(batch));
+
+    syncPreImportBlockChannel.onNewPreImportBlocks(List.copyOf(batch.getBlocks()));
 
     progressSync();
   }

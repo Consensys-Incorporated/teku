@@ -386,9 +386,9 @@ class BatchChainTest {
   }
 
   @Test
-  void firstImportableBatch_shouldReturnFirstConfirmedNonEmptyBatch() {
-    final Batch batch1 = createBatch(1);
-    final Batch batch2 = createBatch(2);
+  void firstImportableBatch_shouldSkipConfirmedEmptyBatches() {
+    final Batch batch1 = createConfirmedBatch(1);
+    final Batch batch2 = createConfirmedBatch(2);
     final Batch batch3 = createNonEmptyBatch(3);
     batch3.markFirstBlockConfirmed();
     batch3.markLastBlockConfirmed();
@@ -399,9 +399,22 @@ class BatchChainTest {
   }
 
   @Test
-  void firstImportableBatch_shouldReturnEmptyWhenFirstNonEmptyBatchIsNotConfirmed() {
-    final Batch batch1 = createBatch(1);
+  void firstImportableBatch_shouldReturnEmptyWhenEarlierEmptyBatchIsNotConfirmed() {
+    final Batch batch1 = createConfirmedBatch(1);
     final Batch batch2 = createBatch(2);
+    final Batch batch3 = createNonEmptyBatch(3);
+    batch3.markFirstBlockConfirmed();
+    batch3.markLastBlockConfirmed();
+    batchChain.add(batch1);
+    batchChain.add(batch2);
+    batchChain.add(batch3);
+    assertThat(batchChain.firstImportableBatch()).isEmpty();
+  }
+
+  @Test
+  void firstImportableBatch_shouldReturnEmptyWhenFirstNonEmptyBatchIsNotConfirmed() {
+    final Batch batch1 = createConfirmedBatch(1);
+    final Batch batch2 = createConfirmedBatch(2);
     final Batch batch3 = createNonEmptyBatch(3);
     batchChain.add(batch1);
     batchChain.add(batch2);

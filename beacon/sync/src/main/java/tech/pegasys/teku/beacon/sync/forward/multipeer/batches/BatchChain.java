@@ -78,15 +78,19 @@ public class BatchChain implements Iterable<Batch> {
         .findFirst();
   }
 
+  /**
+   * Returns the first batch with blocks to import, provided it and every batch before it are
+   * confirmed. An unconfirmed empty batch can't be skipped: it may have been reset and still be
+   * missing the parent of the next batch.
+   */
   public Optional<Batch> firstImportableBatch() {
     for (Batch batch : batches) {
-      if (batch.isEmpty()) {
-        continue;
-      }
       if (!batch.isConfirmed()) {
         return Optional.empty();
       }
-      return Optional.of(batch);
+      if (!batch.isEmpty()) {
+        return Optional.of(batch);
+      }
     }
     return Optional.empty();
   }
