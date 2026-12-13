@@ -37,7 +37,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.Fork;
-import tech.pegasys.teku.spec.datastructures.state.Validator;
+import tech.pegasys.teku.spec.datastructures.state.ValidatorPhase0;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateSchema;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
@@ -260,7 +260,7 @@ public enum BeaconStateFields implements SszFieldName {
                 listSchemaForState(
                     specConfig,
                     SszListSchema.create(
-                        Validator.SSZ_SCHEMA,
+                        ValidatorPhase0.SSZ_SCHEMA,
                         specConfig.getValidatorRegistryLimit(),
                         SszSchemaHints.sszSuperNode(8))));
     SszField balancesField =

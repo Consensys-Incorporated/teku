@@ -53,6 +53,7 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.SpecConfigGloas;
 import tech.pegasys.teku.spec.constants.WithdrawalPrefixes;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
+import tech.pegasys.teku.spec.datastructures.state.ValidatorPhase0;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.ValidatorIndexCache;
@@ -349,7 +350,7 @@ class GloasStateUpgradeTest {
                             .update(
                                 0,
                                 validator ->
-                                    new Validator(
+                                    new ValidatorPhase0(
                                         EXISTING_VALIDATOR_KEY_PAIR.getPublicKey(),
                                         validator.getWithdrawalCredentials(),
                                         validator.getEffectiveBalance(),
