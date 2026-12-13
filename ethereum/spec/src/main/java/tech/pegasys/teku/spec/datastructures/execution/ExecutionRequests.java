@@ -20,6 +20,7 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.electra.Consolid
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsGloas;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsPq;
 
 public interface ExecutionRequests extends SszContainer {
 
@@ -30,6 +31,10 @@ public interface ExecutionRequests extends SszContainer {
   List<ConsolidationRequest> getConsolidations();
 
   default Optional<ExecutionRequestsGloas> toVersionGloas() {
+    return Optional.empty();
+  }
+
+  default Optional<ExecutionRequestsPq> toVersionPq() {
     return Optional.empty();
   }
 }

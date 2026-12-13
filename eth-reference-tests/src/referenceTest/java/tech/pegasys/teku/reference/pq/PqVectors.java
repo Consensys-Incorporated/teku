@@ -25,27 +25,25 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.opentest4j.TestAbortedException;
 import tech.pegasys.teku.ethtests.TestFork;
 import tech.pegasys.teku.ethtests.finder.ReferenceTestRoot;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
-import tech.pegasys.teku.infrastructure.ssz.SszData;
-import tech.pegasys.teku.infrastructure.ssz.SszList;
-import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveListSchema;
-import tech.pegasys.teku.infrastructure.ssz.schema.SszSchema;
 import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.reference.phase0.ssz_static.SszTestExecutor;
-import tech.pegasys.teku.spec.config.SpecConfigPq;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPreregistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
 
 /**
  * The rules for the PQ vectors, which come from consensus-specs branch {@code pq-orbit} and are
@@ -85,25 +83,38 @@ public class PqVectors {
               new SszTestExecutor<>(schemas -> ValidatorPreregistrationRequest.SSZ_SCHEMA))
           .put(
               "ssz_static/ValidatorPreregistrationRequests",
-              progressiveList(
-                  ValidatorPreregistrationRequest.SSZ_SCHEMA,
-                  SpecConfigPq::getMaxValidatorPreregistrationRequestsPerPayload))
+              new SszTestExecutor<>(
+                  schemas ->
+                      executionRequests(schemas).getValidatorPreregistrationRequestsSchema()))
           .put(
               "ssz_static/BuilderPreregistrationRequest",
               new SszTestExecutor<>(schemas -> BuilderPreregistrationRequest.SSZ_SCHEMA))
           .put(
               "ssz_static/BuilderPreregistrationRequests",
-              progressiveList(
-                  BuilderPreregistrationRequest.SSZ_SCHEMA,
-                  SpecConfigPq::getMaxBuilderPreregistrationRequestsPerPayload))
+              new SszTestExecutor<>(
+                  schemas -> executionRequests(schemas).getBuilderPreregistrationRequestsSchema()))
           .put(
               "ssz_static/VoluntaryExitRequest",
               new SszTestExecutor<>(schemas -> VoluntaryExitRequest.SSZ_SCHEMA))
           .put(
               "ssz_static/VoluntaryExitRequests",
-              progressiveList(
-                  VoluntaryExitRequest.SSZ_SCHEMA,
-                  SpecConfigPq::getMaxVoluntaryExitRequestsPerPayload))
+              new SszTestExecutor<>(
+                  schemas -> executionRequests(schemas).getVoluntaryExitRequestsSchema()))
+          .put(
+              "ssz_static/ValidatorPQRegistrationRequest",
+              new SszTestExecutor<>(schemas -> ValidatorPqRegistrationRequest.SSZ_SCHEMA))
+          .put(
+              "ssz_static/ValidatorPQRegistrationRequests",
+              new SszTestExecutor<>(
+                  schemas -> executionRequests(schemas).getValidatorPqRegistrationRequestsSchema()))
+          .put(
+              "ssz_static/BuilderPQRegistrationRequest",
+              new SszTestExecutor<>(schemas -> BuilderPqRegistrationRequest.SSZ_SCHEMA))
+          .put(
+              "ssz_static/BuilderPQRegistrationRequests",
+              new SszTestExecutor<>(
+                  schemas -> executionRequests(schemas).getBuilderPqRegistrationRequestsSchema()))
+          .put("ssz_static/ExecutionRequests", new SszTestExecutor<>(PqVectors::executionRequests))
           .build();
 
   /**
@@ -112,12 +123,6 @@ public class PqVectors {
    */
   static final Set<String> PENDING_SSZ_TYPES =
       Stream.of(
-              // D3
-              "ExecutionRequests",
-              "ValidatorPQRegistrationRequest",
-              "ValidatorPQRegistrationRequests",
-              "BuilderPQRegistrationRequest",
-              "BuilderPQRegistrationRequests",
               // D4
               "Attestation",
               "Attestations",
@@ -154,15 +159,8 @@ public class PqVectors {
 
   private PqVectors() {}
 
-  /** A standalone progressive list of the vectors, limited by the PQ config. */
-  private static <T extends SszData> SszTestExecutor<SszList<T>> progressiveList(
-      final SszSchema<T> elementSchema, final ToIntFunction<SpecConfigPq> limit) {
-    return new SszTestExecutor<>(
-        schemas ->
-            SszProgressiveListSchema.create(
-                elementSchema,
-                limit.applyAsInt(
-                    SpecConfigPq.required(schemas.getSchemaRegistry().getSpecConfig()))));
+  private static ExecutionRequestsSchemaPq executionRequests(final SchemaDefinitions schemas) {
+    return new ExecutionRequestsSchemaPq(schemas.getSchemaRegistry(), "ExecutionRequestsPq");
   }
 
   public static boolean isPq(final TestDefinition testDefinition) {

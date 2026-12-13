@@ -31,6 +31,9 @@ public class ValidatorPreregistrationRequest
     extends Container3<
         ValidatorPreregistrationRequest, SszXmssPublicKey, SszBytes32, SszByteVector> {
 
+  public static final byte REQUEST_TYPE = 0x7;
+  public static final Bytes REQUEST_TYPE_PREFIX = Bytes.of(REQUEST_TYPE);
+
   public static class ValidatorPreregistrationRequestSchema
       extends ContainerSchema3<
           ValidatorPreregistrationRequest, SszXmssPublicKey, SszBytes32, SszByteVector> {

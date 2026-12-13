@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.spec.datastructures.execution.versions.pq;
 
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.ssz.containers.Container2;
 import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema2;
@@ -26,6 +27,9 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
 /** An execution layer request to preregister a builder's key (EIP-8205). */
 public class BuilderPreregistrationRequest
     extends Container2<BuilderPreregistrationRequest, SszXmssPublicKey, SszBytes32> {
+
+  public static final byte REQUEST_TYPE = 0x8;
+  public static final Bytes REQUEST_TYPE_PREFIX = Bytes.of(REQUEST_TYPE);
 
   public static class BuilderPreregistrationRequestSchema
       extends ContainerSchema2<BuilderPreregistrationRequest, SszXmssPublicKey, SszBytes32> {

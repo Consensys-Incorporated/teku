@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.spec.datastructures.execution.versions.pq;
 
+import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.ssz.containers.Container1;
 import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema1;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
@@ -22,6 +23,9 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /** An execution layer request to exit the validator with this key (EIP-8531). */
 public class VoluntaryExitRequest extends Container1<VoluntaryExitRequest, SszXmssPublicKey> {
+
+  public static final byte REQUEST_TYPE = 0x9;
+  public static final Bytes REQUEST_TYPE_PREFIX = Bytes.of(REQUEST_TYPE);
 
   public static class VoluntaryExitRequestSchema
       extends ContainerSchema1<VoluntaryExitRequest, SszXmssPublicKey> {
