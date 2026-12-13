@@ -47,7 +47,8 @@
             "electra",
             "fulu",
             "gloas",
-            "heze"
+            "heze",
+            "pq"
           ],
           "description": "The active consensus version to which the execution payload envelope being submitted belongs."
         }

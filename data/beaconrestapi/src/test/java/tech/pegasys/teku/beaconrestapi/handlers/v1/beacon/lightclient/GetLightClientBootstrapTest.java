@@ -107,7 +107,10 @@ public class GetLightClientBootstrapTest extends AbstractMigratedBeaconHandlerTe
   }
 
   @ParameterizedTest
-  @EnumSource(value = SpecMilestone.class, mode = EnumSource.Mode.EXCLUDE, names = "PHASE0")
+  @EnumSource(
+      value = SpecMilestone.class,
+      mode = EnumSource.Mode.EXCLUDE,
+      names = {"PHASE0", "PQ"})
   void shouldSerializeForEveryMilestoneWithItsOwnSchema(final SpecMilestone milestone)
       throws Exception {
     setSpec(TestSpecFactory.createMinimal(milestone));

@@ -22,7 +22,8 @@
                 "electra",
                 "fulu",
                 "gloas",
-                "heze"
+                "heze",
+                "pq"
               ],
               "example": "phase0"
             }
@@ -69,7 +70,7 @@
       "in" : "header",
       "schema" : {
         "type" : "string",
-        "enum" : [ "phase0", "altair", "bellatrix", "capella", "deneb", "electra", "fulu", "gloas", "heze" ],
+        "enum" : [ "phase0", "altair", "bellatrix", "capella", "deneb", "electra", "fulu", "gloas", "heze", "pq" ],
         "description" : "Version of the attester slashing being submitted."
       }
     } ],

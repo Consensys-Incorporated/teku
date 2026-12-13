@@ -111,7 +111,7 @@ public class VoluntaryExitValidatorTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = SpecMilestone.class)
+  @EnumSource(value = SpecMilestone.class, mode = EnumSource.Mode.EXCLUDE, names = "PQ")
   public void shouldAcceptOwnSignedVoluntaryExitNoMocks(final SpecMilestone specMilestone) {
     final Spec spec = TestSpecFactory.create(specMilestone, Eth2Network.MINIMAL);
     recentChainData = MemoryOnlyRecentChainData.create(spec);

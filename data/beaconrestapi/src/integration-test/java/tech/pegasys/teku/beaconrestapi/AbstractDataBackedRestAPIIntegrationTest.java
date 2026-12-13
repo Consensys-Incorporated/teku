@@ -416,7 +416,8 @@ public abstract class AbstractDataBackedRestAPIIntegrationTest {
   }
 
   protected void startRestAPIAtGenesisWithHighestSupportedMilestone() {
-    startRestAPIAtGenesis(StateStorageMode.ARCHIVE, SpecMilestone.getHighestMilestone(), CONFIG);
+    // TODO: back to getHighestMilestone() once PQ has a spec
+    startRestAPIAtGenesis(StateStorageMode.ARCHIVE, SpecMilestone.HEZE, CONFIG);
   }
 
   protected void startRestApiAtGenesisStoringNonCanonicalBlocks(final SpecMilestone specMilestone) {

@@ -21,6 +21,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.libp2p.core.pubsub.ValidationResult;
+import java.util.EnumSet;
 import java.util.Optional;
 import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes;
@@ -100,6 +101,7 @@ public class DataColumnSidecarSubnetSubscriptionsTest {
 
   @Test
   void shouldCoverEveryMilestoneSupportingDataColumnSidecars() {
+    // TODO: back to getAllMilestonesFrom() once PQ has a spec
     assertThat(
             SPEC.getForkSchedule().getActiveMilestones().stream()
                 .map(ForkAndSpecMilestone::getSpecMilestone)
@@ -107,7 +109,7 @@ public class DataColumnSidecarSubnetSubscriptionsTest {
                     milestone ->
                         milestone.isGreaterThanOrEqualTo(FIRST_DATA_COLUMN_SIDECAR_MILESTONE)))
         .containsExactlyElementsOf(
-            SpecMilestone.getAllMilestonesFrom(FIRST_DATA_COLUMN_SIDECAR_MILESTONE));
+            EnumSet.range(FIRST_DATA_COLUMN_SIDECAR_MILESTONE, SpecMilestone.HEZE));
   }
 
   @ParameterizedTest(name = "{0}")

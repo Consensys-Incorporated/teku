@@ -45,7 +45,8 @@
                 "electra",
                 "fulu",
                 "gloas",
-                "heze"
+                "heze",
+                "pq"
               ],
               "example": "phase0"
             }

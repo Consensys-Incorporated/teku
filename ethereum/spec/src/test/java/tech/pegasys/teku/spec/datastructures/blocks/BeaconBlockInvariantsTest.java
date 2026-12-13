@@ -15,7 +15,6 @@ package tech.pegasys.teku.spec.datastructures.blocks;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -86,7 +85,8 @@ class BeaconBlockInvariantsTest {
   }
 
   static List<Arguments> blocksFromMilestones() {
-    return Arrays.stream(SpecMilestone.values())
+    // TODO: back to SpecMilestone.values() once PQ has a spec
+    return SpecMilestone.getMilestonesUpTo(SpecMilestone.HEZE).stream()
         .map(milestone -> TestSpecFactory.create(milestone, Eth2Network.MINIMAL))
         .map(DataStructureUtil::new)
         .map(DataStructureUtil::randomSignedBeaconBlock)

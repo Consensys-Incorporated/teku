@@ -113,6 +113,8 @@ public class StateUpgradeTransitionTest {
             afterBeaconStateClass = BeaconStateGloas.class;
             yield TestSpecFactory.createMinimalWithHezeForkEpoch(milestoneTransitionEpoch);
           }
+          // TODO: handle PQ once it has a spec
+          case PQ -> throw new IllegalArgumentException("PQ is an unsupported milestone");
         };
 
     genesis = createGenesis(spec);

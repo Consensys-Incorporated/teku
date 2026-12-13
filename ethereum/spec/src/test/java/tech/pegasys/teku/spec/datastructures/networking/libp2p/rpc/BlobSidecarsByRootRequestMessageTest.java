@@ -16,6 +16,7 @@ package tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc;
 import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.infrastructure.ssz.SszDataAssert.assertThatSszData;
 
+import java.util.EnumSet;
 import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
@@ -55,8 +56,9 @@ class BlobSidecarsByRootRequestMessageTest {
 
   @Test
   public void verifyMaxLengthOfContainerIsMaxRequestBlobSidecarsOfTheMilestone() {
+    // TODO: back to getAllMilestonesFrom() once PQ has a spec
     final List<SpecMilestone> shardingMilestones =
-        SpecMilestone.getAllMilestonesFrom(SpecMilestone.DENEB);
+        List.copyOf(EnumSet.range(SpecMilestone.DENEB, SpecMilestone.HEZE));
 
     shardingMilestones.forEach(
         milestone -> {

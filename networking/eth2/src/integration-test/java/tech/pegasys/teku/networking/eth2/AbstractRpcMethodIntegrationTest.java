@@ -18,8 +18,8 @@ import static org.assertj.core.util.Preconditions.checkState;
 import static tech.pegasys.teku.infrastructure.async.Waiter.waitFor;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
@@ -107,7 +107,9 @@ public abstract class AbstractRpcMethodIntegrationTest {
         checkState(nextSpecMilestone.equals(SpecMilestone.HEZE), "next spec should be heze");
         nextSpec = Optional.of(TestSpecFactory.createMinimalWithHezeForkEpoch(nextSpecEpoch));
       }
-      case HEZE -> throw new RuntimeException("Base spec is already latest supported milestone");
+      // TODO: handle PQ once it has a spec
+      case HEZE, PQ ->
+          throw new RuntimeException("Base spec is already latest supported milestone");
     }
     nextSpecSlot = nextSpec.orElseThrow().computeStartSlotAtEpoch(nextSpecEpoch);
   }
@@ -239,7 +241,8 @@ public abstract class AbstractRpcMethodIntegrationTest {
   public record PeerAndNetwork(Eth2Peer peer, Eth2P2PNetwork network) {}
 
   protected static Stream<Arguments> generateSpecTransitionWithCombinationParams() {
-    return SpecMilestone.getAllMilestonesFrom(SpecMilestone.ALTAIR).stream()
+    // TODO: back to getAllMilestonesFrom() once PQ has a spec
+    return EnumSet.range(SpecMilestone.ALTAIR, SpecMilestone.HEZE).stream()
         .flatMap(
             milestone -> {
               final SpecMilestone prevMilestone = milestone.getPreviousMilestone();
@@ -252,12 +255,14 @@ public abstract class AbstractRpcMethodIntegrationTest {
   }
 
   protected static Stream<Arguments> generateSpecTransition() {
-    return SpecMilestone.getAllMilestonesFrom(SpecMilestone.ALTAIR).stream()
+    // TODO: back to getAllMilestonesFrom() once PQ has a spec
+    return EnumSet.range(SpecMilestone.ALTAIR, SpecMilestone.HEZE).stream()
         .map(milestone -> Arguments.of(milestone.getPreviousMilestone(), milestone));
   }
 
   protected static Stream<Arguments> generateSpec() {
-    return Arrays.stream(SpecMilestone.values()).map(Arguments::of);
+    // TODO: back to SpecMilestone.values() once PQ has a spec
+    return EnumSet.range(SpecMilestone.PHASE0, SpecMilestone.HEZE).stream().map(Arguments::of);
   }
 
   protected List<BlobSidecar> retrieveCanonicalBlobSidecarsFromPeerStorage(
@@ -336,7 +341,7 @@ public abstract class AbstractRpcMethodIntegrationTest {
       case CAPELLA -> BeaconBlockBodyCapella.class;
       case DENEB -> BeaconBlockBodyDeneb.class;
       case ELECTRA, FULU -> BeaconBlockBodyElectra.class;
-      case GLOAS, HEZE -> BeaconBlockBodyGloas.class;
+      case GLOAS, HEZE, PQ -> BeaconBlockBodyGloas.class;
     };
   }
 }

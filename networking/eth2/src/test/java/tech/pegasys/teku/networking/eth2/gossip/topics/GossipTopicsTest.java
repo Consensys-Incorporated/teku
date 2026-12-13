@@ -60,7 +60,8 @@ public class GossipTopicsTest {
 
   @Test
   public void subscriptionLimitsAreLargeEnoughForAllTopics() {
-    final SpecMilestone latestMilestone = SpecMilestone.getHighestMilestone();
+    // TODO: back to getHighestMilestone() once PQ has a spec
+    final SpecMilestone latestMilestone = SpecMilestone.HEZE;
     final Spec spec = TestSpecFactory.createMainnet(latestMilestone);
     // every optional topic enabled, so the count is the real worst case
     final P2PConfig p2pConfig =

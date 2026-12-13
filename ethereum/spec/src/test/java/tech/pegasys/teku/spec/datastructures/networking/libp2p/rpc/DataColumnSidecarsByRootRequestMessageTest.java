@@ -16,6 +16,7 @@ package tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc;
 import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.infrastructure.ssz.SszDataAssert.assertThatSszData;
 
+import java.util.EnumSet;
 import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
@@ -57,8 +58,9 @@ class DataColumnSidecarsByRootRequestMessageTest {
 
   @Test
   public void verifyMaxLengthOfContainerIsGreaterOrEqualToMaxRequestDataColumnSidecars() {
+    // TODO: back to getAllMilestonesFrom() once PQ has a spec
     final List<SpecMilestone> peerDasMilestones =
-        SpecMilestone.getAllMilestonesFrom(SpecMilestone.FULU);
+        List.copyOf(EnumSet.range(SpecMilestone.FULU, SpecMilestone.HEZE));
 
     peerDasMilestones.forEach(
         milestone -> {
@@ -75,8 +77,9 @@ class DataColumnSidecarsByRootRequestMessageTest {
 
   @Test
   public void verifyImpossibleToOverflowIntegerWithMaxChunksCount() {
+    // TODO: back to getAllMilestonesFrom() once PQ has a spec
     final List<SpecMilestone> peerDasMilestones =
-        SpecMilestone.getAllMilestonesFrom(SpecMilestone.FULU);
+        List.copyOf(EnumSet.range(SpecMilestone.FULU, SpecMilestone.HEZE));
     final UInt64 maxInteger = UInt64.valueOf(Integer.MAX_VALUE);
 
     peerDasMilestones.forEach(

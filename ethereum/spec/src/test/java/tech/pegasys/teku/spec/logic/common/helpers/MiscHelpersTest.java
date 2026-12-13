@@ -247,7 +247,7 @@ class MiscHelpersTest {
   }
 
   @ParameterizedTest
-  @EnumSource(SpecMilestone.class)
+  @EnumSource(value = SpecMilestone.class, mode = EnumSource.Mode.EXCLUDE, names = "PQ")
   void computeForkVersion_seesAllForks(final SpecMilestone milestone) {
     // This test would fail if computeForkVersion is not seeing a spec milestone
     final Spec spec = TestSpecFactory.create(milestone, Eth2Network.MINIMAL);

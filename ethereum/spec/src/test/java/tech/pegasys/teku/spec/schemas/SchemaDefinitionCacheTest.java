@@ -63,7 +63,8 @@ public class SchemaDefinitionCacheTest {
     return Stream.of(Eth2Network.values())
         .flatMap(
             network ->
-                Stream.of(SpecMilestone.values())
+                // TODO: back to SpecMilestone.values() once PQ has a spec
+                SpecMilestone.getMilestonesUpTo(SpecMilestone.HEZE).stream()
                     .map(milestone -> Arguments.of(network, milestone)));
   }
 
@@ -81,7 +82,7 @@ public class SchemaDefinitionCacheTest {
   }
 
   @ParameterizedTest
-  @EnumSource(SpecMilestone.class)
+  @EnumSource(value = SpecMilestone.class, mode = EnumSource.Mode.EXCLUDE, names = "PQ")
   void shouldGetSpecMilestoneFromSpecObject(final SpecMilestone specMilestone) {
     final Spec spec = TestSpecFactory.createMinimal(specMilestone);
     final SchemaDefinitionCache cache = new SchemaDefinitionCache(spec);
@@ -99,7 +100,7 @@ public class SchemaDefinitionCacheTest {
   }
 
   @ParameterizedTest
-  @EnumSource(SpecMilestone.class)
+  @EnumSource(value = SpecMilestone.class, mode = EnumSource.Mode.EXCLUDE, names = "PQ")
   void subsequentCallsShouldGetTheSameSchemaObject(final SpecMilestone specMilestone) {
     final Spec spec = TestSpecFactory.createMinimal(specMilestone);
     final SchemaDefinitionCache cache = new SchemaDefinitionCache(spec);

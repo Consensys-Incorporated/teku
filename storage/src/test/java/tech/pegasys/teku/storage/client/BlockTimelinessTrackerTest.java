@@ -104,7 +104,7 @@ class BlockTimelinessTrackerTest {
   }
 
   @ParameterizedTest(name = "{0}")
-  @EnumSource(SpecMilestone.class)
+  @EnumSource(value = SpecMilestone.class, mode = EnumSource.Mode.EXCLUDE, names = "PQ")
   void shouldSkipImportTimelinessOnlyForFulu(final SpecMilestone milestone) {
     final Spec testSpec = TestSpecFactory.createMinimal(milestone);
     final DataStructureUtil util = new DataStructureUtil(testSpec);
