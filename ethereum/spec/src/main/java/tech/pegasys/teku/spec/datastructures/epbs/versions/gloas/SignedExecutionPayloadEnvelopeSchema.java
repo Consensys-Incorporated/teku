@@ -13,29 +13,55 @@
 
 package tech.pegasys.teku.spec.datastructures.epbs.versions.gloas;
 
+import static com.google.common.base.Preconditions.checkState;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.EXECUTION_PAYLOAD_ENVELOPE_SCHEMA;
 
 import tech.pegasys.teku.bls.BLSSignature;
+import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
 import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema2;
+import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszByteVectorSchema;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
-import tech.pegasys.teku.spec.datastructures.type.SszSignature;
 import tech.pegasys.teku.spec.datastructures.type.SszSignatureSchema;
+import tech.pegasys.teku.spec.datastructures.type.SszSignatures;
+import tech.pegasys.teku.spec.datastructures.type.SszXmssSignature;
+import tech.pegasys.teku.spec.datastructures.type.SszXmssSignatureSchema;
 import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
+import tech.pegasys.teku.xmss.XmssSignature;
 
 public class SignedExecutionPayloadEnvelopeSchema
     extends ContainerSchema2<
-        SignedExecutionPayloadEnvelope, ExecutionPayloadEnvelope, SszSignature> {
+        SignedExecutionPayloadEnvelope, ExecutionPayloadEnvelope, SszByteVector> {
 
   public SignedExecutionPayloadEnvelopeSchema(final SchemaRegistry schemaRegistry) {
+    this(schemaRegistry, "SignedExecutionPayloadEnvelope", SszSignatureSchema.INSTANCE);
+  }
+
+  /** For a fork whose signatures are leanXMSS (PQ): takes the signature schema. */
+  public SignedExecutionPayloadEnvelopeSchema(
+      final SchemaRegistry schemaRegistry,
+      final String containerName,
+      final SszByteVectorSchema<?> signatureSchema) {
     super(
-        "SignedExecutionPayloadEnvelope",
+        containerName,
         namedSchema("message", schemaRegistry.get(EXECUTION_PAYLOAD_ENVELOPE_SCHEMA)),
-        namedSchema("signature", SszSignatureSchema.INSTANCE));
+        namedSchema("signature", SszSignatures.asSignatureFieldSchema(signatureSchema)));
   }
 
   public SignedExecutionPayloadEnvelope create(
       final ExecutionPayloadEnvelope message, final BLSSignature signature) {
+    checkState(!isXmssSigned(), "%s takes a leanXMSS signature", getContainerName());
     return new SignedExecutionPayloadEnvelope(this, message, signature);
+  }
+
+  /** For a schema that takes a leanXMSS signature. */
+  public SignedExecutionPayloadEnvelope create(
+      final ExecutionPayloadEnvelope message, final XmssSignature signature) {
+    checkState(isXmssSigned(), "%s takes a BLS signature", getContainerName());
+    return new SignedExecutionPayloadEnvelope(this, message, new SszXmssSignature(signature));
+  }
+
+  public boolean isXmssSigned() {
+    return getChildSchema(1) instanceof SszXmssSignatureSchema;
   }
 
   @Override
