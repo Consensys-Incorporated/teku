@@ -74,8 +74,15 @@ public class ImportCommand implements Callable<Integer> {
       converter = Bytes32Converter.class)
   private Bytes32 genesisValidatorsRoot;
 
+  @CommandLine.Spec private CommandLine.Model.CommandSpec spec;
+
   @Override
   public Integer call() {
+    // The beacon node has its own --network, which would leave this command on mainnet
+    if (spec.root().commandLine().getParseResult().hasMatchedOption("--network")) {
+      SUB_COMMAND_LOG.error("--network must be specified after the import command, not before it.");
+      return 1;
+    }
     final Path slashProtectionPath =
         SlashingProtectionCommandUtils.getSlashingProtectionPath(dataOptions);
     final File importFile = new File(fromFileName);

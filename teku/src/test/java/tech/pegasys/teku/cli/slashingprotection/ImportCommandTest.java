@@ -232,6 +232,34 @@ class ImportCommandTest extends AbstractBeaconNodeCommandTest {
     assertThat(importedRecordRoot(tempDir)).contains(root);
   }
 
+  @Test
+  void shouldRejectNetworkBeforeSubcommand(@TempDir final Path tempDir) throws IOException {
+    final Path file = tempDir.resolve("import.json");
+    Files.writeString(
+        file,
+        """
+        {"metadata":{"interchange_format_version":"5"},
+         "data":[{"pubkey":"%s","signed_blocks":[],"signed_attestations":[]}]}
+        """
+            .formatted(PUBKEY));
+    final String[] args = {
+      "--network",
+      "hoodi",
+      "slashing-protection",
+      "import",
+      "--data-path",
+      tempDir.toString(),
+      "--from",
+      file.toString()
+    };
+
+    assertThat(parseCapturingStdErr(args))
+        .isEqualTo(
+            "--network must be specified after the import command, not before it.%n".formatted());
+    assertThat(tempDir.resolve("validator/slashprotection").resolve(PUBKEY.substring(2) + ".yml"))
+        .doesNotExist();
+  }
+
   /**
    * Imports an interchange with no genesis validators root, so the record gets the expected one.
    */
