@@ -87,6 +87,12 @@ public class ExtensionBlobReconstructorFuluTest extends BlobReconstructionAbstra
             result -> result.orElseThrow().equals(blobsAndMatrix.blobs()));
     assertThat(
             extensionBlobReconstructor.reconstructBlobs(
+                block.getSlotAndBlockRoot(), halfSidecars, List.of(UInt64.valueOf(1), UInt64.ZERO)))
+        .describedAs("blobs come back in index order, whatever order the indices are requested in")
+        .isCompletedWithValueMatching(
+            result -> result.orElseThrow().equals(blobsAndMatrix.blobs()));
+    assertThat(
+            extensionBlobReconstructor.reconstructBlobs(
                 block.getSlotAndBlockRoot(), halfSidecars, List.of(UInt64.ZERO)))
         .isCompletedWithValueMatching(
             result -> result.orElseThrow().equals(blobsAndMatrix.blobs().subList(0, 1)));

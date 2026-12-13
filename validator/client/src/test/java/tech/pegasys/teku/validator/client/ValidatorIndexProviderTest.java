@@ -14,8 +14,8 @@
 package tech.pegasys.teku.validator.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -39,6 +39,7 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
+import tech.pegasys.teku.validator.api.ValidatorTimingChannel;
 import tech.pegasys.teku.validator.client.loader.OwnedValidators;
 
 class ValidatorIndexProviderTest {
@@ -49,6 +50,7 @@ class ValidatorIndexProviderTest {
   private final BLSPublicKey key1 = dataStructureUtil.randomPublicKey();
 
   private final ValidatorApiChannel validatorApiChannel = mock(ValidatorApiChannel.class);
+  private final ValidatorTimingChannel validatorTimingChannel = mock(ValidatorTimingChannel.class);
 
   @Test
   void shouldLoadValidatorKeys() {
@@ -56,7 +58,8 @@ class ValidatorIndexProviderTest {
     final BLSPublicKey key3 = dataStructureUtil.randomPublicKey();
     final OwnedValidators validators = ownedValidatorsWithKeys(key1, key2, key3);
     final ValidatorIndexProvider provider =
-        new ValidatorIndexProvider(validators, validatorApiChannel, asyncRunner);
+        new ValidatorIndexProvider(
+            validators, validatorApiChannel, asyncRunner, validatorTimingChannel);
 
     when(validatorApiChannel.getValidatorIndices(validators.getPublicKeys()))
         .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 1, key2, 20, key3, 300))));
@@ -69,7 +72,8 @@ class ValidatorIndexProviderTest {
   void shouldRetryWhenLoadRequestFails() {
     final OwnedValidators validators = ownedValidatorsWithKeys(key1);
     final ValidatorIndexProvider provider =
-        new ValidatorIndexProvider(validators, validatorApiChannel, asyncRunner);
+        new ValidatorIndexProvider(
+            validators, validatorApiChannel, asyncRunner, validatorTimingChannel);
 
     when(validatorApiChannel.getValidatorIndices(validators.getPublicKeys()))
         .thenReturn(SafeFuture.failedFuture(new IOException("Server not available")))
@@ -87,7 +91,8 @@ class ValidatorIndexProviderTest {
   void shouldRetryWhenValidatorIndexDataIsUnavailable() {
     final OwnedValidators validators = ownedValidatorsWithKeys(key1);
     final ValidatorIndexProvider provider =
-        new ValidatorIndexProvider(validators, validatorApiChannel, asyncRunner);
+        new ValidatorIndexProvider(
+            validators, validatorApiChannel, asyncRunner, validatorTimingChannel);
 
     when(validatorApiChannel.getValidatorIndices(validators.getPublicKeys()))
         .thenReturn(SafeFuture.completedFuture(Optional.empty()))
@@ -107,7 +112,8 @@ class ValidatorIndexProviderTest {
     final BLSPublicKey key3 = dataStructureUtil.randomPublicKey();
     final OwnedValidators ownedValidators = ownedValidatorsWithKeys(key1, key2, key3);
     final ValidatorIndexProvider provider =
-        new ValidatorIndexProvider(ownedValidators, validatorApiChannel, asyncRunner);
+        new ValidatorIndexProvider(
+            ownedValidators, validatorApiChannel, asyncRunner, validatorTimingChannel);
 
     when(validatorApiChannel.getValidatorIndices(ownedValidators.getPublicKeys()))
         .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key2, 20))));
@@ -115,8 +121,8 @@ class ValidatorIndexProviderTest {
 
     assertThat(provider.getValidatorIndices()).isCompletedWithValue(IntArrayList.of(20));
 
-    when(validatorApiChannel.getValidatorIndices(Set.of(key1, key3)))
-        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 1, key3, 300))));
+    when(validatorApiChannel.getValidatorIndices(ownedValidators.getPublicKeys()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 1, key2, 20, key3, 300))));
     provider.lookupValidators();
     final IntCollection actual = provider.getValidatorIndices().getImmediately();
     assertThat(actual).containsExactlyInAnyOrderElementsOf(IntArrayList.of(1, 20, 300));
@@ -128,7 +134,11 @@ class ValidatorIndexProviderTest {
     when(validatorApiChannel.getValidatorIndices(Set.of(key1))).thenReturn(result);
 
     final ValidatorIndexProvider provider =
-        new ValidatorIndexProvider(ownedValidatorsWithKeys(key1), validatorApiChannel, asyncRunner);
+        new ValidatorIndexProvider(
+            ownedValidatorsWithKeys(key1),
+            validatorApiChannel,
+            asyncRunner,
+            validatorTimingChannel);
 
     provider.lookupValidators();
     verify(validatorApiChannel).getValidatorIndices(Set.of(key1));
@@ -143,25 +153,45 @@ class ValidatorIndexProviderTest {
   }
 
   @Test
-  void shouldNotMakeRequestWhenAllValidatorsAreKnown() {
+  void shouldUpdateKnownValidatorIndexWhenItChanges() {
     final ValidatorIndexProvider provider =
-        new ValidatorIndexProvider(ownedValidatorsWithKeys(key1), validatorApiChannel, asyncRunner);
+        new ValidatorIndexProvider(
+            ownedValidatorsWithKeys(key1),
+            validatorApiChannel,
+            asyncRunner,
+            validatorTimingChannel);
 
+    // A wrong index first, then the right one
     when(validatorApiChannel.getValidatorIndices(Set.of(key1)))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 20))))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 1))))
         .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 1))));
     provider.lookupValidators();
-
-    verify(validatorApiChannel).getValidatorIndices(any());
+    assertThat(provider.getValidatorIndices()).isCompletedWithValue(IntArrayList.of(20));
+    verify(validatorTimingChannel, never()).onValidatorsAdded();
 
     provider.lookupValidators();
 
-    verifyNoMoreInteractions(validatorApiChannel);
+    verify(validatorApiChannel, times(2)).getValidatorIndices(Set.of(key1));
+    assertThat(provider.getValidatorIndices()).isCompletedWithValue(IntArrayList.of(1));
+    assertThat(provider.getPublicKey(1)).contains(key1);
+    assertThat(provider.getPublicKey(20)).isEmpty();
+    // The duties loaded with the wrong index are reloaded
+    verify(validatorTimingChannel).onValidatorsAdded();
+
+    // The same index again does not reload them
+    provider.lookupValidators();
+    verify(validatorTimingChannel).onValidatorsAdded();
   }
 
   @Test
   void shouldWaitForFirstSuccessfulRequestBeforeLookingUpValidatorIndices() {
     final ValidatorIndexProvider provider =
-        new ValidatorIndexProvider(ownedValidatorsWithKeys(key1), validatorApiChannel, asyncRunner);
+        new ValidatorIndexProvider(
+            ownedValidatorsWithKeys(key1),
+            validatorApiChannel,
+            asyncRunner,
+            validatorTimingChannel);
 
     final SafeFuture<Optional<Map<BLSPublicKey, Integer>>> requestResult = new SafeFuture<>();
     when(validatorApiChannel.getValidatorIndices(Set.of(key1))).thenReturn(requestResult);
@@ -182,7 +212,8 @@ class ValidatorIndexProviderTest {
     final BLSPublicKey key3 = dataStructureUtil.randomPublicKey();
     final OwnedValidators validators = ownedValidatorsWithKeys(key1, key2, key3);
     final ValidatorIndexProvider provider =
-        new ValidatorIndexProvider(validators, validatorApiChannel, asyncRunner);
+        new ValidatorIndexProvider(
+            validators, validatorApiChannel, asyncRunner, validatorTimingChannel);
 
     when(validatorApiChannel.getValidatorIndices(validators.getPublicKeys()))
         .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 1, key2, 20, key3, 300))));

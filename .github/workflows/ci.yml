@@ -41,7 +41,7 @@ on:
           - debug
 
 # if a new commit is made on a PR, cancel this run; master/tag pushes queue instead so
-# in-flight publish jobs (Docker push, Cloudsmith/Maven upload) never get killed mid-way
+# in-flight publish jobs (Docker push, Maven upload) never get killed mid-way
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

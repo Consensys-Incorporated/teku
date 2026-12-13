@@ -35,12 +35,15 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.constants.Domain;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.state.AnchorPoint;
 import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.logic.common.execution.ExecutionPayloadVerificationException;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 
 class ExecutionPayloadVerifierGloasTest {
   private final Spec spec = TestSpecFactory.createMinimalGloas();
@@ -152,5 +155,48 @@ class ExecutionPayloadVerifierGloasTest {
                         envelope, invalidAnchor, BLSSignatureVerifier.NOOP, Optional.empty()))
         .isInstanceOf(ExecutionPayloadVerificationException.class)
         .hasMessageContaining("state-only Gloas checkpoint anchor");
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void shouldFailVerificationForUnknownBuilderIndex(final boolean farPastRegistry) {
+    chainBuilder.generateGenesis();
+    final BeaconState state = chainBuilder.generateBlockAtSlot(8).getState();
+    final SignedExecutionPayloadEnvelope envelope =
+        chainBuilder.getExecutionPayloadAtSlot(state.getSlot()).orElseThrow();
+    // Past the end of the builder registry
+    final UInt64 unknownBuilderIndex =
+        farPastRegistry
+            ? UInt64.valueOf(Long.MAX_VALUE)
+            : UInt64.valueOf(BeaconStateGloas.required(state).getBuilders().size());
+    final SchemaDefinitionsGloas schemaDefinitions =
+        SchemaDefinitionsGloas.required(spec.atSlot(state.getSlot()).getSchemaDefinitions());
+    final ExecutionPayloadEnvelope message = envelope.getMessage();
+    final SignedExecutionPayloadEnvelope forgedEnvelope =
+        schemaDefinitions
+            .getSignedExecutionPayloadEnvelopeSchema()
+            .create(
+                schemaDefinitions
+                    .getExecutionPayloadEnvelopeSchema()
+                    .create(
+                        message.getPayload(),
+                        message.getExecutionRequests(),
+                        unknownBuilderIndex,
+                        message.getBeaconBlockRoot(),
+                        message.getParentBeaconBlockRoot()),
+                envelope.getSignature());
+
+    assertThat(
+            spec.getExecutionPayloadVerifier(envelope.getSlot())
+                .verifyExecutionPayloadEnvelopeSignature(
+                    state, forgedEnvelope, BLSSignatureVerifier.NOOP))
+        .isFalse();
+    assertThatThrownBy(
+            () ->
+                spec.getExecutionPayloadVerifier(envelope.getSlot())
+                    .verifyExecutionPayloadEnvelope(
+                        forgedEnvelope, state, BLSSignatureVerifier.NOOP, Optional.empty()))
+        .isInstanceOf(ExecutionPayloadVerificationException.class)
+        .hasMessageContaining("Signature verification");
   }
 }
