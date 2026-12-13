@@ -17,10 +17,12 @@ import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.ssz.SszContainer;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
  * A builder in the registry. {@link BuilderGloas} is the BLS-keyed builder of Gloas and Heze; PQ's
- * builder is keyed by a leanXMSS public key and has no BLS key.
+ * builder, {@link BuilderPq}, is keyed by a leanXMSS public key and has no BLS key.
  */
 public interface Builder extends SszContainer {
 
@@ -28,6 +30,13 @@ public interface Builder extends SszContainer {
    * @throws UnsupportedOperationException for a PQ builder, which has no BLS key
    */
   BLSPublicKey getPublicKey();
+
+  /**
+   * @throws UnsupportedOperationException for a BLS-keyed builder, which has no XMSS key
+   */
+  default XmssPublicKey getXmssPublicKey() {
+    throw new UnsupportedOperationException("A BLS-keyed builder has no XMSS public key");
+  }
 
   int getVersion();
 

@@ -51,7 +51,7 @@ public class ValidatorPhase0
     implements Validator {
 
   /**
-   * One instance, {@link #SSZ_SCHEMA}, for every fork up to Pqdc: the getters of a {@link
+   * One instance, {@link #SSZ_SCHEMA}, for every fork up to Heze: the getters of a {@link
    * ValidatorPhase0} read from a supernode's bytes use its field offsets and its node template. A
    * fork that changes the validator needs its own schema and view class.
    */

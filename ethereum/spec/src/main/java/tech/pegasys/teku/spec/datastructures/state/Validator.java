@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.spec.datastructures.state;
 
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.bls.BLSPublicKey;
@@ -20,11 +21,13 @@ import tech.pegasys.teku.infrastructure.ssz.SszContainer;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
  * A validator in the registry. {@link ValidatorPhase0} is the BLS-keyed validator of every fork up
- * to Pqdc. Pqdc's validator is keyed by a leanXMSS public key and has no BLS key, so its BLS
- * getters throw.
+ * to Heze. PQ's validator, {@link ValidatorPq}, is keyed by a leanXMSS public key and has no BLS
+ * key, so its BLS getters throw, as do a BLS-keyed validator's XMSS getters.
  */
 public interface Validator extends SszContainer {
 
@@ -36,14 +39,30 @@ public interface Validator extends SszContainer {
    * and the preferred way would be to use {@link Spec#getValidatorPubKey(BeaconState, UInt64)} if
    * the {@link BeaconState} instance and validator index is available
    *
-   * @throws UnsupportedOperationException for a Pqdc validator, which has no BLS key
+   * @throws UnsupportedOperationException for a PQ validator, which has no BLS key
    */
   Bytes48 getPubkeyBytes();
 
   /**
-   * @throws UnsupportedOperationException for a Pqdc validator, which has no BLS key
+   * @throws UnsupportedOperationException for a PQ validator, which has no BLS key
    */
   BLSPublicKey getPublicKey();
+
+  /**
+   * @throws UnsupportedOperationException for a BLS-keyed validator, which has no XMSS key
+   */
+  default XmssPublicKey getXmssPublicKey() {
+    throw new UnsupportedOperationException("A BLS-keyed validator has no XMSS public key");
+  }
+
+  /**
+   * The root of the validator's VRF tree, the spec's {@code vrf_root}.
+   *
+   * @throws UnsupportedOperationException for a BLS-keyed validator, which has no VRF tree
+   */
+  default Bytes getVrfRoot() {
+    throw new UnsupportedOperationException("A BLS-keyed validator has no VRF root");
+  }
 
   Bytes32 getWithdrawalCredentials();
 

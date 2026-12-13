@@ -32,6 +32,9 @@ import tech.pegasys.teku.ethtests.TestFork;
 import tech.pegasys.teku.ethtests.finder.ReferenceTestRoot;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
 import tech.pegasys.teku.reference.TestExecutor;
+import tech.pegasys.teku.reference.phase0.ssz_static.SszTestExecutor;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 
 /**
  * The rules for the PQ vectors, which come from consensus-specs branch {@code pq-orbit} and are
@@ -57,7 +60,10 @@ public class PqVectors {
    * container is checked here against its {@code ssz_static} vectors with its own schema.
    */
   public static final ImmutableMap<String, TestExecutor> TEST_TYPES =
-      ImmutableMap.<String, TestExecutor>builder().build();
+      ImmutableMap.<String, TestExecutor>builder()
+          .put("ssz_static/Validator", new SszTestExecutor<>(schemas -> ValidatorPq.SSZ_SCHEMA))
+          .put("ssz_static/Builder", new SszTestExecutor<>(schemas -> BuilderPq.SSZ_SCHEMA))
+          .build();
 
   /**
    * The {@code ssz_static} types whose PQ container Teku does not have yet, each removed by the
@@ -65,9 +71,6 @@ public class PqVectors {
    */
   static final Set<String> PENDING_SSZ_TYPES =
       Stream.of(
-              // D1
-              "Validator",
-              "Builder",
               // D2
               "ValidatorPreregistration",
               "BuilderPreregistration",

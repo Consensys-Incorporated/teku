@@ -495,7 +495,7 @@ public class SszTestExecutor<T extends SszData> implements TestExecutor {
 
   private record Meta(@JsonProperty("valid") boolean valid) {}
 
-  private interface SchemaProvider<T extends SszData> {
+  public interface SchemaProvider<T extends SszData> {
 
     SszSchema<T> get(SchemaDefinitions schemas);
   }
