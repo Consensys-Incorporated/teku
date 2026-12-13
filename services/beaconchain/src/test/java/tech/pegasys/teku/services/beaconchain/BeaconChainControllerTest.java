@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -25,6 +26,7 @@ import static org.mockito.Mockito.when;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -36,6 +38,7 @@ import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarArchiveReconstructor;
 import tech.pegasys.teku.statetransition.lightclient.LightClientServerService;
+import tech.pegasys.teku.storage.api.StoredLightClientUpdate;
 import tech.pegasys.teku.storage.client.ChainHead;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
 import tech.pegasys.teku.storage.client.RecentChainData;
@@ -143,6 +146,21 @@ class BeaconChainControllerTest {
   }
 
   @Test
+  void loadLightClientUpdates_shouldSkipStorageWhenServerDisabled() {
+    final BeaconChainController controller =
+        createController(TestSpecFactory.createMinimalAltair());
+    final BeaconChainConfiguration beaconConfig = mock(BeaconChainConfiguration.class);
+    final Eth2NetworkConfiguration networkConfig = mock(Eth2NetworkConfiguration.class);
+    when(beaconConfig.eth2NetworkConfig()).thenReturn(networkConfig);
+    when(networkConfig.isLightClientServerEnabled()).thenReturn(false);
+    controller.beaconConfig = beaconConfig;
+    controller.combinedChainDataClient = mock(CombinedChainDataClient.class);
+
+    assertThat(controller.loadLightClientUpdates()).isCompleted();
+    verifyNoInteractions(controller.combinedChainDataClient, recentChainData);
+  }
+
+  @Test
   void loadLightClientUpdates_shouldNotFailStartupWhenStorageReadFails() {
     final BeaconChainController controller =
         createController(TestSpecFactory.createMinimalAltair());
@@ -174,12 +192,14 @@ class BeaconChainControllerTest {
     final Checkpoint finalizedCheckpoint = dataStructureUtil.randomCheckpoint();
     final SignedBeaconBlock headBlock = dataStructureUtil.randomSignedBeaconBlock(9);
     final ChainHead chainHead = mock(ChainHead.class);
-    when(chainHead.getBlock()).thenReturn(SafeFuture.completedFuture(Optional.of(headBlock)));
+    final SafeFuture<Optional<SignedBeaconBlock>> pendingBlock = new SafeFuture<>();
+    when(chainHead.getBlock()).thenReturn(pendingBlock);
     when(chainHead.isOptimistic()).thenReturn(true);
     when(recentChainData.getFinalizedCheckpoint()).thenReturn(Optional.of(finalizedCheckpoint));
     final CombinedChainDataClient combinedChainDataClient = mock(CombinedChainDataClient.class);
+    final List<StoredLightClientUpdate> updates = List.of(mock(StoredLightClientUpdate.class));
     when(combinedChainDataClient.getBestLightClientUpdates())
-        .thenReturn(SafeFuture.completedFuture(List.of()));
+        .thenReturn(SafeFuture.completedFuture(updates));
     when(combinedChainDataClient.getChainHead()).thenReturn(Optional.of(chainHead));
     final LightClientServerService lightClientServerService = mock(LightClientServerService.class);
     controller.beaconConfig = beaconConfig;
@@ -187,8 +207,13 @@ class BeaconChainControllerTest {
     controller.lightClientServerService = lightClientServerService;
 
     assertThat(controller.loadLightClientUpdates()).isCompleted();
-    verify(lightClientServerService).onNewFinalizedCheckpoint(finalizedCheckpoint, false);
-    verify(lightClientServerService).onBlockImported(headBlock, true);
+    final InOrder inOrder = inOrder(lightClientServerService);
+    inOrder.verify(lightClientServerService).loadUpdates(updates);
+    inOrder.verify(lightClientServerService).onNewFinalizedCheckpoint(finalizedCheckpoint, false);
+    inOrder.verifyNoMoreInteractions();
+
+    pendingBlock.complete(Optional.of(headBlock));
+    inOrder.verify(lightClientServerService).onBlockImported(headBlock, true);
   }
 
   private Spec createFuluSpecWithRetentionPeriod(
