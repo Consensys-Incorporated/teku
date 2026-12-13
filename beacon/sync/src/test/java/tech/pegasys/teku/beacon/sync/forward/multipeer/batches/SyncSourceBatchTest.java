@@ -1245,6 +1245,34 @@ public class SyncSourceBatchTest {
   }
 
   @Test
+  void markAsImportErrored_shouldNotPenalizeSource() {
+    final Batch batch = createBatch(5, 10);
+    batch.requestMoreBlocks(() -> {});
+    receiveBlocks(batch, dataStructureUtil.randomSignedBeaconBlock(14));
+
+    batch.markAsImportErrored();
+
+    verifyNoInteractions(conflictResolutionStrategy);
+  }
+
+  @Test
+  void markAsImportErrored_shouldDiscardCurrentStateAndRerequestFromNewlySelectedSource() {
+    final Batch batch = createBatch(5, 10);
+    batch.requestMoreBlocks(() -> {});
+    receiveBlocks(batch, dataStructureUtil.randomSignedBeaconBlock(14));
+    assertThatBatch(batch).isComplete();
+
+    batch.markAsImportErrored();
+
+    assertThatBatch(batch).isNotComplete();
+    assertThatBatch(batch).isEmpty();
+
+    batch.requestMoreBlocks(() -> {});
+    assertThat(syncSources.get(batch)).hasSize(2);
+    getSyncSource(batch).assertRequestedBlocks(5, 10);
+  }
+
+  @Test
   void markInvalid_shouldNotThrowWhenSourceIsAbsent() {
     final Batch batch = createBatch(0, 1);
     syncSources.put(batch, new ArrayList<>());

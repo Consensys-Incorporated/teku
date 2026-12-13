@@ -78,6 +78,8 @@ public interface Batch {
 
   void markAsContested();
 
+  void markAsImportErrored();
+
   /**
    * Record that this batch was left out of a contested set even though the next batch failed to
    * link to it. Cleared when the batch is reset, because the count is only evidence against the

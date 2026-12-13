@@ -477,7 +477,7 @@ public class BatchSync implements Sync {
    * Handles an import which completed exceptionally, for example because it failed unexpectedly.
    * The batch didn't import, so importing state has to be released, otherwise the sync would wait
    * forever for an import that already finished. An exception may be a local bug, so it does not
-   * prove the peer sent bad data: the batches are contested and re-downloaded, not marked invalid.
+   * prove the peer sent bad data.
    */
   private void onImportFailed(final Batch importedBatch, final Throwable error) {
     eventThread.checkOnEventThread();
@@ -515,16 +515,16 @@ public class BatchSync implements Sync {
       // build on a provably invalid block, which an honest peer would never have. Otherwise the
       // failure may come from data only the imported batch's peer supplied (sidecars, payload
       // envelopes), so the chained batches' peers are not proven at fault: discard them with a
-      // small penalty. If the import threw, no peer is proven at fault, so every chained batch,
-      // the imported one included, is contested; leaving the followers confirmed would let them
-      // import ahead of the re-downloaded batch and fail on an unknown parent.
+      // small penalty. If the import errored locally, no peer is at fault, so every chained batch,
+      // the imported one included, is discarded without a penalty, leaving the followers confirmed
+      // would let them import ahead of the re-downloaded batch and fail on an unknown parent.
       for (Batch batch : activeBatches.batchesAfterInclusive(importedBatch)) {
         if (!batch.isFirstBlockConfirmed()) {
           break;
         }
         if (result == BatchImportResult.IMPORT_ERRORED) {
-          LOG.debug("Marking batch {} as contested because its import errored", batch);
-          batch.markAsContested();
+          LOG.debug("Discarding batch {} without penalty because an import errored", batch);
+          batch.markAsImportErrored();
         } else if (batch.equals(importedBatch)) {
           LOG.debug("Marking batch {} as invalid because it failed to import", batch);
           batch.markAsInvalid();

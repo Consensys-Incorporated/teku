@@ -173,7 +173,7 @@ class BatchSyncTest {
   }
 
   @Test
-  void shouldContestBatchesWhenImportCompletesExceptionally() {
+  void shouldRedownloadBatchesWithoutPenaltyWhenImportErrors() {
     final SignedBlockAndState block5 = chainBuilder.generateBlockAtSlot(5);
     final SignedBlockAndState block26 = chainBuilder.generateBlockAtSlot(26);
     final SafeFuture<SyncResult> syncResult = sync.syncToChain(targetChain);
@@ -186,12 +186,17 @@ class BatchSyncTest {
 
     importResult.completeExceptionally(new RuntimeException("Import blew up"));
 
-    // An exception may be a local bug, so no peer is proven at fault: both batches are contested
-    // and re-requested, and neither is marked invalid
+    // An exception may be a local bug, so no peer is penalised
     batches.assertNotMarkedInvalid(batch0);
-    batches.assertMarkedContested(batch0);
+    batches.assertNotMarkedContested(batch0);
     batches.assertNotMarkedInvalid(batch1);
-    batches.assertMarkedContested(batch1);
+    batches.assertNotMarkedContested(batch1);
+
+    // But the data of both batches is discarded and requested again
+    assertThatBatch(batch0).isEmpty();
+    assertThatBatch(batch0).isAwaitingBlocks();
+    assertThatBatch(batch1).isEmpty();
+    assertThatBatch(batch1).isAwaitingBlocks();
     assertThat(syncResult).isNotDone();
 
     // And the importing state was released so the re-requested batch can be imported again

@@ -233,6 +233,12 @@ public class SyncSourceBatch implements Batch {
     reset();
   }
 
+  @Override
+  public void markAsImportErrored() {
+    currentSyncSource = Optional.empty();
+    reset();
+  }
+
   public void markAsInconsistent() {
     currentSyncSource.ifPresent(
         source -> conflictResolutionStrategy.reportInconsistentBatch(this, source));
