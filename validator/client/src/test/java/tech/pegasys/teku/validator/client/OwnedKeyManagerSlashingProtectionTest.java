@@ -14,6 +14,7 @@
 package tech.pegasys.teku.validator.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 
@@ -25,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.io.TempDir;
@@ -185,20 +187,66 @@ class OwnedKeyManagerSlashingProtectionTest {
     assertAttestationSigned(5, 6);
   }
 
+  @ParameterizedTest(name = "concurrentProtector={0}")
+  @ValueSource(booleans = {false, true})
+  void shouldNotGetSlashingProtectionDataForKeyThatIsAlreadyLoaded(
+      final boolean concurrentProtector, @TempDir final Path tempDir) throws Exception {
+    setup(tempDir, concurrentProtector);
+    assertThat(importKey(Optional.empty()).getImportStatus()).isEqualTo(ImportStatus.IMPORTED);
+
+    assertThat(
+            importKeyWith(
+                    Optional.of(
+                        () -> {
+                          throw new IllegalStateException("should not be called");
+                        }))
+                .getImportStatus())
+        .isEqualTo(ImportStatus.DUPLICATE);
+  }
+
+  @ParameterizedTest(name = "concurrentProtector={0}")
+  @ValueSource(booleans = {false, true})
+  void shouldNotImportKeyWhenSlashingProtectionDataCannotBeSupplied(
+      final boolean concurrentProtector, @TempDir final Path tempDir) throws Exception {
+    setup(tempDir, concurrentProtector);
+    final IllegalStateException failure = new IllegalStateException("no genesis data");
+
+    assertThatThrownBy(
+            () ->
+                importKeyWith(
+                    Optional.of(
+                        () -> {
+                          throw failure;
+                        })))
+        .isSameAs(failure);
+
+    assertThat(keyManager.getLocalValidatorKeys()).isEmpty();
+    assertThat(
+            slashingProtectionPath.resolve(
+                PUBLIC_KEY.toBytesCompressed().toUnprefixedHexString() + ".yml"))
+        .doesNotExist();
+  }
+
   private PostKeyResult importKey(final Optional<String> slashingProtection) throws IOException {
-    final Optional<SlashingProtectionImporter> importer;
+    final Optional<Supplier<SlashingProtectionImporter>> importer;
     if (slashingProtection.isPresent()) {
       final SlashingProtectionImporter slashingProtectionImporter =
-          new SlashingProtectionImporter(slashingProtectionPath, genesisValidatorsRoot);
+          new SlashingProtectionImporter(
+              slashingProtectionPath, Optional.of(genesisValidatorsRoot));
       assertThat(
               slashingProtectionImporter.initialise(
                   new ByteArrayInputStream(
                       slashingProtection.get().getBytes(StandardCharsets.UTF_8))))
           .isEmpty();
-      importer = Optional.of(slashingProtectionImporter);
+      importer = Optional.of(() -> slashingProtectionImporter);
     } else {
       importer = Optional.empty();
     }
+    return importKeyWith(importer);
+  }
+
+  private PostKeyResult importKeyWith(
+      final Optional<Supplier<SlashingProtectionImporter>> importer) {
     final List<PostKeyResult> results =
         keyManager.importValidators(
             List.of(keystore),

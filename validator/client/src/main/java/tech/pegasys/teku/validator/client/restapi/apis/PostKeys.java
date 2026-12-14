@@ -20,12 +20,14 @@ import static tech.pegasys.teku.infrastructure.json.types.CoreTypes.HTTP_ERROR_R
 import static tech.pegasys.teku.validator.client.restapi.ValidatorRestApi.TAG_KEY_MANAGEMENT;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.google.common.base.Suppliers;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Optional;
+import java.util.function.Supplier;
 import org.apache.commons.io.IOUtils;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.api.exceptions.BadRequestException;
@@ -93,36 +95,44 @@ public class PostKeys extends RestApiEndpoint {
       return;
     }
 
-    final Optional<SlashingProtectionImporter> slashingData;
-    if (body.getSlashingProtection().isPresent()) {
-      final GenesisData genesisData = genesisDataProvider.getGenesisData().getNow(null);
-      if (genesisData == null) {
-        request.respondError(SC_SERVICE_UNAVAILABLE, "Genesis data is not yet available");
-        return;
-      }
-      slashingData =
-          Optional.of(
-              readSlashingProtectionData(
-                  body.getSlashingProtection().get(), genesisData.getGenesisValidatorsRoot()));
-    } else {
-      slashingData = Optional.empty();
-    }
+    final Optional<String> slashingProtection = body.getSlashingProtection();
+    // Reject data that can't be read even when no key gets to use it
+    slashingProtection.ifPresent(data -> readSlashingProtectionData(data, Optional.empty()));
+    // Only needs the genesis data once a key is about to be imported
+    final Optional<Supplier<SlashingProtectionImporter>> slashingData =
+        slashingProtection.map(
+            data ->
+                Suppliers.memoize(
+                    () ->
+                        readSlashingProtectionData(data, Optional.of(getGenesisValidatorsRoot()))));
 
-    request.respondOk(
-        keyManager.importValidators(
-            body.getKeystores(),
-            body.getPasswords(),
-            slashingData,
-            maybeDoppelgangerDetector,
-            doppelgangerDetectionAction));
+    try {
+      request.respondOk(
+          keyManager.importValidators(
+              body.getKeystores(),
+              body.getPasswords(),
+              slashingData,
+              maybeDoppelgangerDetector,
+              doppelgangerDetectionAction));
+    } catch (final GenesisDataUnavailableException e) {
+      request.respondError(SC_SERVICE_UNAVAILABLE, "Genesis data is not yet available");
+    }
+  }
+
+  private Bytes32 getGenesisValidatorsRoot() {
+    final GenesisData genesisData = genesisDataProvider.getGenesisData().getNow(null);
+    if (genesisData == null) {
+      throw new GenesisDataUnavailableException();
+    }
+    return genesisData.getGenesisValidatorsRoot();
   }
 
   private SlashingProtectionImporter readSlashingProtectionData(
-      final String slashingData, final Bytes32 root) {
+      final String slashingData, final Optional<Bytes32> genesisValidatorsRoot) {
     final InputStream slashingProtectionData =
         IOUtils.toInputStream(slashingData, StandardCharsets.UTF_8);
     final SlashingProtectionImporter importer =
-        new SlashingProtectionImporter(slashingProtectionPath, root);
+        new SlashingProtectionImporter(slashingProtectionPath, genesisValidatorsRoot);
     try {
       final Optional<String> initialiseError = importer.initialise(slashingProtectionData);
       if (initialiseError.isPresent()) {
@@ -133,4 +143,6 @@ public class PostKeys extends RestApiEndpoint {
       throw new BadRequestException(ex.getMessage());
     }
   }
+
+  private static class GenesisDataUnavailableException extends RuntimeException {}
 }

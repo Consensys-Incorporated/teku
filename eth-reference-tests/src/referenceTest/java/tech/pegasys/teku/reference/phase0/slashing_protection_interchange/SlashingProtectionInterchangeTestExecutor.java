@@ -57,7 +57,8 @@ public class SlashingProtectionInterchangeTestExecutor implements TestExecutor {
 
   private void runTest(final TestData testData, final Path slashingProtectionPath) {
     final SlashingProtectionImporter importer =
-        new SlashingProtectionImporter(slashingProtectionPath, testData.genesisValidatorsRoot());
+        new SlashingProtectionImporter(
+            slashingProtectionPath, Optional.of(testData.genesisValidatorsRoot()));
     final LocalSlashingProtector slashingProtector =
         new LocalSlashingProtector(
             SyncDataAccessor.create(slashingProtectionPath), slashingProtectionPath);
@@ -88,7 +89,19 @@ public class SlashingProtectionInterchangeTestExecutor implements TestExecutor {
         return false;
       }
       assertThat(importErrors).isEmpty();
-    } else if (initialiseError.isEmpty()) {
+    } else if (initialiseError.isPresent()) {
+      // the only interchange-wide rejection the tests expect is one from another network
+      final Optional<Bytes32> interchangeRoot =
+          step.interchange().metadata().genesisValidatorsRoot();
+      assertThat(interchangeRoot).isPresent().isNotEqualTo(Optional.of(genesisValidatorsRoot));
+      assertThat(initialiseError.get())
+          .isEqualTo(
+              "Interchange genesis validators root "
+                  + interchangeRoot.get()
+                  + " does not match the expected root "
+                  + genesisValidatorsRoot
+                  + ".");
+    } else {
       assertThat(updateLocalRecords(importer)).isNotEmpty();
     }
     step.blocks()

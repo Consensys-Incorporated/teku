@@ -45,15 +45,21 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
 public class SlashingProtectionImporter {
   private final Path slashingProtectionPath;
-  private final Bytes32 expectedGenesisValidatorsRoot;
+  private final Optional<Bytes32> expectedGenesisValidatorsRoot;
   private List<SigningHistory> data = List.of();
   // Problems found in the complete history, which summarising it into max values can hide
   private Map<BLSPublicKey, String> importErrors = new HashMap<>();
   private Metadata metadata;
   private final SyncDataAccessor syncDataAccessor;
 
+  /**
+   * @param expectedGenesisValidatorsRoot the root of the network the records are for. When present,
+   *     interchanges and existing records with another root are rejected, and imported records get
+   *     this root. When empty, imported records get the interchange's root, or keep their existing
+   *     one if the interchange has none, and are only checked against the interchange's root.
+   */
   public SlashingProtectionImporter(
-      final Path slashingProtectionPath, final Bytes32 expectedGenesisValidatorsRoot) {
+      final Path slashingProtectionPath, final Optional<Bytes32> expectedGenesisValidatorsRoot) {
     this.slashingProtectionPath = slashingProtectionPath;
     this.expectedGenesisValidatorsRoot = Objects.requireNonNull(expectedGenesisValidatorsRoot);
     syncDataAccessor = SyncDataAccessor.create(slashingProtectionPath);
@@ -84,11 +90,12 @@ public class SlashingProtectionImporter {
       }
 
       if (metadata.genesisValidatorsRoot().isPresent()
-          && !expectedGenesisValidatorsRoot.equals(metadata.genesisValidatorsRoot().get())) {
+          && expectedGenesisValidatorsRoot.isPresent()
+          && !expectedGenesisValidatorsRoot.get().equals(metadata.genesisValidatorsRoot().get())) {
         return Optional.of(
             String.format(
                 "Interchange genesis validators root %s does not match the expected root %s.",
-                metadata.genesisValidatorsRoot().get(), expectedGenesisValidatorsRoot));
+                metadata.genesisValidatorsRoot().get(), expectedGenesisValidatorsRoot.get()));
       }
 
       importErrors = findImportErrors(interchangeFormat.data());
@@ -103,6 +110,11 @@ public class SlashingProtectionImporter {
       return Optional.of(String.format("Json does not appear valid. %s", cause));
     }
     return Optional.empty();
+  }
+
+  /** The genesis validators root in the metadata of the interchange given to initialise. */
+  public Optional<Bytes32> getInterchangeGenesisValidatorsRoot() {
+    return Optional.ofNullable(metadata).flatMap(Metadata::genesisValidatorsRoot);
   }
 
   private static Map<BLSPublicKey, String> findImportErrors(
@@ -212,12 +224,15 @@ public class SlashingProtectionImporter {
         return Optional.of("unable to load existing record.");
       }
     }
-    // initialise() rejected interchanges from another network, so the expected root also covers
-    // interchanges that have no root
-    if (existingRecord.isPresent()
-        && existingRecord.get().genesisValidatorsRoot().isPresent()
-        && !expectedGenesisValidatorsRoot.equals(
-            existingRecord.get().genesisValidatorsRoot().get())) {
+    // initialise() rejected interchanges from another network, so the expected root, when there is
+    // one, also covers interchanges that have no root
+    final Optional<Bytes32> importGenesisValidatorsRoot =
+        expectedGenesisValidatorsRoot.or(metadata::genesisValidatorsRoot);
+    final Optional<Bytes32> existingGenesisValidatorsRoot =
+        existingRecord.flatMap(ValidatorSigningRecord::genesisValidatorsRoot);
+    if (existingGenesisValidatorsRoot.isPresent()
+        && importGenesisValidatorsRoot.isPresent()
+        && !importGenesisValidatorsRoot.get().equals(existingGenesisValidatorsRoot.get())) {
       statusConsumer.accept(
           "Validator "
               + hexValidatorPubkey
@@ -225,11 +240,14 @@ public class SlashingProtectionImporter {
       return Optional.of("Genesis validators root did not match what was expected.");
     }
 
+    // Keep the existing root if there is no other, or the wrong chain check would be lost
+    final Optional<Bytes32> genesisValidatorsRoot =
+        importGenesisValidatorsRoot.or(() -> existingGenesisValidatorsRoot);
     try {
       syncDataAccessor.syncedWrite(
           outputFile,
           signingHistory
-              .toValidatorSigningRecord(existingRecord, expectedGenesisValidatorsRoot)
+              .toValidatorSigningRecord(existingRecord, genesisValidatorsRoot.orElse(null))
               .toBytes());
     } catch (IOException e) {
       statusConsumer.accept("Validator " + hexValidatorPubkey + " was not updated.");
