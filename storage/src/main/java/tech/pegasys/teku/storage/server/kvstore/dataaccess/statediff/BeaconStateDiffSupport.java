@@ -41,7 +41,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStat
  * <p>Differs and appliers are memoized per milestone. An applier takes the supernode source of each
  * application as an argument, so one serves every reader.
  */
-public class BeaconStateDiffSupport {
+class BeaconStateDiffSupport {
 
   /**
    * The fields stored as uint64 element deltas. Part of the stored format, not a hint: a chain that
@@ -92,11 +92,11 @@ public class BeaconStateDiffSupport {
   private final Map<SpecMilestone, TreeDiffer> differs = new ConcurrentHashMap<>();
   private final Map<SpecMilestone, TreeDiffApplier> appliers = new ConcurrentHashMap<>();
 
-  public BeaconStateDiffSupport(final Spec spec) {
+  BeaconStateDiffSupport(final Spec spec) {
     this.spec = spec;
   }
 
-  public TreeDiffer differFor(final UInt64 slot) {
+  TreeDiffer differFor(final UInt64 slot) {
     return differs.computeIfAbsent(
         milestoneAt(slot),
         milestone -> {
@@ -105,20 +105,20 @@ public class BeaconStateDiffSupport {
         });
   }
 
-  public TreeDiffApplier applierFor(final UInt64 slot) {
+  TreeDiffApplier applierFor(final UInt64 slot) {
     return appliers.computeIfAbsent(
         milestoneAt(slot), milestone -> new TreeDiffApplier(schemaFor(slot)));
   }
 
-  public BeaconStateSchema<?, ?> schemaFor(final UInt64 slot) {
+  BeaconStateSchema<?, ?> schemaFor(final UInt64 slot) {
     return spec.atSlot(slot).getSchemaDefinitions().getBeaconStateSchema();
   }
 
-  public IntSet deltaFieldIndices(final BeaconStateSchema<?, ?> schema) {
+  private IntSet deltaFieldIndices(final BeaconStateSchema<?, ?> schema) {
     return fieldIndices(schema, DELTA_FIELDS);
   }
 
-  public IntSet frontShiftFieldIndices(final BeaconStateSchema<?, ?> schema) {
+  IntSet frontShiftFieldIndices(final BeaconStateSchema<?, ?> schema) {
     return fieldIndices(schema, FRONT_SHIFT_FIELDS);
   }
 
@@ -138,7 +138,7 @@ public class BeaconStateDiffSupport {
     return IntSets.unmodifiable(indices);
   }
 
-  public boolean sameMilestone(final UInt64 slotA, final UInt64 slotB) {
+  boolean sameMilestone(final UInt64 slotA, final UInt64 slotB) {
     return milestoneAt(slotA) == milestoneAt(slotB);
   }
 
