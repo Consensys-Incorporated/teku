@@ -62,6 +62,11 @@ public class MiscHelpersAltair extends MiscHelpers {
     return (participationFlags & flag) == flag;
   }
 
+  /** PARTICIPATION_FLAG_WEIGHTS, indexed by participation flag. */
+  public List<UInt64> getParticipationFlagWeights() {
+    return PARTICIPATION_FLAG_WEIGHTS;
+  }
+
   @Override
   public Optional<MiscHelpersAltair> toVersionAltair() {
     return Optional.of(this);

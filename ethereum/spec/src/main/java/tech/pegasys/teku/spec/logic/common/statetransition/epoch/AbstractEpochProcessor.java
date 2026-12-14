@@ -143,7 +143,10 @@ public abstract class AbstractEpochProcessor implements EpochProcessor {
     processParticipationUpdates(state);
     processSyncCommitteeUpdates(state);
     processProposerLookahead(state);
+    // Fixes the committees of the epoch after next, which the PTC window reads
+    processAttestingSetUpdate(state);
     processPtcWindow(state);
+    processPreregistrationExpiry(state);
 
     if (beaconStateAccessors.isInactivityLeak(state)) {
       loggerThrottler.invoke(
@@ -241,9 +244,11 @@ public abstract class AbstractEpochProcessor implements EpochProcessor {
       final UInt64 currentEpoch,
       final TotalBalances totalBalances,
       final Consumer<SszBitvector> modifiedJustificationBitsHandler) {
-    final UInt64 totalActiveBalance = totalBalances.getCurrentEpochActiveValidators();
-    final UInt64 previousEpochTargetBalance = totalBalances.getPreviousEpochTargetAttesters();
-    final UInt64 currentEpochTargetBalance = totalBalances.getCurrentEpochTargetAttesters();
+    final UInt64 totalActiveBalance = totalBalances.getJustificationTotalBalance();
+    final UInt64 previousEpochTargetBalance =
+        totalBalances.getPreviousEpochJustificationTargetAttesters();
+    final UInt64 currentEpochTargetBalance =
+        totalBalances.getCurrentEpochJustificationTargetAttesters();
 
     final Checkpoint oldPreviousJustifiedCheckpoint = state.getPreviousJustifiedCheckpoint();
     final Checkpoint oldCurrentJustifiedCheckpoint = state.getCurrentJustifiedCheckpoint();

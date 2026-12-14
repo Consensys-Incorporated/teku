@@ -56,7 +56,7 @@ public class ValidatorStatusFactoryAltair extends AbstractValidatorStatusFactory
     for (int i = 0; i < statuses.size(); i++) {
       final ValidatorStatus status = statuses.get(i);
 
-      if (status.isActiveInPreviousEpoch()) {
+      if (countsPreviousEpochParticipation(status)) {
         final byte previousParticipationFlags = previousParticipation.get(i).get();
         if (miscHelpersAltair.hasFlag(
             previousParticipationFlags, ParticipationFlags.TIMELY_SOURCE_FLAG_INDEX)) {
@@ -72,7 +72,7 @@ public class ValidatorStatusFactoryAltair extends AbstractValidatorStatusFactory
         }
       }
 
-      if (status.isActiveInCurrentEpoch()) {
+      if (countsCurrentEpochParticipation(status)) {
         final byte currentParticipationFlags = currentParticipation.get(i).get();
         if (miscHelpersAltair.hasFlag(
             currentParticipationFlags, ParticipationFlags.TIMELY_SOURCE_FLAG_INDEX)) {
@@ -88,5 +88,15 @@ public class ValidatorStatusFactoryAltair extends AbstractValidatorStatusFactory
         }
       }
     }
+  }
+
+  /** Whether the participation flags of the previous epoch count for this validator. */
+  protected boolean countsPreviousEpochParticipation(final ValidatorStatus status) {
+    return status.isActiveInPreviousEpoch();
+  }
+
+  /** Whether the participation flags of the current epoch count for this validator. */
+  protected boolean countsCurrentEpochParticipation(final ValidatorStatus status) {
+    return status.isActiveInCurrentEpoch();
   }
 }

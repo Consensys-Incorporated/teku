@@ -52,11 +52,26 @@ public class XmssValidatorIndexCache {
     final SszList<Validator> validators = state.getValidators();
     final Optional<Integer> validatorIndex = validatorIndices.getCached(publicKey);
     if (validatorIndex.isPresent()) {
-      // The cache is shared across states, so a cached index may be past the end of this state's
-      // registry
-      return validatorIndex.filter(index -> index < validators.size());
+      // The cache is shared by the states of every fork since a common ancestor, which may have
+      // added different validators at the same index, so a cached index counts only if this
+      // state holds the key there
+      final int index = validatorIndex.get();
+      if (index < validators.size() && validators.get(index).getXmssPublicKey().equals(publicKey)) {
+        return validatorIndex;
+      }
+      return scanState(validators, publicKey);
     }
     return findIndexFromState(validators, publicKey);
+  }
+
+  private static Optional<Integer> scanState(
+      final SszList<Validator> validators, final XmssPublicKey publicKey) {
+    for (int i = 0; i < validators.size(); i++) {
+      if (validators.get(i).getXmssPublicKey().equals(publicKey)) {
+        return Optional.of(i);
+      }
+    }
+    return Optional.empty();
   }
 
   public void invalidateWithNewValue(final XmssPublicKey publicKey, final int updatedIndex) {

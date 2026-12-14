@@ -113,6 +113,27 @@ public class TotalBalances {
     return previousEpochHeadAttesters.max(effectiveBalanceIncrement);
   }
 
+  /**
+   * @return The balance that target votes are weighed against to justify a checkpoint.
+   */
+  public UInt64 getJustificationTotalBalance() {
+    return getCurrentEpochActiveValidators();
+  }
+
+  /**
+   * @return The balance of the previous epoch's target votes that count towards justification.
+   */
+  public UInt64 getPreviousEpochJustificationTargetAttesters() {
+    return getPreviousEpochTargetAttesters();
+  }
+
+  /**
+   * @return The balance of the current epoch's target votes that count towards justification.
+   */
+  public UInt64 getCurrentEpochJustificationTargetAttesters() {
+    return getCurrentEpochTargetAttesters();
+  }
+
   UInt64 getRawCurrentEpochActiveValidators() {
     return currentEpochActiveValidators;
   }

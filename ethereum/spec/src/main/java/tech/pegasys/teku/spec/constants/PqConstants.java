@@ -14,6 +14,7 @@
 package tech.pegasys.teku.spec.constants;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
@@ -28,6 +29,8 @@ public class PqConstants {
   public static final UInt64 TIMELY_HEAD_WEIGHT = UInt64.valueOf(15);
   public static final UInt64 SYNC_REWARD_WEIGHT = UInt64.ZERO;
   public static final UInt64 PROPOSER_WEIGHT = UInt64.valueOf(8);
+  public static final List<UInt64> PARTICIPATION_FLAG_WEIGHTS =
+      List.of(TIMELY_SOURCE_WEIGHT, TIMELY_TARGET_WEIGHT, TIMELY_HEAD_WEIGHT);
 
   // VRF
   public static final int VRF_TREE_DEPTH = 32;

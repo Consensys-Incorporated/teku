@@ -15,7 +15,6 @@ package tech.pegasys.teku.spec.logic.versions.altair.statetransition.epoch;
 
 import static tech.pegasys.teku.spec.constants.IncentivizationWeights.WEIGHT_DENOMINATOR;
 import static tech.pegasys.teku.spec.constants.ParticipationFlags.TIMELY_HEAD_FLAG_INDEX;
-import static tech.pegasys.teku.spec.logic.versions.altair.helpers.MiscHelpersAltair.PARTICIPATION_FLAG_WEIGHTS;
 
 import java.util.List;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszUInt64List;
@@ -40,6 +39,7 @@ public class RewardsAndPenaltiesCalculatorAltair extends RewardsAndPenaltiesCalc
   private final BeaconStateAccessorsAltair beaconStateAccessorsAltair;
 
   private final BeaconStateAltair stateAltair;
+  private final List<UInt64> participationFlagWeights;
 
   public RewardsAndPenaltiesCalculatorAltair(
       final SpecConfigAltair specConfig,
@@ -51,6 +51,7 @@ public class RewardsAndPenaltiesCalculatorAltair extends RewardsAndPenaltiesCalc
     this.stateAltair = state;
     this.specConfigAltair = specConfig;
     this.beaconStateAccessorsAltair = beaconStateAccessors;
+    this.participationFlagWeights = miscHelpers.getParticipationFlagWeights();
   }
 
   /** Return attestation reward/penalty deltas for each validator */
@@ -59,7 +60,7 @@ public class RewardsAndPenaltiesCalculatorAltair extends RewardsAndPenaltiesCalc
     final RewardAndPenaltyDeltas deltas =
         RewardAndPenaltyDeltas.aggregated(validatorStatuses.getValidatorCount());
 
-    for (int flagIndex = 0; flagIndex < PARTICIPATION_FLAG_WEIGHTS.size(); flagIndex++) {
+    for (int flagIndex = 0; flagIndex < participationFlagWeights.size(); flagIndex++) {
       processFlagIndexDeltas(deltas, flagIndex);
     }
     processInactivityPenaltyDeltas(deltas);
@@ -72,7 +73,7 @@ public class RewardsAndPenaltiesCalculatorAltair extends RewardsAndPenaltiesCalc
     final RewardAndPenaltyDeltas deltas =
         RewardAndPenaltyDeltas.detailed(validatorStatuses.getValidatorCount());
 
-    for (int flagIndex = 0; flagIndex < PARTICIPATION_FLAG_WEIGHTS.size(); flagIndex++) {
+    for (int flagIndex = 0; flagIndex < participationFlagWeights.size(); flagIndex++) {
       processFlagIndexDeltas(deltas, flagIndex);
     }
     processInactivityPenaltyDeltas(deltas);
@@ -96,9 +97,9 @@ public class RewardsAndPenaltiesCalculatorAltair extends RewardsAndPenaltiesCalc
     final UInt64 effectiveBalanceIncrement = specConfigAltair.getEffectiveBalanceIncrement();
     final UInt64 unslashedParticipatingIncrements =
         getPrevEpochTotalParticipatingBalance(flagIndex).dividedBy(effectiveBalanceIncrement);
-    final UInt64 weight = PARTICIPATION_FLAG_WEIGHTS.get(flagIndex);
+    final UInt64 weight = participationFlagWeights.get(flagIndex);
     final UInt64 activeIncrements =
-        totalBalances.getCurrentEpochActiveValidators().dividedBy(effectiveBalanceIncrement);
+        getFlagRewardsActiveBalance(totalBalances).dividedBy(effectiveBalanceIncrement);
 
     // Cache baseRewardPerIncrement - while it is also cached in transition caches,
     // looking it up from there for every single validator is quite expensive.
@@ -119,14 +120,26 @@ public class RewardsAndPenaltiesCalculatorAltair extends RewardsAndPenaltiesCalc
               baseReward.times(weight).times(unslashedParticipatingIncrements);
           validatorDeltas.reward(
               getComponentForParticipationFlagIndex(flagIndex),
-              rewardNumerator.dividedBy(activeIncrements.times(WEIGHT_DENOMINATOR)));
+              scaleFlagDelta(
+                  validator,
+                  rewardNumerator.dividedBy(activeIncrements.times(WEIGHT_DENOMINATOR))));
         }
       } else if (flagIndex != TIMELY_HEAD_FLAG_INDEX) {
         validatorDeltas.penalize(
             getComponentForParticipationFlagIndex(flagIndex),
-            baseReward.times(weight).dividedBy(WEIGHT_DENOMINATOR));
+            scaleFlagDelta(validator, baseReward.times(weight).dividedBy(WEIGHT_DENOMINATOR)));
       }
     }
+  }
+
+  /** The balance whose increments divide a flag reward: the current epoch's active balance. */
+  protected UInt64 getFlagRewardsActiveBalance(final TotalBalances totalBalances) {
+    return totalBalances.getCurrentEpochActiveValidators();
+  }
+
+  /** Scales the reward or penalty of one flag for a validator: unscaled before PQ. */
+  protected UInt64 scaleFlagDelta(final ValidatorStatus validator, final UInt64 delta) {
+    return delta;
   }
 
   private RewardComponent getComponentForParticipationFlagIndex(final int index) {

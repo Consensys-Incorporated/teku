@@ -14,6 +14,23 @@
 package tech.pegasys.teku.reference.pq;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.ATTESTING_SET_UPDATE;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.BUILDER_PENDING_PAYMENTS;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.INACTIVITY_UPDATES;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PENDING_CONSOLIDATIONS;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PENDING_DEPOSITS;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PREREGISTRATION_EXPIRY;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_EFFECTIVE_BALANCE_UPDATES;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_HISTORICAL_SUMMARIES_UPDATE;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_JUSTIFICATION_AND_FINALIZATION;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_PARTICIPATION_FLAG_UPDATES;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_RANDAO_MIXES_RESET;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_REGISTRY_UPDATES;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_REWARDS_AND_PENALTIES;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_SLASHINGS;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_SLASHINGS_RESET;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROPOSER_LOOKAHEAD;
+import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PTC_WINDOW;
 
 import com.google.common.collect.ImmutableMap;
 import java.io.IOException;
@@ -29,8 +46,8 @@ import org.opentest4j.TestAbortedException;
 import tech.pegasys.teku.ethtests.TestFork;
 import tech.pegasys.teku.ethtests.finder.ReferenceTestRoot;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
-import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveListSchema;
 import tech.pegasys.teku.reference.TestExecutor;
+import tech.pegasys.teku.reference.common.epoch_processing.EpochOperation;
 import tech.pegasys.teku.reference.phase0.ssz_static.SszTestExecutor;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPqRegistrationRequest;
@@ -39,7 +56,6 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequ
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
-import tech.pegasys.teku.spec.datastructures.operations.Deposit;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
@@ -139,15 +155,34 @@ public class PqVectors {
               "ssz_static/AttestingSetIndices",
               new SszTestExecutor<>(
                   schemas -> pq(schemas).getAttestingSetSchema().getIndicesSchema()))
+          .put("epoch_processing/attesting_set_update", epoch(ATTESTING_SET_UPDATE))
           .put(
-              "epoch_processing/attesting_set_update",
-              new PqEpochProcessingTestExecutor(
-                  (logic, state) -> logic.attestingSets().processAttestingSetUpdate(state)))
-          // Gloas's Deposits (limit 0), which PQ keeps although its body has no deposits field
+              "epoch_processing/justification_and_finalization",
+              epoch(PROCESS_JUSTIFICATION_AND_FINALIZATION))
+          .put("epoch_processing/inactivity_updates", epoch(INACTIVITY_UPDATES))
+          .put("epoch_processing/rewards_and_penalties", epoch(PROCESS_REWARDS_AND_PENALTIES))
+          .put("epoch_processing/registry_updates", epoch(PROCESS_REGISTRY_UPDATES))
+          .put("epoch_processing/slashings", epoch(PROCESS_SLASHINGS))
+          .put("epoch_processing/pending_consolidations", epoch(PENDING_CONSOLIDATIONS))
+          .put("epoch_processing/builder_pending_payments", epoch(BUILDER_PENDING_PAYMENTS))
           .put(
-              "ssz_static/Deposits",
-              new SszTestExecutor<>(
-                  schemas -> SszProgressiveListSchema.create(Deposit.SSZ_SCHEMA, 0)))
+              "epoch_processing/effective_balance_updates",
+              epoch(PROCESS_EFFECTIVE_BALANCE_UPDATES))
+          .put("epoch_processing/slashings_reset", epoch(PROCESS_SLASHINGS_RESET))
+          .put("epoch_processing/randao_mixes_reset", epoch(PROCESS_RANDAO_MIXES_RESET))
+          .put(
+              "epoch_processing/historical_summaries_update",
+              epoch(PROCESS_HISTORICAL_SUMMARIES_UPDATE))
+          .put(
+              "epoch_processing/participation_flag_updates",
+              epoch(PROCESS_PARTICIPATION_FLAG_UPDATES))
+          .put("epoch_processing/proposer_lookahead", epoch(PROPOSER_LOOKAHEAD))
+          .put("epoch_processing/ptc_window", epoch(PTC_WINDOW))
+          .put("epoch_processing/pending_deposits", epoch(PENDING_DEPOSITS))
+          .put("epoch_processing/pending_deposits_churn", epoch(PENDING_DEPOSITS))
+          .put("epoch_processing/preregistration_expiry", epoch(PREREGISTRATION_EXPIRY))
+          // PQ's body has no deposits field, but the spec keeps the Deposits type
+          .put("ssz_static/Deposits", new SszTestExecutor<>(SchemaDefinitions::getDepositsSchema))
           .build();
 
   /**
@@ -162,6 +197,10 @@ public class PqVectors {
   private static final Map<Path, String> VECTORS_COMMITS = new ConcurrentHashMap<>();
 
   private PqVectors() {}
+
+  private static TestExecutor epoch(final EpochOperation operation) {
+    return new PqEpochProcessingTestExecutor(operation);
+  }
 
   private static SchemaDefinitionsPq pq(final SchemaDefinitions schemas) {
     return SchemaDefinitionsPq.required(schemas);

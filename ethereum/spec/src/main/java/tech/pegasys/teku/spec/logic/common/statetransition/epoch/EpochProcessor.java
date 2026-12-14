@@ -112,4 +112,10 @@ public interface EpochProcessor {
   void processBuilderPendingPayments(MutableBeaconState state);
 
   void processPtcWindow(final MutableBeaconState state);
+
+  /** process_attesting_set_update, from PQ on. */
+  default void processAttestingSetUpdate(final MutableBeaconState state) {}
+
+  /** process_preregistration_expiry, from PQ on. */
+  default void processPreregistrationExpiry(final MutableBeaconState state) {}
 }

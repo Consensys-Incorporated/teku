@@ -16,7 +16,10 @@ package tech.pegasys.teku.spec.schemas;
 import static com.google.common.base.Preconditions.checkArgument;
 
 import java.util.Optional;
+import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
+import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveListSchema;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
+import tech.pegasys.teku.spec.datastructures.operations.Deposit;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSetSchema;
 import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
@@ -26,6 +29,13 @@ import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
  * attestations and execution requests; the rest are Heze's.
  */
 public class SchemaDefinitionsPq extends SchemaDefinitionsHeze {
+
+  /**
+   * The spec keeps Gloas's {@code Deposits} type with a limit of 0, although PQ's block body has no
+   * deposits field.
+   */
+  private static final SszListSchema<Deposit, ?> DEPOSITS_SCHEMA =
+      SszProgressiveListSchema.create(Deposit.SSZ_SCHEMA, 0);
 
   public SchemaDefinitionsPq(final SchemaRegistry schemaRegistry) {
     super(schemaRegistry);
@@ -50,6 +60,11 @@ public class SchemaDefinitionsPq extends SchemaDefinitionsHeze {
 
   public AttestingSetSchema getAttestingSetSchema() {
     return getBeaconStateSchemaPq().getAttestingSetsSchema().getAttestingSetSchema();
+  }
+
+  @Override
+  public SszListSchema<Deposit, ?> getDepositsSchema() {
+    return DEPOSITS_SCHEMA;
   }
 
   @Override

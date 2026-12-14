@@ -16,6 +16,8 @@ package tech.pegasys.teku.spec.datastructures.state.beaconstate.common;
 import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 
+import java.util.List;
+import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
@@ -64,6 +66,18 @@ class XmssValidatorIndexCacheTest {
   }
 
   @Test
+  void aCachedIndexHoldingAnotherKeyIsNotReturned() {
+    final XmssValidatorIndexCache cache = new XmssValidatorIndexCache();
+    // Two forks add different validators at index 3; the first caches key 30 there
+    final BeaconStatePq forkA = stateWithKeys(List.of(0, 1, 2, 30));
+    final BeaconStatePq forkB = stateWithKeys(List.of(0, 1, 2, 31, 30));
+    assertThat(cache.getValidatorIndex(forkA, key(30))).contains(3);
+    assertThat(cache.getValidatorIndex(forkB, key(30))).contains(4);
+    assertThat(cache.getValidatorIndex(forkB, key(32))).isEmpty();
+    assertThat(cache.getValidatorIndex(stateWithKeys(List.of(0, 1, 2, 31)), key(30))).isEmpty();
+  }
+
+  @Test
   void noOpInstanceAlwaysScans() {
     final BeaconStatePq state = stateWith(4);
     assertThat(XmssValidatorIndexCache.NO_OP_INSTANCE.getValidatorIndex(state, key(3))).contains(3);
@@ -72,16 +86,20 @@ class XmssValidatorIndexCacheTest {
   }
 
   private BeaconStatePq stateWith(final int validatorCount) {
+    return stateWithKeys(IntStream.range(0, validatorCount).boxed().toList());
+  }
+
+  private BeaconStatePq stateWithKeys(final List<Integer> keys) {
     return schema
         .createEmpty()
         .updatedPq(
             state -> {
-              for (int i = 0; i < validatorCount; i++) {
+              for (final int keyId : keys) {
                 state
                     .getValidators()
                     .append(
                         new ValidatorPq(
-                            key(i),
+                            key(keyId),
                             Bytes.wrap(new byte[36]),
                             Bytes32.ZERO,
                             UInt64.ZERO,

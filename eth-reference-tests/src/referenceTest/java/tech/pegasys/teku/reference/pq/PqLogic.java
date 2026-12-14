@@ -13,27 +13,25 @@
 
 package tech.pegasys.teku.reference.pq;
 
+import tech.pegasys.teku.infrastructure.time.SystemTimeProvider;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
+import tech.pegasys.teku.spec.logic.common.util.BeaconStateUtil;
+import tech.pegasys.teku.spec.logic.versions.gloas.util.AttestationUtilGloas;
+import tech.pegasys.teku.spec.logic.versions.gloas.util.ValidatorsUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateMutatorsPq;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.PredicatesPq;
-import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.AttestingSets;
+import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.EpochProcessorPq;
+import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.ValidatorStatusFactoryPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 
 /**
  * PQ's logic built from a test's config and schemas. The vectors run on it until step F7 of
  * docs/pq-fast/pq-fast-plan.md makes it the spec's logic for PQ, which is Heze's until then.
  */
-record PqLogic(
-    SpecConfigPq config,
-    SchemaDefinitionsPq schemaDefinitions,
-    PredicatesPq predicates,
-    MiscHelpersPq miscHelpers,
-    BeaconStateAccessorsPq beaconStateAccessors,
-    BeaconStateMutatorsPq beaconStateMutators,
-    AttestingSets attestingSets) {
+record PqLogic(ValidatorStatusFactoryPq validatorStatusFactory, EpochProcessorPq epochProcessor) {
 
   static PqLogic create(final SpecVersion specVersion) {
     final SpecConfigPq config = SpecConfigPq.required(specVersion.getConfig());
@@ -45,15 +43,31 @@ record PqLogic(
         new BeaconStateAccessorsPq(config, schemaDefinitions, predicates, miscHelpers);
     final BeaconStateMutatorsPq beaconStateMutators =
         new BeaconStateMutatorsPq(config, miscHelpers, beaconStateAccessors, schemaDefinitions);
-    final AttestingSets attestingSets =
-        new AttestingSets(config, miscHelpers, beaconStateAccessors, schemaDefinitions);
-    return new PqLogic(
-        config,
-        schemaDefinitions,
-        predicates,
-        miscHelpers,
-        beaconStateAccessors,
-        beaconStateMutators,
-        attestingSets);
+    final ValidatorsUtilGloas validatorsUtil =
+        new ValidatorsUtilGloas(config, miscHelpers, beaconStateAccessors);
+    final BeaconStateUtil beaconStateUtil =
+        new BeaconStateUtil(config, predicates, miscHelpers, beaconStateAccessors);
+    final AttestationUtilGloas attestationUtil =
+        new AttestationUtilGloas(config, schemaDefinitions, beaconStateAccessors, miscHelpers);
+    final ValidatorStatusFactoryPq validatorStatusFactory =
+        new ValidatorStatusFactoryPq(
+            config,
+            beaconStateUtil,
+            attestationUtil,
+            predicates,
+            miscHelpers,
+            beaconStateAccessors);
+    final EpochProcessorPq epochProcessor =
+        new EpochProcessorPq(
+            config,
+            miscHelpers,
+            beaconStateAccessors,
+            beaconStateMutators,
+            validatorsUtil,
+            beaconStateUtil,
+            validatorStatusFactory,
+            schemaDefinitions,
+            new SystemTimeProvider());
+    return new PqLogic(validatorStatusFactory, epochProcessor);
   }
 }

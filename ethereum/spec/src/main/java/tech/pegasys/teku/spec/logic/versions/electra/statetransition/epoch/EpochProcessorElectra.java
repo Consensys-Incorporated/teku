@@ -30,6 +30,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.config.SpecConfigElectra;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.electra.BeaconStateElectra;
@@ -250,8 +251,7 @@ public class EpochProcessorElectra extends EpochProcessorCapella {
         break;
       }
 
-      final Optional<Integer> maybeValidatorIndex =
-          validatorsUtil.getValidatorIndex(state, deposit.getPublicKey());
+      final Optional<Integer> maybeValidatorIndex = getPendingDepositValidatorIndex(state, deposit);
       boolean isValidatorExited = false;
       boolean isValidatorWithdrawn = false;
       if (maybeValidatorIndex.isPresent()) {
@@ -298,6 +298,12 @@ public class EpochProcessorElectra extends EpochProcessorCapella {
     } else {
       stateElectra.setDepositBalanceToConsume(UInt64.ZERO);
     }
+  }
+
+  /** The index of the validator a pending deposit tops up, if it exists. */
+  protected Optional<Integer> getPendingDepositValidatorIndex(
+      final BeaconState state, final PendingDeposit deposit) {
+    return validatorsUtil.getValidatorIndex(state, deposit.getPublicKey());
   }
 
   public boolean mustWaitForEth1BridgeDeposits(

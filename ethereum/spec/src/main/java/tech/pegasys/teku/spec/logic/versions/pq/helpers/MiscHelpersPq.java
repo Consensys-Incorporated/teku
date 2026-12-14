@@ -29,6 +29,7 @@ import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.ssz.Merkleizable;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
+import tech.pegasys.teku.spec.constants.PqConstants;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
@@ -156,6 +157,12 @@ public class MiscHelpersPq extends MiscHelpersGloas {
       final List<PendingDeposit> pendingDeposits, final XmssPublicKey pubkey) {
     return pendingDeposits.stream()
         .anyMatch(deposit -> computeDepositPubkey(deposit.getPublicKeyBytes()).equals(pubkey));
+  }
+
+  /** PQ moves the sync committee's weight to the source and head flags. */
+  @Override
+  public List<UInt64> getParticipationFlagWeights() {
+    return PqConstants.PARTICIPATION_FLAG_WEIGHTS;
   }
 
   @Override
