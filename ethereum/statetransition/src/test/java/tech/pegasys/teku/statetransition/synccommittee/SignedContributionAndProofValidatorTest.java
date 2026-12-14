@@ -18,6 +18,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ZERO;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ACCEPT;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes32;
@@ -69,7 +70,10 @@ class SignedContributionAndProofValidatorTest {
             syncCommitteeStateUtils,
             new SimpleSignatureVerificationService(),
             new GossipValidationHelper(
-                spec, storageSystem.recentChainData(), storageSystem.getMetricsSystem()));
+                spec,
+                storeTimeProvider(storageSystem.recentChainData()),
+                storageSystem.recentChainData(),
+                storageSystem.getMetricsSystem()));
     return storageSystem.chainUpdater().initializeGenesis();
   }
 

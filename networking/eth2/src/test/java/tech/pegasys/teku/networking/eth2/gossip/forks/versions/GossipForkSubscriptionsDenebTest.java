@@ -18,6 +18,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -74,6 +75,7 @@ public class GossipForkSubscriptionsDenebTest {
     return new GossipForkSubscriptionsDeneb(
         fork,
         spec,
+        storeTimeProvider(recentChainData),
         new StubAsyncRunner(),
         new StubMetricsSystem(),
         discoveryNetwork,

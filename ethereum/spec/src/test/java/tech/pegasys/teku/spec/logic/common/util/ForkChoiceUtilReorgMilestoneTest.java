@@ -85,7 +85,7 @@ class ForkChoiceUtilReorgMilestoneTest {
     final ForkChoiceNode proposerHead =
         spec.forMilestone(milestone)
             .getForkChoiceUtil()
-            .getProposerHead(context, head, proposalSlot);
+            .getProposerHead(context, head, proposalSlot, store.getTimeInMillis());
 
     assertThat(proposerHead).isEqualTo(milestone.isGreaterThanOrEqualTo(FULU) ? parent : head);
   }
