@@ -4,19 +4,25 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
 **Where it stands**
 
-- Branch `pq-fast-yolo` on master `dab62cc901`. Phases A–C are done: the PQ milestone exists on Heze's logic and schemas, and signed containers can carry an XMSS signature. No PQ container or rule yet.
-- 24 of 73 version-1 plan entries are done (A1–A9, B1–B5, C1–C5). Phase U (live upgrade) has 10 more entries and phase O (deferred) has 7.
+- Branch `pq-fast-yolo` on master `dab62cc901`. Phases A–D are done: a PQ spec has every PQ container and runs Heze's logic on them. No PQ rule yet; E (state helpers and epoch processing) is next.
+- 33 of 73 version-1 plan entries are done (A1–A9, B1–B5, C1–C5, D1–D9). Phase U (live upgrade) has 10 more entries and phase O (deferred) has 7.
 - Spec pin: consensus-specs `pq-orbit` at `60cdd0746` (2026-12-11), `lean-pq` 0.23.0-beta.3.
 - Prysm: `pq-fast-path` and `pq-orbit` still pin upstream `pq` `a4d16c5be5`, so no client to interoperate with on `pq-orbit` yet (plan 3.4).
 
 **What works today**
 
-- **PQ milestone (B):** `SpecMilestone.PQ` after Heze, its config and presets (minimal, mainnet), `--Xnetwork-pq-fork-epoch`. `SpecLogicPq` and `SchemaDefinitionsPq` are Heze's until F7 and D9.
+- **PQ milestone (B):** `SpecMilestone.PQ` after Heze, its config and presets (minimal, mainnet), `--Xnetwork-pq-fork-epoch`. `SpecLogicPq` is Heze's until F7.
+- **PQ containers (D):** `SchemaDefinitionsPq` gives PQ's schemas since D9.
+  - `ValidatorPq` and `BuilderPq` (36-byte XMSS keys, `vrf_root`), the preregistrations and the new request containers, PQ's `ExecutionRequests` with request types `0x00`–`0x09`.
+  - The attestation family with one XMSS signature per attester, `AttestingSet`, and the PTC window of `PTC_SIZE_PQ`.
+  - `BeaconStatePq` (53 slots, 9 gaps) and its mutable view, the PQ block body (13 slots, 6 gaps) with a `VRFProof` as its RANDAO reveal, and its builder.
+  - Removed fields throw (`getEth1Data()`, sync committees, `getRandaoReveal()`, …). Exits, BLS changes and payload attestations read as empty lists.
+  - The upgrade from Heze refuses with "PQ starts at genesis only": it would copy the eth1 fields that the PQ state does not have. Phase U adds the spec's upgrade.
 - **Shared types (C):** `Validator` and `Builder` are interfaces. `SignedBeaconBlock`, `SignedBeaconBlockHeader`, `ProposerSlashing`, the bid, envelope, proposer preferences and PTC message each keep one class whose schema decides a BLS or an XMSS signature.
 - **PQ reference vectors (C5):** generated locally from the pinned commit and run with `-Dteku.ref-test.root-dir` (`eth-reference-tests/PQ.md`).
   - The minimal set: 9,109 tests, 416 MB, about 31 minutes on six workers. They carry real leanXMSS signatures from pruned test keys; `bls_setting: 2` tests carry the stub.
   - 4 spec tests fail at the pin and write no vectors, all fast confirmation (`test_ffg`: two `..._fails_with_new_validator_activated_in_head_state`; `test_is_one_confirmed`: `..._inactive_attester_not_in_balance_source`, `..._inactive_non_attester_not_in_balance_source`).
-  - `ssz_static`: 41 of the 84 types pass on Heze's schemas, 36 are pending with the D step that adds each, and 7 are types Teku never runs (`PowBlock`, `Eth1Block`, `NewPayloadRequest`, the partial-column ones). 7,610 tests, 0 failures.
+  - `ssz_static`: every type Teku has passes, minimal and mainnet (6,860 minimal and 361 mainnet tests, 0 failures). 7 are types Teku never runs (`PowBlock`, `Eth1Block`, `NewPayloadRequest`, the partial-column ones). The mainnet set is only `ssz_static`, 403 cases; the spec skips mainnet `XMSSSignatures` as too slow.
 - **leanXMSS (`infrastructure/xmss`):**
   - Keys are 36 bytes and signatures 1,894. Messages must be 36 bytes, the spec's padded signing roots.
   - Signing works over a pruned leaf range, and signatures verify at any leaf.
@@ -53,10 +59,21 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 | f | Fast confirmation | Refused on PQ in version 1 |
 | g | Beacon API | Read-only PQ JSON only |
 
+**Checked for later steps**
+
+- **State diff engine (D6):** `infrastructure/state-diff` works on any schema, and `ProgressiveContainerDiffPropertyTest` already covers progressive containers with gaps. Nothing outside that module uses it yet, so PQ needs no change.
+- **Readers of removed body fields (D8):** the block processors read the eth1 data, deposits and sync aggregate; F replaces them for PQ. Two other readers would throw on a PQ block:
+  - `SyncCommitteeMetrics` (`services/beaconchain`) calls `getSyncAggregate()`. F7 switches it to `getOptionalSyncAggregate()`, or M2 does not start it on PQ.
+  - `LightClientUtil` reads the sync aggregate. The light client is off on PQ (M2).
+  - `OperationsReOrgManager` and `BlockImporter` read `getVoluntaryExits()`, which is empty on PQ, so they need nothing.
+- **Block production (I):** `BlockOperationSelectorFactory` calls builder setters that PQ's body builder refuses (eth1 data, deposits, exits, BLS changes, sync aggregate, payload attestations).
+- **PTC thresholds (G2):** `SpecConfigGloas`'s timeliness thresholds are half of `PTC_SIZE`. PQ's fork choice uses `PTC_SIZE_PQ` and a margin.
+- **Max effective balance (E2):** Electra's `isPartiallyWithdrawableValidator` hard-codes `MAX_EFFECTIVE_BALANCE_ELECTRA` for compounding credentials. PQ's maximum comes from bytes 1–2 of the credentials, so `PredicatesPq` overrides it as well as `get_max_effective_balance`.
+
 **Next**
 
-1. D1: `ValidatorPq` and `BuilderPq` with 36-byte XMSS keys and `vrf_root`, checked against their `ssz_static` vectors.
-2. D2–D9: the other PQ containers, then switch the PQ schemas on.
+1. E1–E2: PQ's signing root, VRF leaf and proof check, legacy and deposit keys, the maximum effective balance and the balance-weighted selection (in progress).
+2. E3–E7: the attesting set accessors, the PQ mutators, the attesting set update, PQ's epoch processing, deposits and preregistration expiry, against the `epoch_processing` vectors.
 
 <details>
 <summary>Commits on the branch</summary>
@@ -86,6 +103,15 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 | `7c61435fcf` | C3 | Let the signed block and header carry an XMSS signature (port of #11659, #11660) |
 | `a027a40a90` | C4 | Let the bid, envelope, preferences and PTC message carry an XMSS signature (same) |
 | `be30c1454f` | C5 | Run PQ reference vectors from a local directory |
+| `bfdf524f4b` | | Record phases B and C in the PQ fast status |
+| `b581731807` | D1 | Add the XMSS-keyed PQ validator and builder |
+| `6ad7729949` | D2 | Add the PQ preregistrations and their request containers |
+| `4fa9a2b27a` | D3 | Add PQ's ExecutionRequests and its request codec |
+| `74a2bd320c` | D4 | Add the XMSS-signed PQ attestation family |
+| `613aaf0640` | D5 | Add the attesting set and the PQ PTC window |
+| `c5c90dd3bd` | D6, D7 | Add the PQ beacon state and its mutable view |
+| `4a9d97b66a` | D8 | Add the PQ block body and its builder |
+| `2f471e4c8f` | D9 | Switch the PQ schemas on |
 
 A1–A7 are cherry-picks from `zilm/pq-dc-yolo`, each without its hunks to `docs/pqdc/` and its leanVM and `pqdc/crypto` files. That branch's leanVM commits are not taken.
 
@@ -99,8 +125,8 @@ A1–A7 are cherry-picks from `zilm/pq-dc-yolo`, each without its hunks to `docs
 | A. Crypto foundation | A1–A9 | done |
 | B. Milestone skeleton | B1–B5 | done |
 | C. Groundwork in shared types | C1–C5 | done |
-| D. Containers | D1–D9 | not started |
-| E. State helpers and epoch processing | E1–E7 | not started |
+| D. Containers | D1–D9 | done |
+| E. State helpers and epoch processing | E1–E7 | in progress |
 | F. Block processing and switch-over | F1–F8 | not started |
 | G. Fork choice | G1–G4 | not started |
 | H. Attestations without aggregation | H1–H3 | not started |
