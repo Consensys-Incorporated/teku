@@ -216,7 +216,7 @@ public class BeaconStateAccessorsGloas extends BeaconStateAccessorsFulu {
             });
     return miscHelpersGloas
         .computeBalanceWeightedSelection(
-            state, indices, seed, configGloas.getPayloadTimelinessCommitteeSize(), false)
+            state, indices, seed, getPayloadTimelinessCommitteeSize(), false)
         .intStream()
         .mapToObj(index -> SszUInt64.of(UInt64.valueOf(index)))
         .collect(
@@ -224,6 +224,11 @@ public class BeaconStateAccessorsGloas extends BeaconStateAccessorsFulu {
                 .getPtcWindowSchema()
                 .getPayloadTimelinessCommitteeSchema()
                 .collector());
+  }
+
+  /** The number of validators that compute_ptc selects for a slot. */
+  protected int getPayloadTimelinessCommitteeSize() {
+    return configGloas.getPayloadTimelinessCommitteeSize();
   }
 
   /**

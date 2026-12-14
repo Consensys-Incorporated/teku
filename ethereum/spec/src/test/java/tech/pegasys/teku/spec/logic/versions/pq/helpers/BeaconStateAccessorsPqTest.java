@@ -1,0 +1,353 @@
+/*
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+
+package tech.pegasys.teku.spec.logic.versions.pq.helpers;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
+
+import it.unimi.dsi.fastutil.ints.IntList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.function.IntFunction;
+import java.util.stream.IntStream;
+import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
+import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.infrastructure.crypto.Hash;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.config.SpecConfigPq;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.BeaconBlockBodyPq;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.BeaconBlockBodySchemaPq;
+import tech.pegasys.teku.spec.datastructures.operations.Attestation;
+import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
+import tech.pegasys.teku.spec.datastructures.operations.AttestationSchema;
+import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
+import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestation;
+import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestationSchema;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
+import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSet;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
+import tech.pegasys.teku.spec.logic.common.helpers.MathHelpers;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq.CoreRank;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
+import tech.pegasys.teku.xmss.XmssPublicKey;
+import tech.pegasys.teku.xmss.XmssSignature;
+
+/**
+ * Checks the accessors against the executable spec (consensus-specs {@code pq-orbit}, minimal) on a
+ * state built the same way on both sides: 64 validators with tied and varied balances, one slashed,
+ * one exiting, one inactive, and attesting sets with an orbit.
+ */
+class BeaconStateAccessorsPqTest {
+  private static final long ETH = 1_000_000_000L;
+  private static final int VALIDATOR_COUNT = 64;
+  private static final AttestationData DATA =
+      new AttestationData(
+          UInt64.ONE,
+          UInt64.ZERO,
+          Bytes32.ZERO,
+          new Checkpoint(UInt64.ZERO, Bytes32.ZERO),
+          new Checkpoint(UInt64.ZERO, Bytes32.ZERO));
+
+  private final Spec spec = TestSpecFactory.createMinimalPq();
+  private final SpecConfigPq config =
+      SpecConfigPq.required(spec.forMilestone(SpecMilestone.PQ).getConfig());
+  private final SchemaDefinitionsPq schemaDefinitions =
+      SchemaDefinitionsPq.required(spec.forMilestone(SpecMilestone.PQ).getSchemaDefinitions());
+  private final PredicatesPq predicates = new PredicatesPq(config);
+  private final MiscHelpersPq miscHelpers =
+      new MiscHelpersPq(config, predicates, schemaDefinitions);
+  private final BeaconStateAccessorsPq accessors =
+      new BeaconStateAccessorsPq(config, schemaDefinitions, predicates, miscHelpers);
+
+  private final BeaconStatePq state = createState();
+
+  @Test
+  void stateMatchesTheSpecs() {
+    assertThat(state.hashTreeRoot())
+        .isEqualTo(
+            Bytes32.fromHexString(
+                "0x5c77b41f821245b6c34c7c04a49838b737e78d4b406ad04a1d8015b376480856"));
+  }
+
+  @Test
+  void activeValidatorsAreTheAttestingSet() {
+    assertThat(list(accessors.getActiveValidatorIndices(state, UInt64.valueOf(2))))
+        .containsExactly(
+            0, 1, 2, 3, 4, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 27,
+            28, 29, 31, 32, 33, 35, 36, 37, 39, 40, 41, 43, 44, 45, 47, 48, 49, 51, 52, 53, 55, 56,
+            57, 59, 60, 61, 63);
+    assertThat(list(accessors.getActiveValidatorIndices(state, UInt64.valueOf(3))))
+        .containsExactly(
+            0, 1, 2, 3, 4, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 25, 26,
+            28, 29, 30, 32, 33, 34, 36, 37, 38, 40, 41, 42, 44, 45, 46, 48, 49, 50, 52, 53, 54, 56,
+            57, 58, 60, 61, 62);
+    assertThat(list(accessors.getActiveValidatorIndices(state, UInt64.valueOf(4))))
+        .containsExactly(
+            0, 1, 2, 3, 4, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27,
+            29, 30, 31, 33, 34, 35, 37, 38, 39, 41, 42, 43, 45, 46, 47, 49, 50, 51, 53, 54, 55, 57,
+            58, 59, 61, 62, 63);
+  }
+
+  @Test
+  void anEpochWithoutItsAttestingSetIsRefused() {
+    assertThatThrownBy(() -> accessors.getActiveValidatorIndices(state, UInt64.valueOf(5)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("no attesting set for epoch 5");
+    assertThatThrownBy(() -> accessors.getAttestingSet(state, UInt64.valueOf(1)))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void eligibleValidatorsAreThePreviousAttestingSetAndTheSlashed() {
+    assertThat(list(accessors.getEligibleValidatorIndices(state)))
+        .containsExactly(
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25,
+            27, 28, 29, 31, 32, 33, 35, 36, 37, 39, 40, 41, 43, 44, 45, 47, 48, 49, 51, 52, 53, 55,
+            56, 57, 59, 60, 61, 63);
+  }
+
+  @Test
+  void candidatesAreActiveAndUnslashed() {
+    final IntList all = IntList.of(IntStream.range(0, VALIDATOR_COUNT).toArray());
+    assertThat(list(accessors.getAttestingCandidates(state, UInt64.valueOf(3))))
+        .containsExactlyElementsOf(without(all, 5, 7, 9));
+    assertThat(list(accessors.getAttestingCandidates(state, UInt64.valueOf(11))))
+        .containsExactlyElementsOf(without(all, 5, 7, 9, 11));
+  }
+
+  @Test
+  void totalsMatchTheSpec() {
+    assertThat(accessors.getTotalActiveStake(state)).isEqualTo(UInt64.valueOf(9_186L * ETH));
+    assertThat(accessors.getTotalCoreBalance(state)).isEqualTo(UInt64.valueOf(6_608L * ETH));
+    assertThat(accessors.getTotalActiveBalance(state)).isEqualTo(UInt64.valueOf(7_369L * ETH));
+    assertThat(accessors.getBaseRewardPerIncrement(state)).isEqualTo(UInt64.valueOf(21_116));
+    assertThat(accessors.getCoreEntryChurnLimit(state)).isEqualTo(UInt64.valueOf(115L * ETH));
+  }
+
+  @Test
+  void proposersAreDrawnFromAllCandidates() {
+    assertThat(accessors.getBeaconProposerIndices(state, UInt64.valueOf(3)))
+        .containsExactly(32, 1, 50, 32, 12, 47, 25, 35);
+    assertThat(accessors.getBeaconProposerIndices(state, UInt64.valueOf(4)))
+        .containsExactly(2, 51, 58, 49, 32, 27, 38, 32);
+  }
+
+  @Test
+  void coreRanksBreakTiesByTheEpochHash() {
+    final UInt64 epoch = UInt64.valueOf(4);
+    assertThat(accessors.getCoreRank(state, epoch, 0))
+        .isEqualTo(rank(8_160L * ETH, "2719794252674384101", 0));
+    assertThat(accessors.getCoreRank(state, epoch, 10))
+        .isEqualTo(rank(8_160L * ETH, "15303714615647208998", 10));
+    assertThat(accessors.getCoreRank(state, epoch, 20))
+        .isEqualTo(rank(8_160L * ETH, "5402917455515335135", 20));
+    assertThat(accessors.getCoreRank(state, epoch, 30))
+        .isEqualTo(rank(8_160L * ETH, "16737787184598407521", 30));
+    assertThat(accessors.getCoreRank(state, epoch, 1))
+        .isEqualTo(rank(7_921L * ETH, "1756776544317056446", 1));
+
+    final IntFunction<CoreRank> ranks = accessors.getCoreRanks(state, epoch);
+    final List<Integer> byRank =
+        accessors
+            .getAttestingCandidates(state, epoch)
+            .intStream()
+            .boxed()
+            .sorted(Comparator.comparing(ranks::apply))
+            .toList();
+    assertThat(byRank)
+        .containsExactly(
+            61, 46, 31, 16, 1, 62, 47, 32, 17, 2, 63, 48, 33, 18, 3, 49, 34, 19, 4, 35, 51, 36, 21,
+            6, 52, 37, 22, 53, 38, 23, 8, 54, 39, 24, 55, 25, 56, 41, 26, 11, 57, 42, 27, 12, 58,
+            43, 28, 13, 59, 44, 29, 14, 45, 15, 50, 0, 20, 60, 10, 30, 40);
+  }
+
+  @Test
+  void committeesAndPtcComeFromTheAttestingSet() {
+    assertThat(list(accessors.getBeaconCommittee(state, UInt64.valueOf(26), UInt64.ZERO)))
+        .containsExactly(38, 0, 61, 6, 14, 18, 2);
+    assertThat(accessors.computePtc(state, UInt64.valueOf(26)).asListUnboxed())
+        .extracting(UInt64::intValue)
+        .containsExactly(61, 38, 6, 6, 38, 2, 6, 18);
+    assertThat(accessors.computePtc(state, UInt64.valueOf(31)).asListUnboxed())
+        .extracting(UInt64::intValue)
+        .containsExactly(16, 50, 11, 52, 11, 16, 52, 16);
+  }
+
+  @Test
+  void orbitAttestersEarnScaledBaseRewards() {
+    // Validator 3 is in epoch 3's orbit, validator 1 in its core, validator 2 in epoch 2's orbit
+    assertThat(accessors.getAttesterBaseReward(state, 3, UInt64.valueOf(3)))
+        .isEqualTo(UInt64.valueOf(15_013_476));
+    assertThat(accessors.getAttesterBaseReward(state, 1, UInt64.valueOf(3)))
+        .isEqualTo(UInt64.valueOf(5_722_436));
+    assertThat(accessors.getAttesterBaseReward(state, 2, UInt64.valueOf(2)))
+        .isEqualTo(UInt64.valueOf(16_090_392));
+  }
+
+  @Test
+  void signatureCountsCoverAttestationsAndBothSidesOfSlashings() {
+    // Minimal: MAX_ATTESTATION_SIGNATURES_PER_BLOCK 128, MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK
+    // 64
+    final BeaconBlockBodyPq body =
+        body(List.of(attestation(3), attestation(2)), List.of(slashing(2, 1)));
+    assertThat(BeaconStateAccessorsPq.getAttestationSignatureCount(body)).isEqualTo(8);
+    assertThat(BeaconStateAccessorsPq.getAttesterSlashingSignatureCount(body)).isEqualTo(3);
+    assertThat(accessors.hasValidSignatureCounts(body)).isTrue();
+
+    final BeaconBlockBodyPq tooManySlashingSignatures = body(List.of(), List.of(slashing(40, 25)));
+    assertThat(accessors.hasValidSignatureCounts(tooManySlashingSignatures)).isFalse();
+
+    // Attester slashings count towards the attestation limit too
+    final BeaconBlockBodyPq tooManySignatures =
+        body(List.of(attestation(100)), List.of(slashing(20, 9)));
+    assertThat(BeaconStateAccessorsPq.getAttestationSignatureCount(tooManySignatures))
+        .isEqualTo(129);
+    assertThat(accessors.hasValidSignatureCounts(tooManySignatures)).isFalse();
+    assertThat(
+            accessors.hasValidSignatureCounts(
+                body(List.of(attestation(99)), List.of(slashing(20, 9)))))
+        .isTrue();
+  }
+
+  private BeaconBlockBodyPq body(
+      final List<Attestation> attestations, final List<AttesterSlashing> slashings) {
+    final BeaconBlockBodySchemaPq bodySchema =
+        (BeaconBlockBodySchemaPq) schemaDefinitions.getBeaconBlockBodySchema();
+    final BeaconBlockBodyPq body = mock(BeaconBlockBodyPq.class);
+    when(body.getAttestations())
+        .thenReturn(bodySchema.getAttestationsSchema().createFromElements(attestations));
+    when(body.getAttesterSlashings())
+        .thenReturn(bodySchema.getAttesterSlashingsSchema().createFromElements(slashings));
+    return body;
+  }
+
+  private Attestation attestation(final int signers) {
+    final AttestationPqSchema schema =
+        (AttestationPqSchema) (AttestationSchema<?>) schemaDefinitions.getAttestationSchema();
+    return schema.create(
+        schema.getAggregationBitsSchema().ofBits(128, IntStream.range(0, signers).toArray()),
+        DATA,
+        Collections.nCopies(signers, XmssSignature.empty()),
+        schema.getCommitteeBitsSchema().orElseThrow().ofBits(0));
+  }
+
+  private AttesterSlashing slashing(final int signers1, final int signers2) {
+    return schemaDefinitions
+        .getAttesterSlashingSchema()
+        .create(indexedAttestation(signers1), indexedAttestation(signers2));
+  }
+
+  private IndexedAttestation indexedAttestation(final int signers) {
+    final IndexedAttestationSchema schema = schemaDefinitions.getIndexedAttestationSchema();
+    return schema.create(
+        schema
+            .getAttestingIndicesSchema()
+            .of(IntStream.range(0, signers).mapToObj(UInt64::valueOf).toList()),
+        DATA,
+        Collections.nCopies(signers, XmssSignature.empty()));
+  }
+
+  @Test
+  void validatorsAreFoundByXmssKey() {
+    assertThat(accessors.getValidatorIndex(state, key(17))).contains(17);
+    assertThat(accessors.getValidatorIndex(state, key(0))).contains(0);
+    assertThat(accessors.getValidatorIndex(state, key(VALIDATOR_COUNT))).isEmpty();
+  }
+
+  private BeaconStatePq createState() {
+    final BeaconStateSchemaPq schema =
+        BeaconStateSchemaPq.create(config, schemaDefinitions.getSchemaRegistry());
+    return schema
+        .createEmpty()
+        .updatedPq(
+            mutable -> {
+              mutable.setSlot(UInt64.valueOf(3L * config.getSlotsPerEpoch() + 2));
+              for (int i = 0; i < VALIDATOR_COUNT; i++) {
+                mutable.getValidators().append(validator(i));
+                mutable.getBalances().appendElement(effectiveBalance(i));
+              }
+              for (int i = 0; i < config.getEpochsPerHistoricalVector(); i++) {
+                mutable.getRandaoMixes().setElement(i, Hash.sha256(MathHelpers.uint64ToBytes(i)));
+              }
+              for (int epoch = 2; epoch <= 4; epoch++) {
+                mutable
+                    .getAttestingSets()
+                    .set(epoch % config.getAttestingSetEpochs(), attestingSet(schema, epoch));
+              }
+            });
+  }
+
+  private static AttestingSet attestingSet(final BeaconStateSchemaPq schema, final int epoch) {
+    final List<Integer> pool =
+        IntStream.range(0, VALIDATOR_COUNT).filter(i -> i != 5 && i != 9).boxed().toList();
+    final List<UInt64> core =
+        pool.stream().filter(i -> i % 4 != epoch % 4).map(UInt64::valueOf).toList();
+    final List<UInt64> orbit =
+        pool.stream().filter(i -> i % 4 == epoch % 4).limit(5).map(UInt64::valueOf).toList();
+    return schema
+        .getAttestingSetsSchema()
+        .getAttestingSetSchema()
+        .create(UInt64.valueOf(epoch), core, orbit, UInt64.valueOf(15));
+  }
+
+  private static ValidatorPq validator(final int index) {
+    return new ValidatorPq(
+        key(index),
+        Bytes.repeat((byte) 0xAA, 36),
+        Bytes32.wrap(
+            Bytes.concatenate(
+                Bytes.of(0x02), Bytes.wrap(new byte[11]), Bytes.repeat((byte) index, 20))),
+        effectiveBalance(index),
+        index == 5,
+        UInt64.ZERO,
+        index == 9 ? FAR_FUTURE_EPOCH : UInt64.ZERO,
+        index == 7 ? UInt64.valueOf(3) : index == 11 ? UInt64.valueOf(10) : FAR_FUTURE_EPOCH,
+        index == 7 ? UInt64.valueOf(3 + 256) : index == 5 ? UInt64.valueOf(20) : FAR_FUTURE_EPOCH);
+  }
+
+  private static UInt64 effectiveBalance(final int index) {
+    if (index % 10 == 0) {
+      return UInt64.valueOf(32 * ETH);
+    }
+    return UInt64.valueOf(((index * 7919L) % 256 + 32) * ETH);
+  }
+
+  private static XmssPublicKey key(final int index) {
+    return XmssPublicKey.fromBytes(Bytes.repeat((byte) (index + 1), 36));
+  }
+
+  private static CoreRank rank(final long shortfall, final String tieBreaker, final int index) {
+    return new CoreRank(UInt64.valueOf(shortfall), UInt64.valueOf(tieBreaker), index);
+  }
+
+  private static List<Integer> list(final IntList values) {
+    return values.intStream().boxed().toList();
+  }
+
+  private static List<Integer> without(final IntList all, final int... excluded) {
+    final IntList excludedList = IntList.of(excluded);
+    return all.intStream().filter(i -> !excludedList.contains(i)).boxed().toList();
+  }
+}

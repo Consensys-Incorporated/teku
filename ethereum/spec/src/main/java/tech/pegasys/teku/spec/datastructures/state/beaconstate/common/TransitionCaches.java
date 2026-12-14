@@ -60,7 +60,8 @@ public class TransitionCaches {
           NoOpCache.getNoOpCache(),
           ProgressiveTotalBalancesUpdates.NOOP,
           NoOpCache.getNoOpCache(),
-          BuilderIndexCache.NO_OP_INSTANCE) {
+          BuilderIndexCache.NO_OP_INSTANCE,
+          XmssValidatorIndexCache.NO_OP_INSTANCE) {
 
         @Override
         public TransitionCaches copy() {
@@ -92,6 +93,7 @@ public class TransitionCaches {
   private final Cache<UInt64, UInt64> baseRewardPerIncrement;
   private final Cache<UInt64, BLSPublicKey> buildersPubKeys;
   private final BuilderIndexCache builderIndexCache;
+  private final XmssValidatorIndexCache xmssValidatorIndexCache;
 
   private final Cache<UInt64, Map<UInt64, SyncSubcommitteeAssignments>> syncCommitteeCache;
 
@@ -115,6 +117,7 @@ public class TransitionCaches {
     progressiveTotalBalances = ProgressiveTotalBalancesUpdates.NOOP;
     buildersPubKeys = LRUCache.create(Integer.MAX_VALUE - 1);
     builderIndexCache = new BuilderIndexCache();
+    xmssValidatorIndexCache = new XmssValidatorIndexCache();
   }
 
   private TransitionCaches(
@@ -133,7 +136,8 @@ public class TransitionCaches {
       final Cache<UInt64, UInt64> baseRewardPerIncrement,
       final ProgressiveTotalBalancesUpdates progressiveTotalBalances,
       final Cache<UInt64, BLSPublicKey> buildersPubKeys,
-      final BuilderIndexCache builderIndexCache) {
+      final BuilderIndexCache builderIndexCache,
+      final XmssValidatorIndexCache xmssValidatorIndexCache) {
     this.activeValidators = activeValidators;
     this.beaconProposerIndex = beaconProposerIndex;
     this.beaconCommittee = beaconCommittee;
@@ -150,6 +154,7 @@ public class TransitionCaches {
     this.progressiveTotalBalances = progressiveTotalBalances;
     this.buildersPubKeys = buildersPubKeys;
     this.builderIndexCache = builderIndexCache;
+    this.xmssValidatorIndexCache = xmssValidatorIndexCache;
   }
 
   public void setLatestTotalBalances(final TotalBalances totalBalances) {
@@ -251,6 +256,10 @@ public class TransitionCaches {
   }
 
   /** (builder pub key) -> (builder index) cache */
+  public XmssValidatorIndexCache getXmssValidatorIndexCache() {
+    return xmssValidatorIndexCache;
+  }
+
   public BuilderIndexCache getBuilderIndexCache() {
     return builderIndexCache;
   }
@@ -278,6 +287,8 @@ public class TransitionCaches {
         // Unlike validators, builder indices can be reassigned, so the builder caches must be
         // copied to prevent invalidations in one branch from corrupting lookups in another.
         buildersPubKeys.copy(),
-        builderIndexCache.copy());
+        builderIndexCache.copy(),
+        // Like validatorIndexCache: a validator's index never changes
+        xmssValidatorIndexCache);
   }
 }
