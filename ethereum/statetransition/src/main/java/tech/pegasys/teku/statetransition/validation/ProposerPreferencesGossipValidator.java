@@ -19,6 +19,7 @@ import static tech.pegasys.teku.statetransition.validation.InternalValidationRes
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.reject;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.saveForFuture;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.errorprone.annotations.FormatMethod;
 import java.util.Optional;
 import java.util.Set;
@@ -287,7 +288,8 @@ public class ProposerPreferencesGossipValidator {
         proposerPreferences.getDependentRoot());
   }
 
-  private boolean isSignatureValid(
+  @VisibleForTesting
+  boolean isSignatureValid(
       final SignedProposerPreferences signedProposerPreferences, final BeaconState state) {
     final ProposerPreferences proposerPreferences = signedProposerPreferences.getMessage();
     final UInt64 proposalEpoch = spec.computeEpochAtSlot(proposerPreferences.getProposalSlot());
@@ -295,6 +297,13 @@ public class ProposerPreferencesGossipValidator {
         new ForkInfo(spec.fork(proposalEpoch), state.getGenesisValidatorsRoot());
     final Bytes signingRoot =
         signingRootUtil.signingRootForSignProposerPreferences(proposerPreferences, forkInfo);
+    if (signedProposerPreferences.isXmssSigned()) {
+      return gossipValidationHelper.isXmssSignatureValidWithRespectToValidatorIndex(
+          signingRoot,
+          proposerPreferences.getValidatorIndex(),
+          signedProposerPreferences.getXmssSignature(),
+          state);
+    }
     return gossipValidationHelper.isSignatureValidWithRespectToProposerIndex(
         signingRoot,
         proposerPreferences.getValidatorIndex(),

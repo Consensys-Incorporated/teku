@@ -22,6 +22,7 @@ import static tech.pegasys.teku.statetransition.validation.InternalValidationRes
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.saveForFuture;
 
 import com.google.errorprone.annotations.FormatMethod;
+import java.util.List;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
@@ -34,10 +35,14 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPrefere
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
+import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsGloas;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsPq;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
 import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.statetransition.execution.ProposerPreferencesManager;
 
@@ -283,14 +288,31 @@ public class ExecutionPayloadBidValidator {
    */
   public static boolean exitsBuilder(
       final ExecutionRequests parentExecutionRequests, final Builder builder) {
-    return ExecutionRequestsGloas.required(parentExecutionRequests).getBuilderExits().stream()
+    // PQ's requests add lists to Gloas's, so they are not ExecutionRequestsGloas
+    final List<BuilderExitRequest> builderExits =
+        parentExecutionRequests
+            .toVersionPq()
+            .map(ExecutionRequestsPq::getBuilderExits)
+            .orElseGet(
+                () -> ExecutionRequestsGloas.required(parentExecutionRequests).getBuilderExits());
+    return builderExits.stream()
         .anyMatch(
             request ->
-                request.getPubkey().equals(builder.getPublicKey())
+                isExitRequestForBuilder(request, builder)
                     && request
                         .getSourceAddress()
                         .getWrappedBytes()
                         .equals(builder.getExecutionAddress().getWrappedBytes()));
+  }
+
+  /** A PQ request names a PQ builder by its XMSS key: {@code XMSSPubkey(request.pubkey[12:])}. */
+  private static boolean isExitRequestForBuilder(
+      final BuilderExitRequest request, final Builder builder) {
+    if (builder instanceof BuilderPq) {
+      return MiscHelpersPq.computeRequestXmssPubkey(request.getPubkey().toBytesCompressed())
+          .equals(builder.getXmssPublicKey());
+    }
+    return request.getPubkey().equals(builder.getPublicKey());
   }
 
   InternalValidationResult validateSignature(
@@ -298,8 +320,20 @@ public class ExecutionPayloadBidValidator {
     final Bytes signingRoot =
         signingRootUtil.signingRootForSignExecutionPayloadBid(
             signedBid.getMessage(), state.getForkInfo());
-    if (!gossipValidationHelper.isSignatureValidWithRespectToBuilderIndex(
-        signingRoot, signedBid.getMessage().getBuilderIndex(), signedBid.getSignature(), state)) {
+    final boolean isSignatureValid =
+        signedBid.isXmssSigned()
+            // PQ: verify_execution_payload_bid_signature checks an XMSS signature
+            ? gossipValidationHelper.isXmssSignatureValidWithRespectToBuilderIndex(
+                signingRoot,
+                signedBid.getMessage().getBuilderIndex(),
+                signedBid.getXmssSignature(),
+                state)
+            : gossipValidationHelper.isSignatureValidWithRespectToBuilderIndex(
+                signingRoot,
+                signedBid.getMessage().getBuilderIndex(),
+                signedBid.getSignature(),
+                state);
+    if (!isSignatureValid) {
       return rejectBid(signedBid.getMessage(), "invalid execution payload bid signature");
     }
     return ACCEPT;

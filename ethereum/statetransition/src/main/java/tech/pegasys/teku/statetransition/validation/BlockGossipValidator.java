@@ -139,6 +139,14 @@ public class BlockGossipValidator {
     }
 
     /*
+     * [New in PQ] [REJECT] The block's signature counts are within the limits
+     * -- i.e. has_valid_signature_counts(block.body). No SSZ type bounds them.
+     */
+    if (!gossipValidationHelper.hasValidSignatureCounts(block.getMessage())) {
+      return completedFuture(reject("Block has too many signatures"));
+    }
+
+    /*
      * [REJECT] The block's parent (defined by block.parent_root) passes validation.
      */
 
@@ -407,6 +415,9 @@ public class BlockGossipValidator {
     if (maybeForkInfo.isEmpty()) {
       return completedFuture(ignore("Fork info for slot %s is not known", block.getSlot()));
     }
+    if (block.isXmssSigned()) {
+      return validateXmssProposerSignature(block, maybeForkInfo.get());
+    }
     final Optional<BLSPublicKey> maybeFinalizedProposerPublicKey =
         spec.getValidatorPubKey(
             gossipValidationHelper.getLatestFinalizedState(), block.getProposerIndex());
@@ -433,6 +444,51 @@ public class BlockGossipValidator {
                                 block.getProposerIndex())));
   }
 
+  /**
+   * PQ: as the BLS check, with the proposer's XMSS key. The latest finalized state may predate the
+   * PQ upgrade and have no XMSS keys, so the head state is the fallback.
+   */
+  private SafeFuture<InternalValidationResult> validateXmssProposerSignature(
+      final SignedBeaconBlock block, final ForkInfo forkInfo) {
+    final BeaconState finalizedState = gossipValidationHelper.getLatestFinalizedState();
+    if (gossipValidationHelper
+        .getValidatorXmssPublicKey(finalizedState, block.getProposerIndex())
+        .isPresent()) {
+      return completedFuture(checkXmssProposerSignature(block, finalizedState, forkInfo));
+    }
+    return gossipValidationHelper
+        .getHeadState()
+        .thenApply(
+            maybeHeadState ->
+                maybeHeadState
+                    .filter(
+                        headState ->
+                            gossipValidationHelper
+                                .getValidatorXmssPublicKey(headState, block.getProposerIndex())
+                                .isPresent())
+                    .map(headState -> checkXmssProposerSignature(block, headState, forkInfo))
+                    .orElseGet(
+                        () ->
+                            ignore(
+                                "Block proposer index %s is not a known validator",
+                                block.getProposerIndex())));
+  }
+
+  private InternalValidationResult checkXmssProposerSignature(
+      final SignedBeaconBlock block, final BeaconState state, final ForkInfo forkInfo) {
+    if (!isXmssBlockSignatureValid(block, state, forkInfo)) {
+      return reject("Block signature is invalid");
+    }
+    return InternalValidationResult.ACCEPT;
+  }
+
+  private boolean isXmssBlockSignatureValid(
+      final SignedBeaconBlock block, final BeaconState state, final ForkInfo forkInfo) {
+    final Bytes signingRoot = signingRootUtil.signingRootForSignBlock(block.getMessage(), forkInfo);
+    return gossipValidationHelper.isXmssSignatureValidWithRespectToValidatorIndex(
+        signingRoot, block.getProposerIndex(), block.getXmssSignature(), state);
+  }
+
   private InternalValidationResult checkProposerSignature(
       final SignedBeaconBlock block,
       final BLSPublicKey proposerPublicKey,
@@ -446,6 +502,9 @@ public class BlockGossipValidator {
 
   private boolean blockSignatureIsValidWithRespectToProposerIndex(
       final SignedBeaconBlock block, final BeaconState postState) {
+    if (block.isXmssSigned()) {
+      return isXmssBlockSignatureValid(block, postState, postState.getForkInfo());
+    }
     final Bytes signingRoot =
         signingRootUtil.signingRootForSignBlock(block.getMessage(), postState.getForkInfo());
     return gossipValidationHelper.isSignatureValidWithRespectToProposerIndex(

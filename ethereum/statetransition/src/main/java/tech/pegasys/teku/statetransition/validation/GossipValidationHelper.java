@@ -41,17 +41,23 @@ import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyStore;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
+import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.logic.common.helpers.BeaconStateAccessors;
 import tech.pegasys.teku.spec.logic.common.util.AttestationUtil;
 import tech.pegasys.teku.spec.logic.common.util.AttestationValidationResult;
 import tech.pegasys.teku.spec.logic.common.util.DataColumnSidecarUtil;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateAccessorsGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq;
 import tech.pegasys.teku.statetransition.util.ShufflingDependentRootUtil;
 import tech.pegasys.teku.storage.client.ChainHead;
 import tech.pegasys.teku.storage.client.RecentChainData;
+import tech.pegasys.teku.xmss.XmssPublicKey;
+import tech.pegasys.teku.xmss.XmssSignature;
 
 public class GossipValidationHelper {
 
@@ -155,6 +161,80 @@ public class GossipValidationHelper {
     return spec.getBuilderPubKey(state, builderIndex)
         .map(publicKey -> BLS.verify(publicKey, signingRoot, signature))
         .orElse(false);
+  }
+
+  /**
+   * PQ's xmss_verify with the XMSS key of the validator at {@code validatorIndex} in {@code state}.
+   * False for an index out of range or a validator without an XMSS key.
+   */
+  public boolean isXmssSignatureValidWithRespectToValidatorIndex(
+      final Bytes signingRoot,
+      final UInt64 validatorIndex,
+      final XmssSignature signature,
+      final BeaconState state) {
+    return getValidatorXmssPublicKey(state, validatorIndex)
+        .map(publicKey -> verifyXmss(publicKey, signingRoot, signature, state))
+        .orElse(false);
+  }
+
+  /**
+   * As {@link #isXmssSignatureValidWithRespectToValidatorIndex}, for a builder. A self-built
+   * message is signed by the proposer of the state's latest block header.
+   */
+  public boolean isXmssSignatureValidWithRespectToBuilderIndex(
+      final Bytes signingRoot,
+      final UInt64 builderIndex,
+      final XmssSignature signature,
+      final BeaconState state) {
+    if (builderIndex.equals(BUILDER_INDEX_SELF_BUILD)) {
+      return isXmssSignatureValidWithRespectToValidatorIndex(
+          signingRoot, state.getLatestBlockHeader().getProposerIndex(), signature, state);
+    }
+    return state
+        .toVersionGloas()
+        .filter(stateGloas -> builderIndex.isLessThan(stateGloas.getBuilders().size()))
+        .map(stateGloas -> stateGloas.getBuilders().get(builderIndex.intValue()))
+        .filter(BuilderPq.class::isInstance)
+        .map(builder -> verifyXmss(builder.getXmssPublicKey(), signingRoot, signature, state))
+        .orElse(false);
+  }
+
+  /** The XMSS key of the validator at {@code validatorIndex}, if {@code state} has one. */
+  public Optional<XmssPublicKey> getValidatorXmssPublicKey(
+      final BeaconState state, final UInt64 validatorIndex) {
+    if (validatorIndex.isGreaterThanOrEqualTo(state.getValidators().size())) {
+      return Optional.empty();
+    }
+    final Validator validator = state.getValidators().get(validatorIndex.intValue());
+    return validator instanceof ValidatorPq
+        ? Optional.of(validator.getXmssPublicKey())
+        : Optional.empty();
+  }
+
+  /**
+   * has_valid_signature_counts: whether a PQ block carries no more signatures than block processing
+   * accepts. Blocks before PQ have no such limit.
+   */
+  public boolean hasValidSignatureCounts(final BeaconBlock block) {
+    return block
+        .getBody()
+        .toVersionPq()
+        .map(
+            body ->
+                BeaconStateAccessorsPq.required(spec.atSlot(block.getSlot()).beaconStateAccessors())
+                    .hasValidSignatureCounts(body))
+        .orElse(true);
+  }
+
+  private boolean verifyXmss(
+      final XmssPublicKey publicKey,
+      final Bytes signingRoot,
+      final XmssSignature signature,
+      final BeaconState state) {
+    return spec.atSlot(state.getSlot())
+        .getConfig()
+        .getXmssSignatureVerifier()
+        .verify(publicKey, signingRoot, signature);
   }
 
   public boolean isSignatureValidWithRespectToProposerIndex(

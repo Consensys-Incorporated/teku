@@ -16,7 +16,6 @@ package tech.pegasys.teku.spec.logic.versions.pq.execution;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 import static tech.pegasys.teku.spec.config.SpecConfigGloas.PAYLOAD_BUILDER_VERSION;
 import static tech.pegasys.teku.spec.constants.PqConstants.VRF_NODE_SIZE;
-import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_DEPOSIT_PREFIX;
 import static tech.pegasys.teku.spec.logic.common.helpers.Predicates.getExecutionAddressUnchecked;
 
 import java.util.List;
@@ -86,11 +85,6 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
     this.beaconStateAccessorsPq = beaconStateAccessors;
   }
 
-  /** The XMSS key after the prefix of a request's key: {@code XMSSPubkey(pubkey[12:])}. */
-  private static XmssPublicKey requestXmssPubkey(final Bytes48 pubkey) {
-    return XmssPublicKey.fromBytes(pubkey.slice(XMSS_DEPOSIT_PREFIX.size()));
-  }
-
   // process_deposit_request
   @Override
   public void processDepositRequests(
@@ -136,7 +130,8 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
     if (PredicatesPq.isLegacyPubkey(pubkeyBytes)) {
       return Optional.empty();
     }
-    return beaconStateAccessorsPq.getValidatorIndex(state, requestXmssPubkey(pubkeyBytes));
+    return beaconStateAccessorsPq.getValidatorIndex(
+        state, MiscHelpersPq.computeRequestXmssPubkey(pubkeyBytes));
   }
 
   // process_builder_deposit_request
@@ -200,7 +195,8 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
     for (final BuilderExitRequest request : builderExitRequests) {
       final Optional<Integer> maybeBuilderIndex =
           beaconStateAccessorsPq.getBuilderIndex(
-              state, requestXmssPubkey(request.getPubkey().toBytesCompressed()));
+              state,
+              MiscHelpersPq.computeRequestXmssPubkey(request.getPubkey().toBytesCompressed()));
       if (maybeBuilderIndex.isEmpty()) {
         continue;
       }

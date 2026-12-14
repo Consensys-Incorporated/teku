@@ -144,6 +144,11 @@ public class MiscHelpersPq extends MiscHelpersGloas {
     return XmssPublicKey.fromBytes(pubkey.slice(XMSS_DEPOSIT_PREFIX.size()));
   }
 
+  /** The XMSS key after the prefix of a request's key: {@code XMSSPubkey(pubkey[12:])}. */
+  public static XmssPublicKey computeRequestXmssPubkey(final Bytes pubkey) {
+    return XmssPublicKey.fromBytes(pubkey.slice(XMSS_DEPOSIT_PREFIX.size()));
+  }
+
   /** compute_deposit_vrf_root: the VRF root of the validator that {@code deposit} creates. */
   public static Bytes computeDepositVrfRoot(final PendingDeposit deposit) {
     final Bytes pubkey = deposit.getPublicKeyBytes();

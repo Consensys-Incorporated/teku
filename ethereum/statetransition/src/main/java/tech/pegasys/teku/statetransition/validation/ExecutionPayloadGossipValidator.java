@@ -20,6 +20,7 @@ import static tech.pegasys.teku.statetransition.validation.InternalValidationRes
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ignore;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.reject;
 
+import com.google.common.annotations.VisibleForTesting;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -474,11 +475,20 @@ public class ExecutionPayloadGossipValidator {
     return ACCEPT;
   }
 
-  private boolean isSignatureValid(
+  @VisibleForTesting
+  boolean isSignatureValid(
       final SignedExecutionPayloadEnvelope envelope, final BeaconState blockState) {
     final Bytes signingRoot =
         signingRootUtil.signingRootForSignExecutionPayloadEnvelope(
             envelope.getMessage(), blockState.getForkInfo());
+    if (envelope.isXmssSigned()) {
+      // PQ: verify_execution_payload_envelope_signature checks an XMSS signature
+      return gossipValidationHelper.isXmssSignatureValidWithRespectToBuilderIndex(
+          signingRoot,
+          envelope.getMessage().getBuilderIndex(),
+          envelope.getXmssSignature(),
+          blockState);
+    }
     return gossipValidationHelper.isSignatureValidWithRespectToBuilderIndex(
         signingRoot, envelope.getMessage().getBuilderIndex(), envelope.getSignature(), blockState);
   }
