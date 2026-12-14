@@ -22,6 +22,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPrefere
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
 import tech.pegasys.teku.spec.logic.common.util.ProposerPreferencesUtil;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.xmss.XmssSignature;
 
 public class ProposerPreferencesUtilGloas implements ProposerPreferencesUtil {
 
@@ -47,6 +48,18 @@ public class ProposerPreferencesUtilGloas implements ProposerPreferencesUtil {
   @Override
   public Optional<SignedProposerPreferences> createSignedProposerPreferences(
       final ProposerPreferences preferences, final BLSSignature signature) {
+    return Optional.of(
+        schemaDefinitions.getSignedProposerPreferencesSchema().create(preferences, signature));
+  }
+
+  @Override
+  public boolean isXmssSigned() {
+    return schemaDefinitions.getSignedProposerPreferencesSchema().isXmssSigned();
+  }
+
+  @Override
+  public Optional<SignedProposerPreferences> createSignedProposerPreferences(
+      final ProposerPreferences preferences, final XmssSignature signature) {
     return Optional.of(
         schemaDefinitions.getSignedProposerPreferencesSchema().create(preferences, signature));
   }

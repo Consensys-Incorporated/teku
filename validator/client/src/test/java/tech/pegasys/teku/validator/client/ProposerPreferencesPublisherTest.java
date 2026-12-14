@@ -44,10 +44,12 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
 import tech.pegasys.teku.spec.signatures.Signer;
+import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.api.SubmitDataError;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.client.loader.OwnedValidators;
+import tech.pegasys.teku.xmss.XmssSignature;
 
 @TestSpecContext(milestone = {GLOAS, HEZE})
 public class ProposerPreferencesPublisherTest {
@@ -222,6 +224,43 @@ public class ProposerPreferencesPublisherTest {
     assertThat(published).hasSize(1);
     assertThat(published.getFirst().getMessage().getValidatorIndex())
         .isEqualTo(UInt64.valueOf(successfulValidatorIndex));
+  }
+
+  @Test
+  void shouldSignPreferencesWithXmssOnPq() {
+    final Spec pqSpec = TestSpecFactory.createMinimalPq();
+    setUp(pqSpec, new DataStructureUtil(pqSpec));
+    final XmssSigner xmssSigner = mock(XmssSigner.class);
+    final XmssSignature xmssSignature = dataStructureUtil.randomXmssSignature();
+    when(xmssSigner.signProposerPreferences(any(), any()))
+        .thenReturn(SafeFuture.completedFuture(xmssSignature));
+    final BLSPublicKey pqKey = dataStructureUtil.randomPublicKey();
+    ownedValidators.addValidator(
+        new Validator(
+            pqKey,
+            signer,
+            Optional::empty,
+            true,
+            Optional.of(new PqValidatorKeys(xmssSigner, null))));
+    when(proposerConfigPropertiesProvider.getFeeRecipient(pqKey))
+        .thenReturn(Optional.of(feeRecipient));
+    when(proposerConfigPropertiesProvider.getGasLimit(eq(pqKey), any())).thenReturn(gasLimit);
+    final UInt64 epoch = UInt64.valueOf(6);
+    final UInt64 slot = spec.computeStartSlotAtEpoch(epoch);
+
+    publisher.onProposerDutiesLoaded(
+        epoch,
+        new ProposerDuties(
+            dataStructureUtil.randomBytes32(), List.of(new ProposerDuty(pqKey, 42, slot)), false));
+
+    @SuppressWarnings("unchecked")
+    final ArgumentCaptor<List<SignedProposerPreferences>> captor =
+        ArgumentCaptor.forClass(List.class);
+    verify(validatorApiChannel).sendSignedProposerPreferences(captor.capture());
+    final SignedProposerPreferences published = captor.getValue().getFirst();
+    assertThat(published.getMessage().getValidatorIndex()).isEqualTo(UInt64.valueOf(42));
+    assertThat(published.getXmssSignature()).isEqualTo(xmssSignature);
+    verify(signer, never()).signProposerPreferences(any(), any());
   }
 
   @Test

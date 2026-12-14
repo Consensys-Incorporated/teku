@@ -20,6 +20,7 @@ import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
+import tech.pegasys.teku.xmss.XmssSignature;
 
 public interface ProposerPreferencesUtil {
 
@@ -51,4 +52,15 @@ public interface ProposerPreferencesUtil {
 
   Optional<SignedProposerPreferences> createSignedProposerPreferences(
       ProposerPreferences preferences, BLSSignature signature);
+
+  /** PQ: whether preferences are signed with the proposer's XMSS key. */
+  default boolean isXmssSigned() {
+    return false;
+  }
+
+  /** PQ: preferences signed with the proposer's XMSS key. */
+  default Optional<SignedProposerPreferences> createSignedProposerPreferences(
+      final ProposerPreferences preferences, final XmssSignature signature) {
+    return Optional.empty();
+  }
 }

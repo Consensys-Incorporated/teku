@@ -22,7 +22,6 @@ import java.util.Optional;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.metrics.Validator.DutyType;
 import tech.pegasys.teku.infrastructure.metrics.Validator.ValidatorDutyMetricsSteps;
@@ -35,6 +34,7 @@ import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.client.ForkProvider;
+import tech.pegasys.teku.validator.client.PqValidatorKeys;
 import tech.pegasys.teku.validator.client.Validator;
 import tech.pegasys.teku.validator.client.duties.Duty;
 import tech.pegasys.teku.validator.client.duties.DutyResult;
@@ -154,31 +154,54 @@ public class PayloadAttestationProductionDuty implements Duty {
           final ForkInfo forkInfo,
           final PayloadAttestationData payloadAttestationData,
           final ValidatorWithIndex validatorWithIndex) {
-    return validatorWithIndex
-        .validator
-        .getSigner()
-        .signPayloadAttestationData(payloadAttestationData, forkInfo)
-        .thenApply(
-            signature ->
-                createSignedPayloadAttestation(
-                    payloadAttestationData, validatorWithIndex, signature))
-        .thenApply(
-            attestation ->
-                ProductionResult.success(
-                    validatorWithIndex.validator.getPublicKey(),
-                    payloadAttestationData.getBeaconBlockRoot(),
-                    attestation));
+    final PayloadAttestationMessageSchema payloadAttestationMessageSchema =
+        getPayloadAttestationMessageSchema(payloadAttestationData);
+    final SafeFuture<PayloadAttestationMessage> message;
+    if (payloadAttestationMessageSchema.isXmssSigned()) {
+      // PQ validator.md, get_payload_attestation_message_signature: signed with XMSS
+      message =
+          SafeFuture.of(
+                  () ->
+                      validatorWithIndex
+                          .validator
+                          .getPqKeys()
+                          .map(PqValidatorKeys::xmssSigner)
+                          .orElseThrow(
+                              () ->
+                                  new IllegalStateException(
+                                      "Validator "
+                                          + validatorWithIndex.validator.getPublicKey()
+                                          + " has no PQ keys to sign payload attestations with")))
+              .thenCompose(
+                  xmssSigner ->
+                      xmssSigner.signPayloadAttestationData(payloadAttestationData, forkInfo))
+              .thenApply(
+                  signature ->
+                      payloadAttestationMessageSchema.create(
+                          validatorWithIndex.index, payloadAttestationData, signature));
+    } else {
+      message =
+          validatorWithIndex
+              .validator
+              .getSigner()
+              .signPayloadAttestationData(payloadAttestationData, forkInfo)
+              .thenApply(
+                  signature ->
+                      payloadAttestationMessageSchema.create(
+                          validatorWithIndex.index, payloadAttestationData, signature));
+    }
+    return message.thenApply(
+        attestation ->
+            ProductionResult.success(
+                validatorWithIndex.validator.getPublicKey(),
+                payloadAttestationData.getBeaconBlockRoot(),
+                attestation));
   }
 
-  private PayloadAttestationMessage createSignedPayloadAttestation(
-      final PayloadAttestationData data,
-      final ValidatorWithIndex validatorWithIndex,
-      final BLSSignature signature) {
-    final PayloadAttestationMessageSchema payloadAttestationMessageSchema =
-        SchemaDefinitionsGloas.required(spec.atSlot(data.getSlot()).getSchemaDefinitions())
-            .getPayloadAttestationMessageSchema();
-
-    return payloadAttestationMessageSchema.create(validatorWithIndex.index, data, signature);
+  private PayloadAttestationMessageSchema getPayloadAttestationMessageSchema(
+      final PayloadAttestationData data) {
+    return SchemaDefinitionsGloas.required(spec.atSlot(data.getSlot()).getSchemaDefinitions())
+        .getPayloadAttestationMessageSchema();
   }
 
   private record ValidatorWithIndex(Validator validator, UInt64 index) {}

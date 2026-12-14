@@ -140,12 +140,7 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
     }
     final ProposerPreferences preferences = maybePreferences.get();
 
-    return validator
-        .get()
-        .getSigner()
-        .signProposerPreferences(preferences, forkInfo)
-        .thenApply(
-            signature -> preferencesUtil.createSignedProposerPreferences(preferences, signature))
+    return signProposerPreferences(validator.get(), preferences, forkInfo, preferencesUtil)
         .exceptionally(
             error -> {
               LOG.warn(
@@ -154,5 +149,34 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
                   error);
               return Optional.empty();
             });
+  }
+
+  private SafeFuture<Optional<SignedProposerPreferences>> signProposerPreferences(
+      final Validator validator,
+      final ProposerPreferences preferences,
+      final ForkInfo forkInfo,
+      final ProposerPreferencesUtil preferencesUtil) {
+    if (preferencesUtil.isXmssSigned()) {
+      // PQ validator.md: the proposer signs its preferences with its XMSS key
+      return SafeFuture.of(
+              () ->
+                  validator
+                      .getPqKeys()
+                      .map(PqValidatorKeys::xmssSigner)
+                      .orElseThrow(
+                          () ->
+                              new IllegalStateException(
+                                  "Validator "
+                                      + validator.getPublicKey()
+                                      + " has no PQ keys to sign proposer preferences with")))
+          .thenCompose(xmssSigner -> xmssSigner.signProposerPreferences(preferences, forkInfo))
+          .thenApply(
+              signature -> preferencesUtil.createSignedProposerPreferences(preferences, signature));
+    }
+    return validator
+        .getSigner()
+        .signProposerPreferences(preferences, forkInfo)
+        .thenApply(
+            signature -> preferencesUtil.createSignedProposerPreferences(preferences, signature));
   }
 }
