@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 import org.opentest4j.TestAbortedException;
 import tech.pegasys.teku.ethtests.TestFork;
 import tech.pegasys.teku.ethtests.finder.ReferenceTestRoot;
@@ -75,6 +76,8 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
  *   <li>The vectors must come from the pinned commit: every PQ test fails when the vectors'
  *       directory names no commit or another one.
  *   <li>A suite Teku does not implement yet is ignored until the step that implements it.
+ *   <li>A test that ships no data, only its config and manifest, is ignored: it checks the spec's
+ *       own functions, and a Teku unit test checks the same rule.
  *   <li>A known failure is ignored with its reason.
  * </ul>
  */
@@ -116,7 +119,8 @@ public class PqVectors {
           "fork_choice/payload_timeliness",
           "fork_choice/reorg",
           "fork_choice/should_apply_proposer_boost",
-          "fork_choice/withholding");
+          "fork_choice/withholding",
+          "networking/gossip_beacon_attestation");
 
   /**
    * Executors for PQ that replace the common ones: for the containers whose schema is a static
@@ -279,10 +283,28 @@ public class PqVectors {
       throw new TestAbortedException(
           "Test " + testDefinition.getDisplayName() + " is not run for PQ yet");
     }
+    if (shipsNoData(testDefinition)) {
+      throw new TestAbortedException(
+          "Test "
+              + testDefinition.getDisplayName()
+              + " ships no data: it checks the spec's own functions, and a Teku unit test checks"
+              + " the same rule");
+    }
     final String knownFailure = KNOWN_FAILURES.get(testDefinition.getDisplayName());
     if (knownFailure != null) {
       throw new TestAbortedException(
           "Test " + testDefinition.getDisplayName() + " is a known failure: " + knownFailure);
+    }
+  }
+
+  /** A spec test that yields no part writes only its config and manifest. */
+  private static boolean shipsNoData(final TestDefinition testDefinition) {
+    try (Stream<Path> files = Files.list(testDefinition.getTestDirectory())) {
+      return files
+          .map(file -> file.getFileName().toString())
+          .allMatch(name -> name.equals("config.yaml") || name.equals("manifest.yaml"));
+    } catch (final IOException e) {
+      throw new UncheckedIOException(e);
     }
   }
 

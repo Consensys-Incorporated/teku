@@ -13,8 +13,10 @@
 
 package tech.pegasys.teku.spec.logic.versions.pq.util;
 
+import static com.google.common.base.Preconditions.checkArgument;
 import static tech.pegasys.teku.infrastructure.async.SafeFuture.completedFuture;
 
+import it.unimi.dsi.fastutil.ints.IntList;
 import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
@@ -23,10 +25,14 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.constants.Domain;
+import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
+import tech.pegasys.teku.spec.datastructures.operations.AttestationSchema;
 import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestationLight;
 import tech.pegasys.teku.spec.datastructures.operations.SingleAttestation;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.util.AttestationProcessingResult;
@@ -46,6 +52,7 @@ import tech.pegasys.teku.xmss.XmssSignatureVerifier;
 public class AttestationUtilPq extends AttestationUtilGloas {
 
   private final SpecConfigPq specConfigPq;
+  private final SchemaDefinitionsPq schemaDefinitionsPq;
 
   public AttestationUtilPq(
       final SpecConfigPq specConfig,
@@ -54,6 +61,7 @@ public class AttestationUtilPq extends AttestationUtilGloas {
       final MiscHelpersPq miscHelpers) {
     super(specConfig, schemaDefinitions, beaconStateAccessors, miscHelpers);
     this.specConfigPq = specConfig;
+    this.schemaDefinitionsPq = schemaDefinitions;
   }
 
   // get_indexed_attestation
@@ -71,6 +79,91 @@ public class AttestationUtilPq extends AttestationUtilGloas {
         getAttestingIndices(state, attestation).stream().sorted().toList(),
         attestation.getData(),
         attestation.getXmssSignatures());
+  }
+
+  /**
+   * A {@code SingleAttestation} from gossip is valid if its attester is in its committee and its
+   * XMSS signature verifies (validate_beacon_attestation_gossip, is_valid_single_attestation_for_
+   * block). It is then kept in the aggregated form of one attester, with its one signature.
+   * Aggregated attestations take the common path, which verifies each attester's signature.
+   */
+  @Override
+  public SafeFuture<AttestationProcessingResult> isValidIndexedAttestationAsync(
+      final Fork fork,
+      final BeaconState state,
+      final ValidatableAttestation attestation,
+      final AsyncBLSSignatureVerifier signatureVerifier) {
+    if (!attestation.getAttestation().isSingleAttestation()) {
+      return super.isValidIndexedAttestationAsync(fork, state, attestation, signatureVerifier);
+    }
+    final SingleAttestation singleAttestation =
+        attestation.getAttestation().toSingleAttestationRequired();
+    final IntList committee =
+        beaconStateAccessors.getBeaconCommittee(
+            state,
+            singleAttestation.getData().getSlot(),
+            singleAttestation.getFirstCommitteeIndex());
+    final UInt64 attesterIndex = singleAttestation.getValidatorIndexRequired();
+    final int committeePosition =
+        attesterIndex.isLessThan(Integer.MAX_VALUE)
+            ? committee.indexOf(attesterIndex.intValue())
+            : -1;
+    if (committeePosition < 0) {
+      return completedFuture(
+          AttestationProcessingResult.invalid(
+              "Attester "
+                  + attesterIndex
+                  + " is not a member of committee "
+                  + singleAttestation.getFirstCommitteeIndex()));
+    }
+    final IndexedAttestationLight indexedAttestation =
+        getIndexedAttestation(state, singleAttestation);
+    final AttestationProcessingResult result =
+        isValidIndexedAttestation(
+            fork, state, indexedAttestation, specConfigPq.getXmssSignatureVerifier());
+    if (result.isSuccessful()) {
+      attestation.convertToAggregatedFormatFromSingleAttestation(
+          toAggregatedForm(singleAttestation, committee.size(), committeePosition));
+      attestation.saveCommitteeShufflingSeedAndCommitteesSize(state);
+      attestation.setIndexedAttestation(indexedAttestation);
+      attestation.setValidIndexedAttestation();
+    }
+    return completedFuture(result);
+  }
+
+  @Override
+  public Attestation convertSingleAttestationToAggregated(
+      final BeaconState state, final SingleAttestation singleAttestation) {
+    final IntList committee =
+        beaconStateAccessors.getBeaconCommittee(
+            state,
+            singleAttestation.getData().getSlot(),
+            singleAttestation.getFirstCommitteeIndex());
+    final int committeePosition =
+        committee.indexOf(singleAttestation.getValidatorIndexRequired().intValue());
+    checkArgument(
+        committeePosition >= 0,
+        "Validator index %s is not part of the committee %s",
+        singleAttestation.getValidatorIndexRequired(),
+        singleAttestation.getFirstCommitteeIndex());
+    return toAggregatedForm(singleAttestation, committee.size(), committeePosition);
+  }
+
+  /** compute_attestation_from_group for a group of one. */
+  private AttestationPq toAggregatedForm(
+      final SingleAttestation singleAttestation,
+      final int committeeSize,
+      final int committeePosition) {
+    final AttestationPqSchema schema =
+        (AttestationPqSchema) (AttestationSchema<?>) schemaDefinitionsPq.getAttestationSchema();
+    return schema.create(
+        schema.getAggregationBitsSchema().ofBits(committeeSize, committeePosition),
+        singleAttestation.getData(),
+        List.of(singleAttestation.getXmssSignature()),
+        schema
+            .getCommitteeBitsSchema()
+            .orElseThrow()
+            .ofBits(singleAttestation.getFirstCommitteeIndex().intValue()));
   }
 
   @Override

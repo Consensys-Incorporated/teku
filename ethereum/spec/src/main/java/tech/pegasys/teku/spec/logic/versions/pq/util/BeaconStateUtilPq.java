@@ -17,7 +17,7 @@ import java.util.Arrays;
 import java.util.List;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
-import tech.pegasys.teku.spec.config.SpecConfig;
+import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
@@ -28,15 +28,32 @@ import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq;
 
 public class BeaconStateUtilPq extends BeaconStateUtil {
 
+  private final SpecConfigPq specConfig;
   private final BeaconStateAccessorsPq beaconStateAccessors;
 
   public BeaconStateUtilPq(
-      final SpecConfig specConfig,
+      final SpecConfigPq specConfig,
       final Predicates predicates,
       final MiscHelpers miscHelpers,
       final BeaconStateAccessorsPq beaconStateAccessors) {
     super(specConfig, predicates, miscHelpers, beaconStateAccessors);
+    this.specConfig = specConfig;
     this.beaconStateAccessors = beaconStateAccessors;
+  }
+
+  /**
+   * compute_subnet_for_attestation: PQ has {@code ATTESTATION_SUBNET_COUNT_PQ} attestation subnets,
+   * one, so every attestation goes to subnet 0.
+   */
+  @Override
+  public int computeSubnetForCommittee(
+      final UInt64 attestationSlot, final UInt64 committeeIndex, final UInt64 committeesPerSlot) {
+    final UInt64 slotsSinceEpochStart = attestationSlot.mod(specConfig.getSlotsPerEpoch());
+    return committeesPerSlot
+        .times(slotsSinceEpochStart)
+        .plus(committeeIndex)
+        .mod(specConfig.getAttestationSubnetCountPq())
+        .intValue();
   }
 
   /**

@@ -26,6 +26,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ProtoNodeData;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
@@ -64,6 +65,10 @@ public class AttestationStateSelector {
 
     final Bytes32 targetBlockRoot = attestationData.getBeaconBlockRoot();
     final UInt64 attestationEpoch = attestationData.getTarget().getEpoch();
+
+    if (spec.atEpoch(attestationEpoch).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+      return getHeadStateAtTargetEpoch(chainHead, attestationEpoch);
+    }
 
     // If targetBlockRoot is the current chain head, use the chain head
     if (chainHead.getRoot().equals(targetBlockRoot)) {
@@ -257,6 +262,34 @@ public class AttestationStateSelector {
                     head, justifiedBlockSlot))
         .findFirst()
         .isEmpty();
+  }
+
+  /**
+   * PQ reads committees from the head state processed to the target epoch, since a state holds only
+   * three epochs of attesting sets (validate_beacon_attestation_gossip). Empty, so the attestation
+   * is ignored, when the target is older than the head state's previous epoch: the clock disparity
+   * admits a target two epochs before it.
+   */
+  private SafeFuture<Optional<BeaconState>> getHeadStateAtTargetEpoch(
+      final ChainHead chainHead, final UInt64 targetEpoch) {
+    final UInt64 headEpoch = spec.computeEpochAtSlot(chainHead.getSlot());
+    if (targetEpoch.plus(1).isLessThan(headEpoch)) {
+      appliedSelectorRule.labels("pq_target_older_than_head_state").inc();
+      return completedFuture(Optional.empty());
+    }
+    if (headEpoch.isLessThan(targetEpoch)) {
+      appliedSelectorRule.labels("pq_head_state_processed_to_target").inc();
+      return chainHead
+          .getState()
+          .thenCompose(
+              headState ->
+                  recentChainData
+                      .getStore()
+                      .retrieveCheckpointState(
+                          new Checkpoint(targetEpoch, chainHead.getRoot()), headState));
+    }
+    appliedSelectorRule.labels("pq_head_state").inc();
+    return chainHead.getState().thenApply(Optional::of);
   }
 
   /**

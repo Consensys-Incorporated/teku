@@ -49,6 +49,22 @@ class BeaconStateUtilPqTest {
     }
   }
 
+  @Test
+  void everyAttestationGoesToTheOneSubnet() {
+    for (int slot = 0; slot < 16; slot++) {
+      for (int committeesPerSlot = 1; committeesPerSlot <= 4; committeesPerSlot++) {
+        for (int committeeIndex = 0; committeeIndex < committeesPerSlot; committeeIndex++) {
+          assertThat(
+                  spec.computeSubnetForCommittee(
+                      UInt64.valueOf(slot),
+                      UInt64.valueOf(committeeIndex),
+                      UInt64.valueOf(committeesPerSlot)))
+              .isZero();
+        }
+      }
+    }
+  }
+
   /**
    * 16 validators at slot 19 (epoch 2). The core of epoch 2 is validators 0 to 7, with 3 slashed;
    * its orbit is 8 to 11; 12 to 15 attest in neither.
