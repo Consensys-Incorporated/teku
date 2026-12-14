@@ -1,0 +1,141 @@
+/*
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+
+package tech.pegasys.teku.beacon.sync.historical;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import java.time.Duration;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import org.apache.tuweni.bytes.Bytes;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.networking.eth2.peers.RespondingEth2Peer;
+import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
+import tech.pegasys.teku.spec.generator.ChainBuilder;
+import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
+import tech.pegasys.teku.spec.signatures.SigningRootUtil;
+import tech.pegasys.teku.spec.util.pq.PqTestKeys;
+import tech.pegasys.teku.statetransition.blobs.BlobSidecarManager;
+import tech.pegasys.teku.storage.api.StorageQueryChannel;
+import tech.pegasys.teku.storage.api.StorageUpdateChannel;
+import tech.pegasys.teku.storage.client.CombinedChainDataClient;
+import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
+import tech.pegasys.teku.storage.storageSystem.StorageSystem;
+
+/** Backfilled PQ blocks carry XMSS signatures (verify_block_signature). */
+class HistoricalBatchFetcherPqTest {
+
+  private final Spec spec = TestSpecFactory.createMinimalPq();
+  private final AsyncBLSSignatureVerifier signatureVerifier = mock(AsyncBLSSignatureVerifier.class);
+  private final BlobSidecarManager blobSidecarManager = mock(BlobSidecarManager.class);
+  private final StorageUpdateChannel storageUpdateChannel = mock(StorageUpdateChannel.class);
+  private final ChainBuilder chainBuilder = ChainBuilder.create(spec);
+
+  @SuppressWarnings("unchecked")
+  private final ArgumentCaptor<Collection<SignedBeaconBlock>> blockCaptor =
+      ArgumentCaptor.forClass(Collection.class);
+
+  private List<SignedBeaconBlock> blockBatch;
+  private RespondingEth2Peer peer;
+  private HistoricalBatchFetcher fetcher;
+
+  @BeforeEach
+  void setUp() {
+    final StorageSystem storageSystem =
+        InMemoryStorageSystemBuilder.create().specProvider(spec).build();
+    storageSystem.chainUpdater().initializeGenesis();
+    when(blobSidecarManager.isAvailabilityRequiredAtSlot(any())).thenReturn(false);
+    when(storageUpdateChannel.onFinalizedBlocks(any(), any(), any(), any()))
+        .thenReturn(SafeFuture.COMPLETE);
+
+    chainBuilder.generateGenesis();
+    chainBuilder.generateBlocksUpToSlot(10);
+    blockBatch =
+        chainBuilder.streamBlocksAndStates(5, 10).map(SignedBlockAndState::getBlock).toList();
+    final SignedBeaconBlock lastBlockInBatch = blockBatch.getLast();
+
+    peer = RespondingEth2Peer.create(spec, chainBuilder);
+    fetcher =
+        new HistoricalBatchFetcher(
+            storageUpdateChannel,
+            signatureVerifier,
+            new CombinedChainDataClient(
+                storageSystem.recentChainData(), mock(StorageQueryChannel.class), spec),
+            spec,
+            blobSidecarManager,
+            peer,
+            lastBlockInBatch.getSlot(),
+            lastBlockInBatch.getRoot(),
+            UInt64.valueOf(blockBatch.size()),
+            Optional.empty(),
+            5);
+  }
+
+  @Test
+  void importsBlocksSignedWithTheirProposersXmssKeys() {
+    assertThat(blockBatch).allMatch(SignedBeaconBlock::isXmssSigned);
+
+    final SafeFuture<SignedBeaconBlock> future = fetcher.run();
+    peer.completePendingRequests();
+
+    assertThat(future).isCompletedWithValue(blockBatch.getFirst());
+    verify(storageUpdateChannel).onFinalizedBlocks(blockCaptor.capture(), any(), any(), any());
+    assertThat(blockCaptor.getValue()).containsExactlyElementsOf(blockBatch);
+    verifyNoInteractions(signatureVerifier);
+  }
+
+  @Test
+  void failsWhenABlockIsSignedWithAnotherKey() {
+    peer.setBlockRequestFilter(
+        blocks ->
+            blocks.stream()
+                .map(block -> block.getSlot().equals(UInt64.valueOf(7)) ? resign(block) : block)
+                .toList());
+
+    final SafeFuture<SignedBeaconBlock> future = fetcher.run();
+    peer.completePendingRequests();
+
+    assertThat(future)
+        .failsWithin(Duration.ZERO)
+        .withThrowableThat()
+        .withRootCauseInstanceOf(IllegalArgumentException.class)
+        .withMessageContaining("Batch signature verification failed");
+  }
+
+  private SignedBeaconBlock resign(final SignedBeaconBlock block) {
+    final Bytes signingRoot =
+        new SigningRootUtil(spec)
+            .signingRootForSignBlock(
+                block.getMessage(), chainBuilder.getLatestBlockAndState().getState().getForkInfo());
+    return spec.atSlot(block.getSlot())
+        .getSchemaDefinitions()
+        .getSignedBeaconBlockSchema()
+        .create(
+            block.getMessage(),
+            PqTestKeys.sign(block.getProposerIndex().intValue() + 1, signingRoot));
+  }
+}

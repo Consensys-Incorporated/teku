@@ -61,6 +61,7 @@ import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadHeader;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.BlobIdentifier;
 import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.logic.common.statetransition.availability.DataAndValidationResult;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
@@ -455,6 +456,12 @@ public class HistoricalBatchFetcher {
             final Fork fork = spec.fork(epoch);
             final Bytes32 domain =
                 spec.getDomain(Domain.BEACON_PROPOSER, epoch, fork, genesisValidatorsRoot);
+            if (signedBlock.isXmssSigned()) {
+              // PQ (verify_block_signature): one XMSS check takes microseconds, so it runs here
+              verifyXmssBlockSignature(
+                  signedBlock, spec.computeSigningRoot(block, domain), bestState);
+              return;
+            }
             signatures.add(signedBlock.getSignature());
             signingRoots.add(spec.computeSigningRoot(block, domain));
             final BLSPublicKey proposerPublicKey =
@@ -479,6 +486,23 @@ public class HistoricalBatchFetcher {
                 throw new IllegalArgumentException("Batch signature verification failed");
               }
             });
+  }
+
+  private void verifyXmssBlockSignature(
+      final SignedBeaconBlock signedBlock, final Bytes signingRoot, final BeaconState bestState) {
+    final int proposerIndex = signedBlock.getProposerIndex().intValue();
+    if (proposerIndex >= bestState.getValidators().size()) {
+      throw new IllegalStateException(
+          "Proposer has to be in the state since state is more recent than the block proposed");
+    }
+    // a BLS-keyed proposer cannot have signed an XMSS block
+    if (!(bestState.getValidators().get(proposerIndex) instanceof ValidatorPq proposer)
+        || !spec.atSlot(signedBlock.getSlot())
+            .getConfig()
+            .getXmssSignatureVerifier()
+            .verify(proposer.getXmssPublicKey(), signingRoot, signedBlock.getXmssSignature())) {
+      throw new IllegalArgumentException("Batch signature verification failed");
+    }
   }
 
   private void pruneExecutionPayloadsNotInBatch() {
