@@ -29,11 +29,13 @@ import tech.pegasys.teku.api.migrated.TotalAttestationReward;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.EpochProcessor;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.RewardAndPenalty.RewardComponent;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.RewardAndPenaltyDeltas;
@@ -54,6 +56,7 @@ class EpochAttestationRewardsCalculatorTest {
       mock(BeaconStateAccessorsAltair.class);
   private final SpecConfig specConfig = mock(SpecConfig.class);
   private final ValidatorStatusFactory validatorStatusFactory = mock(ValidatorStatusFactory.class);
+  private final MiscHelpers miscHelpers = spec.getGenesisSpec().miscHelpers();
   private EpochAttestationRewardsCalculator calculator;
 
   @BeforeEach
@@ -62,6 +65,8 @@ class EpochAttestationRewardsCalculatorTest {
     when(specVersion.getValidatorStatusFactory()).thenReturn(validatorStatusFactory);
     when(specVersion.beaconStateAccessors()).thenReturn(beaconStateAccessorsAltair);
     when(specVersion.getConfig()).thenReturn(specConfig);
+    when(specVersion.miscHelpers()).thenReturn(miscHelpers);
+    when(specVersion.getMilestone()).thenReturn(SpecMilestone.CAPELLA);
   }
 
   /*
@@ -257,5 +262,65 @@ class EpochAttestationRewardsCalculatorTest {
 
     final List<Integer> validatorIndices = calculator.getValidatorIndices();
     assertThat(validatorIndices).contains(0, 1);
+  }
+
+  /*
+   PQ weighs the flags 15/26/15 and divides a flag reward by the previous epoch's attesting balance.
+   With one fully participating increment in an attesting balance of 1 ETH, while the current active
+   balance is 2 ETH, the ideal rewards for 32 ETH are:
+   - Timely Target: 32 * 26 / 64 = 13
+   - Timely Source: 32 * 15 / 64 = 7
+   - Timely Head: 32 * 15 / 64 = 7
+  */
+  @Test
+  public void idealAttestationRewardsShouldUsePqWeightsAndThePreviousAttestingBalance() {
+    final Spec pqSpec = TestSpecFactory.createMainnetPq();
+    when(specVersion.miscHelpers()).thenReturn(pqSpec.getGenesisSpec().miscHelpers());
+    when(specVersion.getMilestone()).thenReturn(SpecMilestone.PQ);
+    when(beaconStateAccessorsAltair.getBaseRewardPerIncrement(any())).thenReturn(UInt64.ONE);
+    when(specConfig.getEffectiveBalanceIncrement()).thenReturn(ETH_TO_GWEI);
+    when(specConfig.getMaxEffectiveBalance()).thenReturn(ETH_TO_GWEI.times(32));
+
+    final IdealAttestationReward expectedReward = new IdealAttestationReward(ETH_TO_GWEI.times(32));
+    expectedReward.addTarget(13);
+    expectedReward.addSource(7);
+    expectedReward.addHead(7);
+
+    final ValidatorStatus validatorStatus = mock(ValidatorStatus.class);
+    when(validatorStatus.isEligibleValidator()).thenReturn(true);
+    final TotalBalances totalBalances = mock(TotalBalances.class);
+    when(totalBalances.getPreviousEpochHeadAttesters()).thenReturn(ETH_TO_GWEI);
+    when(totalBalances.getPreviousEpochSourceAttesters()).thenReturn(ETH_TO_GWEI);
+    when(totalBalances.getPreviousEpochTargetAttesters()).thenReturn(ETH_TO_GWEI);
+    when(totalBalances.getPreviousEpochActiveValidators()).thenReturn(ETH_TO_GWEI);
+    when(totalBalances.getCurrentEpochActiveValidators()).thenReturn(ETH_TO_GWEI.times(2));
+    when(validatorStatusFactory.createValidatorStatuses(any()))
+        .thenReturn(new ValidatorStatuses(List.of(validatorStatus), totalBalances));
+
+    calculator =
+        new EpochAttestationRewardsCalculator(
+            specVersion, new DataStructureUtil(pqSpec).randomBeaconState(), List.of("0"));
+
+    assertThat(calculator.idealAttestationRewards().get(32)).isEqualTo(expectedReward);
+  }
+
+  @Test
+  public void shouldTakeXmssKeysAsIdsOfPqValidators() {
+    final ValidatorStatus validatorStatus = mock(ValidatorStatus.class);
+    when(validatorStatus.isEligibleValidator()).thenReturn(true);
+    when(validatorStatusFactory.createValidatorStatuses(any()))
+        .thenReturn(
+            new ValidatorStatuses(
+                List.of(validatorStatus, validatorStatus), mock(TotalBalances.class)));
+    final BeaconState pqState =
+        new DataStructureUtil(TestSpecFactory.createMinimalPq()).randomBeaconState();
+
+    calculator =
+        new EpochAttestationRewardsCalculator(
+            specVersion,
+            pqState,
+            List.of(pqState.getValidators().get(1).getXmssPublicKey().toBytes().toHexString()));
+
+    assertThat(calculator.getValidatorIndices()).containsExactly(1);
   }
 }

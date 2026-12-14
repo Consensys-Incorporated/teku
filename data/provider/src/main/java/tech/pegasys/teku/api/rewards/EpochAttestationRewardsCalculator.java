@@ -18,7 +18,6 @@ import static tech.pegasys.teku.spec.constants.IncentivizationWeights.WEIGHT_DEN
 import static tech.pegasys.teku.spec.constants.ParticipationFlags.TIMELY_HEAD_FLAG_INDEX;
 import static tech.pegasys.teku.spec.constants.ParticipationFlags.TIMELY_SOURCE_FLAG_INDEX;
 import static tech.pegasys.teku.spec.constants.ParticipationFlags.TIMELY_TARGET_FLAG_INDEX;
-import static tech.pegasys.teku.spec.logic.versions.altair.helpers.MiscHelpersAltair.PARTICIPATION_FLAG_WEIGHTS;
 
 import com.google.common.annotations.VisibleForTesting;
 import java.util.List;
@@ -31,11 +30,13 @@ import tech.pegasys.teku.api.migrated.IdealAttestationReward;
 import tech.pegasys.teku.api.migrated.TotalAttestationReward;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.config.SpecConfigElectra;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.EpochProcessor;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.RewardAndPenaltyDeltas;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.RewardsAndPenaltiesCalculator;
@@ -69,12 +70,19 @@ public class EpochAttestationRewardsCalculator {
         .filter(
             i ->
                 validatorIds.isEmpty()
-                    || validatorIds.contains(allValidators.get(i).getPublicKey().toHexString())
+                    || validatorIds.contains(publicKeyHex(allValidators.get(i)))
                     || validatorIds.contains(String.valueOf(i)))
         .filter(i -> validatorStatuses.getStatuses().get(i).isEligibleValidator())
         .distinct()
         .boxed()
         .toList();
+  }
+
+  // A PQ validator is named by its XMSS key: it has no BLS key
+  private static String publicKeyHex(final Validator validator) {
+    return validator instanceof ValidatorPq
+        ? validator.getXmssPublicKey().toBytes().toHexString()
+        : validator.getPublicKey().toHexString();
   }
 
   @VisibleForTesting
@@ -107,14 +115,21 @@ public class EpochAttestationRewardsCalculator {
         BeaconStateAccessorsAltair.required(specVersion.beaconStateAccessors())
             .getBaseRewardPerIncrement(state);
 
-    for (int flagIndex = 0; flagIndex < PARTICIPATION_FLAG_WEIGHTS.size(); flagIndex++) {
-      final UInt64 weight = PARTICIPATION_FLAG_WEIGHTS.get(flagIndex);
+    final List<UInt64> participationFlagWeights =
+        specVersion.miscHelpers().toVersionAltair().orElseThrow().getParticipationFlagWeights();
+    // PQ divides flag rewards by the previous epoch's attesting balance, not the current active
+    // balance. These are a core validator's rewards: an orbit validator's are scaled.
+    final UInt64 flagRewardsActiveBalance =
+        specVersion.getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)
+            ? totalBalances.getPreviousEpochActiveValidators()
+            : totalBalances.getCurrentEpochActiveValidators();
+    for (int flagIndex = 0; flagIndex < participationFlagWeights.size(); flagIndex++) {
+      final UInt64 weight = participationFlagWeights.get(flagIndex);
       final UInt64 effectiveBalanceIncrement =
           specVersion.getConfig().getEffectiveBalanceIncrement();
       final UInt64 unslashedParticipatingIncrements =
           getPrevEpochTotalParticipatingBalance(flagIndex).dividedBy(effectiveBalanceIncrement);
-      final UInt64 activeIncrements =
-          totalBalances.getCurrentEpochActiveValidators().dividedBy(effectiveBalanceIncrement);
+      final UInt64 activeIncrements = flagRewardsActiveBalance.dividedBy(effectiveBalanceIncrement);
 
       for (int effectiveBalanceEth = 0;
           effectiveBalanceEth <= maxEffectiveBalanceEth;

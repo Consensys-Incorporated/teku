@@ -746,7 +746,9 @@ public class EventSubscriptionManagerTest {
     manager.registerClient(client1);
 
     triggerExecutionPayloadBidEvent();
-    checkEvent("execution_payload_bid", new ExecutionPayloadBidEvent(sampleExecutionPayloadBid));
+    checkEvent(
+        "execution_payload_bid",
+        new ExecutionPayloadBidEvent(SpecMilestone.GLOAS, sampleExecutionPayloadBid));
     assertThat(outputStream.getString()).contains("\"version\":\"gloas\"");
   }
 
@@ -795,7 +797,7 @@ public class EventSubscriptionManagerTest {
     triggerPayloadAttestationMessageEvent();
     checkEvent(
         "payload_attestation_message",
-        new PayloadAttestationMessageEvent(samplePayloadAttestationMessage));
+        new PayloadAttestationMessageEvent(SpecMilestone.GLOAS, samplePayloadAttestationMessage));
     assertThat(outputStream.getString()).contains("\"version\":\"gloas\"");
   }
 
@@ -805,8 +807,42 @@ public class EventSubscriptionManagerTest {
     manager.registerClient(client1);
 
     triggerProposerPreferencesEvent();
-    checkEvent("proposer_preferences", new ProposerPreferencesEvent(sampleProposerPreferences));
+    checkEvent(
+        "proposer_preferences",
+        new ProposerPreferencesEvent(SpecMilestone.GLOAS, sampleProposerPreferences));
     assertThat(outputStream.getString()).contains("\"version\":\"gloas\"");
+  }
+
+  @Test
+  void shouldNameTheForkOfTheSlotOfEpbsMessages() throws IOException {
+    final Spec pqSpec = TestSpecFactory.createMinimalPq();
+    final DataStructureUtil pqData = new DataStructureUtil(pqSpec);
+    manager =
+        new EventSubscriptionManager(
+            pqSpec,
+            nodeDataProvider,
+            chainDataProvider,
+            syncDataProvider,
+            configProvider,
+            asyncRunner,
+            channels,
+            StubTimeProvider.withTimeInMillis(1000),
+            10);
+    when(req.getQueryString())
+        .thenReturn("&topics=payload_attestation_message,proposer_preferences");
+    manager.registerClient(client1);
+
+    manager.onNewPayloadAttestationMessage(
+        pqData.randomPayloadAttestationMessage(), InternalValidationResult.ACCEPT, true);
+    manager.onNewProposerPreferences(
+        pqData.randomSignedProposerPreferences(), InternalValidationResult.ACCEPT, true);
+    asyncRunner.executeQueuedActions();
+
+    final String events = outputStream.getString();
+    assertThat(events)
+        .contains("event: payload_attestation_message", "event: proposer_preferences");
+    assertThat(events.split("\"version\":\"pq\"", -1)).hasSize(3);
+    assertThat(events).doesNotContain("\"version\":\"gloas\"");
   }
 
   private void triggerVoluntaryExitEvent() {

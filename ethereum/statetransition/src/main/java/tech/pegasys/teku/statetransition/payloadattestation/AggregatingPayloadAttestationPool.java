@@ -40,6 +40,7 @@ import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
 import tech.pegasys.teku.infrastructure.subscribers.Subscribers;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodySchemaGloas;
@@ -244,6 +245,10 @@ public class AggregatingPayloadAttestationPool
 
   @Override
   public List<PayloadAttestation> getPayloadAttestations(final BeaconState state) {
+    // PQ blocks carry no payload attestations, and XMSS signatures do not aggregate
+    if (spec.atSlot(state.getSlot()).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+      return List.of();
+    }
     return payloadAttestationGroupByDataHash.values().stream()
         .filter(group -> group.size() > 0)
         .flatMap(

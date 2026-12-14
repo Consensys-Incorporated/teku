@@ -170,6 +170,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.IndexedPayloadA
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestation;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationData;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationMessage;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationMessageSchema;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedBlindedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
@@ -3786,16 +3787,27 @@ public final class DataStructureUtil {
   }
 
   public PayloadAttestationMessage randomPayloadAttestationMessage() {
-    return getGloasSchemaDefinitions(randomSlot())
-        .getPayloadAttestationMessageSchema()
-        .create(randomValidatorIndex(), randomPayloadAttestationData(), randomSignature());
+    // Draws in the same order as before PQ, so other forks get the same random values
+    final PayloadAttestationMessageSchema schema =
+        getGloasSchemaDefinitions(randomSlot()).getPayloadAttestationMessageSchema();
+    final UInt64 validatorIndex = randomValidatorIndex();
+    return randomPayloadAttestationMessage(schema, validatorIndex, randomPayloadAttestationData());
   }
 
   public PayloadAttestationMessage randomPayloadAttestationMessage(
       final PayloadAttestationData data) {
-    return getGloasSchemaDefinitions(data.getSlot())
-        .getPayloadAttestationMessageSchema()
-        .create(randomValidatorIndex(), data, randomSignature());
+    final PayloadAttestationMessageSchema schema =
+        getGloasSchemaDefinitions(data.getSlot()).getPayloadAttestationMessageSchema();
+    return randomPayloadAttestationMessage(schema, randomValidatorIndex(), data);
+  }
+
+  private PayloadAttestationMessage randomPayloadAttestationMessage(
+      final PayloadAttestationMessageSchema schema,
+      final UInt64 validatorIndex,
+      final PayloadAttestationData data) {
+    return schema.isXmssSigned()
+        ? schema.create(validatorIndex, data, randomXmssSignature())
+        : schema.create(validatorIndex, data, randomSignature());
   }
 
   public IndexedPayloadAttestation randomIndexedPayloadAttestation() {

@@ -38,6 +38,7 @@ import tech.pegasys.teku.spec.datastructures.state.SyncCommittee;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 import tech.pegasys.teku.spec.logic.common.util.BlockRewardCalculatorUtil;
+import tech.pegasys.teku.spec.logic.common.util.SyncCommitteeUtil;
 
 public class RewardCalculator {
   private final Spec spec;
@@ -109,9 +110,15 @@ public class RewardCalculator {
               + " is pre altair, and no sync committee information is available");
     }
 
+    // PQ has no sync committee
+    final SyncCommitteeUtil syncCommitteeUtil =
+        spec.getSyncCommitteeUtil(block.getSlot())
+            .orElseThrow(
+                () ->
+                    new BadRequestException(
+                        "Slot " + block.getSlot() + " has no sync committee information"));
     final UInt64 epoch = spec.computeEpochAtSlot(block.getSlot());
-    final SyncCommittee committee =
-        spec.getSyncCommitteeUtil(block.getSlot()).orElseThrow().getSyncCommittee(state, epoch);
+    final SyncCommittee committee = syncCommitteeUtil.getSyncCommittee(state, epoch);
     final List<BLSPublicKey> committeeKeys =
         committee.getPubkeys().stream().map(SszPublicKey::getBLSPublicKey).toList();
     final Map<Integer, Integer> committeeIndices =
