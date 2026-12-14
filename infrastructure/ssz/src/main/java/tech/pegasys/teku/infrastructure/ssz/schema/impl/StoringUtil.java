@@ -17,7 +17,7 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static tech.pegasys.teku.infrastructure.ssz.tree.GIndexUtil.NodeRelation.PREDECESSOR;
 import static tech.pegasys.teku.infrastructure.ssz.tree.GIndexUtil.gIdxCompose;
 
-import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.ssz.tree.GIndexUtil;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNodeStore;
@@ -77,7 +77,7 @@ public class StoringUtil {
     final int childCount =
         getUsefulChildCountAtBranchChildDepth(
             rootGIndex, maxBranchLevelsSkipped, remainingDepth, lastUsefulGIndex);
-    final Bytes32[] childRoots = new Bytes32[childCount];
+    final Bytes[] childRoots = new Bytes[childCount];
     for (int childIndex = 0; childIndex < childCount; childIndex++) {
       final long childRelativeGIndex =
           GIndexUtil.gIdxChildGIndex(GIndexUtil.SELF_G_INDEX, childIndex, maxBranchLevelsSkipped);
@@ -106,7 +106,7 @@ public class StoringUtil {
       final long lastUsefulGIndex,
       final TargetDepthNodeHandler targetDepthNodeHandler) {
     final int childCount = getUsefulChildCount(rootGIndex, childDepth, lastUsefulGIndex);
-    final Bytes32[] childRoots = new Bytes32[childCount];
+    final Bytes[] childRoots = new Bytes[childCount];
     for (int childIndex = 0; childIndex < childCount; childIndex++) {
       final long childRelativeGIndex =
           GIndexUtil.gIdxChildGIndex(GIndexUtil.SELF_G_INDEX, childIndex, childDepth);

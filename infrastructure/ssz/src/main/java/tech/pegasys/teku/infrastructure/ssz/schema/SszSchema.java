@@ -18,7 +18,6 @@ import com.fasterxml.jackson.core.JsonParser;
 import java.io.IOException;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
 import tech.pegasys.teku.infrastructure.ssz.sos.SszDeserializeException;
@@ -96,7 +95,7 @@ public interface SszSchema<SszDataT extends SszData> extends SszType {
 
   /**
    * Store the backing nodes for this object and its children. Iteration will be optimised by
-   * skipping any branches reported as unnecessary by {@link TreeNodeStore#canSkipBranch(Bytes32,
+   * skipping any branches reported as unnecessary by {@link TreeNodeStore#canSkipBranch(Bytes,
    * long)} and by skipping up to {@code maxBranchLevelsSkipped} levels of branch nodes. Skipped
    * levels will never include the deepest level of nodes represented by this schema (ie the root
    * node of all child objects will be stored, even if it's a branch node).
@@ -117,10 +116,10 @@ public interface SszSchema<SszDataT extends SszData> extends SszType {
    * @param rootGIndex the GIndex of the root node for the object to load in the overall tree
    * @return the loaded node
    */
-  TreeNode loadBackingNodes(TreeNodeSource nodeSource, Bytes32 rootHash, long rootGIndex);
+  TreeNode loadBackingNodes(TreeNodeSource nodeSource, Bytes rootHash, long rootGIndex);
 
   default SszDataT load(
-      final TreeNodeSource nodeSource, final Bytes32 rootHash, final long rootGIndex) {
+      final TreeNodeSource nodeSource, final Bytes rootHash, final long rootGIndex) {
     final TreeNode node = loadBackingNodes(nodeSource, rootHash, rootGIndex);
     return createFromBackingNode(node);
   }

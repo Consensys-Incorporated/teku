@@ -19,11 +19,9 @@ import static com.google.common.base.Preconditions.checkState;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.MutableBytes;
 import org.jetbrains.annotations.NotNull;
-import tech.pegasys.teku.infrastructure.crypto.Hash;
-import tech.pegasys.teku.infrastructure.crypto.Sha256;
+import tech.pegasys.teku.infrastructure.crypto.MerkleHasher;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszSuperNodeLayout;
 import tech.pegasys.teku.infrastructure.ssz.tree.GIndexUtil.NodeRelation;
 import tech.pegasys.teku.infrastructure.ssz.tree.SszNodeTemplate.Location;
@@ -51,7 +49,7 @@ public class SszSuperNode implements TreeNode, LeafDataNode {
   private final int depth;
   private final SszNodeTemplate elementTemplate;
   private final Bytes ssz;
-  private volatile Bytes32 cachedHash;
+  private volatile Bytes cachedHash;
 
   public SszSuperNode(final int depth, final SszNodeTemplate elementTemplate, final Bytes ssz) {
     this.depth = depth;
@@ -101,10 +99,10 @@ public class SszSuperNode implements TreeNode, LeafDataNode {
   }
 
   @Override
-  public Bytes32 hashTreeRoot() {
-    Bytes32 cachedHash = this.cachedHash;
+  public Bytes hashTreeRoot() {
+    Bytes cachedHash = this.cachedHash;
     if (cachedHash == null) {
-      final Sha256 sha256 = Hash.getSha256Instance();
+      final MerkleHasher sha256 = SszHashProfile.hasher();
       cachedHash = calcHashTreeRoot(sha256);
       this.cachedHash = cachedHash;
     }
@@ -112,8 +110,8 @@ public class SszSuperNode implements TreeNode, LeafDataNode {
   }
 
   @Override
-  public Bytes32 hashTreeRoot(final Sha256 sha256) {
-    Bytes32 cachedHash = this.cachedHash;
+  public Bytes hashTreeRoot(final MerkleHasher sha256) {
+    Bytes cachedHash = this.cachedHash;
     if (cachedHash == null) {
       cachedHash = calcHashTreeRoot(sha256);
       this.cachedHash = cachedHash;
@@ -121,11 +119,11 @@ public class SszSuperNode implements TreeNode, LeafDataNode {
     return cachedHash;
   }
 
-  private Bytes32 calcHashTreeRoot(final Sha256 sha256) {
-    return Bytes32.wrap(hashTreeRootRaw(0, 0, sha256));
+  private Bytes calcHashTreeRoot(final MerkleHasher sha256) {
+    return Bytes.wrap(hashTreeRootRaw(0, 0, sha256));
   }
 
-  private byte[] hashTreeRootRaw(final int curDepth, final int offset, final Sha256 sha256) {
+  private byte[] hashTreeRootRaw(final int curDepth, final int offset, final MerkleHasher sha256) {
     if (curDepth == depth) {
       if (offset < ssz.size()) {
         return elementTemplate.calculateHashTreeRootRaw(ssz, offset, sha256);

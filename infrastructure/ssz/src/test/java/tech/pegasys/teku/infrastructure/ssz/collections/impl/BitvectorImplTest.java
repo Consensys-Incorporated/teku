@@ -104,12 +104,12 @@ class BitvectorImplTest {
 
   @Test
   void bitlistHashTest() {
-    Bytes32 hashOld =
+    Bytes hashOld =
         Bytes32.fromHexString("0x447ac4def72d4aa09ded8e1130cbe013511d4881c3393903ada630f034e985d7");
 
     SszBitlist sszBitlist =
         SszBitlistSchema.create(2048).ofBits(2048, IntStream.range(0, 44).toArray());
-    Bytes32 hashNew = sszBitlist.hashTreeRoot();
+    Bytes hashNew = sszBitlist.hashTreeRoot();
 
     Assertions.assertEquals(hashOld, hashNew);
   }

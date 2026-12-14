@@ -39,6 +39,7 @@ import tech.pegasys.teku.infrastructure.ssz.sos.SszDeserializeException;
 import tech.pegasys.teku.infrastructure.ssz.sos.SszReader;
 import tech.pegasys.teku.infrastructure.ssz.sos.SszWriter;
 import tech.pegasys.teku.infrastructure.ssz.tree.LeafNode;
+import tech.pegasys.teku.infrastructure.ssz.tree.SszHashProfile;
 import tech.pegasys.teku.infrastructure.ssz.tree.SszNodeTemplate;
 import tech.pegasys.teku.infrastructure.ssz.tree.SszSuperNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
@@ -134,7 +135,7 @@ public abstract class AbstractSszCollectionSchema<
   public int getElementsPerChunk() {
     SszSchema<SszElementT> elementSchema = getElementSchema();
     return elementSchema.isPrimitive()
-        ? (256 / ((SszPrimitiveSchema<?, ?>) elementSchema).getBitsSize())
+        ? SszHashProfile.elementsPerChunk(((SszPrimitiveSchema<?, ?>) elementSchema).getBitsSize())
         : 1;
   }
 
@@ -267,9 +268,10 @@ public abstract class AbstractSszCollectionSchema<
     }
     if (getElementSchema() instanceof AbstractSszPrimitiveSchema) {
       int bytesRemain = bytesSize;
-      List<LeafNode> childNodes = new ArrayList<>(bytesRemain / LeafNode.MAX_BYTE_SIZE + 1);
+      final int bytesPerChunk = SszHashProfile.bytesPerChunk(elementBitSize);
+      List<LeafNode> childNodes = new ArrayList<>(bytesRemain / bytesPerChunk + 1);
       while (bytesRemain > 0) {
-        int toRead = min(bytesRemain, LeafNode.MAX_BYTE_SIZE);
+        int toRead = min(bytesRemain, bytesPerChunk);
         bytesRemain -= toRead;
         Bytes bytes = reader.read(toRead);
         LeafNode node = LeafNode.create(bytes);

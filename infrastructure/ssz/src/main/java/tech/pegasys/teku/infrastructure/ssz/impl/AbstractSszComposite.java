@@ -14,6 +14,7 @@
 package tech.pegasys.teku.infrastructure.ssz.impl;
 
 import java.util.function.Supplier;
+import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.ssz.SszComposite;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
 import tech.pegasys.teku.infrastructure.ssz.cache.ArrayIntCache;
@@ -192,6 +193,7 @@ public abstract class AbstractSszComposite<SszChildT extends SszData>
 
   @Override
   public int hashCode() {
-    return hashTreeRoot().slice(28).toInt();
+    final Bytes root = hashTreeRoot();
+    return root.slice(root.size() - 4).toInt();
   }
 }

@@ -16,18 +16,17 @@ package tech.pegasys.teku.infrastructure.ssz.tree;
 import com.google.common.base.MoreObjects;
 import java.util.Arrays;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 
 public interface TreeNodeSource {
-  CompressedBranchInfo loadBranchNode(Bytes32 rootHash, long gIndex);
+  CompressedBranchInfo loadBranchNode(Bytes rootHash, long gIndex);
 
-  Bytes loadLeafNode(Bytes32 rootHash, long gIndex);
+  Bytes loadLeafNode(Bytes rootHash, long gIndex);
 
   class CompressedBranchInfo {
     private final int depth;
-    private final Bytes32[] children;
+    private final Bytes[] children;
 
-    public CompressedBranchInfo(final int depth, final Bytes32[] children) {
+    public CompressedBranchInfo(final int depth, final Bytes[] children) {
       this.depth = depth;
       this.children = children;
     }
@@ -36,7 +35,7 @@ public interface TreeNodeSource {
       return depth;
     }
 
-    public Bytes32[] getChildren() {
+    public Bytes[] getChildren() {
       return children;
     }
 

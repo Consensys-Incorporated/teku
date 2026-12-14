@@ -87,11 +87,24 @@ public class ListSchemaUtil {
    */
   public static TreeNode createPackedProgressiveListTree(
       final Bytes packedBytes, final Function<Bytes, LeafNode> chunkFactory, final int length) {
+    return createPackedProgressiveListTree(
+        packedBytes, chunkFactory, LeafNode.MAX_BYTE_SIZE, length);
+  }
+
+  /**
+   * Variant of {@link #createPackedProgressiveListTree(Bytes, Function, int)} that puts at most
+   * {@code bytesPerChunk} bytes of packed data in each leaf chunk.
+   */
+  public static TreeNode createPackedProgressiveListTree(
+      final Bytes packedBytes,
+      final Function<Bytes, LeafNode> chunkFactory,
+      final int bytesPerChunk,
+      final int length) {
     final int size = packedBytes.size();
-    final List<LeafNode> chunks = new ArrayList<>(size / LeafNode.MAX_BYTE_SIZE + 1);
+    final List<LeafNode> chunks = new ArrayList<>(size / bytesPerChunk + 1);
     int offset = 0;
     while (offset < size) {
-      final int chunkSize = Math.min(LeafNode.MAX_BYTE_SIZE, size - offset);
+      final int chunkSize = Math.min(bytesPerChunk, size - offset);
       chunks.add(chunkFactory.apply(packedBytes.slice(offset, chunkSize)));
       offset += chunkSize;
     }

@@ -13,7 +13,7 @@
 
 package tech.pegasys.teku.infrastructure.ssz;
 
-import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes;
 
 /**
  * Returns `hash_tree_root` conforming to SSZ spec:
@@ -25,5 +25,5 @@ public interface Merkleizable {
    * Returns `hash_tree_root` conforming to SSZ spec:
    * https://github.com/ethereum/consensus-specs/blob/master/ssz/simple-serialize.md#merkleization
    */
-  Bytes32 hashTreeRoot();
+  Bytes hashTreeRoot();
 }
