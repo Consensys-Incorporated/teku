@@ -40,6 +40,7 @@ import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
+import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSet;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
@@ -294,6 +295,20 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
     return BeaconStateCache.getTransitionCaches(state)
         .getXmssValidatorIndexCache()
         .getValidatorIndex(state, pubkey);
+  }
+
+  /**
+   * The index of the builder with XMSS key {@code pubkey}, if any. Builder indices are reassigned
+   * after a builder leaves, so the registry is scanned rather than cached.
+   */
+  public Optional<Integer> getBuilderIndex(final BeaconState state, final XmssPublicKey pubkey) {
+    final SszList<Builder> builders = BeaconStatePq.required(state).getBuilders();
+    for (int index = 0; index < builders.size(); index++) {
+      if (builders.get(index).getXmssPublicKey().equals(pubkey)) {
+        return Optional.of(index);
+      }
+    }
+    return Optional.empty();
   }
 
   /** Whether a validator's exit has not been initiated. */

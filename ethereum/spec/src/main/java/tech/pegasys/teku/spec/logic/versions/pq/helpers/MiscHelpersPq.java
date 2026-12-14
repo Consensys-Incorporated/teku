@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.spec.logic.versions.pq.helpers;
 
+import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 import static tech.pegasys.teku.spec.constants.PqConstants.LEGACY_VRF_ROOT_DOMAIN;
 import static tech.pegasys.teku.spec.constants.PqConstants.LEGACY_XMSS_PUBKEY_DOMAIN;
 import static tech.pegasys.teku.spec.constants.PqConstants.VRF_NODE_SIZE;
@@ -24,11 +25,13 @@ import java.util.List;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
+import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.ssz.Merkleizable;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.MiscHelpersGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
@@ -82,6 +85,37 @@ public class MiscHelpersPq extends MiscHelpersGloas {
   @Override
   public UInt64 getMaxEffectiveBalance(final Validator validator) {
     return predicatesPq.getMaxEffectiveBalance(validator);
+  }
+
+  /** get_validator_from_deposit: a PQ validator, keyed by its XMSS key and VRF root. */
+  public ValidatorPq getValidatorFromDeposit(
+      final XmssPublicKey pubkey,
+      final Bytes vrfRoot,
+      final Bytes32 withdrawalCredentials,
+      final UInt64 amount) {
+    final ValidatorPq validator =
+        new ValidatorPq(
+            pubkey,
+            vrfRoot,
+            withdrawalCredentials,
+            UInt64.ZERO,
+            false,
+            FAR_FUTURE_EPOCH,
+            FAR_FUTURE_EPOCH,
+            FAR_FUTURE_EPOCH,
+            FAR_FUTURE_EPOCH);
+    final UInt64 maxEffectiveBalance = getMaxEffectiveBalance(validator);
+    return validator.withEffectiveBalance(
+        amount
+            .minusMinZero(amount.mod(specConfigPq.getEffectiveBalanceIncrement()))
+            .min(maxEffectiveBalance));
+  }
+
+  /** A PQ validator has no BLS key: see the XMSS-keyed overload. */
+  @Override
+  public Validator getValidatorFromDeposit(
+      final BLSPublicKey pubkey, final Bytes32 withdrawalCredentials, final UInt64 amount) {
+    throw new UnsupportedOperationException("A PQ validator is created from an XMSS key");
   }
 
   /** compute_balance_weighted_selection draws in proportion to balances up to the PQ maximum. */
