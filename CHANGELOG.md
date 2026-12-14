@@ -8,6 +8,7 @@
 
 ### Breaking Changes
 - `teku slashing-protection import` now rejects interchanges from another network. Set the destination network with `--network`, or with `--genesis-validators-root` (`data.genesis_validators_root` from that network's `GET /eth/v1/beacon/genesis` response) for networks Teku has no known root for. Without either option the destination network is mainnet. `--network` must now come after `import`: `teku --network <NETWORK> slashing-protection import` is rejected.
+- `GET /eth/v1/beacon/blobs/{block_id}` now returns `404` when the node does not have every requested blob, instead of `200` with a shortened or empty list. A block without blobs still returns `200` with an empty list. [#11923](https://github.com/Consensys-Incorporated/teku/issues/11923)
 - `--force-clear-db` no longer keeps the data storage mode recorded by the database it deletes. Unless `--data-storage-mode` is set, the new database uses the mode of a new node (`minimal`), and a warning names the mode that was dropped. An `archive` or `prune` node that relied on the recorded mode must set `--data-storage-mode` to keep it. Likewise, a node whose database was removed by hand now starts in `minimal` instead of `prune`. [#11810](https://github.com/Consensys-Incorporated/teku/issues/11810)
 - Beacon API error responses that list failed items (for example `POST /eth/v1/beacon/pool/bls_to_execution_changes` and `POST /eth/v2/beacon/pool/attestations`) now return each failure `index` as a number (`"index":0`) instead of a string (`"index":"0"`), as the beacon API spec requires. Clients that read `index` as a string must be updated. [#9569](https://github.com/Consensys-Incorporated/teku/issues/9569)
 
@@ -17,6 +18,7 @@
 
 ### Bug Fixes
 - The key manager rejects keystore imports with slashing protection from another network, even for new keys. If the beacon node's genesis data is not yet available, the request returns HTTP 503 and can be retried. [#11862](https://github.com/Consensys-Incorporated/teku/issues/11862)
+- Teku no longer fails to start with `--p2p-enabled=false` on networks that schedule Fulu. With p2p disabled, the node now computes its custody columns from the node id derived from its p2p private key, so they match the ones it has when p2p and discovery are enabled. If no p2p private key exists yet, one is generated and stored as when p2p is enabled. [#11954](https://github.com/Consensys-Incorporated/teku/issues/11954)
 - Teku now exits when a database update has failed for a minute and storage gives up retrying it. Previously the node only logged the error and kept running with its database writes stopped, so nothing more was stored until it was restarted.
 - Teku now waits up to 30 seconds for its services to stop on shutdown, as intended, so the database is closed. A 5-second limit meant for the metrics endpoint covered the whole stop, so on a node with peers shutdown often ended before the database was closed, and the next start had to recover from the RocksDB write-ahead log.
 - `--force-clear-db` now also deletes `blob-db-mode.txt`. [#11810](https://github.com/Consensys-Incorporated/teku/issues/11810)
