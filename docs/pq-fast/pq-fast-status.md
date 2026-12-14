@@ -4,8 +4,8 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
 **Where it stands**
 
-- Branch `pq-fast-yolo` on master `dab62cc901`. Phases A–I are done: a PQ spec has every PQ container, and its own state helpers, epoch processing and block processing pass every PQ `epoch_processing`, `operations`, `sanity`, `finality` and `rewards` vector. Tests build the spec's PQ genesis and chains of XMSS-signed blocks that finalize. PQ's fork choice passes the PQ `fork_choice` vectors but two that need a check Teku lacks on Gloas too. Single attestations pass the PQ `gossip_beacon_attestation` vectors, and a PQ node keeps them unaggregated and packs blocks by the validator guide. Block production builds PQ bodies with a VRF reveal, split attester slashings and a self-built bid. J (keys and signing) is next.
-- 53 of 73 version-1 plan entries are done (A1–A9, B1–B5, C1–C5, D1–D9, E1–E7, F1–F8, G1–G4, H1–H3, I1–I3). Phase U (live upgrade) has 10 more entries and phase O (deferred) has 7. This page counted 5 too many from phase D until F8.
+- Branch `pq-fast-yolo` on master `dab62cc901`. Phases A–J are done: a PQ spec has every PQ container, and its own state helpers, epoch processing and block processing pass every PQ `epoch_processing`, `operations`, `sanity`, `finality` and `rewards` vector. Tests build the spec's PQ genesis and chains of XMSS-signed blocks that finalize. PQ's fork choice passes the PQ `fork_choice` vectors but two that need a check Teku lacks on Gloas too. Single attestations pass the PQ `gossip_beacon_attestation` vectors, and a PQ node keeps them unaggregated and packs blocks by the validator guide. Block production builds PQ bodies with a VRF reveal, split attester slashings and a self-built bid. A validator client on a PQ network derives XMSS keys and VRF trees from its BLS keys, signs each PQ message at a new leaf, and finds its validators by XMSS key. K (validator duties) is next.
+- 58 of 73 version-1 plan entries are done (A1–A9, B1–B5, C1–C5, D1–D9, E1–E7, F1–F8, G1–G4, H1–H3, I1–I3, J1–J5). Phase U (live upgrade) has 10 more entries and phase O (deferred) has 7. This page counted 5 too many from phase D until F8.
 - Spec pin: consensus-specs `pq-orbit` at `60cdd0746` (2026-12-11), `lean-pq` 0.23.0-beta.3.
 - Prysm: `pq-fast-path` and `pq-orbit` still pin upstream `pq` `a4d16c5be5`, so no client to interoperate with on `pq-orbit` yet (plan 3.4).
 
@@ -79,6 +79,17 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - Tests: a produced block within lowered limits holds a split slashing and the attestations that fit, and passes the state transition; the spec's attester slashing gossip cases, with real keys; the split rule.
   - Vectors: all 12 `gossip_attester_slashing` and 9 `gossip_proposer_slashing` cases pass.
   - Every PQ vector Teku runs passes: 8,106 tests, 0 failures. The 1,191 skipped are networking (187), fast confirmation (153), fork (38), the 8 fork choice cases above and transition (7), the 792 `ssz_static` cases of types Teku never runs, and the 6 stateless `attesting_set_update` cases.
+- **Keys and signing (J):** `XmssLeafCounter`, `LocalXmssLeafCounters`, `LocalXmssSigner`, `SlashingProtectedXmssSigner`, `PqDerivedKeys`, `PqKeyFactory`.
+  - Leaves: one counter per XMSS key, in `<key>.xmss-leaf-counter` beside the slashing protection files, holding `next_leaf_index: N`. A new counter starts at leaf 1 (leaf 0 signs the EIP-8483 registration) or at the first leaf of the key's range. The file is written and synced before the signature is made: a failed write gives no leaf. Signing stops past the range's last leaf, and at 2^32.
+  - Signing: blocks, attestations, PTC messages, proposer preferences and envelopes, each over the 36-byte padded signing root with the spec's domain, at a new leaf. Blocks and attestations pass Teku's slashing protection first.
+  - Slashing protection stays keyed by the validator's BLS key, not by the XMSS key as plan 5.11 had it: the EIP-3076 export and the repair tool read every file name in the slashing protection directory as a BLS key, and a devnet XMSS key comes from exactly one BLS key.
+  - Devnet keys (decision e): the XMSS seed is `sha256("leanxmss-seed" ‖ sk)` and the VRF seed `sha256("vrf-seed" ‖ sk)`, checked against #11702's vector. Teku's devnet keys cover XMSS leaves [0, 2^16), about 1 s to build, and VRF slots [0, 2^20), 0.25 s (`PqDerivedKeys`). A pruned key's public key and a pruned tree's root depend on the range, so the genesis Teku writes for M must use the same ranges.
+  - Loading: on a network with PQ, the validator client derives the PQ seeds of each local or interop key, loads its XMSS key from a cache under the validator data directory's `pq-keys` (rebuilt when it holds another key or range), and builds its VRF tree. VRF trees are not cached. Keys added through the key manager API get no PQ keys yet.
+  - Indices: validators the BLS lookup does not find are looked up by XMSS key (`getValidatorIndicesByXmssKey`), from the head state. Bug fixed: a lookup by BLS key threw on a PQ state, whose validators have no BLS key; it now finds nothing. The remote validator API does not serve the XMSS lookup.
+  - J4 is part of J3: the XMSS cache reloads and refuses another key's cache. Teku writes the devnet's genesis, so there are no devnet caches to fetch.
+  - Risk: two pruned keys of one seed share the one-time keys of the leaves both cover. A validator only signs once its XMSS key is found in the state, so a key built over another range never signs.
+  - Duties do not use the XMSS signer yet (K).
+  - Tests: the spec's `test_xmss_leaf_counter` cases; a restart never reuses a leaf; a failed write gives no leaf; 200 concurrent takes are distinct; each signed message verifies with the spec's checks (the block passes the state transition). After J5: spec 2,977 tests, validator client 821, beacon validator 411, 0 failures.
 - **leanXMSS (`infrastructure/xmss`):**
   - Keys are 36 bytes and signatures 1,894. Messages must be 36 bytes, the spec's padded signing roots.
   - Signing works over a pruned leaf range, and signatures verify at any leaf.
@@ -144,18 +155,20 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 - **Exit and BLS-change pools (I2 → M2):** a PQ node still builds them. Block production never reads them on PQ, and L1 drops their topics. Plan 5.14 has M2 decide which services a PQ node starts.
 - **Block signature limits on gossip (L3):** the spec's `test_block_over_slashing_signature_limit_rejected_on_gossip` rejects a block over the signature limits on the `beacon_block` topic ("too many signatures"). Teku refuses such a block only in the state transition; L3 adds the gossip rule.
 - **Proposer slashings in the Beacon API (M5):** `GetProposerSlashings` and `PostProposerSlashing` still type them with phase0's schema.
+- **Duties on PQ states (J → K):** the beacon node's attester and proposer duties read each validator's BLS key from the state (`AttesterDutiesGenerator`, `ValidatorApiHandler.getProposalSlotsForEpoch`), which throws on a PQ state, and the validator client matches duties to its validators by that key. K1 must give PQ duties another key or match them by index.
 - **Attestations across the upgrade (H → U):** the gossip rule that ignores a target before `PQ_FORK_EPOCH` is not implemented, and a node picks its pool by its genesis milestone, so a network that upgrades to PQ keeps the aggregating pool. Neither matters for a PQ-genesis network.
 - **Sync committee callers (F7 → K, L, M2):** with no util on PQ, `Spec.getSyncCommitteeUtilRequired` and `getLightClientUtilRequired` throw at a PQ slot. Their callers must skip PQ or not start on it. `ChainBuilder` builds PQ blocks without a sync aggregate since F8; only its opt-in sync committee helpers throw on PQ. Still to do: `ValidatorApiHandler`, `SyncCommitteeDutyLoader`, `LocalSigner`, `ExternalSigner` (K); `SignedContributionAndProofValidator`, `ValidatableSyncCommitteeMessage`, `SyncCommitteeContributionPool`, `SyncCommitteeMessagePool`, `SyncCommitteeStateUtils` (L); `LightClientServerService`, `KvStoreDatabase` (M2).
 - **Sanity vectors without signatures (F7):** `attester_slashings_of_one_validator_at_count_limit` carries stub signatures under `bls_setting: 2`, and the attester slashing check reads the config's verifier, not the one the harness passes. The sanity harness now builds its spec with signatures off for such vectors, as the fork choice harness does. The 1,352 minimal and mainnet `sanity` and `finality` cases of phase0 to Gloas still pass.
-- **Devnet keys (F8, J, decision e):** the spec's test keys are XMSS keys pruned to 1,024 leaves around leaf 2^15, and placeholder VRF trees whose proofs cover slots below 2^16. A validator uses one leaf per signature (`get_next_xmss_leaf_index`), so a pruned key lasts about 1,000 attestations. A full VRF tree takes 16 minutes, so a devnet of many validators needs placeholder trees, prebuilt caches or a pruned tree; J settles it with the genesis tool.
-- **What PQ test chains cannot do yet (F8):** `ChainBuilder` refuses a wrong-proposer block on PQ, since the test keys sign as the proposer. PQ test blocks carry no deposits, exits or requests. Every test signature uses leaf 2^15; leaf protection (J) will need distinct leaves.
+- **Devnet keys (F8, J, decision e):** the spec's test keys are XMSS keys pruned to 1,024 leaves around leaf 2^15, and placeholder VRF trees whose proofs cover slots below 2^16. A validator uses one leaf per signature (`get_next_xmss_leaf_index`), so a pruned key lasts about 1,000 attestations. A full VRF tree takes 16 minutes. J3 settles devnet keys on pruned keys and trees derived from the BLS key, with Teku's ranges (see J above).
+- **What PQ test chains cannot do yet (F8):** `ChainBuilder` refuses a wrong-proposer block on PQ, since the test keys sign as the proposer. PQ test blocks carry no deposits, exits or requests. Test chains still sign every message at leaf 2^15; the J signer takes its leaves from a counter.
 - **Spec type of `CONSOLIDATION_CHURN_LIMIT_QUOTIENT` (E5):** a `uint64` in the spec, an `int` in Teku. The PQ vectors set it to 2^40 to turn churn off, so Gloas's config now reads it as `UInt64`.
 
 **Next**
 
-1. J1: a leaf counter per XMSS key, in a file synced before a signature is released.
-2. J2: an XMSS signer for PQ messages over the 36-byte signing roots, a new leaf each.
-3. J3: devnet PQ keys from the BLS secret key, alongside the BLS keys.
+1. K1: attestation duties for attesting-set members, signed with XMSS and sent on subnet 0; no aggregation duty.
+2. K2: proposals with the VRF reveal and an XMSS block signature.
+3. K3: PTC messages and proposer preferences signed with XMSS.
+4. K4: no sync committee, aggregation or exit duties on PQ; no external signer for PQ keys.
 
 <details>
 <summary>Commits on the branch</summary>
@@ -215,6 +228,11 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 | `287dbfb2db` | | Record phase H in the PQ fast status |
 | `51c6f348ae` | I1, I3 | Build PQ block bodies with self-built bids |
 | `aa68eb0f14` | I2 | Bound PQ attester slashings on gossip and decode PQ proposer slashings |
+| `f4d6f92350` | | Record phase I in the PQ fast status |
+| `97096dfc2d` | J1 | Count XMSS leaves per key in synced files |
+| `39e3761e90` | J2 | Sign PQ messages with XMSS at a new leaf each |
+| `52a39d4988` | J3, J4 | Derive PQ validator keys from the BLS keys on PQ networks |
+| `b17ddbc0a0` | J5 | Find PQ validators by their XMSS keys |
 
 A1–A7 are cherry-picks from `zilm/pq-dc-yolo`, each without its hunks to `docs/pqdc/` and its leanVM and `pqdc/crypto` files. That branch's leanVM commits are not taken.
 
@@ -234,7 +252,7 @@ A1–A7 are cherry-picks from `zilm/pq-dc-yolo`, each without its hunks to `docs
 | G. Fork choice | G1–G4 | done |
 | H. Attestations without aggregation | H1–H3 | done |
 | I. Block production | I1–I3 | done |
-| J. Keys and signing | J1–J5 | not started |
+| J. Keys and signing | J1–J5 | done |
 | K. Validator duties | K1–K4 | not started |
 | L. Networking | L1–L5 | not started |
 | M. One node, then two | M1–M6 | not started |
