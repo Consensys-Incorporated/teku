@@ -99,13 +99,15 @@ public class PqVectors {
           "operations/parent_execution_payload",
           "operations/proposer_slashing",
           "operations/withdrawal_request",
-          "operations/withdrawals");
+          "operations/withdrawals",
+          "finality/finality",
+          "sanity/blocks",
+          "sanity/slots");
 
   /**
    * Executors for PQ that replace the common ones: for the containers whose schema is a static
-   * constant rather than the registry's, for the PQ-only containers, and for the steps of PQ's
-   * state transition, which run on {@link PqLogic} until step F7. The other types run with the
-   * common executors on the PQ schema definitions.
+   * constant rather than the registry's, for the PQ-only containers and operations, for PQ's epoch
+   * steps and for its rewards. The other types run with the common executors on the PQ spec.
    */
   public static final ImmutableMap<String, TestExecutor> TEST_TYPES =
       ImmutableMap.<String, TestExecutor>builder()
@@ -208,6 +210,10 @@ public class PqVectors {
               "operations/builder_preregistration_request",
               OperationsTestExecutor.builderPreregistrationRequest())
           .put("operations/voluntary_exit_request", OperationsTestExecutor.voluntaryExitRequest())
+          .put("rewards/basic", new RewardsTestExecutorPq())
+          .put("rewards/leak", new RewardsTestExecutorPq())
+          .put("rewards/random", new RewardsTestExecutorPq())
+          .put("rewards/inactivity_scores", new RewardsTestExecutorPq())
           .build();
 
   /**

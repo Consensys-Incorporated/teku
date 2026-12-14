@@ -59,12 +59,10 @@ import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 
 /**
- * PQ's logic: its helpers, epoch and block processing on Gloas's. Sync committees and light clients
- * stay until step F7 removes them.
+ * PQ's logic: its helpers, epoch and block processing on Gloas's. PQ has no sync committee, so it
+ * has no sync committee or light client util.
  */
 public class SpecLogicPq extends AbstractSpecLogic {
-  private final Optional<SyncCommitteeUtil> syncCommitteeUtil;
-  private final Optional<LightClientUtil> lightClientUtil;
   private final Optional<WithdrawalsHelpers> withdrawalsHelpers;
   private final Optional<ExecutionRequestsProcessor> executionRequestsProcessor;
   private final Optional<ExecutionRequestsDataCodec> executionRequestsDataCodec;
@@ -94,8 +92,6 @@ public class SpecLogicPq extends AbstractSpecLogic {
       final ForkChoiceUtil forkChoiceUtil,
       final BlockProposalUtil blockProposalUtil,
       final BlindBlockUtilFulu blindBlockUtil,
-      final SyncCommitteeUtil syncCommitteeUtil,
-      final LightClientUtil lightClientUtil,
       final ExecutionPayloadProposalUtil executionPayloadProposalUtil,
       final PqStateUpgrade stateUpgrade,
       final DataColumnSidecarUtil dataColumnSidecarUtil,
@@ -118,8 +114,6 @@ public class SpecLogicPq extends AbstractSpecLogic {
         blockProposalUtil,
         Optional.of(blindBlockUtil),
         Optional.of(stateUpgrade));
-    this.syncCommitteeUtil = Optional.of(syncCommitteeUtil);
-    this.lightClientUtil = Optional.of(lightClientUtil);
     this.executionRequestsProcessor = Optional.of(executionRequestsProcessor);
     this.executionRequestsDataCodec = Optional.of(executionRequestsDataCodec);
     this.withdrawalsHelpers = Optional.of(withdrawalsHelpers);
@@ -186,12 +180,6 @@ public class SpecLogicPq extends AbstractSpecLogic {
             validatorStatusFactory,
             schemaDefinitions,
             timeProvider);
-    final SyncCommitteeUtil syncCommitteeUtil =
-        new SyncCommitteeUtil(
-            beaconStateAccessors, validatorsUtil, config, miscHelpers, schemaDefinitions);
-    final LightClientUtil lightClientUtil =
-        new LightClientUtil(
-            beaconStateAccessors, syncCommitteeUtil, schemaDefinitions, miscHelpers, config);
     final ExecutionRequestsDataCodec executionRequestsDataCodec =
         new ExecutionRequestsDataCodec(schemaDefinitions.getExecutionRequestsSchema());
     final WithdrawalsHelpersGloas withdrawalsHelpers =
@@ -274,8 +262,6 @@ public class SpecLogicPq extends AbstractSpecLogic {
         forkChoiceUtil,
         blockProposalUtil,
         blindBlockUtil,
-        syncCommitteeUtil,
-        lightClientUtil,
         executionPayloadProposalUtil,
         stateUpgrade,
         dataColumnSidecarUtil,
@@ -284,12 +270,12 @@ public class SpecLogicPq extends AbstractSpecLogic {
 
   @Override
   public Optional<SyncCommitteeUtil> getSyncCommitteeUtil() {
-    return syncCommitteeUtil;
+    return Optional.empty();
   }
 
   @Override
   public Optional<LightClientUtil> getLightClientUtil() {
-    return lightClientUtil;
+    return Optional.empty();
   }
 
   @Override

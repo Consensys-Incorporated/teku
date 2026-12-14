@@ -265,6 +265,15 @@ public class BlockProcessorPq extends BlockProcessorGloas {
     throw new BlockProcessingException("A PQ block has no sync aggregate");
   }
 
+  // Capella's check of BLS changes against pending deposits: PQ has neither
+  @Override
+  protected BlockValidationResult validateBlockPreProcessing(
+      final BeaconState preState,
+      final SignedBeaconBlock block,
+      final BLSSignatureVerifier signatureVerifier) {
+    return BlockValidationResult.SUCCESSFUL;
+  }
+
   @Override
   protected BlockValidationResult verifyBlockSignatures(
       final BeaconState preState,

@@ -36,6 +36,7 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.altair.BeaconStateAltair;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
@@ -108,6 +109,30 @@ class SyncCommitteeMetricsTest {
     // Time progresses but with no update to chain head
     syncCommitteeMetrics.updateSlotBasedMetrics(state.getSlot().plus(slotsPerEpoch * 3L), state);
     assertPreviousLiveSyncCommitteeMetric(0);
+  }
+
+  @Test
+  void shouldCountNothingForBlocksWithoutSyncAggregate() {
+    fillBlocks();
+
+    // PQ's body descends from Altair's but has no sync aggregate
+    final Spec pqSpec = TestSpecFactory.createMinimalPq();
+    final SchemaDefinitions pqSchemas = pqSpec.getGenesisSchemaDefinitions();
+    final BeaconBlock pqBlock =
+        new BeaconBlock(
+            pqSchemas.getBeaconBlockSchema(),
+            UInt64.valueOf(5),
+            UInt64.ZERO,
+            Bytes32.ZERO,
+            Bytes32.ZERO,
+            pqSchemas.getBeaconBlockBodySchema().createEmpty());
+    final Bytes32 slot5Root = spec.getBlockRootAtSlot(state, UInt64.valueOf(5));
+    when(recentChainData.retrieveBlockByRoot(slot5Root))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(pqBlock)));
+
+    syncCommitteeMetrics.updateSlotBasedMetrics(state.getSlot(), state);
+
+    assertPreviousLiveSyncCommitteeMetric(3 * (slotsPerEpoch - 1));
   }
 
   private void fillBlocks() {

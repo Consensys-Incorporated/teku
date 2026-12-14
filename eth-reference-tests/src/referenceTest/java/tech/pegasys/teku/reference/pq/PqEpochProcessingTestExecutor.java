@@ -28,14 +28,14 @@ import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.reference.common.epoch_processing.EpochOperation;
 import tech.pegasys.teku.reference.common.epoch_processing.EpochProcessingExecutor;
 import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.EpochProcessingException;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.StateTransitionException;
 
 /**
- * Runs PQ's epoch processing on {@link PqLogic}: one step from {@code pre} to {@code post}, and the
- * whole epoch from {@code pre_epoch} to {@code post_epoch}. Step F7 of docs/pq-fast/pq-fast-plan.md
- * makes this logic the spec's, and the common executor takes over.
+ * Runs PQ's epoch processing: one step from {@code pre} to {@code post}, and the whole epoch from
+ * {@code pre_epoch} to {@code post_epoch}, as the common executor does, with PQ's own steps.
  *
  * <p>A case without {@code pre} checks the spec's own functions and ships no state for a client to
  * check.
@@ -60,9 +60,9 @@ public class PqEpochProcessingTestExecutor implements TestExecutor {
           "Test " + testDefinition.getDisplayName() + " ships no state: it checks the spec only");
     }
     // Some vectors schedule PQ after genesis but start their state on it
-    final PqLogic logic = PqLogic.create(testDefinition.getSpec().forMilestone(SpecMilestone.PQ));
+    final SpecVersion pq = testDefinition.getSpec().forMilestone(SpecMilestone.PQ);
     final EpochProcessingExecutor executor =
-        new EpochProcessingExecutor(logic.epochProcessor(), logic.validatorStatusFactory());
+        new EpochProcessingExecutor(pq.getEpochProcessor(), pq.getValidatorStatusFactory());
     assertAll(
         () ->
             assertTransition(
@@ -76,7 +76,7 @@ public class PqEpochProcessingTestExecutor implements TestExecutor {
                 testDefinition,
                 PRE_EPOCH_STATE_FILE,
                 POST_EPOCH_STATE_FILE,
-                logic.epochProcessor()::processEpoch);
+                pq.getEpochProcessor()::processEpoch);
           }
         });
   }

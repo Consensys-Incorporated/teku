@@ -78,11 +78,12 @@ public class SyncCommitteeMetrics implements SlotEventsChannel, ChainHeadChannel
         .thenAccept(
             maybeBlock ->
                 maybeBlock
-                    .flatMap(block -> block.getBody().toVersionAltair())
+                    // PQ's body descends from Altair's but has no sync aggregate
+                    .flatMap(block -> block.getBody().getOptionalSyncAggregate())
                     .ifPresent(
-                        body ->
+                        syncAggregate ->
                             headLiveSyncCommittee.set(
-                                body.getSyncAggregate().getSyncCommitteeBits().getBitCount())))
+                                syncAggregate.getSyncCommitteeBits().getBitCount())))
         .finishError(LOG);
   }
 
@@ -142,9 +143,8 @@ public class SyncCommitteeMetrics implements SlotEventsChannel, ChainHeadChannel
     final int totalIncludedSignatures =
         blocks.stream()
             .flatMap(Optional::stream)
-            .flatMap(block -> block.getBody().toVersionAltair().stream())
-            .mapToInt(
-                blockBody -> blockBody.getSyncAggregate().getSyncCommitteeBits().getBitCount())
+            .flatMap(block -> block.getBody().getOptionalSyncAggregate().stream())
+            .mapToInt(syncAggregate -> syncAggregate.getSyncCommitteeBits().getBitCount())
             .sum();
     previousLiveSyncCommittee.set(totalIncludedSignatures);
   }

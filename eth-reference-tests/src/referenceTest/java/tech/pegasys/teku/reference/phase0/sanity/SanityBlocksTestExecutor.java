@@ -52,6 +52,9 @@ public class SanityBlocksTestExecutor implements TestExecutor {
 
     final SanityBlocksMetaData metaData =
         loadYaml(testDefinition, "meta.yaml", SanityBlocksMetaData.class);
+    // Build the spec before anything loads it: checks that use the config's signature verifier,
+    // such as attester slashings', skip signatures too when the vector's BLS setting ignores them
+    testDefinition.getSpec(metaData.getBlsSetting() != IGNORED);
     final BeaconState preState = loadStateFromSsz(testDefinition, "pre.ssz_snappy");
     final List<SignedBeaconBlock> blocks =
         IntStream.range(0, metaData.getBlocksCount())
