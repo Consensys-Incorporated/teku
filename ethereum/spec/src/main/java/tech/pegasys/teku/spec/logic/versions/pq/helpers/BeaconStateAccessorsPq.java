@@ -21,6 +21,7 @@ import static tech.pegasys.teku.spec.logic.common.helpers.MathHelpers.uint64ToBy
 
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.IntFunction;
@@ -160,6 +161,33 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
     return getTotalBalance(
         state,
         toIntStream(getAttestingSet(state, getCurrentEpoch(state)).getCore()).boxed().toList());
+  }
+
+  /**
+   * get_fork_choice_indices: the validators whose latest messages fork choice counts, the core of
+   * the state's current epoch.
+   */
+  public IntList getForkChoiceIndices(final BeaconState state) {
+    return IntList.of(
+        toIntStream(getAttestingSet(state, getCurrentEpoch(state)).getCore()).toArray());
+  }
+
+  /**
+   * calculate_committee_fraction: a fraction of a slot's share of the stake of the unslashed core,
+   * whose votes fork choice counts. It sets the proposer boost and the re-org thresholds.
+   */
+  @Override
+  public UInt64 calculateCommitteeFraction(final BeaconState state, final int committeePercent) {
+    final SszList<Validator> validators = state.getValidators();
+    final List<Integer> unslashedVoters = new ArrayList<>();
+    for (final int index : getForkChoiceIndices(state)) {
+      if (!validators.get(index).isSlashed()) {
+        unslashedVoters.add(index);
+      }
+    }
+    final UInt64 committeeWeight =
+        getTotalBalance(state, unslashedVoters).dividedBy(config.getSlotsPerEpoch());
+    return committeeWeight.times(committeePercent).dividedBy(100);
   }
 
   /** get_beacon_proposer_indices: proposers are drawn from all attesting candidates. */

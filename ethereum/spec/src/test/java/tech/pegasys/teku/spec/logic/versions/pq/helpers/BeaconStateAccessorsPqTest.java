@@ -44,6 +44,7 @@ import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestation;
 import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestationSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSet;
@@ -108,6 +109,31 @@ class BeaconStateAccessorsPqTest {
             0, 1, 2, 3, 4, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27,
             29, 30, 31, 33, 34, 35, 37, 38, 39, 41, 42, 43, 45, 46, 47, 49, 50, 51, 53, 54, 55, 57,
             58, 59, 61, 62, 63);
+  }
+
+  @Test
+  void forkChoiceCountsTheCurrentCore() {
+    assertThat(list(accessors.getForkChoiceIndices(state)))
+        .containsExactly(
+            0, 1, 2, 4, 6, 8, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30, 32,
+            33, 34, 36, 37, 38, 40, 41, 42, 44, 45, 46, 48, 49, 50, 52, 53, 54, 56, 57, 58, 60, 61,
+            62);
+  }
+
+  @Test
+  void committeeFractionsAreOfTheUnslashedCore() {
+    assertThat(accessors.getProposerBoostAmount(state)).isEqualTo(UInt64.valueOf(330_400_000_000L));
+    assertThat(accessors.calculateCommitteeFraction(state, config.getReorgHeadWeightThreshold()))
+        .isEqualTo(UInt64.valueOf(165_200_000_000L));
+    assertThat(accessors.calculateCommitteeFraction(state, config.getReorgParentWeightThreshold()))
+        .isEqualTo(UInt64.valueOf(1_321_600_000_000L));
+
+    final BeaconState slashedCoreMember =
+        state.updated(
+            mutable ->
+                mutable.getValidators().set(1, mutable.getValidators().get(1).withSlashed(true)));
+    assertThat(accessors.getProposerBoostAmount(slashedCoreMember))
+        .isEqualTo(UInt64.valueOf(316_850_000_000L));
   }
 
   @Test

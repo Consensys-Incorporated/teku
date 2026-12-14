@@ -39,7 +39,6 @@ import tech.pegasys.teku.spec.logic.versions.fulu.util.BlindBlockUtilFulu;
 import tech.pegasys.teku.spec.logic.versions.fulu.util.BlockProposalUtilFulu;
 import tech.pegasys.teku.spec.logic.versions.gloas.operations.validation.AttestationDataValidatorGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.DataColumnSidecarUtilGloas;
-import tech.pegasys.teku.spec.logic.versions.gloas.util.ForkChoiceUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.ProposerPreferencesUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.ValidatorsUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.weaksubjectivity.WeakSubjectivityCalculatorGloas;
@@ -56,6 +55,8 @@ import tech.pegasys.teku.spec.logic.versions.pq.operations.OperationSignatureVer
 import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.EpochProcessorPq;
 import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.ValidatorStatusFactoryPq;
 import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
+import tech.pegasys.teku.spec.logic.versions.pq.util.BeaconStateUtilPq;
+import tech.pegasys.teku.spec.logic.versions.pq.util.ForkChoiceUtilPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 
 /**
@@ -146,8 +147,8 @@ public class SpecLogicPq extends AbstractSpecLogic {
     // Util
     final ValidatorsUtilGloas validatorsUtil =
         new ValidatorsUtilGloas(config, miscHelpers, beaconStateAccessors);
-    final BeaconStateUtil beaconStateUtil =
-        new BeaconStateUtil(config, predicates, miscHelpers, beaconStateAccessors);
+    final BeaconStateUtilPq beaconStateUtil =
+        new BeaconStateUtilPq(config, predicates, miscHelpers, beaconStateAccessors);
     final AttestationUtilPq attestationUtil =
         new AttestationUtilPq(config, schemaDefinitions, beaconStateAccessors, miscHelpers);
     final AttestationDataValidatorGloas attestationDataValidator =
@@ -213,8 +214,8 @@ public class SpecLogicPq extends AbstractSpecLogic {
     final ExecutionPayloadVerifierPq executionPayloadVerifier =
         new ExecutionPayloadVerifierPq(
             config, miscHelpers, beaconStateAccessors, executionRequestsDataCodec);
-    final ForkChoiceUtil forkChoiceUtil =
-        new ForkChoiceUtilGloas(
+    final ForkChoiceUtilPq forkChoiceUtil =
+        new ForkChoiceUtilPq(
             config,
             beaconStateAccessors,
             beaconStateMutators,
