@@ -41,8 +41,10 @@ import tech.pegasys.teku.spec.datastructures.operations.AttestationSchema;
 import tech.pegasys.teku.spec.datastructures.operations.SingleAttestationSchema;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.client.ForkProvider;
+import tech.pegasys.teku.validator.client.PqValidatorKeys;
 import tech.pegasys.teku.validator.client.Validator;
 import tech.pegasys.teku.validator.client.duties.Duty;
 import tech.pegasys.teku.validator.client.duties.DutyResult;
@@ -125,8 +127,7 @@ public class AttestationProductionDuty implements Duty {
 
     final SpecVersion specVersion = spec.atSlot(slot);
 
-    final SignedAttestationProducer signedAttestationProducer =
-        selectSignedAttestationProducer(specVersion);
+    final AttestationSigner attestationSigner = selectAttestationSigner(specVersion);
 
     final AttestationDataProducer attestationDataProducer =
         selectAttestationDataProducer(specVersion);
@@ -140,7 +141,7 @@ public class AttestationProductionDuty implements Duty {
                     entry.getIntKey(),
                     entry.getValue(),
                     attestationDataProducer,
-                    signedAttestationProducer)
+                    attestationSigner)
                     .stream());
   }
 
@@ -150,7 +151,7 @@ public class AttestationProductionDuty implements Duty {
       final int committeeIndex,
       final ScheduledCommittee committee,
       final AttestationDataProducer attestationDataProducer,
-      final SignedAttestationProducer signedAttestationProducer) {
+      final AttestationSigner attestationSigner) {
     final SafeFuture<Optional<AttestationData>> unsignedAttestationFuture =
         attestationDataProducer.createAttestationData(slot, committeeIndex);
     unsignedAttestationFuture.propagateTo(committee.getAttestationDataFuture());
@@ -163,9 +164,54 @@ public class AttestationProductionDuty implements Duty {
                     forkInfo,
                     committeeIndex,
                     validator,
-                    signedAttestationProducer,
+                    attestationSigner,
                     unsignedAttestationFuture))
         .toList();
+  }
+
+  private AttestationSigner selectAttestationSigner(final SpecVersion specVersion) {
+    if (specVersion.getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+      // PQ validator.md: a SingleAttestation signed with XMSS at a new leaf
+      final SingleAttestationSchema singleAttestationSchema =
+          SchemaDefinitionsElectra.required(specVersion.getSchemaDefinitions())
+              .getSingleAttestationSchema();
+      return (attestationData, forkInfo, validator) ->
+          signWithXmss(singleAttestationSchema, attestationData, forkInfo, validator);
+    }
+    final SignedAttestationProducer signedAttestationProducer =
+        selectSignedAttestationProducer(specVersion);
+    return (attestationData, forkInfo, validator) ->
+        validator
+            .signer()
+            .signAttestationData(attestationData, forkInfo)
+            .thenApply(
+                signature ->
+                    signedAttestationProducer.createSignedAttestation(
+                        attestationData, validator, signature));
+  }
+
+  private SafeFuture<Attestation> signWithXmss(
+      final SingleAttestationSchema singleAttestationSchema,
+      final AttestationData attestationData,
+      final ForkInfo forkInfo,
+      final ValidatorWithAttestationDutyInfo validator) {
+    final Optional<PqValidatorKeys> maybePqKeys = validator.validator().getPqKeys();
+    if (maybePqKeys.isEmpty()) {
+      return SafeFuture.failedFuture(
+          new IllegalStateException(
+              "Validator " + validator.publicKey() + " has no PQ keys to attest with"));
+    }
+    return maybePqKeys
+        .get()
+        .xmssSigner()
+        .signAttestationData(attestationData, forkInfo)
+        .thenApply(
+            signature ->
+                singleAttestationSchema.create(
+                    UInt64.valueOf(validator.committeeIndex()),
+                    UInt64.valueOf(validator.validatorIndex()),
+                    attestationData,
+                    signature));
   }
 
   private SignedAttestationProducer selectSignedAttestationProducer(final SpecVersion specVersion) {
@@ -215,7 +261,7 @@ public class AttestationProductionDuty implements Duty {
       final ForkInfo forkInfo,
       final int committeeIndex,
       final ValidatorWithAttestationDutyInfo validator,
-      final SignedAttestationProducer signedAttestationProducer,
+      final AttestationSigner attestationSigner,
       final SafeFuture<Optional<AttestationData>> attestationDataFuture) {
     return attestationDataFuture
         .thenCompose(
@@ -227,10 +273,7 @@ public class AttestationProductionDuty implements Duty {
                           return validatorDutyMetrics.record(
                               () ->
                                   signAttestationForValidator(
-                                      signedAttestationProducer,
-                                      forkInfo,
-                                      attestationData,
-                                      validator),
+                                      attestationSigner, forkInfo, attestationData, validator),
                               this,
                               ValidatorDutyMetricsSteps.SIGN);
                         })
@@ -296,17 +339,12 @@ public class AttestationProductionDuty implements Duty {
   }
 
   private SafeFuture<ProductionResult<Attestation>> signAttestationForValidator(
-      final SignedAttestationProducer signedAttestationProducer,
+      final AttestationSigner attestationSigner,
       final ForkInfo forkInfo,
       final AttestationData attestationData,
       final ValidatorWithAttestationDutyInfo validator) {
-    return validator
-        .signer()
-        .signAttestationData(attestationData, forkInfo)
-        .thenApply(
-            signature ->
-                signedAttestationProducer.createSignedAttestation(
-                    attestationData, validator, signature))
+    return attestationSigner
+        .sign(attestationData, forkInfo, validator)
         .thenApply(
             attestation ->
                 ProductionResult.success(
@@ -343,6 +381,14 @@ public class AttestationProductionDuty implements Duty {
         UInt64.valueOf(validator.validatorIndex()),
         attestationData,
         signature);
+  }
+
+  @FunctionalInterface
+  private interface AttestationSigner {
+    SafeFuture<Attestation> sign(
+        AttestationData attestationData,
+        ForkInfo forkInfo,
+        ValidatorWithAttestationDutyInfo validator);
   }
 
   @FunctionalInterface

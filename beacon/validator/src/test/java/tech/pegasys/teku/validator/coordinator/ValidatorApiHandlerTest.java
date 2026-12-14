@@ -43,6 +43,7 @@ import static tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayload
 import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel.EQUIVOCATION;
 import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel.GOSSIP;
 import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel.NOT_REQUIRED;
+import static tech.pegasys.teku.validator.api.ValidatorApiChannel.PQ_DUTY_PUBLIC_KEY;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntList;
@@ -1410,6 +1411,58 @@ class ValidatorApiHandlerTest {
     assertThatSafeFuture(
             validatorApiHandler.getValidatorIndices(List.of(dataStructureUtil.randomPublicKey())))
         .isCompletedWithValue(Optional.of(Map.of()));
+  }
+
+  @Test
+  void getProposerDuties_shouldNamePqProposersByIndexOnly() {
+    setUp(TestSpecFactory.createMinimalPq());
+    final BeaconState state = createStateWithActiveValidators(epochStartSlot);
+    when(chainDataClient.getStateAtSlotExact(epochStartSlot))
+        .thenReturn(completedFuture(Optional.of(state)));
+    when(chainDataClient.getCurrentEpoch()).thenReturn(EPOCH);
+    when(chainDataClient.getBestBlockRoot())
+        .thenReturn(Optional.of(dataStructureUtil.randomBytes32()));
+
+    final ProposerDuties duties =
+        assertCompletedSuccessfully(validatorApiHandler.getProposerDuties(EPOCH, true))
+            .orElseThrow();
+    assertThat(duties.getDuties()).hasSize(spec.slotsPerEpoch(EPOCH));
+    // A PQ state holds no BLS keys
+    assertThat(duties.getDuties())
+        .allSatisfy(
+            duty -> {
+              assertThat(duty.getPublicKey()).isEqualTo(PQ_DUTY_PUBLIC_KEY);
+              assertThat(duty.getValidatorIndex())
+                  .isEqualTo(spec.getBeaconProposerIndex(state, duty.getSlot()));
+            });
+  }
+
+  @Test
+  void getPtcDuties_shouldNamePqValidatorsByIndexOnly() {
+    setUp(TestSpecFactory.createMinimalPq());
+    final BeaconState state = createStateWithActiveValidatorsAndInitialisedPtcWindow();
+    when(chainDataClient.getStateAtSlotExact(previousEpochStartSlot))
+        .thenReturn(completedFuture(Optional.of(state)));
+    when(chainDataClient.getCurrentEpoch()).thenReturn(PREVIOUS_EPOCH);
+    final Int2ObjectMap<UInt64> assignments =
+        spec.getValidatorIndexToPtcAssignmentMap(state, EPOCH);
+    assertThat(assignments).isNotEmpty();
+
+    final PayloadTimelinessCommitteeDuties duties =
+        assertCompletedSuccessfully(
+                validatorApiHandler.getPayloadTimelinessCommitteeDuties(
+                    EPOCH, IntList.of(IntStream.range(0, 32).toArray())))
+            .orElseThrow();
+    assertThat(duties.duties())
+        .containsExactlyInAnyOrderElementsOf(
+            assignments.int2ObjectEntrySet().stream()
+                .map(
+                    entry ->
+                        new PtcDuty(
+                            PQ_DUTY_PUBLIC_KEY,
+                            UInt64.valueOf(entry.getIntKey()),
+                            entry.getValue()))
+                .toList());
   }
 
   @Test

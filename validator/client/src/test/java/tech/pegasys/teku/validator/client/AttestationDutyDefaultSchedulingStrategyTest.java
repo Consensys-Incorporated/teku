@@ -16,7 +16,9 @@ package tech.pegasys.teku.validator.client;
 import static java.util.Collections.emptyList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -116,6 +118,35 @@ class AttestationDutyDefaultSchedulingStrategyTest {
             new CommitteeSubscriptionRequest(
                 validatorIndex, committeeIndex, UInt64.valueOf(committeesAtSlot), slot, true));
     verify(beaconCommitteeSubscriptions).sendRequests();
+  }
+
+  @Test
+  void shouldNotAggregateOrSubscribeOnPq() {
+    // PQ validator.md: attestations are not aggregated, and every node joins the one subnet
+    final AttestationDutyDefaultSchedulingStrategy pqStrategy =
+        new AttestationDutyDefaultSchedulingStrategy(
+            TestSpecFactory.createMinimalPq(),
+            forkProvider,
+            dependentRoot -> scheduledDuties,
+            new OwnedValidators(validators),
+            beaconCommitteeSubscriptions,
+            validatorApiChannel,
+            false);
+    final UInt64 slot = UInt64.ONE;
+    final AttesterDuty duty =
+        new AttesterDuty(validatorKey, VALIDATOR_INDICES.getInt(0), 1, 0, 1, 0, slot);
+    when(scheduledDuties.scheduleProduction(any(), any(), any())).thenReturn(new SafeFuture<>());
+
+    final SafeFuture<SlotBasedScheduledDuties<?, ?>> result =
+        pqStrategy.scheduleAllDuties(
+            UInt64.ZERO,
+            new AttesterDuties(false, dataStructureUtil.randomBytes32(), List.of(duty)));
+
+    assertThat(result).isCompleted();
+    verify(scheduledDuties).scheduleProduction(eq(slot), eq(validator), any());
+    verify(scheduledDuties, never()).scheduleAggregation(any(), any(), any());
+    verifyNoInteractions(signer);
+    verify(beaconCommitteeSubscriptions, never()).subscribeToBeaconCommittee(any());
   }
 
   @Test

@@ -61,6 +61,13 @@ import tech.pegasys.teku.spec.datastructures.validator.SubnetSubscription;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public interface ValidatorApiChannel extends BuilderApiChannel, ChannelInterface {
+
+  /**
+   * PQ: the key a duty names for a validator of a PQ state. Such a state holds no BLS keys, so the
+   * duty names this key, all zero bytes, and the validator client finds the validator by its index.
+   */
+  BLSPublicKey PQ_DUTY_PUBLIC_KEY = BLSPublicKey.empty();
+
   ValidatorApiChannel NOOP =
       new ValidatorApiChannel() {
         @Override

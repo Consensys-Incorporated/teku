@@ -26,6 +26,7 @@ import tech.pegasys.teku.ethereum.json.types.validator.AttesterDuty;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.validator.api.CommitteeSubscriptionRequest;
@@ -100,6 +101,11 @@ abstract class AbstractAttestationDutySchedulingStrategy
             duty.getValidatorIndex(),
             validator,
             duty.getSlot());
+
+    if (spec.atSlot(duty.getSlot()).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+      // PQ validator.md: attestations are not aggregated, and every node joins the one subnet
+      return SafeFuture.COMPLETE;
+    }
 
     return scheduleAggregation(
         scheduledDuties,

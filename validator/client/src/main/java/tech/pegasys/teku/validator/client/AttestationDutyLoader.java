@@ -52,7 +52,7 @@ public class AttestationDutyLoader
       final UInt64 epoch, final AttesterDuties duties) {
     return attestationDutySchedulingStrategySelector
         .selectStrategy(duties.getDuties().size())
-        .scheduleAllDuties(epoch, duties);
+        .scheduleAllDuties(epoch, pqDutyKeys.nameValidators(duties));
   }
 
   @Override

@@ -135,6 +135,7 @@ import tech.pegasys.teku.validator.api.SendSignedBlockResult;
 import tech.pegasys.teku.validator.api.SubmitDataError;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.coordinator.duties.AttesterDutiesGenerator;
+import tech.pegasys.teku.validator.coordinator.duties.DutyPublicKeys;
 import tech.pegasys.teku.validator.coordinator.performance.PerformanceTracker;
 import tech.pegasys.teku.validator.coordinator.publisher.BlockPublisher;
 import tech.pegasys.teku.validator.coordinator.publisher.ExecutionPayloadPublisher;
@@ -456,7 +457,7 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
               validatorIndexToPayloadTimelinessCommitteeAssignmentMap.get(i);
           final UInt64 validatorIndex = UInt64.valueOf(i);
           if (payloadTimelinessCommitteeDutySlot != null) {
-            spec.getValidatorPubKey(state, validatorIndex)
+            DutyPublicKeys.getDutyPublicKey(spec, state, validatorIndex)
                 .ifPresent(
                     publicKey ->
                         duties.add(
@@ -1336,7 +1337,7 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
     for (UInt64 slot = startSlot; slot.compareTo(endSlot) < 0; slot = slot.plus(UInt64.ONE)) {
       final int proposerIndex = spec.getBeaconProposerIndex(state, slot);
       final BLSPublicKey publicKey =
-          spec.getValidatorPubKey(state, UInt64.valueOf(proposerIndex)).orElseThrow();
+          DutyPublicKeys.getDutyPublicKey(spec, state, UInt64.valueOf(proposerIndex)).orElseThrow();
       proposerSlots.add(new ProposerDuty(publicKey, proposerIndex, slot));
     }
     return proposerSlots;

@@ -72,7 +72,7 @@ public class AttesterDutiesGenerator {
       final int validatorIndex,
       final UInt64 committeeCountPerSlot,
       final BeaconState state) {
-    return spec.getValidatorPubKey(state, UInt64.valueOf(validatorIndex))
+    return DutyPublicKeys.getDutyPublicKey(spec, state, UInt64.valueOf(validatorIndex))
         .map(
             publicKey ->
                 new AttesterDuty(

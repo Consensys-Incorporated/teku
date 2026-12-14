@@ -60,7 +60,8 @@ public class BlockProductionDutyLoader
 
   @Override
   protected SafeFuture<SlotBasedScheduledDuties<?, ?>> scheduleAllDuties(
-      final UInt64 epoch, final ProposerDuties duties) {
+      final UInt64 epoch, final ProposerDuties requestedDuties) {
+    final ProposerDuties duties = pqDutyKeys.nameValidators(requestedDuties);
     validatorTimingChannelPublisher.onProposerDutiesLoaded(epoch, duties);
     final SlotBasedScheduledDuties<BlockProductionDuty, Duty> scheduledDuties =
         scheduledDutiesFactory.apply(duties.getDependentRoot());

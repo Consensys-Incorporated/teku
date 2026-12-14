@@ -26,11 +26,13 @@ public abstract class AbstractDutyLoader<D, S extends ScheduledDuties> implement
 
   private static final Logger LOG = LogManager.getLogger();
   protected final OwnedValidators validators;
+  protected final PqDutyKeys pqDutyKeys;
   private final ValidatorIndexProvider validatorIndexProvider;
 
   protected AbstractDutyLoader(
       final OwnedValidators validators, final ValidatorIndexProvider validatorIndexProvider) {
     this.validators = validators;
+    this.pqDutyKeys = new PqDutyKeys(validators, validatorIndexProvider);
     this.validatorIndexProvider = validatorIndexProvider;
   }
 

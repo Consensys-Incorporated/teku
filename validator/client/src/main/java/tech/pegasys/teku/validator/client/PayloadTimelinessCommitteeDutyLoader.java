@@ -60,7 +60,7 @@ public class PayloadTimelinessCommitteeDutyLoader
     final SlotBasedScheduledDuties<PayloadAttestationProductionDuty, Duty> scheduledDuties =
         scheduledDutiesFactory.apply(duties.dependentRoot());
 
-    duties.duties().forEach(duty -> scheduleDuty(scheduledDuties, duty));
+    pqDutyKeys.nameValidators(duties).duties().forEach(duty -> scheduleDuty(scheduledDuties, duty));
 
     return SafeFuture.completedFuture(scheduledDuties);
   }
