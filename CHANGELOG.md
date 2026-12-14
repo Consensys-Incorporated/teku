@@ -14,6 +14,7 @@
 ### Additions and Improvements
 - Added the `clear-database` subcommand, which deletes the beacon chain database and the files recording how it was created (`db.version`, `data-storage-mode.txt`, `blob-db-mode.txt`, `metadata.yml`, `network.yml`). The node identity and validator data are kept. It asks for confirmation unless `--yes` is given, refuses to run while Teku has the database open, and keeps Teku from opening the database until it has finished. [#11810](https://github.com/Consensys-Incorporated/teku/issues/11810)
 - The light client server is now enabled by default. Use `--Xlight-client-server-enabled=false` to disable it. [#11811](https://github.com/Consensys-Incorporated/teku/pull/11811)
+- `GET /eth/v1/beacon/blobs/{block_id}` now serves blobs from the blob sidecars archive, when archiving is enabled, for blocks whose blob sidecars are no longer in the database.
 
 ### Bug Fixes
 - Teku no longer fails to start with `--p2p-enabled=false` on networks that schedule Fulu. With p2p disabled, the node now computes its custody columns from the node id derived from its p2p private key, so they match the ones it has when p2p and discovery are enabled. If no p2p private key exists yet, one is generated and stored as when p2p is enabled. [#11954](https://github.com/Consensys-Incorporated/teku/issues/11954)
