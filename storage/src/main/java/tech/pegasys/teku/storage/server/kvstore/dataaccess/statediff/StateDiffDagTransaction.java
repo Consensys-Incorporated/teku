@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes;
@@ -33,6 +34,7 @@ import tech.pegasys.teku.infrastructure.statediff.TreeDiffCodec;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
+import tech.pegasys.teku.storage.server.kvstore.ColumnEntry;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag.ChainLink;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag.NodeReader;
@@ -56,6 +58,9 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffMe
  * must be closed without committing and this transaction discarded with it. That does not undo what
  * reading had already done: base cache hits and misses, reconstruction failures, and the base cache
  * entry of a stored node reconstructed as a diff base.
+ *
+ * <p>Finalization ({@link #onAnchorFinalized}) is delegated to a {@link FinalizedChainMaintenance},
+ * which reads and changes nodes only through this transaction.
  */
 public class StateDiffDagTransaction {
 
@@ -65,6 +70,7 @@ public class StateDiffDagTransaction {
   private final KvStoreCombinedDao dao;
   private final KvStoreCombinedDao.HotUpdater updater;
   private final NodeReader reader;
+  private final FinalizedChainMaintenance maintenance;
 
   /**
    * The nodes written (present) or deleted (empty) in this transaction by block root, with their
@@ -100,6 +106,7 @@ public class StateDiffDagTransaction {
 
   // Outcomes of this transaction, counted by publishAfterCommit
   private int deletedNodes;
+  private int anchorsCreatedLate;
 
   /** The supernode changes staged by {@link #flushToUpdater()}, counted after the commit. */
   private SupernodeChanges stagedSupernodeChanges = SupernodeChanges.NONE;
@@ -164,6 +171,7 @@ public class StateDiffDagTransaction {
             return loaded;
           }
         };
+    this.maintenance = new FinalizedChainMaintenance(dag, this);
   }
 
   /**
@@ -248,6 +256,40 @@ public class StateDiffDagTransaction {
       final int level,
       final List<Bytes32> ancestorCheckpointRoots,
       final boolean forceSnapshot) {
+    writeNode(blockRoot, state, servedEpochs, level, ancestorCheckpointRoots, forceSnapshot, false);
+  }
+
+  /**
+   * Writes the node of {@code blockRoot} at {@code level}, unless it already exists, as {@link
+   * #writeNode(Bytes32, BeaconState, String, int, List, boolean)} does without forcing a snapshot,
+   * and writes it as a diff only on a parent whose chain loads by metadata down to its snapshot.
+   * The chain of the node written is then whole by metadata: the node and its parent's chain. The
+   * parent's chain is walked before its diff base is looked up, so a base served from the cache or
+   * from this transaction does not hide a broken link below it. Reads metadata only for that check.
+   *
+   * @param servedEpochs the epochs the node serves, as {@code first..last}, for the logs only
+   * @throws StateDiffVerificationException when an earlier node's metadata cannot be decoded, a
+   *     link of the parent's chain is missing or cannot be decoded, or the diff base cannot be
+   *     reconstructed. Nothing of the attempt is in the transaction then
+   * @throws IllegalStateException when this transaction has deleted the node of {@code blockRoot}
+   */
+  void writeNodeOnLoadableChain(
+      final Bytes32 blockRoot,
+      final BeaconState state,
+      final String servedEpochs,
+      final int level,
+      final List<Bytes32> ancestorCheckpointRoots) {
+    writeNode(blockRoot, state, servedEpochs, level, ancestorCheckpointRoots, false, true);
+  }
+
+  private void writeNode(
+      final Bytes32 blockRoot,
+      final BeaconState state,
+      final String servedEpochs,
+      final int level,
+      final List<Bytes32> ancestorCheckpointRoots,
+      final boolean forceSnapshot,
+      final boolean requireLoadableParentChain) {
     checkOpen();
     // Before any work: the write could not be sent anyway
     checkState(
@@ -298,6 +340,10 @@ public class StateDiffDagTransaction {
       snapshotReason = Optional.empty();
     }
     final boolean snapshot = snapshotReason.isPresent();
+    if (!snapshot && requireLoadableParentChain) {
+      // Fails on a missing or undecodable link before anything is written
+      dag.loadChain(reader, parent.get().root());
+    }
 
     final TreeNode base =
         snapshot
@@ -351,6 +397,88 @@ public class StateDiffDagTransaction {
   }
 
   /**
+   * Moves the finalized anchor to {@code anchorRoot} and applies {@code retention}: creates the
+   * anchor's node late from {@code anchorState} when it has none, as a snapshot when its diff base
+   * cannot be had, checks the anchor's chain by metadata, which aborts when the chain of a node
+   * that existed is broken, then keeps in prune and minimal mode exactly the chains of the anchor
+   * and of the hot roots, or in archive mode everything but the pruned fork nodes, indexing the
+   * finalized nodes by state slot. See {@link FinalizedChainMaintenance#onAnchorFinalized} for the
+   * rules. Reads no payload unless it writes a node.
+   *
+   * <p>Counts {@code nodes_total{state=anchor_created_late}} when the anchor node is created here,
+   * on publication.
+   *
+   * @param anchorEpoch the epoch served by the anchor node when it has to be written
+   * @param finalizedAncestorRoots the anchor's ancestors finalized by this move, nearest first,
+   *     followed by the previous anchor: the ancestors a node created late is chained through, its
+   *     parent being the nearest of them that has a node
+   * @param retention the retention rule of the database's mode
+   * @throws DatabaseInconsistencyException as {@link FinalizedChainMaintenance#onAnchorFinalized}
+   *     says, naming the node at fault and {@code verify-state-diffs}
+   */
+  public void onAnchorFinalized(
+      final Bytes32 anchorRoot,
+      final BeaconState anchorState,
+      final UInt64 anchorEpoch,
+      final List<Bytes32> finalizedAncestorRoots,
+      final FinalizedRetention retention) {
+    checkOpen();
+    maintenance.onAnchorFinalized(
+        anchorRoot, anchorState, anchorEpoch, finalizedAncestorRoots, retention);
+  }
+
+  /**
+   * Every stored node root with its encoded metadata, as this transaction would leave them: one
+   * stream of the stored metadata, merged with this transaction's own changes, a node it wrote with
+   * the metadata it wrote and a node it deleted left out. Decodes nothing.
+   */
+  Map<Bytes32, Bytes> scanNodes() {
+    final Map<Bytes32, Bytes> nodes = new LinkedHashMap<>();
+    try (final Stream<ColumnEntry<Bytes32, Bytes>> stored = dao.streamStateDiffNodeMeta()) {
+      stored.forEach(entry -> nodes.put(entry.getKey(), entry.getValue()));
+    }
+    changedNodes.forEach(
+        (blockRoot, values) ->
+            values.ifPresentOrElse(
+                written -> nodes.put(blockRoot, written.meta()), () -> nodes.remove(blockRoot)));
+    return nodes;
+  }
+
+  /**
+   * Puts state slot → root for a stored node: the slot index entry of the node of {@code
+   * blockRoot}, under the slot of its state, never of its block, as this transaction sees the node,
+   * so a node it wrote is indexed at the state slot it wrote. Reads the node's metadata, once per
+   * transaction. A root without metadata has no node and gets no entry.
+   *
+   * <p>Metadata that is present and cannot be decoded is a node whose state slot cannot be told.
+   * Leaving it out of the index would not only leave its slot unserved: a read by slot takes the
+   * nearest entry at or below the slot, so reads would silently start from an older base. The write
+   * stops instead.
+   *
+   * @return false when the root has no node
+   * @throws DatabaseInconsistencyException naming the root and {@code verify-state-diffs} when the
+   *     node's metadata cannot be decoded; nothing is put
+   */
+  public boolean indexFinalizedNode(final Bytes32 blockRoot) {
+    checkOpen();
+    final Optional<StateDiffNodeMeta> meta;
+    try {
+      meta = reader.getMeta(blockRoot);
+    } catch (final StateDiffVerificationException e) {
+      throw new DatabaseInconsistencyException(
+          "Cannot index the state diff node of finalized block "
+              + blockRoot
+              + " by slot: its metadata cannot be decoded ("
+              + e.getMessage()
+              + "), so its state slot is unknown and reads by slot would start from an older"
+              + " base. Run verify-state-diffs to inspect the database",
+          e);
+    }
+    meta.ifPresent(found -> updater.putStateDiffFinalizedNodeBySlot(found.stateSlot(), blockRoot));
+    return meta.isPresent();
+  }
+
+  /**
    * Deletes the node of {@code blockRoot} if it has one, that is if its metadata exists. Without
    * metadata nothing is read, released or deleted, even when a payload or a reference list is
    * stored under the root.
@@ -365,6 +493,40 @@ public class StateDiffDagTransaction {
     }
     deleteExistingNode(blockRoot);
     return true;
+  }
+
+  /**
+   * Deletes the stored node of {@code blockRoot} as {@link #deleteExistingNode} does, by the delete
+   * rule of {@link #checkedReferences}, given its metadata {@code encodedMeta} as the caller has
+   * read it, so it is not read again: reads its reference list only.
+   *
+   * <p>The metadata must still be the stored one. A finalization passes what its own scan read; the
+   * offline drain passes what its scan read before earlier batches committed, which holds only
+   * because nothing else writes the database while it runs.
+   *
+   * @return whether a node was deleted: false when this transaction has deleted it already
+   * @throws DatabaseInconsistencyException as {@link #checkedReferences} does
+   */
+  boolean deleteNodeWithMeta(final Bytes32 blockRoot, final Bytes encodedMeta) {
+    checkOpen();
+    if (!memoizeMeta(blockRoot, encodedMeta)) {
+      return false;
+    }
+    deleteExistingNode(blockRoot);
+    return true;
+  }
+
+  /**
+   * Records {@code encodedMeta}, just read by the caller, as the committed metadata of {@code
+   * blockRoot}, unless this transaction has changed that node.
+   *
+   * @return whether the node exists as this transaction sees it
+   */
+  private boolean memoizeMeta(final Bytes32 blockRoot, final Bytes encodedMeta) {
+    if (!changedNodes.containsKey(blockRoot)) {
+      committedMeta.putIfAbsent(blockRoot, Optional.of(encodedMeta));
+    }
+    return hasNode(blockRoot);
   }
 
   /**
@@ -566,6 +728,14 @@ public class StateDiffDagTransaction {
       metrics.onNodeDeleted();
     }
     writtenNodes.forEach(this::recordWritten);
+    for (int i = 0; i < anchorsCreatedLate; i++) {
+      metrics.onAnchorCreatedLate();
+    }
+  }
+
+  /** Counts, on publication, an anchor node created on finalization. */
+  void recordAnchorCreatedLate() {
+    anchorsCreatedLate++;
   }
 
   private void recordWritten(final Bytes32 blockRoot, final WrittenNode node) {
