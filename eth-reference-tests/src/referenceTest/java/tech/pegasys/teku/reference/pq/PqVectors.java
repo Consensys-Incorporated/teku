@@ -23,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
@@ -35,6 +36,11 @@ import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveListSchema;
 import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.reference.phase0.ssz_static.SszTestExecutor;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
+import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockSchema;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockSchema;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.BeaconBlockBodySchemaPq;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBidSchema;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
@@ -42,6 +48,7 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPqRe
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashingSchema;
+import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.SingleAttestationSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.IndexedAttestationPqSchema;
@@ -162,6 +169,18 @@ public class PqVectors {
               new SszTestExecutor<>(
                   schemas ->
                       BeaconStateSchemaPq.create(config(schemas), schemas.getSchemaRegistry())))
+          .put("ssz_static/BeaconBlockBody", new SszTestExecutor<>(PqVectors::blockBody))
+          .put("ssz_static/BeaconBlock", new SszTestExecutor<>(PqVectors::block))
+          .put("ssz_static/SignedBeaconBlock", new SszTestExecutor<>(PqVectors::signedBlock))
+          .put(
+              "ssz_static/SignedBeaconBlockHeader",
+              new SszTestExecutor<>(schemas -> SignedBeaconBlockHeader.SSZ_SCHEMA_PQ))
+          .put(
+              "ssz_static/ProposerSlashing",
+              new SszTestExecutor<>(schemas -> ProposerSlashing.SSZ_SCHEMA_PQ))
+          .put(
+              "ssz_static/ProposerSlashings",
+              new SszTestExecutor<>(schemas -> blockBody(schemas).getProposerSlashingsSchema()))
           .build();
 
   /**
@@ -170,13 +189,6 @@ public class PqVectors {
    */
   static final Set<String> PENDING_SSZ_TYPES =
       Stream.of(
-              // D8
-              "BeaconBlockBody",
-              "BeaconBlock",
-              "SignedBeaconBlock",
-              "SignedBeaconBlockHeader",
-              "ProposerSlashing",
-              "ProposerSlashings",
               // D9: their XMSS-signed schemas exist (C3, C4) and are switched on with the rest
               "ExecutionPayloadEnvelope",
               "SignedExecutionPayloadEnvelope",
@@ -212,6 +224,32 @@ public class PqVectors {
 
   private static AttesterSlashingSchema attesterSlashing(final SchemaDefinitions schemas) {
     return new AttesterSlashingSchema("AttesterSlashingPq", indexedAttestation(schemas));
+  }
+
+  private static BeaconBlockBodySchemaPq blockBody(final SchemaDefinitions schemas) {
+    return new BeaconBlockBodySchemaPq(
+        "BeaconBlockBodyPq",
+        config(schemas),
+        attestation(schemas),
+        attesterSlashing(schemas),
+        new SignedExecutionPayloadBidSchema(
+            schemas.getSchemaRegistry(),
+            "SignedExecutionPayloadBidPq",
+            SszXmssSignatureSchema.INSTANCE),
+        executionRequests(schemas),
+        schemas.getSchemaRegistry());
+  }
+
+  private static BeaconBlockSchema block(final SchemaDefinitions schemas) {
+    return new BeaconBlockSchema(blockBody(schemas), "BeaconBlockPq");
+  }
+
+  private static SignedBeaconBlockSchema signedBlock(final SchemaDefinitions schemas) {
+    return new SignedBeaconBlockSchema(
+        block(schemas),
+        "SignedBeaconBlockPq",
+        SszXmssSignatureSchema.INSTANCE,
+        OptionalLong.empty());
   }
 
   public static boolean isPq(final TestDefinition testDefinition) {
