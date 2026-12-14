@@ -18,10 +18,13 @@ import static com.google.common.base.Preconditions.checkNotNull;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.units.bigints.UInt256;
 import tech.pegasys.teku.bls.BLSKeyPair;
+import tech.pegasys.teku.bls.BLSSecretKey;
+import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
 import tech.pegasys.teku.infrastructure.bytes.Bytes20;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -32,7 +35,10 @@ import tech.pegasys.teku.spec.datastructures.operations.Deposit;
 import tech.pegasys.teku.spec.datastructures.operations.DepositData;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.util.DepositGenerator;
+import tech.pegasys.teku.spec.genesis.GenesisStateBuilderPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsBellatrix;
+import tech.pegasys.teku.spec.signatures.xmss.PqDerivedKeys;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public class GenesisStateBuilder {
 
@@ -41,6 +47,8 @@ public class GenesisStateBuilder {
   private UInt64 genesisTime = UInt64.ZERO;
   private Optional<ExecutionPayloadHeader> executionPayloadHeader = Optional.empty();
   private final List<Deposit> genesisDeposits = new ArrayList<>();
+  // The BLS secret key of each deposit's validator, which a PQ genesis derives its keys from
+  private final List<Optional<BLSSecretKey>> depositSecretKeys = new ArrayList<>();
 
   public BeaconState build() {
     checkNotNull(spec, "Must provide a spec");
@@ -56,6 +64,9 @@ public class GenesisStateBuilder {
         executionPayloadHeader
             .map(ExecutionPayloadSummary::getBlockHash)
             .orElseGet(this::generateMockGenesisBlockHash);
+    if (spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+      return buildPq(eth1BlockHash);
+    }
 
     final BeaconState initialState =
         spec.initializeBeaconStateFromEth1(
@@ -88,6 +99,7 @@ public class GenesisStateBuilder {
 
   public GenesisStateBuilder addValidator(final BLSKeyPair keyPair, final UInt64 depositAmount) {
     return addValidator(
+        keyPair,
         new DepositGenerator(spec, signDeposits)
             .createDepositData(keyPair, depositAmount, keyPair.getPublicKey()));
   }
@@ -100,6 +112,7 @@ public class GenesisStateBuilder {
   public GenesisStateBuilder addValidator(
       final BLSKeyPair keyPair, final Bytes20 withdrawalAddress) {
     return addValidator(
+        keyPair,
         new DepositGenerator(spec, signDeposits)
             .createDepositData(
                 keyPair, spec.getGenesisSpecConfig().getMaxEffectiveBalance(), withdrawalAddress));
@@ -108,6 +121,7 @@ public class GenesisStateBuilder {
   public GenesisStateBuilder addValidator(
       final BLSKeyPair keyPair, final Bytes32 withdrawalCredentials) {
     return addValidator(
+        keyPair,
         new DepositGenerator(spec, signDeposits)
             .createDepositData(
                 keyPair,
@@ -115,8 +129,17 @@ public class GenesisStateBuilder {
                 withdrawalCredentials));
   }
 
+  /** A validator given by its deposit alone; a PQ genesis cannot take it. */
   public GenesisStateBuilder addValidator(final DepositData depositData) {
     genesisDeposits.add(new Deposit(depositData));
+    depositSecretKeys.add(Optional.empty());
+    return this;
+  }
+
+  private GenesisStateBuilder addValidator(
+      final BLSKeyPair keyPair, final DepositData depositData) {
+    genesisDeposits.add(new Deposit(depositData));
+    depositSecretKeys.add(Optional.of(keyPair.getSecretKey()));
     return this;
   }
 
@@ -136,6 +159,55 @@ public class GenesisStateBuilder {
     this.executionPayloadHeader = executionPayloadHeader;
     return this;
   }
+
+  /**
+   * A PQ genesis has no deposits (GenesisStateBuilderPq): each validator gets the XMSS key and VRF
+   * root that Teku's validator client derives from its BLS secret key over the devnet's ranges
+   * ({@link PqDerivedKeys}), with its deposit's withdrawal credentials and amount. Building an XMSS
+   * key takes about a second, so the validators' keys are built in parallel.
+   */
+  private BeaconState buildPq(final Bytes32 executionBlockHash) {
+    final GenesisStateBuilderPq builder =
+        new GenesisStateBuilderPq(spec)
+            .genesisTime(genesisTime)
+            .executionBlockHash(executionBlockHash)
+            .gasLimit(
+                executionPayloadHeader
+                    .map(ExecutionPayloadHeader::getGasLimit)
+                    .orElse(UInt64.ZERO));
+    final List<PqGenesisKeys> keys =
+        IntStream.range(0, genesisDeposits.size())
+            .parallel()
+            .mapToObj(this::derivePqGenesisKeys)
+            .toList();
+    for (int index = 0; index < genesisDeposits.size(); index++) {
+      final DepositData depositData = genesisDeposits.get(index).getData();
+      builder.addValidator(
+          keys.get(index).xmssPublicKey(),
+          keys.get(index).vrfRoot(),
+          depositData.getWithdrawalCredentials(),
+          depositData.getAmount());
+    }
+    return builder.build();
+  }
+
+  private PqGenesisKeys derivePqGenesisKeys(final int depositIndex) {
+    final BLSSecretKey secretKey =
+        depositSecretKeys
+            .get(depositIndex)
+            .orElseThrow(
+                () ->
+                    new IllegalStateException(
+                        "A PQ genesis derives each validator's keys from its BLS secret key, but"
+                            + " validator "
+                            + depositIndex
+                            + " was given by its deposit only"));
+    final PqValidatorSeeds seeds = PqValidatorSeeds.deriveFromBlsSecretKey(secretKey.toBytes());
+    return new PqGenesisKeys(
+        PqDerivedKeys.xmssPublicKey(seeds.xmssSeed()), PqDerivedKeys.vrfRoot(seeds.vrfSeed()));
+  }
+
+  private record PqGenesisKeys(XmssPublicKey xmssPublicKey, Bytes vrfRoot) {}
 
   private Bytes32 generateMockGenesisBlockHash() {
     return Bytes32.repeat((byte) 0x42);
