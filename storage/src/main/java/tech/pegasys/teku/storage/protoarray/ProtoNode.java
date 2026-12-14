@@ -223,6 +223,10 @@ public class ProtoNode {
     return validationStatus == ProtoNodeValidationStatus.OPTIMISTIC;
   }
 
+  void markValid() {
+    setValidationStatus(ProtoNodeValidationStatus.VALID);
+  }
+
   public void setValidationStatus(final ProtoNodeValidationStatus validationStatus) {
     checkState(
         this.validationStatus == ProtoNodeValidationStatus.OPTIMISTIC

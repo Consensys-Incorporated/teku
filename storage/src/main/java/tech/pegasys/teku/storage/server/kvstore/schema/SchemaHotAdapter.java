@@ -88,6 +88,30 @@ public class SchemaHotAdapter implements Schema {
     return delegate.getLightClientSyncCommitteesByPeriod();
   }
 
+  public KvStoreColumn<Bytes32, Bytes> getColumnStateDiffNodeMeta() {
+    return delegate.getColumnStateDiffNodeMeta();
+  }
+
+  public KvStoreColumn<Bytes32, Bytes> getColumnStateDiffNodePayloads() {
+    return delegate.getColumnStateDiffNodePayloads();
+  }
+
+  public KvStoreColumn<Bytes32, Bytes> getColumnStateDiffNodeRefs() {
+    return delegate.getColumnStateDiffNodeRefs();
+  }
+
+  public KvStoreColumn<UInt64, Bytes32> getColumnStateDiffFinalizedNodesBySlot() {
+    return delegate.getColumnStateDiffFinalizedNodesBySlot();
+  }
+
+  public KvStoreColumn<Bytes32, Bytes> getColumnStateSupernodes() {
+    return delegate.getColumnStateSupernodes();
+  }
+
+  public KvStoreColumn<Bytes32, UInt64> getColumnStateSupernodeRefCounts() {
+    return delegate.getColumnStateSupernodeRefCounts();
+  }
+
   public KvStoreVariable<UInt64> getVariableGenesisTime() {
     return delegate.getVariableGenesisTime();
   }
@@ -136,6 +160,14 @@ public class SchemaHotAdapter implements Schema {
     return delegate.getVariableFinalizedDepositSnapshot();
   }
 
+  public KvStoreVariable<Bytes> getVariableStateDiffMode() {
+    return delegate.getVariableStateDiffMode();
+  }
+
+  public KvStoreVariable<Bytes> getVariableStateDiffDraining() {
+    return delegate.getVariableStateDiffDraining();
+  }
+
   public Map<String, KvStoreColumn<?, ?>> getColumnMap() {
     return ImmutableMap.<String, KvStoreColumn<?, ?>>builder()
         .put("HOT_BLOCKS_BY_ROOT", getColumnHotBlocksByRoot())
@@ -154,6 +186,12 @@ public class SchemaHotAdapter implements Schema {
             getLightClientUpdateSignatureBlockRootsByPeriod())
         .put("LIGHT_CLIENT_BOOTSTRAPS_BY_SLOT", getLightClientBootstrapsBySlot())
         .put("LIGHT_CLIENT_SYNC_COMMITTEES_BY_PERIOD", getLightClientSyncCommitteesByPeriod())
+        .put("STATE_DIFF_NODE_META", getColumnStateDiffNodeMeta())
+        .put("STATE_DIFF_NODE_PAYLOADS", getColumnStateDiffNodePayloads())
+        .put("STATE_DIFF_NODE_REFS", getColumnStateDiffNodeRefs())
+        .put("STATE_DIFF_FINALIZED_NODES_BY_SLOT", getColumnStateDiffFinalizedNodesBySlot())
+        .put("STATE_SUPERNODES", getColumnStateSupernodes())
+        .put("STATE_SUPERNODE_REFCOUNTS", getColumnStateSupernodeRefCounts())
         .build();
   }
 
@@ -171,6 +209,8 @@ public class SchemaHotAdapter implements Schema {
         .put("LATEST_CANONICAL_BLOCK_ROOT", getVariableLatestCanonicalBlockRoot())
         .put("CUSTODY_GROUP_COUNT", getVariableCustodyGroupCount())
         .put("FAST_CONFIRMED_ROOT", getVariableFastConfirmedRoot())
+        .put("STATE_DIFF_MODE", getVariableStateDiffMode())
+        .put("STATE_DIFF_DRAINING", getVariableStateDiffDraining())
         .build();
   }
 

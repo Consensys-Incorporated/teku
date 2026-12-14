@@ -7,5 +7,6 @@ dependencies {
 
 	implementation 'io.airlift:aircompressor-v3'
 
+	testImplementation project(':infrastructure:crypto')
 	testImplementation testFixtures(project(':infrastructure:ssz'))
 }

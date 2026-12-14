@@ -457,7 +457,11 @@ public class ValidatorClientService extends Service {
     validatorLoader.loadValidators();
     final OwnedValidators validators = validatorLoader.getOwnedValidators();
     this.validatorIndexProvider =
-        new ValidatorIndexProvider(validators, validatorApiChannel, asyncRunner);
+        new ValidatorIndexProvider(
+            validators,
+            validatorApiChannel,
+            asyncRunner,
+            eventChannels.getPublisher(ValidatorTimingChannel.class));
   }
 
   private void scheduleValidatorsDuties(

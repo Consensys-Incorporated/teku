@@ -21,12 +21,14 @@ import static tech.pegasys.teku.infrastructure.statediff.SyntheticState.SCHEMA;
 import static tech.pegasys.teku.infrastructure.statediff.SyntheticState.VALIDATOR_EFFECTIVE_BALANCE;
 import static tech.pegasys.teku.infrastructure.statediff.SyntheticState.fieldGIndex;
 
+import com.google.common.collect.Sets;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
@@ -185,6 +187,37 @@ class TreeDiffChainApplicationTest {
 
     assertThatThrownBy(() -> applier.startChain(SCHEMA.getDefaultTree(), source).apply(duplicate))
         .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void rebuiltSupernodesAreTheSupernodesOfTheResult() {
+    // Five supernodes, the last partly filled; the second state changes a validator in the first
+    // and in the last, so the second diff rebuilds those two
+    final int validatorCount = 5 * (1 << SyntheticState.SUPERNODE_DEPTH) - 100;
+    final TreeNode s0 = SyntheticState.create(random, validatorCount);
+    final TreeNode s1 =
+        SyntheticState.setRandomValidatorField(
+            SyntheticState.setRandomValidatorField(s0, random, 3, VALIDATOR_EFFECTIVE_BALANCE),
+            random,
+            validatorCount - 1,
+            VALIDATOR_EFFECTIVE_BALANCE);
+    final List<TreeDiff> diffs = chainDiffs(List.of(s0, s1));
+    assertThat(diffs.get(0).supernodes()).hasSize(5);
+    assertThat(diffs.get(1).supernodes().size() + diffs.get(1).patches().size()).isEqualTo(2);
+
+    final TreeDiffApplier.ChainApplication chain =
+        applier.startChain(SCHEMA.getDefaultTree(), source);
+    diffs.forEach(chain::apply);
+    final TreeNode folded = chain.finish();
+
+    // The very nodes of the tree, the two the second diff rebuilt in place of the first diff's
+    final Set<TreeNode> inTree = Sets.newIdentityHashSet();
+    diffs.get(0).supernodes().forEach(entry -> inTree.add(folded.get(entry.gIndex())));
+    final Set<TreeNode> rebuilt = Sets.newIdentityHashSet();
+    rebuilt.addAll(chain.rebuiltSupernodes());
+    assertThat(chain.rebuiltSupernodes()).hasSize(5);
+    assertThat(rebuilt).isEqualTo(inTree);
+    assertThat(folded.hashTreeRoot()).isEqualTo(s1.hashTreeRoot());
   }
 
   @Test

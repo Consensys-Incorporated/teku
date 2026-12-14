@@ -16,12 +16,16 @@ package tech.pegasys.teku.storage.protoarray;
 import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ONE;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ZERO;
+import static tech.pegasys.teku.spec.executionlayer.ExecutionPayloadStatus.VALID;
 
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.SpecConfigGloas;
 import tech.pegasys.teku.spec.datastructures.blocks.BlockCheckpoints;
@@ -69,6 +73,108 @@ class ForkChoiceModelGloasTest {
     assertThat(child.getExecutionBlockHash()).isEqualTo(payloadHash);
     assertThat(child.getExecutionBlockNumber()).isEqualTo(ONE);
     assertThat(child.getExecutionGasLimit()).isEqualTo(gasLimit);
+  }
+
+  @Test
+  void getSupportedNode_shouldResolvePreGloasBlockToBaseNodeForAnyVote() {
+    final Spec forkSpec = TestSpecFactory.createMinimalWithGloasForkEpoch(ONE);
+    final ForkChoiceModelGloas forkModel =
+        new ForkChoiceModelGloas(
+            SpecConfigGloas.required(forkSpec.forMilestone(SpecMilestone.GLOAS).getConfig()));
+    final UInt64 firstGloasSlot = forkSpec.computeStartSlotAtEpoch(ONE);
+    final UInt64 preGloasSlot = firstGloasSlot.minus(1);
+    final Bytes32 preGloasRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 gloasRoot = dataStructureUtil.randomBytes32();
+    ForkChoiceModelPhase0.INSTANCE.processBlock(
+        protoArray,
+        variants,
+        preGloasSlot,
+        preGloasRoot,
+        Bytes32.ZERO,
+        Bytes32.ZERO,
+        checkpoints,
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        false);
+    forkModel.processBlock(
+        protoArray,
+        variants,
+        firstGloasSlot,
+        gloasRoot,
+        preGloasRoot,
+        Bytes32.ZERO,
+        checkpoints,
+        Optional.empty(),
+        Optional.of(Bytes32.ZERO),
+        Optional.empty(),
+        false);
+    final Optional<ForkChoiceNode> preGloasBaseNode =
+        Optional.of(ForkChoiceNode.createBase(preGloasRoot));
+
+    // Pre-Gloas blocks have no FULL or EMPTY variant, so every vote supports the BASE node
+    assertThat(forkModel.getSupportedNode(preGloasRoot, preGloasSlot, false, protoArray, variants))
+        .isEqualTo(preGloasBaseNode);
+    assertThat(
+            forkModel.getSupportedNode(preGloasRoot, firstGloasSlot, false, protoArray, variants))
+        .isEqualTo(preGloasBaseNode);
+    assertThat(forkModel.getSupportedNode(preGloasRoot, firstGloasSlot, true, protoArray, variants))
+        .isEqualTo(preGloasBaseNode);
+
+    // Gloas blocks still resolve to their payload variant for votes from a later slot
+    assertThat(
+            forkModel.getSupportedNode(
+                gloasRoot, firstGloasSlot.plus(1), false, protoArray, variants))
+        .contains(ForkChoiceNode.createEmpty(gloasRoot));
+    assertThat(
+            forkModel.getSupportedNode(
+                gloasRoot, firstGloasSlot.plus(1), true, protoArray, variants))
+        .isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void validFullShouldValidateEmptyVariantsAlongItsAncestry(final boolean forkChoiceUpdated) {
+    final Bytes32 genesis = dataStructureUtil.randomBytes32();
+    final Bytes32 parent = dataStructureUtil.randomBytes32();
+    final Bytes32 child = dataStructureUtil.randomBytes32();
+    processBlock(ZERO, genesis, Bytes32.ZERO, Bytes32.ZERO);
+    final Bytes32 genesisPayload = importPayload(genesis, true);
+    processBlock(ONE, parent, genesis, genesisPayload);
+    final Bytes32 parentPayload = importPayload(parent, true);
+    processBlock(UInt64.valueOf(2), child, parent, parentPayload);
+    importPayload(child, forkChoiceUpdated);
+
+    final ProtoNode parentEmpty =
+        protoArray.getNode(ForkChoiceNode.createEmpty(parent)).orElseThrow();
+    final ProtoNode childEmpty =
+        protoArray.getNode(ForkChoiceNode.createEmpty(child)).orElseThrow();
+    assertThat(parentEmpty.isOptimistic()).isTrue();
+    assertThat(childEmpty.isOptimistic()).isTrue();
+    final HeadSelectionContext context =
+        new HeadSelectionContext(model, variants, ZERO, Optional.empty());
+    if (forkChoiceUpdated) {
+      model.onForkChoiceUpdatedResult(
+          protoArray,
+          variants,
+          ForkChoiceNode.createFull(child),
+          VALID,
+          Optional.empty(),
+          false,
+          context);
+    } else {
+      model.onExecutionPayloadResult(
+          protoArray, variants, child, VALID, Optional.empty(), false, context);
+    }
+
+    assertThat(parentEmpty.isFullyValidated()).isTrue();
+    assertThat(childEmpty.isFullyValidated()).isTrue();
+  }
+
+  private Bytes32 importPayload(final Bytes32 root, final boolean optimistic) {
+    final Bytes32 payloadHash = dataStructureUtil.randomBytes32();
+    model.onExecutionPayload(protoArray, variants, root, ONE, payloadHash, optimistic);
+    return payloadHash;
   }
 
   private void processBlock(

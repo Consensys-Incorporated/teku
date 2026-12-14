@@ -32,7 +32,6 @@ import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
@@ -98,7 +97,7 @@ public abstract class AbstractDataColumnSidecarELManagerImplTest {
   public void setup() {
     spec = createSpec();
     dataStructureUtil = new DataStructureUtil(spec);
-    stubBlockProposerAndSignatureAsValid();
+    stubBlockProposerAsValid();
     custodyGroupCountManager = createCustodyGroupCountManager(custodyGroupCount, sampleGroupCount);
     dataColumnSidecarELManager =
         new PoolFactory(metricsSystem)
@@ -129,11 +128,11 @@ public abstract class AbstractDataColumnSidecarELManagerImplTest {
   }
 
   /**
-   * Blocks received with an origin other than gossip have their proposer and signature verified
-   * before recovery starts. Test blocks are randomly generated and unsigned, so treat them as valid
-   * by default. Tests covering the verification itself can override these stubs.
+   * Blocks received with an origin other than gossip have their proposer verified before recovery
+   * starts. Test blocks are randomly generated and unsigned, so treat them as valid by default.
+   * Tests covering the verification itself can override these stubs.
    */
-  protected void stubBlockProposerAndSignatureAsValid() {
+  protected void stubBlockProposerAsValid() {
     // separate instance so the shared dataStructureUtil's random sequence is unchanged
     parentState = new DataStructureUtil(spec).randomBeaconState();
     when(gossipValidationHelper.getSlotForBlockRoot(any(Bytes32.class)))
@@ -143,9 +142,6 @@ public abstract class AbstractDataColumnSidecarELManagerImplTest {
         .thenReturn(SafeFuture.completedFuture(Optional.of(parentState)));
     when(gossipValidationHelper.isProposerTheExpectedProposer(
             any(UInt64.class), any(UInt64.class), any(BeaconState.class)))
-        .thenReturn(true);
-    when(gossipValidationHelper.isSignatureValidWithRespectToProposerIndex(
-            any(Bytes.class), any(UInt64.class), any(BLSSignature.class), any(BeaconState.class)))
         .thenReturn(true);
   }
 
