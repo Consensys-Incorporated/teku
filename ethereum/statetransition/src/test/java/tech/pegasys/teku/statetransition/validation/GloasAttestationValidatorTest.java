@@ -20,6 +20,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ONE;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ZERO;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.HashSet;
 import java.util.Optional;
@@ -368,7 +369,7 @@ public class GloasAttestationValidatorTest extends ElectraAttestationValidatorTe
         spy(
             new GossipValidationHelper(
                 spec,
-                () -> recentChainData.getStore().getTimeInMillis(),
+                storeTimeProvider(recentChainData),
                 recentChainData,
                 new StubMetricsSystem()));
     doReturn(Optional.empty())
@@ -399,7 +400,7 @@ public class GloasAttestationValidatorTest extends ElectraAttestationValidatorTe
         spy(
             new GossipValidationHelper(
                 spec,
-                () -> recentChainData.getStore().getTimeInMillis(),
+                storeTimeProvider(recentChainData),
                 recentChainData,
                 new StubMetricsSystem()));
     doReturn(Optional.of(ZERO)).when(gossipValidationHelper).getSlotForBlockRoot(blockRoot);

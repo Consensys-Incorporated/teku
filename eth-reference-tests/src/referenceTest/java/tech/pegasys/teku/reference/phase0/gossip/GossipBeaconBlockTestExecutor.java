@@ -18,6 +18,7 @@ import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.reference.TestDataUtils.loadSsz;
 import static tech.pegasys.teku.reference.TestDataUtils.loadStateFromSsz;
 import static tech.pegasys.teku.reference.TestDataUtils.loadYaml;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -204,7 +205,7 @@ public class GossipBeaconBlockTestExecutor implements TestExecutor {
             spec,
             new GossipValidationHelper(
                 spec,
-                () -> ctx.recentChainData.getStore().getTimeInMillis(),
+                storeTimeProvider(ctx.recentChainData),
                 ctx.recentChainData,
                 ctx.metricsSystem) {
               @Override

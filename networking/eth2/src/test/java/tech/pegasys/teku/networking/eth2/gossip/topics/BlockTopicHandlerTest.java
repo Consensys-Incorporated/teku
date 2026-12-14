@@ -19,6 +19,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import io.libp2p.core.pubsub.ValidationResult;
 import java.util.Optional;
@@ -42,7 +43,7 @@ public class BlockTopicHandlerTest extends AbstractTopicHandlerTest<SignedBeacon
     return new BlockGossipManager(
             recentChainData,
             spec,
-            () -> recentChainData.getStore().getTimeInMillis(),
+            storeTimeProvider(recentChainData),
             new StubMetricsSystem(),
             asyncRunner,
             gossipNetwork,

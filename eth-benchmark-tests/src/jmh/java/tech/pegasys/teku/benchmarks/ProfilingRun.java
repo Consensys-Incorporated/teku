@@ -14,6 +14,7 @@
 package tech.pegasys.teku.benchmarks;
 
 import static org.mockito.Mockito.mock;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -101,7 +102,7 @@ public class ProfilingRun {
       ForkChoice forkChoice =
           new ForkChoice(
               spec,
-              () -> recentChainData.getStore().getTimeInMillis(),
+              storeTimeProvider(recentChainData),
               new InlineEventThread(),
               recentChainData,
               new NoopForkChoiceNotifier(),
@@ -185,7 +186,7 @@ public class ProfilingRun {
       ForkChoice forkChoice =
           new ForkChoice(
               spec,
-              () -> recentChainData.getStore().getTimeInMillis(),
+              storeTimeProvider(recentChainData),
               new InlineEventThread(),
               recentChainData,
               new NoopForkChoiceNotifier(),

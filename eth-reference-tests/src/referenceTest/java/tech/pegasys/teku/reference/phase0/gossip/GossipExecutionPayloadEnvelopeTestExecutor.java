@@ -18,6 +18,7 @@ import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.reference.TestDataUtils.loadSsz;
 import static tech.pegasys.teku.reference.TestDataUtils.loadStateFromSsz;
 import static tech.pegasys.teku.reference.TestDataUtils.loadYaml;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -122,10 +123,7 @@ public class GossipExecutionPayloadEnvelopeTestExecutor implements TestExecutor 
             .map(checkpoint -> checkpoint.toCheckpoint(testDefinition, spec));
     final GossipValidationHelper gossipValidationHelper =
         new GossipValidationHelper(
-            spec,
-            () -> ctx.recentChainData.getStore().getTimeInMillis(),
-            ctx.recentChainData,
-            ctx.metricsSystem) {
+            spec, storeTimeProvider(ctx.recentChainData), ctx.recentChainData, ctx.metricsSystem) {
           @Override
           public boolean isBeforeFinalizedSlot(final UInt64 slot) {
             return declaredFinalizedCheckpoint

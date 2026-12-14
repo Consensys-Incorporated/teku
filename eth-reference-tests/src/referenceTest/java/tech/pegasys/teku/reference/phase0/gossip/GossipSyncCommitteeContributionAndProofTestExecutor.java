@@ -16,6 +16,7 @@ package tech.pegasys.teku.reference.phase0.gossip;
 import static tech.pegasys.teku.reference.TestDataUtils.loadSsz;
 import static tech.pegasys.teku.reference.TestDataUtils.loadStateFromSsz;
 import static tech.pegasys.teku.reference.TestDataUtils.loadYaml;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -63,10 +64,7 @@ public class GossipSyncCommitteeContributionAndProofTestExecutor implements Test
             syncCommitteeStateUtils,
             AsyncBLSSignatureVerifier.wrap(blsVerifier),
             new GossipValidationHelper(
-                spec,
-                () -> recentChainData.getStore().getTimeInMillis(),
-                recentChainData,
-                ctx.metricsSystem));
+                spec, storeTimeProvider(recentChainData), recentChainData, ctx.metricsSystem));
 
     for (final GossipSyncCommitteeContributionAndProofMetaData.Message message :
         metaData.getMessages()) {

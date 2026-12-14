@@ -22,6 +22,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.List;
 import java.util.Optional;
@@ -95,7 +96,7 @@ public class BlockImporterTest {
   private final ForkChoice forkChoice =
       new ForkChoice(
           spec,
-          () -> recentChainData.getStore().getTimeInMillis(),
+          storeTimeProvider(recentChainData),
           new InlineEventThread(),
           recentChainData,
           forkChoiceNotifier,
@@ -380,7 +381,7 @@ public class BlockImporterTest {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
-            () -> storageSystem.recentChainData().getStore().getTimeInMillis(),
+            storeTimeProvider(storageSystem.recentChainData()),
             new InlineEventThread(),
             storageSystem.recentChainData(),
             forkChoiceNotifier,
@@ -426,7 +427,7 @@ public class BlockImporterTest {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
-            () -> storageSystem.recentChainData().getStore().getTimeInMillis(),
+            storeTimeProvider(storageSystem.recentChainData()),
             new InlineEventThread(),
             storageSystem.recentChainData(),
             forkChoiceNotifier,
@@ -480,7 +481,7 @@ public class BlockImporterTest {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
-            () -> storageSystem.recentChainData().getStore().getTimeInMillis(),
+            storeTimeProvider(storageSystem.recentChainData()),
             new InlineEventThread(),
             storageSystem.recentChainData(),
             forkChoiceNotifier,
@@ -526,7 +527,7 @@ public class BlockImporterTest {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
-            () -> storageSystem.recentChainData().getStore().getTimeInMillis(),
+            storeTimeProvider(storageSystem.recentChainData()),
             new InlineEventThread(),
             storageSystem.recentChainData(),
             forkChoiceNotifier,
@@ -560,7 +561,7 @@ public class BlockImporterTest {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
-            () -> storageSystem.recentChainData().getStore().getTimeInMillis(),
+            storeTimeProvider(storageSystem.recentChainData()),
             new InlineEventThread(),
             storageSystem.recentChainData(),
             forkChoiceNotifier,
@@ -615,7 +616,7 @@ public class BlockImporterTest {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
-            () -> storageSystem.recentChainData().getStore().getTimeInMillis(),
+            storeTimeProvider(storageSystem.recentChainData()),
             new InlineEventThread(),
             storageSystem.recentChainData(),
             forkChoiceNotifier,

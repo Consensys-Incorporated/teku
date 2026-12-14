@@ -28,6 +28,7 @@ import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.IGNORE;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.REJECT;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.SAVE_FOR_FUTURE;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.function.Consumer;
 import org.apache.tuweni.bytes.Bytes;
@@ -83,7 +84,7 @@ public class Phase0AttestationValidatorTest extends AbstractAttestationValidator
         spy(
             new GossipValidationHelper(
                 spec,
-                () -> recentChainData.getStore().getTimeInMillis(),
+                storeTimeProvider(recentChainData),
                 recentChainData,
                 new StubMetricsSystem()));
     doReturn(false)

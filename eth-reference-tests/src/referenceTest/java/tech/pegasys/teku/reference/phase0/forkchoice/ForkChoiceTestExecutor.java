@@ -19,6 +19,7 @@ import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.infrastructure.time.TimeUtilities.secondsToMillis;
 import static tech.pegasys.teku.reference.BlsSetting.IGNORED;
 import static tech.pegasys.teku.reference.TestDataUtils.loadYaml;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -304,7 +305,7 @@ public class ForkChoiceTestExecutor implements TestExecutor {
     final GossipValidationHelper gossipValidationHelper =
         new GossipValidationHelper(
             spec,
-            () -> recentChainData.getStore().getTimeInMillis(),
+            storeTimeProvider(recentChainData),
             recentChainData,
             storageSystem.getMetricsSystem());
     final Optional<AttestationValidator> maybeAttestationValidator =

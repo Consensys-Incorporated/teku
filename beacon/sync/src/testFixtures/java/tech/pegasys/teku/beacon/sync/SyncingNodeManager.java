@@ -17,6 +17,7 @@ import static org.mockito.Mockito.mock;
 import static tech.pegasys.teku.infrastructure.events.TestExceptionHandler.TEST_EXCEPTION_HANDLER;
 import static tech.pegasys.teku.infrastructure.logging.EventLogger.EVENT_LOG;
 import static tech.pegasys.teku.networks.Eth2NetworkConfiguration.DEFAULT_MAX_QUEUE_PENDING_ATTESTATIONS;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.List;
 import java.util.Map;
@@ -134,7 +135,7 @@ public class SyncingNodeManager {
     final MetricsSystem metricsSystem = new StubMetricsSystem();
     final PoolFactory poolFactory = new PoolFactory(metricsSystem);
     // setSlot drives the simulation clock for import, gossip validation and the network prefilter.
-    final TimeProvider timeProvider = () -> recentChainData.getStore().getTimeInMillis();
+    final TimeProvider timeProvider = storeTimeProvider(recentChainData);
 
     final ForkChoice forkChoice =
         new ForkChoice(

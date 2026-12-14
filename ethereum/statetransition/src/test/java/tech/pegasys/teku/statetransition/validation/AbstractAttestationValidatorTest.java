@@ -18,6 +18,7 @@ import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ONE;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.IGNORE;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.REJECT;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -104,10 +105,7 @@ abstract class AbstractAttestationValidatorTest {
       AsyncBLSSignatureVerifier.wrap(BLSSignatureVerifier.SIMPLE);
   protected final GossipValidationHelper gossipValidationHelper =
       new GossipValidationHelper(
-          spec,
-          () -> recentChainData.getStore().getTimeInMillis(),
-          recentChainData,
-          new StubMetricsSystem());
+          spec, storeTimeProvider(recentChainData), recentChainData, new StubMetricsSystem());
   protected final Map<Bytes32, BlockImportResult> invalidBlockRoots = new ConcurrentHashMap<>();
   protected final AttestationValidator validator =
       new AttestationValidator(spec, signatureVerifier, gossipValidationHelper, invalidBlockRoots);

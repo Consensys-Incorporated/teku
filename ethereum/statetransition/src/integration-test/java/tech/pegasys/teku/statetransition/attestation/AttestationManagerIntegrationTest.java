@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static tech.pegasys.teku.networks.Eth2NetworkConfiguration.DEFAULT_MAX_QUEUE_PENDING_ATTESTATIONS;
 import static tech.pegasys.teku.statetransition.attestation.AggregatingAttestationPool.DEFAULT_MAXIMUM_ATTESTATION_COUNT;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import it.unimi.dsi.fastutil.ints.IntList;
 import java.util.Optional;
@@ -93,7 +94,7 @@ class AttestationManagerIntegrationTest {
   private final ForkChoice forkChoice =
       new ForkChoice(
           spec,
-          () -> recentChainData.getStore().getTimeInMillis(),
+          storeTimeProvider(recentChainData),
           new InlineEventThread(),
           recentChainData,
           new NoopForkChoiceNotifier(),
@@ -109,7 +110,7 @@ class AttestationManagerIntegrationTest {
   private final GossipValidationHelper gossipValidationHelper =
       new GossipValidationHelper(
           spec,
-          () -> recentChainData.getStore().getTimeInMillis(),
+          storeTimeProvider(recentChainData),
           recentChainData,
           storageSystem.getMetricsSystem());
   private final AttestationValidator attestationValidator =
