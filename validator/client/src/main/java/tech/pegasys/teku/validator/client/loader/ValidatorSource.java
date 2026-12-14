@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Optional;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
+import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
 import tech.pegasys.teku.spec.signatures.Signer;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.DeleteKeyResult;
 
@@ -39,5 +40,14 @@ public interface ValidatorSource {
     Signer createSigner();
 
     boolean isReadOnly();
+
+    /**
+     * The PQ seeds derived from the validator's BLS secret key ({@link
+     * PqValidatorSeeds#deriveFromBlsSecretKey}), once {@link #createSigner()} has loaded it. Empty
+     * for a validator whose BLS key is held elsewhere, such as by an external signer.
+     */
+    default Optional<PqValidatorSeeds> getPqSeeds() {
+      return Optional.empty();
+    }
   }
 }

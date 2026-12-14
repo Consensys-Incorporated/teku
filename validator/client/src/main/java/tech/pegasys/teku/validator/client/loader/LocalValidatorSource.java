@@ -38,6 +38,7 @@ import tech.pegasys.teku.bls.keystore.KeyStore;
 import tech.pegasys.teku.bls.keystore.KeyStoreLoader;
 import tech.pegasys.teku.bls.keystore.KeyStoreValidationException;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
+import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.io.SecretFiles;
@@ -205,6 +206,7 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
     private final BLSPublicKey publicKey;
     private final String password;
     private final boolean readOnly;
+    private volatile Optional<PqValidatorSeeds> pqSeeds = Optional.empty();
 
     private LocalValidatorProvider(
         final Spec spec,
@@ -233,14 +235,21 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
 
     @Override
     public Signer createSigner() {
-      final BLSKeyPair keyPair = new BLSKeyPair(BLSSecretKey.fromBytes(loadBLSPrivateKey()));
+      final Bytes32 secretKey = loadBLSPrivateKey();
+      final BLSKeyPair keyPair = new BLSKeyPair(BLSSecretKey.fromBytes(secretKey));
       if (!keyPair.getPublicKey().equals(getPublicKey())) {
         throw new InvalidConfigurationException(
             String.format(
                 "Keystore declares incorrect public key. Was %s but expected %s",
                 getPublicKey(), keyPair.getPublicKey()));
       }
+      pqSeeds = Optional.of(PqValidatorSeeds.deriveFromBlsSecretKey(secretKey));
       return new LocalSigner(spec, keyPair, asyncRunner);
+    }
+
+    @Override
+    public Optional<PqValidatorSeeds> getPqSeeds() {
+      return pqSeeds;
     }
 
     private Bytes32 loadBLSPrivateKey() {

@@ -59,6 +59,7 @@ public class ValidatorLoader {
   private final Function<BLSPublicKey, Optional<Bytes32>> updatableGraffitiProvider;
   private final Optional<DataDirLayout> maybeDataDirLayout;
   private final SlashingProtectionLogger slashingProtectionLogger;
+  private final Optional<PqKeyFactory> pqKeyFactory;
 
   private ValidatorLoader(
       final List<ValidatorSource> validatorSources,
@@ -67,7 +68,8 @@ public class ValidatorLoader {
       final GraffitiProvider defaultGraffitiProvider,
       final Function<BLSPublicKey, Optional<Bytes32>> updatableGraffitiProvider,
       final Optional<DataDirLayout> maybeDataDirLayout,
-      final SlashingProtectionLogger slashingProtectionLogger) {
+      final SlashingProtectionLogger slashingProtectionLogger,
+      final Optional<PqKeyFactory> pqKeyFactory) {
     this.validatorSources = validatorSources;
     this.mutableLocalValidatorSource = mutableLocalValidatorSource;
     this.mutableExternalValidatorSource = mutableExternalValidatorSource;
@@ -75,6 +77,7 @@ public class ValidatorLoader {
     this.updatableGraffitiProvider = updatableGraffitiProvider;
     this.maybeDataDirLayout = maybeDataDirLayout;
     this.slashingProtectionLogger = slashingProtectionLogger;
+    this.pqKeyFactory = pqKeyFactory;
   }
 
   // synchronized to ensure that only one load is active at a time
@@ -86,7 +89,8 @@ public class ValidatorLoader {
         validatorProviders,
         defaultGraffitiProvider,
         updatableGraffitiProvider,
-        maybeDataDirLayout);
+        maybeDataDirLayout,
+        pqKeyFactory);
     slashingProtectionLogger.protectionSummary(ownedValidators.getValidators());
   }
 
@@ -256,6 +260,38 @@ public class ValidatorLoader {
       final MetricsSystem metricsSystem,
       final Optional<DataDirLayout> maybeMutableDir,
       final Function<BLSPublicKey, Optional<Bytes32>> updatableGraffitiProvider) {
+    return create(
+        spec,
+        config,
+        interopConfig,
+        externalSignerHttpClientFactory,
+        slashingProtector,
+        slashingProtectionLogger,
+        publicKeyLoader,
+        asyncRunner,
+        metricsSystem,
+        maybeMutableDir,
+        updatableGraffitiProvider,
+        Optional.empty());
+  }
+
+  /**
+   * As above, and on a network with PQ also gives each validator loaded at start the PQ keys of
+   * {@code pqKeyFactory}. Validators added later through the key manager get none yet.
+   */
+  public static ValidatorLoader create(
+      final Spec spec,
+      final ValidatorConfig config,
+      final InteropConfig interopConfig,
+      final Supplier<HttpClient> externalSignerHttpClientFactory,
+      final SlashingProtector slashingProtector,
+      final SlashingProtectionLogger slashingProtectionLogger,
+      final PublicKeyLoader publicKeyLoader,
+      final AsyncRunner asyncRunner,
+      final MetricsSystem metricsSystem,
+      final Optional<DataDirLayout> maybeMutableDir,
+      final Function<BLSPublicKey, Optional<Bytes32>> updatableGraffitiProvider,
+      final Optional<PqKeyFactory> pqKeyFactory) {
     final ValidatorSourceFactory validatorSources =
         new ValidatorSourceFactory(
             spec,
@@ -276,7 +312,8 @@ public class ValidatorLoader {
         config.getGraffitiProvider(),
         updatableGraffitiProvider,
         maybeMutableDir,
-        slashingProtectionLogger);
+        slashingProtectionLogger,
+        pqKeyFactory);
   }
 
   @VisibleForTesting
@@ -294,7 +331,8 @@ public class ValidatorLoader {
         graffitiProvider,
         (publicKey) -> Optional.empty(),
         maybeDataDirLayout,
-        slashingProtectionLogger);
+        slashingProtectionLogger,
+        Optional.empty());
   }
 
   private void addValidatorsFromSource(

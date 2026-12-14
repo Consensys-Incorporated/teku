@@ -24,6 +24,7 @@ public class Validator {
   private final Signer signer;
   private final GraffitiProvider graffitiProvider;
   private final boolean readOnly;
+  private final Optional<PqValidatorKeys> pqKeys;
 
   public Validator(
       final BLSPublicKey publicKey, final Signer signer, final GraffitiProvider graffitiProvider) {
@@ -35,10 +36,20 @@ public class Validator {
       final Signer signer,
       final GraffitiProvider graffitiProvider,
       final boolean readOnly) {
+    this(publicKey, signer, graffitiProvider, readOnly, Optional.empty());
+  }
+
+  public Validator(
+      final BLSPublicKey publicKey,
+      final Signer signer,
+      final GraffitiProvider graffitiProvider,
+      final boolean readOnly,
+      final Optional<PqValidatorKeys> pqKeys) {
     this.publicKey = publicKey;
     this.signer = signer;
     this.graffitiProvider = graffitiProvider;
     this.readOnly = readOnly;
+    this.pqKeys = pqKeys;
   }
 
   public BLSPublicKey getPublicKey() {
@@ -59,6 +70,11 @@ public class Validator {
 
   public GraffitiProvider getGraffitiProvider() {
     return graffitiProvider;
+  }
+
+  /** The validator's XMSS signer and VRF tree, on a network with PQ. */
+  public Optional<PqValidatorKeys> getPqKeys() {
+    return pqKeys;
   }
 
   @Override

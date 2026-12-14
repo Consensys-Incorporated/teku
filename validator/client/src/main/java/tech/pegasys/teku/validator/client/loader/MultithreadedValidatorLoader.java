@@ -29,8 +29,10 @@ import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.service.serviceutils.layout.DataDirLayout;
 import tech.pegasys.teku.spec.signatures.DeletableSigner;
+import tech.pegasys.teku.spec.signatures.Signer;
 import tech.pegasys.teku.validator.api.GraffitiProvider;
 import tech.pegasys.teku.validator.api.UpdatableGraffitiProvider;
+import tech.pegasys.teku.validator.client.PqValidatorKeys;
 import tech.pegasys.teku.validator.client.Validator;
 import tech.pegasys.teku.validator.client.loader.ValidatorSource.ValidatorProvider;
 
@@ -50,7 +52,8 @@ public class MultithreadedValidatorLoader {
       final Map<BLSPublicKey, ValidatorProvider> providers,
       final GraffitiProvider defaultGraffitiProvider,
       final Function<BLSPublicKey, Optional<Bytes32>> updatableGraffitiProvider,
-      final Optional<DataDirLayout> maybeDataDirLayout) {
+      final Optional<DataDirLayout> maybeDataDirLayout,
+      final Optional<PqKeyFactory> pqKeyFactory) {
     final int totalValidatorCount = providers.size();
     STATUS_LOG.loadingValidators(totalValidatorCount);
 
@@ -73,12 +76,22 @@ public class MultithreadedValidatorLoader {
                                                 () -> updatableGraffitiProvider.apply(publicKey),
                                                 defaultGraffitiProvider))
                                     .orElse(defaultGraffitiProvider);
+                            final Signer signer = provider.createSigner();
+                            // Only after createSigner: the provider has the seeds once it has
+                            // loaded the BLS key
+                            final Optional<PqValidatorKeys> pqKeys =
+                                pqKeyFactory.flatMap(
+                                    factory ->
+                                        provider
+                                            .getPqSeeds()
+                                            .map(seeds -> factory.create(publicKey, seeds)));
                             final Validator validator =
                                 new Validator(
                                     publicKey,
-                                    new DeletableSigner(provider.createSigner()),
+                                    new DeletableSigner(signer),
                                     graffitiProvider,
-                                    provider.isReadOnly());
+                                    provider.isReadOnly(),
+                                    pqKeys);
                             int loadedValidatorCount = numberOfLoadedKeys.incrementAndGet();
                             if (loadedValidatorCount % 10 == 0) {
                               STATUS_LOG.atLoadedValidatorNumber(

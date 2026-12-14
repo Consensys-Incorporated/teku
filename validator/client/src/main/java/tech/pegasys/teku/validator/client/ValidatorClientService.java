@@ -52,6 +52,7 @@ import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.signatures.LocalSlashingProtector;
 import tech.pegasys.teku.spec.signatures.LocalSlashingProtectorConcurrentAccess;
 import tech.pegasys.teku.spec.signatures.SlashingProtector;
+import tech.pegasys.teku.spec.signatures.xmss.LocalXmssLeafCounters;
 import tech.pegasys.teku.validator.api.GraffitiManager;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.api.ValidatorConfig;
@@ -73,6 +74,7 @@ import tech.pegasys.teku.validator.client.duties.synccommittee.ChainHeadTracker;
 import tech.pegasys.teku.validator.client.duties.synccommittee.SyncCommitteeScheduledDuties;
 import tech.pegasys.teku.validator.client.loader.HttpClientExternalSignerFactory;
 import tech.pegasys.teku.validator.client.loader.OwnedValidators;
+import tech.pegasys.teku.validator.client.loader.PqKeyFactory;
 import tech.pegasys.teku.validator.client.loader.PublicKeyLoader;
 import tech.pegasys.teku.validator.client.loader.SlashingProtectionLogger;
 import tech.pegasys.teku.validator.client.loader.ValidatorLoader;
@@ -434,6 +436,19 @@ public class ValidatorClientService extends Service {
             slashingProtector, config.getSpec(), asyncRunner, VALIDATOR_LOGGER);
     final Supplier<HttpClient> externalSignerHttpClientFactory =
         HttpClientExternalSignerFactory.create(config.getValidatorConfig());
+    // On a network with PQ, every local validator signs PQ messages with XMSS keys derived from its
+    // BLS key, whose leaf counters live beside its slashing protection record
+    final Optional<PqKeyFactory> pqKeyFactory =
+        config.getSpec().isMilestoneSupported(SpecMilestone.PQ)
+            ? Optional.of(
+                new PqKeyFactory(
+                    config.getSpec(),
+                    slashingProtector,
+                    new LocalXmssLeafCounters(
+                        SyncDataAccessor.create(slashingProtectionPath), slashingProtectionPath),
+                    services.getDataDirLayout().getValidatorDataDirectory().resolve("pq-keys"),
+                    asyncRunner))
+            : Optional.empty();
     return ValidatorLoader.create(
         config.getSpec(),
         config.getValidatorConfig(),
@@ -449,7 +464,8 @@ public class ValidatorClientService extends Service {
         config.getValidatorRestApiConfig().isRestApiEnabled()
             ? Optional.of(services.getDataDirLayout())
             : Optional.empty(),
-        updatableGraffitiProvider);
+        updatableGraffitiProvider,
+        pqKeyFactory);
   }
 
   private void initializeValidators(

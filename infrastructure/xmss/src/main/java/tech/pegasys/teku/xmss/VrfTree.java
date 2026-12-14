@@ -50,8 +50,12 @@ public final class VrfTree implements AutoCloseable {
     return new VrfTree(VrfKey.fromSeed(seed.toArray()));
   }
 
-  // A tree with leaves for the slots firstSlot to lastSlot only. Its root is not compute_vrf_root's
-  static VrfTree derive(final Bytes32 seed, final long firstSlot, final long lastSlot) {
+  /**
+   * A tree with leaves for the slots {@code firstSlot} to {@code lastSlot} only, which proves only
+   * those slots. Its root is not compute_vrf_root's, so only a network whose genesis registers that
+   * root can use it.
+   */
+  public static VrfTree derive(final Bytes32 seed, final long firstSlot, final long lastSlot) {
     checkArgument(
         0 <= firstSlot && firstSlot <= lastSlot, "VRF slots %s to %s", firstSlot, lastSlot);
     return new VrfTree(VrfKey.fromSeedPruned(seed.toArray(), firstSlot, lastSlot));

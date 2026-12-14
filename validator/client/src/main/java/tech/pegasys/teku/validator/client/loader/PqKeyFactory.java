@@ -1,0 +1,128 @@
+/*
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+
+package tech.pegasys.teku.validator.client.loader;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Optional;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
+import tech.pegasys.teku.bls.BLSPublicKey;
+import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
+import tech.pegasys.teku.infrastructure.io.SyncDataAccessor;
+import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.signatures.SlashingProtector;
+import tech.pegasys.teku.spec.signatures.xmss.LocalXmssSigner;
+import tech.pegasys.teku.spec.signatures.xmss.PqDerivedKeys;
+import tech.pegasys.teku.spec.signatures.xmss.SlashingProtectedXmssSigner;
+import tech.pegasys.teku.spec.signatures.xmss.XmssLeafCounters;
+import tech.pegasys.teku.validator.client.PqValidatorKeys;
+import tech.pegasys.teku.xmss.Xmss;
+import tech.pegasys.teku.xmss.XmssConstants;
+import tech.pegasys.teku.xmss.XmssPublicKey;
+import tech.pegasys.teku.xmss.XmssSecretKey;
+import tech.pegasys.teku.xmss.XmssSigningKey;
+
+/**
+ * Builds a validator's PQ keys from its seeds over the devnet's ranges ({@link PqDerivedKeys}). The
+ * XMSS key's tree is saved in {@code <cache directory>/<BLS public key>.xmss-cache}, its public key
+ * then the tree, and loaded from there on later starts. The VRF tree is derived each time, in about
+ * a quarter of a second.
+ *
+ * <p>Blocks and attestations pass the validator's slashing protection before the XMSS key signs
+ * them, and every signature takes its leaf from the key's counter.
+ */
+public class PqKeyFactory {
+  private static final Logger LOG = LogManager.getLogger();
+  static final String XMSS_CACHE_SUFFIX = ".xmss-cache";
+
+  private final Spec spec;
+  private final SlashingProtector slashingProtector;
+  private final XmssLeafCounters leafCounters;
+  private final Path cacheDirectory;
+  private final SyncDataAccessor cacheAccessor;
+  private final AsyncRunner asyncRunner;
+
+  public PqKeyFactory(
+      final Spec spec,
+      final SlashingProtector slashingProtector,
+      final XmssLeafCounters leafCounters,
+      final Path cacheDirectory,
+      final AsyncRunner asyncRunner) {
+    this.spec = spec;
+    this.slashingProtector = slashingProtector;
+    this.leafCounters = leafCounters;
+    this.cacheDirectory = cacheDirectory;
+    this.cacheAccessor = SyncDataAccessor.create(cacheDirectory);
+    this.asyncRunner = asyncRunner;
+  }
+
+  public PqValidatorKeys create(final BLSPublicKey blsPublicKey, final PqValidatorSeeds seeds) {
+    final XmssSigningKey xmssKey = loadXmssKey(blsPublicKey, seeds.xmssSeed());
+    return new PqValidatorKeys(
+        new SlashingProtectedXmssSigner(
+            blsPublicKey,
+            slashingProtector,
+            new LocalXmssSigner(spec, xmssKey, leafCounters, asyncRunner)),
+        PqDerivedKeys.deriveVrfTree(seeds.vrfSeed()));
+  }
+
+  private XmssSigningKey loadXmssKey(final BLSPublicKey blsPublicKey, final Bytes32 xmssSeed) {
+    final Path cachePath =
+        cacheDirectory.resolve(
+            blsPublicKey.toBytesCompressed().toUnprefixedHexString() + XMSS_CACHE_SUFFIX);
+    final Optional<XmssSigningKey> cached = readCachedKey(cachePath, xmssSeed);
+    if (cached.isPresent()) {
+      return cached.get();
+    }
+    final XmssSigningKey key = PqDerivedKeys.buildXmssKey(xmssSeed);
+    try {
+      cacheAccessor.syncedWrite(
+          cachePath, Bytes.concatenate(key.getPublicKey().toBytes(), key.cacheToBytes()));
+    } catch (final IOException e) {
+      LOG.warn("Unable to save the XMSS key cache {}: {}", cachePath, e.getMessage());
+    }
+    return key;
+  }
+
+  // Empty, so the key is built again, unless the cache is of this seed and the devnet's leaves
+  private Optional<XmssSigningKey> readCachedKey(final Path cachePath, final Bytes32 xmssSeed) {
+    final Optional<Bytes> cache;
+    try {
+      cache = cacheAccessor.read(cachePath);
+    } catch (final IOException e) {
+      LOG.warn("Unable to read the XMSS key cache {}: {}", cachePath, e.getMessage());
+      return Optional.empty();
+    }
+    return cache
+        .filter(bytes -> bytes.size() > XmssConstants.PUBLIC_KEY_SIZE)
+        .flatMap(
+            bytes ->
+                Xmss.loadSigningKey(
+                    XmssSecretKey.fromBytes(xmssSeed),
+                    XmssPublicKey.fromBytes(bytes.slice(0, XmssConstants.PUBLIC_KEY_SIZE)),
+                    bytes.slice(XmssConstants.PUBLIC_KEY_SIZE)))
+        .flatMap(
+            key -> {
+              if (PqDerivedKeys.hasDevnetRange(key)) {
+                return Optional.of(key);
+              }
+              key.close();
+              return Optional.empty();
+            });
+  }
+}

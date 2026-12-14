@@ -27,6 +27,7 @@ import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.bls.BLSKeyPair;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
+import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.ThrottlingTaskQueueWithPriority;
 import tech.pegasys.teku.spec.Spec;
@@ -133,6 +134,11 @@ public class MockStartValidatorSource implements ValidatorSource {
     @Override
     public Signer createSigner() {
       return new LocalSigner(spec, keyPair, asyncRunner);
+    }
+
+    @Override
+    public Optional<PqValidatorSeeds> getPqSeeds() {
+      return Optional.of(PqValidatorSeeds.deriveFromBlsSecretKey(keyPair.getSecretKey().toBytes()));
     }
   }
 

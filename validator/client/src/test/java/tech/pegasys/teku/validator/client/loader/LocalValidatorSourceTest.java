@@ -42,6 +42,7 @@ import tech.pegasys.teku.bls.BLSSecretKey;
 import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.bls.keystore.KeyStoreLoader;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
+import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
@@ -184,6 +185,21 @@ class LocalValidatorSourceTest {
         .isInstanceOf(InvalidConfigurationException.class)
         .hasMessageStartingWith("KeyStore file not found: file:")
         .hasMessageEndingWith(scryptKeystore.getFileName().toString());
+  }
+
+  @Test
+  void shouldDerivePqSeedsFromTheBlsKeyItLoads(@TempDir final Path tempDir) throws Exception {
+    final Path pbkdf2Keystore = Path.of(Resources.getResource("pbkdf2TestVector.json").toURI());
+    final Path tempPasswordFile = createTempFile(tempDir, "pass", ".txt");
+    writeString(tempPasswordFile, EXPECTED_PASSWORD);
+    when(keyStoreFilesLocator.parse())
+        .thenReturn(List.of(Pair.of(pbkdf2Keystore, tempPasswordFile)));
+    final ValidatorProvider provider = validatorSource.getAvailableValidators().get(0);
+
+    assertThat(provider.getPqSeeds()).isEmpty();
+    provider.createSigner();
+    assertThat(provider.getPqSeeds())
+        .contains(PqValidatorSeeds.deriveFromBlsSecretKey(BLS_PRIVATE_KEY));
   }
 
   private void assertProviderMatchesKey(
