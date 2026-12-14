@@ -13,7 +13,9 @@
 
 package tech.pegasys.teku.statetransition.validation;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
+import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +28,8 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.storage.client.ChainUpdater;
 import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
 import tech.pegasys.teku.storage.storageSystem.StorageSystem;
@@ -33,7 +37,8 @@ import tech.pegasys.teku.storage.storageSystem.StorageSystem;
 /**
  * PQ reads an attestation's committees from the head state processed to the target epoch, and
  * ignores a target older than the head state's previous epoch (validate_beacon_attestation_gossip
- * and the spec's gossip_beacon_attestation tests that ship no vectors).
+ * and the spec's gossip_beacon_attestation tests that ship no vectors). Fork choice reads them from
+ * the state of the target checkpoint (validate_on_attestation).
  */
 class AttestationStateSelectorPqTest {
   private static final UInt64 HEAD_EPOCH = UInt64.valueOf(3);
@@ -84,6 +89,32 @@ class AttestationStateSelectorPqTest {
     assertThatSafeFuture(selector.getStateToValidate(attestationData(targetEpoch)))
         .isCompletedWithOptionalContaining(
             spec.processSlots(head.getState(), spec.computeStartSlotAtEpoch(targetEpoch)));
+  }
+
+  @Test
+  void forkChoiceReadsTheTargetCheckpointStateOfAnotherBranch() throws Exception {
+    // fork_choice/get_head/filtered_block_tree: votes on a branch that is not the head
+    final ChainBuilder otherBranch = storageSystem.chainBuilder().fork();
+    chainUpdater.updateBestBlock(chainUpdater.advanceChain(head.getSlot().plus(1)));
+    final SignedBlockAndState otherBlock = otherBranch.generateBlockAtSlot(head.getSlot().plus(2));
+    chainUpdater.saveBlock(otherBlock);
+    final UInt64 targetEpoch = HEAD_EPOCH.plus(1);
+    final AttestationData data =
+        new AttestationData(
+            spec.computeStartSlotAtEpoch(targetEpoch),
+            UInt64.ZERO,
+            otherBlock.getRoot(),
+            new Checkpoint(UInt64.ZERO, Bytes32.ZERO),
+            new Checkpoint(targetEpoch, otherBlock.getRoot()));
+
+    final BeaconState checkpointState =
+        spec.processSlots(otherBlock.getState(), spec.computeStartSlotAtEpoch(targetEpoch));
+    assertThatSafeFuture(selector.getStateForForkChoice(data))
+        .isCompletedWithOptionalContaining(checkpointState);
+    // gossip reads the head state processed to the target epoch, another branch's
+    final BeaconState gossipState = safeJoin(selector.getStateToValidate(data)).orElseThrow();
+    assertThat(gossipState.getSlot()).isEqualTo(checkpointState.getSlot());
+    assertThat(gossipState.hashTreeRoot()).isNotEqualTo(checkpointState.hashTreeRoot());
   }
 
   /** An attestation voting for a block that is not the head, so no older rule applies. */

@@ -359,7 +359,8 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
   private SafeFuture<ValidatedAttestation> validateAttestation(
       final ValidatableAttestation attestation) {
     // Starting validation doesn't throw: any error only fails this attestation
-    return SafeFuture.of(() -> attestationStateSelector.getStateToValidate(attestation.getData()))
+    return SafeFuture.of(
+            () -> attestationStateSelector.getStateForForkChoice(attestation.getData()))
         .thenCompose(
             maybeState ->
                 spec.validateAttestationAsync(

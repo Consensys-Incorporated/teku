@@ -55,6 +55,22 @@ public class AttestationStateSelector {
             "rule_applied");
   }
 
+  /**
+   * The state fork choice validates an attestation against. On PQ it is the state of the target
+   * checkpoint (get_checkpoint_state in validate_on_attestation): a committee depends on its
+   * branch's attesting set, so the head state, which gossip reads, may give another branch's
+   * committee. Before PQ, any state with the target's shuffling gives the same committees.
+   */
+  public SafeFuture<Optional<BeaconState>> getStateForForkChoice(
+      final AttestationData attestationData) {
+    final Checkpoint target = attestationData.getTarget();
+    if (spec.atEpoch(target.getEpoch()).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+      appliedSelectorRule.labels("pq_target_checkpoint_state").inc();
+      return recentChainData.retrieveCheckpointState(target);
+    }
+    return getStateToValidate(attestationData);
+  }
+
   public SafeFuture<Optional<BeaconState>> getStateToValidate(
       final AttestationData attestationData) {
     final Optional<ChainHead> maybeChainHead = recentChainData.getChainHead();
