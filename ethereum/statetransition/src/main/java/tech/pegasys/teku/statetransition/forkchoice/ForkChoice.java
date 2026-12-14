@@ -1470,13 +1470,16 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
 
   SafeFuture<ChainHead> prepareForBlockProduction(
       final UInt64 slot, final BlockProductionPerformance blockProductionPerformance) {
-    if (slot.isLessThan(recentChainData.getCurrentSlot().orElseThrow())) {
+    final UInt64 currentTime = timeProvider.getTimeInMillis();
+    final UInt64 currentSlot =
+        spec.getCurrentSlotFromTimeMillis(currentTime, recentChainData.getGenesisTimeMillis());
+    if (slot.isLessThan(recentChainData.getCurrentSlot().orElseThrow())
+        || slot.isLessThan(currentSlot)) {
       return SafeFuture.failedFuture(
           new IllegalArgumentException("Cannot prepare block production for past slot " + slot));
     }
     final UInt64 slotStartTimeMillis =
         spec.computeTimeMillisAtSlot(slot, recentChainData.getGenesisTimeMillis());
-    final UInt64 currentTime = timeProvider.getTimeInMillis();
     // We haven't yet transitioned into this slot but will do very soon, so make it happen now
     if (!currentTime
         .plus(BLOCK_CREATION_TOLERANCE_MS)

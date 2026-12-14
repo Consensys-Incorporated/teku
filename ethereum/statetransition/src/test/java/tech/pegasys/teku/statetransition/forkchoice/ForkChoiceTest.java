@@ -1814,12 +1814,18 @@ class ForkChoiceTest {
     }
   }
 
-  @Test
-  void prepareForBlockProduction_shouldRejectPastSlot() {
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2})
+  void prepareForBlockProduction_shouldRejectPastSlot(final int liveSlot) {
     final UInt64 currentSlot = UInt64.valueOf(2);
     storageSystem.chainUpdater().setCurrentSlot(currentSlot);
+    final UInt64 liveTimeMillis =
+        spec.computeTimeMillisAtSlot(
+            UInt64.valueOf(liveSlot), recentChainData.getGenesisTimeMillis());
+    when(timeProvider.getTimeInMillis()).thenReturn(liveTimeMillis);
     final ChainHead originalHead = recentChainData.getChainHead().orElseThrow();
     final BlockProductionPerformance performance = mock(BlockProductionPerformance.class);
+    clearInvocations(spec);
 
     assertThatSafeFuture(forkChoice.prepareForBlockProduction(ONE, performance))
         .isCompletedExceptionallyWith(IllegalArgumentException.class)
@@ -1828,6 +1834,43 @@ class ForkChoiceTest {
     assertThat(recentChainData.getCurrentSlot()).contains(currentSlot);
     assertThat(recentChainData.getChainHead()).contains(originalHead);
     verifyNoInteractions(forkChoiceNotifier, performance);
+    verify(spec, never()).onTick(any(), any());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1})
+  void prepareForBlockProduction_shouldRejectPastSlotWhenStoreHasNotTicked(final int offsetMillis) {
+    storageSystem.chainUpdater().setCurrentSlot(ONE);
+    final UInt64 originalStoreTime = recentChainData.getStore().getTimeInMillis();
+    final UInt64 nextSlotStartTimeMillis =
+        spec.computeTimeMillisAtSlot(UInt64.valueOf(2), recentChainData.getGenesisTimeMillis());
+    when(timeProvider.getTimeInMillis()).thenReturn(nextSlotStartTimeMillis.plus(offsetMillis));
+    final ChainHead originalHead = recentChainData.getChainHead().orElseThrow();
+    final BlockProductionPerformance performance = mock(BlockProductionPerformance.class);
+    clearInvocations(spec);
+
+    assertThatSafeFuture(forkChoice.prepareForBlockProduction(ONE, performance))
+        .isCompletedExceptionallyWith(IllegalArgumentException.class)
+        .hasMessageContaining("Cannot prepare block production for past slot 1");
+
+    assertThat(recentChainData.getStore().getTimeInMillis()).isEqualTo(originalStoreTime);
+    assertThat(recentChainData.getChainHead()).contains(originalHead);
+    verifyNoInteractions(forkChoiceNotifier, performance);
+    verify(spec, never()).onTick(any(), any());
+  }
+
+  @Test
+  void prepareForBlockProduction_shouldAllowCurrentSlotUntilNextSlotStarts() {
+    storageSystem.chainUpdater().setCurrentSlot(ONE);
+    final UInt64 nextSlotStartTimeMillis =
+        spec.computeTimeMillisAtSlot(UInt64.valueOf(2), recentChainData.getGenesisTimeMillis());
+    when(timeProvider.getTimeInMillis()).thenReturn(nextSlotStartTimeMillis.minus(1));
+
+    assertThat(forkChoice.prepareForBlockProduction(ONE, BlockProductionPerformance.NOOP))
+        .isCompleted();
+
+    assertThat(recentChainData.getCurrentSlot()).contains(ONE);
+    verify(forkChoiceNotifier).onForkChoiceUpdated(any(), eq(Optional.of(ONE)));
   }
 
   @Test
