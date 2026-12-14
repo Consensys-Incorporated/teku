@@ -19,6 +19,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.spec.constants.NetworkConstants.SYNC_COMMITTEE_SUBNET_COUNT;
@@ -76,6 +77,23 @@ class SyncCommitteeSchedulerTest {
 
     // Should request the last epoch in the period as it's most likely to be non-finalized
     verify(dutyLoader).loadDutiesForEpoch(getRequestEpochForCommitteePeriod(0));
+  }
+
+  @Test
+  void shouldNotLoadDutiesOnPq() {
+    // PQ validator.md: sync committees are removed
+    final SyncCommitteeScheduler pqScheduler =
+        new SyncCommitteeScheduler(
+            new StubMetricsSystem(),
+            TestSpecFactory.createMinimalPq(),
+            dutyLoader,
+            earlySubscribeRandomSource);
+
+    pqScheduler.onSlot(UInt64.ONE);
+    pqScheduler.onSyncCommitteeCreationDue(UInt64.ONE);
+    pqScheduler.onContributionCreationDue(UInt64.ONE);
+
+    verifyNoInteractions(dutyLoader);
   }
 
   @Test

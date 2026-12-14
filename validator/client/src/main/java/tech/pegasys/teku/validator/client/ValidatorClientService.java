@@ -17,6 +17,7 @@ import static tech.pegasys.teku.infrastructure.exceptions.ExitConstants.FATAL_EX
 import static tech.pegasys.teku.infrastructure.logging.StatusLogger.STATUS_LOG;
 import static tech.pegasys.teku.infrastructure.logging.ValidatorLogger.VALIDATOR_LOGGER;
 
+import com.google.common.annotations.VisibleForTesting;
 import java.net.http.HttpClient;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -438,6 +439,7 @@ public class ValidatorClientService extends Service {
         HttpClientExternalSignerFactory.create(config.getValidatorConfig());
     // On a network with PQ, every local validator signs PQ messages with XMSS keys derived from its
     // BLS key, whose leaf counters live beside its slashing protection record
+    checkNoExternalSignerOnPq(config.getSpec(), config.getValidatorConfig());
     final Optional<PqKeyFactory> pqKeyFactory =
         config.getSpec().isMilestoneSupported(SpecMilestone.PQ)
             ? Optional.of(
@@ -466,6 +468,20 @@ public class ValidatorClientService extends Service {
             : Optional.empty(),
         updatableGraffitiProvider,
         pqKeyFactory);
+  }
+
+  /**
+   * PQ validators sign with XMSS keys derived from local BLS keys, which an external signer does
+   * not hold.
+   */
+  @VisibleForTesting
+  static void checkNoExternalSignerOnPq(final Spec spec, final ValidatorConfig validatorConfig) {
+    if (spec.isMilestoneSupported(SpecMilestone.PQ)
+        && !validatorConfig.getValidatorExternalSignerPublicKeySources().isEmpty()) {
+      throw new InvalidConfigurationException(
+          "An external signer cannot sign for validators on a network with PQ: "
+              + "PQ validators sign with XMSS keys derived from local keystores");
+    }
   }
 
   private void initializeValidators(

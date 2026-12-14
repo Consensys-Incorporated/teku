@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
@@ -90,6 +91,23 @@ class VoluntaryExitDataProviderTest {
         new SignedVoluntaryExit(
             new VoluntaryExit(UInt64.valueOf(1234), UInt64.ZERO), volExitSignature);
     assertThatSafeFuture(result).isCompletedWithValue(expected);
+  }
+
+  @Test
+  void getSignedVoluntaryExit_shouldRefuseOnPq() {
+    // PQ (EIP-8531): validators exit with an execution layer request
+    final VoluntaryExitDataProvider pqProvider =
+        new VoluntaryExitDataProvider(
+            TestSpecFactory.createMinimalPq(),
+            keyManager,
+            validatorApiChannel,
+            genesisDataProvider,
+            timeProvider);
+
+    assertThatSafeFuture(pqProvider.getSignedVoluntaryExit(publicKey1, Optional.empty()))
+        .isCompletedExceptionallyWith(BadRequestException.class)
+        .hasMessageContaining("voluntary exit request on the execution layer");
+    verifyNoInteractions(signer);
   }
 
   /**

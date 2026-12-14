@@ -24,6 +24,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.datastructures.operations.SignedVoluntaryExit;
 import tech.pegasys.teku.spec.datastructures.operations.VoluntaryExit;
@@ -66,6 +67,14 @@ public class VoluntaryExitDataProvider {
               // the signing fork back with it - that produces an exit the beacon node rejects. A
               // future epoch keeps signing against the fork at that epoch, so pre-signing for an
               // upcoming fork is unaffected.
+              if (spec.atEpoch(epoch.max(currentEpoch))
+                  .getMilestone()
+                  .isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+                // PQ (EIP-8531): voluntary exits are execution layer requests, and a PQ block
+                // has no signed voluntary exits
+                throw new BadRequestException(
+                    "PQ validators exit with a voluntary exit request on the execution layer");
+              }
               final Fork fork = spec.getForkSchedule().getFork(epoch.max(currentEpoch));
               final ForkInfo forkInfo = new ForkInfo(fork, genesisRoot);
               final int validatorIndex =
