@@ -381,7 +381,8 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
         final BeaconState preState = state.commitChanges();
         processor.processAttestation(state, attestation);
 
-        // PQ's attestation pool sorts by PQ's rewards, which step H of the PQ plan adds
+        // PQ's pool does not use this sorter: SingleAttestationPoolPq orders single attestations
+        // by the flags they earn, as the PQ validator guide does
         if (testDefinition.getMilestone() != SpecMilestone.PQ) {
           verifyRewardBasedAttestationSorter(
               testDefinition.getSpec(), preState, state, attestation);
