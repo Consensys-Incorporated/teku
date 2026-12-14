@@ -59,6 +59,7 @@ import tech.pegasys.teku.spec.logic.versions.deneb.types.VersionedHash;
 import tech.pegasys.teku.spec.logic.versions.electra.helpers.MiscHelpersElectra;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.MiscHelpersFulu;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.MiscHelpersGloas;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
 
 public class MiscHelpers {
 
@@ -567,6 +568,10 @@ public class MiscHelpers {
   }
 
   public Optional<MiscHelpersGloas> toVersionGloas() {
+    return Optional.empty();
+  }
+
+  public Optional<MiscHelpersPq> toVersionPq() {
     return Optional.empty();
   }
 }

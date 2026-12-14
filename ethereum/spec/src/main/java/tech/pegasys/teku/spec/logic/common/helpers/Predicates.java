@@ -26,6 +26,7 @@ import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.logic.versions.electra.helpers.PredicatesElectra;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.PredicatesPq;
 
 public class Predicates {
 
@@ -174,6 +175,10 @@ public class Predicates {
   }
 
   public Optional<PredicatesGloas> toVersionGloas() {
+    return Optional.empty();
+  }
+
+  public Optional<PredicatesPq> toVersionPq() {
     return Optional.empty();
   }
 }

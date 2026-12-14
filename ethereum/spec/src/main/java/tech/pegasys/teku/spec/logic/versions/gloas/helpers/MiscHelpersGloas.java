@@ -176,14 +176,18 @@ public class MiscHelpersGloas extends MiscHelpersFulu {
       final UInt64 weight =
           validators.get(candidateIndex).getEffectiveBalance().times(MAX_RANDOM_VALUE);
       final UInt64 randomValue = bytesToUInt64(randomBytes.slice(offset, 2));
-      final UInt64 threshold =
-          SpecConfigElectra.required(specConfig).getMaxEffectiveBalanceElectra().times(randomValue);
+      final UInt64 threshold = getMaxEffectiveBalanceForSelection().times(randomValue);
       if (weight.isGreaterThanOrEqualTo(threshold)) {
         selected.add(candidateIndex);
       }
       i++;
     }
     return selected;
+  }
+
+  /** The effective balance that compute_balance_weighted_selection selects with certainty. */
+  protected UInt64 getMaxEffectiveBalanceForSelection() {
+    return SpecConfigElectra.required(specConfig).getMaxEffectiveBalanceElectra();
   }
 
   public List<DataColumnSidecar> constructDataColumnSidecars(
