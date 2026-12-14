@@ -45,6 +45,7 @@ import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashingSchema;
 import tech.pegasys.teku.spec.datastructures.operations.SingleAttestationSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.IndexedAttestationPqSchema;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSetSchema;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
@@ -156,6 +157,11 @@ public class PqVectors {
               "ssz_static/AttestingSetIndices",
               new SszTestExecutor<>(
                   schemas -> new AttestingSetSchema(config(schemas)).getIndicesSchema()))
+          .put(
+              "ssz_static/BeaconState",
+              new SszTestExecutor<>(
+                  schemas ->
+                      BeaconStateSchemaPq.create(config(schemas), schemas.getSchemaRegistry())))
           .build();
 
   /**
@@ -164,8 +170,6 @@ public class PqVectors {
    */
   static final Set<String> PENDING_SSZ_TYPES =
       Stream.of(
-              // D6
-              "BeaconState",
               // D8
               "BeaconBlockBody",
               "BeaconBlock",

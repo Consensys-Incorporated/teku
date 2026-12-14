@@ -23,6 +23,7 @@ import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.EXECUTION_PAYL
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.PTC_WINDOW_SCHEMA;
 
 import com.google.common.annotations.VisibleForTesting;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -93,6 +94,22 @@ public class BeaconStateSchemaGloas
   BeaconStateSchemaGloas(final SpecConfig specConfig, final SchemaRegistry schemaRegistry) {
     super(
         "BeaconStateGloas", ACTIVE_FIELDS, getUniqueFields(specConfig, schemaRegistry), specConfig);
+  }
+
+  /** For a later milestone whose state keeps Gloas's fields under other slots or types. */
+  protected BeaconStateSchemaGloas(
+      final String name, final boolean[] activeFields, final List<SszField> allFields) {
+    super(name, activeFields, allFields);
+  }
+
+  /** Gloas's fields in slot order: the common fields, then those added up to Gloas. */
+  protected static List<SszField> getAllFields(
+      final SpecConfig specConfig, final SchemaRegistry schemaRegistry) {
+    return Stream.concat(
+            BeaconStateFields.getCommonFields(specConfig).stream(),
+            getUniqueFields(specConfig, schemaRegistry).stream())
+        .sorted(Comparator.comparingInt(SszField::getIndex))
+        .toList();
   }
 
   private static SszField toProgressiveListFieldIfListed(final SszField field) {
@@ -272,7 +289,7 @@ public class BeaconStateSchemaGloas
   }
 
   @Override
-  public BeaconStateGloasImpl createFromBackingNode(final TreeNode node) {
+  public BeaconStateGloas createFromBackingNode(final TreeNode node) {
     return new BeaconStateGloasImpl(this, node);
   }
 }
