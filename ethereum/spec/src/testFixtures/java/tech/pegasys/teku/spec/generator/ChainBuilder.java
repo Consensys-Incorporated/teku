@@ -93,7 +93,6 @@ import tech.pegasys.teku.spec.signatures.LocalSigner;
 import tech.pegasys.teku.spec.signatures.Signer;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.spec.util.pq.PqTestGenesis;
-import tech.pegasys.teku.xmss.XmssSignature;
 
 /**
  * A utility for building small, valid chains of blocks with states (and execution payloads with
@@ -453,9 +452,9 @@ public class ChainBuilder {
     // Generate genesis block
     BeaconBlock genesisBlock = BeaconBlock.fromGenesisState(spec, genesisState);
     final SignedBeaconBlock signedBlock =
-        spec.getGenesisSchemaDefinitions().getSignedBeaconBlockSchema().isXmssSigned()
-            ? SignedBeaconBlock.create(spec, genesisBlock, XmssSignature.empty())
-            : SignedBeaconBlock.create(spec, genesisBlock, BLSSignature.empty());
+        spec.getGenesisSchemaDefinitions()
+            .getSignedBeaconBlockSchema()
+            .createWithEmptySignature(genesisBlock);
 
     final SignedBlockAndState blockAndState = new SignedBlockAndState(signedBlock, genesisState);
     trackBlock(blockAndState);

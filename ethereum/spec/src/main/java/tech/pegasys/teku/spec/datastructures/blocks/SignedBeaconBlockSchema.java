@@ -83,6 +83,16 @@ public class SignedBeaconBlockSchema
     return new SignedBeaconBlock(this, message, new SszXmssSignature(signature));
   }
 
+  /**
+   * A block with the empty signature of this schema's kind, as a genesis or anchor block has: the
+   * spec never signs them.
+   */
+  public SignedBeaconBlock createWithEmptySignature(final BeaconBlock message) {
+    return isXmssSigned()
+        ? create(message, XmssSignature.empty())
+        : create(message, BLSSignature.empty());
+  }
+
   public boolean isXmssSigned() {
     return getChildSchema(getFieldIndex(SignedBeaconBlockFields.SIGNATURE))
         instanceof SszXmssSignatureSchema;

@@ -42,7 +42,6 @@ import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.ssz.SSZ;
 import org.assertj.core.api.Condition;
 import org.opentest4j.TestAbortedException;
-import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
 import tech.pegasys.teku.infrastructure.async.AsyncRunnerFactory;
@@ -360,7 +359,12 @@ public class ForkChoiceTestExecutor implements TestExecutor {
             testDefinition,
             "anchor_block" + SSZ_SNAPPY_EXTENSION,
             testDefinition.getSpec()::deserializeBeaconBlock);
-    return SignedBeaconBlock.create(testDefinition.getSpec(), anchorBlock, BLSSignature.empty());
+    return testDefinition
+        .getSpec()
+        .atSlot(anchorBlock.getSlot())
+        .getSchemaDefinitions()
+        .getSignedBeaconBlockSchema()
+        .createWithEmptySignature(anchorBlock);
   }
 
   private void runSteps(

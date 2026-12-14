@@ -30,10 +30,13 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockHeader;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodyGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.spec.util.pq.PqTestGenesis;
+import tech.pegasys.teku.xmss.XmssSignature;
 
 public class AnchorPointTest {
   private final Spec spec = TestSpecFactory.createDefault();
@@ -100,6 +103,19 @@ public class AnchorPointTest {
 
     final AnchorPoint anchor = AnchorPoint.fromGenesisState(gloasSpec, genesisState);
 
+    assertThat(anchor.getRoot()).isEqualTo(expectedGenesisBlockRoot(genesisState));
+  }
+
+  @Test
+  public void fromGenesisState_shouldGiveThePqGenesisBlockTheEmptyXmssSignature() {
+    final Spec pqSpec = TestSpecFactory.createMinimalPq();
+    final BeaconState genesisState = PqTestGenesis.createGenesisState(pqSpec, 16);
+
+    final AnchorPoint anchor = AnchorPoint.fromGenesisState(pqSpec, genesisState);
+
+    final SignedBeaconBlock genesisBlock = anchor.getSignedBeaconBlock().orElseThrow();
+    assertThat(genesisBlock.isXmssSigned()).isTrue();
+    assertThat(genesisBlock.getXmssSignature()).isEqualTo(XmssSignature.empty());
     assertThat(anchor.getRoot()).isEqualTo(expectedGenesisBlockRoot(genesisState));
   }
 

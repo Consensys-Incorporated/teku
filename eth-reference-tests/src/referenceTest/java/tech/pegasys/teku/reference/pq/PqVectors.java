@@ -49,6 +49,7 @@ import tech.pegasys.teku.ethtests.finder.TestDefinition;
 import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.reference.common.epoch_processing.EpochOperation;
 import tech.pegasys.teku.reference.common.operations.OperationsTestExecutor;
+import tech.pegasys.teku.reference.phase0.forkchoice.ForkChoiceTestExecutor;
 import tech.pegasys.teku.reference.phase0.ssz_static.SszTestExecutor;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPqRegistrationRequest;
@@ -102,7 +103,20 @@ public class PqVectors {
           "operations/withdrawals",
           "finality/finality",
           "sanity/blocks",
-          "sanity/slots");
+          "sanity/slots",
+          "fork_choice/ex_ante",
+          "fork_choice/filter_node_tree_variants",
+          "fork_choice/get_head",
+          "fork_choice/get_parent_payload_status",
+          "fork_choice/on_attestation",
+          "fork_choice/on_block",
+          "fork_choice/on_execution_payload_envelope",
+          "fork_choice/on_payload_attestation_message",
+          "fork_choice/payload_data_availability",
+          "fork_choice/payload_timeliness",
+          "fork_choice/reorg",
+          "fork_choice/should_apply_proposer_boost",
+          "fork_choice/withholding");
 
   /**
    * Executors for PQ that replace the common ones: for the containers whose schema is a static
@@ -214,6 +228,7 @@ public class PqVectors {
           .put("rewards/leak", new RewardsTestExecutorPq())
           .put("rewards/random", new RewardsTestExecutorPq())
           .put("rewards/inactivity_scores", new RewardsTestExecutorPq())
+          .put("fork_choice/payload_boost", new ForkChoiceTestExecutor())
           .build();
 
   /**
@@ -223,7 +238,12 @@ public class PqVectors {
   static final Set<String> PENDING_SSZ_TYPES = Set.of();
 
   /** PQ tests that fail for reasons outside PQ, each with its reason. */
-  private static final Map<String, String> KNOWN_FAILURES = Map.of();
+  private static final Map<String, String> KNOWN_FAILURES =
+      Map.of(
+          "pq - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_previous_epoch",
+          "Teku's proposer boost lacks Gloas's early-equivocation check of"
+              + " should_apply_proposer_boost (issue 10608), as for the Gloas case of this test;"
+              + " the spec without that check picks Teku's head");
 
   private static final Map<Path, String> VECTORS_COMMITS = new ConcurrentHashMap<>();
 
