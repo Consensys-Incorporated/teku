@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -241,9 +242,7 @@ public class BlobSelectorFactory extends AbstractSelectorFactory<BlobSelector> {
                     .getArchivedBlobSidecars(block.getSlotAndBlockRoot(), blobIndices)
                     .thenApply(
                         archivedBlobSidecars ->
-                            archivedBlobSidecars.size() > blobSidecars.size()
-                                ? archivedBlobSidecars
-                                : blobSidecars);
+                            withArchivedBlobSidecars(blobSidecars, archivedBlobSidecars));
               }
               return SafeFuture.completedFuture(blobSidecars);
             })
@@ -261,6 +260,18 @@ public class BlobSelectorFactory extends AbstractSelectorFactory<BlobSelector> {
               }
               return blobSidecars.stream().map(BlobSidecar::getBlob).toList();
             });
+  }
+
+  /** The stored blob sidecars, and the archived ones at the indices that are not stored. */
+  private static List<BlobSidecar> withArchivedBlobSidecars(
+      final List<BlobSidecar> storedBlobSidecars, final List<BlobSidecar> archivedBlobSidecars) {
+    // by index, so the result is in block order and has each index once
+    final Map<UInt64, BlobSidecar> blobSidecarsByIndex = new TreeMap<>();
+    archivedBlobSidecars.forEach(
+        blobSidecar -> blobSidecarsByIndex.put(blobSidecar.getIndex(), blobSidecar));
+    storedBlobSidecars.forEach(
+        blobSidecar -> blobSidecarsByIndex.put(blobSidecar.getIndex(), blobSidecar));
+    return List.copyOf(blobSidecarsByIndex.values());
   }
 
   private SafeFuture<List<Blob>> reconstructBlobs(

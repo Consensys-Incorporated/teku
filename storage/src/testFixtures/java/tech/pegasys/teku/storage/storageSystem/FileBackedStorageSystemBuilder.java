@@ -23,6 +23,7 @@ import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.interop.MockStartValidatorKeyPairFactory;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
+import tech.pegasys.teku.storage.archive.BlobSidecarsArchiver;
 import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.DatabaseVersion;
 import tech.pegasys.teku.storage.server.StateStorageMode;
@@ -69,7 +70,8 @@ public class FileBackedStorageSystemBuilder {
         storeConfig,
         spec,
         ChainBuilder.create(spec, validatorKeys),
-        stateRebuildTimeoutSeconds);
+        stateRebuildTimeoutSeconds,
+        BlobSidecarsArchiver.NOOP);
   }
 
   private Database buildDatabase() {

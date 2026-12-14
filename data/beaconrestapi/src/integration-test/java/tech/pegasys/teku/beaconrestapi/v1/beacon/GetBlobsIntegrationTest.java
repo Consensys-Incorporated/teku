@@ -22,6 +22,8 @@ import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition.listOf;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -33,6 +35,7 @@ import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import tech.pegasys.teku.beaconrestapi.AbstractDataBackedRestAPIIntegrationTest;
 import tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.GetBlobs;
 import tech.pegasys.teku.ethereum.json.types.SharedApiTypes;
@@ -42,6 +45,7 @@ import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.SpecConfigDeneb;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.Blob;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSchema;
@@ -51,6 +55,7 @@ import tech.pegasys.teku.spec.datastructures.type.SszKZGCommitment;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.logic.versions.deneb.helpers.MiscHelpersDeneb;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsDeneb;
+import tech.pegasys.teku.storage.archive.filesystem.FileSystemBlobSidecarsArchiver;
 
 public class GetBlobsIntegrationTest extends AbstractDataBackedRestAPIIntegrationTest {
 
@@ -60,8 +65,14 @@ public class GetBlobsIntegrationTest extends AbstractDataBackedRestAPIIntegratio
               .kzgCommitmentToVersionedHash(sszKzgCommitment.getKZGCommitment())
               .get();
 
+  private FileSystemBlobSidecarsArchiver fileSystemBlobSidecarsArchiver;
+
   @BeforeEach
-  public void beforeEach() {
+  public void beforeEach(@TempDir final Path blobSidecarsArchiveDir) {
+    fileSystemBlobSidecarsArchiver =
+        new FileSystemBlobSidecarsArchiver(
+            TestSpecFactory.createMinimal(SpecMilestone.DENEB), blobSidecarsArchiveDir);
+    blobSidecarsArchiver = fileSystemBlobSidecarsArchiver;
     startRestApiAtGenesisStoringNonCanonicalBlocks(SpecMilestone.DENEB);
   }
 
@@ -173,6 +184,67 @@ public class GetBlobsIntegrationTest extends AbstractDataBackedRestAPIIntegratio
     assertThat(response.code()).isEqualTo(SC_OK);
     assertThat(parseBlobs(response))
         .isEqualTo(List.of(blobSidecars.get(0).getBlob(), blobSidecars.get(2).getBlob()));
+  }
+
+  @Test
+  public void shouldGetBlobsFromArchiveWhenBlobSidecarsAreNotStored() throws Exception {
+    final SignedBlockAndState headBlock = saveHeadBlockWithBlobSidecars();
+    final List<BlobSidecar> blobSidecars = chainBuilder.getBlobSidecars(headBlock.getRoot());
+    blobSidecarsArchiver.archive(headBlock.getSlotAndBlockRoot(), blobSidecars);
+
+    final Response responseAll = get("head");
+    assertThat(responseAll.code()).isEqualTo(SC_OK);
+    assertThat(parseBlobs(responseAll))
+        .isEqualTo(blobSidecars.stream().map(BlobSidecar::getBlob).toList());
+
+    final Response responseFiltered =
+        get("head", List.of(versionedHash(headBlock, 1), versionedHash(headBlock, 3)));
+    assertThat(responseFiltered.code()).isEqualTo(SC_OK);
+    assertThat(parseBlobs(responseFiltered))
+        .isEqualTo(List.of(blobSidecars.get(1).getBlob(), blobSidecars.get(3).getBlob()));
+  }
+
+  @Test
+  public void shouldGetBlobsWhenStoredAndArchivedBlobSidecarsCompleteEachOther() throws Exception {
+    final SignedBlockAndState headBlock = saveHeadBlockWithBlobSidecars(0, 2, 3);
+    final List<BlobSidecar> blobSidecars = chainBuilder.getBlobSidecars(headBlock.getRoot());
+    blobSidecarsArchiver.archive(
+        headBlock.getSlotAndBlockRoot(), List.of(blobSidecars.get(0), blobSidecars.get(1)));
+
+    final Response response = get("head");
+
+    assertThat(response.code()).isEqualTo(SC_OK);
+    assertThat(parseBlobs(response))
+        .isEqualTo(blobSidecars.stream().map(BlobSidecar::getBlob).toList());
+  }
+
+  @Test
+  public void shouldGetNotFoundWhenArchivedBlobSidecarsDoNotCompleteTheStoredOnes()
+      throws Exception {
+    final SignedBlockAndState headBlock = saveHeadBlockWithBlobSidecars(0, 3);
+    final List<BlobSidecar> blobSidecars = chainBuilder.getBlobSidecars(headBlock.getRoot());
+    blobSidecarsArchiver.archive(
+        headBlock.getSlotAndBlockRoot(), List.of(blobSidecars.get(0), blobSidecars.get(1)));
+
+    final Response response = get("head");
+    final String responseBody = response.body().string();
+
+    assertThat(response.code()).isEqualTo(SC_NOT_FOUND);
+    assertThat(responseBody).contains(versionedHash(headBlock, 2).toHexString());
+  }
+
+  @Test
+  public void shouldGetNotFoundWhenArchivedBlobSidecarsCannotBeRead() throws Exception {
+    final SignedBlockAndState headBlock = saveHeadBlockWithBlobSidecars(0, 2, 3);
+    final Path archivePath = fileSystemBlobSidecarsArchiver.resolveArchivePath(headBlock.getRoot());
+    Files.createDirectories(archivePath.getParent());
+    Files.writeString(archivePath, "[{\"index\":\"not a number\"}]");
+
+    final Response response = get("head");
+    final String responseBody = response.body().string();
+
+    assertThat(response.code()).isEqualTo(SC_NOT_FOUND);
+    assertThat(responseBody).contains(versionedHash(headBlock, 1).toHexString());
   }
 
   @Test

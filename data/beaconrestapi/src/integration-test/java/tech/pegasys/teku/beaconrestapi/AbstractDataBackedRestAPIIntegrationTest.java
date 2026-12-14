@@ -100,6 +100,7 @@ import tech.pegasys.teku.statetransition.synccommittee.SyncCommitteeMessagePool;
 import tech.pegasys.teku.statetransition.validation.SignedBlsToExecutionChangeValidator;
 import tech.pegasys.teku.statetransition.validatorcache.ActiveValidatorCache;
 import tech.pegasys.teku.statetransition.validatorcache.ActiveValidatorChannel;
+import tech.pegasys.teku.storage.archive.BlobSidecarsArchiver;
 import tech.pegasys.teku.storage.client.BlobSidecarReconstructionProvider;
 import tech.pegasys.teku.storage.client.ChainUpdater;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
@@ -206,6 +207,9 @@ public abstract class AbstractDataBackedRestAPIIntegrationTest {
       mock(DataColumnSidecarManager.class);
   private StorageSystem storageSystem;
 
+  // the archive that blob sidecars are read from, when set before the rest api is started
+  protected BlobSidecarsArchiver blobSidecarsArchiver = BlobSidecarsArchiver.NOOP;
+
   protected RecentChainData recentChainData;
   protected CombinedChainDataClient combinedChainDataClient;
 
@@ -254,6 +258,7 @@ public abstract class AbstractDataBackedRestAPIIntegrationTest {
             .specProvider(spec)
             .storageMode(storageMode)
             .storeNonCanonicalBlocks(storeNonCanonicalBlocks)
+            .blobSidecarsArchiver(blobSidecarsArchiver)
             .build();
     activeValidatorChannel = new ActiveValidatorCache(spec, 10);
     recentChainData = storageSystem.recentChainData();

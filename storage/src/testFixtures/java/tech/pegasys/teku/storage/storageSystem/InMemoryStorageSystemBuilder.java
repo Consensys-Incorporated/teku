@@ -21,6 +21,7 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.interop.MockStartValidatorKeyPairFactory;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
+import tech.pegasys.teku.storage.archive.BlobSidecarsArchiver;
 import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.DatabaseVersion;
 import tech.pegasys.teku.storage.server.StateStorageMode;
@@ -40,6 +41,7 @@ public class InMemoryStorageSystemBuilder {
   private int numberOfValidators = 8;
   private long stateStorageFrequency = 1L;
   private boolean storeNonCanonicalBlocks = false;
+  private BlobSidecarsArchiver blobSidecarsArchiver = BlobSidecarsArchiver.NOOP;
 
   private int stateRebuildTimeoutSeconds = 120;
 
@@ -99,7 +101,8 @@ public class InMemoryStorageSystemBuilder {
         storeConfig,
         spec,
         ChainBuilder.create(spec, validatorKeys),
-        stateRebuildTimeoutSeconds);
+        stateRebuildTimeoutSeconds,
+        blobSidecarsArchiver);
   }
 
   public InMemoryStorageSystemBuilder specProvider(final Spec spec) {
@@ -114,7 +117,8 @@ public class InMemoryStorageSystemBuilder {
             .storageMode(storageMode)
             .stateStorageFrequency(stateStorageFrequency)
             .storeConfig(storeConfig)
-            .numberOfValidators(numberOfValidators);
+            .numberOfValidators(numberOfValidators)
+            .blobSidecarsArchiver(blobSidecarsArchiver);
 
     copy.unifiedDb = unifiedDb;
     copy.hotDb = hotDb;
@@ -133,6 +137,14 @@ public class InMemoryStorageSystemBuilder {
   public InMemoryStorageSystemBuilder storeNonCanonicalBlocks(
       final boolean storeNonCanonicalBlocks) {
     this.storeNonCanonicalBlocks = storeNonCanonicalBlocks;
+    return this;
+  }
+
+  /** The archive that archived blob sidecars are read from. Nothing is archived by default. */
+  public InMemoryStorageSystemBuilder blobSidecarsArchiver(
+      final BlobSidecarsArchiver blobSidecarsArchiver) {
+    checkNotNull(blobSidecarsArchiver);
+    this.blobSidecarsArchiver = blobSidecarsArchiver;
     return this;
   }
 

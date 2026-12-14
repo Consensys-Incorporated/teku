@@ -437,6 +437,60 @@ public class BlobSelectorFactoryTest {
   }
 
   @Test
+  public void shouldGetBlobsFromArchiveWhenOnlySomeBlobSidecarsAreStored() {
+    final SignedBeaconBlock blockWithBlobs =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(3);
+    final List<BlobSidecar> allBlobSidecars =
+        dataStructureUtil.randomBlobSidecarsForBlock(blockWithBlobs);
+    mockBlockByRoot(blockWithBlobs);
+    mockStoredBlobSidecars(blockWithBlobs, List.of(allBlobSidecars.get(0)));
+    mockArchivedBlobSidecars(blockWithBlobs, allBlobSidecars);
+
+    final SafeFuture<Optional<BlobsAndMetaData>> result =
+        blobSelectorFactory.blockRootSelector(blockWithBlobs.getRoot()).getBlobs(List.of());
+
+    assertThat(safeJoin(result).orElseThrow().getData())
+        .containsExactlyElementsOf(allBlobSidecars.stream().map(BlobSidecar::getBlob).toList());
+  }
+
+  @Test
+  public void shouldGetBlobsInBlockOrderWhenStoredAndArchivedBlobSidecarsCompleteEachOther() {
+    final SignedBeaconBlock blockWithBlobs =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(3);
+    final List<BlobSidecar> allBlobSidecars =
+        dataStructureUtil.randomBlobSidecarsForBlock(blockWithBlobs);
+    mockBlockByRoot(blockWithBlobs);
+    mockStoredBlobSidecars(blockWithBlobs, List.of(allBlobSidecars.get(0), allBlobSidecars.get(2)));
+    mockArchivedBlobSidecars(
+        blockWithBlobs, List.of(allBlobSidecars.get(1), allBlobSidecars.get(0)));
+
+    final SafeFuture<Optional<BlobsAndMetaData>> result =
+        blobSelectorFactory.blockRootSelector(blockWithBlobs.getRoot()).getBlobs(List.of());
+
+    assertThat(safeJoin(result).orElseThrow().getData())
+        .containsExactlyElementsOf(allBlobSidecars.stream().map(BlobSidecar::getBlob).toList());
+  }
+
+  @Test
+  public void shouldFailWhenStoredAndArchivedBlobSidecarsTogetherAreNotAllOfThem() {
+    final SignedBeaconBlock blockWithBlobs =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(4);
+    final List<BlobSidecar> allBlobSidecars =
+        dataStructureUtil.randomBlobSidecarsForBlock(blockWithBlobs);
+    mockBlockByRoot(blockWithBlobs);
+    mockStoredBlobSidecars(blockWithBlobs, List.of(allBlobSidecars.get(0), allBlobSidecars.get(3)));
+    mockArchivedBlobSidecars(
+        blockWithBlobs, List.of(allBlobSidecars.get(0), allBlobSidecars.get(1)));
+
+    final SafeFuture<Optional<BlobsAndMetaData>> result =
+        blobSelectorFactory.blockRootSelector(blockWithBlobs.getRoot()).getBlobs(List.of());
+
+    assertThatSafeFuture(result)
+        .isCompletedExceptionallyWith(BlobsNotAvailableException.class)
+        .hasMessageContaining(versionedHash(blockWithBlobs, 2).toHexString());
+  }
+
+  @Test
   public void shouldFailWhenArchiveDoesNotHaveAllBlobSidecarsEither() {
     final SignedBeaconBlock blockWithBlobs =
         dataStructureUtil.randomSignedBeaconBlockWithCommitments(3);

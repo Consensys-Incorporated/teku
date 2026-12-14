@@ -93,7 +93,8 @@ public class StorageSystem implements AutoCloseable {
       final StoreConfig storeConfig,
       final Spec spec,
       final ChainBuilder chainBuilder,
-      final int stateRebuildTimeoutSeconds) {
+      final int stateRebuildTimeoutSeconds,
+      final BlobSidecarsArchiver blobSidecarsArchiver) {
     final StubMetricsSystem metricsSystem = new StubMetricsSystem();
 
     // Create and start storage server
@@ -103,7 +104,7 @@ public class StorageSystem implements AutoCloseable {
             spec,
             storageMode,
             stateRebuildTimeoutSeconds,
-            BlobSidecarsArchiver.NOOP,
+            blobSidecarsArchiver,
             __ -> {});
 
     // Create recent chain data
