@@ -288,6 +288,9 @@ public class PayloadAttestationMessageGossipValidator {
    */
   private SafeFuture<Boolean> isSignatureValid(
       final PayloadAttestationMessage payloadAttestationMessage, final BeaconState state) {
+    if (payloadAttestationMessage.isXmssSigned()) {
+      return completedFuture(isXmssSignatureValid(payloadAttestationMessage, state));
+    }
     final Optional<BLSPublicKey> maybePublicKey =
         spec.getValidatorPubKey(state, payloadAttestationMessage.getValidatorIndex());
     if (maybePublicKey.isEmpty()) {
@@ -298,6 +301,28 @@ public class PayloadAttestationMessageGossipValidator {
             payloadAttestationMessage.getData(), state.getForkInfo());
     return signatureVerifier.verify(
         maybePublicKey.get(), signingRoot, payloadAttestationMessage.getSignature());
+  }
+
+  /**
+   * PQ's on_payload_attestation_message checks the signature with xmss_verify and the validator's
+   * XMSS key. One check takes microseconds, so it runs here rather than in the BLS batches.
+   */
+  private boolean isXmssSignatureValid(
+      final PayloadAttestationMessage payloadAttestationMessage, final BeaconState state) {
+    final UInt64 validatorIndex = payloadAttestationMessage.getValidatorIndex();
+    if (validatorIndex.isGreaterThanOrEqualTo(state.getValidators().size())) {
+      return false;
+    }
+    final PayloadAttestationData data = payloadAttestationMessage.getData();
+    final Bytes signingRoot =
+        signingRootUtil.signingRootForSignPayloadAttestationData(data, state.getForkInfo());
+    return spec.atSlot(data.getSlot())
+        .getConfig()
+        .getXmssSignatureVerifier()
+        .verify(
+            state.getValidators().get(validatorIndex.intValue()).getXmssPublicKey(),
+            signingRoot,
+            payloadAttestationMessage.getXmssSignature());
   }
 
   record ValidatorIndexAndSlot(UInt64 validatorIndex, UInt64 slot) {}

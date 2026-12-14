@@ -19,6 +19,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.config.SpecConfigGloas;
+import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.storage.api.StoredBlockMetadata;
 
 /** Centralizes the storage-layer milestone split for forkchoice models. */
@@ -27,6 +28,8 @@ public class ForkChoiceModelFactory {
   private final ForkChoiceModel phase0Model = ForkChoiceModelPhase0.INSTANCE;
   private final ForkChoiceModel gloasModel;
   private final UInt64 firstGloasSlot;
+  private final ForkChoiceModel pqModel;
+  private final UInt64 firstPqSlot;
 
   public ForkChoiceModelFactory(final Spec spec) {
     if (spec.isMilestoneSupported(SpecMilestone.GLOAS)) {
@@ -40,9 +43,22 @@ public class ForkChoiceModelFactory {
       gloasModel = phase0Model;
       firstGloasSlot = UInt64.MAX_VALUE;
     }
+    if (spec.isMilestoneSupported(SpecMilestone.PQ)) {
+      pqModel =
+          new ForkChoiceModelPq(
+              SpecConfigPq.required(spec.forMilestone(SpecMilestone.PQ).getConfig()));
+      firstPqSlot =
+          spec.computeStartSlotAtEpoch(spec.getForkSchedule().getFork(SpecMilestone.PQ).getEpoch());
+    } else {
+      pqModel = gloasModel;
+      firstPqSlot = UInt64.MAX_VALUE;
+    }
   }
 
   ForkChoiceModel forSlot(final UInt64 slot) {
+    if (slot.isGreaterThanOrEqualTo(firstPqSlot)) {
+      return pqModel;
+    }
     return slot.isGreaterThanOrEqualTo(firstGloasSlot) ? gloasModel : phase0Model;
   }
 
@@ -75,5 +91,6 @@ public class ForkChoiceModelFactory {
   void onPrunedBlocks(final BlockNodeVariantsIndex blockNodeIndex) {
     phase0Model.onPrunedBlocks(blockNodeIndex);
     gloasModel.onPrunedBlocks(blockNodeIndex);
+    pqModel.onPrunedBlocks(blockNodeIndex);
   }
 }

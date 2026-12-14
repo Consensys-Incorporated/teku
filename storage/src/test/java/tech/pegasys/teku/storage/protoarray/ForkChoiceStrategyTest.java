@@ -43,6 +43,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.SpecConfigGloas;
+import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.datastructures.blocks.BlockAndCheckpoints;
 import tech.pegasys.teku.spec.datastructures.blocks.BlockCheckpoints;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
@@ -369,6 +370,35 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
             .getPayloadTimelyThreshold();
 
     assertThat(shouldBuildOnFull(fixture, ForkChoiceNode.createFull(blockRoot))).isTrue();
+
+    fixture
+        .strategy()
+        .onPayloadTimelinessCommitteeVote(blockRoot, ptcPositions(threshold), false, true);
+    assertThat(shouldBuildOnFull(fixture, ForkChoiceNode.createFull(blockRoot))).isTrue();
+
+    fixture
+        .strategy()
+        .onPayloadTimelinessCommitteeVote(blockRoot, IntSet.of(threshold), false, true);
+    assertThat(shouldBuildOnFull(fixture, ForkChoiceNode.createFull(blockRoot))).isFalse();
+  }
+
+  /**
+   * PQ keeps PTC_SIZE_PQ votes per block (8 on minimal, against Gloas's 16), so more than 4 votes
+   * that the payload was late, not more than 8, refuse to build on it.
+   */
+  @Test
+  void shouldBuildOnFull_onPqCountsAgainstHalfOfThePqPtc() {
+    final GloasPayloadDecisionFixture fixture =
+        createGloasPayloadDecisionFixture(TestSpecFactory.createMinimalPq(), true, true);
+    final Bytes32 blockRoot = fixture.block().getRoot();
+    final int threshold =
+        SpecConfigPq.required(fixture.spec().atSlot(fixture.block().getSlot()).getConfig())
+                .getPtcSizePq()
+            / 2;
+    assertThat(threshold)
+        .isLessThan(
+            SpecConfigGloas.required(fixture.spec().atSlot(fixture.block().getSlot()).getConfig())
+                .getPayloadTimelyThreshold());
 
     fixture
         .strategy()
@@ -1993,7 +2023,12 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
 
   private GloasPayloadDecisionFixture createGloasPayloadDecisionFixture(
       final boolean includeFullNode, final boolean fullyValidateFullNode) {
-    final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
+    return createGloasPayloadDecisionFixture(
+        TestSpecFactory.createMinimalGloas(), includeFullNode, fullyValidateFullNode);
+  }
+
+  private GloasPayloadDecisionFixture createGloasPayloadDecisionFixture(
+      final Spec gloasSpec, final boolean includeFullNode, final boolean fullyValidateFullNode) {
     final ChainBuilder chainBuilder = ChainBuilder.create(gloasSpec);
     final SignedBlockAndState genesis = chainBuilder.generateGenesis();
     final SignedBlockAndState block = chainBuilder.generateBlockAtSlot(ONE);

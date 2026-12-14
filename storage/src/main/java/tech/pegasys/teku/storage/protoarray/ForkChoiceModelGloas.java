@@ -517,9 +517,16 @@ class ForkChoiceModelGloas implements ForkChoiceModel {
       return false;
     }
 
-    final boolean payloadIsTimely = payloadTimeliness(protoArray, blockNodeVariants.get(), true);
+    final boolean payloadIsTimely =
+        payloadTimeliness(protoArray, blockNodeVariants.get(), true)
+            && hasPayloadVoteMargin(
+                payloadTimelinessCommitteeVoteTracker.getPayloadPresentVoteCount(blockRoot, true),
+                payloadTimelinessCommitteeVoteTracker.getPayloadPresentVoteCount(blockRoot, false));
     final boolean payloadDataIsAvailable =
-        payloadDataAvailability(protoArray, blockNodeVariants.get(), true);
+        payloadDataAvailability(protoArray, blockNodeVariants.get(), true)
+            && hasPayloadVoteMargin(
+                payloadTimelinessCommitteeVoteTracker.getDataAvailableVoteCount(blockRoot, true),
+                payloadTimelinessCommitteeVoteTracker.getDataAvailableVoteCount(blockRoot, false));
     if (payloadIsTimely && payloadDataIsAvailable) {
       return true;
     }
@@ -542,6 +549,14 @@ class ForkChoiceModelGloas implements ForkChoiceModel {
             fullNode ->
                 fullNode.getExecutionBlockHash().equals(proposerNode.get().getExecutionBlockHash()))
         .orElse(false);
+  }
+
+  /**
+   * Whether the PTC's votes in favor exceed those against by enough to overrule a proposer that
+   * built on the empty payload. Gloas needs no margin; PQ does (has_payload_vote_margin).
+   */
+  protected boolean hasPayloadVoteMargin(final int votesInFavor, final int votesAgainst) {
+    return true;
   }
 
   private boolean payloadTimeliness(
