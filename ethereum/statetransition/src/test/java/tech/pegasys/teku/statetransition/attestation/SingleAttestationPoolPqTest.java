@@ -201,6 +201,20 @@ class SingleAttestationPoolPqTest {
   }
 
   @Test
+  void leavesOutAVoteForItsOwnSlotsBlockWhoseIndexIsNotZero() {
+    // Slot 0 holds the genesis block, so a vote at slot 0 is for its own slot's block, which
+    // get_attestation_participation_flag_indices refuses with index 1
+    final BeaconState state = stateAtSlot(spec, 1);
+    fakeSingles(state, attestationData(state, UInt64.ZERO, UInt64.ONE), COMMITTEE_0, 0)
+        .forEach(this::add);
+    final List<SingleAttestation> valid =
+        fakeSingles(state, attestationData(state, UInt64.ZERO, UInt64.ZERO), COMMITTEE_1, 0);
+    valid.forEach(this::add);
+
+    assertThat(pool.getSingleAttestationsByPriority(state)).containsExactlyElementsOf(valid);
+  }
+
+  @Test
   void packsBlockAttestationsWithinTheSignaturesTheAttesterSlashingsLeave() {
     final Spec limitedSpec = specWithoutXmss(maxSignatures(6));
     final SingleAttestationPoolPq limitedPool = createPool(limitedSpec);

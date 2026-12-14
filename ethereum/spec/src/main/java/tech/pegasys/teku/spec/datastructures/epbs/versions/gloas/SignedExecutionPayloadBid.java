@@ -66,6 +66,14 @@ public class SignedExecutionPayloadBid
     return SszSignatures.xmssSignature(getField1());
   }
 
+  /**
+   * Whether the bid carries a self-build's empty signature: G2_POINT_AT_INFINITY, or from PQ the
+   * all-zero leanXMSS signature.
+   */
+  public boolean hasSelfBuildSignature() {
+    return isXmssSigned() ? getXmssSignature().isEmpty() : getSignature().isInfinity();
+  }
+
   @Override
   public SignedExecutionPayloadBidSchema getSchema() {
     return (SignedExecutionPayloadBidSchema) super.getSchema();

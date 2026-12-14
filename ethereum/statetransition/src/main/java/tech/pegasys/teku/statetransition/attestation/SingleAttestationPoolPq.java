@@ -233,6 +233,14 @@ public class SingleAttestationPoolPq extends AggregatingAttestationPool {
     return getAttestationsForBlock(stateAtBlockSlot, List.of());
   }
 
+  @Override
+  public SszList<Attestation> getAttestationsForBlock(
+      final BeaconState stateAtBlockSlot,
+      final AttestationForkChecker forkChecker,
+      final SszList<AttesterSlashing> attesterSlashings) {
+    return getAttestationsForBlock(stateAtBlockSlot, attesterSlashings);
+  }
+
   /**
    * compute_block_attestations from the pooled single attestations in order of priority, within the
    * signatures that the block's {@code attesterSlashings} leave. Each single attestation is checked
@@ -271,10 +279,18 @@ public class SingleAttestationPoolPq extends AggregatingAttestationPool {
         continue;
       }
       final UInt64 inclusionDelay = blockSlot.minus(data.getSlot());
-      final byte flags =
-          toFlags(
-              accessors.getAttestationParticipationFlagIndices(
-                  state, data, inclusionDelay, parentSlot));
+      final byte flags;
+      try {
+        flags =
+            toFlags(
+                accessors.getAttestationParticipationFlagIndices(
+                    state, data, inclusionDelay, parentSlot));
+      } catch (final IllegalArgumentException e) {
+        // process_attestation would fail too, as for a vote for its own slot's block whose
+        // index is not zero
+        LOG.debug("Leaving out attestation data {}: {}", data, e.getMessage());
+        continue;
+      }
       final boolean currentEpochTarget = data.getTarget().getEpoch().equals(currentEpoch);
       final SszList<?> participation =
           currentEpochTarget

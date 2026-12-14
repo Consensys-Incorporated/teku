@@ -16,6 +16,8 @@ package tech.pegasys.teku.spec.datastructures.blocks.blockbody;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
+import tech.pegasys.teku.infrastructure.ssz.SszVector;
+import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.altair.SyncAggregate;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestation;
@@ -35,6 +37,20 @@ public interface BeaconBlockBodyBuilder {
 
   BeaconBlockBodyBuilder randaoReveal(BLSSignature randaoReveal);
 
+  /** From PQ, the RANDAO reveal is the proposer's VRF proof for the slot. */
+  default Boolean supportsVrfRandaoReveal() {
+    return false;
+  }
+
+  default BeaconBlockBodyBuilder vrfRandaoReveal(final SszVector<SszByteVector> vrfRandaoReveal) {
+    throw new UnsupportedOperationException("Only a PQ block reveals RANDAO with a VRF proof");
+  }
+
+  /** PQ removes eth1 data and deposits (EIP-8015). */
+  default Boolean supportsEth1DataAndDeposits() {
+    return true;
+  }
+
   BeaconBlockBodyBuilder eth1Data(Eth1Data eth1Data);
 
   BeaconBlockBodyBuilder graffiti(Bytes32 graffiti);
@@ -46,6 +62,11 @@ public interface BeaconBlockBodyBuilder {
   BeaconBlockBodyBuilder attesterSlashings(SszList<AttesterSlashing> attesterSlashings);
 
   BeaconBlockBodyBuilder deposits(SszList<Deposit> deposits);
+
+  /** PQ takes voluntary exits as execution requests instead. */
+  default Boolean supportsVoluntaryExits() {
+    return true;
+  }
 
   BeaconBlockBodyBuilder voluntaryExits(SszList<SignedVoluntaryExit> voluntaryExits);
 

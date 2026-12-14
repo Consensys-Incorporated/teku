@@ -71,6 +71,27 @@ class XmssSignedEpbsContainersTest {
   }
 
   @Test
+  void selfBuiltBidTakesTheEmptySignatureOfItsKind() {
+    final SignedExecutionPayloadBidSchema xmssSchema =
+        new SignedExecutionPayloadBidSchema(
+            registry, "SignedExecutionPayloadBidPq", SszXmssSignatureSchema.INSTANCE);
+    final SignedExecutionPayloadBidSchema blsSchema =
+        dataStructureUtil.randomSignedExecutionPayloadBid().getSchema();
+    final ExecutionPayloadBid message = dataStructureUtil.randomExecutionPayloadBid();
+
+    final SignedExecutionPayloadBid xmssSelfBuilt = xmssSchema.createSelfBuilt(message);
+    final SignedExecutionPayloadBid blsSelfBuilt = blsSchema.createSelfBuilt(message);
+
+    assertThat(xmssSelfBuilt.getXmssSignature()).isEqualTo(XmssSignature.empty());
+    assertThat(xmssSelfBuilt.hasSelfBuildSignature()).isTrue();
+    assertThat(blsSelfBuilt.getSignature().isInfinity()).isTrue();
+    assertThat(blsSelfBuilt.hasSelfBuildSignature()).isTrue();
+    assertThat(xmssSchema.create(message, randomXmssSignature()).hasSelfBuildSignature()).isFalse();
+    assertThat(dataStructureUtil.randomSignedExecutionPayloadBid().hasSelfBuildSignature())
+        .isFalse();
+  }
+
+  @Test
   void blsSignedBidIsUnchanged() {
     final SignedExecutionPayloadBid bid = dataStructureUtil.randomSignedExecutionPayloadBid();
     final SignedExecutionPayloadBidSchema schema = bid.getSchema();

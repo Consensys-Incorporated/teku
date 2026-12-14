@@ -27,6 +27,7 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
+import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 import tech.pegasys.teku.storage.client.RecentChainData;
@@ -61,6 +62,18 @@ public abstract class AggregatingAttestationPool implements SlotEventsChannel {
 
   public abstract SszList<Attestation> getAttestationsForBlock(
       BeaconState stateAtBlockSlot, AttestationForkChecker forkChecker);
+
+  /**
+   * The attestations for a block that also carries {@code attesterSlashings}. From PQ, a block's
+   * attestations and attester slashings share one signature limit; before PQ they do not, and the
+   * slashings are ignored.
+   */
+  public SszList<Attestation> getAttestationsForBlock(
+      final BeaconState stateAtBlockSlot,
+      final AttestationForkChecker forkChecker,
+      final SszList<AttesterSlashing> attesterSlashings) {
+    return getAttestationsForBlock(stateAtBlockSlot, forkChecker);
+  }
 
   public abstract Optional<Attestation> createAggregateFor(
       Bytes32 attestationHashTreeRoot, Optional<UInt64> committeeIndex);

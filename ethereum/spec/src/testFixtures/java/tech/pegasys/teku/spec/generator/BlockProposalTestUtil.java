@@ -26,7 +26,6 @@ import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.ssz.SSZ;
 import org.apache.tuweni.units.bigints.UInt256;
 import org.hyperledger.besu.ethereum.rlp.BytesValueRLPOutput;
-import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.ethereum.performance.trackers.BlockProductionPerformance;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes20;
@@ -82,7 +81,6 @@ import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.spec.util.pq.PqTestKeys;
 import tech.pegasys.teku.spec.util.pq.PqTestVrfTrees;
-import tech.pegasys.teku.xmss.XmssSignature;
 
 public class BlockProposalTestUtil {
 
@@ -748,11 +746,7 @@ public class BlockProposalTestUtil {
                 kzgCommitments,
                 executionPayloadProposalData.executionRequests().hashTreeRoot());
     // A self-built bid carries the point at infinity, or from PQ the all-zero XMSS signature
-    return schemaDefinitions.getSignedExecutionPayloadBidSchema().isXmssSigned()
-        ? schemaDefinitions.getSignedExecutionPayloadBidSchema().create(bid, XmssSignature.empty())
-        : schemaDefinitions
-            .getSignedExecutionPayloadBidSchema()
-            .create(bid, BLSSignature.infinity());
+    return schemaDefinitions.getSignedExecutionPayloadBidSchema().createSelfBuilt(bid);
   }
 
   private Boolean isMergeTransitionComplete(final BeaconState state) {

@@ -54,9 +54,25 @@ public class BeaconBlockBodyBuilderPq implements BeaconBlockBodyBuilder {
     this.schema = schema;
   }
 
+  @Override
+  public Boolean supportsVrfRandaoReveal() {
+    return true;
+  }
+
+  @Override
   public BeaconBlockBodyBuilderPq vrfRandaoReveal(final SszVector<SszByteVector> vrfRandaoReveal) {
     this.vrfRandaoReveal = vrfRandaoReveal;
     return this;
+  }
+
+  @Override
+  public Boolean supportsEth1DataAndDeposits() {
+    return false;
+  }
+
+  @Override
+  public Boolean supportsVoluntaryExits() {
+    return false;
   }
 
   @Override
