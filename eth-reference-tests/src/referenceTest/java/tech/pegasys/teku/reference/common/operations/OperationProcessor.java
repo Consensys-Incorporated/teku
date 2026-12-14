@@ -27,6 +27,9 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositR
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPreregistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPreregistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.Deposit;
@@ -88,6 +91,9 @@ public interface OperationProcessor {
       MutableBeaconState state, SignedExecutionPayloadBid executionPayloadBid)
       throws BlockProcessingException;
 
+  void processRandao(MutableBeaconState state, BeaconBlockBody body)
+      throws BlockProcessingException;
+
   void processPayloadAttestation(MutableBeaconState state, PayloadAttestation payloadAttestation)
       throws BlockProcessingException;
 
@@ -95,4 +101,12 @@ public interface OperationProcessor {
       MutableBeaconState state, List<BuilderDepositRequest> depositRequest);
 
   void processBuilderExitRequest(MutableBeaconState state, List<BuilderExitRequest> depositRequest);
+
+  void processValidatorPreregistrationRequest(
+      MutableBeaconState state, List<ValidatorPreregistrationRequest> requests);
+
+  void processBuilderPreregistrationRequest(
+      MutableBeaconState state, List<BuilderPreregistrationRequest> requests);
+
+  void processVoluntaryExitRequest(MutableBeaconState state, List<VoluntaryExitRequest> requests);
 }

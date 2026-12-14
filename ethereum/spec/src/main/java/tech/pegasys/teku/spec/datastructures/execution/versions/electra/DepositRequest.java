@@ -15,6 +15,7 @@ package tech.pegasys.teku.spec.datastructures.execution.versions.electra;
 
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.infrastructure.ssz.containers.Container5;
@@ -67,6 +68,16 @@ public class DepositRequest
 
   public BLSSignature getSignature() {
     return getField3().getSignature();
+  }
+
+  /** The key's bytes as sent, which on PQ may name an XMSS key rather than a BLS one. */
+  public Bytes48 getPubkeyBytes() {
+    return getField0().getBytes();
+  }
+
+  /** The signature's bytes as sent, which on PQ may carry a VRF root rather than a signature. */
+  public Bytes getSignatureBytes() {
+    return getField3().getBytes();
   }
 
   public UInt64 getIndex() {

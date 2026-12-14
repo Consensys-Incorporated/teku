@@ -48,6 +48,7 @@ import tech.pegasys.teku.ethtests.finder.ReferenceTestRoot;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
 import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.reference.common.epoch_processing.EpochOperation;
+import tech.pegasys.teku.reference.common.operations.OperationsTestExecutor;
 import tech.pegasys.teku.reference.phase0.ssz_static.SszTestExecutor;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPqRegistrationRequest;
@@ -83,6 +84,22 @@ public class PqVectors {
 
   /** Suites Teku runs for PQ: a test type starting with one of these runs. */
   private static final List<String> RUNNING_SUITES = List.of("ssz_static/");
+
+  /** The test types outside {@link #RUNNING_SUITES} that run with the common executors. */
+  private static final Set<String> RUNNING_TYPES =
+      Set.of(
+          "operations/attestation",
+          "operations/attester_slashing",
+          "operations/block_header",
+          "operations/builder_deposit_request",
+          "operations/builder_exit_request",
+          "operations/consolidation_request",
+          "operations/deposit_request",
+          "operations/execution_payload_bid",
+          "operations/parent_execution_payload",
+          "operations/proposer_slashing",
+          "operations/withdrawal_request",
+          "operations/withdrawals");
 
   /**
    * Executors for PQ that replace the common ones: for the containers whose schema is a static
@@ -183,6 +200,14 @@ public class PqVectors {
           .put("epoch_processing/preregistration_expiry", epoch(PREREGISTRATION_EXPIRY))
           // PQ's body has no deposits field, but the spec keeps the Deposits type
           .put("ssz_static/Deposits", new SszTestExecutor<>(SchemaDefinitions::getDepositsSchema))
+          .put("operations/randao", OperationsTestExecutor.randao())
+          .put(
+              "operations/validator_preregistration_request",
+              OperationsTestExecutor.validatorPreregistrationRequest())
+          .put(
+              "operations/builder_preregistration_request",
+              OperationsTestExecutor.builderPreregistrationRequest())
+          .put("operations/voluntary_exit_request", OperationsTestExecutor.voluntaryExitRequest())
           .build();
 
   /**
@@ -222,6 +247,7 @@ public class PqVectors {
     checkVectorsCommit(testDefinition);
     final String testType = testDefinition.getTestType();
     if (!TEST_TYPES.containsKey(testType)
+        && !RUNNING_TYPES.contains(testType)
         && (RUNNING_SUITES.stream().noneMatch(testType::startsWith)
             || PENDING_SSZ_TYPES.contains(testType))) {
       throw new TestAbortedException(

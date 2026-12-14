@@ -23,7 +23,10 @@ import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.config.SpecConfigAndParent;
 import tech.pegasys.teku.spec.config.SpecConfigLoader;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
-import tech.pegasys.teku.spec.logic.versions.heze.statetransition.epoch.EpochProcessorHeze;
+import tech.pegasys.teku.spec.logic.versions.pq.block.BlockProcessorPq;
+import tech.pegasys.teku.spec.logic.versions.pq.execution.ExecutionRequestsProcessorPq;
+import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.EpochProcessorPq;
+import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
 import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
@@ -66,15 +69,18 @@ class PqSpecTest {
   }
 
   @Test
-  void pqBuildsOnHeze() {
+  void pqBuildsOnHezesSchemasWithItsOwnLogic() {
     final SpecVersion pq = TestSpecFactory.createMinimalPq().getGenesisSpec();
 
     assertThat(pq.getSchemaDefinitions()).isInstanceOf(SchemaDefinitionsPq.class);
     assertThat(pq.getSchemaDefinitions().toVersionPq()).isPresent();
     assertThat(pq.getSchemaDefinitions().toVersionHeze()).isPresent();
     assertThat(SchemaDefinitionsPq.required(pq.getSchemaDefinitions())).isNotNull();
-    // Heze's epoch processor has the EIP-8365 deposit rule
-    assertThat(pq.getEpochProcessor()).isInstanceOf(EpochProcessorHeze.class);
+    assertThat(pq.getEpochProcessor()).isInstanceOf(EpochProcessorPq.class);
+    assertThat(pq.getBlockProcessor()).isInstanceOf(BlockProcessorPq.class);
+    assertThat(pq.getExecutionRequestsProcessor())
+        .containsInstanceOf(ExecutionRequestsProcessorPq.class);
+    assertThat(pq.getAttestationUtil()).isInstanceOf(AttestationUtilPq.class);
   }
 
   @Test

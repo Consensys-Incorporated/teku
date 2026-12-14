@@ -187,7 +187,7 @@ public class ExecutionPayloadVerifierGloas implements ExecutionPayloadVerifier {
         state, signedEnvelope, signatureVerifier, state.getSlot());
   }
 
-  private boolean verifyExecutionPayloadEnvelopeSignature(
+  protected boolean verifyExecutionPayloadEnvelopeSignature(
       final BeaconState state,
       final SignedExecutionPayloadEnvelope signedEnvelope,
       final BLSSignatureVerifier signatureVerifier,

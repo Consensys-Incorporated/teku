@@ -22,6 +22,7 @@ import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.logic.common.statetransition.blockvalidator.BatchSignatureVerifier;
+import tech.pegasys.teku.xmss.XmssSignatureVerifier;
 
 public class DelegatingSpecConfig implements SpecConfig {
   protected final SpecConfig specConfig;
@@ -503,6 +504,11 @@ public class DelegatingSpecConfig implements SpecConfig {
   @Override
   public BLSSignatureVerifier getBLSSignatureVerifier() {
     return specConfig.getBLSSignatureVerifier();
+  }
+
+  @Override
+  public XmssSignatureVerifier getXmssSignatureVerifier() {
+    return specConfig.getXmssSignatureVerifier();
   }
 
   @Override

@@ -32,33 +32,36 @@ import tech.pegasys.teku.spec.logic.common.util.ProposerPreferencesUtil;
 import tech.pegasys.teku.spec.logic.common.util.SyncCommitteeUtil;
 import tech.pegasys.teku.spec.logic.common.util.ValidatorsUtil;
 import tech.pegasys.teku.spec.logic.common.withdrawals.WithdrawalsHelpers;
-import tech.pegasys.teku.spec.logic.versions.altair.statetransition.epoch.ValidatorStatusFactoryAltair;
 import tech.pegasys.teku.spec.logic.versions.bellatrix.helpers.BellatrixTransitionHelpers;
 import tech.pegasys.teku.spec.logic.versions.capella.operations.validation.OperationValidatorCapella;
 import tech.pegasys.teku.spec.logic.versions.electra.operations.validation.VoluntaryExitValidatorElectra;
 import tech.pegasys.teku.spec.logic.versions.fulu.util.BlindBlockUtilFulu;
 import tech.pegasys.teku.spec.logic.versions.fulu.util.BlockProposalUtilFulu;
-import tech.pegasys.teku.spec.logic.versions.gloas.block.BlockProcessorGloas;
-import tech.pegasys.teku.spec.logic.versions.gloas.execution.ExecutionPayloadVerifierGloas;
-import tech.pegasys.teku.spec.logic.versions.gloas.execution.ExecutionRequestsProcessorGloas;
-import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateAccessorsGloas;
-import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateMutatorsGloas;
-import tech.pegasys.teku.spec.logic.versions.gloas.helpers.MiscHelpersGloas;
-import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
-import tech.pegasys.teku.spec.logic.versions.gloas.operations.OperationSignatureVerifierGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.operations.validation.AttestationDataValidatorGloas;
-import tech.pegasys.teku.spec.logic.versions.gloas.util.AttestationUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.DataColumnSidecarUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.ForkChoiceUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.ProposerPreferencesUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.ValidatorsUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.weaksubjectivity.WeakSubjectivityCalculatorGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.withdrawals.WithdrawalsHelpersGloas;
-import tech.pegasys.teku.spec.logic.versions.heze.statetransition.epoch.EpochProcessorHeze;
+import tech.pegasys.teku.spec.logic.versions.pq.block.BlockProcessorPq;
+import tech.pegasys.teku.spec.logic.versions.pq.execution.ExecutionPayloadVerifierPq;
+import tech.pegasys.teku.spec.logic.versions.pq.execution.ExecutionRequestsProcessorPq;
 import tech.pegasys.teku.spec.logic.versions.pq.forktransition.PqStateUpgrade;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateMutatorsPq;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.PredicatesPq;
+import tech.pegasys.teku.spec.logic.versions.pq.operations.OperationSignatureVerifierPq;
+import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.EpochProcessorPq;
+import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.ValidatorStatusFactoryPq;
+import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 
-// Heze's logic with PQ's config and upgrade, until PQ has its own
+/**
+ * PQ's logic: its helpers, epoch and block processing on Gloas's. Sync committees and light clients
+ * stay until step F7 removes them.
+ */
 public class SpecLogicPq extends AbstractSpecLogic {
   private final Optional<SyncCommitteeUtil> syncCommitteeUtil;
   private final Optional<LightClientUtil> lightClientUtil;
@@ -71,23 +74,23 @@ public class SpecLogicPq extends AbstractSpecLogic {
   private final ProposerPreferencesUtil proposerPreferencesUtil;
 
   private SpecLogicPq(
-      final PredicatesGloas predicates,
-      final MiscHelpersGloas miscHelpers,
-      final BeaconStateAccessorsGloas beaconStateAccessors,
-      final BeaconStateMutatorsGloas beaconStateMutators,
+      final PredicatesPq predicates,
+      final MiscHelpersPq miscHelpers,
+      final BeaconStateAccessorsPq beaconStateAccessors,
+      final BeaconStateMutatorsPq beaconStateMutators,
       final OperationSignatureVerifier operationSignatureVerifier,
       final WeakSubjectivityCalculatorGloas weakSubjectivityCalculator,
       final ValidatorsUtil validatorsUtil,
       final BeaconStateUtil beaconStateUtil,
-      final AttestationUtilGloas attestationUtil,
+      final AttestationUtilPq attestationUtil,
       final OperationValidator operationValidator,
-      final ValidatorStatusFactoryAltair validatorStatusFactory,
-      final EpochProcessorHeze epochProcessor,
+      final ValidatorStatusFactoryPq validatorStatusFactory,
+      final EpochProcessorPq epochProcessor,
       final WithdrawalsHelpersGloas withdrawalsHelpers,
-      final ExecutionRequestsProcessorGloas executionRequestsProcessor,
+      final ExecutionRequestsProcessorPq executionRequestsProcessor,
       final ExecutionRequestsDataCodec executionRequestsDataCodec,
-      final BlockProcessorGloas blockProcessor,
-      final ExecutionPayloadVerifierGloas executionPayloadVerifier,
+      final BlockProcessorPq blockProcessor,
+      final ExecutionPayloadVerifierPq executionPayloadVerifier,
       final ForkChoiceUtil forkChoiceUtil,
       final BlockProposalUtil blockProposalUtil,
       final BlindBlockUtilFulu blindBlockUtil,
@@ -131,17 +134,16 @@ public class SpecLogicPq extends AbstractSpecLogic {
       final SchemaDefinitionsPq schemaDefinitions,
       final TimeProvider timeProvider) {
     // Helpers
-    final PredicatesGloas predicates = new PredicatesGloas(config);
-    final MiscHelpersGloas miscHelpers =
-        new MiscHelpersGloas(config, predicates, schemaDefinitions);
-    final BeaconStateAccessorsGloas beaconStateAccessors =
-        new BeaconStateAccessorsGloas(config, schemaDefinitions, predicates, miscHelpers);
-    final BeaconStateMutatorsGloas beaconStateMutators =
-        new BeaconStateMutatorsGloas(config, miscHelpers, beaconStateAccessors, schemaDefinitions);
+    final PredicatesPq predicates = new PredicatesPq(config);
+    final MiscHelpersPq miscHelpers = new MiscHelpersPq(config, predicates, schemaDefinitions);
+    final BeaconStateAccessorsPq beaconStateAccessors =
+        new BeaconStateAccessorsPq(config, schemaDefinitions, predicates, miscHelpers);
+    final BeaconStateMutatorsPq beaconStateMutators =
+        new BeaconStateMutatorsPq(config, miscHelpers, beaconStateAccessors, schemaDefinitions);
 
     // Operation validation
-    final OperationSignatureVerifierGloas operationSignatureVerifier =
-        new OperationSignatureVerifierGloas(miscHelpers, beaconStateAccessors, predicates);
+    final OperationSignatureVerifierPq operationSignatureVerifier =
+        new OperationSignatureVerifierPq(config, miscHelpers, beaconStateAccessors, predicates);
 
     // Weak subjectivity
     final WeakSubjectivityCalculatorGloas weakSubjectivityCalculator =
@@ -152,8 +154,8 @@ public class SpecLogicPq extends AbstractSpecLogic {
         new ValidatorsUtilGloas(config, miscHelpers, beaconStateAccessors);
     final BeaconStateUtil beaconStateUtil =
         new BeaconStateUtil(config, predicates, miscHelpers, beaconStateAccessors);
-    final AttestationUtilGloas attestationUtil =
-        new AttestationUtilGloas(config, schemaDefinitions, beaconStateAccessors, miscHelpers);
+    final AttestationUtilPq attestationUtil =
+        new AttestationUtilPq(config, schemaDefinitions, beaconStateAccessors, miscHelpers);
     final AttestationDataValidatorGloas attestationDataValidator =
         new AttestationDataValidatorGloas(config, miscHelpers, beaconStateAccessors);
     final VoluntaryExitValidatorElectra voluntaryExitValidator =
@@ -165,16 +167,16 @@ public class SpecLogicPq extends AbstractSpecLogic {
             attestationDataValidator,
             attestationUtil,
             voluntaryExitValidator);
-    final ValidatorStatusFactoryAltair validatorStatusFactory =
-        new ValidatorStatusFactoryAltair(
+    final ValidatorStatusFactoryPq validatorStatusFactory =
+        new ValidatorStatusFactoryPq(
             config,
             beaconStateUtil,
             attestationUtil,
             predicates,
             miscHelpers,
             beaconStateAccessors);
-    final EpochProcessorHeze epochProcessor =
-        new EpochProcessorHeze(
+    final EpochProcessorPq epochProcessor =
+        new EpochProcessorPq(
             config,
             miscHelpers,
             beaconStateAccessors,
@@ -195,8 +197,8 @@ public class SpecLogicPq extends AbstractSpecLogic {
     final WithdrawalsHelpersGloas withdrawalsHelpers =
         new WithdrawalsHelpersGloas(
             schemaDefinitions, miscHelpers, config, predicates, beaconStateMutators);
-    final ExecutionRequestsProcessorGloas executionRequestsProcessor =
-        new ExecutionRequestsProcessorGloas(
+    final ExecutionRequestsProcessorPq executionRequestsProcessor =
+        new ExecutionRequestsProcessorPq(
             schemaDefinitions,
             miscHelpers,
             config,
@@ -204,12 +206,11 @@ public class SpecLogicPq extends AbstractSpecLogic {
             validatorsUtil,
             beaconStateMutators,
             beaconStateAccessors);
-    final BlockProcessorGloas blockProcessor =
-        new BlockProcessorGloas(
+    final BlockProcessorPq blockProcessor =
+        new BlockProcessorPq(
             config,
             predicates,
             miscHelpers,
-            syncCommitteeUtil,
             beaconStateAccessors,
             beaconStateMutators,
             operationSignatureVerifier,
@@ -221,9 +222,9 @@ public class SpecLogicPq extends AbstractSpecLogic {
             withdrawalsHelpers,
             executionRequestsDataCodec,
             executionRequestsProcessor);
-    final ExecutionPayloadVerifierGloas executionPayloadVerifier =
-        new ExecutionPayloadVerifierGloas(
-            miscHelpers, beaconStateAccessors, executionRequestsDataCodec);
+    final ExecutionPayloadVerifierPq executionPayloadVerifier =
+        new ExecutionPayloadVerifierPq(
+            config, miscHelpers, beaconStateAccessors, executionRequestsDataCodec);
     final ForkChoiceUtil forkChoiceUtil =
         new ForkChoiceUtilGloas(
             config,

@@ -35,6 +35,7 @@ import tech.pegasys.teku.spec.config.YamlConfigReader;
 import tech.pegasys.teku.spec.logic.common.statetransition.blockvalidator.BatchSignatureVerifier;
 import tech.pegasys.teku.spec.logic.common.statetransition.blockvalidator.BatchSignatureVerifierImpl;
 import tech.pegasys.teku.spec.networks.Eth2Network;
+import tech.pegasys.teku.xmss.XmssSignatureVerifier;
 
 public class TestDefinition {
 
@@ -123,6 +124,10 @@ public class TestDefinition {
             builder ->
                 builder
                     .blsSignatureVerifier(blsSignatureVerifier)
+                    .xmssSignatureVerifier(
+                        blsSignatureVerificationEnabled
+                            ? XmssSignatureVerifier.LEAN_XMSS
+                            : XmssSignatureVerifier.NOOP)
                     .batchSignatureVerifierSupplier(batchSignatureVerifierSupplier),
             readConfigOverrides(milestone));
   }

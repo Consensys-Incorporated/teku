@@ -16,6 +16,7 @@ package tech.pegasys.teku.spec.datastructures.operations;
 import java.util.List;
 import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.xmss.XmssSignature;
 
 /**
  * Lightweight alternative to the SSZ-backed {@link IndexedAttestation} for internal processing
@@ -34,9 +35,38 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
  * #toSsz(IndexedAttestationSchema)}
  */
 public record IndexedAttestationLight(
-    List<UInt64> attestingIndices, AttestationData data, BLSSignature signature) {
+    List<UInt64> attestingIndices,
+    AttestationData data,
+    BLSSignature signature,
+    List<XmssSignature> xmssSignatures) {
+
+  public IndexedAttestationLight(
+      final List<UInt64> attestingIndices,
+      final AttestationData data,
+      final BLSSignature signature) {
+    this(attestingIndices, data, signature, List.of());
+  }
+
+  /**
+   * An attestation signed by leanXMSS (PQ), with one signature for each attester. The indices must
+   * be in the order of the signatures, which the spec has sorted by validator index. It carries no
+   * BLS signature: {@link #signature()} is the empty one.
+   */
+  public static IndexedAttestationLight xmssSigned(
+      final List<UInt64> attestingIndices,
+      final AttestationData data,
+      final List<XmssSignature> xmssSignatures) {
+    return new IndexedAttestationLight(
+        attestingIndices, data, BLSSignature.empty(), List.copyOf(xmssSignatures));
+  }
 
   public static IndexedAttestationLight fromSsz(final IndexedAttestation sszAttestation) {
+    if (sszAttestation.isXmssSigned()) {
+      return xmssSigned(
+          sszAttestation.getAttestingIndices().asListUnboxed(),
+          sszAttestation.getData(),
+          sszAttestation.getXmssSignatures());
+    }
     return new IndexedAttestationLight(
         sszAttestation.getAttestingIndices().asListUnboxed(),
         sszAttestation.getData(),
@@ -44,6 +74,11 @@ public record IndexedAttestationLight(
   }
 
   public IndexedAttestation toSsz(final IndexedAttestationSchema schema) {
+    if (schema.isXmssSigned()) {
+      // The signatures are in the order of the indices, which xmssSigned() requires to be sorted
+      return schema.create(
+          schema.getAttestingIndicesSchema().of(attestingIndices), data, xmssSignatures);
+    }
     // The SSZ form is used for AttesterSlashing, which is gossiped/stored and validated by
     // peers via is_valid_indexed_attestation; the spec requires indices sorted by validator
     // index. attestingIndices() is not guaranteed sorted internally, so sort here.

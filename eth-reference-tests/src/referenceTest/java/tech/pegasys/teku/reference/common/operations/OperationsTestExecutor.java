@@ -52,6 +52,7 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.electra.Withdraw
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsSchemaGloas;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.Deposit;
@@ -70,6 +71,7 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsCapella;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.statetransition.attestation.PooledAttestation;
 import tech.pegasys.teku.statetransition.attestation.PooledAttestationWithData;
 import tech.pegasys.teku.statetransition.attestation.utils.RewardBasedAttestationSorter;
@@ -105,7 +107,35 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
     EXECUTION_PAYLOAD_BID,
     PAYLOAD_ATTESTATION,
     BUILDER_DEPOSIT_REQUEST,
-    BUILDER_EXIT_REQUEST;
+    BUILDER_EXIT_REQUEST,
+    RANDAO,
+    VALIDATOR_PREREGISTRATION_REQUEST,
+    BUILDER_PREREGISTRATION_REQUEST,
+    VOLUNTARY_EXIT_REQUEST;
+  }
+
+  /** PQ's process_randao, which checks the VRF proof in the block body. */
+  public static TestExecutor randao() {
+    return new OperationsTestExecutor<>("body.ssz_snappy", Operation.RANDAO);
+  }
+
+  /** PQ's process_validator_preregistration_request. */
+  public static TestExecutor validatorPreregistrationRequest() {
+    return new OperationsTestExecutor<>(
+        "validator_preregistration_request.ssz_snappy",
+        Operation.VALIDATOR_PREREGISTRATION_REQUEST);
+  }
+
+  /** PQ's process_builder_preregistration_request. */
+  public static TestExecutor builderPreregistrationRequest() {
+    return new OperationsTestExecutor<>(
+        "builder_preregistration_request.ssz_snappy", Operation.BUILDER_PREREGISTRATION_REQUEST);
+  }
+
+  /** PQ's process_voluntary_exit_request. */
+  public static TestExecutor voluntaryExitRequest() {
+    return new OperationsTestExecutor<>(
+        "voluntary_exit_request.ssz_snappy", Operation.VOLUNTARY_EXIT_REQUEST);
   }
 
   public static final ImmutableMap<String, TestExecutor> OPERATIONS_TEST_TYPES =
@@ -231,7 +261,7 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
   private void initProgressiveBalances(
       final TestDefinition testDefinition, final BeaconState state) {
     final Spec spec = testDefinition.getSpec();
-    spec.atSlot(state.getSlot())
+    spec.forMilestone(testDefinition.getMilestone())
         .getEpochProcessor()
         .initProgressiveTotalBalancesIfRequired(state, calculateTotalBalances(spec, state));
   }
@@ -244,7 +274,7 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
       final TestDefinition testDefinition, final BeaconState result)
       throws SlotProcessingException, EpochProcessingException {
     final Spec spec = testDefinition.getSpec();
-    if (shouldSkipProgressiveBalancesVerification(spec, result)) {
+    if (shouldSkipProgressiveBalancesVerification(testDefinition, result)) {
       // Skip verification if progressive balances are not used
       return;
     }
@@ -257,9 +287,12 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
   }
 
   private boolean shouldSkipProgressiveBalancesVerification(
-      final Spec spec, final BeaconState state) {
-    if (spec.atSlot(state.getSlot()).getMilestone() == SpecMilestone.PHASE0) {
-      // Progressive balances not used in Phase0
+      final TestDefinition testDefinition, final BeaconState state) {
+    final Spec spec = testDefinition.getSpec();
+    // The test's fork, which a vector may schedule after the state's epoch
+    final SpecMilestone milestone = testDefinition.getMilestone();
+    if (milestone == SpecMilestone.PHASE0 || milestone == SpecMilestone.PQ) {
+      // Progressive balances not used in Phase0, nor in PQ, whose totals follow its attesting sets
       return true;
     }
 
@@ -348,7 +381,11 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
         final BeaconState preState = state.commitChanges();
         processor.processAttestation(state, attestation);
 
-        verifyRewardBasedAttestationSorter(testDefinition.getSpec(), preState, state, attestation);
+        // PQ's attestation pool sorts by PQ's rewards, which step H of the PQ plan adds
+        if (testDefinition.getMilestone() != SpecMilestone.PQ) {
+          verifyRewardBasedAttestationSorter(
+              testDefinition.getSpec(), preState, state, attestation);
+        }
       }
       case SYNC_AGGREGATE -> {
         final SyncAggregate syncAggregate =
@@ -407,6 +444,41 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
       case BUILDER_DEPOSIT_REQUEST ->
           processBuilderDepositRequest(testDefinition, state, processor);
       case BUILDER_EXIT_REQUEST -> processBuilderExitRequest(testDefinition, state, processor);
+      // A request file holds one fixed-size request, which is also the SSZ of a list of it
+      case VALIDATOR_PREREGISTRATION_REQUEST ->
+          processor.processValidatorPreregistrationRequest(
+              state,
+              loadSsz(
+                      testDefinition,
+                      dataFileName,
+                      pqExecutionRequestsSchema(testDefinition)
+                          .getValidatorPreregistrationRequestsSchema())
+                  .asList());
+      case BUILDER_PREREGISTRATION_REQUEST ->
+          processor.processBuilderPreregistrationRequest(
+              state,
+              loadSsz(
+                      testDefinition,
+                      dataFileName,
+                      pqExecutionRequestsSchema(testDefinition)
+                          .getBuilderPreregistrationRequestsSchema())
+                  .asList());
+      case VOLUNTARY_EXIT_REQUEST ->
+          processor.processVoluntaryExitRequest(
+              state,
+              loadSsz(
+                      testDefinition,
+                      dataFileName,
+                      pqExecutionRequestsSchema(testDefinition).getVoluntaryExitRequestsSchema())
+                  .asList());
+      case RANDAO -> {
+        final BeaconBlockBody body =
+            loadSsz(
+                testDefinition,
+                dataFileName,
+                schemaDefinitions(testDefinition).getBeaconBlockBodySchema());
+        processor.processRandao(state, body);
+      }
       default ->
           throw new UnsupportedOperationException(
               "Operation " + operation + " not implemented in OperationTestExecutor");
@@ -491,11 +563,18 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
       final TestDefinition testDefinition,
       final MutableBeaconState state,
       final OperationProcessor processor) {
+    final SchemaDefinitions schemaDefinitions = schemaDefinitions(testDefinition);
     final SszListSchema<BuilderDepositRequest, ?> builderDepositRequestsSchema =
-        ExecutionRequestsSchemaGloas.required(
-                SchemaDefinitionsGloas.required(schemaDefinitions(testDefinition))
-                    .getExecutionRequestsSchema())
-            .getBuilderDepositRequestsSchema();
+        schemaDefinitions
+            .toVersionPq()
+            .<SszListSchema<BuilderDepositRequest, ?>>map(
+                pq -> pq.getExecutionRequestsSchemaPq().getBuilderDepositRequestsSchema())
+            .orElseGet(
+                () ->
+                    ExecutionRequestsSchemaGloas.required(
+                            SchemaDefinitionsGloas.required(schemaDefinitions)
+                                .getExecutionRequestsSchema())
+                        .getBuilderDepositRequestsSchema());
     final SszList<BuilderDepositRequest> builderDepositRequests =
         loadSsz(testDefinition, dataFileName, builderDepositRequestsSchema);
     processor.processBuilderDepositRequest(state, builderDepositRequests.asList());
@@ -505,14 +584,26 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
       final TestDefinition testDefinition,
       final MutableBeaconState state,
       final OperationProcessor processor) {
+    final SchemaDefinitions schemaDefinitions = schemaDefinitions(testDefinition);
     final SszListSchema<BuilderExitRequest, ?> builderExitRequestsSchema =
-        ExecutionRequestsSchemaGloas.required(
-                SchemaDefinitionsGloas.required(schemaDefinitions(testDefinition))
-                    .getExecutionRequestsSchema())
-            .getBuilderExitRequestsSchema();
+        schemaDefinitions
+            .toVersionPq()
+            .<SszListSchema<BuilderExitRequest, ?>>map(
+                pq -> pq.getExecutionRequestsSchemaPq().getBuilderExitRequestsSchema())
+            .orElseGet(
+                () ->
+                    ExecutionRequestsSchemaGloas.required(
+                            SchemaDefinitionsGloas.required(schemaDefinitions)
+                                .getExecutionRequestsSchema())
+                        .getBuilderExitRequestsSchema());
     final SszList<BuilderExitRequest> builderExitRequests =
         loadSsz(testDefinition, dataFileName, builderExitRequestsSchema);
     processor.processBuilderExitRequest(state, builderExitRequests.asList());
+  }
+
+  private ExecutionRequestsSchemaPq pqExecutionRequestsSchema(final TestDefinition testDefinition) {
+    return SchemaDefinitionsPq.required(schemaDefinitions(testDefinition))
+        .getExecutionRequestsSchemaPq();
   }
 
   private SignedVoluntaryExit loadVoluntaryExit(final TestDefinition testDefinition) {
@@ -520,7 +611,14 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
   }
 
   private ProposerSlashing loadProposerSlashing(final TestDefinition testDefinition) {
-    return loadSsz(testDefinition, dataFileName, ProposerSlashing.SSZ_SCHEMA);
+    // The body's schema decides whether the headers are signed with BLS or, from PQ, XMSS
+    return loadSsz(
+        testDefinition,
+        dataFileName,
+        schemaDefinitions(testDefinition)
+            .getBeaconBlockBodySchema()
+            .getProposerSlashingsSchema()
+            .getElementSchema());
   }
 
   private AttesterSlashing loadAttesterSlashing(final TestDefinition testDefinition) {
@@ -591,7 +689,11 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
           EXECUTION_PAYLOAD_BID,
           PAYLOAD_ATTESTATION,
           BUILDER_DEPOSIT_REQUEST,
-          BUILDER_EXIT_REQUEST -> {}
+          BUILDER_EXIT_REQUEST,
+          RANDAO,
+          VALIDATOR_PREREGISTRATION_REQUEST,
+          BUILDER_PREREGISTRATION_REQUEST,
+          VOLUNTARY_EXIT_REQUEST -> {}
     }
   }
 

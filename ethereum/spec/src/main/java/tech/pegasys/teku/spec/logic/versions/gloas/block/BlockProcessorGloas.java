@@ -151,12 +151,19 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
     }
 
     // Parent was FULL -- verify the bid commitment and apply the payload
-    if (!miscHelpersGloas.isExecutionRequestsRootMatchingLatestBid(stateGloas, requests)) {
+    verifyParentExecutionRequestsCommitment(stateGloas, requests);
+    safelyProcess(
+        () -> applyParentExecutionPayload(stateGloas, requests, validatorExitContextSupplier));
+  }
+
+  /** Checks that the requests of a FULL parent match the root its bid committed to. */
+  protected void verifyParentExecutionRequestsCommitment(
+      final MutableBeaconStateGloas state, final ExecutionRequests requests)
+      throws BlockProcessingException {
+    if (!miscHelpersGloas.isExecutionRequestsRootMatchingLatestBid(state, requests)) {
       throw new BlockProcessingException(
           "The execution requests root in the latest committed bid does not match the parent execution requests in the block");
     }
-    safelyProcess(
-        () -> applyParentExecutionPayload(stateGloas, requests, validatorExitContextSupplier));
   }
 
   // apply_parent_execution_payload
@@ -164,8 +171,6 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
       final MutableBeaconStateGloas state,
       final ExecutionRequests requests,
       final Supplier<ValidatorExitContext> validatorExitContextSupplier) {
-    final ExecutionRequestsGloas requestsGloas = ExecutionRequestsGloas.required(requests);
-
     final ExecutionPayloadBid parentBid = state.getLatestExecutionPayloadBid();
     final UInt64 parentSlot = state.getLatestBlockHeader().getSlot();
     final UInt64 parentEpoch = miscHelpers.computeEpochAtSlot(parentSlot);
@@ -195,6 +200,22 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
 
     // Process execution requests from parent's payload. The execution requests are processed at
     // state.slot (child's slot), not the parent's slot.
+    processParentExecutionRequests(state, requests, validatorExitContextSupplier);
+
+    // Update parent payload availability and latest block hash
+    state.setExecutionPayloadAvailability(
+        state
+            .getExecutionPayloadAvailability()
+            .withBit(parentSlot.mod(specConfig.getSlotsPerHistoricalRoot()).intValue()));
+    state.setLatestBlockHash(parentBid.getBlockHash());
+  }
+
+  /** The requests part of {@code apply_parent_execution_payload}. */
+  protected void processParentExecutionRequests(
+      final MutableBeaconStateGloas state,
+      final ExecutionRequests requests,
+      final Supplier<ValidatorExitContext> validatorExitContextSupplier) {
+    final ExecutionRequestsGloas requestsGloas = ExecutionRequestsGloas.required(requests);
     final long startTimeMillis = System.currentTimeMillis();
     LOG.debug("Starting processing {} deposit requests", requests.getDeposits().size());
     executionRequestsProcessorGloas.processDepositRequests(state, requests.getDeposits());
@@ -212,13 +233,6 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
         state, requestsGloas.getBuilderDeposits());
     executionRequestsProcessorGloas.processBuilderExitRequests(
         state, requestsGloas.getBuilderExits());
-
-    // Update parent payload availability and latest block hash
-    state.setExecutionPayloadAvailability(
-        state
-            .getExecutionPayloadAvailability()
-            .withBit(parentSlot.mod(specConfig.getSlotsPerHistoricalRoot()).intValue()));
-    state.setLatestBlockHash(parentBid.getBlockHash());
   }
 
   // process_withdrawals with only state as a parameter
@@ -248,9 +262,8 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
       if (!amount.isZero()) {
         throw new BlockProcessingException("Amount must be zero for self-build blocks");
       }
-      if (!signedBid.getSignature().isInfinity()) {
-        throw new BlockProcessingException(
-            "Signature must be G2_POINT_AT_INFINITY for self-builds");
+      if (!isEmptySelfBuildBidSignature(signedBid)) {
+        throw new BlockProcessingException("Signature must be empty for self-builds");
       }
     } else {
       // Verify that the builder is active
@@ -330,6 +343,11 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
 
     // Cache the execution payload bid
     stateGloas.setLatestExecutionPayloadBid(bid);
+  }
+
+  /** A self-built bid carries no signature: G2_POINT_AT_INFINITY. */
+  protected boolean isEmptySelfBuildBidSignature(final SignedExecutionPayloadBid signedBid) {
+    return signedBid.getSignature().isInfinity();
   }
 
   @Override

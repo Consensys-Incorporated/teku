@@ -38,6 +38,7 @@ import tech.pegasys.teku.spec.config.SpecConfigPhase0;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.logic.common.statetransition.blockvalidator.BatchSignatureVerifier;
 import tech.pegasys.teku.spec.logic.common.statetransition.blockvalidator.BatchSignatureVerifierImpl;
+import tech.pegasys.teku.xmss.XmssSignatureVerifier;
 
 @SuppressWarnings({"UnusedReturnValue", "unused"})
 public class SpecConfigBuilder {
@@ -172,6 +173,7 @@ public class SpecConfigBuilder {
   private BLSSignatureVerifier blsSignatureVerifier = BLSSignatureVerifier.SIMPLE;
   private Supplier<BatchSignatureVerifier> batchSignatureVerifierSupplier =
       BatchSignatureVerifierImpl::new;
+  private XmssSignatureVerifier xmssSignatureVerifier = XmssSignatureVerifier.LEAN_XMSS;
 
   private UInt64 maxPerEpochActivationExitChurnLimit = UInt64.valueOf(256000000000L);
 
@@ -337,6 +339,7 @@ public class SpecConfigBuilder {
                 proposerReorgCutoffBps,
                 blsSignatureVerifier,
                 batchSignatureVerifierSupplier,
+                xmssSignatureVerifier,
                 altairForkVersion,
                 altairForkEpoch,
                 bellatrixForkVersion,
@@ -1078,6 +1081,12 @@ public class SpecConfigBuilder {
 
   public SpecConfigBuilder blsSignatureVerifier(final BLSSignatureVerifier blsSignatureVerifier) {
     this.blsSignatureVerifier = blsSignatureVerifier;
+    return this;
+  }
+
+  public SpecConfigBuilder xmssSignatureVerifier(
+      final XmssSignatureVerifier xmssSignatureVerifier) {
+    this.xmssSignatureVerifier = xmssSignatureVerifier;
     return this;
   }
 

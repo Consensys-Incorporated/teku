@@ -19,6 +19,7 @@ import java.util.function.Supplier;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockSummary;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
@@ -34,6 +35,9 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositR
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPreregistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPreregistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.Deposit;
@@ -41,28 +45,40 @@ import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.SignedBlsToExecutionChange;
 import tech.pegasys.teku.spec.datastructures.operations.SignedVoluntaryExit;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
+import tech.pegasys.teku.spec.logic.common.block.BlockProcessor;
+import tech.pegasys.teku.spec.logic.common.execution.ExecutionRequestsProcessor;
 import tech.pegasys.teku.spec.logic.common.helpers.BeaconStateMutators.ValidatorExitContext;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.BlockProcessingException;
 import tech.pegasys.teku.spec.logic.versions.bellatrix.block.OptimisticExecutionPayloadExecutor;
+import tech.pegasys.teku.spec.logic.versions.pq.block.BlockProcessorPq;
+import tech.pegasys.teku.spec.logic.versions.pq.execution.ExecutionRequestsProcessorPq;
 
 public class DefaultOperationProcessor implements OperationProcessor {
 
-  private final Spec spec;
+  // The vectors run the test fork's functions, whatever fork the schedule gives the state's slot:
+  // a vector may schedule its fork after the state's epoch to test what came before the upgrade
+  private final SpecVersion specVersion;
   private final BeaconBlockBodySchema<?> beaconBlockBodySchema;
 
   public DefaultOperationProcessor(final TestDefinition testDefinition) {
-    this.spec = testDefinition.getSpec();
-    this.beaconBlockBodySchema =
-        spec.forMilestone(testDefinition.getMilestone())
-            .getSchemaDefinitions()
-            .getBeaconBlockBodySchema();
+    final Spec spec = testDefinition.getSpec();
+    this.specVersion = spec.forMilestone(testDefinition.getMilestone());
+    this.beaconBlockBodySchema = specVersion.getSchemaDefinitions().getBeaconBlockBodySchema();
+  }
+
+  private BlockProcessor blockProcessor() {
+    return specVersion.getBlockProcessor();
+  }
+
+  private ExecutionRequestsProcessor executionRequestsProcessor() {
+    return specVersion.getExecutionRequestsProcessor().orElseThrow();
   }
 
   @Override
   public void processAttesterSlashing(
       final MutableBeaconState state, final AttesterSlashing attesterSlashings)
       throws BlockProcessingException {
-    spec.getBlockProcessor(state.getSlot())
+    blockProcessor()
         .processAttesterSlashings(
             state, beaconBlockBodySchema.getAttesterSlashingsSchema().of(attesterSlashings));
   }
@@ -71,7 +87,7 @@ public class DefaultOperationProcessor implements OperationProcessor {
   public void processProposerSlashing(
       final MutableBeaconState state, final ProposerSlashing proposerSlashing)
       throws BlockProcessingException {
-    spec.getBlockProcessor(state.getSlot())
+    blockProcessor()
         .processProposerSlashings(
             state,
             beaconBlockBodySchema.getProposerSlashingsSchema().of(proposerSlashing),
@@ -82,21 +98,20 @@ public class DefaultOperationProcessor implements OperationProcessor {
   public void processBlockHeader(
       final MutableBeaconState state, final BeaconBlockSummary blockHeader)
       throws BlockProcessingException {
-    spec.getBlockProcessor(state.getSlot()).processBlockHeader(state, blockHeader);
+    blockProcessor().processBlockHeader(state, blockHeader);
   }
 
   @Override
   public void processDeposit(final MutableBeaconState state, final Deposit deposit)
       throws BlockProcessingException {
-    spec.getBlockProcessor(state.getSlot())
-        .processDeposits(state, beaconBlockBodySchema.getDepositsSchema().of(deposit));
+    blockProcessor().processDeposits(state, beaconBlockBodySchema.getDepositsSchema().of(deposit));
   }
 
   @Override
   public void processVoluntaryExit(
       final MutableBeaconState state, final SignedVoluntaryExit voluntaryExit)
       throws BlockProcessingException {
-    spec.getBlockProcessor(state.getSlot())
+    blockProcessor()
         .processVoluntaryExits(
             state,
             beaconBlockBodySchema.getVoluntaryExitsSchema().of(voluntaryExit),
@@ -106,7 +121,7 @@ public class DefaultOperationProcessor implements OperationProcessor {
   @Override
   public void processAttestation(final MutableBeaconState state, final Attestation attestation)
       throws BlockProcessingException {
-    spec.getBlockProcessor(state.getSlot())
+    blockProcessor()
         .processAttestations(
             state,
             beaconBlockBodySchema.getAttestationsSchema().of(attestation),
@@ -116,8 +131,7 @@ public class DefaultOperationProcessor implements OperationProcessor {
   @Override
   public void processSyncCommittee(final MutableBeaconState state, final SyncAggregate aggregate)
       throws BlockProcessingException {
-    spec.getBlockProcessor(state.getSlot())
-        .processSyncAggregate(state, aggregate, BLSSignatureVerifier.SIMPLE);
+    blockProcessor().processSyncAggregate(state, aggregate, BLSSignatureVerifier.SIMPLE);
   }
 
   @Override
@@ -126,15 +140,14 @@ public class DefaultOperationProcessor implements OperationProcessor {
       final BeaconBlockBody beaconBlockBody,
       final Optional<? extends OptimisticExecutionPayloadExecutor> payloadExecutor)
       throws BlockProcessingException {
-    spec.getBlockProcessor(state.getSlot())
-        .processExecutionPayload(state, beaconBlockBody, payloadExecutor);
+    blockProcessor().processExecutionPayload(state, beaconBlockBody, payloadExecutor);
   }
 
   @Override
   public void processBlsToExecutionChange(
       final MutableBeaconState state, final SignedBlsToExecutionChange blsToExecutionChange)
       throws BlockProcessingException {
-    spec.getBlockProcessor(state.getSlot())
+    blockProcessor()
         .processBlsToExecutionChanges(
             state,
             BeaconBlockBodySchemaCapella.required(beaconBlockBodySchema)
@@ -146,32 +159,28 @@ public class DefaultOperationProcessor implements OperationProcessor {
   public void processWithdrawals(
       final MutableBeaconState state, final Optional<ExecutionPayloadSummary> payloadSummary)
       throws BlockProcessingException {
-    spec.getBlockProcessor(state.getSlot()).processWithdrawals(state, payloadSummary);
+    blockProcessor().processWithdrawals(state, payloadSummary);
   }
 
   @Override
   public void processDepositRequest(
       final MutableBeaconState state, final List<DepositRequest> depositRequests) {
-    spec.getExecutionRequestsProcessor(state.getSlot())
-        .processDepositRequests(state, depositRequests);
+    executionRequestsProcessor().processDepositRequests(state, depositRequests);
   }
 
   @Override
   public void processWithdrawalRequest(
       final MutableBeaconState state, final List<WithdrawalRequest> withdrawalRequests) {
     final Supplier<ValidatorExitContext> validatorExitContextSupplier =
-        spec.atSlot(state.getSlot())
-            .beaconStateMutators()
-            .createValidatorExitContextSupplier(state);
-    spec.getExecutionRequestsProcessor(state.getSlot())
+        specVersion.beaconStateMutators().createValidatorExitContextSupplier(state);
+    executionRequestsProcessor()
         .processWithdrawalRequests(state, withdrawalRequests, validatorExitContextSupplier);
   }
 
   @Override
   public void processConsolidationRequests(
       final MutableBeaconState state, final List<ConsolidationRequest> consolidationRequests) {
-    spec.getExecutionRequestsProcessor(state.getSlot())
-        .processConsolidationRequests(state, consolidationRequests);
+    executionRequestsProcessor().processConsolidationRequests(state, consolidationRequests);
   }
 
   @Override
@@ -179,10 +188,8 @@ public class DefaultOperationProcessor implements OperationProcessor {
       final MutableBeaconState state, final BeaconBlock beaconBlock)
       throws BlockProcessingException {
     final Supplier<ValidatorExitContext> validatorExitContextSupplier =
-        spec.atSlot(state.getSlot())
-            .beaconStateMutators()
-            .createValidatorExitContextSupplier(state);
-    spec.getBlockProcessor(state.getSlot())
+        specVersion.beaconStateMutators().createValidatorExitContextSupplier(state);
+    blockProcessor()
         .processParentExecutionPayload(state, beaconBlock, validatorExitContextSupplier);
   }
 
@@ -190,15 +197,23 @@ public class DefaultOperationProcessor implements OperationProcessor {
   public void processExecutionPayloadBid(
       final MutableBeaconState state, final SignedExecutionPayloadBid signedBid)
       throws BlockProcessingException {
-    spec.getBlockProcessor(signedBid.getMessage().getSlot())
-        .processExecutionPayloadBid(state, signedBid);
+    blockProcessor().processExecutionPayloadBid(state, signedBid);
+  }
+
+  @Override
+  public void processRandao(final MutableBeaconState state, final BeaconBlockBody body)
+      throws BlockProcessingException {
+    if (!(blockProcessor() instanceof BlockProcessorPq blockProcessor)) {
+      throw new UnsupportedOperationException("Only PQ's RANDAO is tested on its own");
+    }
+    blockProcessor.processRandao(state, body);
   }
 
   @Override
   public void processPayloadAttestation(
       final MutableBeaconState state, final PayloadAttestation payloadAttestation)
       throws BlockProcessingException {
-    spec.getBlockProcessor(state.getSlot())
+    blockProcessor()
         .processPayloadAttestations(
             state,
             BeaconBlockBodySchemaGloas.required(beaconBlockBodySchema)
@@ -209,14 +224,41 @@ public class DefaultOperationProcessor implements OperationProcessor {
   @Override
   public void processBuilderDepositRequest(
       final MutableBeaconState state, final List<BuilderDepositRequest> builderDepositRequests) {
-    spec.getExecutionRequestsProcessor(state.getSlot())
-        .processBuilderDepositRequests(state, builderDepositRequests);
+    executionRequestsProcessor().processBuilderDepositRequests(state, builderDepositRequests);
   }
 
   @Override
   public void processBuilderExitRequest(
       final MutableBeaconState state, final List<BuilderExitRequest> builderExitRequests) {
-    spec.getExecutionRequestsProcessor(state.getSlot())
-        .processBuilderExitRequests(state, builderExitRequests);
+    executionRequestsProcessor().processBuilderExitRequests(state, builderExitRequests);
+  }
+
+  @Override
+  public void processValidatorPreregistrationRequest(
+      final MutableBeaconState state, final List<ValidatorPreregistrationRequest> requests) {
+    pqExecutionRequestsProcessor().processValidatorPreregistrationRequests(state, requests);
+  }
+
+  @Override
+  public void processBuilderPreregistrationRequest(
+      final MutableBeaconState state, final List<BuilderPreregistrationRequest> requests) {
+    pqExecutionRequestsProcessor().processBuilderPreregistrationRequests(state, requests);
+  }
+
+  @Override
+  public void processVoluntaryExitRequest(
+      final MutableBeaconState state, final List<VoluntaryExitRequest> requests) {
+    final Supplier<ValidatorExitContext> validatorExitContextSupplier =
+        specVersion.beaconStateMutators().createValidatorExitContextSupplier(state);
+    pqExecutionRequestsProcessor()
+        .processVoluntaryExitRequests(state, requests, validatorExitContextSupplier);
+  }
+
+  private ExecutionRequestsProcessorPq pqExecutionRequestsProcessor() {
+    if (!(executionRequestsProcessor() instanceof ExecutionRequestsProcessorPq processor)) {
+      throw new UnsupportedOperationException(
+          "Preregistration and voluntary exit requests are PQ's");
+    }
+    return processor;
   }
 }

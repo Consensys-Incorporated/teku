@@ -33,12 +33,16 @@ import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.WITHDRAWAL_REQ
 import java.util.ArrayList;
 import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
+import tech.pegasys.teku.infrastructure.ssz.SszContainer;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema10;
 import tech.pegasys.teku.infrastructure.ssz.schema.ProgressiveSchemaUtils;
+import tech.pegasys.teku.infrastructure.ssz.schema.SszContainerSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveListSchema;
+import tech.pegasys.teku.infrastructure.ssz.schema.impl.AbstractSszContainerSchema.NamedSchema;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsSchema;
@@ -71,6 +75,11 @@ public class ExecutionRequestsSchemaPq
 
   private static final int FIELD_COUNT = ExecutionRequestsFieldsPq.values().length;
   private static final boolean[] ACTIVE_FIELDS = ProgressiveSchemaUtils.allActive(FIELD_COUNT);
+
+  /** The fields of Heze's {@code ExecutionRequests}, which PQ's first fields are. */
+  private static final int PRE_FORK_FIELD_COUNT = 7;
+
+  private final SszContainerSchema<SszContainer> preForkSchema;
 
   public static ExecutionRequestsSchemaPq required(final ExecutionRequestsSchema<?> schema) {
     checkArgument(
@@ -138,6 +147,28 @@ public class ExecutionRequestsSchemaPq
             SszProgressiveListSchema.create(
                 VoluntaryExitRequest.SSZ_SCHEMA,
                 specConfig.getMaxVoluntaryExitRequestsPerPayload())));
+    final List<NamedSchema<?>> preForkFields = new ArrayList<>(PRE_FORK_FIELD_COUNT);
+    for (int i = 0; i < PRE_FORK_FIELD_COUNT; i++) {
+      preForkFields.add(NamedSchema.of(getFieldNames().get(i), getChildSchema(i)));
+    }
+    this.preForkSchema =
+        SszContainerSchema.createProgressive(
+            "HezeExecutionRequests",
+            ProgressiveSchemaUtils.allActive(PRE_FORK_FIELD_COUNT),
+            preForkFields);
+  }
+
+  /**
+   * The spec's {@code compute_pre_fork_execution_requests_root}: the root of the requests as Heze's
+   * {@code ExecutionRequests}, the progressive container of the first seven fields. The bid of a
+   * full parent from before the upgrade commits to it.
+   */
+  public Bytes32 computePreForkRoot(final ExecutionRequestsPq requests) {
+    final List<SszData> fields = new ArrayList<>(PRE_FORK_FIELD_COUNT);
+    for (int i = 0; i < PRE_FORK_FIELD_COUNT; i++) {
+      fields.add(requests.get(i));
+    }
+    return preForkSchema.createTreeFromFieldValues(fields).hashTreeRoot();
   }
 
   /** The requests with no entries, the spec's {@code ExecutionRequests()}. */
