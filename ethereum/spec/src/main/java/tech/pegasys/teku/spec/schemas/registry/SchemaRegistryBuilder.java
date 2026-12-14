@@ -238,6 +238,7 @@ import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.ExecutionPayl
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.metadata.versions.altair.MetadataMessageSchemaAltair;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.metadata.versions.fulu.MetadataMessageSchemaFulu;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.metadata.versions.phase0.MetadataMessageSchemaPhase0;
+import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.metadata.versions.pq.MetadataMessageSchemaPq;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.status.versions.fulu.StatusMessageSchemaFulu;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.status.versions.phase0.StatusMessageSchemaPhase0;
 import tech.pegasys.teku.spec.datastructures.operations.AggregateAndProof.AggregateAndProofSchema;
@@ -1305,6 +1306,8 @@ public class SchemaRegistryBuilder {
                 new MetadataMessageSchemaAltair(specConfig.getNetworkingConfig()))
         .withCreator(
             FULU, (registry, specConfig, schemaName) -> new MetadataMessageSchemaFulu(specConfig))
+        .withCreator(
+            PQ, (registry, specConfig, schemaName) -> new MetadataMessageSchemaPq(specConfig))
         .build();
   }
 

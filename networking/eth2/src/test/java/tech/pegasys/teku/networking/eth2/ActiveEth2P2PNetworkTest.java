@@ -15,6 +15,7 @@ package tech.pegasys.teku.networking.eth2;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -336,6 +337,22 @@ public class ActiveEth2P2PNetworkTest {
 
     assertThat(subnetsCaptor.getAllValues().size()).isEqualTo(1);
     assertThat(subnetsCaptor.getValue()).containsExactly(1);
+  }
+
+  @Test
+  public void subscribeToSyncCommitteeSubnetId_shouldBeIgnoredOnPq() {
+    spec = TestSpecFactory.createMinimalPq();
+    storageSystem = InMemoryStorageSystemBuilder.buildDefault(spec);
+    recentChainData = storageSystem.recentChainData();
+    genesis = storageSystem.chainUpdater().initializeGenesis();
+    network = createNetwork();
+    assertThat(network.start()).isCompleted();
+
+    network.subscribeToSyncCommitteeSubnetId(1);
+
+    verify(gossipForkManager, never()).subscribeToSyncCommitteeSubnetId(anyInt());
+    verify(discoveryNetwork, never()).setSyncCommitteeSubnetSubscriptions(any());
+    assertThat(syncCommitteeSubnetService.getSubnets()).isEmpty();
   }
 
   @Test

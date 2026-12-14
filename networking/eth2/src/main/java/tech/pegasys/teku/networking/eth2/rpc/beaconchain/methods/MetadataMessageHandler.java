@@ -50,6 +50,7 @@ public class MetadataMessageHandler
           case 1 -> SpecMilestone.PHASE0;
           case 2 -> SpecMilestone.ALTAIR;
           case 3 -> SpecMilestone.FULU;
+          case 4 -> SpecMilestone.PQ;
           default ->
               throw new IllegalStateException("Unexpected protocol version: " + protocolVersion);
         };

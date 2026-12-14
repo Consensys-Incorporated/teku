@@ -812,6 +812,27 @@ public class BeaconChainMethods {
     final List<SingleProtocolEth2RpcMethod<EmptyMessage, MetadataMessage>> versionedMethods =
         new ArrayList<>();
 
+    if (spec.isMilestoneSupported(SpecMilestone.PQ)) {
+      final SszSchema<MetadataMessage> pqMetadataSchema =
+          SszSchema.as(
+              MetadataMessage.class,
+              spec.forMilestone(SpecMilestone.PQ)
+                  .getSchemaDefinitions()
+                  .getMetadataMessageSchema());
+      final SingleProtocolEth2RpcMethod<EmptyMessage, MetadataMessage> v4Method =
+          new SingleProtocolEth2RpcMethod<>(
+              asyncRunner,
+              BeaconChainMethodIds.GET_METADATA,
+              4,
+              rpcEncoding,
+              requestType,
+              expectResponse,
+              RpcContextCodec.noop(pqMetadataSchema),
+              messageHandler,
+              peerLookup);
+      versionedMethods.add(v4Method);
+    }
+
     if (spec.isMilestoneSupported(SpecMilestone.FULU)) {
       final SszSchema<MetadataMessage> fuluMetadataSchema =
           SszSchema.as(

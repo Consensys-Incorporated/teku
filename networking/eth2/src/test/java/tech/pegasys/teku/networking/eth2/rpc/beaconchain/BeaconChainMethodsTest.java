@@ -276,6 +276,26 @@ public class BeaconChainMethodsTest {
   }
 
   @Test
+  public void shouldCreateMetadataVersion4WithPqEnabled() {
+    final BeaconChainMethods methods = getMethods(TestSpecFactory.createMinimalPq());
+
+    assertThat(methods.getMetadata().getIds())
+        .containsExactly(
+            "/eth2/beacon_chain/req/metadata/4/ssz_snappy",
+            "/eth2/beacon_chain/req/metadata/3/ssz_snappy",
+            "/eth2/beacon_chain/req/metadata/2/ssz_snappy",
+            "/eth2/beacon_chain/req/metadata/1/ssz_snappy");
+  }
+
+  @Test
+  public void shouldNotCreateMetadataVersion4BeforePq() {
+    final BeaconChainMethods methods = getMethods(TestSpecFactory.createMinimalGloas());
+
+    assertThat(methods.getMetadata().getIds())
+        .doesNotContain("/eth2/beacon_chain/req/metadata/4/ssz_snappy");
+  }
+
+  @Test
   public void shouldCreateExecutionPayloadEnvelopesByRootWithGloasEnabled() {
     final BeaconChainMethods methods = getMethods(TestSpecFactory.createMinimalGloas());
 
