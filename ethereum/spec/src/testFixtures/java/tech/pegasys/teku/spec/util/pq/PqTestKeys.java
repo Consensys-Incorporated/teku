@@ -87,12 +87,17 @@ public final class PqTestKeys {
     return blsPublicKey(BUILDER_BLS_SECRET_KEY_OFFSET + builderIndex + 1);
   }
 
+  /**
+   * A new signing key of validator {@code validatorIndex}, over the test keys' leaves: for code
+   * that takes its own leaves. The caller closes it.
+   */
+  public static XmssSigningKey loadSigningKey(final int validatorIndex) {
+    return Xmss.loadSigningKey(
+        XmssSecretKey.fromBytes(secretKeyBytes(validatorIndex + 1L)), FIRST_LEAF, LAST_LEAF);
+  }
+
   private static XmssSigningKey getSigningKey(final int validatorIndex) {
-    return SIGNING_KEYS.computeIfAbsent(
-        validatorIndex,
-        index ->
-            Xmss.loadSigningKey(
-                XmssSecretKey.fromBytes(secretKeyBytes(index + 1L)), FIRST_LEAF, LAST_LEAF));
+    return SIGNING_KEYS.computeIfAbsent(validatorIndex, PqTestKeys::loadSigningKey);
   }
 
   private static BLSPublicKey blsPublicKey(final long secretKey) {
