@@ -241,8 +241,12 @@ public class GossipForkSubscriptionsPhase0 implements GossipForkSubscriptions {
 
   @Override
   public void publishAttestation(final ValidatableAttestation attestation) {
-    attestationGossipManager.onNewAttestation(attestation);
+    publishUnaggregatedAttestation(attestation);
     aggregateGossipManager.onNewAggregate(attestation);
+  }
+
+  void publishUnaggregatedAttestation(final ValidatableAttestation attestation) {
+    attestationGossipManager.onNewAttestation(attestation);
   }
 
   @Override

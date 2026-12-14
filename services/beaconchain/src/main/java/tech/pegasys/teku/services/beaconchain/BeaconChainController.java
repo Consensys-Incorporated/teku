@@ -1873,7 +1873,13 @@ public class BeaconChainController extends Service implements BeaconChainControl
 
   protected void initSubnetSubscriber() {
     LOG.debug("BeaconChainController.initSubnetSubscriber");
-    if (beaconConfig.p2pConfig().isSubscribeAllSubnetsEnabled()) {
+    if (spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+      // PQ p2p-interface.md: every node subscribes to the one attestation subnet
+      this.stableSubnetSubscriber =
+          AllSubnetsSubscriber.create(
+              attestationTopicSubscriber,
+              SpecConfigPq.required(spec.getGenesisSpecConfig()).getAttestationSubnetCountPq());
+    } else if (beaconConfig.p2pConfig().isSubscribeAllSubnetsEnabled()) {
       LOG.info("Subscribing to all attestation subnets");
       this.stableSubnetSubscriber =
           AllSubnetsSubscriber.create(attestationTopicSubscriber, spec.getNetworkingConfig());

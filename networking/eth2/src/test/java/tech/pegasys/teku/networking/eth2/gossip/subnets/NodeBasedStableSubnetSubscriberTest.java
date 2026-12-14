@@ -15,6 +15,7 @@ package tech.pegasys.teku.networking.eth2.gossip.subnets;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.intThat;
 import static org.mockito.Mockito.mock;
@@ -33,7 +34,6 @@ import tech.pegasys.teku.networking.eth2.Eth2P2PNetwork;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.TestSpecFactory;
-import tech.pegasys.teku.spec.config.NetworkingSpecConfig;
 import tech.pegasys.teku.spec.datastructures.validator.SubnetSubscription;
 import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
@@ -114,9 +114,7 @@ public class NodeBasedStableSubnetSubscriberTest {
 
     when(specVersionMock.miscHelpers()).thenReturn(miscHelpersMock);
     when(specMock.atSlot(any())).thenReturn(specVersionMock);
-    NetworkingSpecConfig networkingSpecConfigMock = mock(NetworkingSpecConfig.class);
-    when(networkingSpecConfigMock.getSubnetsPerNode()).thenReturn(2);
-    when(specMock.getNetworkingConfig()).thenReturn(networkingSpecConfigMock);
+    when(miscHelpersMock.getSubnetsPerNode()).thenReturn(2);
 
     final AttestationTopicSubscriber attestationTopicSubscriberMock =
         mock(AttestationTopicSubscriber.class);
@@ -147,6 +145,23 @@ public class NodeBasedStableSubnetSubscriberTest {
     assertThat(actual).hasSize(2);
     assertThat(actual).contains(new SubnetSubscription(12, UInt64.valueOf(12)));
     assertThat(actual).contains(new SubnetSubscription(25, UInt64.valueOf(12)));
+  }
+
+  @Test
+  void shouldSubscribeToTheOneAttestationSubnetOnPq() {
+    final Spec pqSpec = TestSpecFactory.createMinimalPq();
+    final Eth2P2PNetwork pqNetwork = mock(Eth2P2PNetwork.class);
+    final NodeBasedStableSubnetSubscriber subscriber =
+        new NodeBasedStableSubnetSubscriber(
+            new AttestationTopicSubscriber(pqSpec, pqNetwork, mock(SettableLabelledGauge.class)),
+            pqSpec,
+            dataStructureUtil.randomUInt256());
+
+    subscriber.onSlot(UInt64.ZERO);
+    subscriber.onSlot(UInt64.ONE);
+
+    verify(pqNetwork).subscribeToAttestationSubnetId(0);
+    verify(pqNetwork, times(1)).subscribeToAttestationSubnetId(anyInt());
   }
 
   @NotNull

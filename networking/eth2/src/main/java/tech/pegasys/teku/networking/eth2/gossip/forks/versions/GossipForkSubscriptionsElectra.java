@@ -109,7 +109,7 @@ public class GossipForkSubscriptionsElectra extends GossipForkSubscriptionsDeneb
     addExecutionProofGossipManager(forkInfo, forkDigest);
   }
 
-  private void addExecutionProofGossipManager(final ForkInfo forkInfo, final Bytes4 forkDigest) {
+  void addExecutionProofGossipManager(final ForkInfo forkInfo, final Bytes4 forkDigest) {
     if (isExecutionProofTopicEnabled) {
       LOG.debug("Creating ExecutionProofSubnetSubscriptions");
       ExecutionProofSubnetSubscriptions executionProofSubnetSubscriptions =

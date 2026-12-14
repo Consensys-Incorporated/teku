@@ -45,6 +45,8 @@ import tech.pegasys.teku.networking.eth2.gossip.forks.versions.GossipForkSubscri
 import tech.pegasys.teku.networking.eth2.gossip.forks.versions.GossipForkSubscriptionsGloas;
 import tech.pegasys.teku.networking.eth2.gossip.forks.versions.GossipForkSubscriptionsGloasBpo;
 import tech.pegasys.teku.networking.eth2.gossip.forks.versions.GossipForkSubscriptionsPhase0;
+import tech.pegasys.teku.networking.eth2.gossip.forks.versions.GossipForkSubscriptionsPq;
+import tech.pegasys.teku.networking.eth2.gossip.forks.versions.GossipForkSubscriptionsPqBpo;
 import tech.pegasys.teku.networking.eth2.gossip.subnets.AttestationSubnetTopicProvider;
 import tech.pegasys.teku.networking.eth2.gossip.subnets.DataColumnSidecarSubnetTopicProvider;
 import tech.pegasys.teku.networking.eth2.gossip.subnets.NodeIdToDataColumnSidecarSubnetsCalculator;
@@ -440,7 +442,7 @@ public class Eth2P2PNetworkBuilder {
               executionProofOperationProcessor,
               config.isExecutionProofTopicEnabled(),
               isSuperNodeSupplier);
-      case GLOAS, HEZE, PQ ->
+      case GLOAS, HEZE ->
           new GossipForkSubscriptionsGloas(
               forkAndSpecMilestone.getFork(),
               spec,
@@ -461,6 +463,29 @@ public class Eth2P2PNetworkBuilder {
               lightClientFinalityUpdateProcessor,
               lightClientOptimisticUpdateProcessor,
               gossipedSignedBlsToExecutionChangeProcessor,
+              dataColumnSidecarOperationProcessor,
+              executionPayloadProcessor,
+              payloadAttestationMessageProcessor,
+              executionPayloadBidProcessor,
+              proposerPreferencesProcessor,
+              debugDataDumper,
+              dasGossipLogger,
+              executionProofOperationProcessor,
+              config.isExecutionProofTopicEnabled(),
+              isSuperNodeSupplier);
+      case PQ ->
+          new GossipForkSubscriptionsPq(
+              forkAndSpecMilestone.getFork(),
+              spec,
+              asyncRunner,
+              metricsSystem,
+              network,
+              combinedChainDataClient.getRecentChainData(),
+              gossipEncoding,
+              gossipedBlockProcessor,
+              gossipedAttestationConsumer,
+              gossipedAttesterSlashingConsumer,
+              gossipedProposerSlashingConsumer,
               dataColumnSidecarOperationProcessor,
               executionPayloadProcessor,
               payloadAttestationMessageProcessor,
@@ -508,7 +533,7 @@ public class Eth2P2PNetworkBuilder {
               bpo,
               config.isExecutionProofTopicEnabled(),
               isSuperNodeSupplier);
-      case GLOAS, HEZE, PQ ->
+      case GLOAS, HEZE ->
           new GossipForkSubscriptionsGloasBpo(
               forkAndSpecMilestone.getFork(),
               spec,
@@ -529,6 +554,30 @@ public class Eth2P2PNetworkBuilder {
               lightClientFinalityUpdateProcessor,
               lightClientOptimisticUpdateProcessor,
               gossipedSignedBlsToExecutionChangeProcessor,
+              dataColumnSidecarOperationProcessor,
+              executionPayloadProcessor,
+              payloadAttestationMessageProcessor,
+              executionPayloadBidProcessor,
+              proposerPreferencesProcessor,
+              executionProofOperationProcessor,
+              debugDataDumper,
+              dasGossipLogger,
+              bpo,
+              config.isExecutionProofTopicEnabled(),
+              isSuperNodeSupplier);
+      case PQ ->
+          new GossipForkSubscriptionsPqBpo(
+              forkAndSpecMilestone.getFork(),
+              spec,
+              asyncRunner,
+              metricsSystem,
+              network,
+              combinedChainDataClient.getRecentChainData(),
+              gossipEncoding,
+              gossipedBlockProcessor,
+              gossipedAttestationConsumer,
+              gossipedAttesterSlashingConsumer,
+              gossipedProposerSlashingConsumer,
               dataColumnSidecarOperationProcessor,
               executionPayloadProcessor,
               payloadAttestationMessageProcessor,

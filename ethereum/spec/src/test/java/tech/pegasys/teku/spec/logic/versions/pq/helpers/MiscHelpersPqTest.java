@@ -21,6 +21,7 @@ import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.Bytes48;
+import org.apache.tuweni.units.bigints.UInt256;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
@@ -63,6 +64,19 @@ class MiscHelpersPqTest {
       SchemaDefinitionsPq.required(spec.forMilestone(SpecMilestone.PQ).getSchemaDefinitions());
   private final MiscHelpersPq miscHelpers =
       new MiscHelpersPq(config, new PredicatesPq(config), schemaDefinitions);
+
+  @Test
+  void everyNodeSubscribesToTheOneAttestationSubnet() {
+    assertThat(miscHelpers.getSubnetsPerNode()).isEqualTo(config.getSubnetsPerNodePq());
+    for (final String nodeId : List.of("0x00", "0x01", "0xffff", "0x" + "ab".repeat(32))) {
+      for (final long epoch : List.of(0L, 1L, 255L, 256L, 100_000L)) {
+        assertThat(
+                miscHelpers.computeSubscribedSubnets(
+                    UInt256.fromHexString(nodeId), UInt64.valueOf(epoch)))
+            .containsExactly(UInt64.ZERO);
+      }
+    }
+  }
 
   @Test
   void signingRootIsPaddedTo36Bytes() {

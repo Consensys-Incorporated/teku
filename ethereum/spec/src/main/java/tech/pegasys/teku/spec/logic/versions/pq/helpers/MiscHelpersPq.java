@@ -29,6 +29,7 @@ import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.ssz.Merkleizable;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
+import tech.pegasys.teku.spec.config.builder.SpecConfigBuilder;
 import tech.pegasys.teku.spec.constants.PqConstants;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
@@ -157,6 +158,25 @@ public class MiscHelpersPq extends MiscHelpersGloas {
       final List<PendingDeposit> pendingDeposits, final XmssPublicKey pubkey) {
     return pendingDeposits.stream()
         .anyMatch(deposit -> computeDepositPubkey(deposit.getPublicKeyBytes()).equals(pubkey));
+  }
+
+  /** SUBNETS_PER_NODE_PQ (compute_subscribed_subnets) */
+  @Override
+  public int getSubnetsPerNode() {
+    return specConfigPq.getSubnetsPerNodePq();
+  }
+
+  /** ATTESTATION_SUBNET_COUNT_PQ (compute_subscribed_subnet) */
+  @Override
+  protected int getAttestationSubnetCount() {
+    return specConfigPq.getAttestationSubnetCountPq();
+  }
+
+  /** compute_attestation_subnet_prefix_bits: from {@code ATTESTATION_SUBNET_COUNT_PQ}. */
+  @Override
+  protected int getAttestationSubnetPrefixBits() {
+    return SpecConfigBuilder.computeAttestationSubnetPrefixBits(
+        specConfigPq.getAttestationSubnetCountPq(), specConfigPq.getAttestationSubnetExtraBits());
   }
 
   /** PQ moves the sync committee's weight to the source and head flags. */

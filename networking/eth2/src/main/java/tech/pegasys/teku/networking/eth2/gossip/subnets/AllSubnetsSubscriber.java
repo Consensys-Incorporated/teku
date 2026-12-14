@@ -25,8 +25,13 @@ public class AllSubnetsSubscriber implements StableSubnetSubscriber {
 
   public static StableSubnetSubscriber create(
       final AttestationTopicSubscriber subscriber, final NetworkingSpecConfig networkingConfig) {
+    return create(subscriber, networkingConfig.getAttestationSubnetCount());
+  }
+
+  public static StableSubnetSubscriber create(
+      final AttestationTopicSubscriber subscriber, final int attestationSubnetCount) {
     final Set<SubnetSubscription> subscriptions =
-        IntStream.range(0, networkingConfig.getAttestationSubnetCount())
+        IntStream.range(0, attestationSubnetCount)
             .mapToObj(subnetId -> new SubnetSubscription(subnetId, UInt64.MAX_VALUE))
             .collect(toSet());
     subscriber.subscribeToPersistentSubnets(subscriptions);

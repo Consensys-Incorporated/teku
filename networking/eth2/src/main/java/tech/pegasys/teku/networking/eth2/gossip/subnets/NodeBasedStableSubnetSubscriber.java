@@ -28,6 +28,7 @@ import org.apache.tuweni.units.bigints.UInt256;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.validator.SubnetSubscription;
+import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 
 public class NodeBasedStableSubnetSubscriber implements StableSubnetSubscriber {
 
@@ -35,7 +36,6 @@ public class NodeBasedStableSubnetSubscriber implements StableSubnetSubscriber {
   private final AttestationTopicSubscriber persistentSubnetSubscriber;
   private final NavigableSet<SubnetSubscription> subnetSubscriptions = new TreeSet<>();
   private final Spec spec;
-  private final int subnetsPerNode;
   private final UInt256 discoveryNodeId;
 
   public NodeBasedStableSubnetSubscriber(
@@ -44,7 +44,6 @@ public class NodeBasedStableSubnetSubscriber implements StableSubnetSubscriber {
       final UInt256 discoveryNodeId) {
     this.persistentSubnetSubscriber = persistentSubnetSubscriber;
     this.spec = spec;
-    this.subnetsPerNode = spec.getNetworkingConfig().getSubnetsPerNode();
     this.discoveryNodeId = discoveryNodeId;
   }
 
@@ -76,14 +75,14 @@ public class NodeBasedStableSubnetSubscriber implements StableSubnetSubscriber {
   private Set<SubnetSubscription> adjustNumberOfSubscriptionsToNodeRequirement(
       final UInt64 currentSlot) {
 
+    final MiscHelpers miscHelpers = spec.atSlot(currentSlot).miscHelpers();
+    final int subnetsPerNode = miscHelpers.getSubnetsPerNode();
     if (subnetSubscriptions.size() >= subnetsPerNode) {
       return emptySet();
     }
 
     final List<UInt64> nodeSubscribedSubnets =
-        spec.atSlot(currentSlot)
-            .miscHelpers()
-            .computeSubscribedSubnets(discoveryNodeId, spec.computeEpochAtSlot(currentSlot));
+        miscHelpers.computeSubscribedSubnets(discoveryNodeId, spec.computeEpochAtSlot(currentSlot));
 
     LOG.trace(
         "Computed persistent subnets {}",
@@ -97,9 +96,7 @@ public class NodeBasedStableSubnetSubscriber implements StableSubnetSubscriber {
       final SubnetSubscription newSubnetSubscription =
           subscribeToSubnet(
               nodeSubscribedSubnetsIterator.next().intValue(),
-              spec.atSlot(currentSlot)
-                  .miscHelpers()
-                  .calculateNodeSubnetUnsubscriptionSlot(discoveryNodeId, currentSlot));
+              miscHelpers.calculateNodeSubnetUnsubscriptionSlot(discoveryNodeId, currentSlot));
       newSubnetSubscriptions.add(newSubnetSubscription);
     }
     return newSubnetSubscriptions;
