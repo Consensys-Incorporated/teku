@@ -52,6 +52,35 @@ class ValidatorClientServicePqTest {
   }
 
   @Test
+  void refusesARemoteBeaconNodeOnAPqNetwork() {
+    final ValidatorConfig remote =
+        ValidatorConfig.builder()
+            .beaconNodeApiEndpoints(List.of(URI.create("http://localhost:5051")))
+            .build();
+    final ValidatorConfig sentries =
+        ValidatorConfig.builder().sentryNodeConfigurationFile("sentries.json").build();
+
+    for (final ValidatorConfig config : List.of(remote, sentries)) {
+      assertThatThrownBy(
+              () ->
+                  ValidatorClientService.checkInProcessBeaconNodeOnPq(
+                      TestSpecFactory.createMinimalPq(), config))
+          .isInstanceOf(InvalidConfigurationException.class)
+          .hasMessageContaining("must run in the beacon node's process");
+      assertThatCode(
+              () ->
+                  ValidatorClientService.checkInProcessBeaconNodeOnPq(
+                      TestSpecFactory.createMinimalHeze(), config))
+          .doesNotThrowAnyException();
+    }
+    assertThatCode(
+            () ->
+                ValidatorClientService.checkInProcessBeaconNodeOnPq(
+                    TestSpecFactory.createMinimalPq(), ValidatorConfig.builder().build()))
+        .doesNotThrowAnyException();
+  }
+
+  @Test
   void acceptsLocalValidatorsOnAPqNetwork() {
     assertThatCode(
             () ->

@@ -217,6 +217,34 @@ public class WeakSubjectivityInitializerTest {
   }
 
   @Test
+  public void validateInitialAnchor_shouldAcceptOnlyTheGenesisStateOnPq() {
+    final Spec pqSpec = TestSpecFactory.createMinimalPq();
+    final ChainBuilder chainBuilder = ChainBuilder.create(pqSpec);
+    final SignedBlockAndState genesis = chainBuilder.generateGenesis();
+    final SignedBlockAndState checkpoint =
+        chainBuilder.generateBlockAtSlot(pqSpec.computeStartSlotAtEpoch(UInt64.ONE));
+    final UInt64 currentSlot = pqSpec.computeStartSlotAtEpoch(UInt64.valueOf(4));
+
+    assertThatThrownBy(
+            () ->
+                initializer.validateInitialAnchor(
+                    AnchorPoint.fromInitialBlockAndState(pqSpec, checkpoint),
+                    currentSlot,
+                    pqSpec,
+                    Optional.empty()))
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining("can only start from its genesis state");
+    assertThatCode(
+            () ->
+                initializer.validateInitialAnchor(
+                    AnchorPoint.fromGenesisState(pqSpec, genesis.getState()),
+                    currentSlot,
+                    pqSpec,
+                    Optional.empty()))
+        .doesNotThrowAnyException();
+  }
+
+  @Test
   public void validateGloasGenesisAnchor_shouldAcceptEmptyGenesis() {
     final AnchorPoint anchor =
         gloasAnchor(TestSpecFactory.createMinimalGloas(), UInt64.ZERO, false);

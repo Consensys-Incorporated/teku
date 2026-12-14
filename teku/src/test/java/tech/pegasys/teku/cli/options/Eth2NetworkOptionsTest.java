@@ -510,6 +510,50 @@ class Eth2NetworkOptionsTest extends AbstractBeaconNodeCommandTest {
   }
 
   @Test
+  void shouldRefuseAPqForkAfterGenesis() {
+    assertThatThrownBy(
+            () ->
+                getTekuConfigurationFromArguments(
+                    "--Xnetwork-heze-fork-epoch",
+                    "0",
+                    "--Xnetwork-pq-fork-epoch",
+                    "1",
+                    "--ee-endpoint",
+                    "someEndpoint"))
+        .isInstanceOf(AssertionError.class)
+        .hasMessageContaining("PQ can only start at genesis");
+  }
+
+  @Test
+  void shouldRefuseCheckpointSyncOnPq() {
+    assertThatThrownBy(
+            () ->
+                getTekuConfigurationFromArguments(
+                    "--Xnetwork-pq-fork-epoch",
+                    "0",
+                    "--checkpoint-sync-url",
+                    "http://foo:9000",
+                    "--ee-endpoint",
+                    "someEndpoint"))
+        .isInstanceOf(AssertionError.class)
+        .hasMessageContaining("Checkpoint sync is not supported on a network with PQ");
+  }
+
+  @Test
+  void shouldRefuseFastConfirmationOnPq() {
+    assertThatThrownBy(
+            () ->
+                getTekuConfigurationFromArguments(
+                    "--Xnetwork-pq-fork-epoch",
+                    "0",
+                    "--Xfast-confirmation-enabled",
+                    "--ee-endpoint",
+                    "someEndpoint"))
+        .isInstanceOf(AssertionError.class)
+        .hasMessageContaining("Fast confirmation is not supported on a network with PQ");
+  }
+
+  @Test
   void shouldLeaveThePqForkEpochUnsetWithoutItsOption() {
     final Eth2NetworkConfiguration networkConfig =
         getTekuConfigurationFromArguments().eth2NetworkConfiguration();

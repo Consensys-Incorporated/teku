@@ -162,6 +162,7 @@ public class ValidatorClientService extends Service {
         services.createAsyncRunnerWithMaxQueueSize(
             "validator", validatorConfig.getExecutorMaxQueueSize());
 
+    checkInProcessBeaconNodeOnPq(config.getSpec(), validatorConfig);
     final BeaconNodeApi beaconNodeApi = createBeaconNodeApi(services, config, asyncRunner);
 
     final ValidatorApiChannel validatorApiChannel = beaconNodeApi.getValidatorApi();
@@ -481,6 +482,22 @@ public class ValidatorClientService extends Service {
       throw new InvalidConfigurationException(
           "An external signer cannot sign for validators on a network with PQ: "
               + "PQ validators sign with XMSS keys derived from local keystores");
+    }
+  }
+
+  /**
+   * PQ block production (with the validator's VRF proof) and the lookup of validators by XMSS key
+   * are served in process only, and the REST API names the all-zero key in PQ duties, so a
+   * validator client on a network with PQ runs in the beacon node's process.
+   */
+  @VisibleForTesting
+  static void checkInProcessBeaconNodeOnPq(final Spec spec, final ValidatorConfig validatorConfig) {
+    if (spec.isMilestoneSupported(SpecMilestone.PQ)
+        && (validatorConfig.getBeaconNodeApiEndpoints().isPresent()
+            || validatorConfig.getSentryNodeConfigurationFile().isPresent())) {
+      throw new InvalidConfigurationException(
+          "A validator client on a network with PQ must run in the beacon node's process: "
+              + "a remote beacon node cannot serve PQ block production or find PQ validators");
     }
   }
 

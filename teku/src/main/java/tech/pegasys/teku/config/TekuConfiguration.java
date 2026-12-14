@@ -35,7 +35,9 @@ import tech.pegasys.teku.services.executionlayer.ExecutionLayerConfiguration;
 import tech.pegasys.teku.services.powchain.PowchainConfiguration;
 import tech.pegasys.teku.services.zkchain.ZkChainConfiguration;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.config.NetworkingSpecConfigDeneb;
+import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidCircuitBreakerFactory;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
 import tech.pegasys.teku.storage.store.StoreConfig;
@@ -288,6 +290,8 @@ public class TekuConfiguration {
             "Historical sync batch size cannot be greater than " + maxAllowedBatchSize);
       }
 
+      checkPqNetwork(spec, eth2NetworkConfiguration);
+
       // Check for invalid config settings
       if (syncConfig.isReconstructHistoricStatesEnabled()
           && eth2NetworkConfiguration.getNetworkBoostrapConfig().getGenesisState().isEmpty()) {
@@ -351,6 +355,30 @@ public class TekuConfiguration {
           beaconChainControllerFactory,
           zkChainConfiguration,
           beaconNodeConfigBuilder.build());
+    }
+
+    /** What a network with PQ does not support yet fails at startup (plan section 2). */
+    private static void checkPqNetwork(
+        final Spec spec, final Eth2NetworkConfiguration eth2NetworkConfiguration) {
+      if (!spec.isMilestoneSupported(SpecMilestone.PQ)) {
+        return;
+      }
+      final UInt64 pqForkEpoch =
+          SpecConfigPq.required(spec.forMilestone(SpecMilestone.PQ).getConfig()).getPqForkEpoch();
+      if (!pqForkEpoch.isZero()) {
+        throw new InvalidConfigurationException(
+            "PQ can only start at genesis: PQ_FORK_EPOCH must be 0 or far future, not "
+                + pqForkEpoch
+                + ". The upgrade to PQ is not supported yet");
+      }
+      if (eth2NetworkConfiguration.getNetworkBoostrapConfig().isUsingCheckpointSync()) {
+        throw new InvalidConfigurationException(
+            "Checkpoint sync is not supported on a network with PQ: start from the genesis state");
+      }
+      if (eth2NetworkConfiguration.isFastConfirmationEnabled()) {
+        throw new InvalidConfigurationException(
+            "Fast confirmation is not supported on a network with PQ");
+      }
     }
 
     public Builder eth2NetworkConfig(final Consumer<Eth2NetworkConfiguration.Builder> consumer) {

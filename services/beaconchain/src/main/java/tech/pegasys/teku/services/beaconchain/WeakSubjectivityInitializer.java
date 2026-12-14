@@ -29,6 +29,7 @@ import tech.pegasys.teku.infrastructure.http.UrlSanitizer;
 import tech.pegasys.teku.infrastructure.ssz.sos.SszDeserializeException;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.datastructures.state.AnchorPoint;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
@@ -223,6 +224,15 @@ public class WeakSubjectivityInitializer {
         wsCalculator ->
             validateAnchorIsWithinWeakSubjectivityPeriod(
                 initialAnchor, currentSlot, spec, wsCalculator));
+
+    // PQ has no checkpoint sync yet: an initial state on a network with PQ is its genesis state
+    if (spec.isMilestoneSupported(SpecMilestone.PQ) && !initialAnchor.isGenesis()) {
+      throw new InvalidConfigurationException(
+          String.format(
+              "A network with PQ can only start from its genesis state, but the initial state is"
+                  + " at epoch %s: checkpoint sync is not supported on PQ yet",
+              initialAnchor.getEpoch()));
+    }
 
     if (initialAnchor.isGenesis()) {
       validateGloasGenesisAnchor(initialAnchor);
