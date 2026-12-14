@@ -20,7 +20,7 @@ import tech.pegasys.teku.networking.eth2.gossip.encoding.GossipEncoding;
 import tech.pegasys.teku.networking.eth2.gossip.topics.GossipTopicName;
 import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
 import tech.pegasys.teku.networking.p2p.gossip.GossipNetwork;
-import tech.pegasys.teku.spec.config.NetworkingSpecConfig;
+import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
@@ -29,6 +29,7 @@ import tech.pegasys.teku.storage.client.RecentChainData;
 public class ProposerSlashingGossipManager extends AbstractGossipManager<ProposerSlashing> {
 
   public ProposerSlashingGossipManager(
+      final Spec spec,
       final RecentChainData recentChainData,
       final AsyncRunner asyncRunner,
       final GossipNetwork gossipNetwork,
@@ -36,7 +37,6 @@ public class ProposerSlashingGossipManager extends AbstractGossipManager<Propose
       final ForkInfo forkInfo,
       final Bytes4 forkDigest,
       final OperationProcessor<ProposerSlashing> processor,
-      final NetworkingSpecConfig networkingConfig,
       final DebugDataDumper debugDataDumper) {
     super(
         recentChainData,
@@ -47,13 +47,15 @@ public class ProposerSlashingGossipManager extends AbstractGossipManager<Propose
         forkInfo,
         forkDigest,
         processor,
-        ProposerSlashing.SSZ_SCHEMA,
+        spec.atEpoch(forkInfo.getFork().getEpoch())
+            .getSchemaDefinitions()
+            .getProposerSlashingSchema(),
         message -> Optional.of(message.getHeader1().getMessage().getSlot()),
         // A validator stays slashable however old the offence is, so slashings are always
         // considered to match the fork of the topic they arrived on (ie disable fork checking at
         // this level)
         message -> forkInfo.getFork().getEpoch(),
-        networkingConfig,
+        spec.getNetworkingConfig(),
         GossipFailureLogger.createNonSuppressing(GossipTopicName.PROPOSER_SLASHING.toString()),
         debugDataDumper);
   }

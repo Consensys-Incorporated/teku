@@ -38,6 +38,7 @@ public class ProposerSlashingTopicHandlerTest extends AbstractTopicHandlerTest<P
   @Override
   protected Eth2TopicHandler<ProposerSlashing> createHandler() {
     return new ProposerSlashingGossipManager(
+            spec,
             recentChainData,
             asyncRunner,
             gossipNetwork,
@@ -45,7 +46,6 @@ public class ProposerSlashingTopicHandlerTest extends AbstractTopicHandlerTest<P
             forkInfo,
             forkDigest,
             processor,
-            spec.getNetworkingConfig(),
             DebugDataDumper.NOOP)
         .getTopicHandler();
   }

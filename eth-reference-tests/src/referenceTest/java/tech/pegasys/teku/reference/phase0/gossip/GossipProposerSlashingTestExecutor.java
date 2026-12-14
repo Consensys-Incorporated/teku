@@ -46,7 +46,9 @@ public class GossipProposerSlashingTestExecutor implements TestExecutor {
     for (final GossipProposerSlashingMetaData.Message message : metaData.getMessages()) {
       final ProposerSlashing slashing =
           loadSsz(
-              testDefinition, message.getMessage() + ".ssz_snappy", ProposerSlashing.SSZ_SCHEMA);
+              testDefinition,
+              message.getMessage() + ".ssz_snappy",
+              spec.getGenesisSchemaDefinitions().getProposerSlashingSchema());
       final InternalValidationResult result = safeJoin(validator.validateForGossip(slashing));
 
       GossipTestContext.assertValidationResult(

@@ -187,6 +187,7 @@ public class GossipForkSubscriptionsPhase0 implements GossipForkSubscriptions {
   void addProposerSlashingGossipManager(final ForkInfo forkInfo, final Bytes4 forkDigest) {
     proposerSlashingGossipManager =
         new ProposerSlashingGossipManager(
+            spec,
             recentChainData,
             asyncRunner,
             discoveryNetwork,
@@ -194,7 +195,6 @@ public class GossipForkSubscriptionsPhase0 implements GossipForkSubscriptions {
             forkInfo,
             forkDigest,
             proposerSlashingProcessor,
-            spec.getNetworkingConfig(),
             debugDataDumper);
     addGossipManager(proposerSlashingGossipManager);
   }

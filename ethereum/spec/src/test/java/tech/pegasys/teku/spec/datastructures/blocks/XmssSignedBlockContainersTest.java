@@ -132,6 +132,17 @@ class XmssSignedBlockContainersTest {
   }
 
   @Test
+  void schemaDefinitionsGiveTheProposerSlashingSchemaOfTheirFork() {
+    assertThat(
+            TestSpecFactory.createMinimalPq()
+                .getGenesisSchemaDefinitions()
+                .getProposerSlashingSchema())
+        .isSameAs(ProposerSlashing.SSZ_SCHEMA_PQ);
+    assertThat(spec.getGenesisSchemaDefinitions().getProposerSlashingSchema())
+        .isSameAs(ProposerSlashing.SSZ_SCHEMA);
+  }
+
+  @Test
   void slotIsReadFromAnXmssSignedBlocksBytes() {
     final BeaconBlock message = dataStructureUtil.randomBeaconBlock(UInt64.valueOf(1234));
     final SignedBeaconBlock block = xmssSchema.create(message, randomXmssSignature());

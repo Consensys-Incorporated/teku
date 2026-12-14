@@ -120,7 +120,9 @@ public class PqVectors {
           "fork_choice/reorg",
           "fork_choice/should_apply_proposer_boost",
           "fork_choice/withholding",
-          "networking/gossip_beacon_attestation");
+          "networking/gossip_attester_slashing",
+          "networking/gossip_beacon_attestation",
+          "networking/gossip_proposer_slashing");
 
   /**
    * Executors for PQ that replace the common ones: for the containers whose schema is a static

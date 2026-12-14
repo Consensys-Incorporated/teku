@@ -23,7 +23,9 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.collections.LimitedSet;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.config.SpecConfig;
+import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.common.operations.validation.OperationInvalidReason;
@@ -57,6 +59,10 @@ public class AttesterSlashingValidator implements OperationValidator<AttesterSla
 
   @Override
   public SafeFuture<InternalValidationResult> validateForGossip(final AttesterSlashing slashing) {
+    if (exceedsPqSignatureLimit(slashing)) {
+      return SafeFuture.completedFuture(
+          InternalValidationResult.reject("too many attester slashing signatures"));
+    }
     if (!includesUnseenIndexToSlash(slashing.getIntersectingValidatorIndices())) {
       LOG.trace("AttesterSlashingValidator: Slashing is not the first one for any validator.");
       return SafeFuture.completedFuture(InternalValidationResult.IGNORE);
@@ -87,6 +93,23 @@ public class AttesterSlashingValidator implements OperationValidator<AttesterSla
       final BeaconState stateAtBlockSlot, final AttesterSlashing slashing) {
     // The signature *is* verified during the state checks as part of isValidIndexedAttestation
     return spec.validateAttesterSlashing(stateAtBlockSlot, slashing);
+  }
+
+  /**
+   * From PQ, each attesting index carries its own signature, and the topic rejects an attester
+   * slashing with more signatures than a block can carry (validate_attester_slashing_gossip). A
+   * validator splits a larger one instead.
+   */
+  private boolean exceedsPqSignatureLimit(final AttesterSlashing slashing) {
+    if (!slashing.getAttestation1().isXmssSigned()) {
+      return false;
+    }
+    final int maxSignatures =
+        SpecConfigPq.required(spec.forMilestone(SpecMilestone.PQ).getConfig())
+            .getMaxAttesterSlashingSignaturesPerBlock();
+    return slashing.getAttestation1().getAttestingIndices().size()
+            + slashing.getAttestation2().getAttestingIndices().size()
+        > maxSignatures;
   }
 
   private boolean includesUnseenIndexToSlash(final Set<UInt64> intersectingIndices) {
