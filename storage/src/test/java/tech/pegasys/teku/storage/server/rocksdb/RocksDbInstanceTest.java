@@ -20,11 +20,15 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.STORAGE;
+import static tech.pegasys.teku.storage.server.kvstore.serialization.KvStoreSerializer.BYTES32_SERIALIZER;
+import static tech.pegasys.teku.storage.server.kvstore.serialization.KvStoreSerializer.BYTES_SERIALIZER;
 import static tech.pegasys.teku.storage.server.kvstore.serialization.KvStoreSerializer.UINT64_SERIALIZER;
 
 import com.google.common.collect.ImmutableMap;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -33,6 +37,8 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
+import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,11 +61,14 @@ import org.rocksdb.SstFileMetaData;
 import org.rocksdb.SstFileWriter;
 import org.rocksdb.TransactionDB;
 import org.rocksdb.TransactionDBOptions;
+import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.storage.server.ShuttingDownException;
 import tech.pegasys.teku.storage.server.kvstore.ColumnEntry;
+import tech.pegasys.teku.storage.server.kvstore.KvStoreAccessor;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreAccessor.DataFile;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreAccessor.KvStoreTransaction;
+import tech.pegasys.teku.storage.server.kvstore.KvStoreConfiguration;
 import tech.pegasys.teku.storage.server.kvstore.schema.KvStoreColumn;
 import tech.pegasys.teku.storage.server.kvstore.schema.Schema;
 import tech.pegasys.teku.storage.server.rocksdb.RocksDbInstance.IteratorWithResources;
@@ -74,6 +83,9 @@ class RocksDbInstanceTest {
       KvStoreColumn.create(1, UINT64_SERIALIZER, UINT64_SERIALIZER);
 
   @TempDir Path databaseDir;
+  @TempDir Path blobDatabaseDir;
+  private final KvStoreColumn<UInt64, UInt64> unwrittenColumn =
+      KvStoreColumn.create(2, UINT64_SERIALIZER, UINT64_SERIALIZER);
 
   private final AtomicReference<ReadOptions> readOptions = new AtomicReference<>();
 
@@ -109,7 +121,12 @@ class RocksDbInstanceTest {
             db,
             handles.get(0),
             ImmutableMap.of(column, columnHandle),
-            Map.of(column, columnDescriptor),
+            Map.of(
+                column,
+                columnDescriptor,
+                unwrittenColumn,
+                new ColumnFamilyDescriptor(
+                    unwrittenColumn.getId().toArrayUnsafe(), columnFamilyOptions)),
             resources);
 
     try (final KvStoreTransaction transaction = instance.startTransaction()) {
@@ -134,6 +151,65 @@ class RocksDbInstanceTest {
     // The perf level is per thread, so don't leave counting on for other tests on this thread
     db.setPerfLevel(PerfLevel.DISABLE);
     instance.close();
+  }
+
+  @Test
+  void getAll_shouldReturnOnlyRequestedLiveKeys() {
+    final UInt64 first = UInt64.valueOf(FIRST_LIVE_KEY);
+    final UInt64 last = UInt64.valueOf(KEY_COUNT - 1);
+    assertThat(instance.getAll(column, List.of(last, UInt64.ZERO, first)))
+        .isEqualTo(Map.of(first, first.times(2), last, last.times(2)));
+    assertThat(instance.getAll(column, List.of())).isEmpty();
+  }
+
+  @Test
+  void transaction_shouldApplyAPutAndADeleteOfOneKeyInOrder() {
+    final UInt64 putThenDeleted = UInt64.valueOf(KEY_COUNT);
+    final UInt64 deletedThenPut = UInt64.valueOf(KEY_COUNT - 1);
+    try (final KvStoreTransaction transaction = instance.startTransaction()) {
+      transaction.put(column, putThenDeleted, UInt64.ONE);
+      transaction.delete(column, putThenDeleted);
+      transaction.delete(column, deletedThenPut);
+      transaction.put(column, deletedThenPut, UInt64.ONE);
+      transaction.commit();
+    }
+
+    assertThat(instance.get(column, putThenDeleted)).isEmpty();
+    assertThat(instance.get(column, deletedThenPut)).contains(UInt64.ONE);
+  }
+
+  @Test
+  void emptyValueIsReadBackAsPresent() throws Exception {
+    // The factory enables blob files for a column holding static data when BlobDB is enabled
+    final KvStoreColumn<Bytes32, Bytes> blobColumn =
+        KvStoreColumn.create(3, BYTES32_SERIALIZER, BYTES_SERIALIZER, true);
+    final KvStoreColumn<Bytes32, Bytes> plainColumn =
+        KvStoreColumn.create(4, BYTES32_SERIALIZER, BYTES_SERIALIZER, false);
+    final Bytes32 key = Bytes32.fromHexStringLenient("0x01");
+    try (final KvStoreAccessor blobInstance = createBlobDbInstance(blobColumn, plainColumn)) {
+      try (final KvStoreTransaction transaction = blobInstance.startTransaction()) {
+        transaction.put(blobColumn, key, Bytes.EMPTY);
+        transaction.put(plainColumn, key, Bytes.EMPTY);
+        transaction.commit();
+      }
+
+      assertThat(blobInstance.get(blobColumn, key)).contains(Bytes.EMPTY);
+      assertThat(blobInstance.get(plainColumn, key)).contains(Bytes.EMPTY);
+
+      // Again once the values are in data files rather than in memory
+      blobInstance.compact();
+      assertThat(blobInstance.get(blobColumn, key)).contains(Bytes.EMPTY);
+      assertThat(blobInstance.get(plainColumn, key)).contains(Bytes.EMPTY);
+    }
+  }
+
+  @Test
+  void getAll_shouldNotCreateAnUnwrittenColumnFamily() throws Exception {
+    assertThat(instance.getAll(unwrittenColumn, List.of(UInt64.ONE))).isEmpty();
+    try (final Options options = new Options()) {
+      assertThat(RocksDB.listColumnFamilies(options, databaseDir.toString()))
+          .noneMatch(id -> Arrays.equals(id, unwrittenColumn.getId().toArrayUnsafe()));
+    }
   }
 
   @Test
@@ -462,6 +538,23 @@ class RocksDbInstanceTest {
       readOptions.set(options);
       return newIterator.get();
     };
+  }
+
+  /**
+   * Opens, through the factory and with BlobDB enabled, a database of {@code columns} of its own in
+   * {@link #blobDatabaseDir}, apart from the one {@link #setUp()} opens.
+   */
+  private KvStoreAccessor createBlobDbInstance(final KvStoreColumn<?, ?>... columns) {
+    return RocksDbInstanceFactory.create(
+        new StubMetricsSystem(),
+        STORAGE,
+        KvStoreConfiguration.v6SingleDefaults()
+            .withDatabaseDir(blobDatabaseDir)
+            .withBlobDbEnabled(true),
+        List.of(columns),
+        List.of(),
+        List.of(),
+        List.of());
   }
 
   private void flush() throws Exception {
