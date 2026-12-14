@@ -4,8 +4,8 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
 **Where it stands**
 
-- Branch `pq-fast-yolo` on master `dab62cc901`. Phases A–D are done: a PQ spec has every PQ container and runs Heze's logic on them. No PQ rule yet; E (state helpers and epoch processing) is next.
-- 33 of 73 version-1 plan entries are done (A1–A9, B1–B5, C1–C5, D1–D9). Phase U (live upgrade) has 10 more entries and phase O (deferred) has 7.
+- Branch `pq-fast-yolo` on master `dab62cc901`. Phases A–E are done: a PQ spec has every PQ container, and PQ's state helpers and epoch processing pass every PQ `epoch_processing` vector. The spec still runs Heze's logic on PQ until F7 switches it over; the vectors run on the PQ classes directly until then. F (block processing) is next.
+- 40 of 73 version-1 plan entries are done (A1–A9, B1–B5, C1–C5, D1–D9, E1–E7). Phase U (live upgrade) has 10 more entries and phase O (deferred) has 7.
 - Spec pin: consensus-specs `pq-orbit` at `60cdd0746` (2026-12-11), `lean-pq` 0.23.0-beta.3.
 - Prysm: `pq-fast-path` and `pq-orbit` still pin upstream `pq` `a4d16c5be5`, so no client to interoperate with on `pq-orbit` yet (plan 3.4).
 
@@ -23,6 +23,13 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - The minimal set: 9,109 tests, 416 MB, about 31 minutes on six workers. They carry real leanXMSS signatures from pruned test keys; `bls_setting: 2` tests carry the stub.
   - 4 spec tests fail at the pin and write no vectors, all fast confirmation (`test_ffg`: two `..._fails_with_new_validator_activated_in_head_state`; `test_is_one_confirmed`: `..._inactive_attester_not_in_balance_source`, `..._inactive_non_attester_not_in_balance_source`).
   - `ssz_static`: every type Teku has passes, minimal and mainnet (6,860 minimal and 361 mainnet tests, 0 failures). 7 are types Teku never runs (`PowBlock`, `Eth1Block`, `NewPayloadRequest`, the partial-column ones). The mainnet set is only `ssz_static`, 403 cases; the spec skips mainnet `XMSSSignatures` as too slow.
+- **PQ state helpers (E1–E4):** `PredicatesPq`, `MiscHelpersPq`, `BeaconStateAccessorsPq` and `BeaconStateMutatorsPq`: the padded signing root, VRF leaves and proofs, legacy and deposit keys, the maximum effective balance from the credentials, the attesting set accessors and totals, core ranks, PQ's flag weights, an XMSS key-to-index cache, and the registry mutators. Checked against known answers from the spec on crafted states.
+- **PQ epoch processing (E5–E7):** `EpochProcessorPq`, `ValidatorStatusFactoryPq`, `RewardsAndPenaltiesCalculatorPq` and `AttestingSets`.
+  - The core and orbit update every epoch, with the core's entry churn.
+  - Justification counts the core's target votes against the current core.
+  - Flag rewards are weighed against the previous attesting set; orbit flag deltas are scaled by the candidate count over the orbit size; inactivity penalties are not scaled.
+  - Deposits name XMSS keys, or BLS keys whose new validators exit at once. Preregistrations expire by the latest payload bid's epoch.
+  - Vectors: all 169 minimal `epoch_processing` cases with states pass as a single step, and the 164 that also ship a whole epoch pass that too. 6 `attesting_set_update` cases ship no states: they check the spec's own functions, and unit tests cover their rules.
 - **leanXMSS (`infrastructure/xmss`):**
   - Keys are 36 bytes and signatures 1,894. Messages must be 36 bytes, the spec's padded signing roots.
   - Signing works over a pruned leaf range, and signatures verify at any leaf.
@@ -69,11 +76,16 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 - **Block production (I):** `BlockOperationSelectorFactory` calls builder setters that PQ's body builder refuses (eth1 data, deposits, exits, BLS changes, sync aggregate, payload attestations).
 - **PTC thresholds (G2):** `SpecConfigGloas`'s timeliness thresholds are half of `PTC_SIZE`. PQ's fork choice uses `PTC_SIZE_PQ` and a margin.
 - **Max effective balance (E2):** Electra's `isPartiallyWithdrawableValidator` hard-codes `MAX_EFFECTIVE_BALANCE_ELECTRA` for compounding credentials. PQ's maximum comes from bytes 1–2 of the credentials, so `PredicatesPq` overrides it as well as `get_max_effective_balance`.
+- **What "active" means (E6, plan 5.6):** the plan had `ValidatorStatusFactoryPq` set "active" from the attesting sets. Registry updates read "active" as `is_active_validator` (ejections, the activation queue), so `ValidatorStatus` keeps that meaning and `ValidatorStatusPq` adds the place in the attesting sets. Eligibility, participation and the totals read the place.
+- **Progressive totals (E6, G1):** `ProgressiveTotalBalancesAltair` counts every active validator. PQ keeps none, so `calculateBlockCheckpoints` builds the statuses on each call. G1 measures that cost for fork choice.
+- **Flag weights (F, M):** PQ's weights are 15/26/15 with no sync reward. Epoch rewards read them from `MiscHelpersPq`. `BlockProcessorAltair` (the proposer's attestation reward, F) and the rewards API's `EpochAttestationRewardsCalculator` (M) still read the static Altair weights.
+- **Rewards API outside PQ:** `EpochProcessorBellatrix` overrides only the two-argument `getRewardAndPenaltyDeltas`. The rewards API calls the three-argument one, which builds Altair's calculator with Altair's inactivity quotient. PQ overrides both. Not fixed here.
+- **Key caches across forks (E7):** the validator index caches are shared by the states of every fork since a common ancestor, and a cache hit only checked the index was in range. PQ's XMSS cache now checks the key at a cached index and scans on a mismatch, since deposits look keys up in consensus. The BLS `ValidatorIndexCache` has the same shape upstream.
+- **Spec type of `CONSOLIDATION_CHURN_LIMIT_QUOTIENT` (E5):** a `uint64` in the spec, an `int` in Teku. The PQ vectors set it to 2^40 to turn churn off, so Gloas's config now reads it as `UInt64`.
 
 **Next**
 
-1. E1–E2: PQ's signing root, VRF leaf and proof check, legacy and deposit keys, the maximum effective balance and the balance-weighted selection (in progress).
-2. E3–E7: the attesting set accessors, the PQ mutators, the attesting set update, PQ's epoch processing, deposits and preregistration expiry, against the `epoch_processing` vectors.
+1. F1–F8: PQ's block processing (VRF RANDAO, XMSS-signed operations, attestations with signature counts, the execution requests), then F7 switches `SpecLogicPq` to the PQ classes, against the `operations`, `sanity` and `finality` vectors.
 
 <details>
 <summary>Commits on the branch</summary>
@@ -112,6 +124,12 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 | `c5c90dd3bd` | D6, D7 | Add the PQ beacon state and its mutable view |
 | `4a9d97b66a` | D8 | Add the PQ block body and its builder |
 | `2f471e4c8f` | D9 | Switch the PQ schemas on |
+| `6d5697d78c` | | Record phase D in the PQ fast status |
+| `198a553bcf` | E1, E2 | Add PQ's keys, VRF checks, signing root and balance cap |
+| `a75dea3b69` | E3 | Read attesting sets and PQ's totals |
+| `adf41305ad` | E4 | Apply PQ's registry changes |
+| `f436d15f73` | E5 | Update PQ's attesting sets every epoch |
+| `cf44651457` | E6, E7 | Process PQ epochs with core justification, orbit rewards and XMSS deposits |
 
 A1–A7 are cherry-picks from `zilm/pq-dc-yolo`, each without its hunks to `docs/pqdc/` and its leanVM and `pqdc/crypto` files. That branch's leanVM commits are not taken.
 
@@ -126,7 +144,7 @@ A1–A7 are cherry-picks from `zilm/pq-dc-yolo`, each without its hunks to `docs
 | B. Milestone skeleton | B1–B5 | done |
 | C. Groundwork in shared types | C1–C5 | done |
 | D. Containers | D1–D9 | done |
-| E. State helpers and epoch processing | E1–E7 | in progress |
+| E. State helpers and epoch processing | E1–E7 | done |
 | F. Block processing and switch-over | F1–F8 | not started |
 | G. Fork choice | G1–G4 | not started |
 | H. Attestations without aggregation | H1–H3 | not started |
