@@ -17,8 +17,10 @@ import com.google.common.base.Suppliers;
 import java.time.Duration;
 import java.util.function.Supplier;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.config.SpecConfig;
+import tech.pegasys.teku.spec.config.SpecConfigPq;
 
 class ScoringConfig {
   private static final double MAX_IN_MESH_SCORE = 10.0;
@@ -223,7 +225,11 @@ class ScoringConfig {
     return ATTESTATION_SUBNET_CUMULATIVE_TOPIC_WEIGHT / getAttestationSubnetCount();
   }
 
+  /** A PQ network carries every attestation on its one subnet (ATTESTATION_SUBNET_COUNT_PQ). */
   public int getAttestationSubnetCount() {
+    if (genesisSpec.getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+      return SpecConfigPq.required(genesisConfig).getAttestationSubnetCountPq();
+    }
     return spec.getNetworkingConfig().getAttestationSubnetCount();
   }
 

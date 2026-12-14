@@ -30,4 +30,13 @@ public class ScoringConfigTest {
   public void maxPositiveScore() {
     assertThat(scoringConfig.getMaxPositiveScore()).isCloseTo(107.5, within(0.00005));
   }
+
+  @Test
+  public void pqScoresItsOneAttestationSubnetWithTheWholeAttestationWeight() {
+    final ScoringConfig pqScoringConfig =
+        ScoringConfig.create(TestSpecFactory.createMainnetPq(), DEFAULT_D);
+    assertThat(pqScoringConfig.getAttestationSubnetCount()).isEqualTo(1);
+    assertThat(pqScoringConfig.getAttestationSubnetTopicWeight())
+        .isEqualTo(scoringConfig.getAttestationSubnetTopicWeight() * 64);
+  }
 }
