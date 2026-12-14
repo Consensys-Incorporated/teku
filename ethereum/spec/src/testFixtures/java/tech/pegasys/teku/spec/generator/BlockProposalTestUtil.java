@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.spec.generator;
 
+import static com.google.common.base.Preconditions.checkArgument;
 import static tech.pegasys.teku.spec.config.SpecConfigGloas.BUILDER_INDEX_SELF_BUILD;
 
 import java.util.Collections;
@@ -34,6 +35,7 @@ import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.kzg.KZGCommitment;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.datastructures.blobs.BlobKzgCommitmentsSchema;
@@ -43,8 +45,11 @@ import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBodyBuilder;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.altair.SyncAggregate;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.capella.BeaconBlockBodySchemaCapella;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.BeaconBlockBodyBuilderPq;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.VrfProofSchema;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestation;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
@@ -59,6 +64,7 @@ import tech.pegasys.teku.spec.datastructures.operations.Deposit;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.SignedBlsToExecutionChange;
 import tech.pegasys.teku.spec.datastructures.operations.SignedVoluntaryExit;
+import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.bellatrix.BeaconStateBellatrix;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
@@ -72,12 +78,17 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsBellatrix;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsDeneb;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.signatures.Signer;
+import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.spec.util.pq.PqTestKeys;
+import tech.pegasys.teku.spec.util.pq.PqTestVrfTrees;
+import tech.pegasys.teku.xmss.XmssSignature;
 
 public class BlockProposalTestUtil {
 
   private final Spec spec;
   private final DataStructureUtil dataStructureUtil;
+  private final SigningRootUtil signingRootUtil;
   private final Bytes emptyBlockAccessList;
 
   // used for ePBS to cache the data required for proposing the execution payload by the builder
@@ -87,6 +98,7 @@ public class BlockProposalTestUtil {
   public BlockProposalTestUtil(final Spec spec) {
     this.spec = spec;
     this.dataStructureUtil = new DataStructureUtil(spec);
+    this.signingRootUtil = new SigningRootUtil(spec);
     this.emptyBlockAccessList = createEmptyBlockAccessList();
   }
 
@@ -112,7 +124,6 @@ public class BlockProposalTestUtil {
       final boolean buildOnEmptyParent,
       final boolean skipStateTransition)
       throws EpochProcessingException, SlotProcessingException {
-    final UInt64 newEpoch = spec.computeEpochAtSlot(newSlot);
     final BeaconBlockBodyLists blockBodyLists = BeaconBlockBodyLists.ofSpecAtSlot(spec, newSlot);
     if (skipStateTransition) {
       return createNewBlockSkippingStateTransition(
@@ -120,12 +131,12 @@ public class BlockProposalTestUtil {
           newSlot,
           previousState,
           parentBlockSigningRoot,
-          eth1Data.orElse(getEth1DataStub(previousState, newEpoch)),
+          eth1Data,
           attestations.orElse(blockBodyLists.createAttestations()),
           proposerSlashings.orElse(blockBodyLists.createProposerSlashings()),
           attesterSlashings.orElse(blockBodyLists.createAttesterSlashings()),
-          deposits.orElse(blockBodyLists.createDeposits()),
-          exits.orElse(blockBodyLists.createVoluntaryExits()),
+          deposits,
+          exits,
           transactions,
           terminalBlock,
           executionPayload,
@@ -140,12 +151,12 @@ public class BlockProposalTestUtil {
         newSlot,
         previousState,
         parentBlockSigningRoot,
-        eth1Data.orElse(getEth1DataStub(previousState, newEpoch)),
+        eth1Data,
         attestations.orElse(blockBodyLists.createAttestations()),
         proposerSlashings.orElse(blockBodyLists.createProposerSlashings()),
         attesterSlashings.orElse(blockBodyLists.createAttesterSlashings()),
-        deposits.orElse(blockBodyLists.createDeposits()),
-        exits.orElse(blockBodyLists.createVoluntaryExits()),
+        deposits,
+        exits,
         transactions,
         terminalBlock,
         executionPayload,
@@ -180,7 +191,6 @@ public class BlockProposalTestUtil {
       final boolean buildOnEmptyParent,
       final boolean skipStateTransition)
       throws EpochProcessingException, SlotProcessingException {
-    final UInt64 newEpoch = spec.computeEpochAtSlot(newSlot);
     final BeaconBlockBodyLists blockBodyLists = BeaconBlockBodyLists.ofSpecAtSlot(spec, newSlot);
     final List<KZGCommitment> generatedBlobKzgCommitments = blobsUtil.blobsToKzgCommitments(blobs);
 
@@ -199,12 +209,12 @@ public class BlockProposalTestUtil {
           newSlot,
           previousState,
           parentBlockSigningRoot,
-          eth1Data.orElse(getEth1DataStub(previousState, newEpoch)),
+          eth1Data,
           attestations.orElse(blockBodyLists.createAttestations()),
           proposerSlashings.orElse(blockBodyLists.createProposerSlashings()),
           attesterSlashings.orElse(blockBodyLists.createAttesterSlashings()),
-          deposits.orElse(blockBodyLists.createDeposits()),
-          exits.orElse(blockBodyLists.createVoluntaryExits()),
+          deposits,
+          exits,
           transactions,
           terminalBlock,
           executionPayload,
@@ -219,12 +229,12 @@ public class BlockProposalTestUtil {
           newSlot,
           previousState,
           parentBlockSigningRoot,
-          eth1Data.orElse(getEth1DataStub(previousState, newEpoch)),
+          eth1Data,
           attestations.orElse(blockBodyLists.createAttestations()),
           proposerSlashings.orElse(blockBodyLists.createProposerSlashings()),
           attesterSlashings.orElse(blockBodyLists.createAttesterSlashings()),
-          deposits.orElse(blockBodyLists.createDeposits()),
-          exits.orElse(blockBodyLists.createVoluntaryExits()),
+          deposits,
+          exits,
           transactions,
           terminalBlock,
           executionPayload,
@@ -263,12 +273,12 @@ public class BlockProposalTestUtil {
       final UInt64 newSlot,
       final BeaconState state,
       final Bytes32 parentBlockSigningRoot,
-      final Eth1Data eth1Data,
+      final Optional<Eth1Data> eth1Data,
       final SszList<Attestation> attestations,
       final SszList<ProposerSlashing> proposerSlashings,
       final SszList<AttesterSlashing> attesterSlashings,
-      final SszList<Deposit> deposits,
-      final SszList<SignedVoluntaryExit> exits,
+      final Optional<SszList<Deposit>> deposits,
+      final Optional<SszList<SignedVoluntaryExit>> exits,
       final Optional<List<Bytes>> transactions,
       final Optional<Bytes32> terminalBlock,
       final Optional<ExecutionPayload> executionPayload,
@@ -280,10 +290,7 @@ public class BlockProposalTestUtil {
       final boolean buildOnEmptyParent)
       throws EpochProcessingException, SlotProcessingException {
     final UInt64 parentSlot = state.getSlot();
-    final UInt64 newEpoch = spec.computeEpochAtSlot(newSlot);
     final BeaconState blockSlotState = spec.processSlots(state, newSlot);
-    final BLSSignature randaoReveal =
-        signer.createRandaoReveal(newEpoch, blockSlotState.getForkInfo()).join();
 
     final int proposerIndex = spec.getBeaconProposerIndex(blockSlotState, newSlot);
     return spec.createNewUnsignedBlock(
@@ -292,15 +299,21 @@ public class BlockProposalTestUtil {
             blockSlotState,
             parentBlockSigningRoot,
             builder -> {
+              setRandaoRevealAndEth1Operations(
+                  builder,
+                  signer,
+                  newSlot,
+                  proposerIndex,
+                  state,
+                  blockSlotState.getForkInfo(),
+                  eth1Data,
+                  deposits,
+                  exits);
               builder
-                  .randaoReveal(randaoReveal)
-                  .eth1Data(eth1Data)
                   .graffiti(Bytes32.ZERO)
                   .attestations(attestations)
                   .proposerSlashings(proposerSlashings)
-                  .attesterSlashings(attesterSlashings)
-                  .deposits(deposits)
-                  .voluntaryExits(exits);
+                  .attesterSlashings(attesterSlashings);
               if (builder.supportsSyncAggregate()) {
                 builder.syncAggregate(
                     syncAggregate.orElse(
@@ -365,13 +378,8 @@ public class BlockProposalTestUtil {
             BlockProductionPerformance.NOOP)
         .thenApply(
             newBlockAndState -> {
-              // Sign block and set block signature
-              final BeaconBlock block = newBlockAndState.getBlock();
-              BLSSignature blockSignature =
-                  signer.signBlock(block, blockSlotState.getForkInfo()).join();
-
               final SignedBeaconBlock signedBlock =
-                  SignedBeaconBlock.create(spec, block, blockSignature);
+                  signBlock(signer, newBlockAndState.getBlock(), blockSlotState.getForkInfo());
               return new SignedBlockAndState(signedBlock, newBlockAndState.getState());
             });
   }
@@ -381,12 +389,12 @@ public class BlockProposalTestUtil {
       final UInt64 newSlot,
       final BeaconState state,
       final Bytes32 parentBlockSigningRoot,
-      final Eth1Data eth1Data,
+      final Optional<Eth1Data> eth1Data,
       final SszList<Attestation> attestations,
       final SszList<ProposerSlashing> proposerSlashings,
       final SszList<AttesterSlashing> attesterSlashings,
-      final SszList<Deposit> deposits,
-      final SszList<SignedVoluntaryExit> exits,
+      final Optional<SszList<Deposit>> deposits,
+      final Optional<SszList<SignedVoluntaryExit>> exits,
       final Optional<List<Bytes>> transactions,
       final Optional<Bytes32> terminalBlock,
       final Optional<ExecutionPayload> executionPayload,
@@ -397,27 +405,29 @@ public class BlockProposalTestUtil {
       final boolean buildOnEmptyParent)
       throws EpochProcessingException, SlotProcessingException {
     final UInt64 parentSlot = state.getSlot();
-    final UInt64 newEpoch = spec.computeEpochAtSlot(newSlot);
-    final BLSSignature randaoReveal =
-        signer.createRandaoReveal(newEpoch, state.getForkInfo()).join();
     final BeaconState blockSlotState = spec.processSlots(state, newSlot);
 
-    // Sign block and set block signature
-    int proposerIndex = spec.getBeaconProposerIndex(blockSlotState, newSlot);
+    final int proposerIndex = spec.getBeaconProposerIndex(blockSlotState, newSlot);
     return spec.atSlot(newSlot)
         .getSchemaDefinitions()
         .getBeaconBlockBodySchema()
         .createBlockBody(
             builder -> {
+              setRandaoRevealAndEth1Operations(
+                  builder,
+                  signer,
+                  newSlot,
+                  proposerIndex,
+                  state,
+                  state.getForkInfo(),
+                  eth1Data,
+                  deposits,
+                  exits);
               builder
-                  .randaoReveal(randaoReveal)
-                  .eth1Data(eth1Data)
                   .graffiti(Bytes32.ZERO)
                   .attestations(attestations)
                   .proposerSlashings(proposerSlashings)
-                  .attesterSlashings(attesterSlashings)
-                  .deposits(deposits)
-                  .voluntaryExits(exits);
+                  .attesterSlashings(attesterSlashings);
               if (builder.supportsSyncAggregate()) {
                 builder.syncAggregate(
                     dataStructureUtil.emptySyncAggregateIfRequiredByState(blockSlotState));
@@ -491,12 +501,7 @@ public class BlockProposalTestUtil {
                           blockSlotState.hashTreeRoot(),
                           blockBody);
 
-              // Sign block and set block signature
-              final BLSSignature blockSignature =
-                  signer.signBlock(block, state.getForkInfo()).join();
-
-              final SignedBeaconBlock signedBlock =
-                  SignedBeaconBlock.create(spec, block, blockSignature);
+              final SignedBeaconBlock signedBlock = signBlock(signer, block, state.getForkInfo());
               final BeaconState updatedState =
                   state.updated(w -> w.setLatestBlockHeader(BeaconBlockHeader.fromBlock(block)));
               return new SignedBlockAndState(signedBlock, updatedState);
@@ -637,6 +642,60 @@ public class BlockProposalTestUtil {
     return rlpOutput.encoded();
   }
 
+  /**
+   * A PQ block reveals the proposer's VRF proof for the slot, from the spec's placeholder VRF
+   * trees, and has no eth1 data, deposits or exits. Earlier blocks carry the signer's RANDAO
+   * reveal, and a stub eth1 vote and no deposits or exits unless given.
+   */
+  private void setRandaoRevealAndEth1Operations(
+      final BeaconBlockBodyBuilder builder,
+      final Signer signer,
+      final UInt64 newSlot,
+      final int proposerIndex,
+      final BeaconState preState,
+      final ForkInfo forkInfo,
+      final Optional<Eth1Data> eth1Data,
+      final Optional<SszList<Deposit>> deposits,
+      final Optional<SszList<SignedVoluntaryExit>> exits) {
+    if (builder instanceof BeaconBlockBodyBuilderPq builderPq) {
+      checkArgument(
+          eth1Data.isEmpty()
+              && deposits.map(SszList::isEmpty).orElse(true)
+              && exits.map(SszList::isEmpty).orElse(true),
+          "A PQ block has no eth1 data, deposits or exits");
+      builderPq.vrfRandaoReveal(
+          VrfProofSchema.INSTANCE.create(PqTestVrfTrees.getProof(proposerIndex, newSlot)));
+      return;
+    }
+    final UInt64 newEpoch = spec.computeEpochAtSlot(newSlot);
+    final BeaconBlockBodyLists blockBodyLists = BeaconBlockBodyLists.ofSpecAtSlot(spec, newSlot);
+    builder
+        .randaoReveal(signer.createRandaoReveal(newEpoch, forkInfo).join())
+        .eth1Data(eth1Data.orElseGet(() -> getEth1DataStub(preState, newEpoch)))
+        .deposits(deposits.orElseGet(blockBodyLists::createDeposits))
+        .voluntaryExits(exits.orElseGet(blockBodyLists::createVoluntaryExits));
+  }
+
+  /**
+   * A PQ block is signed with the spec's test XMSS key of its proposer ({@link PqTestKeys}),
+   * whichever key {@code signer} holds. Earlier blocks are signed by {@code signer}.
+   */
+  private SignedBeaconBlock signBlock(
+      final Signer signer, final BeaconBlock block, final ForkInfo forkInfo) {
+    if (spec.atSlot(block.getSlot())
+        .getSchemaDefinitions()
+        .getSignedBeaconBlockSchema()
+        .isXmssSigned()) {
+      return SignedBeaconBlock.create(
+          spec,
+          block,
+          PqTestKeys.sign(
+              block.getProposerIndex().intValue(),
+              signingRootUtil.signingRootForSignBlock(block, forkInfo)));
+    }
+    return SignedBeaconBlock.create(spec, block, signer.signBlock(block, forkInfo).join());
+  }
+
   private SszList<SignedBlsToExecutionChange> emptySignedBlsToExecutionChangesList(
       final UInt64 slot) {
     return BeaconBlockBodySchemaCapella.required(
@@ -646,6 +705,10 @@ public class BlockProposalTestUtil {
   }
 
   private ExecutionRequests createExecutionRequests(final UInt64 newSlot) {
+    if (spec.atSlot(newSlot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+      // PQ's deposits need a preregistration and its exits a key, so a PQ chain asks for none
+      return dataStructureUtil.emptyExecutionRequests(newSlot);
+    }
     return dataStructureUtil
         .randomExecutionRequestsBuilder(newSlot)
         // Defaulting the builder requests to empty lists since builders can be onboarded randomly
@@ -684,9 +747,12 @@ public class BlockProposalTestUtil {
                 UInt64.ZERO,
                 kzgCommitments,
                 executionPayloadProposalData.executionRequests().hashTreeRoot());
-    return schemaDefinitions
-        .getSignedExecutionPayloadBidSchema()
-        .create(bid, BLSSignature.infinity());
+    // A self-built bid carries the point at infinity, or from PQ the all-zero XMSS signature
+    return schemaDefinitions.getSignedExecutionPayloadBidSchema().isXmssSigned()
+        ? schemaDefinitions.getSignedExecutionPayloadBidSchema().create(bid, XmssSignature.empty())
+        : schemaDefinitions
+            .getSignedExecutionPayloadBidSchema()
+            .create(bid, BLSSignature.infinity());
   }
 
   private Boolean isMergeTransitionComplete(final BeaconState state) {

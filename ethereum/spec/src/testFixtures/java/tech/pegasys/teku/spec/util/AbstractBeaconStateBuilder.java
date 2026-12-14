@@ -35,6 +35,7 @@ import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields;
 
 @SuppressWarnings("unchecked")
 public abstract class AbstractBeaconStateBuilder<
@@ -55,6 +56,8 @@ public abstract class AbstractBeaconStateBuilder<
   private SszBytes32Vector blockRoots;
   private SszBytes32Vector stateRoots;
   private SszPrimitiveList<Bytes32, SszBytes32> historicalRoots;
+  // PQ's state has none of the eth1 fields
+  private boolean hasEth1Fields;
   private Eth1Data eth1Data;
   private SszList<Eth1Data> eth1DataVotes;
   private UInt64 eth1DepositIndex;
@@ -111,9 +114,11 @@ public abstract class AbstractBeaconStateBuilder<
                   state.getBlockRoots().setAll(blockRoots);
                   state.getStateRoots().setAll(stateRoots);
                   state.getHistoricalRoots().setAll(historicalRoots);
-                  state.setEth1Data(eth1Data);
-                  state.getEth1DataVotes().setAll(eth1DataVotes);
-                  state.setEth1DepositIndex(eth1DepositIndex);
+                  if (hasEth1Fields) {
+                    state.setEth1Data(eth1Data);
+                    state.getEth1DataVotes().setAll(eth1DataVotes);
+                    state.setEth1DepositIndex(eth1DepositIndex);
+                  }
                   state.getValidators().setAll(validators);
                   state.getBalances().setAll(balances);
                   state.getRandaoMixes().setAll(randaoMixes);
@@ -153,14 +158,21 @@ public abstract class AbstractBeaconStateBuilder<
             dataStructureUtil.getBeaconStateSchema().getHistoricalRootsSchema(),
             defaultItemsInSSZLists,
             dataStructureUtil::randomBytes32);
-    eth1Data = dataStructureUtil.randomEth1Data();
-    eth1DataVotes =
-        dataStructureUtil.randomSszList(
-            dataStructureUtil.getBeaconStateSchema().getEth1DataVotesSchema(),
-            dataStructureUtil.getEpochsPerEth1VotingPeriod()
-                * (long) dataStructureUtil.getSlotsPerEpoch(),
-            dataStructureUtil::randomEth1Data);
-    eth1DepositIndex = dataStructureUtil.randomUInt64();
+    hasEth1Fields =
+        spec.getSchemaDefinitions()
+                .getBeaconStateSchema()
+                .getFieldIndex(BeaconStateFields.ETH1_DATA)
+            >= 0;
+    if (hasEth1Fields) {
+      eth1Data = dataStructureUtil.randomEth1Data();
+      eth1DataVotes =
+          dataStructureUtil.randomSszList(
+              dataStructureUtil.getBeaconStateSchema().getEth1DataVotesSchema(),
+              dataStructureUtil.getEpochsPerEth1VotingPeriod()
+                  * (long) dataStructureUtil.getSlotsPerEpoch(),
+              dataStructureUtil::randomEth1Data);
+      eth1DepositIndex = dataStructureUtil.randomUInt64();
+    }
     validators =
         dataStructureUtil.randomSszList(
             dataStructureUtil.getBeaconStateSchema().getValidatorsSchema(),

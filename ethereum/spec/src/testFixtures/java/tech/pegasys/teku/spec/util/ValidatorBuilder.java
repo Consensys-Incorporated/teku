@@ -13,19 +13,31 @@
 
 package tech.pegasys.teku.spec.util;
 
+import static com.google.common.base.Preconditions.checkState;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.ValidatorPhase0;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
+/**
+ * Builds random validators. From a PQ genesis they are PQ validators, keyed by an XMSS key and a
+ * VRF root rather than a BLS key.
+ */
 public class ValidatorBuilder {
 
   private final DataStructureUtil dataStructureUtil;
+  private final boolean pq;
   private BLSPublicKey publicKey;
+  private XmssPublicKey xmssPublicKey;
+  private Bytes vrfRoot;
   private Bytes32 withdrawalCredentials;
   private UInt64 effectiveBalance;
   private boolean slashed = false;
@@ -36,13 +48,32 @@ public class ValidatorBuilder {
 
   public ValidatorBuilder(final Spec spec, final DataStructureUtil dataStructureUtil) {
     this.dataStructureUtil = dataStructureUtil;
-    this.publicKey = dataStructureUtil.randomPublicKey();
+    this.pq = spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ);
+    if (pq) {
+      this.xmssPublicKey = dataStructureUtil.randomXmssPublicKey();
+      this.vrfRoot = dataStructureUtil.randomVrfRoot();
+    } else {
+      this.publicKey = dataStructureUtil.randomPublicKey();
+    }
     this.withdrawalCredentials = dataStructureUtil.randomBytes32();
     this.effectiveBalance = spec.getGenesisSpec().getConfig().getMaxEffectiveBalance();
   }
 
   public ValidatorBuilder publicKey(final BLSPublicKey publicKey) {
+    checkState(!pq, "A PQ validator has no BLS public key");
     this.publicKey = publicKey;
+    return this;
+  }
+
+  public ValidatorBuilder xmssPublicKey(final XmssPublicKey xmssPublicKey) {
+    checkState(pq, "Only a PQ validator has an XMSS public key");
+    this.xmssPublicKey = xmssPublicKey;
+    return this;
+  }
+
+  public ValidatorBuilder vrfRoot(final Bytes vrfRoot) {
+    checkState(pq, "Only a PQ validator has a VRF root");
+    this.vrfRoot = vrfRoot;
     return this;
   }
 
@@ -97,6 +128,18 @@ public class ValidatorBuilder {
   }
 
   public Validator build() {
+    if (pq) {
+      return new ValidatorPq(
+          xmssPublicKey,
+          vrfRoot,
+          withdrawalCredentials,
+          effectiveBalance,
+          slashed,
+          activationEligibilityEpoch,
+          activationEpoch,
+          exitEpoch,
+          withdrawableEpoch);
+    }
     return new ValidatorPhase0(
         publicKey,
         withdrawalCredentials,

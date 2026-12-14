@@ -14,6 +14,7 @@
 package tech.pegasys.teku.spec.generator;
 
 import com.google.common.base.Preconditions;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
 import java.util.Collection;
 import java.util.Iterator;
@@ -25,8 +26,10 @@ import java.util.Spliterators;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
+import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.bls.BLS;
 import tech.pegasys.teku.bls.BLSKeyPair;
 import tech.pegasys.teku.bls.BLSSignature;
@@ -41,6 +44,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.StateAndBlockSummary;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationSchema;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.state.Committee;
 import tech.pegasys.teku.spec.datastructures.state.CommitteeAssignment;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -49,6 +53,9 @@ import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.SlotProces
 import tech.pegasys.teku.spec.logic.common.util.EpochAttestationSchedule;
 import tech.pegasys.teku.spec.logic.common.util.SlotAttestationSchedule;
 import tech.pegasys.teku.spec.signatures.LocalSigner;
+import tech.pegasys.teku.spec.signatures.SigningRootUtil;
+import tech.pegasys.teku.spec.util.pq.PqTestKeys;
+import tech.pegasys.teku.xmss.XmssSignature;
 
 public class AttestationGenerator {
   private final Spec spec;
@@ -203,6 +210,71 @@ public class AttestationGenerator {
   }
 
   /**
+   * PQ's on-chain attestations of every validator assigned to attest at {@code assignedSlot}, with
+   * {@code headBlockAndState} as the head: a single attestation covering each non-empty committee
+   * of the slot, with each attester's XMSS signature in the order of the attesting indices, as the
+   * spec's compute_on_chain_aggregate for PQ (helpers/attestations.py) builds it. The signatures
+   * are the spec's test keys ({@link PqTestKeys}).
+   */
+  public Stream<Attestation> streamOnChainAttestationsPq(
+      final StateAndBlockSummary headBlockAndState, final UInt64 assignedSlot) {
+    final BeaconState headState = processSlots(spec, headBlockAndState.getState(), assignedSlot);
+    final UInt64 epoch = spec.computeEpochAtSlot(assignedSlot);
+    final AttestationPqSchema attestationSchema =
+        (AttestationPqSchema)
+            (AttestationSchema<?>)
+                spec.atSlot(assignedSlot).getSchemaDefinitions().getAttestationSchema();
+    final AttestationData attestationData =
+        spec.getGenericAttestationData(assignedSlot, headState, headBlockAndState, UInt64.ZERO);
+    final IntList committeeIndices = new IntArrayList();
+    final IntList attesters = new IntArrayList();
+    final int committeeCount = spec.getCommitteeCountPerSlot(headState, epoch).intValue();
+    for (int committeeIndex = 0; committeeIndex < committeeCount; committeeIndex++) {
+      final IntList committee =
+          spec.getBeaconCommittee(headState, assignedSlot, UInt64.valueOf(committeeIndex));
+      if (!committee.isEmpty()) {
+        committeeIndices.add(committeeIndex);
+        attesters.addAll(committee);
+      }
+    }
+    if (attesters.isEmpty()) {
+      return Stream.empty();
+    }
+    final Bytes signingRoot =
+        new SigningRootUtil(spec)
+            .signingRootForSignAttestationData(attestationData, headState.getForkInfo());
+    final List<XmssSignature> signatures =
+        attesters
+            .intStream()
+            .sorted()
+            .mapToObj(validatorIndex -> PqTestKeys.sign(validatorIndex, signingRoot))
+            .toList();
+    return Stream.of(
+        attestationSchema.create(
+            attestationSchema
+                .getAggregationBitsSchema()
+                .ofBits(attesters.size(), IntStream.range(0, attesters.size()).toArray()),
+            attestationData,
+            signatures,
+            attestationSchema
+                .getCommitteeBitsSchema()
+                .orElseThrow()
+                .ofBits(committeeIndices.toIntArray())));
+  }
+
+  private static BeaconState processSlots(
+      final Spec spec, final BeaconState state, final UInt64 slot) {
+    if (state.getSlot().equals(slot)) {
+      return state;
+    }
+    try {
+      return spec.processSlots(state, slot);
+    } catch (EpochProcessingException | SlotProcessingException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /**
    * Iterates through valid attestations with the supplied head block, produced at the given
    * assigned slot.
    */
@@ -219,6 +291,7 @@ public class AttestationGenerator {
     // Validator keys
     private final List<BLSKeyPair> validatorKeys;
     private final Function<Integer, BLSKeyPair> validatorKeySupplier;
+    private final boolean validSignatures;
 
     private Optional<Attestation> nextAttestation = Optional.empty();
     private int currentValidatorIndex = 0;
@@ -231,14 +304,16 @@ public class AttestationGenerator {
         final UInt64 assignedSlot,
         final List<BLSKeyPair> validatorKeys,
         final Function<Integer, BLSKeyPair> validatorKeySupplier,
+        final boolean validSignatures,
         final Optional<SlotAttestationSchedule> maybeSlotAttestationSchedule) {
       this.spec = spec;
       this.headBlock = headBlockAndState;
-      this.headState = generateHeadState(headBlockAndState.getState(), assignedSlot);
+      this.headState = processSlots(spec, headBlockAndState.getState(), assignedSlot);
       this.validatorKeys = validatorKeys;
       this.assignedSlot = assignedSlot;
       this.assignedSlotEpoch = spec.computeEpochAtSlot(assignedSlot);
       this.validatorKeySupplier = validatorKeySupplier;
+      this.validSignatures = validSignatures;
       this.maybeSlotAttestationSchedule = maybeSlotAttestationSchedule;
       generateNextAttestation();
     }
@@ -255,19 +330,8 @@ public class AttestationGenerator {
           assignedSlot,
           validatorKeys,
           validatorKeys::get,
+          true,
           Optional.of(epochCommitteeAssignments.atSlot(assignedSlot)));
-    }
-
-    private BeaconState generateHeadState(final BeaconState state, final UInt64 slot) {
-      if (state.getSlot().equals(slot)) {
-        return state;
-      }
-
-      try {
-        return spec.processSlots(state, slot);
-      } catch (EpochProcessingException | SlotProcessingException e) {
-        throw new IllegalStateException(e);
-      }
     }
 
     public static AttestationIterator create(
@@ -281,6 +345,7 @@ public class AttestationGenerator {
           assignedSlot,
           validatorKeys,
           validatorKeys::get,
+          true,
           Optional.empty());
     }
 
@@ -296,6 +361,7 @@ public class AttestationGenerator {
           assignedSlot,
           validatorKeys,
           __ -> invalidKeyPair,
+          false,
           Optional.empty());
     }
 
@@ -359,6 +425,7 @@ public class AttestationGenerator {
                 createAttestation(
                     headState,
                     validatorKeyPair,
+                    validatorIndex,
                     indexIntoCommittee,
                     committee,
                     genericAttestationData,
@@ -388,6 +455,7 @@ public class AttestationGenerator {
                 createAttestation(
                     headState,
                     validatorKeyPair,
+                    validatorIndex,
                     indexIntoCommittee,
                     currentCommittee,
                     genericAttestationData,
@@ -399,6 +467,7 @@ public class AttestationGenerator {
     private Attestation createAttestation(
         final BeaconState state,
         final BLSKeyPair attesterKeyPair,
+        final int validatorIndex,
         final int indexIntoCommittee,
         final Committee committee,
         final AttestationData attestationData,
@@ -408,6 +477,19 @@ public class AttestationGenerator {
           spec.atSlot(attestationData.getSlot()).getSchemaDefinitions().getAttestationSchema();
       final SszBitlist aggregationBitfield =
           getAggregationBits(attestationSchema, committeeSize, indexIntoCommittee);
+
+      if (attestationSchema instanceof AttestationPqSchema attestationSchemaPq) {
+        // Signed with the attester's test XMSS key, or for an invalid signature the next one's
+        final Bytes signingRoot =
+            new SigningRootUtil(spec)
+                .signingRootForSignAttestationData(attestationData, state.getForkInfo());
+        final int signerIndex = validSignatures ? validatorIndex : validatorIndex + 1;
+        return attestationSchemaPq.create(
+            aggregationBitfield,
+            attestationData,
+            List.of(PqTestKeys.sign(signerIndex, signingRoot)),
+            getCommitteeBitsSupplier(attestationSchema, committeeIndex).get());
+      }
 
       final BLSSignature signature =
           new LocalSigner(spec, attesterKeyPair, SyncAsyncRunner.SYNC_RUNNER)

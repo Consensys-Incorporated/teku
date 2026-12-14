@@ -18,6 +18,9 @@ import static com.google.common.base.Preconditions.checkArgument;
 import java.util.Optional;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveListSchema;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBodyBuilder;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.BeaconBlockBodyBuilderPq;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.BeaconBlockBodySchemaPq;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
 import tech.pegasys.teku.spec.datastructures.operations.Deposit;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
@@ -60,6 +63,15 @@ public class SchemaDefinitionsPq extends SchemaDefinitionsHeze {
 
   public AttestingSetSchema getAttestingSetSchema() {
     return getBeaconStateSchemaPq().getAttestingSetsSchema().getAttestingSetSchema();
+  }
+
+  /**
+   * PQ's own builder: Gloas's would accept the PQ body schema, which is a Gloas body schema, and
+   * build a Gloas body with it.
+   */
+  @Override
+  public BeaconBlockBodyBuilder createBeaconBlockBodyBuilder() {
+    return new BeaconBlockBodyBuilderPq((BeaconBlockBodySchemaPq) getBeaconBlockBodySchema());
   }
 
   @Override

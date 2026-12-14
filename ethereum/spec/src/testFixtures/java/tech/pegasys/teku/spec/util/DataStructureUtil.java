@@ -73,6 +73,7 @@ import tech.pegasys.teku.infrastructure.ssz.SszPrimitive;
 import tech.pegasys.teku.infrastructure.ssz.SszVector;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszBitlist;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszBitvector;
+import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszBytes32Vector;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszPrimitiveList;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszPrimitiveVector;
@@ -143,6 +144,8 @@ import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.deneb.Bea
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.deneb.BeaconBlockBodySchemaDeneb;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodyGloas;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodySchemaGloas;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.BeaconBlockBodyBuilderPq;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.VrfProofSchema;
 import tech.pegasys.teku.spec.datastructures.builder.BlobsBundleSchema;
 import tech.pegasys.teku.spec.datastructures.builder.BuilderBid;
 import tech.pegasys.teku.spec.datastructures.builder.BuilderBidBuilder;
@@ -170,8 +173,11 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestat
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedBlindedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBidSchema;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelopeSchema;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferencesSchema;
 import tech.pegasys.teku.spec.datastructures.execution.BlobsBundle;
 import tech.pegasys.teku.spec.datastructures.execution.ClientVersion;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
@@ -230,12 +236,14 @@ import tech.pegasys.teku.spec.datastructures.operations.SignedAggregateAndProof;
 import tech.pegasys.teku.spec.datastructures.operations.SignedBlsToExecutionChange;
 import tech.pegasys.teku.spec.datastructures.operations.SignedVoluntaryExit;
 import tech.pegasys.teku.spec.datastructures.operations.SingleAttestation;
+import tech.pegasys.teku.spec.datastructures.operations.SingleAttestationSchema;
 import tech.pegasys.teku.spec.datastructures.operations.VoluntaryExit;
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.ContributionAndProof;
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.SignedContributionAndProof;
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.SyncAggregatorSelectionData;
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.SyncCommitteeContribution;
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.SyncCommitteeMessage;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.state.AnchorPoint;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.Fork;
@@ -279,6 +287,10 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsFulu;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
+import tech.pegasys.teku.xmss.Vrf;
+import tech.pegasys.teku.xmss.XmssConstants;
+import tech.pegasys.teku.xmss.XmssPublicKey;
+import tech.pegasys.teku.xmss.XmssSignature;
 
 public final class DataStructureUtil {
 
@@ -292,6 +304,8 @@ public final class DataStructureUtil {
   private static final int MAX_EP_RANDOM_CONSOLIDATION_REQUESTS = 1;
   private static final int MAX_EP_RANDOM_BUILDER_DEPOSIT_REQUESTS = 4;
   private static final int MAX_EP_RANDOM_BUILDER_EXIT_REQUESTS = 2;
+  // The aggregation bits a random PQ attestation draws from: each set bit costs a signature
+  private static final int RANDOM_PQ_ATTESTATION_SIZE = 16;
 
   private final Spec spec;
 
@@ -416,6 +430,62 @@ public final class DataStructureUtil {
 
   public SszSignature randomSszSignature() {
     return new SszSignature(randomSignature());
+  }
+
+  /** Random bytes of an XMSS signature's size: the right shape, but it never verifies. */
+  public XmssSignature randomXmssSignature() {
+    return XmssSignature.fromBytes(randomBytes(XmssConstants.SIGNATURE_SIZE));
+  }
+
+  public List<XmssSignature> randomXmssSignatures(final int count) {
+    return IntStream.range(0, count).mapToObj(__ -> randomXmssSignature()).toList();
+  }
+
+  public XmssPublicKey randomXmssPublicKey() {
+    return XmssPublicKey.fromBytes(randomBytes(XmssConstants.PUBLIC_KEY_SIZE));
+  }
+
+  public Bytes randomVrfRoot() {
+    return randomBytes(Vrf.NODE_SIZE);
+  }
+
+  /** A VRF proof of random nodes: the right shape, but it proves nothing. */
+  public SszVector<SszByteVector> randomVrfProof() {
+    return VrfProofSchema.INSTANCE.create(
+        IntStream.range(0, Vrf.PROOF_LENGTH).mapToObj(__ -> randomBytes(Vrf.NODE_SIZE)).toList());
+  }
+
+  private boolean isPq(final UInt64 slot) {
+    return spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ);
+  }
+
+  private SignedExecutionPayloadBid signedBid(
+      final SignedExecutionPayloadBidSchema schema, final ExecutionPayloadBid bid) {
+    return schema.isXmssSigned()
+        ? schema.create(bid, randomXmssSignature())
+        : schema.create(bid, randomSignature());
+  }
+
+  private SignedExecutionPayloadEnvelope signedEnvelope(
+      final SignedExecutionPayloadEnvelopeSchema schema, final ExecutionPayloadEnvelope envelope) {
+    return schema.isXmssSigned()
+        ? schema.create(envelope, randomXmssSignature())
+        : schema.create(envelope, randomSignature());
+  }
+
+  /**
+   * A PQ attestation of a few random attesters: it holds a signature for each, so a random one of
+   * the full committee size would weigh megabytes.
+   */
+  private Attestation randomAttestationPq(
+      final AttestationPqSchema attestationSchema, final AttestationData attestationData) {
+    final SszBitlist aggregationBits =
+        randomBitlist(attestationSchema.getAggregationBitsSchema(), RANDOM_PQ_ATTESTATION_SIZE);
+    return attestationSchema.create(
+        aggregationBits,
+        attestationData,
+        randomXmssSignatures(aggregationBits.getBitCount()),
+        randomCommitteeBitvector());
   }
 
   public <T extends SszData> SszList<T> randomSszList(
@@ -1021,6 +1091,9 @@ public final class DataStructureUtil {
   public Attestation randomAttestation() {
     final AttestationSchema<?> attestationSchema =
         spec.getGenesisSchemaDefinitions().getAttestationSchema();
+    if (attestationSchema instanceof AttestationPqSchema attestationSchemaPq) {
+      return randomAttestationPq(attestationSchemaPq, randomAttestationData());
+    }
     final UInt64 slot = randomSlot();
     return attestationSchema.create(
         randomBitlist(
@@ -1035,24 +1108,36 @@ public final class DataStructureUtil {
   }
 
   public SingleAttestation randomSingleAttestation(final UInt64 slot) {
-    return spec.getGenesisSchemaDefinitions()
-        .toVersionElectra()
-        .orElseThrow()
-        .getSingleAttestationSchema()
-        .create(
-            randomUInt64(Integer.MAX_VALUE),
-            randomUInt64(Integer.MAX_VALUE),
-            randomAttestationData(slot),
-            randomSignature());
+    final SingleAttestationSchema schema =
+        spec.getGenesisSchemaDefinitions()
+            .toVersionElectra()
+            .orElseThrow()
+            .getSingleAttestationSchema();
+    if (schema.isXmssSigned()) {
+      return schema.create(
+          randomUInt64(Integer.MAX_VALUE),
+          randomUInt64(Integer.MAX_VALUE),
+          randomAttestationData(slot),
+          randomXmssSignature());
+    }
+    return schema.create(
+        randomUInt64(Integer.MAX_VALUE),
+        randomUInt64(Integer.MAX_VALUE),
+        randomAttestationData(slot),
+        randomSignature());
   }
 
   public SingleAttestation randomSingleAttestation(
       final UInt64 validatorIndex, final UInt64 committeeIndex) {
-    return spec.getGenesisSchemaDefinitions()
-        .toVersionElectra()
-        .orElseThrow()
-        .getSingleAttestationSchema()
-        .create(committeeIndex, validatorIndex, randomAttestationData(), randomSignature());
+    final SingleAttestationSchema schema =
+        spec.getGenesisSchemaDefinitions()
+            .toVersionElectra()
+            .orElseThrow()
+            .getSingleAttestationSchema();
+    return schema.isXmssSigned()
+        ? schema.create(
+            committeeIndex, validatorIndex, randomAttestationData(), randomXmssSignature())
+        : schema.create(committeeIndex, validatorIndex, randomAttestationData(), randomSignature());
   }
 
   public Attestation randomAttestation(final long slot) {
@@ -1062,6 +1147,9 @@ public final class DataStructureUtil {
   public Attestation randomAttestation(final UInt64 slot) {
     final AttestationSchema<?> attestationSchema =
         spec.atSlot(slot).getSchemaDefinitions().getAttestationSchema();
+    if (attestationSchema instanceof AttestationPqSchema attestationSchemaPq) {
+      return randomAttestationPq(attestationSchemaPq, randomAttestationData(slot));
+    }
     return attestationSchema.create(
         randomBitlist(
             attestationSchema.getAggregationBitsSchema(), getMaxValidatorsPerAttestation(slot)),
@@ -1073,6 +1161,9 @@ public final class DataStructureUtil {
   public Attestation randomAttestation(final AttestationData attestationData) {
     final AttestationSchema<?> attestationSchema =
         spec.getGenesisSchemaDefinitions().getAttestationSchema();
+    if (attestationSchema instanceof AttestationPqSchema attestationSchemaPq) {
+      return randomAttestationPq(attestationSchemaPq, attestationData);
+    }
     return attestationSchema.create(
         randomBitlist(
             attestationSchema.getAggregationBitsSchema(),
@@ -1302,6 +1393,12 @@ public final class DataStructureUtil {
   }
 
   public SignedBeaconBlock signedBlock(final BeaconBlock block) {
+    if (spec.atSlot(block.getSlot())
+        .getSchemaDefinitions()
+        .getSignedBeaconBlockSchema()
+        .isXmssSigned()) {
+      return SignedBeaconBlock.create(spec, block, randomXmssSignature());
+    }
     return signedBlock(block, randomSignature());
   }
 
@@ -1532,6 +1629,10 @@ public final class DataStructureUtil {
 
   public SignedBeaconBlockHeader randomSignedBeaconBlockHeader(
       final UInt64 slot, final UInt64 proposerIndex) {
+    if (isPq(slot)) {
+      return new SignedBeaconBlockHeader(
+          randomBeaconBlockHeader(slot, proposerIndex), randomXmssSignature());
+    }
     return new SignedBeaconBlockHeader(
         randomBeaconBlockHeader(slot, proposerIndex), randomSignature());
   }
@@ -1721,6 +1822,28 @@ public final class DataStructureUtil {
     return schema
         .createBlockBody(
             builder -> {
+              if (builder instanceof BeaconBlockBodyBuilderPq builderPq) {
+                builderPq
+                    .vrfRandaoReveal(randomVrfProof())
+                    .graffiti(Bytes32.ZERO)
+                    .proposerSlashings(
+                        randomSszList(
+                            schema.getProposerSlashingsSchema(),
+                            () -> randomProposerSlashing(slot, randomUInt64()),
+                            1))
+                    .attesterSlashings(
+                        randomSszList(
+                            schema.getAttesterSlashingsSchema(),
+                            () -> randomAttesterSlashingAtSlot(slot),
+                            1))
+                    .attestations(
+                        randomSszList(
+                            schema.getAttestationsSchema(), () -> randomAttestation(slot), 3))
+                    .signedExecutionPayloadBid(randomSignedExecutionPayloadBid())
+                    .parentExecutionRequests(randomExecutionRequests(slot));
+                builderModifier.accept(builder);
+                return SafeFuture.COMPLETE;
+              }
               builder
                   .randaoReveal(randomSignature())
                   .eth1Data(randomEth1Data())
@@ -1792,6 +1915,26 @@ public final class DataStructureUtil {
     return schema
         .createBlockBody(
             builder -> {
+              if (builder instanceof BeaconBlockBodyBuilderPq builderPq) {
+                builderPq
+                    .vrfRandaoReveal(randomVrfProof())
+                    .graffiti(Bytes32.ZERO)
+                    .proposerSlashings(
+                        randomFullSszList(
+                            schema.getProposerSlashingsSchema(),
+                            () -> randomProposerSlashing(slot, randomUInt64())))
+                    .attesterSlashings(
+                        randomFullSszList(
+                            schema.getAttesterSlashingsSchema(),
+                            () -> randomAttesterSlashingAtSlot(slot)))
+                    .attestations(
+                        randomFullSszList(
+                            schema.getAttestationsSchema(), () -> randomAttestation(slot)))
+                    .signedExecutionPayloadBid(randomSignedExecutionPayloadBid())
+                    .parentExecutionRequests(randomExecutionRequests(slot));
+                builderModifier.accept(builder);
+                return SafeFuture.COMPLETE;
+              }
               builder
                   .randaoReveal(randomSignature())
                   .eth1Data(randomEth1Data())
@@ -1883,6 +2026,10 @@ public final class DataStructureUtil {
         spec.atSlot(data.getSlot()).getSchemaDefinitions().getIndexedAttestationSchema();
     final SszUInt64List attestingIndices =
         indexedAttestationSchema.getAttestingIndicesSchema().of(attestingIndicesInput);
+    if (indexedAttestationSchema.isXmssSigned()) {
+      return indexedAttestationSchema.create(
+          attestingIndices, data, randomXmssSignatures(attestingIndicesInput.length));
+    }
     return indexedAttestationSchema.create(attestingIndices, data, randomSignature());
   }
 
@@ -2334,7 +2481,8 @@ public final class DataStructureUtil {
       case DENEB -> stateBuilderDeneb(validatorCount, numItemsInSszLists);
       case ELECTRA -> stateBuilderElectra(validatorCount, numItemsInSszLists);
       case FULU -> stateBuilderFulu(validatorCount, numItemsInSszLists);
-      case GLOAS, HEZE, PQ -> stateBuilderGloas(validatorCount, builderCount, numItemsInSszLists);
+      case GLOAS, HEZE -> stateBuilderGloas(validatorCount, builderCount, numItemsInSszLists);
+      case PQ -> stateBuilderPq(validatorCount, builderCount, numItemsInSszLists);
     };
   }
 
@@ -2395,6 +2543,14 @@ public final class DataStructureUtil {
       final int defaultBuilderCount,
       final int defaultItemsInSSZLists) {
     return BeaconStateBuilderGloas.create(
+        this, spec, defaultValidatorCount, defaultBuilderCount, defaultItemsInSSZLists);
+  }
+
+  public BeaconStateBuilderPq stateBuilderPq(
+      final int defaultValidatorCount,
+      final int defaultBuilderCount,
+      final int defaultItemsInSSZLists) {
+    return BeaconStateBuilderPq.create(
         this, spec, defaultValidatorCount, defaultBuilderCount, defaultItemsInSSZLists);
   }
 
@@ -3716,16 +3872,17 @@ public final class DataStructureUtil {
   }
 
   public SignedExecutionPayloadBid randomSignedExecutionPayloadBid(final UInt64 executionPayment) {
-    return getGloasSchemaDefinitions(randomSlot())
-        .getSignedExecutionPayloadBidSchema()
-        .create(randomExecutionPayloadBid(executionPayment), randomSignature());
+    return signedBid(
+        getGloasSchemaDefinitions(randomSlot()).getSignedExecutionPayloadBidSchema(),
+        randomExecutionPayloadBid(executionPayment));
   }
 
   public SignedExecutionPayloadBid randomSignedExecutionPayloadBid(
       final ExecutionPayloadBid executionPayloadBid) {
-    return getGloasSchemaDefinitions(executionPayloadBid.getSlot())
-        .getSignedExecutionPayloadBidSchema()
-        .create(executionPayloadBid, randomSignature());
+    return signedBid(
+        getGloasSchemaDefinitions(executionPayloadBid.getSlot())
+            .getSignedExecutionPayloadBidSchema(),
+        executionPayloadBid);
   }
 
   public SignedExecutionPayloadBid randomSignedExecutionPayloadBidWithCommitments(
@@ -3736,25 +3893,23 @@ public final class DataStructureUtil {
         rematerializeBlobKzgCommitments(
             schemaDefinitions.getExecutionPayloadBidSchema().getBlobKzgCommitmentsSchema(),
             blobKzgCommitments);
-    return schemaDefinitions
-        .getSignedExecutionPayloadBidSchema()
-        .create(
-            schemaDefinitions
-                .getExecutionPayloadBidSchema()
-                .create(
-                    randomBytes32(),
-                    randomBytes32(),
-                    randomBytes32(),
-                    randomBytes32(),
-                    randomEth1Address(),
-                    randomUInt64(),
-                    randomBuilderIndex(),
-                    slot,
-                    randomUInt64(),
-                    randomUInt64(),
-                    bidCommitments,
-                    randomBytes32()),
-            randomSignature());
+    return signedBid(
+        schemaDefinitions.getSignedExecutionPayloadBidSchema(),
+        schemaDefinitions
+            .getExecutionPayloadBidSchema()
+            .create(
+                randomBytes32(),
+                randomBytes32(),
+                randomBytes32(),
+                randomBytes32(),
+                randomEth1Address(),
+                randomUInt64(),
+                randomBuilderIndex(),
+                slot,
+                randomUInt64(),
+                randomUInt64(),
+                bidCommitments,
+                randomBytes32()));
   }
 
   public ProposerPreferences randomProposerPreferences() {
@@ -3765,9 +3920,12 @@ public final class DataStructureUtil {
   }
 
   public SignedProposerPreferences randomSignedProposerPreferences() {
-    return getGloasSchemaDefinitions(randomSlot())
-        .getSignedProposerPreferencesSchema()
-        .create(randomProposerPreferences(), randomSignature());
+    final SignedProposerPreferencesSchema schema =
+        getGloasSchemaDefinitions(randomSlot()).getSignedProposerPreferencesSchema();
+    final ProposerPreferences preferences = randomProposerPreferences();
+    return schema.isXmssSigned()
+        ? schema.create(preferences, randomXmssSignature())
+        : schema.create(preferences, randomSignature());
   }
 
   public ExecutionPayloadEnvelope randomExecutionPayloadEnvelope() {
@@ -3805,9 +3963,9 @@ public final class DataStructureUtil {
   }
 
   public SignedExecutionPayloadEnvelope randomSignedExecutionPayloadEnvelope(final long slot) {
-    return getGloasSchemaDefinitions(UInt64.valueOf(slot))
-        .getSignedExecutionPayloadEnvelopeSchema()
-        .create(randomExecutionPayloadEnvelope(UInt64.valueOf(slot)), randomSignature());
+    return signedEnvelope(
+        getGloasSchemaDefinitions(UInt64.valueOf(slot)).getSignedExecutionPayloadEnvelopeSchema(),
+        randomExecutionPayloadEnvelope(UInt64.valueOf(slot)));
   }
 
   /**
@@ -3826,9 +3984,7 @@ public final class DataStructureUtil {
                 randomBuilderIndex(),
                 beaconBlockRoot,
                 randomBytes32());
-    return schemaDefinitions
-        .getSignedExecutionPayloadEnvelopeSchema()
-        .create(envelope, randomSignature());
+    return signedEnvelope(schemaDefinitions.getSignedExecutionPayloadEnvelopeSchema(), envelope);
   }
 
   /** Copies the Gloas payload, applying {@code payloadModifier} on top of the copied fields. */

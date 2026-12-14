@@ -15,6 +15,7 @@ package tech.pegasys.teku.spec.generator;
 
 import static tech.pegasys.teku.spec.config.SpecConfigGloas.BUILDER_INDEX_SELF_BUILD;
 
+import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -24,6 +25,8 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.logic.common.util.ExecutionPayloadProposalUtil.ExecutionPayloadProposalData;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.signatures.Signer;
+import tech.pegasys.teku.spec.signatures.SigningRootUtil;
+import tech.pegasys.teku.spec.util.pq.PqTestKeys;
 
 public class ExecutionPayloadProposalTestUtil {
 
@@ -49,6 +52,20 @@ public class ExecutionPayloadProposalTestUtil {
                 BUILDER_INDEX_SELF_BUILD,
                 blockAndState.getRoot(),
                 blockAndState.getBlock().getParentRoot());
+    if (schemaDefinitions.getSignedExecutionPayloadEnvelopeSchema().isXmssSigned()) {
+      // A self-built PQ envelope is signed with the proposer's test XMSS key
+      final Bytes signingRoot =
+          new SigningRootUtil(spec)
+              .signingRootForSignExecutionPayloadEnvelope(
+                  executionPayload, blockAndState.getState().getForkInfo());
+      return SafeFuture.completedFuture(
+          schemaDefinitions
+              .getSignedExecutionPayloadEnvelopeSchema()
+              .create(
+                  executionPayload,
+                  PqTestKeys.sign(
+                      blockAndState.getBlock().getProposerIndex().intValue(), signingRoot)));
+    }
     // Sign execution payload and set signature
     return signer
         .signExecutionPayloadEnvelope(executionPayload, blockAndState.getState().getForkInfo())

@@ -44,6 +44,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.kzg.KZGCommitment;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.config.SpecConfigElectra;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.Blob;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
@@ -91,6 +92,8 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsDeneb;
 import tech.pegasys.teku.spec.signatures.LocalSigner;
 import tech.pegasys.teku.spec.signatures.Signer;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.spec.util.pq.PqTestGenesis;
+import tech.pegasys.teku.xmss.XmssSignature;
 
 /**
  * A utility for building small, valid chains of blocks with states (and execution payloads with
@@ -419,6 +422,20 @@ public class ChainBuilder {
       final Optional<ExecutionPayloadHeader> payloadHeader) {
     checkState(blocks.isEmpty(), "Genesis already created");
 
+    if (spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+      // The spec's PQ test genesis: one validator of MIN_ACTIVATION_BALANCE for each key, with the
+      // spec's test XMSS key and placeholder VRF tree of its index
+      return addGenesisBlock(
+          PqTestGenesis.createGenesisState(
+              spec,
+              Collections.nCopies(
+                  validatorKeys.size(),
+                  SpecConfigElectra.required(spec.getGenesisSpecConfig())
+                      .getMinActivationBalance()),
+              PqTestGenesis.DEFAULT_BUILDER_COUNT,
+              genesisTime));
+    }
+
     // Generate genesis state
     BeaconState genesisState =
         new GenesisStateBuilder()
@@ -436,7 +453,9 @@ public class ChainBuilder {
     // Generate genesis block
     BeaconBlock genesisBlock = BeaconBlock.fromGenesisState(spec, genesisState);
     final SignedBeaconBlock signedBlock =
-        SignedBeaconBlock.create(spec, genesisBlock, BLSSignature.empty());
+        spec.getGenesisSchemaDefinitions().getSignedBeaconBlockSchema().isXmssSigned()
+            ? SignedBeaconBlock.create(spec, genesisBlock, XmssSignature.empty())
+            : SignedBeaconBlock.create(spec, genesisBlock, BLSSignature.empty());
 
     final SignedBlockAndState blockAndState = new SignedBlockAndState(signedBlock, genesisState);
     trackBlock(blockAndState);
@@ -620,6 +639,9 @@ public class ChainBuilder {
    * Utility for streaming valid attestations available for inclusion at the given slot. This
    * utility can be used to assign valid attestations to a generated block.
    *
+   * <p>On PQ each attested slot gives one attestation with every assigned attester's signature,
+   * since PQ blocks hold few attestations and never aggregate signatures.
+   *
    * @param slot The slot at which attestations are to be included
    * @return A stream of valid attestations that can be included in a block generated at the given
    *     slot
@@ -644,7 +666,11 @@ public class ChainBuilder {
         .map(this::getLatestBlockAndStateAtSlot)
         .filter(Objects::nonNull)
         .filter(b -> b.getSlot().compareTo(minBlockSlot) >= 0)
-        .flatMap(this::streamValidAttestationsWithTargetBlock);
+        .flatMap(
+            b ->
+                spec.atSlot(b.getSlot()).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)
+                    ? attestationGenerator.streamOnChainAttestationsPq(b, b.getSlot())
+                    : streamValidAttestationsWithTargetBlock(b));
   }
 
   /**
@@ -712,6 +738,10 @@ public class ChainBuilder {
 
     int proposerIndex = blockProposalTestUtil.getProposerIndexForSlot(preState, slot);
     if (options.isWrongProposerEnabled()) {
+      // A PQ block is always signed with its proposer's test XMSS key
+      checkState(
+          spec.atSlot(slot).getMilestone().isLessThan(SpecMilestone.PQ),
+          "A PQ block cannot be signed by the wrong proposer yet");
       proposerIndex = (proposerIndex == 0 ? 1 : proposerIndex - 1);
     }
     final Signer signer = getSigner(proposerIndex);

@@ -178,6 +178,15 @@ class BeaconBlockBodyPqTest {
   }
 
   @Test
+  void specBuildsPqBodiesWithThePqBuilder() {
+    assertThat(
+            spec.forMilestone(SpecMilestone.PQ)
+                .getSchemaDefinitions()
+                .createBeaconBlockBodyBuilder())
+        .isInstanceOf(BeaconBlockBodyBuilderPq.class);
+  }
+
+  @Test
   void builderRefusesTheRemovedFields() {
     final BeaconBlockBodyBuilderPq builder = new BeaconBlockBodyBuilderPq(schema);
 
