@@ -4,8 +4,8 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
 **Where it stands**
 
-- Branch `pq-fast-yolo` on master `dab62cc901`. Phases A–F are done: a PQ spec has every PQ container, and its own state helpers, epoch processing and block processing pass every PQ `epoch_processing`, `operations`, `sanity`, `finality` and `rewards` vector. Tests build the spec's PQ genesis and chains of XMSS-signed blocks that finalize. G (fork choice) is next.
-- 43 of 73 version-1 plan entries are done (A1–A9, B1–B5, C1–C5, D1–D9, E1–E7, F1–F8). Phase U (live upgrade) has 10 more entries and phase O (deferred) has 7. This page counted 5 too many from phase D until F8.
+- Branch `pq-fast-yolo` on master `dab62cc901`. Phases A–G are done: a PQ spec has every PQ container, and its own state helpers, epoch processing and block processing pass every PQ `epoch_processing`, `operations`, `sanity`, `finality` and `rewards` vector. Tests build the spec's PQ genesis and chains of XMSS-signed blocks that finalize. PQ's fork choice passes the PQ `fork_choice` vectors but two that need a check Teku lacks on Gloas too. H (attestations without aggregation) is next.
+- 47 of 73 version-1 plan entries are done (A1–A9, B1–B5, C1–C5, D1–D9, E1–E7, F1–F8, G1–G4). Phase U (live upgrade) has 10 more entries and phase O (deferred) has 7. This page counted 5 too many from phase D until F8.
 - Spec pin: consensus-specs `pq-orbit` at `60cdd0746` (2026-12-11), `lean-pq` 0.23.0-beta.3.
 - Prysm: `pq-fast-path` and `pq-orbit` still pin upstream `pq` `a4d16c5be5`, so no client to interoperate with on `pq-orbit` yet (plan 3.4).
 
@@ -39,7 +39,7 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - Vectors: all 443 minimal `operations` cases pass, and the 169 `epoch_processing` cases still do.
 - **Whole PQ blocks (F7):** PQ has no sync committee, so `SpecLogicPq` has no sync committee or light client util, and a PQ block skips Capella's check of BLS changes against pending deposits. `SyncCommitteeMetrics` reads the optional sync aggregate. The rewards vectors run with `RewardsAndPenaltiesCalculatorPq`.
   - Vectors: all 65 `sanity/blocks`, 17 `sanity/slots`, 5 `finality` and 46 `rewards` cases pass.
-  - Every PQ vector Teku runs passes: 7,966 tests, 0 failures. The 1,331 skipped are fork choice (99), networking (236), fast confirmation (153), fork (38) and transition (7) for later phases, the 750 cases of the seven `ssz_static` types Teku never runs, and the 6 stateless `attesting_set_update` cases. The spec writes no `random` vectors for PQ.
+  - Every PQ vector Teku runs passes: 7,966 tests, 0 failures. The 1,331 skipped are fork choice (99), networking (236), fast confirmation (153), fork (38) and transition (7) for later phases, the 792 cases of the seven `ssz_static` types Teku never runs (750 minimal, 42 mainnet; this page said 750 until G4), and the 6 stateless `attesting_set_update` cases. The spec writes no `random` vectors for PQ.
 - **PQ genesis and chains in tests (F8):**
   - `GenesisStateBuilderPq` builds a PQ genesis as the spec's test helper `create_genesis_state` does. The spec has no PQ genesis function.
     - Validators at or above `MIN_ACTIVATION_BALANCE` are active and form the core of epochs 0 and 1, with an empty orbit.
@@ -51,6 +51,18 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - A chain of 64 validators justifies and finalizes in about 10 seconds. Replayed with every signature checked, it reaches the same state roots; a block signed with another key fails.
   - `DataStructureUtil` builds random PQ states (every validator in the core), validators, builders, blocks, bodies, attestations and ePBS messages with random XMSS signatures and VRF proofs. Other forks draw the same random values as before: the hash roots of 17 random builders for Phase0 to Heze are unchanged.
   - Bug fixed: `SchemaDefinitionsPq` handed out Gloas's body builder, which built a Gloas body from the PQ schema. It now gives `BeaconBlockBodyBuilderPq`.
+- **PQ fork choice (G):** `BeaconStateUtilPq`, `ForkChoiceUtilPq` and the protoarray's `ForkChoiceModelPq`.
+  - A vote weighs the effective balance of its validator if the validator is in the unslashed core of the justified state's current epoch (`get_fork_choice_indices`), and nothing otherwise.
+  - Proposer boost and the re-org thresholds come from the unslashed core's stake (`calculate_committee_fraction`), and `is_head_weak` adds the equivocating weight of the core only. Checked against the spec on a crafted state.
+  - PTC votes: `PTC_SIZE_PQ` per block, with timeliness and data-availability thresholds of half of it. PQ blocks carry no votes, and a PTC message from the wire is checked with the validator's XMSS key.
+  - `should_extend_payload` lets the PTC overrule a proposer that built on the empty payload only by a margin (`has_payload_vote_margin`): votes in favor minus votes against must exceed `PROPOSER_SCORE_BOOST` percent of `PTC_SIZE_PQ`, 3 of 8 on minimal and 12 of 32 on mainnet.
+  - PQ attestations reach fork choice through the existing paths: `AttestationUtilPq` verifies their XMSS signatures and gives the indexed attestations of blocks. A `SingleAttestation` from gossip still takes Electra's path, which checks a BLS signature; H1 gives it XMSS.
+  - Bug fixed: `AnchorPoint.fromGenesisState` gave the genesis block an empty BLS signature, which the PQ schema refuses, so a PQ node could not start from its genesis state. Genesis and anchor blocks now take the empty signature of their schema's kind.
+  - Vectors: 91 of the 93 minimal `fork_choice` cases outside `upgrade` pass. The other two need Gloas's early-equivocation check in `should_apply_proposer_boost`, which Teku lacks on Gloas too (issue 10608):
+    - `should_apply_proposer_boost_withheld` is skipped for every fork;
+    - `reorg/include_votes_another_empty_chain_with_enough_ffg_votes_previous_epoch` is a known failure. Its Gloas case is excluded for the same reason, and the spec with only that check removed picks Teku's head at the step where Teku differs.
+  - The 6 `upgrade` cases wait for phase U. `payload_boost`, PQ's own suite, passes all 9 cases.
+  - Every PQ vector Teku runs passes: 8,057 tests, 0 failures. The 1,240 skipped are networking (236), fast confirmation (153), fork (38), the 8 fork choice cases above and transition (7), the 792 `ssz_static` cases of types Teku never runs, and the 6 stateless `attesting_set_update` cases.
 - **leanXMSS (`infrastructure/xmss`):**
   - Keys are 36 bytes and signatures 1,894. Messages must be 36 bytes, the spec's padded signing roots.
   - Signing works over a pruned leaf range, and signatures verify at any leaf.
@@ -95,7 +107,12 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - `LightClientUtil` reads the sync aggregate. The light client is off on PQ (M2).
   - `OperationsReOrgManager` and `BlockImporter` read `getVoluntaryExits()`, which is empty on PQ, so they need nothing.
 - **Block production (I):** `BlockOperationSelectorFactory` calls builder setters that PQ's body builder refuses (eth1 data, deposits, exits, BLS changes, sync aggregate, payload attestations).
-- **PTC thresholds (G2):** `SpecConfigGloas`'s timeliness thresholds are half of `PTC_SIZE`. PQ's fork choice uses `PTC_SIZE_PQ` and a margin.
+- **PTC thresholds (G2):** `SpecConfigGloas`'s timeliness thresholds are half of `PTC_SIZE`. PQ's thresholds and margin live in `ForkChoiceModelPq`, not in `SpecConfigPq`: that config is also the Gloas milestone's config object, so overriding them there would change pre-upgrade blocks in phase U.
+- **Fork choice across the upgrade (G → U):** three PQ fork-choice rules only matter on a network that upgrades from Heze.
+  - `validate_on_attestation` refuses targets before `PQ_FORK_EPOCH`. Teku picks the fork choice util by the attestation's slot, so a pre-upgrade attestation would reach the Gloas util: U must refuse it by the store's time.
+  - The margin applies to a Heze block's votes too once the store is past the upgrade, measured against that block's `PTC_SIZE` votes (`test_fork_choice_pre_upgrade_payload_vote_margin`). Teku picks the protoarray model by block slot, so a Heze block gets no margin today.
+  - `get_checkpoint_state` advances a pre-upgrade checkpoint through the upgrade (U7).
+- **Fast confirmation on PQ (G, decision f):** the spec changes the fast confirmation functions too (core-only scores, committees from ancestors). Teku has not changed them; fast confirmation is refused on PQ (M1) until O4.
 - **Max effective balance (E2):** Electra's `isPartiallyWithdrawableValidator` hard-codes `MAX_EFFECTIVE_BALANCE_ELECTRA` for compounding credentials. PQ's maximum comes from bytes 1–2 of the credentials, so `PredicatesPq` overrides it as well as `get_max_effective_balance`.
 - **What "active" means (E6, plan 5.6):** the plan had `ValidatorStatusFactoryPq` set "active" from the attesting sets. Registry updates read "active" as `is_active_validator` (ejections, the activation queue), so `ValidatorStatus` keeps that meaning and `ValidatorStatusPq` adds the place in the attesting sets. Eligibility, participation and the totals read the place.
 - **Progressive totals (E6, G1):** `ProgressiveTotalBalancesAltair` counts every active validator. PQ keeps none, so `calculateBlockCheckpoints` builds the statuses on each call. G1 measures that cost for fork choice.
@@ -113,9 +130,9 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
 **Next**
 
-1. G1: fork-choice votes weighed by the core.
-2. G2, G3: PTC votes from the wire with a margin, and PQ attestations into fork choice.
-3. G4: the `fork_choice` vectors, the gate for phase G.
+1. H1: single attestations validated on the one subnet with XMSS, committees from the head state advanced to the target epoch.
+2. H2: a PQ pool of single attestations that never aggregates.
+3. H3: block attestations packed within the signature budget.
 
 <details>
 <summary>Commits on the branch</summary>
@@ -165,6 +182,10 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 | `4d1bb4430d` | F7 | Run whole PQ blocks without sync committees |
 | `17248c9761` | | Record F7 in the PQ fast status |
 | `c99be8d6e0` | F8 | Build PQ genesis states and chains in tests |
+| `62436a8791` | | Record F8 in the PQ fast status |
+| `876f56e177` | G1 | Weigh fork-choice votes by the core |
+| `ab969652a7` | G2 | Take PTC votes from the wire only, with a margin |
+| `ea22975529` | G3, G4 | Run the PQ fork-choice vectors |
 
 A1–A7 are cherry-picks from `zilm/pq-dc-yolo`, each without its hunks to `docs/pqdc/` and its leanVM and `pqdc/crypto` files. That branch's leanVM commits are not taken.
 
@@ -181,7 +202,7 @@ A1–A7 are cherry-picks from `zilm/pq-dc-yolo`, each without its hunks to `docs
 | D. Containers | D1–D9 | done |
 | E. State helpers and epoch processing | E1–E7 | done |
 | F. Block processing and switch-over | F1–F8 | done |
-| G. Fork choice | G1–G4 | not started |
+| G. Fork choice | G1–G4 | done |
 | H. Attestations without aggregation | H1–H3 | not started |
 | I. Block production | I1–I3 | not started |
 | J. Keys and signing | J1–J5 | not started |
