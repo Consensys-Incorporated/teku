@@ -35,6 +35,7 @@ import org.ethereum.beacon.discovery.DiscoverySystemBuilder;
 import org.ethereum.beacon.discovery.crypto.DefaultSigner;
 import org.ethereum.beacon.discovery.crypto.Signer;
 import org.ethereum.beacon.discovery.schema.EnrField;
+import org.ethereum.beacon.discovery.schema.IdentitySchemaInterpreter;
 import org.ethereum.beacon.discovery.schema.NodeRecord;
 import org.ethereum.beacon.discovery.schema.NodeRecordBuilder;
 import org.ethereum.beacon.discovery.schema.NodeRecordFactory;
@@ -65,6 +66,13 @@ public class DiscV5Service extends Service implements DiscoveryService {
 
   public static DiscoverySystemBuilder createDefaultDiscoverySystemBuilder() {
     return new DiscoverySystemBuilder();
+  }
+
+  /** Computes the node id discovery advertises for the given libp2p private key. */
+  public static Bytes computeNodeId(final Bytes privateKey) {
+    final Signer signer = new DefaultSigner(SecretKeyParser.fromLibP2pPrivKey(privateKey));
+    return IdentitySchemaInterpreter.V4.calculateNodeId(
+        signer.deriveCompressedPublicKeyFromPrivate());
   }
 
   private final AsyncRunner asyncRunner;

@@ -15,6 +15,7 @@
 - The light client server is now enabled by default. Use `--Xlight-client-server-enabled=false` to disable it. [#11811](https://github.com/Consensys-Incorporated/teku/pull/11811)
 
 ### Bug Fixes
+- Teku no longer fails to start with `--p2p-enabled=false` on networks that schedule Fulu. With p2p disabled, the node now computes its custody columns from the node id derived from its p2p private key, so they match the ones it has when p2p and discovery are enabled. If no p2p private key exists yet, one is generated and stored as when p2p is enabled. [#11954](https://github.com/Consensys-Incorporated/teku/issues/11954)
 - Teku now exits when a database update has failed for a minute and storage gives up retrying it. Previously the node only logged the error and kept running with its database writes stopped, so nothing more was stored until it was restarted.
 - Teku now waits up to 30 seconds for its services to stop on shutdown, as intended, so the database is closed. A 5-second limit meant for the metrics endpoint covered the whole stop, so on a node with peers shutdown often ended before the database was closed, and the next start had to recover from the RocksDB write-ahead log.
 - `--force-clear-db` now also deletes `blob-db-mode.txt`. [#11810](https://github.com/Consensys-Incorporated/teku/issues/11810)
