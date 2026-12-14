@@ -17,6 +17,8 @@ import static tech.pegasys.teku.infrastructure.logging.StatusLogger.STATUS_LOG;
 
 import com.google.common.annotations.VisibleForTesting;
 import java.time.Duration;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Optional;
@@ -41,6 +43,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.client.loader.OwnedValidators;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public class OwnedValidatorStatusProvider implements ValidatorStatusProvider {
   private static final Logger LOG = LogManager.getLogger();
@@ -131,8 +134,7 @@ public class OwnedValidatorStatusProvider implements ValidatorStatusProvider {
 
     // All validators are set to `unknown` until explicitly updated otherwise
     localValidatorCounts.set(validators.getValidatorCount(), "unknown");
-    return validatorApiChannel
-        .getValidatorStatuses(validators.getPublicKeys())
+    return getValidatorStatuses(validators.getPublicKeys())
         .thenCompose(
             maybeValidatorStatuses -> {
               if (maybeValidatorStatuses.isEmpty()) {
@@ -162,8 +164,7 @@ public class OwnedValidatorStatusProvider implements ValidatorStatusProvider {
     }
 
     if (needToUpdateAllStatuses()) {
-      validatorApiChannel
-          .getValidatorStatuses(validators.getPublicKeys())
+      getValidatorStatuses(validators.getPublicKeys())
           .thenAccept(
               maybeNewValidatorStatuses -> {
                 if (maybeNewValidatorStatuses.isEmpty()) {
@@ -191,8 +192,7 @@ public class OwnedValidatorStatusProvider implements ValidatorStatusProvider {
         lookupInProgress.set(false);
         return;
       }
-      validatorApiChannel
-          .getValidatorStatuses(keysToUpdate)
+      getValidatorStatuses(keysToUpdate)
           .thenAccept(
               maybeNewValidatorStatuses -> {
                 if (maybeNewValidatorStatuses.isEmpty()) {
@@ -265,6 +265,42 @@ public class OwnedValidatorStatusProvider implements ValidatorStatusProvider {
     // withdrawal_*). Unknown validators are calculated by subtraction.
     localValidatorCounts.set(
         validators.getValidatorCount() - newValidatorStatuses.size(), "unknown");
+  }
+
+  /**
+   * The statuses of {@code publicKeys}. A PQ registry holds XMSS keys, not BLS keys, so validators
+   * with PQ keys are looked up by their XMSS keys too, and their statuses kept by BLS key, which
+   * identifies validators in this client.
+   */
+  private SafeFuture<Optional<Map<BLSPublicKey, StateValidatorData>>> getValidatorStatuses(
+      final Collection<BLSPublicKey> publicKeys) {
+    final Map<XmssPublicKey, BLSPublicKey> blsKeyByXmssKey = new HashMap<>();
+    publicKeys.forEach(
+        publicKey ->
+            validators
+                .getValidator(publicKey)
+                .flatMap(Validator::getPqKeys)
+                .ifPresent(
+                    pqKeys -> blsKeyByXmssKey.put(pqKeys.xmssSigner().getPublicKey(), publicKey)));
+    if (blsKeyByXmssKey.isEmpty()) {
+      return validatorApiChannel.getValidatorStatuses(publicKeys);
+    }
+    return validatorApiChannel
+        .getValidatorStatuses(publicKeys)
+        .thenCombine(
+            validatorApiChannel.getValidatorStatusesByXmssKey(blsKeyByXmssKey.keySet()),
+            (maybeByBlsKey, maybeByXmssKey) ->
+                maybeByBlsKey.map(
+                    byBlsKey -> {
+                      final Map<BLSPublicKey, StateValidatorData> statuses =
+                          new HashMap<>(byBlsKey);
+                      maybeByXmssKey.ifPresent(
+                          byXmssKey ->
+                              byXmssKey.forEach(
+                                  (xmssKey, data) ->
+                                      statuses.put(blsKeyByXmssKey.get(xmssKey), data)));
+                      return statuses;
+                    }));
   }
 
   private Map<BLSPublicKey, ValidatorStatus> statusesMapFromValidatorsData(

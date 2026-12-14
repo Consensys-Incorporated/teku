@@ -127,6 +127,14 @@ public class MetricRecordingValidatorApiChannel implements ValidatorApiChannel {
   }
 
   @Override
+  public SafeFuture<Optional<Map<XmssPublicKey, StateValidatorData>>> getValidatorStatusesByXmssKey(
+      final Collection<XmssPublicKey> publicKeys) {
+    return countOptionalDataRequest(
+        delegate.getValidatorStatusesByXmssKey(publicKeys),
+        BeaconNodeRequestLabels.GET_VALIDATOR_STATUSES_METHOD);
+  }
+
+  @Override
   public SafeFuture<Optional<AttesterDuties>> getAttestationDuties(
       final UInt64 epoch, final IntCollection validatorIndices) {
     return countOptionalDataRequest(

@@ -110,6 +110,7 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.altair.SyncComm
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.SyncCommitteeMessage;
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.ValidatableSyncCommitteeMessage;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.datastructures.validator.BeaconPreparableProposer;
 import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
 import tech.pegasys.teku.spec.datastructures.validator.SubnetSubscription;
@@ -495,6 +496,32 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
                             list.getData().stream()
                                 .collect(
                                     toMap(StateValidatorData::getPublicKey, Function.identity()))));
+  }
+
+  @Override
+  public SafeFuture<Optional<Map<XmssPublicKey, StateValidatorData>>> getValidatorStatusesByXmssKey(
+      final Collection<XmssPublicKey> publicKeys) {
+    if (isSyncActive()) {
+      return SafeFuture.completedFuture(Optional.empty());
+    }
+    if (publicKeys.isEmpty()) {
+      return SafeFuture.completedFuture(Optional.of(Map.of()));
+    }
+    return chainDataProvider
+        .getStateValidators(
+            "head",
+            publicKeys.stream().map(publicKey -> publicKey.toBytes().toHexString()).toList(),
+            new HashSet<>())
+        .thenApply(
+            maybeList ->
+                maybeList.map(
+                    list ->
+                        list.getData().stream()
+                            .filter(data -> data.getValidator() instanceof ValidatorPq)
+                            .collect(
+                                toMap(
+                                    data -> data.getValidator().getXmssPublicKey(),
+                                    Function.identity()))));
   }
 
   /**
