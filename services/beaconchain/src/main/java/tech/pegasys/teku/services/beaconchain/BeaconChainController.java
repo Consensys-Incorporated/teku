@@ -152,6 +152,7 @@ import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsFulu;
 import tech.pegasys.teku.statetransition.CustodyGroupCountChannel;
+import tech.pegasys.teku.statetransition.DisabledOperationPool;
 import tech.pegasys.teku.statetransition.EpochCachePrimer;
 import tech.pegasys.teku.statetransition.LocalOperationAcceptedFilter;
 import tech.pegasys.teku.statetransition.MappedOperationPool;
@@ -395,7 +396,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
   protected volatile OperationPool<AttesterSlashing> attesterSlashingPool;
   protected volatile OperationPool<ProposerSlashing> proposerSlashingPool;
   protected volatile OperationPool<SignedVoluntaryExit> voluntaryExitPool;
-  protected volatile MappedOperationPool<SignedBlsToExecutionChange> blsToExecutionChangePool;
+  protected volatile OperationPool<SignedBlsToExecutionChange> blsToExecutionChangePool;
   protected volatile SyncCommitteeContributionPool syncCommitteeContributionPool;
   protected volatile SyncCommitteeMessagePool syncCommitteeMessagePool;
   protected volatile PayloadAttestationPool payloadAttestationPool;
@@ -740,6 +741,16 @@ public class BeaconChainController extends Service implements BeaconChainControl
               recentChainData.subscribeBestBlockInitialized(this::startServices);
             })
         .thenCompose(__ -> timerService.start());
+  }
+
+  /** A network that starts with PQ at genesis: PQ_FORK_EPOCH other than 0 is refused (M1). */
+  protected boolean isPqNetwork() {
+    return spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ);
+  }
+
+  /** PQ has no sync committee, so it has no light client to serve (plan 5.14). */
+  protected boolean isLightClientServerEnabled() {
+    return beaconConfig.eth2NetworkConfig().isLightClientServerEnabled() && !isPqNetwork();
   }
 
   private boolean isUsingCustomInitialState() {
@@ -1574,6 +1585,11 @@ public class BeaconChainController extends Service implements BeaconChainControl
 
   protected void initVoluntaryExitPool() {
     LOG.debug("BeaconChainController.initVoluntaryExitPool()");
+    if (isPqNetwork()) {
+      // A PQ block has no voluntary exits: a validator exits by an execution request
+      voluntaryExitPool = new DisabledOperationPool<>("Voluntary exits are not supported on PQ");
+      return;
+    }
     final VoluntaryExitValidator validator =
         new VoluntaryExitValidator(spec, recentChainData, timeProvider, gossipValidationHelper);
     voluntaryExitPool =
@@ -1589,6 +1605,12 @@ public class BeaconChainController extends Service implements BeaconChainControl
 
   protected void initSignedBlsToExecutionChangePool() {
     LOG.debug("BeaconChainController.initSignedBlsToExecutionChangePool()");
+    if (isPqNetwork()) {
+      // A PQ block has no BLS-change messages and a PQ validator has no BLS key to change from
+      blsToExecutionChangePool =
+          new DisabledOperationPool<>("BLS to execution changes are not supported on PQ");
+      return;
+    }
     final SignedBlsToExecutionChangeValidator validator =
         new SignedBlsToExecutionChangeValidator(
             spec, timeProvider, recentChainData, signatureVerificationService);
@@ -1731,7 +1753,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
   }
 
   protected SafeFuture<Void> loadLightClientUpdates() {
-    if (!beaconConfig.eth2NetworkConfig().isLightClientServerEnabled()) {
+    if (!isLightClientServerEnabled()) {
       return SafeFuture.COMPLETE;
     }
     return combinedChainDataClient
@@ -1766,7 +1788,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
   }
 
   protected void initLightClientServerService() {
-    if (!beaconConfig.eth2NetworkConfig().isLightClientServerEnabled()) {
+    if (!isLightClientServerEnabled()) {
       LOG.debug("BeaconChainController.initLightClientServerService() - disabled");
       return;
     }
@@ -1848,6 +1870,10 @@ public class BeaconChainController extends Service implements BeaconChainControl
             storageUpdateChannel,
             eventChannels.getPublisher(Eth1DepositStorageChannel.class, beaconAsyncRunner),
             spec);
+    if (isPqNetwork()) {
+      // A PQ state has no eth1 data or deposit index to follow (EIP-8015)
+      return;
+    }
     eventChannels
         .subscribe(Eth1EventsChannel.class, depositProvider)
         .subscribe(FinalizedCheckpointChannel.class, depositProvider);
@@ -1873,7 +1899,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
 
   protected void initSubnetSubscriber() {
     LOG.debug("BeaconChainController.initSubnetSubscriber");
-    if (spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+    if (isPqNetwork()) {
       // PQ p2p-interface.md: every node subscribes to the one attestation subnet
       this.stableSubnetSubscriber =
           AllSubnetsSubscriber.create(
@@ -2163,6 +2189,10 @@ public class BeaconChainController extends Service implements BeaconChainControl
                 syncCommitteeStateUtils,
                 signatureVerificationService,
                 gossipValidationHelper));
+    if (isPqNetwork()) {
+      // PQ has no sync committee: the pools stay empty, as L drops their topics
+      return;
+    }
     eventChannels
         .subscribe(SlotEventsChannel.class, syncCommitteeContributionPool)
         .subscribe(SlotEventsChannel.class, syncCommitteeMessagePool);
@@ -2426,7 +2456,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
             : AggregatingAttestationPoolProfiler.NOOP;
 
     aggregatingAttestationPool =
-        spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)
+        isPqNetwork()
             ? createSingleAttestationPoolPq()
             : new AggregatingAttestationPoolV2(
                 spec,
@@ -2473,7 +2503,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
                 dataProvider,
                 eth1DataProvider,
                 beaconConfig.beaconRestApiConfig(),
-                beaconConfig.eth2NetworkConfig().isLightClientServerEnabled(),
+                isLightClientServerEnabled(),
                 eventChannels,
                 eventAsyncRunner,
                 timeProvider,
