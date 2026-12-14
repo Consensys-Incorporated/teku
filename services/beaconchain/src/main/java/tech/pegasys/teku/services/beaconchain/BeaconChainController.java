@@ -126,6 +126,7 @@ import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.config.SpecConfigDeneb;
 import tech.pegasys.teku.spec.config.SpecConfigFulu;
+import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
@@ -160,6 +161,7 @@ import tech.pegasys.teku.statetransition.SimpleOperationPool;
 import tech.pegasys.teku.statetransition.attestation.AggregatingAttestationPool;
 import tech.pegasys.teku.statetransition.attestation.AggregatingAttestationPoolV2;
 import tech.pegasys.teku.statetransition.attestation.AttestationManager;
+import tech.pegasys.teku.statetransition.attestation.SingleAttestationPoolPq;
 import tech.pegasys.teku.statetransition.attestation.utils.AggregatingAttestationPoolProfiler;
 import tech.pegasys.teku.statetransition.attestation.utils.AggregatingAttestationPoolProfilerCSV;
 import tech.pegasys.teku.statetransition.blobs.BlobSidecarManager;
@@ -2418,19 +2420,32 @@ public class BeaconChainController extends Service implements BeaconChainControl
             : AggregatingAttestationPoolProfiler.NOOP;
 
     aggregatingAttestationPool =
-        new AggregatingAttestationPoolV2(
-            spec,
-            recentChainData,
-            metricsSystem,
-            DEFAULT_MAXIMUM_ATTESTATION_COUNT,
-            profiler,
-            eth2NetworkConfiguration.getAggregatingAttestationPoolV2BlockAggregationTimeLimit(),
-            eth2NetworkConfiguration
-                .getAggregatingAttestationPoolV2TotalBlockAggregationTimeLimit());
+        spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)
+            ? createSingleAttestationPoolPq()
+            : new AggregatingAttestationPoolV2(
+                spec,
+                recentChainData,
+                metricsSystem,
+                DEFAULT_MAXIMUM_ATTESTATION_COUNT,
+                profiler,
+                eth2NetworkConfiguration.getAggregatingAttestationPoolV2BlockAggregationTimeLimit(),
+                eth2NetworkConfiguration
+                    .getAggregatingAttestationPoolV2TotalBlockAggregationTimeLimit());
 
     eventChannels.subscribe(SlotEventsChannel.class, aggregatingAttestationPool);
     blockImporter.subscribeToVerifiedBlockAttestations(
         aggregatingAttestationPool::onAttestationsIncludedInBlock);
+  }
+
+  /**
+   * PQ attestations are not aggregated (validator.md, Attestations), so a PQ network keeps single
+   * attestations instead. Every attester of two epochs fits, and as many again for votes on other
+   * data.
+   */
+  private SingleAttestationPoolPq createSingleAttestationPoolPq() {
+    final int attestingSetLimit =
+        SpecConfigPq.required(spec.getGenesisSpec().getConfig()).getAttestingSetLimit();
+    return new SingleAttestationPoolPq(spec, recentChainData, metricsSystem, 4 * attestingSetLimit);
   }
 
   public void initRestAPI() {

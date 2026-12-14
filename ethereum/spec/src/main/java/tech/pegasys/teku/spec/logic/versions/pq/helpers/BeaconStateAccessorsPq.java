@@ -257,8 +257,14 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
 
   /** get_attester_slashing_signature_count */
   public static long getAttesterSlashingSignatureCount(final BeaconBlockBodyPq body) {
+    return getAttesterSlashingSignatureCount(body.getAttesterSlashings());
+  }
+
+  /** The signatures that {@code attesterSlashings} carry, in both indexed attestations of each. */
+  public static long getAttesterSlashingSignatureCount(
+      final Iterable<AttesterSlashing> attesterSlashings) {
     long count = 0;
-    for (final AttesterSlashing slashing : body.getAttesterSlashings()) {
+    for (final AttesterSlashing slashing : attesterSlashings) {
       count +=
           slashing.getAttestation1().getAttestingIndices().size()
               + slashing.getAttestation2().getAttestingIndices().size();

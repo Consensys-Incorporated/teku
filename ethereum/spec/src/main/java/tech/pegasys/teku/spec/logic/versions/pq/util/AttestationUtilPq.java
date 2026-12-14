@@ -16,8 +16,17 @@ package tech.pegasys.teku.spec.logic.versions.pq.util;
 import static com.google.common.base.Preconditions.checkArgument;
 import static tech.pegasys.teku.infrastructure.async.SafeFuture.completedFuture;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
@@ -29,6 +38,7 @@ import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationSchema;
+import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestationLight;
 import tech.pegasys.teku.spec.datastructures.operations.SingleAttestation;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
@@ -37,6 +47,7 @@ import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.util.AttestationProcessingResult;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
+import tech.pegasys.teku.spec.logic.common.util.AttestationUtil;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.AttestationUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
@@ -62,6 +73,14 @@ public class AttestationUtilPq extends AttestationUtilGloas {
     super(specConfig, schemaDefinitions, beaconStateAccessors, miscHelpers);
     this.specConfigPq = specConfig;
     this.schemaDefinitionsPq = schemaDefinitions;
+  }
+
+  public static AttestationUtilPq required(final AttestationUtil attestationUtil) {
+    checkArgument(
+        attestationUtil instanceof AttestationUtilPq,
+        "Expected the PQ attestation util but got %s",
+        attestationUtil.getClass().getSimpleName());
+    return (AttestationUtilPq) attestationUtil;
   }
 
   // get_indexed_attestation
@@ -164,6 +183,144 @@ public class AttestationUtilPq extends AttestationUtilGloas {
             .getCommitteeBitsSchema()
             .orElseThrow()
             .ofBits(singleAttestation.getFirstCommitteeIndex().intValue()));
+  }
+
+  /**
+   * is_valid_single_attestation_for_block: the attester of {@code singleAttestation} is in its
+   * committee in {@code state}, and its signature verifies against its public key in {@code state}.
+   */
+  public boolean isValidSingleAttestationForBlock(
+      final BeaconState state, final SingleAttestation singleAttestation) {
+    final AttestationData data = singleAttestation.getData();
+    final UInt64 committeeIndex = singleAttestation.getFirstCommitteeIndex();
+    final UInt64 attesterIndex = singleAttestation.getValidatorIndexRequired();
+    if (committeeIndex.isGreaterThanOrEqualTo(
+        beaconStateAccessors.getCommitteeCountPerSlot(
+            state, miscHelpers.computeEpochAtSlot(data.getSlot())))) {
+      return false;
+    }
+    if (!attesterIndex.isLessThan(Integer.MAX_VALUE)
+        || !beaconStateAccessors
+            .getBeaconCommittee(state, data.getSlot(), committeeIndex)
+            .contains(attesterIndex.intValue())) {
+      return false;
+    }
+    final Bytes32 domain =
+        beaconStateAccessors.getDomain(
+            Domain.BEACON_ATTESTER,
+            data.getTarget().getEpoch(),
+            state.getFork(),
+            state.getGenesisValidatorsRoot());
+    return specConfigPq
+        .getXmssSignatureVerifier()
+        .verify(
+            state.getValidators().get(attesterIndex.intValue()).getXmssPublicKey(),
+            miscHelpers.computeSigningRoot(data, domain),
+            singleAttestation.getXmssSignature());
+  }
+
+  /**
+   * group_single_attestations: the valid {@code singleAttestations} grouped by data, in order of
+   * the first single attestation with each data, keeping the first single attestation of each
+   * attester for each data, within {@code signatureBudget} signatures and {@code
+   * MAX_ATTESTATIONS_PQ} attestations.
+   */
+  public List<List<SingleAttestation>> groupSingleAttestations(
+      final BeaconState state,
+      final List<SingleAttestation> singleAttestations,
+      final long signatureBudget) {
+    final Map<Bytes32, List<SingleAttestation>> groups = new LinkedHashMap<>();
+    final Map<Bytes32, Set<UInt64>> attesters = new HashMap<>();
+    long signatureCount = 0;
+    for (final SingleAttestation singleAttestation : singleAttestations) {
+      if (signatureCount == signatureBudget) {
+        break;
+      }
+      if (!isValidSingleAttestationForBlock(state, singleAttestation)) {
+        continue;
+      }
+      final Bytes32 dataRoot = singleAttestation.getData().hashTreeRoot();
+      if (!groups.containsKey(dataRoot)) {
+        if (groups.size() == specConfigPq.getMaxAttestationsPq()) {
+          continue;
+        }
+        groups.put(dataRoot, new ArrayList<>());
+        attesters.put(dataRoot, new HashSet<>());
+      }
+      if (attesters.get(dataRoot).add(singleAttestation.getValidatorIndexRequired())) {
+        groups.get(dataRoot).add(singleAttestation);
+        signatureCount++;
+      }
+    }
+    return List.copyOf(groups.values());
+  }
+
+  /**
+   * compute_attestation_from_group: the attestation that {@code group}, single attestations with
+   * the same data from distinct attesters, makes up. Its bits follow committee order across the
+   * committees in increasing order, and its signatures the order of the attester indices.
+   */
+  public Attestation computeAttestationFromGroup(
+      final BeaconState state, final List<SingleAttestation> group) {
+    final AttestationData data = group.getFirst().getData();
+    final List<UInt64> committeeIndices =
+        group.stream().map(SingleAttestation::getFirstCommitteeIndex).distinct().sorted().toList();
+    final Set<Integer> attesterIndices =
+        group.stream()
+            .map(single -> single.getValidatorIndexRequired().intValue())
+            .collect(Collectors.toSet());
+
+    final IntList setBits = new IntArrayList();
+    int bitCount = 0;
+    for (final UInt64 committeeIndex : committeeIndices) {
+      final IntList committee =
+          beaconStateAccessors.getBeaconCommittee(state, data.getSlot(), committeeIndex);
+      for (int position = 0; position < committee.size(); position++) {
+        if (attesterIndices.contains(committee.getInt(position))) {
+          setBits.add(bitCount + position);
+        }
+      }
+      bitCount += committee.size();
+    }
+
+    final List<XmssSignature> signatures =
+        group.stream()
+            .sorted(Comparator.comparing(SingleAttestation::getValidatorIndexRequired))
+            .map(SingleAttestation::getXmssSignature)
+            .toList();
+
+    final AttestationPqSchema schema =
+        (AttestationPqSchema) (AttestationSchema<?>) schemaDefinitionsPq.getAttestationSchema();
+    return schema.create(
+        schema.getAggregationBitsSchema().ofBits(bitCount, setBits.toIntArray()),
+        data,
+        signatures,
+        schema
+            .getCommitteeBitsSchema()
+            .orElseThrow()
+            .ofBits(committeeIndices.stream().mapToInt(UInt64::intValue).toArray()));
+  }
+
+  /**
+   * compute_block_attestations: the attestations that {@code singleAttestations} make up, in order
+   * of the first single attestation with each data, within the signatures that {@code
+   * attesterSlashings}, the block's attester slashings, leave.
+   */
+  public List<Attestation> computeBlockAttestations(
+      final BeaconState state,
+      final List<SingleAttestation> singleAttestations,
+      final Iterable<AttesterSlashing> attesterSlashings) {
+    final long slashingSignatureCount =
+        BeaconStateAccessorsPq.getAttesterSlashingSignatureCount(attesterSlashings);
+    checkArgument(
+        slashingSignatureCount <= specConfigPq.getMaxAttestationSignaturesPerBlock(),
+        "Attester slashings carry %s signatures, more than a block holds",
+        slashingSignatureCount);
+    final long signatureBudget =
+        specConfigPq.getMaxAttestationSignaturesPerBlock() - slashingSignatureCount;
+    return groupSingleAttestations(state, singleAttestations, signatureBudget).stream()
+        .map(group -> computeAttestationFromGroup(state, group))
+        .toList();
   }
 
   @Override
