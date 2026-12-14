@@ -4,8 +4,8 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
 **Where it stands**
 
-- Branch `pq-fast-yolo` on master `dab62cc901`. Phases A–E and F1–F7 are done: a PQ spec has every PQ container, and its own state helpers, epoch processing and block processing pass every PQ `epoch_processing`, `operations`, `sanity`, `finality` and `rewards` vector. F8 (test keys, interop genesis, a chain builder) is next.
-- 47 of 73 version-1 plan entries are done (A1–A9, B1–B5, C1–C5, D1–D9, E1–E7, F1–F7). Phase U (live upgrade) has 10 more entries and phase O (deferred) has 7.
+- Branch `pq-fast-yolo` on master `dab62cc901`. Phases A–F are done: a PQ spec has every PQ container, and its own state helpers, epoch processing and block processing pass every PQ `epoch_processing`, `operations`, `sanity`, `finality` and `rewards` vector. Tests build the spec's PQ genesis and chains of XMSS-signed blocks that finalize. G (fork choice) is next.
+- 43 of 73 version-1 plan entries are done (A1–A9, B1–B5, C1–C5, D1–D9, E1–E7, F1–F8). Phase U (live upgrade) has 10 more entries and phase O (deferred) has 7. This page counted 5 too many from phase D until F8.
 - Spec pin: consensus-specs `pq-orbit` at `60cdd0746` (2026-12-11), `lean-pq` 0.23.0-beta.3.
 - Prysm: `pq-fast-path` and `pq-orbit` still pin upstream `pq` `a4d16c5be5`, so no client to interoperate with on `pq-orbit` yet (plan 3.4).
 
@@ -40,6 +40,17 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 - **Whole PQ blocks (F7):** PQ has no sync committee, so `SpecLogicPq` has no sync committee or light client util, and a PQ block skips Capella's check of BLS changes against pending deposits. `SyncCommitteeMetrics` reads the optional sync aggregate. The rewards vectors run with `RewardsAndPenaltiesCalculatorPq`.
   - Vectors: all 65 `sanity/blocks`, 17 `sanity/slots`, 5 `finality` and 46 `rewards` cases pass.
   - Every PQ vector Teku runs passes: 7,966 tests, 0 failures. The 1,331 skipped are fork choice (99), networking (236), fast confirmation (153), fork (38) and transition (7) for later phases, the 750 cases of the seven `ssz_static` types Teku never runs, and the 6 stateless `attesting_set_update` cases. The spec writes no `random` vectors for PQ.
+- **PQ genesis and chains in tests (F8):**
+  - `GenesisStateBuilderPq` builds a PQ genesis as the spec's test helper `create_genesis_state` does. The spec has no PQ genesis function.
+    - Validators at or above `MIN_ACTIVATION_BALANCE` are active and form the core of epochs 0 and 1, with an empty orbit.
+    - The bid names the execution genesis block hash, and 8 builders have 2 × `MIN_DEPOSIT_AMOUNT` each.
+    - Execution payloads are all available, and the PTC window and proposer lookahead are filled.
+  - `PqTestKeys` holds the spec's test keys: XMSS seeds from the index, pruned to leaves 2^15 ± 2^9 and signing at 2^15; builders use the XMSS key of validator 512 + i. `PqTestGenesis` adds the spec's withdrawal credentials and builder addresses.
+  - A 64-validator minimal genesis equals the spec helper's state: state root `0xf15882db…3d05`, keys, VRF roots, credentials, builders, body root, attesting sets and proposer lookahead.
+  - `ChainBuilder` starts PQ chains from that genesis. `BlockProposalTestUtil` reveals the proposer's placeholder VRF proof and signs blocks with XMSS; bids are self-built with the zero signature, envelopes are signed by the proposer, and parent requests are empty. `AttestationGenerator` gives one attestation per slot, with every committee and one signature per attester.
+  - A chain of 64 validators justifies and finalizes in about 10 seconds. Replayed with every signature checked, it reaches the same state roots; a block signed with another key fails.
+  - `DataStructureUtil` builds random PQ states (every validator in the core), validators, builders, blocks, bodies, attestations and ePBS messages with random XMSS signatures and VRF proofs. Other forks draw the same random values as before: the hash roots of 17 random builders for Phase0 to Heze are unchanged.
+  - Bug fixed: `SchemaDefinitionsPq` handed out Gloas's body builder, which built a Gloas body from the PQ schema. It now gives `BeaconBlockBodyBuilderPq`.
 - **leanXMSS (`infrastructure/xmss`):**
   - Keys are 36 bytes and signatures 1,894. Messages must be 36 bytes, the spec's padded signing roots.
   - Signing works over a pruned leaf range, and signatures verify at any leaf.
@@ -94,16 +105,17 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 - **The switch came early (F1):** F7 was to switch `SpecLogicPq` to the PQ classes. Only PQ tests build a PQ spec, so F1 switched it and the vectors run the classes through the spec. F7 did the rest: no sync committee or light client util, the guarded readers, and whole blocks.
 - **Vectors that schedule the fork later (F6):** four `parent_execution_payload` cases set `PQ_FORK_EPOCH: 1` so the parent's bid comes from before the upgrade, while the state is a PQ state at epoch 0. The spec's tests call the test fork's functions whatever the epoch, so the operations harness now takes the test's milestone, not the milestone of the state's slot. The 4,415 minimal and mainnet `operations` cases of phase0 to Gloas still pass.
 - **XMSS outside block processing:** gossip's single-attestation check (H) and the block gossip signature check (I) still verify BLS. `isValidIndexedAttestationAsync` verifies XMSS synchronously on PQ, a cost to measure in H.
-- **Sync committee callers (F7 → F8, K, L, M2):** with no util on PQ, `Spec.getSyncCommitteeUtilRequired` and `getLightClientUtilRequired` throw at a PQ slot. Their callers must skip PQ or not start on it: `ChainBuilder` (F8); `ValidatorApiHandler`, `SyncCommitteeDutyLoader`, `LocalSigner`, `ExternalSigner` (K); `SignedContributionAndProofValidator`, `ValidatableSyncCommitteeMessage`, `SyncCommitteeContributionPool`, `SyncCommitteeMessagePool`, `SyncCommitteeStateUtils` (L); `LightClientServerService`, `KvStoreDatabase` (M2).
+- **Sync committee callers (F7 → K, L, M2):** with no util on PQ, `Spec.getSyncCommitteeUtilRequired` and `getLightClientUtilRequired` throw at a PQ slot. Their callers must skip PQ or not start on it. `ChainBuilder` builds PQ blocks without a sync aggregate since F8; only its opt-in sync committee helpers throw on PQ. Still to do: `ValidatorApiHandler`, `SyncCommitteeDutyLoader`, `LocalSigner`, `ExternalSigner` (K); `SignedContributionAndProofValidator`, `ValidatableSyncCommitteeMessage`, `SyncCommitteeContributionPool`, `SyncCommitteeMessagePool`, `SyncCommitteeStateUtils` (L); `LightClientServerService`, `KvStoreDatabase` (M2).
 - **Sanity vectors without signatures (F7):** `attester_slashings_of_one_validator_at_count_limit` carries stub signatures under `bls_setting: 2`, and the attester slashing check reads the config's verifier, not the one the harness passes. The sanity harness now builds its spec with signatures off for such vectors, as the fork choice harness does. The 1,352 minimal and mainnet `sanity` and `finality` cases of phase0 to Gloas still pass.
 - **Devnet keys (F8, J, decision e):** the spec's test keys are XMSS keys pruned to 1,024 leaves around leaf 2^15, and placeholder VRF trees whose proofs cover slots below 2^16. A validator uses one leaf per signature (`get_next_xmss_leaf_index`), so a pruned key lasts about 1,000 attestations. A full VRF tree takes 16 minutes, so a devnet of many validators needs placeholder trees, prebuilt caches or a pruned tree; J settles it with the genesis tool.
+- **What PQ test chains cannot do yet (F8):** `ChainBuilder` refuses a wrong-proposer block on PQ, since the test keys sign as the proposer. PQ test blocks carry no deposits, exits or requests. Every test signature uses leaf 2^15; leaf protection (J) will need distinct leaves.
 - **Spec type of `CONSOLIDATION_CHURN_LIMIT_QUOTIENT` (E5):** a `uint64` in the spec, an `int` in Teku. The PQ vectors set it to 2^40 to turn churn off, so Gloas's config now reads it as `UInt64`.
 
 **Next**
 
-1. F8a: PQ test keys (the spec's pruned XMSS keys and placeholder VRF trees) and an interop genesis equal to the spec's test genesis, checked against its state root.
-2. F8b: a PQ chain builder for tests (VRF reveals, XMSS block and attestation signatures, self-built bids), and a chain that justifies and finalizes.
-3. G: fork choice.
+1. G1: fork-choice votes weighed by the core.
+2. G2, G3: PTC votes from the wire with a margin, and PQ attestations into fork choice.
+3. G4: the `fork_choice` vectors, the gate for phase G.
 
 <details>
 <summary>Commits on the branch</summary>
@@ -121,7 +133,6 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 | `ca2d76b718` | A8 | Move to lean-pq 0.23.0-beta.3 and pq-orbit's XMSS and VRF sizes |
 | `d3582c53f8` | A8 | Add a full VRF tree root to the VRF known answers |
 | `228f13f1e9` | A9 | Add SHAKE256 to the crypto hashes |
-
 | `1173e015cc` | | Record phase A results in the PQ fast plan and status |
 | `34696a9211` | B1 | PQ Milestone added |
 | `041d9bb1fd` | B2, B3 | Add the PQ config, presets and constants |
@@ -152,6 +163,8 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 | `db9b040fe3` | F1–F6 | Process PQ blocks with XMSS signatures, VRF RANDAO and PQ's requests |
 | `8d3b3ecc1e` | | Record F1-F6 in the PQ fast status |
 | `4d1bb4430d` | F7 | Run whole PQ blocks without sync committees |
+| `17248c9761` | | Record F7 in the PQ fast status |
+| `c99be8d6e0` | F8 | Build PQ genesis states and chains in tests |
 
 A1–A7 are cherry-picks from `zilm/pq-dc-yolo`, each without its hunks to `docs/pqdc/` and its leanVM and `pqdc/crypto` files. That branch's leanVM commits are not taken.
 
@@ -167,7 +180,7 @@ A1–A7 are cherry-picks from `zilm/pq-dc-yolo`, each without its hunks to `docs
 | C. Groundwork in shared types | C1–C5 | done |
 | D. Containers | D1–D9 | done |
 | E. State helpers and epoch processing | E1–E7 | done |
-| F. Block processing and switch-over | F1–F8 | F1–F7 done |
+| F. Block processing and switch-over | F1–F8 | done |
 | G. Fork choice | G1–G4 | not started |
 | H. Attestations without aggregation | H1–H3 | not started |
 | I. Block production | I1–I3 | not started |
