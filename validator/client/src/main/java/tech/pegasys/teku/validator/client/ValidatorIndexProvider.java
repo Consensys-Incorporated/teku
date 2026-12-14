@@ -35,6 +35,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.api.ValidatorTimingChannel;
 import tech.pegasys.teku.validator.client.loader.OwnedValidators;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public class ValidatorIndexProvider {
 
@@ -80,11 +81,13 @@ public class ValidatorIndexProvider {
             maybeKnownValidators ->
                 maybeKnownValidators
                     .map(
-                        knownValidators -> {
-                          updateValidatorIndices(knownValidators);
-                          firstSuccessfulRequest.complete(null);
-                          return SafeFuture.COMPLETE;
-                        })
+                        knownValidators ->
+                            addPqValidators(knownValidators)
+                                .thenAccept(
+                                    allKnownValidators -> {
+                                      updateValidatorIndices(allKnownValidators);
+                                      firstSuccessfulRequest.complete(null);
+                                    }))
                     .orElseGet(
                         () ->
                             SafeFuture.failedFuture(
@@ -96,6 +99,41 @@ public class ValidatorIndexProvider {
             error -> {
               LOG.warn("Failed to load validator indices. Retrying.", error);
               asyncRunner.runAfterDelay(this::lookupValidators, RETRY_DELAY).finishError(LOG);
+            });
+  }
+
+  /**
+   * A PQ registry holds validators' XMSS keys rather than their BLS keys, so validators the BLS
+   * lookup did not find are looked up by their XMSS keys. Their indices are kept by BLS key, which
+   * identifies validators in this client.
+   */
+  private SafeFuture<Map<BLSPublicKey, Integer>> addPqValidators(
+      final Map<BLSPublicKey, Integer> knownValidators) {
+    final Map<XmssPublicKey, BLSPublicKey> unknownByXmssKey = new HashMap<>();
+    ownedValidators.getValidators().stream()
+        .filter(validator -> !knownValidators.containsKey(validator.getPublicKey()))
+        .forEach(
+            validator ->
+                validator
+                    .getPqKeys()
+                    .ifPresent(
+                        pqKeys ->
+                            unknownByXmssKey.put(
+                                pqKeys.xmssSigner().getPublicKey(), validator.getPublicKey())));
+    if (unknownByXmssKey.isEmpty()) {
+      return SafeFuture.completedFuture(knownValidators);
+    }
+    return validatorApiChannel
+        .getValidatorIndicesByXmssKey(unknownByXmssKey.keySet())
+        .thenApply(
+            maybePqValidators -> {
+              final Map<BLSPublicKey, Integer> allKnownValidators = new HashMap<>(knownValidators);
+              maybePqValidators.ifPresent(
+                  pqValidators ->
+                      pqValidators.forEach(
+                          (xmssKey, index) ->
+                              allKnownValidators.put(unknownByXmssKey.get(xmssKey), index)));
+              return allKnownValidators;
             });
   }
 

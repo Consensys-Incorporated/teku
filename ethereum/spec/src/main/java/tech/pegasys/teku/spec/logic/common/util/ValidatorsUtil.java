@@ -57,6 +57,10 @@ public class ValidatorsUtil {
 
   public Optional<Integer> getValidatorIndex(
       final BeaconState state, final BLSPublicKey publicKey) {
+    if (state.toVersionPq().isPresent()) {
+      // A PQ registry holds XMSS keys only
+      return Optional.empty();
+    }
     return BeaconStateCache.getTransitionCaches(state)
         .getValidatorIndexCache()
         .getValidatorIndex(state, publicKey);

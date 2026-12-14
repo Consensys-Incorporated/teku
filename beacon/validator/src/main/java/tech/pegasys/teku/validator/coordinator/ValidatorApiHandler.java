@@ -138,6 +138,7 @@ import tech.pegasys.teku.validator.coordinator.duties.AttesterDutiesGenerator;
 import tech.pegasys.teku.validator.coordinator.performance.PerformanceTracker;
 import tech.pegasys.teku.validator.coordinator.publisher.BlockPublisher;
 import tech.pegasys.teku.validator.coordinator.publisher.ExecutionPayloadPublisher;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChannel {
 
@@ -282,6 +283,28 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
                       publicKeys.forEach(
                           publicKey ->
                               spec.getValidatorIndex(state, publicKey)
+                                  .ifPresent(index -> results.put(publicKey, index)));
+                      return Optional.of(results);
+                    }))
+        .orElseGet(() -> SafeFuture.completedFuture(Optional.empty()));
+  }
+
+  @Override
+  public SafeFuture<Optional<Map<XmssPublicKey, Integer>>> getValidatorIndicesByXmssKey(
+      final Collection<XmssPublicKey> publicKeys) {
+    if (publicKeys.isEmpty()) {
+      return SafeFuture.completedFuture(Optional.of(Map.of()));
+    }
+    return combinedChainDataClient
+        .getBestState()
+        .map(
+            beaconStateSafeFuture ->
+                beaconStateSafeFuture.thenApply(
+                    state -> {
+                      final Map<XmssPublicKey, Integer> results = new HashMap<>();
+                      publicKeys.forEach(
+                          publicKey ->
+                              spec.getValidatorIndexByXmssKey(state, publicKey)
                                   .ifPresent(index -> results.put(publicKey, index)));
                       return Optional.of(results);
                     }))

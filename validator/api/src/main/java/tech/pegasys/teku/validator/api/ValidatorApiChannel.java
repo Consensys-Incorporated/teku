@@ -58,6 +58,7 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.altair.SyncComm
 import tech.pegasys.teku.spec.datastructures.validator.BeaconPreparableProposer;
 import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
 import tech.pegasys.teku.spec.datastructures.validator.SubnetSubscription;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public interface ValidatorApiChannel extends BuilderApiChannel, ChannelInterface {
   ValidatorApiChannel NOOP =
@@ -288,6 +289,17 @@ public interface ValidatorApiChannel extends BuilderApiChannel, ChannelInterface
    */
   SafeFuture<Optional<Map<BLSPublicKey, Integer>>> getValidatorIndices(
       Collection<BLSPublicKey> publicKeys);
+
+  /**
+   * PQ: the indices of validators by their XMSS keys, since a PQ registry holds no BLS keys. Only
+   * the in-process beacon node answers; others find none.
+   *
+   * @return as for {@link #getValidatorIndices(Collection)}
+   */
+  default SafeFuture<Optional<Map<XmssPublicKey, Integer>>> getValidatorIndicesByXmssKey(
+      final Collection<XmssPublicKey> publicKeys) {
+    return SafeFuture.completedFuture(Optional.of(Map.of()));
+  }
 
   SafeFuture<Optional<Map<BLSPublicKey, StateValidatorData>>> getValidatorStatuses(
       Collection<BLSPublicKey> validatorIdentifiers);

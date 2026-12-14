@@ -136,9 +136,11 @@ import tech.pegasys.teku.spec.logic.versions.fulu.helpers.MiscHelpersFulu;
 import tech.pegasys.teku.spec.logic.versions.fulu.util.ForkChoiceUtilFulu;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.MiscHelpersGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.ForkChoiceUtilGloas;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.schemas.registry.SchemaRegistryBuilder;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public class Spec {
   private static final Logger LOG = LogManager.getLogger();
@@ -1309,6 +1311,16 @@ public class Spec {
   public Optional<Integer> getValidatorIndex(
       final BeaconState state, final BLSPublicKey publicKey) {
     return atState(state).getValidatorsUtil().getValidatorIndex(state, publicKey);
+  }
+
+  /** The index of the validator with XMSS key {@code publicKey}; empty before PQ. */
+  public Optional<Integer> getValidatorIndexByXmssKey(
+      final BeaconState state, final XmssPublicKey publicKey) {
+    if (state.toVersionPq().isEmpty()) {
+      return Optional.empty();
+    }
+    return BeaconStateAccessorsPq.required(atState(state).beaconStateAccessors())
+        .getValidatorIndex(state, publicKey);
   }
 
   public Optional<CommitteeAssignment> getCommitteeAssignment(

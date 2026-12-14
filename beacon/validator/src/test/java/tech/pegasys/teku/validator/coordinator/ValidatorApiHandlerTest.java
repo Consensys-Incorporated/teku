@@ -154,6 +154,7 @@ import tech.pegasys.teku.validator.api.SubmitDataError;
 import tech.pegasys.teku.validator.coordinator.performance.DefaultPerformanceTracker;
 import tech.pegasys.teku.validator.coordinator.publisher.BlockPublisher;
 import tech.pegasys.teku.validator.coordinator.publisher.ExecutionPayloadPublisher;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
 class ValidatorApiHandlerTest {
   private static final Logger LOG = LogManager.getLogger();
@@ -1392,6 +1393,33 @@ class ValidatorApiHandlerTest {
     assertThatSafeFuture(
             validatorApiHandler.getValidatorIndices(List.of(validator0, unknownValidator)))
         .isCompletedWithValue(Optional.of(Map.of(validator0, 0)));
+  }
+
+  @Test
+  void getValidatorIndicesByXmssKey_shouldFindValidatorsOfAPqState() {
+    setUp(TestSpecFactory.createMinimalPq());
+    final BeaconState state = dataStructureUtil.randomBeaconState();
+    final XmssPublicKey validator1 = state.getValidators().get(1).getXmssPublicKey();
+    final XmssPublicKey unknownValidator = dataStructureUtil.randomXmssPublicKey();
+    when(chainDataClient.getBestState()).thenReturn(Optional.of(SafeFuture.completedFuture(state)));
+
+    assertThatSafeFuture(
+            validatorApiHandler.getValidatorIndicesByXmssKey(List.of(validator1, unknownValidator)))
+        .isCompletedWithValue(Optional.of(Map.of(validator1, 1)));
+    // A PQ registry has no BLS keys to find
+    assertThatSafeFuture(
+            validatorApiHandler.getValidatorIndices(List.of(dataStructureUtil.randomPublicKey())))
+        .isCompletedWithValue(Optional.of(Map.of()));
+  }
+
+  @Test
+  void getValidatorIndicesByXmssKey_shouldReturnEmptyWhenBestStateNotAvailable() {
+    when(chainDataClient.getBestState()).thenReturn(Optional.empty());
+
+    assertThatSafeFuture(
+            validatorApiHandler.getValidatorIndicesByXmssKey(
+                List.of(dataStructureUtil.randomXmssPublicKey())))
+        .isCompletedWithValue(Optional.empty());
   }
 
   @Test

@@ -72,6 +72,7 @@ import tech.pegasys.teku.validator.api.PublishSignedExecutionPayloadResult;
 import tech.pegasys.teku.validator.api.SendSignedBlockResult;
 import tech.pegasys.teku.validator.api.SubmitDataError;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public class MetricRecordingValidatorApiChannel implements ValidatorApiChannel {
 
@@ -105,6 +106,14 @@ public class MetricRecordingValidatorApiChannel implements ValidatorApiChannel {
       final Collection<BLSPublicKey> publicKeys) {
     return countOptionalDataRequest(
         delegate.getValidatorIndices(publicKeys),
+        BeaconNodeRequestLabels.GET_VALIDATOR_INDICES_METHOD);
+  }
+
+  @Override
+  public SafeFuture<Optional<Map<XmssPublicKey, Integer>>> getValidatorIndicesByXmssKey(
+      final Collection<XmssPublicKey> publicKeys) {
+    return countOptionalDataRequest(
+        delegate.getValidatorIndicesByXmssKey(publicKeys),
         BeaconNodeRequestLabels.GET_VALIDATOR_INDICES_METHOD);
   }
 
