@@ -50,6 +50,7 @@ import tech.pegasys.teku.ethtests.finder.TestDefinition;
 import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.reference.common.epoch_processing.EpochOperation;
 import tech.pegasys.teku.reference.common.operations.OperationsTestExecutor;
+import tech.pegasys.teku.reference.fulu.networking.NetworkingTests;
 import tech.pegasys.teku.reference.phase0.forkchoice.ForkChoiceTestExecutor;
 import tech.pegasys.teku.reference.phase0.ssz_static.SszTestExecutor;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
@@ -122,6 +123,13 @@ public class PqVectors {
           "fork_choice/withholding",
           "networking/gossip_attester_slashing",
           "networking/gossip_beacon_attestation",
+          "networking/gossip_beacon_block",
+          "networking/gossip_data_column_sidecar",
+          "networking/gossip_execution_payload_bid",
+          "networking/gossip_execution_payload_envelope",
+          "networking/gossip_partial_data_column_sidecar",
+          "networking/gossip_payload_attestation_message",
+          "networking/gossip_proposer_preferences",
           "networking/gossip_proposer_slashing");
 
   /**
@@ -235,6 +243,7 @@ public class PqVectors {
           .put("rewards/random", new RewardsTestExecutorPq())
           .put("rewards/inactivity_scores", new RewardsTestExecutorPq())
           .put("fork_choice/payload_boost", new ForkChoiceTestExecutor())
+          .putAll(NetworkingTests.NETWORKING_TEST_TYPES)
           .build();
 
   /**
@@ -249,7 +258,11 @@ public class PqVectors {
           "pq - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_previous_epoch",
           "Teku's proposer boost lacks Gloas's early-equivocation check of"
               + " should_apply_proposer_boost (issue 10608), as for the Gloas case of this test;"
-              + " the spec without that check picks Teku's head");
+              + " the spec without that check picks Teku's head",
+          "pq - minimal - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation",
+          "Teku's is_bid_compatible_with_head accepts a bid on the head's parent only when the head"
+              + " is late: the proposer-equivocation case is Gloas's issue 10608, as for the"
+              + " fork_choice/reorg case above");
 
   private static final Map<Path, String> VECTORS_COMMITS = new ConcurrentHashMap<>();
 
