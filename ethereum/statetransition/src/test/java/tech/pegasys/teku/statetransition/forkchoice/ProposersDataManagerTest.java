@@ -44,6 +44,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.validator.BeaconPreparableProposer;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannel;
 import tech.pegasys.teku.spec.executionlayer.ForkChoiceState;
+import tech.pegasys.teku.spec.executionlayer.PayloadBuildingAttributes;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.execution.ProposerPreferencesManager;
@@ -174,34 +175,171 @@ class ProposersDataManagerTest {
 
   @TestTemplate
   void calculatePayloadBuildingAttributes_shouldRetrieveStateFromForkChoiceUpdateHead() {
+    prepareProposers();
     final UInt64 blockSlot = UInt64.valueOf(2);
     final Bytes32 forkChoiceHeadRoot = dataStructureUtil.randomBytes32();
+    final ForkChoiceUpdateData forkChoiceUpdateData = forkChoiceUpdateData(forkChoiceHeadRoot);
+
+    when(recentChainData.isJustifiedCheckpointFullyValidated()).thenReturn(true);
+    when(recentChainData.retrieveBlockState(new SlotAndBlockRoot(blockSlot, forkChoiceHeadRoot)))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+
+    assertThat(calculatePayloadBuildingAttributes(manager, blockSlot, forkChoiceUpdateData, false))
+        .isEmpty();
+
+    verify(recentChainData).retrieveBlockState(new SlotAndBlockRoot(blockSlot, forkChoiceHeadRoot));
+  }
+
+  @TestTemplate
+  void calculatePayloadBuildingAttributes_shouldNotAdvanceStateWhenNoProposersArePrepared() {
+    final ForkChoiceUpdateData forkChoiceUpdateData = forkChoiceUpdateDataAtChainHead();
+    when(recentChainData.isJustifiedCheckpointFullyValidated()).thenReturn(true);
+
+    assertThat(
+            calculatePayloadBuildingAttributes(
+                manager, UInt64.valueOf(2), forkChoiceUpdateData, false))
+        .isEmpty();
+
+    verify(recentChainData, never()).retrieveBlockState(any(SlotAndBlockRoot.class));
+    verify(recentChainData, never()).getChainHead();
+  }
+
+  @TestTemplate
+  void calculatePayloadBuildingAttributes_shouldNotAdvanceStateWhenHeadStateShowsOtherProposer() {
+    prepareProposers();
+    final ForkChoiceUpdateData forkChoiceUpdateData = forkChoiceUpdateDataAtChainHead();
+    when(recentChainData.isJustifiedCheckpointFullyValidated()).thenReturn(true);
+    doReturn(true).when(spec).canCalculateProposerIndexAtSlot(any(), any());
+    doReturn(2).when(spec).getBeaconProposerIndex(any(), any());
+
+    assertThat(
+            calculatePayloadBuildingAttributes(
+                manager, UInt64.valueOf(2), forkChoiceUpdateData, false))
+        .isEmpty();
+
+    verify(recentChainData, never()).retrieveBlockState(any(SlotAndBlockRoot.class));
+  }
+
+  @TestTemplate
+  void calculatePayloadBuildingAttributes_shouldAdvanceStateWhenHeadStateShowsPreparedProposer() {
+    prepareProposers();
+    final UInt64 blockSlot = UInt64.valueOf(2);
+    final ForkChoiceUpdateData forkChoiceUpdateData = forkChoiceUpdateDataAtChainHead();
+    when(recentChainData.isJustifiedCheckpointFullyValidated()).thenReturn(true);
+    when(recentChainData.retrieveBlockState(any(SlotAndBlockRoot.class)))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+    doReturn(true).when(spec).canCalculateProposerIndexAtSlot(any(), any());
+    doReturn(1).when(spec).getBeaconProposerIndex(any(), any());
+
+    calculatePayloadBuildingAttributes(manager, blockSlot, forkChoiceUpdateData, false);
+
+    verify(recentChainData)
+        .retrieveBlockState(new SlotAndBlockRoot(blockSlot, chainHead.getRoot()));
+  }
+
+  @TestTemplate
+  void calculatePayloadBuildingAttributes_shouldAdvanceStateWhenHeadStateCannotShowProposer() {
+    prepareProposers();
+    final UInt64 blockSlot = UInt64.valueOf(2);
+    final ForkChoiceUpdateData forkChoiceUpdateData = forkChoiceUpdateDataAtChainHead();
+    when(recentChainData.isJustifiedCheckpointFullyValidated()).thenReturn(true);
+    when(recentChainData.retrieveBlockState(any(SlotAndBlockRoot.class)))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+    doReturn(false).when(spec).canCalculateProposerIndexAtSlot(any(), any());
+
+    calculatePayloadBuildingAttributes(manager, blockSlot, forkChoiceUpdateData, false);
+
+    verify(recentChainData)
+        .retrieveBlockState(new SlotAndBlockRoot(blockSlot, chainHead.getRoot()));
+    verify(spec, never()).getBeaconProposerIndex(any(), any());
+  }
+
+  @TestTemplate
+  void calculatePayloadBuildingAttributes_shouldAdvanceStateWhenHeadStateLookupFails() {
+    prepareProposers();
+    final UInt64 blockSlot = UInt64.valueOf(2);
+    final ForkChoiceUpdateData forkChoiceUpdateData = forkChoiceUpdateDataAtChainHead();
+    when(recentChainData.isJustifiedCheckpointFullyValidated()).thenReturn(true);
+    when(recentChainData.retrieveBlockState(any(SlotAndBlockRoot.class)))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+    when(chainHead.getState())
+        .thenReturn(SafeFuture.failedFuture(new IllegalStateException("no state")));
+
+    calculatePayloadBuildingAttributes(manager, blockSlot, forkChoiceUpdateData, false);
+
+    verify(recentChainData)
+        .retrieveBlockState(new SlotAndBlockRoot(blockSlot, chainHead.getRoot()));
+  }
+
+  @TestTemplate
+  void calculatePayloadBuildingAttributes_shouldAdvanceStateWhenMandatory() {
+    final UInt64 blockSlot = UInt64.valueOf(2);
+    final ForkChoiceUpdateData forkChoiceUpdateData = forkChoiceUpdateDataAtChainHead();
+    when(recentChainData.isJustifiedCheckpointFullyValidated()).thenReturn(true);
+    when(recentChainData.retrieveBlockState(any(SlotAndBlockRoot.class)))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+
+    calculatePayloadBuildingAttributes(manager, blockSlot, forkChoiceUpdateData, true);
+
+    verify(recentChainData)
+        .retrieveBlockState(new SlotAndBlockRoot(blockSlot, chainHead.getRoot()));
+  }
+
+  @TestTemplate
+  void calculatePayloadBuildingAttributes_shouldAdvanceStateWhenAlwaysSendingPayloadAttributes() {
+    final ProposersDataManager alwaysSendManager =
+        new ProposersDataManager(
+            eventThread,
+            spec,
+            metricsSystem,
+            channel,
+            recentChainData,
+            Optional.of(defaultAddress),
+            true,
+            proposerPreferencesManager);
+    final UInt64 blockSlot = UInt64.valueOf(2);
+    final ForkChoiceUpdateData forkChoiceUpdateData = forkChoiceUpdateDataAtChainHead();
+    when(recentChainData.isJustifiedCheckpointFullyValidated()).thenReturn(true);
+    when(recentChainData.retrieveBlockState(any(SlotAndBlockRoot.class)))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+
+    calculatePayloadBuildingAttributes(alwaysSendManager, blockSlot, forkChoiceUpdateData, false);
+
+    verify(recentChainData)
+        .retrieveBlockState(new SlotAndBlockRoot(blockSlot, chainHead.getRoot()));
+  }
+
+  private Optional<PayloadBuildingAttributes> calculatePayloadBuildingAttributes(
+      final ProposersDataManager proposersDataManager,
+      final UInt64 blockSlot,
+      final ForkChoiceUpdateData forkChoiceUpdateData,
+      final boolean mandatory) {
+    final SafeFuture<Optional<PayloadBuildingAttributes>> result =
+        eventThread.executeFuture(
+            () ->
+                proposersDataManager.calculatePayloadBuildingAttributes(
+                    blockSlot, true, forkChoiceUpdateData, mandatory));
+    assertThat(result).isCompleted();
+    return result.join();
+  }
+
+  private ForkChoiceUpdateData forkChoiceUpdateDataAtChainHead() {
+    final Bytes32 headRoot = dataStructureUtil.randomBytes32();
+    when(chainHead.getRoot()).thenReturn(headRoot);
+    return forkChoiceUpdateData(headRoot);
+  }
+
+  private ForkChoiceUpdateData forkChoiceUpdateData(final Bytes32 headRoot) {
     final ForkChoiceState forkChoiceState =
         new ForkChoiceState(
-            ForkChoiceNode.createBase(forkChoiceHeadRoot),
+            ForkChoiceNode.createBase(headRoot),
             UInt64.ONE,
             UInt64.ONE,
             dataStructureUtil.randomBytes32(),
             dataStructureUtil.randomBytes32(),
             dataStructureUtil.randomBytes32(),
             false);
-    final ForkChoiceUpdateData forkChoiceUpdateData =
-        new ForkChoiceUpdateData(forkChoiceState, Optional.empty(), Optional.empty());
-
-    when(recentChainData.isJustifiedCheckpointFullyValidated()).thenReturn(true);
-    when(recentChainData.retrieveBlockState(new SlotAndBlockRoot(blockSlot, forkChoiceHeadRoot)))
-        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
-
-    eventThread
-        .execute(
-            () ->
-                manager
-                    .calculatePayloadBuildingAttributes(
-                        blockSlot, true, forkChoiceUpdateData, false)
-                    .join())
-        .join();
-
-    verify(recentChainData).retrieveBlockState(new SlotAndBlockRoot(blockSlot, forkChoiceHeadRoot));
+    return new ForkChoiceUpdateData(forkChoiceState, Optional.empty(), Optional.empty());
   }
 
   /**
