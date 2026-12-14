@@ -25,11 +25,13 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelopeSchema;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
+import tech.pegasys.teku.validator.client.PqValidatorKeys;
 import tech.pegasys.teku.validator.client.Validator;
 import tech.pegasys.teku.validator.client.duties.Duty;
 
@@ -96,6 +98,27 @@ public class ExecutionPayloadDuty implements ExecutionPayloadBidEventsChannel {
       final Validator validator,
       final ExecutionPayloadEnvelope executionPayload,
       final ForkInfo forkInfo) {
+    final SignedExecutionPayloadEnvelopeSchema schema =
+        SchemaDefinitionsGloas.required(
+                spec.atSlot(executionPayload.getSlot()).getSchemaDefinitions())
+            .getSignedExecutionPayloadEnvelopeSchema();
+    if (schema.isXmssSigned()) {
+      // PQ validator.md: the proposer signs its self-built envelope with its XMSS key
+      return SafeFuture.of(
+              () ->
+                  validator
+                      .getPqKeys()
+                      .map(PqValidatorKeys::xmssSigner)
+                      .orElseThrow(
+                          () ->
+                              new IllegalStateException(
+                                  "Validator "
+                                      + validator.getPublicKey()
+                                      + " has no PQ keys to sign its execution payload with")))
+          .thenCompose(
+              xmssSigner -> xmssSigner.signExecutionPayloadEnvelope(executionPayload, forkInfo))
+          .thenApply(signature -> schema.create(executionPayload, signature));
+    }
     return validator
         .getSigner()
         .signExecutionPayloadEnvelope(executionPayload, forkInfo)

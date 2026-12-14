@@ -43,6 +43,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.plugin.services.metrics.OperationTimer;
 import tech.pegasys.teku.api.ChainDataProvider;
@@ -71,6 +72,8 @@ import tech.pegasys.teku.ethereum.performance.trackers.BlockProductionPerformanc
 import tech.pegasys.teku.ethereum.performance.trackers.BlockPublishingPerformance;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
+import tech.pegasys.teku.infrastructure.ssz.SszVector;
+import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.subnets.AttestationTopicSubscriber;
 import tech.pegasys.teku.networking.eth2.gossip.subnets.SyncCommitteeSubscriptionManager;
@@ -83,6 +86,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockContainer;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.VrfProofSchema;
 import tech.pegasys.teku.spec.datastructures.builder.SignedValidatorRegistration;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfig;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderPreferencesEntry;
@@ -510,12 +514,51 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
             slot,
             __ ->
                 createUnsignedBlockInternal(
-                    slot, randaoReveal, graffiti, includePayload, builderConfig))
+                    slot, randaoReveal, Optional.empty(), graffiti, includePayload, builderConfig))
         .whenException(
             __ -> {
               // allow further block production attempts for this slot, including a new preparation
               // (e.g. when the first attempt was made too early and so was not prepared for the
               // slot)
+              blockProductionBySlotCache.remove(slot);
+              blockProductionPreparationContextBySlotCache.remove(slot);
+            });
+  }
+
+  /**
+   * PQ: as {@link #createUnsignedBlock(UInt64, BLSSignature, Optional, boolean, Optional)}, with
+   * the proposer's VRF proof for the slot as the RANDAO reveal.
+   */
+  @Override
+  public SafeFuture<Optional<BlockContainerAndMetaData>> createUnsignedPqBlock(
+      final UInt64 slot,
+      final List<Bytes> vrfProof,
+      final Optional<Bytes32> graffiti,
+      final boolean includePayload,
+      final Optional<BuilderConfig> builderConfig) {
+    if (!spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+      return SafeFuture.failedFuture(
+          new IllegalArgumentException("Slot " + slot + " is before PQ: it takes a BLS reveal"));
+    }
+    final SszVector<SszByteVector> vrfRandaoReveal;
+    try {
+      vrfRandaoReveal = VrfProofSchema.INSTANCE.create(vrfProof);
+    } catch (final IllegalArgumentException e) {
+      return SafeFuture.failedFuture(e);
+    }
+    return blockProductionBySlotCache
+        .computeIfAbsent(
+            slot,
+            __ ->
+                createUnsignedBlockInternal(
+                    slot,
+                    BLSSignature.empty(),
+                    Optional.of(vrfRandaoReveal),
+                    graffiti,
+                    includePayload,
+                    builderConfig))
+        .whenException(
+            __ -> {
               blockProductionBySlotCache.remove(slot);
               blockProductionPreparationContextBySlotCache.remove(slot);
             });
@@ -553,6 +596,7 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
   private SafeFuture<Optional<BlockContainerAndMetaData>> createUnsignedBlockInternal(
       final UInt64 slot,
       final BLSSignature randaoReveal,
+      final Optional<SszVector<SszByteVector>> vrfRandaoReveal,
       final Optional<Bytes32> graffiti,
       final boolean includePayload,
       final Optional<BuilderConfig> builderConfig) {
@@ -569,6 +613,7 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
 
     return blockProductionPreparationContext
         .toBlockProductionContext(spec, slot, randaoReveal, graffiti, includePayload, builderConfig)
+        .thenApply(context -> vrfRandaoReveal.map(context::withVrfRandaoReveal).orElse(context))
         .thenCompose(this::createBlock)
         .thenPeek(
             maybeBlock ->

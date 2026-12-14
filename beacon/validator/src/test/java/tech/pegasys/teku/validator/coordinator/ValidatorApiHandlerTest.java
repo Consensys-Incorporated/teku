@@ -59,6 +59,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -92,6 +93,8 @@ import tech.pegasys.teku.infrastructure.async.SafeFutureAssert;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.metrics.Validator.ValidatorDutyMetricUtils;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
+import tech.pegasys.teku.infrastructure.ssz.SszVector;
+import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.subnets.AttestationTopicSubscriber;
@@ -644,6 +647,43 @@ class ValidatorApiHandlerTest {
     verify(performanceTracker)
         .saveProducedBlock(
             blockContainerAndMetaData.blockContainer().getBlock().getSlotAndBlockRoot());
+  }
+
+  @Test
+  void createUnsignedPqBlock_shouldRevealTheVrfProof() {
+    setUp(TestSpecFactory.createMinimalPq());
+    final UInt64 newSlot = UInt64.valueOf(25);
+    final BeaconState blockSlotState = dataStructureUtil.randomBeaconState(newSlot);
+    final SszVector<SszByteVector> vrfRandaoReveal = dataStructureUtil.randomVrfProof();
+    final List<Bytes> vrfProof = vrfRandaoReveal.stream().map(SszByteVector::getBytes).toList();
+    final BlockContainerAndMetaData blockContainerAndMetaData =
+        dataStructureUtil.randomBlockContainerAndMetaData(newSlot);
+    mockRequiredMethodsForBlockProduction(blockSlotState, newSlot);
+    final ArgumentCaptor<BlockProductionContext> context =
+        ArgumentCaptor.forClass(BlockProductionContext.class);
+    when(blockFactory.createUnsignedBlock(context.capture()))
+        .thenReturn(SafeFuture.completedFuture(blockContainerAndMetaData));
+
+    assertThat(
+            validatorApiHandler.createUnsignedPqBlock(
+                newSlot, vrfProof, Optional.empty(), false, Optional.empty()))
+        .isCompletedWithValue(Optional.of(blockContainerAndMetaData));
+
+    assertThat(context.getValue().vrfRandaoReveal()).contains(vrfRandaoReveal);
+  }
+
+  @Test
+  void createUnsignedPqBlock_shouldRefuseASlotBeforePq() {
+    final SafeFuture<Optional<BlockContainerAndMetaData>> result =
+        validatorApiHandler.createUnsignedPqBlock(
+            UInt64.valueOf(25),
+            dataStructureUtil.randomVrfProof().stream().map(SszByteVector::getBytes).toList(),
+            Optional.empty(),
+            false,
+            Optional.empty());
+
+    assertThatSafeFuture(result).isCompletedExceptionallyWith(IllegalArgumentException.class);
+    verifyNoInteractions(blockFactory);
   }
 
   @Test

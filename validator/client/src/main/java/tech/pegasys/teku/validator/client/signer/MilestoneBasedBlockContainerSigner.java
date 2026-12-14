@@ -46,7 +46,9 @@ public class MilestoneBasedBlockContainerSigner implements BlockContainerSigner 
         .forEach(
             forkAndSpecMilestone -> {
               final SpecMilestone milestone = forkAndSpecMilestone.getSpecMilestone();
-              if (milestone.isGreaterThanOrEqualTo(SpecMilestone.GLOAS)) {
+              if (milestone.isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+                registeredSigners.put(milestone, new BlockContainerSignerPq(spec));
+              } else if (milestone.isGreaterThanOrEqualTo(SpecMilestone.GLOAS)) {
                 // in Gloas, phase0 can be reused
                 registeredSigners.put(milestone, blockContainerSignerPhase0);
               } else if (milestone.isGreaterThanOrEqualTo(SpecMilestone.DENEB)) {

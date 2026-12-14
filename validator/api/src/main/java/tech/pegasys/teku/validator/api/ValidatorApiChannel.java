@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.api.migrated.ValidatorLivenessAtEpoch;
 import tech.pegasys.teku.bls.BLSPublicKey;
@@ -344,6 +345,21 @@ public interface ValidatorApiChannel extends BuilderApiChannel, ChannelInterface
       Optional<Bytes32> graffiti,
       boolean includePayload,
       Optional<BuilderConfig> builderConfig);
+
+  /**
+   * PQ: creates a block whose RANDAO reveal is the proposer's VRF proof for the slot ({@code
+   * compute_vrf_proof}): the slot's VRF secret, then its sibling at each level of the VRF tree.
+   * Only the in-process beacon node produces PQ blocks.
+   */
+  default SafeFuture<Optional<BlockContainerAndMetaData>> createUnsignedPqBlock(
+      final UInt64 slot,
+      final List<Bytes> vrfProof,
+      final Optional<Bytes32> graffiti,
+      final boolean includePayload,
+      final Optional<BuilderConfig> builderConfig) {
+    return SafeFuture.failedFuture(
+        new UnsupportedOperationException("Only an in-process beacon node produces PQ blocks"));
+  }
 
   SafeFuture<Optional<AttestationData>> createAttestationData(UInt64 slot, int committeeIndex);
 

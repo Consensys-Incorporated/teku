@@ -31,6 +31,7 @@ import tech.pegasys.teku.infrastructure.metrics.Validator.DutyType;
 import tech.pegasys.teku.infrastructure.metrics.Validator.ValidatorDutyMetricsSteps;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.blocks.BlockContainer;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockContainer;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
@@ -98,15 +99,7 @@ public class BlockProductionDuty implements Duty {
   }
 
   private SafeFuture<DutyResult> produceBlock(final ForkInfo forkInfo) {
-    return createRandaoReveal(forkInfo)
-        // create unsigned block
-        .thenComposeCombined(
-            createBuilderConfig(validator, slot),
-            (randaoReveal, builderConfig) ->
-                validatorDutyMetrics.record(
-                    () -> createUnsignedBlock(randaoReveal, builderConfig),
-                    this,
-                    ValidatorDutyMetricsSteps.CREATE))
+    return createUnsignedBlock(forkInfo)
         .thenCompose(this::validateBlock)
         .thenCompose(
             blockContainerAndMetaData ->
@@ -138,6 +131,45 @@ public class BlockProductionDuty implements Duty {
         slot,
         error);
     return DutyResult.forError(validator.getPublicKey(), error);
+  }
+
+  private SafeFuture<Optional<BlockContainerAndMetaData>> createUnsignedBlock(
+      final ForkInfo forkInfo) {
+    if (spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+      return createUnsignedPqBlock();
+    }
+    return createRandaoReveal(forkInfo)
+        .thenComposeCombined(
+            createBuilderConfig(validator, slot),
+            (randaoReveal, builderConfig) ->
+                validatorDutyMetrics.record(
+                    () -> createUnsignedBlock(randaoReveal, builderConfig),
+                    this,
+                    ValidatorDutyMetricsSteps.CREATE));
+  }
+
+  /** PQ validator.md: the RANDAO reveal is the proposer's VRF proof for the slot. */
+  private SafeFuture<Optional<BlockContainerAndMetaData>> createUnsignedPqBlock() {
+    return SafeFuture.of(
+            () ->
+                validator
+                    .getPqKeys()
+                    .orElseThrow(
+                        () ->
+                            new IllegalStateException(
+                                "Validator "
+                                    + validator.getPublicKey()
+                                    + " has no PQ keys to propose with"))
+                    .computeVrfProof(slot))
+        .thenComposeCombined(
+            createBuilderConfig(validator, slot),
+            (vrfProof, builderConfig) ->
+                validatorDutyMetrics.record(
+                    () ->
+                        validatorApiChannel.createUnsignedPqBlock(
+                            slot, vrfProof, validator.getGraffiti(), false, builderConfig),
+                    this,
+                    ValidatorDutyMetricsSteps.CREATE));
   }
 
   private SafeFuture<BLSSignature> createRandaoReveal(final ForkInfo forkInfo) {
