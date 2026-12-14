@@ -3187,37 +3187,69 @@ class ForkChoiceTest {
     importPayload(grandparent);
     final ChainBuilder canonicalChain = chainBuilder.fork();
 
-    // The execution layer is syncing: the parent's payload is imported optimistically and two
-    // blocks building on FULL(parent) are imported before the verdict
+    // The execution layer is syncing: the parent's payload is imported optimistically and blocks
+    // building on FULL(parent) are imported before the verdict. The last one sits above the slot
+    // finalized below, so it is only pruned because its parent is.
     final SignedBlockAndState parent = chainBuilder.generateBlockAtSlot(2);
     importBlock(parent);
     final SignedExecutionPayloadEnvelope parentPayload = importPayloadOptimistically(parent);
     final SignedBlockAndState child1 = chainBuilder.fork().generateBlockAtSlot(3);
     final SignedBlockAndState child2 = chainBuilder.fork().generateBlockAtSlot(4);
-    assertThat(getExecutionPayloadBidParentBlockHash(child1))
-        .isEqualTo(parentPayload.getMessage().getPayload().getBlockHash());
-    assertThat(getExecutionPayloadBidParentBlockHash(child2))
-        .isEqualTo(parentPayload.getMessage().getPayload().getBlockHash());
-    importBlock(child1);
-    importBlock(child2);
+    final SignedBlockAndState child3 = chainBuilder.fork().generateBlockAtSlot(20);
+    for (final SignedBlockAndState child : List.of(child1, child2, child3)) {
+      assertThat(getExecutionPayloadBidParentBlockHash(child))
+          .isEqualTo(parentPayload.getMessage().getPayload().getBlockHash());
+      importBlock(child);
+    }
 
     // The execution layer catches up and answers INVALID for the parent's payload
     invalidateExecutionPayload(parent, parentPayload);
     assertThat(recentChainData.containsBlock(parent.getRoot())).isTrue();
     assertThat(recentChainData.containsBlock(child1.getRoot())).isFalse();
     assertThat(recentChainData.containsBlock(child2.getRoot())).isFalse();
+    assertThat(recentChainData.containsBlock(child3.getRoot())).isFalse();
 
     // The canonical chain never included the parent, and finality moves past it
     saveCanonicalBlocks(storageSystem, canonicalChain, 5, 25);
-    final StoreTransaction tx = recentChainData.startStoreTransaction();
-    tx.setFinalizedCheckpoint(canonicalChain.getCurrentCheckpointForEpoch(2), false);
-    assertThat(tx.commit()).isCompleted();
+    finalizeCheckpoint(storageSystem, canonicalChain.getCurrentCheckpointForEpoch(2));
+    assertThat(recentChainData.getFinalizedEpoch()).isEqualTo(UInt64.valueOf(2));
+    assertThat(canonicalChain.getCurrentCheckpointForEpoch(2).getEpochStartSlot(spec))
+        .isLessThan(child3.getSlot());
 
     assertThat(storageSystem.database().getHotBlock(parent.getRoot())).isEmpty();
     assertThat(storageSystem.database().getHotBlock(child1.getRoot())).isEmpty();
     assertThat(storageSystem.database().getHotBlock(child2.getRoot())).isEmpty();
+    assertThat(storageSystem.database().getHotBlock(child3.getRoot())).isEmpty();
 
     storageSystem.restarted();
+  }
+
+  /**
+   * Blocks pruned at one finalization stay in the protoarray until it is compacted. The next
+   * finalization must not prune them again: they are no longer finalized in that update, so their
+   * finalized payload envelope would be deleted as non-canonical.
+   */
+  @Test
+  void finalization_shouldKeepFinalizedPayloadEnvelopeWhenFinalizingAgainBeforeCompaction() {
+    setupWithSpec(
+        TestSpecFactory.createMinimalGloas(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+    recentChainData.getUpdatableForkChoiceStrategy().orElseThrow().setPruneThreshold(10_000);
+
+    saveCanonicalBlocks(storageSystem, chainBuilder, 1, 33);
+    final SignedBlockAndState finalizedFirst = chainBuilder.getBlockAndStateAtSlot(10);
+    finalizeCheckpoint(storageSystem, chainBuilder.getCurrentCheckpointForEpoch(2));
+    assertThat(storageSystem.database().getHotBlock(finalizedFirst.getRoot())).isEmpty();
+    assertThat(
+            storageSystem.database().getBlindedExecutionPayloadEnvelope(finalizedFirst.getRoot()))
+        .isPresent();
+
+    finalizeCheckpoint(storageSystem, chainBuilder.getCurrentCheckpointForEpoch(3));
+    assertThat(recentChainData.getFinalizedEpoch()).isEqualTo(UInt64.valueOf(3));
+
+    assertThat(
+            storageSystem.database().getBlindedExecutionPayloadEnvelope(finalizedFirst.getRoot()))
+        .isPresent();
   }
 
   /**
@@ -3253,13 +3285,17 @@ class ForkChoiceTest {
     assertThat(restarted.recentChainData().containsBlock(child2.getRoot())).isTrue();
 
     saveCanonicalBlocks(restarted, canonicalChain, 11, 25);
-    final StoreTransaction tx = restarted.recentChainData().startStoreTransaction();
-    tx.setFinalizedCheckpoint(canonicalChain.getCurrentCheckpointForEpoch(2), false);
-    assertThat(tx.commit()).isCompleted();
+    finalizeCheckpoint(restarted, canonicalChain.getCurrentCheckpointForEpoch(2));
 
     assertThat(restarted.database().getHotBlock(child1.getRoot())).isEmpty();
     assertThat(restarted.database().getHotBlock(child2.getRoot())).isEmpty();
     restarted.restarted();
+  }
+
+  private void finalizeCheckpoint(final StorageSystem storage, final Checkpoint checkpoint) {
+    final StoreTransaction tx = storage.recentChainData().startStoreTransaction();
+    tx.setFinalizedCheckpoint(checkpoint, false);
+    assertThat(tx.commit()).isCompleted();
   }
 
   private void saveCanonicalBlocks(
