@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.data.SlashingProtectionImporter;
 import tech.pegasys.teku.validator.client.doppelganger.DoppelgangerDetector;
@@ -58,7 +59,7 @@ public class NoOpKeyManager implements KeyManager {
   public List<PostKeyResult> importValidators(
       final List<String> keystores,
       final List<String> passwords,
-      final Optional<SlashingProtectionImporter> slashingProtectionImporter,
+      final Optional<Supplier<SlashingProtectionImporter>> slashingProtectionImporter,
       final Optional<DoppelgangerDetector> maybeDoppelgangerDetector,
       final SlashingRiskAction doppelgangerDetectionAction) {
     return Collections.emptyList();
