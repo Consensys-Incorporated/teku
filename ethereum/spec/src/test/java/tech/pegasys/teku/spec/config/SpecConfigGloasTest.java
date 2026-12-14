@@ -108,7 +108,7 @@ public class SpecConfigGloasTest {
         dataStructureUtil.randomPositiveInt(12000),
         dataStructureUtil.randomPositiveInt(12000),
         dataStructureUtil.randomPositiveInt(65536),
-        dataStructureUtil.randomPositiveInt(65536),
+        dataStructureUtil.randomUInt64(65536),
         dataStructureUtil.randomUInt64(),
         List.of(
             new GasLimitScheduleEntry(

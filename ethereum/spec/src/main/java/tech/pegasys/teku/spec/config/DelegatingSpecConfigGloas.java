@@ -106,7 +106,7 @@ public class DelegatingSpecConfigGloas extends DelegatingSpecConfigFulu implemen
   }
 
   @Override
-  public int getConsolidationChurnLimitQuotient() {
+  public UInt64 getConsolidationChurnLimitQuotient() {
     return delegate.getConsolidationChurnLimitQuotient();
   }
 

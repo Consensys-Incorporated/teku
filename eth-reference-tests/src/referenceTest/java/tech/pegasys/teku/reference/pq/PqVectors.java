@@ -70,8 +70,9 @@ public class PqVectors {
 
   /**
    * Executors for PQ that replace the common ones: for the containers whose schema is a static
-   * constant rather than the registry's, and for the PQ-only containers. The other types run with
-   * the common executors on the PQ schema definitions.
+   * constant rather than the registry's, for the PQ-only containers, and for the steps of PQ's
+   * state transition, which run on {@link PqLogic} until step F7. The other types run with the
+   * common executors on the PQ schema definitions.
    */
   public static final ImmutableMap<String, TestExecutor> TEST_TYPES =
       ImmutableMap.<String, TestExecutor>builder()
@@ -138,6 +139,10 @@ public class PqVectors {
               "ssz_static/AttestingSetIndices",
               new SszTestExecutor<>(
                   schemas -> pq(schemas).getAttestingSetSchema().getIndicesSchema()))
+          .put(
+              "epoch_processing/attesting_set_update",
+              new PqEpochProcessingTestExecutor(
+                  (logic, state) -> logic.attestingSets().processAttestingSetUpdate(state)))
           // Gloas's Deposits (limit 0), which PQ keeps although its body has no deposits field
           .put(
               "ssz_static/Deposits",
