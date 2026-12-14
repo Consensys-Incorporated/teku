@@ -1097,6 +1097,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
       final DefaultExecutionPayloadManager executionPayloadManager =
           new DefaultExecutionPayloadManager(
               spec,
+              timeProvider,
               beaconAsyncRunner,
               executionPayloadGossipValidator,
               forkChoice,
@@ -1502,7 +1503,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
 
   protected void initGossipValidationHelper() {
     LOG.debug("BeaconChainController.initGossipValidationHelper()");
-    gossipValidationHelper = new GossipValidationHelper(spec, recentChainData, metricsSystem);
+    gossipValidationHelper =
+        new GossipValidationHelper(spec, timeProvider, recentChainData, metricsSystem);
   }
 
   protected void initPerformanceTracker() {
@@ -1795,6 +1797,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
     forkChoice =
         new ForkChoice(
             spec,
+            timeProvider,
             forkChoiceExecutor,
             recentChainData,
             forkChoiceNotifier,

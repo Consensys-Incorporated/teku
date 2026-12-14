@@ -19,6 +19,7 @@ import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.infrastructure.time.TimeUtilities.secondsToMillis;
 import static tech.pegasys.teku.reference.BlsSetting.IGNORED;
 import static tech.pegasys.teku.reference.TestDataUtils.loadYaml;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -281,6 +282,7 @@ public class ForkChoiceTestExecutor implements TestExecutor {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
+            recentChainData.getStore(),
             eventThread,
             recentChainData,
             new NoopForkChoiceNotifier(),
@@ -301,7 +303,11 @@ public class ForkChoiceTestExecutor implements TestExecutor {
     final Map<Bytes32, BlockImportResult> invalidBlockRoots = new HashMap<>();
     final Set<Bytes32> blockRootsWithInvalidExecutionPayload = new HashSet<>();
     final GossipValidationHelper gossipValidationHelper =
-        new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem());
+        new GossipValidationHelper(
+            spec,
+            storeTimeProvider(recentChainData),
+            recentChainData,
+            storageSystem.getMetricsSystem());
     final Optional<AttestationValidator> maybeAttestationValidator =
         testDefinition.getTestType().equals("fork_choice/on_attestation")
             ? Optional.of(
@@ -856,7 +862,8 @@ public class ForkChoiceTestExecutor implements TestExecutor {
             final ForkChoiceNode proposerHead =
                 recentChainData.getProposerHead(
                     ForkChoiceNode.createBase(expectedProposerHead),
-                    recentChainData.getHeadSlot().increment());
+                    recentChainData.getHeadSlot().increment(),
+                    store.getTimeInMillis());
             assertThat(proposerHead.blockRoot())
                 .describedAs("get_proposer_head")
                 .isEqualTo(expectedProposerHead);

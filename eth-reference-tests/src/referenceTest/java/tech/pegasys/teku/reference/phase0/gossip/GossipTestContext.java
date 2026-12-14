@@ -103,6 +103,7 @@ final class GossipTestContext {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
+            recentChainData.getStore(),
             eventThread,
             recentChainData,
             new NoopForkChoiceNotifier(),
@@ -208,12 +209,7 @@ final class GossipTestContext {
       final StubMetricsSystem metricsSystem,
       final Optional<Checkpoint> finalizedCheckpointOverride,
       final Supplier<UInt64> validationTimeMs) {
-    return new GossipValidationHelper(spec, recentChainData, metricsSystem) {
-      @Override
-      public UInt64 getCurrentTimeMillis() {
-        return validationTimeMs.get();
-      }
-
+    return new GossipValidationHelper(spec, validationTimeMs::get, recentChainData, metricsSystem) {
       // A fixture checkpoint that the store cannot hold has to drive the finalized slot rules too,
       // otherwise they would still read the store's (genesis) checkpoint.
       @Override

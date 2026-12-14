@@ -314,7 +314,9 @@ public class ForkChoiceNotifierImpl implements ForkChoiceNotifier {
       final ForkChoiceState forkChoiceState) {
     return forkChoiceLateBlockReorgEnabled
         && recentChainData.shouldOverrideForkChoiceUpdate(
-            forkChoiceState.headBlock().blockRoot(), forkChoiceState.headBlockSlot());
+            forkChoiceState.headBlock().blockRoot(),
+            forkChoiceState.headBlockSlot(),
+            timeProvider.getTimeInMillis());
   }
 
   private void completePinnedBlockProductionExceptionally(
