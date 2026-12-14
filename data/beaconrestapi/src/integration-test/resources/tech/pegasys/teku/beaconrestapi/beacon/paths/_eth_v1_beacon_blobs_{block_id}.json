@@ -3,7 +3,7 @@
     "tags" : [ "Beacon" ],
     "operationId" : "getBlobs",
     "summary" : "Get blobs",
-    "description" : "Retrieves blobs for a given block id.\nDepending on `Accept` header it can be returned either as json or as bytes serialized by SSZ.\nIf the `versioned_hashes` parameter is specified, only the blobs for the specified versioned hashes will be returned. Blobs are\nreturned as an ordered list matching the order of their corresponding KZG commitments in the block.\nAfter the Fulu fork, only supernodes (which custody all data columns) are required to return blobs. Clients may implement\nblob reconstruction logic for non-super nodes.\n",
+    "description" : "Retrieves blobs for a given block id.\nDepending on `Accept` header it can be returned either as json or as bytes serialized by SSZ.\n\nIf the `versioned_hashes` parameter is specified, only the blobs for the specified versioned hashes will be returned.\nThe response contains one blob for each requested versioned hash that matches a KZG commitment in the block, also\nwhen the block contains that commitment at more than one index. Blobs are returned as an ordered list matching the\norder of the first occurrence of their corresponding KZG commitments in the block.\n\nAfter the Fulu fork, only supernodes (which custody all data columns) are required to return blobs. Clients may implement\nblob reconstruction logic for non-super nodes.\n",
     "parameters" : [ {
       "name" : "block_id",
       "required" : true,
@@ -44,7 +44,7 @@
         }
       },
       "404" : {
-        "description" : "Not found",
+        "description" : "Block not found, or the node does not have all of the requested blobs",
         "content" : {
           "application/json" : {
             "schema" : {
