@@ -29,6 +29,10 @@
         "$ref" : "#/components/schemas/BlockContentsGloas"
       }, {
         "$ref" : "#/components/schemas/BeaconBlockGloas"
+      }, {
+        "$ref" : "#/components/schemas/BlockContentsPq"
+      }, {
+        "$ref" : "#/components/schemas/BeaconBlockPq"
       } ]
     }
   }

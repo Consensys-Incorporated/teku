@@ -52,7 +52,7 @@ class GetBlockHeaderTest extends AbstractMigratedBeaconHandlerWithChainDataProvi
   void setup() {
     initialise(SpecMilestone.PHASE0);
     genesis();
-    setHandler(new GetBlockHeader(chainDataProvider));
+    setHandler(new GetBlockHeader(chainDataProvider, spec));
     request.setPathParameter("block_id", "head");
   }
 

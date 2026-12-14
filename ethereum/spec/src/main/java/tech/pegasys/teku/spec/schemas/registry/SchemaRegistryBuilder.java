@@ -1420,6 +1420,10 @@ public class SchemaRegistryBuilder {
         .withCreator(
             GLOAS,
             (registry, specConfig, schemaName) -> new ExecutionPayloadEnvelopeSchema(registry))
+        .withCreator(
+            PQ,
+            (registry, specConfig, schemaName) ->
+                new ExecutionPayloadEnvelopeSchema(registry, schemaName))
         .build();
   }
 
@@ -1429,6 +1433,10 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, specConfig, schemaName) ->
                 new BlindedExecutionPayloadEnvelopeSchema(registry))
+        .withCreator(
+            PQ,
+            (registry, specConfig, schemaName) ->
+                new BlindedExecutionPayloadEnvelopeSchema(registry, schemaName))
         .build();
   }
 
@@ -1467,6 +1475,11 @@ public class SchemaRegistryBuilder {
             (registry, specConfig, schemaName) ->
                 new SignedExecutionPayloadEnvelopeContentsSchema(
                     SpecConfigFulu.required(specConfig), registry))
+        .withCreator(
+            PQ,
+            (registry, specConfig, schemaName) ->
+                new SignedExecutionPayloadEnvelopeContentsSchema(
+                    SpecConfigFulu.required(specConfig), registry, schemaName))
         .build();
   }
 

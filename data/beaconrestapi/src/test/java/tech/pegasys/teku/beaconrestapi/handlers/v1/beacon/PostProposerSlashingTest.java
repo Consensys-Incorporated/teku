@@ -35,7 +35,7 @@ public class PostProposerSlashingTest extends AbstractMigratedBeaconHandlerTest 
 
   @BeforeEach
   void setup() {
-    setHandler(new PostProposerSlashing(nodeDataProvider));
+    setHandler(new PostProposerSlashing(nodeDataProvider, spec));
   }
 
   @Test

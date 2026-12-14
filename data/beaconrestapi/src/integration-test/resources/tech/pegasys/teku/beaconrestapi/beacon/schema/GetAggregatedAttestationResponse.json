@@ -4,7 +4,7 @@
   "required" : [ "data" ],
   "properties" : {
     "data" : {
-      "$ref" : "#/components/schemas/AttestationGloas"
+      "$ref" : "#/components/schemas/AttestationPq"
     }
   }
 }

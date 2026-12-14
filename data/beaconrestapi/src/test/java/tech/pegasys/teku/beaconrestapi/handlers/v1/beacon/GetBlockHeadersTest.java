@@ -44,7 +44,7 @@ class GetBlockHeadersTest extends AbstractMigratedBeaconHandlerWithChainDataProv
   void setup() {
     initialise(SpecMilestone.PHASE0);
     genesis();
-    setHandler(new GetBlockHeaders(chainDataProvider));
+    setHandler(new GetBlockHeaders(chainDataProvider, spec));
   }
 
   @Test

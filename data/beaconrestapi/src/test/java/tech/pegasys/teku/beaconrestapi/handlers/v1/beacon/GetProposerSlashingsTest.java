@@ -39,7 +39,7 @@ class GetProposerSlashingsTest extends AbstractMigratedBeaconHandlerTest {
 
   @BeforeEach
   void setUp() {
-    setHandler(new GetProposerSlashings(nodeDataProvider));
+    setHandler(new GetProposerSlashings(nodeDataProvider, spec));
   }
 
   @Test

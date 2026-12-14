@@ -41,8 +41,14 @@ public class ExecutionPayloadEnvelopeSchema
   private static final boolean[] ACTIVE_FIELDS = ProgressiveSchemaUtils.allActive(5);
 
   public ExecutionPayloadEnvelopeSchema(final SchemaRegistry schemaRegistry) {
+    this(schemaRegistry, "ExecutionPayloadEnvelope");
+  }
+
+  /** For a fork whose execution requests differ from Gloas' (PQ): takes the container name. */
+  public ExecutionPayloadEnvelopeSchema(
+      final SchemaRegistry schemaRegistry, final String containerName) {
     super(
-        "ExecutionPayloadEnvelope",
+        containerName,
         ACTIVE_FIELDS,
         namedSchema(
             "payload",

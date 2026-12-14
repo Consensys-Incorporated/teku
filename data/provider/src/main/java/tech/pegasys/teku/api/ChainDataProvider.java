@@ -32,6 +32,7 @@ import java.util.function.Predicate;
 import java.util.stream.IntStream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.api.blobselector.BlobSelectorFactory;
@@ -108,9 +109,13 @@ import tech.pegasys.teku.storage.client.BlobSidecarReconstructionProvider;
 import tech.pegasys.teku.storage.client.ChainDataUnavailableException;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
 import tech.pegasys.teku.storage.client.RecentChainData;
+import tech.pegasys.teku.xmss.XmssConstants;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public class ChainDataProvider {
   private static final Logger LOG = LogManager.getLogger();
+  // "0x" and two digits a byte
+  private static final int XMSS_PUBLIC_KEY_HEX_LENGTH = 2 + 2 * XmssConstants.PUBLIC_KEY_SIZE;
   private final BlockSelectorFactory blockSelectorFactory;
   private final StateSelectorFactory stateSelectorFactory;
   private final BlobSidecarSelectorFactory blobSidecarSelectorFactory;
@@ -422,6 +427,11 @@ public class ChainDataProvider {
     }
 
     if (validatorParameter.toLowerCase(Locale.ROOT).startsWith("0x")) {
+      if (validatorParameter.length() == XMSS_PUBLIC_KEY_HEX_LENGTH) {
+        // A PQ validator's XMSS key; a state before PQ has none
+        return spec.getValidatorIndexByXmssKey(
+            state, XmssPublicKey.fromBytes(getBytesFromParameter(validatorParameter)));
+      }
       final Bytes48 keyBytes = getBytes48FromParameter(validatorParameter);
       try {
         return spec.getValidatorIndex(state, BLSPublicKey.fromBytesCompressed(keyBytes));
@@ -443,6 +453,15 @@ public class ChainDataProvider {
       return Optional.of(validatorIndex);
     } catch (NumberFormatException ex) {
       throw new BadRequestException(String.format("Invalid validator: %s", validatorParameter));
+    }
+  }
+
+  private static Bytes getBytesFromParameter(final String validatorParameter) {
+    try {
+      return Bytes.fromHexString(validatorParameter);
+    } catch (IllegalArgumentException ex) {
+      throw new BadRequestException(
+          String.format("Invalid public key: %s; %s", validatorParameter, ex.getMessage()));
     }
   }
 

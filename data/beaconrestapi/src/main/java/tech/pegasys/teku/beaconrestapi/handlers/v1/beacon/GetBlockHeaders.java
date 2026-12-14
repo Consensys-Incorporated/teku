@@ -13,9 +13,9 @@
 
 package tech.pegasys.teku.beaconrestapi.handlers.v1.beacon;
 
-import static tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.BLOCK_HEADER_TYPE;
 import static tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.PARENT_ROOT_PARAMETER;
 import static tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.SLOT_PARAMETER;
+import static tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.blockHeaderType;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_BAD_REQUEST;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.EXECUTION_OPTIMISTIC;
@@ -39,25 +39,18 @@ import tech.pegasys.teku.infrastructure.restapi.endpoints.EndpointMetadata;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiEndpoint;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiRequest;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.datastructures.metadata.BlockAndMetaData;
 
 public class GetBlockHeaders extends RestApiEndpoint {
   public static final String ROUTE = "/eth/v1/beacon/headers";
   private final ChainDataProvider chainDataProvider;
 
-  private static final SerializableTypeDefinition<BlockHeadersResponse> RESPONSE_TYPE =
-      SerializableTypeDefinition.object(BlockHeadersResponse.class)
-          .name("GetBlockHeadersResponse")
-          .withField(
-              EXECUTION_OPTIMISTIC, BOOLEAN_TYPE, BlockHeadersResponse::isExecutionOptimistic)
-          .withField(FINALIZED, BOOLEAN_TYPE, BlockHeadersResponse::isFinalized)
-          .withField("data", listOf(BLOCK_HEADER_TYPE), BlockHeadersResponse::getData)
-          .build();
-
-  public GetBlockHeaders(final DataProvider dataProvider) {
-    this(dataProvider.getChainDataProvider());
+  public GetBlockHeaders(final DataProvider dataProvider, final Spec spec) {
+    this(dataProvider.getChainDataProvider(), spec);
   }
 
-  public GetBlockHeaders(final ChainDataProvider chainDataProvider) {
+  public GetBlockHeaders(final ChainDataProvider chainDataProvider, final Spec spec) {
     super(
         EndpointMetadata.get(ROUTE)
             .operationId("getBlockHeaders")
@@ -67,7 +60,7 @@ public class GetBlockHeaders extends RestApiEndpoint {
             .tags(TAG_BEACON)
             .queryParam(SLOT_PARAMETER.withDescription(SLOT_QUERY_DESCRIPTION))
             .queryParam(PARENT_ROOT_PARAMETER)
-            .response(SC_OK, "Request successful", RESPONSE_TYPE)
+            .response(SC_OK, "Request successful", responseType(blockHeaderType(spec)))
             .withChainDataResponses()
             .build());
     this.chainDataProvider = chainDataProvider;
@@ -95,5 +88,15 @@ public class GetBlockHeaders extends RestApiEndpoint {
                   }
                   return SafeFuture.failedFuture(error);
                 }));
+  }
+
+  private static SerializableTypeDefinition<BlockHeadersResponse> responseType(
+      final SerializableTypeDefinition<BlockAndMetaData> blockHeaderType) {
+    return SerializableTypeDefinition.object(BlockHeadersResponse.class)
+        .name("GetBlockHeadersResponse")
+        .withField(EXECUTION_OPTIMISTIC, BOOLEAN_TYPE, BlockHeadersResponse::isExecutionOptimistic)
+        .withField(FINALIZED, BOOLEAN_TYPE, BlockHeadersResponse::isFinalized)
+        .withField("data", listOf(blockHeaderType), BlockHeadersResponse::getData)
+        .build();
   }
 }

@@ -1,0 +1,43 @@
+{
+  "title" : "BuilderPq",
+  "type" : "object",
+  "required" : [ "pubkey", "version", "execution_address", "balance", "deposit_epoch", "withdrawable_epoch" ],
+  "properties" : {
+    "pubkey" : {
+      "type" : "string",
+      "pattern" : "^0x[a-fA-F0-9]{2,}$",
+      "description" : "Bytes36 hexadecimal",
+      "format" : "bytes"
+    },
+    "version" : {
+      "type" : "string",
+      "example" : "1",
+      "description" : "unsigned 8 bit integer, max value 255",
+      "format" : "uint8"
+    },
+    "execution_address" : {
+      "type" : "string",
+      "pattern" : "^0x[a-fA-F0-9]{2,}$",
+      "description" : "SSZ hexadecimal",
+      "format" : "bytes"
+    },
+    "balance" : {
+      "type" : "string",
+      "description" : "unsigned 64 bit integer",
+      "example" : "1",
+      "format" : "uint64"
+    },
+    "deposit_epoch" : {
+      "type" : "string",
+      "description" : "unsigned 64 bit integer",
+      "example" : "1",
+      "format" : "uint64"
+    },
+    "withdrawable_epoch" : {
+      "type" : "string",
+      "description" : "unsigned 64 bit integer",
+      "example" : "1",
+      "format" : "uint64"
+    }
+  }
+}

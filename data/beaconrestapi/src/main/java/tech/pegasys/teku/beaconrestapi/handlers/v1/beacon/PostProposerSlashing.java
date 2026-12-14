@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.beaconrestapi.handlers.v1.beacon;
 
+import static tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.proposerSlashingSchema;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_BAD_REQUEST;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.TAG_BEACON;
@@ -26,6 +27,7 @@ import tech.pegasys.teku.infrastructure.restapi.endpoints.AsyncApiResponse;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.EndpointMetadata;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiEndpoint;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiRequest;
+import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.statetransition.validation.ValidationResultCode;
@@ -34,11 +36,11 @@ public class PostProposerSlashing extends RestApiEndpoint {
   public static final String ROUTE = "/eth/v1/beacon/pool/proposer_slashings";
   private final NodeDataProvider nodeDataProvider;
 
-  public PostProposerSlashing(final DataProvider dataProvider) {
-    this(dataProvider.getNodeDataProvider());
+  public PostProposerSlashing(final DataProvider dataProvider, final Spec spec) {
+    this(dataProvider.getNodeDataProvider(), spec);
   }
 
-  public PostProposerSlashing(final NodeDataProvider provider) {
+  public PostProposerSlashing(final NodeDataProvider provider, final Spec spec) {
     super(
         EndpointMetadata.post(ROUTE)
             .operationId("submitPoolProposerSlashings")
@@ -46,7 +48,7 @@ public class PostProposerSlashing extends RestApiEndpoint {
             .description(
                 "Submits proposer slashing object to node's pool and, if it passes validation, the node MUST broadcast it to network.")
             .tags(TAG_BEACON)
-            .requestBodyType(ProposerSlashing.SSZ_SCHEMA.getJsonTypeDefinition())
+            .requestBodyType(proposerSlashingSchema(spec).getJsonTypeDefinition())
             .response(
                 SC_OK,
                 "Proposer Slashing has been successfully validated, added to the pool, and broadcast.")

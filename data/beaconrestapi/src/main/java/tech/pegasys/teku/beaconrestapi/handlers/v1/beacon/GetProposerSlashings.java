@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.beaconrestapi.handlers.v1.beacon;
 
+import static tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.proposerSlashingSchema;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.CACHE_NONE;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.TAG_BEACON;
@@ -28,26 +29,18 @@ import tech.pegasys.teku.infrastructure.json.types.SerializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.EndpointMetadata;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiEndpoint;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiRequest;
+import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 
 public class GetProposerSlashings extends RestApiEndpoint {
   public static final String ROUTE = "/eth/v1/beacon/pool/proposer_slashings";
   private final NodeDataProvider nodeDataProvider;
 
-  private static final SerializableTypeDefinition<List<ProposerSlashing>> RESPONSE_TYPE =
-      SerializableTypeDefinition.<List<ProposerSlashing>>object()
-          .name("GetPoolProposerSlashingsResponse")
-          .withField(
-              "data",
-              listOf(ProposerSlashing.SSZ_SCHEMA.getJsonTypeDefinition()),
-              Function.identity())
-          .build();
-
-  public GetProposerSlashings(final DataProvider dataProvider) {
-    this(dataProvider.getNodeDataProvider());
+  public GetProposerSlashings(final DataProvider dataProvider, final Spec spec) {
+    this(dataProvider.getNodeDataProvider(), spec);
   }
 
-  GetProposerSlashings(final NodeDataProvider provider) {
+  GetProposerSlashings(final NodeDataProvider provider, final Spec spec) {
     super(
         EndpointMetadata.get(ROUTE)
             .operationId("getPoolProposerSlashings")
@@ -55,7 +48,16 @@ public class GetProposerSlashings extends RestApiEndpoint {
             .description(
                 "Retrieves proposer slashings known by the node but not necessarily incorporated into any block.")
             .tags(TAG_BEACON)
-            .response(SC_OK, "Request successful", RESPONSE_TYPE)
+            .response(
+                SC_OK,
+                "Request successful",
+                SerializableTypeDefinition.<List<ProposerSlashing>>object()
+                    .name("GetPoolProposerSlashingsResponse")
+                    .withField(
+                        "data",
+                        listOf(proposerSlashingSchema(spec).getJsonTypeDefinition()),
+                        Function.identity())
+                    .build())
             .build());
     this.nodeDataProvider = provider;
   }

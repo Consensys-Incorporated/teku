@@ -39,8 +39,10 @@ import tech.pegasys.teku.infrastructure.restapi.endpoints.AsyncApiResponse;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.EndpointMetadata;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiEndpoint;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiRequest;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.metadata.ObjectAndMetaData;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionCache;
 
 public class GetBlockAttestationsV2 extends RestApiEndpoint {
@@ -97,8 +99,20 @@ public class GetBlockAttestationsV2 extends RestApiEndpoint {
   private static SerializableTypeDefinition<ObjectAndMetaData<List<Attestation>>> getResponseType(
       final SchemaDefinitionCache schemaDefinitionCache) {
 
+    final SerializableOneOfTypeDefinitionBuilder<List<Attestation>> oneOfTypeBuilder =
+        new SerializableOneOfTypeDefinitionBuilder<>();
+    if (schemaDefinitionCache.getSupportedMilestones().contains(SpecMilestone.PQ)) {
+      // A PQ attestation carries one XMSS signature per attester, not an aggregate
+      oneOfTypeBuilder.withType(
+          pqAttestationsPredicate(),
+          listOf(
+              schemaDefinitionCache
+                  .getSchemaDefinition(SpecMilestone.PQ)
+                  .getAttestationSchema()
+                  .getJsonTypeDefinition()));
+    }
     final SerializableOneOfTypeDefinition<List<Attestation>> oneOfTypeDefinition =
-        new SerializableOneOfTypeDefinitionBuilder<List<Attestation>>()
+        oneOfTypeBuilder
             .withType(
                 electraAttestationsPredicate(),
                 listOf(BeaconRestApiTypes.electraAttestationTypeDef(schemaDefinitionCache)))
@@ -123,6 +137,13 @@ public class GetBlockAttestationsV2 extends RestApiEndpoint {
 
   private static Predicate<List<Attestation>> electraAttestationsPredicate() {
     // Only once we are in Electra attestations will have committee bits
-    return attestations -> !attestations.isEmpty() && attestations.get(0).requiresCommitteeBits();
+    return attestations ->
+        !attestations.isEmpty()
+            && attestations.get(0).requiresCommitteeBits()
+            && !(attestations.get(0) instanceof AttestationPq);
+  }
+
+  private static Predicate<List<Attestation>> pqAttestationsPredicate() {
+    return attestations -> !attestations.isEmpty() && attestations.get(0) instanceof AttestationPq;
   }
 }

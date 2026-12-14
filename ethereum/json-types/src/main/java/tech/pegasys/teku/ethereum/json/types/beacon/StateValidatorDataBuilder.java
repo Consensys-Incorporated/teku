@@ -26,17 +26,10 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.metadata.ObjectAndMetaData;
 import tech.pegasys.teku.spec.datastructures.metadata.ObjectAndMetaDataBuilder;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
-import tech.pegasys.teku.spec.datastructures.state.ValidatorPhase0;
 
 public class StateValidatorDataBuilder {
   private static final DeserializableTypeDefinition<ValidatorStatus> STATUS_TYPE =
       DeserializableTypeDefinition.enumOf(ValidatorStatus.class);
-
-  // The BLS-keyed validator's JSON shape
-  @SuppressWarnings("unchecked")
-  private static final DeserializableTypeDefinition<Validator> VALIDATOR_TYPE =
-      (DeserializableTypeDefinition<Validator>)
-          (DeserializableTypeDefinition<?>) ValidatorPhase0.SSZ_SCHEMA.getJsonTypeDefinition();
 
   public static final DeserializableTypeDefinition<StateValidatorData> STATE_VALIDATOR_DATA_TYPE =
       DeserializableTypeDefinition.object(StateValidatorData.class, StateValidatorDataBuilder.class)
@@ -56,7 +49,7 @@ public class StateValidatorDataBuilder {
               StateValidatorDataBuilder::status)
           .withField(
               "validator",
-              VALIDATOR_TYPE,
+              ValidatorTypeDefinition.VALIDATOR_TYPE,
               StateValidatorData::getValidator,
               StateValidatorDataBuilder::validator)
           .build();

@@ -77,14 +77,18 @@ import tech.pegasys.teku.infrastructure.http.RestApiConstants;
 import tech.pegasys.teku.infrastructure.json.types.CoreTypes;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.json.types.EnumTypeDefinition;
+import tech.pegasys.teku.infrastructure.json.types.SerializableOneOfTypeDefinitionBuilder;
 import tech.pegasys.teku.infrastructure.json.types.SerializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.json.types.StringValueTypeDefinition;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.ParameterMetadata;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.metadata.BlockAndMetaData;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
+import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
+import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing.ProposerSlashingSchema;
 import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionCache;
 
@@ -236,14 +240,46 @@ public class BeaconRestApiTypes {
           .build();
 
   public static final SerializableTypeDefinition<BlockAndMetaData> BLOCK_HEADER_TYPE =
-      SerializableTypeDefinition.object(BlockAndMetaData.class)
-          .withField("root", BYTES32_TYPE, block -> block.getData().getRoot())
-          .withField("canonical", BOOLEAN_TYPE, BlockAndMetaData::isCanonical)
-          .withField(
-              "header",
-              SignedBeaconBlockHeader.SSZ_SCHEMA.getJsonTypeDefinition(),
-              data -> data.getData().asHeader())
-          .build();
+      blockHeaderType(SignedBeaconBlockHeader.SSZ_SCHEMA.getJsonTypeDefinition());
+
+  // A PQ block's header carries its proposer's XMSS signature
+  private static final SerializableTypeDefinition<BlockAndMetaData> BLOCK_HEADER_TYPE_WITH_PQ =
+      blockHeaderType(
+          new SerializableOneOfTypeDefinitionBuilder<SignedBeaconBlockHeader>()
+              .title("SignedBeaconBlockHeaderBlsOrPq")
+              .withType(
+                  header -> !header.isXmssSigned(),
+                  SignedBeaconBlockHeader.SSZ_SCHEMA.getJsonTypeDefinition())
+              .withType(
+                  SignedBeaconBlockHeader::isXmssSigned,
+                  SignedBeaconBlockHeader.SSZ_SCHEMA_PQ.getJsonTypeDefinition())
+              .build());
+
+  /**
+   * The proposer slashings of a network. A network with PQ starts with it (M1), so its slashings
+   * are of XMSS-signed headers only.
+   */
+  public static ProposerSlashingSchema proposerSlashingSchema(final Spec spec) {
+    return spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)
+        ? ProposerSlashing.SSZ_SCHEMA_PQ
+        : ProposerSlashing.SSZ_SCHEMA;
+  }
+
+  /** The block header type of a network: with PQ's header only where PQ is scheduled. */
+  public static SerializableTypeDefinition<BlockAndMetaData> blockHeaderType(final Spec spec) {
+    return spec.isMilestoneSupported(SpecMilestone.PQ)
+        ? BLOCK_HEADER_TYPE_WITH_PQ
+        : BLOCK_HEADER_TYPE;
+  }
+
+  private static SerializableTypeDefinition<BlockAndMetaData> blockHeaderType(
+      final SerializableTypeDefinition<SignedBeaconBlockHeader> signedHeaderType) {
+    return SerializableTypeDefinition.object(BlockAndMetaData.class)
+        .withField("root", BYTES32_TYPE, block -> block.getData().getRoot())
+        .withField("canonical", BOOLEAN_TYPE, BlockAndMetaData::isCanonical)
+        .withField("header", signedHeaderType, data -> data.getData().asHeader())
+        .build();
+  }
 
   public static final ParameterMetadata<UInt64> BLOB_INDICES_PARAMETER =
       new ParameterMetadata<>(
