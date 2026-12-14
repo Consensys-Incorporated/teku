@@ -1,0 +1,511 @@
+feat: run a pq-orbit (EIP-8558) network of Teku nodes
+
+pq_orbit_genesis_image names a Teku image that writes the network's
+config.yaml and genesis.ssz after the genesis generator: Teku's minimal
+config with every fork at epoch 0, and an interop genesis whose
+validators' XMSS keys and VRF roots Teku derives from their BLS keys.
+pq_fork_epoch stays unset, so the launchers add no upstream pq flags.
+Every participant must be Teku on the minimal preset. A network whose
+participants all have el_type none needs no EL bootnode: its CLs boot
+from the first CL.
+
+On ethpandaops/ethereum-package branch pq at a2ad4ea. Apply with git apply.
+
+diff --git a/.github/tests/pq-orbit-teku.yaml b/.github/tests/pq-orbit-teku.yaml
+new file mode 100644
+index 0000000..45176fb
+--- /dev/null
++++ b/.github/tests/pq-orbit-teku.yaml
+@@ -0,0 +1,34 @@
++# A pq-orbit (EIP-8558) network of Teku nodes. Teku writes the genesis (pq_orbit_genesis_image)
++# and each node signs for its share of the interop validators, from their BLS keys. No execution
++# client: each node runs Teku's execution layer stub.
++#
++# The image is a local build of Teku's pq-fast-yolo branch:
++#   ./gradlew localDocker && docker tag local/teku:develop teku:pq-orbit-local
++participants:
++  - el_type: none
++    cl_type: teku
++    cl_image: teku:pq-orbit-local
++    validator_count: 32
++    supernode: true
++    cl_extra_params:
++      - --Xinterop-enabled=true
++      - --Xinterop-owned-validator-start-index=0
++      - --Xinterop-owned-validator-count=32
++      - --ee-endpoint=unsafe-test-stub:blobs=0
++  - el_type: none
++    cl_type: teku
++    cl_image: teku:pq-orbit-local
++    validator_count: 32
++    supernode: true
++    cl_extra_params:
++      - --Xinterop-enabled=true
++      - --Xinterop-owned-validator-start-index=32
++      - --Xinterop-owned-validator-count=32
++      - --ee-endpoint=unsafe-test-stub:blobs=0
++
++network_params:
++  preset: minimal
++  seconds_per_slot: 6
++  slot_duration_ms: 6000
++  genesis_delay: 120
++  pq_orbit_genesis_image: teku:pq-orbit-local
+diff --git a/main.star b/main.star
+index 92927d7..0070670 100644
+--- a/main.star
++++ b/main.star
+@@ -627,10 +627,13 @@ def run(plan, args={}):
+         global_node_selectors,
+     )
+ 
+-    fuzz_target = "http://{0}:{1}".format(
+-        all_el_contexts[0].ip_addr,
+-        all_el_contexts[0].rpc_port_num,
+-    )
++    # A network of CL-only nodes (pq_orbit_genesis_image) has no EL to fuzz
++    fuzz_target = None
++    if len(all_el_contexts) > 0:
++        fuzz_target = "http://{0}:{1}".format(
++            all_el_contexts[0].ip_addr,
++            all_el_contexts[0].rpc_port_num,
++        )
+ 
+     # Broadcaster forwards requests, sent to it, to all nodes in parallel
+     if "broadcaster" in args_with_right_defaults.additional_services:
+diff --git a/src/package_io/input_parser.star b/src/package_io/input_parser.star
+index 357e80b..f51b530 100644
+--- a/src/package_io/input_parser.star
++++ b/src/package_io/input_parser.star
+@@ -519,6 +519,19 @@ def input_parser(plan, input_args):
+             "Mock mev is only supported if the first participant is lighthouse client, please use a different client or set mev_type to 'flashbots', 'mev-rs' or 'commit-boost' or make the first participant lighthouse"
+         )
+ 
++    if result["network_params"]["pq_orbit_genesis_image"] != "":
++        # pq-orbit (EIP-8558) is not upstream pq: the image writes the genesis, and the
++        # upstream pq settings (pq_fork_epoch, key files, leanVM) stay off
++        if result["network_params"]["pq_fork_epoch"] != constants.FAR_FUTURE_EPOCH:
++            fail(
++                "pq_orbit_genesis_image writes a pq-orbit genesis: leave pq_fork_epoch unset"
++            )
++        if result["network_params"]["preset"] != "minimal":
++            fail("pq_orbit_genesis_image supports the minimal preset only")
++        for participant in result["participants"]:
++            if participant["cl_type"] != constants.CL_TYPE.teku:
++                fail("pq_orbit_genesis_image needs every participant to be teku")
++
+     if result["network_params"]["pq_fork_epoch"] != constants.FAR_FUTURE_EPOCH:
+         if result["network_params"]["pq_fork_epoch"] != 0:
+             fail(
+@@ -788,9 +801,17 @@ def input_parser(plan, input_args):
+ 
+         _validate_ere_gpu_config(effective_ere_zkvms_by_proof_type.values())
+ 
++    # A pq-orbit network of CL-only nodes needs no EL bootnode: its CLs boot from the first CL
++    pq_orbit_without_els = result["network_params"]["pq_orbit_genesis_image"] != "" and all(
++        [
++            participant["el_type"] == constants.EL_TYPE.none
++            for participant in result["participants"]
++        ]
++    )
+     if (
+         "bootnodoor" not in result["additional_services"]
+         and result["participants"][0]["el_type"] == constants.EL_TYPE.none
++        and not pq_orbit_without_els
+     ):
+         fail(
+             "First participant cannot have el_type=None without bootnodoor enabled. The first participant acts as the bootnode for the network. Either enable bootnodoor in additional_services or use a real EL client (geth, reth, nethermind, etc.) for the first participant."
+@@ -965,6 +986,7 @@ def input_parser(plan, input_args):
+             aggregate_due_bps_pq=result["network_params"]["aggregate_due_bps_pq"],
+             aggregator_delay_bps=result["network_params"]["aggregator_delay_bps"],
+             x_committee_counts=result["network_params"]["x_committee_counts"],
++            pq_orbit_genesis_image=result["network_params"]["pq_orbit_genesis_image"],
+             frames_enabled=result["network_params"]["frames_enabled"],
+             network=result["network_params"]["network"],
+             min_validator_withdrawability_delay=result["network_params"][
+@@ -1974,6 +1996,7 @@ def default_network_params():
+         "aggregate_due_bps_pq": 6000,
+         "aggregator_delay_bps": 500,
+         "x_committee_counts": [],
++        "pq_orbit_genesis_image": "",
+         "frames_enabled": False,
+         "network_sync_base_url": "https://snapshots.ethpandaops.io/",
+         "force_snapshot_sync": False,
+@@ -2071,6 +2094,7 @@ def default_minimal_network_params():
+         "aggregate_due_bps_pq": 6000,
+         "aggregator_delay_bps": 500,
+         "x_committee_counts": [],
++        "pq_orbit_genesis_image": "",
+         "frames_enabled": False,
+         "network_sync_base_url": "https://snapshots.ethpandaops.io/",
+         "force_snapshot_sync": False,
+diff --git a/src/package_io/sanity_check.star b/src/package_io/sanity_check.star
+index d0b7b4a..102508d 100644
+--- a/src/package_io/sanity_check.star
++++ b/src/package_io/sanity_check.star
+@@ -264,6 +264,7 @@ SUBCATEGORY_PARAMS = {
+         "attestation_subnet_count_pq",
+         "vrf_state_url",
+         "xmss_cache_url",
++        "pq_orbit_genesis_image",
+         "frames_enabled",
+         "network_sync_base_url",
+         "force_snapshot_sync",
+diff --git a/src/participant_network.star b/src/participant_network.star
+index 46fd442..cc8b303 100644
+--- a/src/participant_network.star
++++ b/src/participant_network.star
+@@ -1,6 +1,9 @@
+ el_cl_genesis_data_generator = import_module(
+     "./prelaunch_data_generator/el_cl_genesis/el_cl_genesis_generator.star"
+ )
++pq_orbit_genesis = import_module(
++    "./prelaunch_data_generator/el_cl_genesis/pq_orbit_genesis.star"
++)
+ 
+ input_parser = import_module("./package_io/input_parser.star")
+ shared_utils = import_module("./shared_utils/shared_utils.star")
+@@ -118,6 +121,17 @@ def launch_participant_network(
+             global_tolerations,
+             global_node_selectors,
+         )
++        if network_params.pq_orbit_genesis_image != "":
++            el_cl_data = pq_orbit_genesis.write_pq_orbit_genesis(
++                plan,
++                network_params.pq_orbit_genesis_image,
++                el_cl_data,
++                final_genesis_timestamp,
++                total_number_of_validator_keys,
++                network_params,
++                global_tolerations,
++                global_node_selectors,
++            )
+     elif network_params.network.startswith(constants.NETWORK_NAME.remote_enclave):
+         # We are syncing from another running kurtosis enclave
+         (
+diff --git a/src/prelaunch_data_generator/el_cl_genesis/pq_orbit_genesis.star b/src/prelaunch_data_generator/el_cl_genesis/pq_orbit_genesis.star
+new file mode 100644
+index 0000000..3fc86ff
+--- /dev/null
++++ b/src/prelaunch_data_generator/el_cl_genesis/pq_orbit_genesis.star
+@@ -0,0 +1,60 @@
++shared_utils = import_module("../../shared_utils/shared_utils.star")
++static_files = import_module("../../static_files/static_files.star")
++el_cl_genesis_data = import_module("./el_cl_genesis_data.star")
++
++# The image's user may not write to /, so the genesis is assembled under /tmp
++OUTPUT_DIRPATH = "/tmp/pq-orbit-network-configs"
++
++
++# Replaces the generated config.yaml and genesis.ssz with a pq-orbit (EIP-8558) config and
++# genesis written by a Teku image, whose interop validators sign for the genesis it writes.
++# The other generated files are kept.
++def write_pq_orbit_genesis(
++    plan,
++    image,
++    el_cl_data,
++    genesis_unix_timestamp,
++    validator_count,
++    network_params,
++    global_tolerations=[],
++    global_node_selectors={},
++):
++    config_artifact = plan.upload_files(
++        src=static_files.PQ_ORBIT_CONFIG_DIRPATH, name="pq-orbit-config"
++    )
++    run = " && ".join(
++        [
++            "mkdir -p {0}".format(OUTPUT_DIRPATH),
++            "cp -r /in/. {0}/".format(OUTPUT_DIRPATH),
++            "sed 's/^SLOT_DURATION_MS: .*/SLOT_DURATION_MS: {0}/' /pq-orbit/config-minimal.yaml > {1}/config.yaml".format(
++                network_params.slot_duration_ms, OUTPUT_DIRPATH
++            ),
++            # The step's output is the genesis validators root alone: Teku's log is shown only
++            # when it fails
++            "{{ /opt/teku/bin/teku genesis mock --network={0}/config.yaml --genesis-time={1} --validator-count={2} --output-file={0}/genesis.ssz > /tmp/genesis-mock.log 2>&1 || {{ cat /tmp/genesis-mock.log; exit 1; }}; }}".format(
++                OUTPUT_DIRPATH, genesis_unix_timestamp, validator_count
++            ),
++            # genesis_validators_root is the state's second field: bytes 8 to 40 of its SSZ
++            "printf '0x%s' $(od -An -tx1 -j8 -N32 {0}/genesis.ssz | tr -d ' \\n') > {0}/genesis_validators_root.txt".format(
++                OUTPUT_DIRPATH
++            ),
++            "cat {0}/genesis_validators_root.txt".format(OUTPUT_DIRPATH),
++        ]
++    )
++    result = plan.run_sh(
++        name="write-pq-orbit-genesis",
++        description="Writing the pq-orbit config and genesis with Teku",
++        run=run,
++        image=image,
++        files={"/in": el_cl_data.files_artifact_uuid, "/pq-orbit": config_artifact},
++        store=[StoreSpec(src=OUTPUT_DIRPATH + "/", name="el_cl_genesis_data_pq_orbit")],
++        wait=None,
++        tolerations=shared_utils.get_tolerations(global_tolerations=global_tolerations),
++        node_selectors=global_node_selectors,
++    )
++    return el_cl_genesis_data.new_el_cl_genesis_data(
++        result.files_artifacts[0],
++        result.output,
++        el_cl_data.osaka_time,
++        el_cl_data.shadowfork_block_height,
++    )
+diff --git a/src/static_files/static_files.star b/src/static_files/static_files.star
+index d5fc953..15cafe1 100644
+--- a/src/static_files/static_files.star
++++ b/src/static_files/static_files.star
+@@ -119,3 +119,6 @@ ZKBOOST_CONFIG_TEMPLATE_FILEPATH = (
+ TRUEBLOCKS_CONFIG_TEMPLATE_FILEPATH = (
+     STATIC_FILES_DIRPATH + "/trueblocks-config/trueBlocks.toml.tmpl"
+ )
++
++# Teku's minimal config with every fork at epoch 0, for a pq-orbit network whose genesis Teku writes
++PQ_ORBIT_CONFIG_DIRPATH = STATIC_FILES_DIRPATH + "/pq-orbit"
+diff --git a/static_files/pq-orbit/config-minimal.yaml b/static_files/pq-orbit/config-minimal.yaml
+new file mode 100644
+index 0000000..37bc753
+--- /dev/null
++++ b/static_files/pq-orbit/config-minimal.yaml
+@@ -0,0 +1,243 @@
++# Minimal config
++
++# Extends the minimal preset
++PRESET_BASE: 'minimal'
++
++# Free-form short name of the network that this configuration applies to - known
++# canonical network names include:
++# * 'minimal' - spec-testing
++# Must match the regex: [a-z0-9\-]
++CONFIG_NAME: 'pq-orbit-kurtosis'
++
++# Transition
++# ---------------------------------------------------------------
++# 2**256-2**10 for testing minimal network
++TERMINAL_TOTAL_DIFFICULTY: 115792089237316195423570985008687907853269984665640564039457584007913129638912
++# By default, don't use these params
++TERMINAL_BLOCK_HASH: 0x0000000000000000000000000000000000000000000000000000000000000000
++TERMINAL_BLOCK_HASH_ACTIVATION_EPOCH: 18446744073709551615
++
++# Genesis
++# ---------------------------------------------------------------
++# [customized] 2**6 (= 64) validators
++MIN_GENESIS_ACTIVE_VALIDATOR_COUNT: 64
++# [customized] Jan 3, 2020, 12am UTC
++MIN_GENESIS_TIME: 1578009600
++# [customized] Initial fork version for minimal
++GENESIS_FORK_VERSION: 0x00000001
++# [customized] 5 * 60 (= 300) seconds
++GENESIS_DELAY: 300
++
++# Forking
++# ---------------------------------------------------------------
++# Values provided for illustrative purposes.
++# Individual tests/testnets may set different values.
++
++# [customized] Altair
++ALTAIR_FORK_VERSION: 0x01000001
++ALTAIR_FORK_EPOCH: 0
++# [customized] Bellatrix
++BELLATRIX_FORK_VERSION: 0x02000001
++BELLATRIX_FORK_EPOCH: 0
++# [customized] Capella
++CAPELLA_FORK_VERSION: 0x03000001
++CAPELLA_FORK_EPOCH: 0
++# [customized] Deneb
++DENEB_FORK_VERSION: 0x04000001
++DENEB_FORK_EPOCH: 0
++# [customized] Electra
++ELECTRA_FORK_VERSION: 0x05000001
++ELECTRA_FORK_EPOCH: 0
++# [customized] Fulu
++FULU_FORK_VERSION: 0x06000001
++FULU_FORK_EPOCH: 0
++# [customized] Gloas
++GLOAS_FORK_VERSION: 0x07000001
++GLOAS_FORK_EPOCH: 0
++# [customized] Heze
++HEZE_FORK_VERSION: 0x08000001
++HEZE_FORK_EPOCH: 0
++# PQ
++PQ_FORK_VERSION: 0xef000001
++PQ_FORK_EPOCH: 0
++
++# Time parameters
++# ---------------------------------------------------------------
++# [customized] 6000 milliseconds
++SLOT_DURATION_MS: 6000
++# 14 (estimate from Eth1 mainnet)
++SECONDS_PER_ETH1_BLOCK: 14
++# 2**8 (= 256) epochs
++MIN_VALIDATOR_WITHDRAWABILITY_DELAY: 256
++# [customized] 2**6 (= 64) epochs
++SHARD_COMMITTEE_PERIOD: 64
++# [customized] 2**4 (= 16) Eth1 blocks
++ETH1_FOLLOW_DISTANCE: 16
++# 1667 basis points, ~17% of SLOT_DURATION_MS
++PROPOSER_REORG_CUTOFF_BPS: 1667
++# 3333 basis points, ~33% of SLOT_DURATION_MS
++ATTESTATION_DUE_BPS: 3333
++# 6667 basis points, ~67% of SLOT_DURATION_MS
++AGGREGATE_DUE_BPS: 6667
++
++# Altair
++# 3333 basis points, ~33% of SLOT_DURATION_MS
++SYNC_MESSAGE_DUE_BPS: 3333
++# 6667 basis points, ~67% of SLOT_DURATION_MS
++CONTRIBUTION_DUE_BPS: 6667
++
++# Gloas
++# [customized] 2**1 (= 2) epochs
++MIN_BUILDER_WITHDRAWABILITY_DELAY: 2
++# 2500 basis points, 25% of SLOT_DURATION_MS
++ATTESTATION_DUE_BPS_GLOAS: 2500
++# 5000 basis points, 50% of SLOT_DURATION_MS
++AGGREGATE_DUE_BPS_GLOAS: 5000
++# 2500 basis points, 25% of SLOT_DURATION_MS
++SYNC_MESSAGE_DUE_BPS_GLOAS: 2500
++# 5000 basis points, 50% of SLOT_DURATION_MS
++CONTRIBUTION_DUE_BPS_GLOAS: 5000
++# 5000 basis points, 50% of SLOT_DURATION_MS
++PAYLOAD_DUE_BPS: 5000
++# 7500 basis points, 75% of SLOT_DURATION_MS
++PAYLOAD_ATTESTATION_DUE_BPS: 7500
++# EIP-8061
++# [customized] 2**4 (= 16)
++CHURN_LIMIT_QUOTIENT_GLOAS: 16
++# [customized] 2**5 (= 32)
++CONSOLIDATION_CHURN_LIMIT_QUOTIENT: 32
++# [customized] 2**7 * 10**9 (= 128,000,000,000) Gwei
++MAX_PER_EPOCH_ACTIVATION_CHURN_LIMIT_GLOAS: 128000000000
++
++# Heze
++# 6667 basis points, ~67% of SLOT_DURATION_MS
++INCLUSION_LIST_DUE_BPS: 6667
++
++# PQ
++# 2**14 (= 16,384) epochs
++UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY: 16384
++# 6 * 2**10 (= 6,144) validators in the core
++CORE_SIZE: 6144
++# 2 * 2**10 (= 2,048) validators in the orbit
++ORBIT_SIZE: 2048
++
++# Validator cycle
++# ---------------------------------------------------------------
++# 2**2 (= 4)
++INACTIVITY_SCORE_BIAS: 4
++# 2**4 (= 16)
++INACTIVITY_SCORE_RECOVERY_RATE: 16
++# 2**4 * 10**9 (= 16,000,000,000) Gwei
++EJECTION_BALANCE: 16000000000
++# [customized] 2**1 (= 2) validators
++MIN_PER_EPOCH_CHURN_LIMIT: 2
++# [customized] 2**5 (= 32)
++CHURN_LIMIT_QUOTIENT: 32
++
++# Deneb
++# [customized] 2**2 (= 4) (*deprecated*)
++MAX_PER_EPOCH_ACTIVATION_CHURN_LIMIT: 4
++
++# Electra
++# [customized] 2**6 * 10**9 (= 64,000,000,000) Gwei
++MIN_PER_EPOCH_CHURN_LIMIT_ELECTRA: 64000000000
++# [customized] 2**7 * 10**9 (= 128,000,000,000) Gwei
++MAX_PER_EPOCH_ACTIVATION_EXIT_CHURN_LIMIT: 128000000000
++
++# Fork choice
++# ---------------------------------------------------------------
++# 40%
++PROPOSER_SCORE_BOOST: 40
++# 20%
++REORG_HEAD_WEIGHT_THRESHOLD: 20
++# 160%
++REORG_PARENT_WEIGHT_THRESHOLD: 160
++# 2 epochs
++REORG_MAX_EPOCHS_SINCE_FINALIZATION: 2
++
++# Deposit contract
++# ---------------------------------------------------------------
++# Ethereum Goerli testnet
++DEPOSIT_CHAIN_ID: 5
++DEPOSIT_NETWORK_ID: 5
++# Configured on a per testnet basis
++DEPOSIT_CONTRACT_ADDRESS: 0x1234567890123456789012345678901234567890
++
++# Networking
++# ---------------------------------------------------------------
++# 10 * 2**20 (= 10,485,760) bytes, 10 MiB
++MAX_PAYLOAD_SIZE: 10485760
++# 2**10 (= 1,024) blocks
++MAX_REQUEST_BLOCKS: 1024
++# 2**8 (= 256) epochs
++EPOCHS_PER_SUBNET_SUBSCRIPTION: 256
++# 2**5 (= 32) slots
++ATTESTATION_PROPAGATION_SLOT_RANGE: 32
++# 500ms
++MAXIMUM_GOSSIP_CLOCK_DISPARITY: 500
++MESSAGE_DOMAIN_INVALID_SNAPPY: 0x00000000
++MESSAGE_DOMAIN_VALID_SNAPPY: 0x01000000
++# 2 subnets per node
++SUBNETS_PER_NODE: 2
++# 2**6 (= 64) subnets
++ATTESTATION_SUBNET_COUNT: 64
++# 0 bits
++ATTESTATION_SUBNET_EXTRA_BITS: 0
++
++# Deneb
++# 2**7 (= 128) blocks
++MAX_REQUEST_BLOCKS_DENEB: 128
++# 2**12 (= 4,096) epochs
++MIN_EPOCHS_FOR_BLOB_SIDECARS_REQUESTS: 4096
++# 6 subnets
++BLOB_SIDECAR_SUBNET_COUNT: 6
++# 6 blobs
++MAX_BLOBS_PER_BLOCK: 6
++
++# Electra
++# 9 subnets
++BLOB_SIDECAR_SUBNET_COUNT_ELECTRA: 9
++# 9 blobs
++MAX_BLOBS_PER_BLOCK_ELECTRA: 9
++
++# Fulu
++# 2**7 (= 128) groups
++NUMBER_OF_CUSTODY_GROUPS: 128
++# 2**7 (= 128) subnets
++DATA_COLUMN_SIDECAR_SUBNET_COUNT: 128
++# 2**3 (= 8) samples
++SAMPLES_PER_SLOT: 8
++# 2**2 (= 4) sidecars
++CUSTODY_REQUIREMENT: 4
++# 2**3 (= 8) sidecars
++VALIDATOR_CUSTODY_REQUIREMENT: 8
++# 2**5 * 10**9 (= 32,000,000,000) Gwei
++BALANCE_PER_ADDITIONAL_CUSTODY_GROUP: 32000000000
++# 2**12 (= 4,096) epochs
++MIN_EPOCHS_FOR_DATA_COLUMN_SIDECARS_REQUESTS: 4096
++
++# Gloas
++# 2**7 (= 128) payloads
++MAX_REQUEST_PAYLOADS: 128
++# 2**12 (= 4,096) gas
++MIN_TRANSACTION_GAS: 4096
++
++# Heze
++# 2**4 (= 16) inclusion lists
++MAX_REQUEST_INCLUSION_LIST: 16
++# 2**13 (= 8,192) bytes
++MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST: 8192
++
++# PQ
++# 1 subnet
++ATTESTATION_SUBNET_COUNT_PQ: 1
++# 1 subnet
++SUBNETS_PER_NODE_PQ: 1
++
++
++# Scheduling
++# ---------------------------------------------------------------
++
++BLOB_SCHEDULE: []
++
++GAS_LIMIT_SCHEDULE: []

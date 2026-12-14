@@ -1,0 +1,21 @@
+local: drop PortSpec host_ip for Kurtosis 1.20
+
+Kurtosis 1.20 has no host_ip (1.23 has) and publishes every port on all interfaces. Not for upstream.
+
+On top of 0001. Apply with git apply.
+
+diff --git a/src/shared_utils/shared_utils.star b/src/shared_utils/shared_utils.star
+index a037301..4a78bef 100644
+--- a/src/shared_utils/shared_utils.star
++++ b/src/shared_utils/shared_utils.star
+@@ -72,8 +72,8 @@ def new_port_spec(
+     }
+     if wait != NOT_PROVIDED_WAIT:
+         kwargs["wait"] = wait
+-    if host_ip != NOT_PROVIDED_HOST_IP:
+-        kwargs["host_ip"] = host_ip
++    # Local only, for Kurtosis 1.20: it has no PortSpec host_ip (1.23 has), and it publishes
++    # every port on all interfaces, which host_ip would ask for
+     return PortSpec(**kwargs)
+ 
+ 
