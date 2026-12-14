@@ -55,6 +55,7 @@ import tech.pegasys.teku.statetransition.execution.PendingExecutionPayloadBid;
 import tech.pegasys.teku.statetransition.execution.PendingProposerPreferences;
 import tech.pegasys.teku.statetransition.validation.BlobSidecarGossipValidator;
 import tech.pegasys.teku.statetransition.validation.DataColumnSidecarGossipValidator;
+import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
 public class PoolFactory {
@@ -331,6 +332,7 @@ public class PoolFactory {
       final ExecutionLayerChannel executionLayer,
       final BiConsumer<List<DataColumnSidecar>, RemoteOrigin> dataColumnSidecarPublisher,
       final DataColumnSidecarGossipValidator dataColumnSidecarGossipValidator,
+      final GossipValidationHelper gossipValidationHelper,
       final CustodyGroupCountManager custodyGroupCountManager,
       final MetricsSystem metricsSystem,
       final TimeProvider timeProvider) {
@@ -348,7 +350,8 @@ public class PoolFactory {
         timeProvider,
         EL_BLOBS_FETCHING_DELAY,
         EL_BLOBS_FETCHING_MAX_RETRIES,
-        dataColumnSidecarGossipValidator);
+        dataColumnSidecarGossipValidator,
+        gossipValidationHelper);
   }
 
   public BlockBlobSidecarsTrackersPoolImpl createPoolForBlockBlobSidecarsTrackers(

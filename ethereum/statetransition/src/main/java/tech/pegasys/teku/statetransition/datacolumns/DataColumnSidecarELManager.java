@@ -29,7 +29,9 @@ public interface DataColumnSidecarELManager extends SlotEventsChannel {
 
         @Override
         public void onNewBlock(
-            final SignedBeaconBlock block, final Optional<RemoteOrigin> remoteOrigin) {}
+            final SignedBeaconBlock block,
+            final Optional<RemoteOrigin> remoteOrigin,
+            final boolean isBlockProposerAndSignatureVerified) {}
 
         @Override
         public void onNewDataColumnSidecar(
@@ -44,7 +46,10 @@ public interface DataColumnSidecarELManager extends SlotEventsChannel {
 
   void onNewDataColumnSidecar(DataColumnSidecar dataColumnSidecar, RemoteOrigin remoteOrigin);
 
-  void onNewBlock(SignedBeaconBlock block, Optional<RemoteOrigin> remoteOrigin);
+  void onNewBlock(
+      SignedBeaconBlock block,
+      Optional<RemoteOrigin> remoteOrigin,
+      final boolean isBlockProposerAndSignatureVerified);
 
   void onSyncingStatusChanged(boolean inSync);
 
