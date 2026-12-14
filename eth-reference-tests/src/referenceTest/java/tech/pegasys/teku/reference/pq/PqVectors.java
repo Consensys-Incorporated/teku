@@ -23,11 +23,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import org.opentest4j.TestAbortedException;
 import tech.pegasys.teku.ethtests.TestFork;
 import tech.pegasys.teku.ethtests.finder.ReferenceTestRoot;
@@ -35,31 +32,22 @@ import tech.pegasys.teku.ethtests.finder.TestDefinition;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveListSchema;
 import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.reference.phase0.ssz_static.SszTestExecutor;
-import tech.pegasys.teku.spec.config.SpecConfigPq;
-import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockSchema;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
-import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockSchema;
-import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.BeaconBlockBodySchemaPq;
-import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBidSchema;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
-import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashingSchema;
+import tech.pegasys.teku.spec.datastructures.operations.Deposit;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
-import tech.pegasys.teku.spec.datastructures.operations.SingleAttestationSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
-import tech.pegasys.teku.spec.datastructures.operations.versions.pq.IndexedAttestationPqSchema;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSetSchema;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
-import tech.pegasys.teku.spec.datastructures.type.SszXmssSignatureSchema;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 
 /**
  * The rules for the PQ vectors, which come from consensus-specs branch {@code pq-orbit} and are
@@ -81,13 +69,20 @@ public class PqVectors {
   private static final List<String> RUNNING_SUITES = List.of("ssz_static/");
 
   /**
-   * Executors for PQ that replace the common ones. Until the PQ schemas are switched on (D9), a new
-   * container is checked here against its {@code ssz_static} vectors with its own schema.
+   * Executors for PQ that replace the common ones: for the containers whose schema is a static
+   * constant rather than the registry's, and for the PQ-only containers. The other types run with
+   * the common executors on the PQ schema definitions.
    */
   public static final ImmutableMap<String, TestExecutor> TEST_TYPES =
       ImmutableMap.<String, TestExecutor>builder()
           .put("ssz_static/Validator", new SszTestExecutor<>(schemas -> ValidatorPq.SSZ_SCHEMA))
           .put("ssz_static/Builder", new SszTestExecutor<>(schemas -> BuilderPq.SSZ_SCHEMA))
+          .put(
+              "ssz_static/SignedBeaconBlockHeader",
+              new SszTestExecutor<>(schemas -> SignedBeaconBlockHeader.SSZ_SCHEMA_PQ))
+          .put(
+              "ssz_static/ProposerSlashing",
+              new SszTestExecutor<>(schemas -> ProposerSlashing.SSZ_SCHEMA_PQ))
           .put(
               "ssz_static/ValidatorPreregistration",
               new SszTestExecutor<>(schemas -> ValidatorPreregistration.SSZ_SCHEMA))
@@ -130,73 +125,31 @@ public class PqVectors {
               "ssz_static/BuilderPQRegistrationRequests",
               new SszTestExecutor<>(
                   schemas -> executionRequests(schemas).getBuilderPqRegistrationRequestsSchema()))
-          .put("ssz_static/ExecutionRequests", new SszTestExecutor<>(PqVectors::executionRequests))
-          .put("ssz_static/Attestation", new SszTestExecutor<>(PqVectors::attestation))
-          .put(
-              "ssz_static/Attestations",
-              new SszTestExecutor<>(
-                  schemas ->
-                      SszProgressiveListSchema.create(
-                          attestation(schemas), config(schemas).getMaxAttestationsPq())))
-          .put(
-              "ssz_static/IndexedAttestation", new SszTestExecutor<>(PqVectors::indexedAttestation))
-          .put("ssz_static/AttesterSlashing", new SszTestExecutor<>(PqVectors::attesterSlashing))
-          .put(
-              "ssz_static/AttesterSlashings",
-              new SszTestExecutor<>(
-                  schemas ->
-                      SszProgressiveListSchema.create(
-                          attesterSlashing(schemas), config(schemas).getMaxAttesterSlashingsPq())))
-          .put(
-              "ssz_static/SingleAttestation",
-              new SszTestExecutor<>(
-                  schemas ->
-                      new SingleAttestationSchema(
-                          "SingleAttestationPq", SszXmssSignatureSchema.INSTANCE)))
           .put(
               "ssz_static/XMSSSignatures",
               new SszTestExecutor<>(
-                  schemas -> AttestationPqSchema.xmssSignaturesSchema(config(schemas))))
+                  schemas ->
+                      AttestationPqSchema.xmssSignaturesSchema(
+                          schemas.getSchemaRegistry().getSpecConfig())))
           .put(
               "ssz_static/AttestingSet",
-              new SszTestExecutor<>(schemas -> new AttestingSetSchema(config(schemas))))
+              new SszTestExecutor<>(schemas -> pq(schemas).getAttestingSetSchema()))
           .put(
               "ssz_static/AttestingSetIndices",
               new SszTestExecutor<>(
-                  schemas -> new AttestingSetSchema(config(schemas)).getIndicesSchema()))
+                  schemas -> pq(schemas).getAttestingSetSchema().getIndicesSchema()))
+          // Gloas's Deposits (limit 0), which PQ keeps although its body has no deposits field
           .put(
-              "ssz_static/BeaconState",
+              "ssz_static/Deposits",
               new SszTestExecutor<>(
-                  schemas ->
-                      BeaconStateSchemaPq.create(config(schemas), schemas.getSchemaRegistry())))
-          .put("ssz_static/BeaconBlockBody", new SszTestExecutor<>(PqVectors::blockBody))
-          .put("ssz_static/BeaconBlock", new SszTestExecutor<>(PqVectors::block))
-          .put("ssz_static/SignedBeaconBlock", new SszTestExecutor<>(PqVectors::signedBlock))
-          .put(
-              "ssz_static/SignedBeaconBlockHeader",
-              new SszTestExecutor<>(schemas -> SignedBeaconBlockHeader.SSZ_SCHEMA_PQ))
-          .put(
-              "ssz_static/ProposerSlashing",
-              new SszTestExecutor<>(schemas -> ProposerSlashing.SSZ_SCHEMA_PQ))
-          .put(
-              "ssz_static/ProposerSlashings",
-              new SszTestExecutor<>(schemas -> blockBody(schemas).getProposerSlashingsSchema()))
+                  schemas -> SszProgressiveListSchema.create(Deposit.SSZ_SCHEMA, 0)))
           .build();
 
   /**
    * The {@code ssz_static} types whose PQ container Teku does not have yet, each removed by the
-   * step of docs/pq-fast/pq-fast-plan.md that adds it.
+   * step of docs/pq-fast/pq-fast-plan.md that adds it. Empty since D9.
    */
-  static final Set<String> PENDING_SSZ_TYPES =
-      Stream.of(
-              // D9: their XMSS-signed schemas exist (C3, C4) and are switched on with the rest
-              "ExecutionPayloadEnvelope",
-              "SignedExecutionPayloadEnvelope",
-              "SignedExecutionPayloadBid",
-              "SignedProposerPreferences",
-              "PayloadAttestationMessage")
-          .map(type -> "ssz_static/" + type)
-          .collect(Collectors.toUnmodifiableSet());
+  static final Set<String> PENDING_SSZ_TYPES = Set.of();
 
   /** PQ tests that fail for reasons outside PQ, each with its reason. */
   private static final Map<String, String> KNOWN_FAILURES = Map.of();
@@ -205,51 +158,12 @@ public class PqVectors {
 
   private PqVectors() {}
 
+  private static SchemaDefinitionsPq pq(final SchemaDefinitions schemas) {
+    return SchemaDefinitionsPq.required(schemas);
+  }
+
   private static ExecutionRequestsSchemaPq executionRequests(final SchemaDefinitions schemas) {
-    return new ExecutionRequestsSchemaPq(schemas.getSchemaRegistry(), "ExecutionRequestsPq");
-  }
-
-  private static SpecConfigPq config(final SchemaDefinitions schemas) {
-    return SpecConfigPq.required(schemas.getSchemaRegistry().getSpecConfig());
-  }
-
-  private static AttestationPqSchema attestation(final SchemaDefinitions schemas) {
-    return new AttestationPqSchema(schemas.getSchemaRegistry(), config(schemas));
-  }
-
-  private static IndexedAttestationPqSchema indexedAttestation(final SchemaDefinitions schemas) {
-    return new IndexedAttestationPqSchema(
-        "IndexedAttestationPq", schemas.getSchemaRegistry(), config(schemas));
-  }
-
-  private static AttesterSlashingSchema attesterSlashing(final SchemaDefinitions schemas) {
-    return new AttesterSlashingSchema("AttesterSlashingPq", indexedAttestation(schemas));
-  }
-
-  private static BeaconBlockBodySchemaPq blockBody(final SchemaDefinitions schemas) {
-    return new BeaconBlockBodySchemaPq(
-        "BeaconBlockBodyPq",
-        config(schemas),
-        attestation(schemas),
-        attesterSlashing(schemas),
-        new SignedExecutionPayloadBidSchema(
-            schemas.getSchemaRegistry(),
-            "SignedExecutionPayloadBidPq",
-            SszXmssSignatureSchema.INSTANCE),
-        executionRequests(schemas),
-        schemas.getSchemaRegistry());
-  }
-
-  private static BeaconBlockSchema block(final SchemaDefinitions schemas) {
-    return new BeaconBlockSchema(blockBody(schemas), "BeaconBlockPq");
-  }
-
-  private static SignedBeaconBlockSchema signedBlock(final SchemaDefinitions schemas) {
-    return new SignedBeaconBlockSchema(
-        block(schemas),
-        "SignedBeaconBlockPq",
-        SszXmssSignatureSchema.INSTANCE,
-        OptionalLong.empty());
+    return pq(schemas).getExecutionRequestsSchemaPq();
   }
 
   public static boolean isPq(final TestDefinition testDefinition) {

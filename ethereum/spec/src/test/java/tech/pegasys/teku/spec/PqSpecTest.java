@@ -14,6 +14,7 @@
 package tech.pegasys.teku.spec;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -21,7 +22,6 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.config.SpecConfigAndParent;
 import tech.pegasys.teku.spec.config.SpecConfigLoader;
-import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.versions.heze.statetransition.epoch.EpochProcessorHeze;
 import tech.pegasys.teku.spec.networks.Eth2Network;
@@ -78,21 +78,19 @@ class PqSpecTest {
   }
 
   @Test
-  void upgradeFromHezeSetsThePqForkVersion() {
+  void pqStartsAtGenesisOnly() {
     final Spec spec = TestSpecFactory.createMinimalWithPqForkEpoch(UInt64.ONE);
-    final SpecConfig config = spec.getGenesisSpecConfig();
     assertThat(spec.getGenesisSpec().getMilestone()).isEqualTo(SpecMilestone.HEZE);
-    final UInt64 forkSlot = spec.computeStartSlotAtEpoch(UInt64.ONE);
-    final BeaconState hezeState = new DataStructureUtil(spec).randomBeaconState(forkSlot);
+    final BeaconState hezeState =
+        new DataStructureUtil(spec).randomBeaconState(spec.computeStartSlotAtEpoch(UInt64.ONE));
 
-    final BeaconState pqState =
-        spec.forMilestone(SpecMilestone.PQ).getStateUpgrade().orElseThrow().upgrade(hezeState);
-
-    assertThat(pqState.getFork())
-        .isEqualTo(
-            new Fork(
-                hezeState.getFork().getCurrentVersion(), config.getPqForkVersion(), UInt64.ONE));
-    assertThat(pqState.getValidators()).isEqualTo(hezeState.getValidators());
-    assertThat(pqState.getSlot()).isEqualTo(forkSlot);
+    assertThatThrownBy(
+            () ->
+                spec.forMilestone(SpecMilestone.PQ)
+                    .getStateUpgrade()
+                    .orElseThrow()
+                    .upgrade(hezeState))
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessageContaining("PQ starts at genesis only");
   }
 }

@@ -13,79 +13,20 @@
 
 package tech.pegasys.teku.spec.logic.versions.pq.forktransition;
 
-import tech.pegasys.teku.infrastructure.unsigned.UInt64;
-import tech.pegasys.teku.spec.config.SpecConfigPq;
-import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
 import tech.pegasys.teku.spec.logic.common.forktransition.StateUpgrade;
-import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateAccessorsGloas;
-import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 
-// Interim: Heze's state with the PQ fork version, until PQ has its own state
-public class PqStateUpgrade implements StateUpgrade<BeaconStateGloas> {
-
-  private final SpecConfigPq specConfig;
-  private final SchemaDefinitionsPq schemaDefinitions;
-  private final BeaconStateAccessorsGloas beaconStateAccessors;
-
-  public PqStateUpgrade(
-      final SpecConfigPq specConfig,
-      final SchemaDefinitionsPq schemaDefinitions,
-      final BeaconStateAccessorsGloas beaconStateAccessors) {
-    this.specConfig = specConfig;
-    this.schemaDefinitions = schemaDefinitions;
-    this.beaconStateAccessors = beaconStateAccessors;
-  }
+/**
+ * PQ starts at genesis only for now. The spec's upgrade reads the spec's Heze state (no eth1
+ * fields, the PQ registrations of EIP-8483), which Teku's Heze does not have yet, so it refuses
+ * rather than build a PQ state from fields that do not match.
+ */
+public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
 
   @Override
-  public BeaconStateGloas upgrade(final BeaconState preState) {
-    final UInt64 epoch = beaconStateAccessors.getCurrentEpoch(preState);
-    final BeaconStateGloas preStateGloas = BeaconStateGloas.required(preState);
-
-    return BeaconStateGloas.required(schemaDefinitions.getBeaconStateSchema().createEmpty())
-        .updatedGloas(
-            state -> {
-              BeaconStateFields.copyCommonFieldsFromSource(state, preState);
-
-              state.setFork(
-                  new Fork(
-                      preState.getFork().getCurrentVersion(),
-                      specConfig.getPqForkVersion(),
-                      epoch));
-
-              state.setPreviousEpochParticipation(preStateGloas.getPreviousEpochParticipation());
-              state.setCurrentEpochParticipation(preStateGloas.getCurrentEpochParticipation());
-              state.setInactivityScores(preStateGloas.getInactivityScores());
-              state.setCurrentSyncCommittee(preStateGloas.getCurrentSyncCommittee());
-              state.setNextSyncCommittee(preStateGloas.getNextSyncCommittee());
-
-              state.setLatestBlockHash(preStateGloas.getLatestBlockHash());
-              state.setNextWithdrawalIndex(preStateGloas.getNextWithdrawalIndex());
-              state.setNextWithdrawalValidatorIndex(
-                  preStateGloas.getNextWithdrawalValidatorIndex());
-              state.setHistoricalSummaries(preStateGloas.getHistoricalSummaries());
-              state.setDepositRequestsStartIndex(preStateGloas.getDepositRequestsStartIndex());
-              state.setDepositBalanceToConsume(preStateGloas.getDepositBalanceToConsume());
-              state.setExitBalanceToConsume(preStateGloas.getExitBalanceToConsume());
-              state.setEarliestExitEpoch(preStateGloas.getEarliestExitEpoch());
-              state.setConsolidationBalanceToConsume(
-                  preStateGloas.getConsolidationBalanceToConsume());
-              state.setEarliestConsolidationEpoch(preStateGloas.getEarliestConsolidationEpoch());
-              state.setPendingDeposits(preStateGloas.getPendingDeposits());
-              state.setPendingPartialWithdrawals(preStateGloas.getPendingPartialWithdrawals());
-              state.setPendingConsolidations(preStateGloas.getPendingConsolidations());
-              state.setProposerLookahead(preStateGloas.getProposerLookahead());
-              state.setBuilders(preStateGloas.getBuilders());
-              state.setNextWithdrawalBuilderIndex(preStateGloas.getNextWithdrawalBuilderIndex());
-              state.setExecutionPayloadAvailability(
-                  preStateGloas.getExecutionPayloadAvailability());
-              state.setBuilderPendingPayments(preStateGloas.getBuilderPendingPayments());
-              state.setBuilderPendingWithdrawals(preStateGloas.getBuilderPendingWithdrawals());
-              state.setLatestExecutionPayloadBid(preStateGloas.getLatestExecutionPayloadBid());
-              state.setPayloadExpectedWithdrawals(preStateGloas.getPayloadExpectedWithdrawals());
-              state.setPtcWindow(preStateGloas.getPtcWindow());
-            });
+  public BeaconStatePq upgrade(final BeaconState preState) {
+    throw new UnsupportedOperationException(
+        "PQ starts at genesis only: the upgrade from Heze is not supported yet");
   }
 }

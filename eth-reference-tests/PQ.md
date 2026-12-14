@@ -30,7 +30,11 @@ python3 -m venv /tmp/pq-venv
 echo $COMMIT > $VECTORS/consensus-specs-commit
 ```
 
-Use `--preset=mainnet` for the mainnet vectors, into the same directory.
+Use `--preset=mainnet` for the mainnet vectors, into the same directory. Most
+mainnet suites only repeat the minimal ones, so it is enough to generate
+`tests/core/pyspec/eth_consensus_specs/test/phase0/ssz_static` for mainnet: 403
+cases in under a minute. The spec skips mainnet `XMSSSignatures` as too slow, so
+that type has minimal vectors only.
 
 The vectors carry real leanXMSS signatures, made with test keys pruned to 1,024
 leaves from leaf `2**15 - 2**9` on. The minimal vectors take about half an hour
@@ -52,6 +56,6 @@ directory, one package per suite (`tech.pegasys.teku.reference.pq.ssz_static_val
 generates them again from the release archives.
 
 `PqVectors` decides what runs: a suite Teku does not implement yet is ignored, as
-are the `ssz_static` types listed as pending, and known failures are listed with a
-reason each. `PqVectorsCoverageTest` fails when a pending entry names no type of
+are the `ssz_static` types listed as pending (none since every PQ container
+exists), and known failures are listed with a reason each. `PqVectorsCoverageTest` fails when a pending entry names no type of
 the vectors or one that already has an executor.

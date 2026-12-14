@@ -60,6 +60,16 @@ public class SignedExecutionPayloadEnvelopeSchema
     return new SignedExecutionPayloadEnvelope(this, message, new SszXmssSignature(signature));
   }
 
+  /** Keeps the signature of the blinded envelope it unblinds, BLS or leanXMSS. */
+  SignedExecutionPayloadEnvelope create(
+      final ExecutionPayloadEnvelope message, final SszByteVector signature) {
+    checkState(
+        SszSignatures.isXmss(signature) == isXmssSigned(),
+        "%s takes the other kind of signature",
+        getContainerName());
+    return new SignedExecutionPayloadEnvelope(this, message, signature);
+  }
+
   public boolean isXmssSigned() {
     return getChildSchema(1) instanceof SszXmssSignatureSchema;
   }

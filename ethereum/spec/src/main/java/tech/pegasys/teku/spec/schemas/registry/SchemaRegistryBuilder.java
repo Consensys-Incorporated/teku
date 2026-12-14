@@ -23,6 +23,7 @@ import static tech.pegasys.teku.spec.SpecMilestone.FULU;
 import static tech.pegasys.teku.spec.SpecMilestone.GLOAS;
 import static tech.pegasys.teku.spec.SpecMilestone.HEZE;
 import static tech.pegasys.teku.spec.SpecMilestone.PHASE0;
+import static tech.pegasys.teku.spec.SpecMilestone.PQ;
 import static tech.pegasys.teku.spec.schemas.registry.BaseSchemaProvider.providerBuilder;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.AGGREGATE_AND_PROOF_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.AGGREGATION_BITS_SCHEMA;
@@ -118,6 +119,7 @@ import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.WITHDRAWAL_SCH
 
 import com.google.common.annotations.VisibleForTesting;
 import java.util.HashSet;
+import java.util.OptionalLong;
 import java.util.Set;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveBitlistSchema;
@@ -140,6 +142,7 @@ import tech.pegasys.teku.spec.config.SpecConfigDeneb;
 import tech.pegasys.teku.spec.config.SpecConfigElectra;
 import tech.pegasys.teku.spec.config.SpecConfigFulu;
 import tech.pegasys.teku.spec.config.SpecConfigGloas;
+import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.constants.NetworkConstants;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobKzgCommitmentsSchemaDeneb;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSchema;
@@ -165,6 +168,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.electra.B
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.electra.BlindedBeaconBlockBodySchemaElectraImpl;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodySchemaGloasImpl;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.phase0.BeaconBlockBodySchemaPhase0;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.BeaconBlockBodySchemaPq;
 import tech.pegasys.teku.spec.datastructures.blocks.versions.deneb.BlockContentsSchemaDeneb;
 import tech.pegasys.teku.spec.datastructures.blocks.versions.deneb.SignedBlockContentsSchemaDeneb;
 import tech.pegasys.teku.spec.datastructures.blocks.versions.fulu.BlockContentsSchemaFulu;
@@ -211,6 +215,7 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionP
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsSchemaGloas;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionListSchema;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.SignedInclusionListSchema;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientBootstrapSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientFinalityUpdateSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientOptimisticUpdateSchema;
@@ -236,6 +241,7 @@ import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.metadata.vers
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.status.versions.fulu.StatusMessageSchemaFulu;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.status.versions.phase0.StatusMessageSchemaPhase0;
 import tech.pegasys.teku.spec.datastructures.operations.AggregateAndProof.AggregateAndProofSchema;
+import tech.pegasys.teku.spec.datastructures.operations.AttestationSchema;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashingSchema;
 import tech.pegasys.teku.spec.datastructures.operations.BlsToExecutionChangeSchema;
 import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestationSchema;
@@ -246,6 +252,8 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.electra.Attesta
 import tech.pegasys.teku.spec.datastructures.operations.versions.gloas.AttestationGloasSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.gloas.IndexedAttestationGloasSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.phase0.AttestationPhase0Schema;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
+import tech.pegasys.teku.spec.datastructures.operations.versions.pq.IndexedAttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.state.HistoricalBatch.HistoricalBatchSchema;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.altair.BeaconStateSchemaAltair;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.bellatrix.BeaconStateSchemaBellatrix;
@@ -255,6 +263,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.electra.
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.fulu.BeaconStateSchemaFulu;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateSchemaGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.phase0.BeaconStateSchemaPhase0;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.capella.HistoricalSummary.HistoricalSummarySchema;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingConsolidation.PendingConsolidationSchema;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit.PendingDepositSchema;
@@ -262,6 +271,7 @@ import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingParti
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.BuilderPendingPaymentSchema;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.BuilderPendingWithdrawalSchema;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.PayloadTimelinessCommitteeWindowSchema;
+import tech.pegasys.teku.spec.datastructures.type.SszXmssSignatureSchema;
 import tech.pegasys.teku.spec.schemas.registry.SchemaTypes.SchemaId;
 
 // TODO Error Prone's JavaCase check doesn't yet recognize Java 25 unnamed lambda parameters.
@@ -388,6 +398,10 @@ public class SchemaRegistryBuilder {
   private static SchemaProvider<?> createSingleAttestationSchemaProvider() {
     return providerBuilder(SINGLE_ATTESTATION_SCHEMA)
         .withCreator(ELECTRA, (_, _, _) -> new SingleAttestationSchema())
+        .withCreator(
+            PQ,
+            (_, _, schemaName) ->
+                new SingleAttestationSchema(schemaName, SszXmssSignatureSchema.INSTANCE))
         .build();
   }
 
@@ -665,6 +679,10 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, specConfig, schemaName) ->
                 BeaconStateSchemaGloas.create(SpecConfigGloas.required(specConfig), registry))
+        .withCreator(
+            PQ,
+            (registry, specConfig, schemaName) ->
+                BeaconStateSchemaPq.create(SpecConfigPq.required(specConfig), registry))
         .build();
   }
 
@@ -703,6 +721,14 @@ public class SchemaRegistryBuilder {
             PHASE0,
             (registry, specConfig, schemaName) ->
                 new SignedBeaconBlockSchema(registry.get(BEACON_BLOCK_SCHEMA), schemaName))
+        .withCreator(
+            PQ,
+            (registry, specConfig, schemaName) ->
+                new SignedBeaconBlockSchema(
+                    registry.get(BEACON_BLOCK_SCHEMA),
+                    schemaName,
+                    SszXmssSignatureSchema.INSTANCE,
+                    OptionalLong.empty()))
         .build();
   }
 
@@ -714,6 +740,8 @@ public class SchemaRegistryBuilder {
         .withCreator(
             GLOAS,
             (registry, _, schemaName) -> new ExecutionRequestsSchemaGloas(registry, schemaName))
+        .withCreator(
+            PQ, (registry, _, schemaName) -> new ExecutionRequestsSchemaPq(registry, schemaName))
         .build();
   }
 
@@ -818,6 +846,17 @@ public class SchemaRegistryBuilder {
             (registry, specConfig, schemaName) ->
                 BeaconBlockBodySchemaGloasImpl.create(
                     SpecConfigGloas.required(specConfig), schemaName, registry))
+        .withCreator(
+            PQ,
+            (registry, specConfig, schemaName) ->
+                new BeaconBlockBodySchemaPq(
+                    schemaName,
+                    SpecConfigPq.required(specConfig),
+                    (AttestationPqSchema) (AttestationSchema<?>) registry.get(ATTESTATION_SCHEMA),
+                    registry.get(ATTESTER_SLASHING_SCHEMA),
+                    registry.get(SIGNED_EXECUTION_PAYLOAD_BID_SCHEMA),
+                    (ExecutionRequestsSchemaPq) registry.get(EXECUTION_REQUESTS_SCHEMA),
+                    registry))
         .build();
   }
 
@@ -1012,6 +1051,10 @@ public class SchemaRegistryBuilder {
         .withCreator(
             ELECTRA,
             (registry, specConfig, schemaName) -> new AttesterSlashingSchema(schemaName, registry))
+        .withCreator(
+            PQ,
+            (registry, specConfig, schemaName) ->
+                new AttesterSlashingSchema(schemaName, registry.get(INDEXED_ATTESTATION_SCHEMA)))
         .build();
   }
 
@@ -1025,6 +1068,10 @@ public class SchemaRegistryBuilder {
         .withCreator(
             GLOAS,
             (registry, _, schemaName) -> new IndexedAttestationGloasSchema(schemaName, registry))
+        .withCreator(
+            PQ,
+            (registry, specConfig, schemaName) ->
+                new IndexedAttestationPqSchema(schemaName, registry, specConfig))
         .build();
   }
 
@@ -1045,6 +1092,10 @@ public class SchemaRegistryBuilder {
             (registry, specConfig, _) ->
                 new AttestationGloasSchema(registry, specConfig.getMaxCommitteesPerSlot())
                     .castTypeToAttestationSchema())
+        .withCreator(
+            PQ,
+            (registry, specConfig, _) ->
+                new AttestationPqSchema(registry, specConfig).castTypeToAttestationSchema())
         .build();
   }
 
@@ -1305,6 +1356,11 @@ public class SchemaRegistryBuilder {
         .withCreator(
             GLOAS,
             (registry, specConfig, schemaName) -> new PayloadAttestationMessageSchema(registry))
+        .withCreator(
+            PQ,
+            (registry, specConfig, schemaName) ->
+                new PayloadAttestationMessageSchema(
+                    registry, schemaName, SszXmssSignatureSchema.INSTANCE))
         .build();
   }
 
@@ -1329,6 +1385,11 @@ public class SchemaRegistryBuilder {
         .withCreator(
             GLOAS,
             (registry, specConfig, schemaName) -> new SignedExecutionPayloadBidSchema(registry))
+        .withCreator(
+            PQ,
+            (registry, specConfig, schemaName) ->
+                new SignedExecutionPayloadBidSchema(
+                    registry, schemaName, SszXmssSignatureSchema.INSTANCE))
         .build();
   }
 
@@ -1343,6 +1404,11 @@ public class SchemaRegistryBuilder {
         .withCreator(
             GLOAS,
             (registry, specConfig, schemaName) -> new SignedProposerPreferencesSchema(registry))
+        .withCreator(
+            PQ,
+            (registry, specConfig, schemaName) ->
+                new SignedProposerPreferencesSchema(
+                    registry, schemaName, SszXmssSignatureSchema.INSTANCE))
         .build();
   }
 
@@ -1369,6 +1435,11 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, specConfig, schemaName) ->
                 new SignedExecutionPayloadEnvelopeSchema(registry))
+        .withCreator(
+            PQ,
+            (registry, specConfig, schemaName) ->
+                new SignedExecutionPayloadEnvelopeSchema(
+                    registry, schemaName, SszXmssSignatureSchema.INSTANCE))
         .build();
   }
 
@@ -1378,6 +1449,11 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, specConfig, schemaName) ->
                 new SignedBlindedExecutionPayloadEnvelopeSchema(registry))
+        .withCreator(
+            PQ,
+            (registry, specConfig, schemaName) ->
+                new SignedBlindedExecutionPayloadEnvelopeSchema(
+                    registry, schemaName, SszXmssSignatureSchema.INSTANCE))
         .build();
   }
 
@@ -1426,6 +1502,12 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, specConfig, schemaName) ->
                 new PayloadTimelinessCommitteeWindowSchema(SpecConfigGloas.required(specConfig)))
+        .withCreator(
+            PQ,
+            (registry, specConfig, schemaName) ->
+                new PayloadTimelinessCommitteeWindowSchema(
+                    SpecConfigGloas.required(specConfig),
+                    SpecConfigPq.required(specConfig).getPtcSizePq()))
         .build();
   }
 

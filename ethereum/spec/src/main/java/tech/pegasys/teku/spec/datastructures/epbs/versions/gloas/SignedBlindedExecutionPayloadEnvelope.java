@@ -17,23 +17,25 @@ import static com.google.common.base.Preconditions.checkState;
 
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSSignature;
+import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
 import tech.pegasys.teku.infrastructure.ssz.containers.Container2;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
-import tech.pegasys.teku.spec.datastructures.type.SszSignature;
+import tech.pegasys.teku.spec.datastructures.type.SszSignatures;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.xmss.XmssSignature;
 
 public class SignedBlindedExecutionPayloadEnvelope
     extends Container2<
-        SignedBlindedExecutionPayloadEnvelope, BlindedExecutionPayloadEnvelope, SszSignature> {
+        SignedBlindedExecutionPayloadEnvelope, BlindedExecutionPayloadEnvelope, SszByteVector> {
 
   SignedBlindedExecutionPayloadEnvelope(
       final SignedBlindedExecutionPayloadEnvelopeSchema schema,
       final BlindedExecutionPayloadEnvelope message,
-      final BLSSignature signature) {
-    super(schema, message, new SszSignature(signature));
+      final SszByteVector signature) {
+    super(schema, message, signature);
   }
 
   SignedBlindedExecutionPayloadEnvelope(
@@ -45,8 +47,22 @@ public class SignedBlindedExecutionPayloadEnvelope
     return getField0();
   }
 
+  /**
+   * @throws UnsupportedOperationException if signed with leanXMSS (PQ)
+   */
   public BLSSignature getSignature() {
-    return getField1().getSignature();
+    return SszSignatures.blsSignature(getField1());
+  }
+
+  public boolean isXmssSigned() {
+    return SszSignatures.isXmss(getField1());
+  }
+
+  /**
+   * @throws UnsupportedOperationException if signed with BLS
+   */
+  public XmssSignature getXmssSignature() {
+    return SszSignatures.xmssSignature(getField1());
   }
 
   @Override
@@ -71,7 +87,7 @@ public class SignedBlindedExecutionPayloadEnvelope
     final SignedExecutionPayloadEnvelope signedExecutionPayloadEnvelope =
         schemaDefinitions
             .getSignedExecutionPayloadEnvelopeSchema()
-            .create(getMessage().unblind(schemaDefinitions, executionPayload), getSignature());
+            .create(getMessage().unblind(schemaDefinitions, executionPayload), getField1());
     checkState(
         signedExecutionPayloadEnvelope.hashTreeRoot().equals(hashTreeRoot()),
         "unblinded signed execution payload envelope root does not match original envelope root");

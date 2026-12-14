@@ -16,9 +16,15 @@ package tech.pegasys.teku.spec.schemas;
 import static com.google.common.base.Preconditions.checkArgument;
 
 import java.util.Optional;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSetSchema;
 import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
 
-// Heze's schemas, until PQ has its own
+/**
+ * PQ's schemas: the registry's PQ creators give the PQ state, block body, XMSS-signed containers,
+ * attestations and execution requests; the rest are Heze's.
+ */
 public class SchemaDefinitionsPq extends SchemaDefinitionsHeze {
 
   public SchemaDefinitionsPq(final SchemaRegistry schemaRegistry) {
@@ -32,6 +38,18 @@ public class SchemaDefinitionsPq extends SchemaDefinitionsHeze {
         SchemaDefinitionsPq.class,
         schemaDefinitions.getClass());
     return (SchemaDefinitionsPq) schemaDefinitions;
+  }
+
+  public BeaconStateSchemaPq getBeaconStateSchemaPq() {
+    return BeaconStateSchemaPq.required(getBeaconStateSchema());
+  }
+
+  public ExecutionRequestsSchemaPq getExecutionRequestsSchemaPq() {
+    return (ExecutionRequestsSchemaPq) getExecutionRequestsSchema();
+  }
+
+  public AttestingSetSchema getAttestingSetSchema() {
+    return getBeaconStateSchemaPq().getAttestingSetsSchema().getAttestingSetSchema();
   }
 
   @Override

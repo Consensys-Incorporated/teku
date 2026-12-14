@@ -27,7 +27,6 @@ import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.epbs.BlockRootAndBuilderIndex;
 import tech.pegasys.teku.spec.datastructures.type.SszSignature;
 import tech.pegasys.teku.spec.datastructures.type.SszSignatures;
-import tech.pegasys.teku.spec.datastructures.type.SszXmssSignature;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.xmss.XmssSignature;
 
@@ -44,7 +43,7 @@ public class SignedExecutionPayloadEnvelope
   SignedExecutionPayloadEnvelope(
       final SignedExecutionPayloadEnvelopeSchema schema,
       final ExecutionPayloadEnvelope message,
-      final SszXmssSignature signature) {
+      final SszByteVector signature) {
     super(schema, message, signature);
   }
 
@@ -117,7 +116,7 @@ public class SignedExecutionPayloadEnvelope
     final SignedBlindedExecutionPayloadEnvelope blinded =
         schemaDefinitions
             .getSignedBlindedExecutionPayloadEnvelopeSchema()
-            .create(getMessage().blind(schemaDefinitions), getSignature());
+            .create(getMessage().blind(schemaDefinitions), getField1());
     checkState(
         blinded.hashTreeRoot().equals(hashTreeRoot()),
         "The blinded root does not match the unblinded root");
