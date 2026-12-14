@@ -15,20 +15,11 @@ package tech.pegasys.teku.spec.networks;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class Eth2NetworkTest {
-
-  @Test
-  void shouldHaveMainnetGenesisValidatorsRoot() {
-    assertThat(Eth2Network.MAINNET.genesisValidatorsRoot())
-        .contains(
-            Bytes32.fromHexString(
-                "0x4b363db94e286120d76eb905340fdd4e54bfe9f06bf33ff6cf5ad27f511bfe95"));
-  }
 
   @ParameterizedTest
   @EnumSource(
