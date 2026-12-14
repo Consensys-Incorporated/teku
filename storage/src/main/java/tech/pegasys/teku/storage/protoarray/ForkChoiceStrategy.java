@@ -863,6 +863,29 @@ public class ForkChoiceStrategy implements BlockMetadataStore, ReadOnlyForkChoic
     }
   }
 
+  /**
+   * Like {@link #processAllBeaconBlocksInOrder(BeaconBlockProcessor)}, but also visits blocks fork
+   * choice dropped because the execution layer invalidated their payload or a payload they build
+   * on. Their nodes stay in the protoarray until it is pruned, so finalization can still delete
+   * their hot database rows: otherwise nothing ever deletes them.
+   */
+  public void processAllBeaconBlocksForPruningInOrder(
+      final BeaconBlockProcessor beaconBlockProcessor) {
+    protoArrayLock.readLock().lock();
+    try {
+      for (final ProtoNode node : protoArray.getNodes()) {
+        if (node.getForkChoiceNode().payloadStatus()
+            != ForkChoicePayloadStatus.PAYLOAD_STATUS_PENDING) {
+          continue;
+        }
+        beaconBlockProcessor.process(
+            node.getBlockRoot(), node.getBlockSlot(), node.getParentRoot());
+      }
+    } finally {
+      protoArrayLock.readLock().unlock();
+    }
+  }
+
   @Override
   public List<ProtoNodeData> getBlockData() {
     protoArrayLock.readLock().lock();
