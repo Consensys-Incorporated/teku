@@ -21,6 +21,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 
 import java.util.List;
 import java.util.Optional;
@@ -184,8 +185,9 @@ class ProposersDataManagerTest {
     when(recentChainData.retrieveBlockState(new SlotAndBlockRoot(blockSlot, forkChoiceHeadRoot)))
         .thenReturn(SafeFuture.completedFuture(Optional.empty()));
 
-    assertThat(calculatePayloadBuildingAttributes(manager, blockSlot, forkChoiceUpdateData, false))
-        .isEmpty();
+    assertThatSafeFuture(
+            calculatePayloadBuildingAttributes(manager, blockSlot, forkChoiceUpdateData, false))
+        .isCompletedWithEmptyOptional();
 
     verify(recentChainData).retrieveBlockState(new SlotAndBlockRoot(blockSlot, forkChoiceHeadRoot));
   }
@@ -195,10 +197,10 @@ class ProposersDataManagerTest {
     final ForkChoiceUpdateData forkChoiceUpdateData = forkChoiceUpdateDataAtChainHead();
     when(recentChainData.isJustifiedCheckpointFullyValidated()).thenReturn(true);
 
-    assertThat(
+    assertThatSafeFuture(
             calculatePayloadBuildingAttributes(
                 manager, UInt64.valueOf(2), forkChoiceUpdateData, false))
-        .isEmpty();
+        .isCompletedWithEmptyOptional();
 
     verify(recentChainData, never()).retrieveBlockState(any(SlotAndBlockRoot.class));
     verify(recentChainData, never()).getChainHead();
@@ -212,11 +214,35 @@ class ProposersDataManagerTest {
     doReturn(true).when(spec).canCalculateProposerIndexAtSlot(any(), any());
     doReturn(2).when(spec).getBeaconProposerIndex(any(), any());
 
-    assertThat(
+    assertThatSafeFuture(
             calculatePayloadBuildingAttributes(
                 manager, UInt64.valueOf(2), forkChoiceUpdateData, false))
-        .isEmpty();
+        .isCompletedWithEmptyOptional();
 
+    verify(recentChainData, never()).retrieveBlockState(any(SlotAndBlockRoot.class));
+  }
+
+  @TestTemplate
+  void calculatePayloadBuildingAttributes_shouldCompleteOnEventThreadWhenHeadStateLoadsLater() {
+    prepareProposers();
+    final ForkChoiceUpdateData forkChoiceUpdateData = forkChoiceUpdateDataAtChainHead();
+    final SafeFuture<BeaconState> headState = new SafeFuture<>();
+    when(recentChainData.isJustifiedCheckpointFullyValidated()).thenReturn(true);
+    when(chainHead.getState()).thenReturn(headState);
+    doReturn(true).when(spec).canCalculateProposerIndexAtSlot(any(), any());
+    doReturn(2).when(spec).getBeaconProposerIndex(any(), any());
+
+    final SafeFuture<Optional<PayloadBuildingAttributes>> result =
+        calculatePayloadBuildingAttributes(manager, UInt64.valueOf(2), forkChoiceUpdateData, false);
+    // callers act on the result in a dependent stage, which must run on the event thread
+    final SafeFuture<Void> callerContinuation = result.thenRun(eventThread::checkOnEventThread);
+    assertThatSafeFuture(result).isNotCompleted();
+
+    // the head state finishes loading on a thread other than the event thread
+    headState.complete(mock(BeaconState.class));
+
+    assertThatSafeFuture(result).isCompletedWithEmptyOptional();
+    assertThatSafeFuture(callerContinuation).isCompleted();
     verify(recentChainData, never()).retrieveBlockState(any(SlotAndBlockRoot.class));
   }
 
@@ -231,7 +257,9 @@ class ProposersDataManagerTest {
     doReturn(true).when(spec).canCalculateProposerIndexAtSlot(any(), any());
     doReturn(1).when(spec).getBeaconProposerIndex(any(), any());
 
-    calculatePayloadBuildingAttributes(manager, blockSlot, forkChoiceUpdateData, false);
+    assertThatSafeFuture(
+            calculatePayloadBuildingAttributes(manager, blockSlot, forkChoiceUpdateData, false))
+        .isCompletedWithEmptyOptional();
 
     verify(recentChainData)
         .retrieveBlockState(new SlotAndBlockRoot(blockSlot, chainHead.getRoot()));
@@ -247,7 +275,9 @@ class ProposersDataManagerTest {
         .thenReturn(SafeFuture.completedFuture(Optional.empty()));
     doReturn(false).when(spec).canCalculateProposerIndexAtSlot(any(), any());
 
-    calculatePayloadBuildingAttributes(manager, blockSlot, forkChoiceUpdateData, false);
+    assertThatSafeFuture(
+            calculatePayloadBuildingAttributes(manager, blockSlot, forkChoiceUpdateData, false))
+        .isCompletedWithEmptyOptional();
 
     verify(recentChainData)
         .retrieveBlockState(new SlotAndBlockRoot(blockSlot, chainHead.getRoot()));
@@ -265,7 +295,9 @@ class ProposersDataManagerTest {
     when(chainHead.getState())
         .thenReturn(SafeFuture.failedFuture(new IllegalStateException("no state")));
 
-    calculatePayloadBuildingAttributes(manager, blockSlot, forkChoiceUpdateData, false);
+    assertThatSafeFuture(
+            calculatePayloadBuildingAttributes(manager, blockSlot, forkChoiceUpdateData, false))
+        .isCompletedWithEmptyOptional();
 
     verify(recentChainData)
         .retrieveBlockState(new SlotAndBlockRoot(blockSlot, chainHead.getRoot()));
@@ -279,7 +311,9 @@ class ProposersDataManagerTest {
     when(recentChainData.retrieveBlockState(any(SlotAndBlockRoot.class)))
         .thenReturn(SafeFuture.completedFuture(Optional.empty()));
 
-    calculatePayloadBuildingAttributes(manager, blockSlot, forkChoiceUpdateData, true);
+    assertThatSafeFuture(
+            calculatePayloadBuildingAttributes(manager, blockSlot, forkChoiceUpdateData, true))
+        .isCompletedWithEmptyOptional();
 
     verify(recentChainData)
         .retrieveBlockState(new SlotAndBlockRoot(blockSlot, chainHead.getRoot()));
@@ -303,24 +337,24 @@ class ProposersDataManagerTest {
     when(recentChainData.retrieveBlockState(any(SlotAndBlockRoot.class)))
         .thenReturn(SafeFuture.completedFuture(Optional.empty()));
 
-    calculatePayloadBuildingAttributes(alwaysSendManager, blockSlot, forkChoiceUpdateData, false);
+    assertThatSafeFuture(
+            calculatePayloadBuildingAttributes(
+                alwaysSendManager, blockSlot, forkChoiceUpdateData, false))
+        .isCompletedWithEmptyOptional();
 
     verify(recentChainData)
         .retrieveBlockState(new SlotAndBlockRoot(blockSlot, chainHead.getRoot()));
   }
 
-  private Optional<PayloadBuildingAttributes> calculatePayloadBuildingAttributes(
+  private SafeFuture<Optional<PayloadBuildingAttributes>> calculatePayloadBuildingAttributes(
       final ProposersDataManager proposersDataManager,
       final UInt64 blockSlot,
       final ForkChoiceUpdateData forkChoiceUpdateData,
       final boolean mandatory) {
-    final SafeFuture<Optional<PayloadBuildingAttributes>> result =
-        eventThread.executeFuture(
-            () ->
-                proposersDataManager.calculatePayloadBuildingAttributes(
-                    blockSlot, true, forkChoiceUpdateData, mandatory));
-    assertThat(result).isCompleted();
-    return result.join();
+    return eventThread.executeFuture(
+        () ->
+            proposersDataManager.calculatePayloadBuildingAttributes(
+                blockSlot, true, forkChoiceUpdateData, mandatory));
   }
 
   private ForkChoiceUpdateData forkChoiceUpdateDataAtChainHead() {

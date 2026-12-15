@@ -309,13 +309,16 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
     if (preparedProposerInfoByValidatorIndex.isEmpty()) {
       return SafeFuture.completedFuture(Optional.empty());
     }
+    // The head state may still be loading, so hop back to the event thread rather than continuing
+    // on whichever thread completes it: callers update fork choice state from the result.
     return isProposerKnownNotToBePrepared(blockSlot, forkChoiceState.headBlock())
-        .thenCompose(
+        .thenComposeAsync(
             proposerNotPrepared ->
                 proposerNotPrepared
                     ? SafeFuture.completedFuture(Optional.empty())
                     : calculatePayloadBuildingAttributesFromBlockSlotState(
-                        blockSlot, forkChoiceState, false));
+                        blockSlot, forkChoiceState, false),
+            eventThread);
   }
 
   private SafeFuture<Optional<PayloadBuildingAttributes>>
