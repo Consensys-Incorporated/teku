@@ -19,12 +19,10 @@ import static com.google.common.base.Preconditions.checkState;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes;
@@ -90,13 +88,8 @@ public class StateDiffDagTransaction {
   /** Net reference count change per supernode hash, in first-touched order. */
   private final Map<Bytes32, Long> refCountDeltas = new LinkedHashMap<>();
 
-  /**
-   * The supernode hashes this transaction released a reference to from a node that was stored
-   * before it: a count {@link #flushToUpdater()} reads for one of them must exist. A release from a
-   * node this transaction wrote is not recorded: it takes back a reference the same transaction
-   * added, which says nothing about a stored count.
-   */
-  private final Set<Bytes32> releasedFromStoredNodes = new HashSet<>();
+  /** Lower bound on each stored count, excluding writes undone in this transaction. */
+  private final Map<Bytes32, Long> releasesFromStoredNodes = new HashMap<>();
 
   /**
    * Nodes written in this transaction by root, in the order of their writes. Until {@link
@@ -395,7 +388,7 @@ public class StateDiffDagTransaction {
     final List<Bytes32> hashes = checkedReferences(blockRoot);
     // A node this transaction has not changed is the one stored before it
     if (!changedNodes.containsKey(blockRoot)) {
-      releasedFromStoredNodes.addAll(hashes);
+      hashes.forEach(hash -> releasesFromStoredNodes.merge(hash, 1L, Long::sum));
     }
     hashes.forEach(hash -> addRefCountDelta(hash, -1));
   }
@@ -474,8 +467,8 @@ public class StateDiffDagTransaction {
    * </ul>
    *
    * @throws DatabaseInconsistencyException when a count that changes is stored as 0, exceeds the
-   *     signed long range before or after the change, would go below zero, or is missing although a
-   *     node stored before this transaction held a reference; nothing is staged
+   *     signed long range before or after the change, or cannot cover the references released from
+   *     stored nodes; nothing is staged
    * @throws IllegalStateException when this transaction was flushed already
    */
   public void flushToUpdater() {
@@ -493,14 +486,6 @@ public class StateDiffDagTransaction {
       final Bytes32 hash = entry.getKey();
       final long delta = entry.getValue();
       final Optional<UInt64> current = Optional.ofNullable(currentCounts.get(hash));
-      if (delta < 0 && current.isEmpty()) {
-        throw new DatabaseInconsistencyException(
-            "Releasing "
-                + -delta
-                + " references of supernode "
-                + hash
-                + ": its reference count is missing. Run verify-state-diffs");
-      }
       if (current.isPresent() && current.get().isZero()) {
         throw new DatabaseInconsistencyException(
             "Supernode "
@@ -520,25 +505,18 @@ public class StateDiffDagTransaction {
                 + delta
                 + " exceeds the supported range. Run verify-state-diffs");
       }
-      final long newCount = count.longValue() + delta;
-      if (newCount < 0) {
+      final long releases = releasesFromStoredNodes.getOrDefault(hash, 0L);
+      if (count.isLessThan(releases)) {
         throw new DatabaseInconsistencyException(
             "Releasing "
-                + -delta
+                + releases
                 + " references of supernode "
                 + hash
-                + ": its reference count "
-                + current.get()
-                + " would go below zero. Run verify-state-diffs");
+                + ": its reference count is "
+                + current.map(UInt64::toString).orElse("missing")
+                + ". Run verify-state-diffs");
       }
-      if (current.isEmpty() && releasedFromStoredNodes.contains(hash)) {
-        throw new DatabaseInconsistencyException(
-            "Supernode "
-                + hash
-                + " has no reference count although this transaction releases a reference to it"
-                + " from a stored node: its count was lost, so how many nodes reference it is"
-                + " unknown. Run verify-state-diffs");
-      }
+      final long newCount = count.longValue() + delta;
       if (current.isEmpty()) {
         // An absent count with no release from a stored node is taken as a new supernode: a count
         // lost alone cannot be told from that without reading the bytes, and rewriting immutable,

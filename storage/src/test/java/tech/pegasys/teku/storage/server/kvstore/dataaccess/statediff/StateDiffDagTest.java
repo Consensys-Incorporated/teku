@@ -42,6 +42,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.crypto.Sha256;
@@ -916,8 +917,9 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
         + ": its reference count is missing. Run verify-state-diffs";
   }
 
-  @Test
-  void netReleaseThatWouldTakeACountBelowZeroAbortsTheFlush() {
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 3})
+  void newReferencesCannotMaskAnInsufficientStoredCount(final int newHolders) {
     final SupernodeNodes nodes = writeSupernodeNodes();
     final Bytes32 hash = supernodeHashes(nodes.diff()).iterator().next();
     // Held by the diff and the other snapshot, but counted once
@@ -927,10 +929,19 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
     flushFailsCommittingNothing(
         "Releasing 2 references of supernode "
             + hash
-            + ": its reference count 1 would go below zero. Run verify-state-diffs",
+            + ": its reference count is 1. Run verify-state-diffs",
         tx -> {
           tx.deleteNodeIfStored(nodes.diff());
           tx.deleteNodeIfStored(nodes.otherSnapshot());
+          for (int i = 0; i < newHolders; i++) {
+            tx.writeNode(
+                dataStructureUtil.randomBytes32(),
+                nodes.secondState(),
+                epoch(2),
+                epoch(2),
+                List.of(),
+                true);
+          }
         });
   }
 
@@ -946,11 +957,7 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
     // The stored diff is deleted and two new snapshots of its state reference the supernode: a net
     // change of +1, which without the check would store a count of 1 for three holders
     flushFailsCommittingNothing(
-        "Supernode "
-            + lost
-            + " has no reference count although this transaction releases a reference to it from"
-            + " a stored node: its count was lost, so how many nodes reference it is unknown. Run"
-            + " verify-state-diffs",
+        missingCountFailure(1, lost),
         tx -> {
           tx.deleteNodeIfStored(nodes.diff());
           tx.writeNode(first, nodes.secondState(), epoch(2), epoch(2), List.of(), true);
