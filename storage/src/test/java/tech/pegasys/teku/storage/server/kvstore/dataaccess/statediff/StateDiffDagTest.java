@@ -2436,24 +2436,23 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
   }
 
   @Test
-  void verifyReportsAListOfThePayloadsHashesOutOfOrderAsDifferingFromThePayload() {
+  void outOfOrderHashesFailVerificationAndPreventDeletion() {
     final SupernodeNodes nodes = writeSupernodeNodes();
     final List<Bytes32> hashes =
         StateDiffNodeRefs.hashes(dao.getStateDiffNodeRefs(nodes.diff()).orElseThrow());
     assertThat(hashes).hasSize(2);
 
-    assertListMatchingItsChecksumDiffersFromThePayload(
-        nodes.diff(), Bytes.concatenate(hashes.get(1), hashes.get(0)));
+    assertNonCanonicalRefsRejected(nodes.diff(), Bytes.concatenate(hashes.get(1), hashes.get(0)));
   }
 
   @Test
-  void verifyReportsAListWithARepeatedHashAsDifferingFromThePayload() {
+  void repeatedHashesFailVerificationAndPreventDeletion() {
     final SupernodeNodes nodes = writeSupernodeNodes();
     final List<Bytes32> hashes =
         StateDiffNodeRefs.hashes(dao.getStateDiffNodeRefs(nodes.diff()).orElseThrow());
     assertThat(hashes).hasSize(2);
 
-    assertListMatchingItsChecksumDiffersFromThePayload(
+    assertNonCanonicalRefsRejected(
         nodes.diff(), Bytes.concatenate(hashes.get(0), hashes.get(0), hashes.get(1)));
   }
 
@@ -2462,12 +2461,17 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
    * the payload, and the checksum of its metadata with that of {@code refs}; checks that verify
    * reports the list as differing from the payload, and nothing else of the node.
    */
-  private void assertListMatchingItsChecksumDiffersFromThePayload(
-      final Bytes32 root, final Bytes refs) {
+  private void assertNonCanonicalRefsRejected(final Bytes32 root, final Bytes refs) {
     assertThat(new HashSet<>(StateDiffNodeRefs.hashes(refs)))
         .isEqualTo(new HashSet<>(StateDiffNodeRefs.hashes(payloadRefs(root))));
     putRefs(root, refs);
     overwriteRefsChecksum(root, meta(root), StateDiffNodeRefs.checksum(refs));
+
+    final StoreContent before = storeContent(db);
+    assertThatThrownBy(() -> update(tx -> tx.deleteNodeIfStored(root)))
+        .isInstanceOf(DatabaseInconsistencyException.class)
+        .hasMessageContaining("reference hashes are not strictly ascending");
+    assertThat(storeContent(db)).isEqualTo(before);
 
     final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
 

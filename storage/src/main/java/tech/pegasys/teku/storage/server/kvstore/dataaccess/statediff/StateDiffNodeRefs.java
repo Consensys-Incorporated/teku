@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff;
 
+import com.google.common.collect.Comparators;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -36,6 +37,10 @@ public final class StateDiffNodeRefs {
       (a, b) -> Arrays.compareUnsigned(a.toArrayUnsafe(), b.toArrayUnsafe());
 
   private StateDiffNodeRefs() {}
+
+  static boolean isCanonical(final List<Bytes32> hashes) {
+    return Comparators.isInStrictOrder(hashes, UNSIGNED_ORDER);
+  }
 
   /** Each hash once, ascending as unsigned bytes, concatenated. */
   public static Bytes canonical(final Collection<Bytes32> hashes) {

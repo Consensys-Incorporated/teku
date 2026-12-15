@@ -435,7 +435,11 @@ public class StateDiffDagTransaction {
           "its reference list fails the checksum of its metadata (checksum mismatch)",
           null);
     }
-    return StateDiffNodeRefs.hashes(refs.get());
+    final List<Bytes32> hashes = StateDiffNodeRefs.hashes(refs.get());
+    if (!StateDiffNodeRefs.isCanonical(hashes)) {
+      throw refuseDelete(blockRoot, "its reference hashes are not strictly ascending", null);
+    }
+    return hashes;
   }
 
   private static DatabaseInconsistencyException refuseDelete(
