@@ -15,6 +15,7 @@ package tech.pegasys.teku.forkChoiceTests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
@@ -174,6 +175,7 @@ public class ForkChoiceIntegrationTest {
     ForkChoice forkChoice =
         new ForkChoice(
             SPEC,
+            storeTimeProvider(storageClient),
             forkChoiceExecutor,
             storageClient,
             new NoopForkChoiceNotifier(),

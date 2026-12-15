@@ -785,7 +785,7 @@ class ValidatorLoaderTest {
         validatorLoader.loadLocalMutableValidator(
             KeyStoreLoader.loadFromString(keystoreString),
             "testpassword",
-            Optional.of(slashingProtectionImporter),
+            Optional.of(() -> slashingProtectionImporter),
             true);
     assertThat(firstResult.getPostKeyResult().getImportStatus()).isEqualTo(ImportStatus.IMPORTED);
     verify(slashingProtectionImporter).updateSigningRecord(eq(PUBLIC_KEY1), any());
@@ -794,7 +794,7 @@ class ValidatorLoaderTest {
         validatorLoader.loadLocalMutableValidator(
             KeyStoreLoader.loadFromString(keystoreString),
             "testpassword",
-            Optional.of(slashingProtectionImporter),
+            Optional.of(() -> slashingProtectionImporter),
             addToOwnedValidators);
     assertThat(secondResult.getPostKeyResult().getImportStatus()).isEqualTo(ImportStatus.DUPLICATE);
     // the running slashing protector owns the loaded key's record, so it must not be updated

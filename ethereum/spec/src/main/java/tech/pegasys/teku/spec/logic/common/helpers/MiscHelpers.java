@@ -379,13 +379,12 @@ public class MiscHelpers {
           }
         }
 
-        int theByte = hashBytes[bitIndex / 8];
-        int theBit = (theByte >> (bitIndex & 0x07)) & 1;
-        if (theBit != 0) {
-          int tmp = input[i];
-          input[i] = input[flip];
-          input[flip] = tmp;
-        }
+        // The hash bit is unpredictable. A zero mask leaves both values alone;
+        // an all-ones mask exchanges them without branching on that bit.
+        final int swapMask = -((hashBytes[bitIndex / 8] >>> (bitIndex & 7)) & 1);
+        final int difference = (input[i] ^ input[flip]) & swapMask;
+        input[i] ^= difference;
+        input[flip] ^= difference;
       }
     }
   }
