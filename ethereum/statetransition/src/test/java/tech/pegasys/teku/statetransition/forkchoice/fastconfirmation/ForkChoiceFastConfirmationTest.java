@@ -22,7 +22,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
@@ -74,16 +73,11 @@ class ForkChoiceFastConfirmationTest {
     // Slot 1's processHead is slow (pending); slot 2's is immediate. Without chaining, slot 2 would
     // reach onSlot first and slot 1 would then be dropped as stale by the tracker.
     final SafeFuture<Optional<ChainHead>> slowHead = new SafeFuture<>();
-    final Function<UInt64, SafeFuture<Optional<ChainHead>>> processHead =
-        slot ->
-            slot.equals(UInt64.ONE)
-                ? slowHead
-                : SafeFuture.completedFuture(Optional.of(chainHead(Bytes32.random())));
 
     forkChoiceFastConfirmation.processForSlot(
-        UInt64.ONE, SafeFuture.COMPLETE, processHead, sendForkChoiceUpdated);
+        UInt64.ONE, SafeFuture.COMPLETE, () -> slowHead, sendForkChoiceUpdated);
     forkChoiceFastConfirmation.processForSlot(
-        UInt64.valueOf(2), SafeFuture.COMPLETE, processHead, sendForkChoiceUpdated);
+        UInt64.valueOf(2), SafeFuture.COMPLETE, this::immediateHead, sendForkChoiceUpdated);
 
     // Slot 1 is still blocked on its processHead, so slot 2 must not have jumped ahead.
     assertThat(onSlotInvocations).isEmpty();
@@ -99,16 +93,10 @@ class ForkChoiceFastConfirmationTest {
   @Test
   void shouldTimeoutAndNotWedgeLaterSlotsWhenAProcessHeadHangs() {
     // Slot 1's processHead never completes; slot 2's is immediate.
-    final Function<UInt64, SafeFuture<Optional<ChainHead>>> processHead =
-        slot ->
-            slot.equals(UInt64.ONE)
-                ? new SafeFuture<>()
-                : SafeFuture.completedFuture(Optional.of(chainHead(Bytes32.random())));
-
     forkChoiceFastConfirmation.processForSlot(
-        UInt64.ONE, SafeFuture.COMPLETE, processHead, sendForkChoiceUpdated);
+        UInt64.ONE, SafeFuture.COMPLETE, SafeFuture::new, sendForkChoiceUpdated);
     forkChoiceFastConfirmation.processForSlot(
-        UInt64.valueOf(2), SafeFuture.COMPLETE, processHead, sendForkChoiceUpdated);
+        UInt64.valueOf(2), SafeFuture.COMPLETE, this::immediateHead, sendForkChoiceUpdated);
 
     // Nothing runs while slot 1 hangs and its timeout has not fired.
     assertThat(onSlotInvocations).isEmpty();
@@ -130,7 +118,7 @@ class ForkChoiceFastConfirmationTest {
     final SafeFuture<Optional<ChainHead>> slowHead = new SafeFuture<>();
 
     forkChoiceFastConfirmation.processForSlot(
-        UInt64.ONE, SafeFuture.COMPLETE, slot -> slowHead, sendForkChoiceUpdated);
+        UInt64.ONE, SafeFuture.COMPLETE, () -> slowHead, sendForkChoiceUpdated);
 
     // Past the normal one-slot bound: still running rather than abandoned.
     timeProvider.advanceTimeBy(slotDuration.plusMillis(1));
@@ -145,12 +133,9 @@ class ForkChoiceFastConfirmationTest {
     when(tracker.isWarmingUp()).thenReturn(true);
 
     forkChoiceFastConfirmation.processForSlot(
-        UInt64.ONE, SafeFuture.COMPLETE, slot -> new SafeFuture<>(), sendForkChoiceUpdated);
+        UInt64.ONE, SafeFuture.COMPLETE, SafeFuture::new, sendForkChoiceUpdated);
     forkChoiceFastConfirmation.processForSlot(
-        UInt64.valueOf(2),
-        SafeFuture.COMPLETE,
-        slot -> SafeFuture.completedFuture(Optional.of(chainHead(Bytes32.random()))),
-        sendForkChoiceUpdated);
+        UInt64.valueOf(2), SafeFuture.COMPLETE, this::immediateHead, sendForkChoiceUpdated);
 
     // Four slots is the warm-up bound, so slot 1 is abandoned there and slot 2 proceeds.
     timeProvider.advanceTimeBy(slotDuration.multipliedBy(4).plusMillis(1));
@@ -161,16 +146,13 @@ class ForkChoiceFastConfirmationTest {
 
   @Test
   void shouldContinueProcessingLaterSlotsAfterAnEarlierSlotFails() {
-    final Function<UInt64, SafeFuture<Optional<ChainHead>>> processHead =
-        slot ->
-            slot.equals(UInt64.ONE)
-                ? SafeFuture.failedFuture(new IllegalStateException("processHead failed"))
-                : SafeFuture.completedFuture(Optional.of(chainHead(Bytes32.random())));
-
     forkChoiceFastConfirmation.processForSlot(
-        UInt64.ONE, SafeFuture.COMPLETE, processHead, sendForkChoiceUpdated);
+        UInt64.ONE,
+        SafeFuture.COMPLETE,
+        () -> SafeFuture.failedFuture(new IllegalStateException("processHead failed")),
+        sendForkChoiceUpdated);
     forkChoiceFastConfirmation.processForSlot(
-        UInt64.valueOf(2), SafeFuture.COMPLETE, processHead, sendForkChoiceUpdated);
+        UInt64.valueOf(2), SafeFuture.COMPLETE, this::immediateHead, sendForkChoiceUpdated);
 
     // Slot 1 failed (no onSlot), but the chain stayed alive and slot 2 still ran.
     assertThat(onSlotInvocations).containsExactly(UInt64.valueOf(2));
@@ -178,11 +160,11 @@ class ForkChoiceFastConfirmationTest {
 
   @Test
   void shouldSkipOnSlotWhenNoHeadIsAvailable() {
-    final Function<UInt64, SafeFuture<Optional<ChainHead>>> processHead =
-        slot -> SafeFuture.completedFuture(Optional.empty());
-
     forkChoiceFastConfirmation.processForSlot(
-        UInt64.ONE, SafeFuture.COMPLETE, processHead, sendForkChoiceUpdated);
+        UInt64.ONE,
+        SafeFuture.COMPLETE,
+        () -> SafeFuture.completedFuture(Optional.empty()),
+        sendForkChoiceUpdated);
 
     // No head, so neither onSlot nor the fcU runs for this slot.
     assertThat(onSlotInvocations).isEmpty();
@@ -191,12 +173,9 @@ class ForkChoiceFastConfirmationTest {
 
   @Test
   void shouldNotScheduleNewSlotWorkAfterStop() {
-    final Function<UInt64, SafeFuture<Optional<ChainHead>>> processHead =
-        slot -> SafeFuture.completedFuture(Optional.of(chainHead(Bytes32.random())));
-
     assertThat(forkChoiceFastConfirmation.stop()).isCompleted();
     forkChoiceFastConfirmation.processForSlot(
-        UInt64.ONE, SafeFuture.COMPLETE, processHead, sendForkChoiceUpdated);
+        UInt64.ONE, SafeFuture.COMPLETE, this::immediateHead, sendForkChoiceUpdated);
 
     assertThat(onSlotInvocations).isEmpty();
     assertThat(events).isEmpty();
@@ -210,7 +189,7 @@ class ForkChoiceFastConfirmationTest {
 
     try (final LogCaptor logCaptor = LogCaptor.forClass(ForkChoiceFastConfirmation.class)) {
       forkChoiceFastConfirmation.processForSlot(
-          UInt64.ONE, SafeFuture.COMPLETE, slot -> pendingHead, sendForkChoiceUpdated);
+          UInt64.ONE, SafeFuture.COMPLETE, () -> pendingHead, sendForkChoiceUpdated);
 
       assertThat(forkChoiceFastConfirmation.stop()).isCompleted();
       pendingHead.completeExceptionally(new IllegalStateException("EventThread not started"));
@@ -227,12 +206,16 @@ class ForkChoiceFastConfirmationTest {
       forkChoiceFastConfirmation.processForSlot(
           UInt64.ONE,
           SafeFuture.COMPLETE,
-          slot -> SafeFuture.failedFuture(new IllegalStateException("processHead failed")),
+          () -> SafeFuture.failedFuture(new IllegalStateException("processHead failed")),
           sendForkChoiceUpdated);
 
       assertThat(logCaptor.getErrorLogs())
           .anyMatch(log -> log.contains("Fast confirmation update for slot 1 failed"));
     }
+  }
+
+  private SafeFuture<Optional<ChainHead>> immediateHead() {
+    return SafeFuture.completedFuture(Optional.of(chainHead(Bytes32.random())));
   }
 
   private ChainHead chainHead(final Bytes32 root) {

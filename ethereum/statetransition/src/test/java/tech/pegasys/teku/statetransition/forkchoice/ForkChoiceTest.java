@@ -322,6 +322,38 @@ class ForkChoiceTest {
   }
 
   @Test
+  void onTick_shouldStillRunForkChoiceAtAttestationDueWhenFastConfirmationEnabled() {
+    final StubAsyncRunner fastConfirmationAsyncRunner = new StubAsyncRunner();
+    recreateForkChoice(
+        FastConfirmationTracker.create(
+            spec,
+            Optional.of(fastConfirmationAsyncRunner),
+            FastConfirmationEventChannel.NOOP,
+            metricsSystem,
+            StubTimeProvider.withTimeInMillis(0)),
+        LateBlockReorgPreparationHandler.NOOP);
+    clearInvocations(forkChoiceNotifier);
+    final UInt64 lastProcessHeadSlot = forkChoice.getLastProcessHeadSlot();
+    final UInt64 nextSlot = recentChainData.getCurrentSlot().orElseThrow().plus(ONE);
+
+    tickToSlot(nextSlot);
+    fastConfirmationAsyncRunner.executeQueuedActions();
+
+    // The slot-start fast confirmation work updated the head and sent its fcU...
+    assertThat(forkChoice.getFastConfirmationStore().orElseThrow().currentSlotHead())
+        .isEqualTo(genesis.getRoot());
+    verify(forkChoiceNotifier).onForkChoiceUpdated(any(), eq(Optional.empty()));
+    // ...without marking the slot's fork choice as done, so attestation due runs it again.
+    assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(lastProcessHeadSlot);
+
+    assertThat(new ForkChoiceRatchet(forkChoice).ensureForkChoiceCompleteForSlot(nextSlot))
+        .isCompleted();
+
+    assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(nextSlot);
+    verify(forkChoiceNotifier, times(2)).onForkChoiceUpdated(any(), eq(Optional.empty()));
+  }
+
+  @Test
   void processHead_shouldSendForkChoiceUpdatedWhenFastConfirmationDisabled() {
     // Default forkChoice uses FastConfirmationTracker.NOOP (FCR disabled). processHead must still
     // send the fcU itself, exactly as before the FCR fcU-ordering change.

@@ -600,9 +600,12 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
    * {@code safe_block_hash}, so the fcU is sent afterwards (see {@link
    * ForkChoiceFastConfirmation}), once {@code on_fast_confirmation} has updated it — otherwise the
    * slot-start fcU would carry the previous slot's confirmed root.
+   *
+   * <p>No node slot is passed, so {@link #lastProcessHeadSlot} is left alone and fork choice still
+   * runs again at attestation due, picking up votes and blocks that arrive after the slot starts.
    */
-  SafeFuture<Optional<ChainHead>> processHeadWithoutForkChoiceUpdate(final UInt64 nodeSlot) {
-    return processHead(Optional.of(nodeSlot), false);
+  SafeFuture<Optional<ChainHead>> processHeadWithoutForkChoiceUpdate() {
+    return processHead(Optional.empty(), false);
   }
 
   private SafeFuture<Optional<ChainHead>> processHead(
