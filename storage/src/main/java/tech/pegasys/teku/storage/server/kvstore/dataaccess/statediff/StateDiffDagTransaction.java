@@ -473,9 +473,9 @@ public class StateDiffDagTransaction {
    *       created from this transaction's references alone.
    * </ul>
    *
-   * @throws DatabaseInconsistencyException when a count that changes is stored as 0, would go below
-   *     zero, or is missing although a node stored before this transaction held a reference;
-   *     nothing is staged
+   * @throws DatabaseInconsistencyException when a count that changes is stored as 0, exceeds the
+   *     signed long range before or after the change, would go below zero, or is missing although a
+   *     node stored before this transaction held a reference; nothing is staged
    * @throws IllegalStateException when this transaction was flushed already
    */
   public void flushToUpdater() {
@@ -508,7 +508,19 @@ public class StateDiffDagTransaction {
                 + " has a stored reference count of 0: a stored count is never zero, so how many"
                 + " nodes reference it is unknown. Run verify-state-diffs");
       }
-      final long newCount = current.map(UInt64::longValue).orElse(0L) + delta;
+      // Both the stored count and the result must fit in a signed long.
+      final UInt64 count = current.orElse(UInt64.ZERO);
+      if (count.isGreaterThan(Long.MAX_VALUE - Math.max(0L, delta))) {
+        throw new DatabaseInconsistencyException(
+            "Supernode "
+                + hash
+                + ": reference count "
+                + count
+                + " with delta "
+                + delta
+                + " exceeds the supported range. Run verify-state-diffs");
+      }
+      final long newCount = count.longValue() + delta;
       if (newCount < 0) {
         throw new DatabaseInconsistencyException(
             "Releasing "

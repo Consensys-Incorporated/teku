@@ -41,6 +41,7 @@ import org.hyperledger.besu.plugin.services.metrics.MetricCategory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.crypto.Sha256;
@@ -812,12 +813,15 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
     final StoreContent before = storeContent(db);
     final Map<String, Long> metricsBefore = nodeAndSupernodeMetrics();
 
-    try (final HotUpdater updater = dao.hotUpdater()) {
+    try (final HotUpdater actualUpdater = dao.hotUpdater()) {
+      final HotUpdater updater = spy(actualUpdater);
       final StateDiffDagTransaction transaction = dag.begin(dao, updater);
       action.accept(transaction);
+      clearInvocations(updater);
       assertThatThrownBy(transaction::flushToUpdater)
           .isInstanceOf(DatabaseInconsistencyException.class)
           .hasMessage(message);
+      verifyNoInteractions(updater);
     }
 
     assertThat(storeContent(db)).isEqualTo(before);
@@ -972,6 +976,30 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
         tx -> {
           tx.writeNode(root, nodes.secondState(), epoch(2), epoch(2), List.of(), true);
           assertThat(supernodeHashes(tx, root)).contains(zeroed);
+        });
+  }
+
+  static List<UInt64> countsThatCannotBeIncremented() {
+    return List.of(UInt64.MAX_VALUE, UInt64.valueOf(Long.MAX_VALUE));
+  }
+
+  @ParameterizedTest
+  @MethodSource("countsThatCannotBeIncremented")
+  void incrementBeyondTheSignedCountRangeAbortsTheFlush(final UInt64 count) {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Bytes32 hash = supernodeHashes(nodes.diff()).iterator().next();
+    updateDao(updater -> updater.setStateSupernodeRefCount(hash, count));
+    final Bytes32 root = dataStructureUtil.randomBytes32();
+
+    flushFailsCommittingNothing(
+        "Supernode "
+            + hash
+            + ": reference count "
+            + count
+            + " with delta 1 exceeds the supported range. Run verify-state-diffs",
+        tx -> {
+          tx.writeNode(root, nodes.secondState(), epoch(2), epoch(2), List.of(), true);
+          assertThat(supernodeHashes(tx, root)).contains(hash);
         });
   }
 
