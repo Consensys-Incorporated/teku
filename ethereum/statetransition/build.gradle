@@ -14,6 +14,7 @@ dependencies {
 	implementation project(':ethereum:spec')
 	implementation project(':ethereum:weaksubjectivity')
 	implementation project(':infrastructure:async')
+	implementation project(':infrastructure:telemetry')
 	implementation project(':infrastructure:bls')
 	implementation project(':infrastructure:collections')
 	implementation project(':infrastructure:exceptions')

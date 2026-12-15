@@ -29,19 +29,37 @@ import java.util.Optional;
  * @param timestampUnixNanos the source event time, UTC nanoseconds since the Unix epoch
  * @param data the event's data fields
  * @param errorType the bounded {@code error.type} of a failure outcome, if any
+ * @param family the selector of the family the event belongs to, when its name alone doesn't say:
+ *     families such as {@code cl-ptc} share the {@code eth.cl} event names with {@code cl}, each
+ *     with its own context
  */
 public record TelemetryEvent(
-    String name, long timestampUnixNanos, Map<String, ?> data, Optional<String> errorType) {
+    String name,
+    long timestampUnixNanos,
+    Map<String, ?> data,
+    Optional<String> errorType,
+    Optional<String> family) {
 
   public TelemetryEvent(
       final String name,
       final long timestampUnixNanos,
       final Map<String, ?> data,
-      final Optional<String> errorType) {
+      final Optional<String> errorType,
+      final Optional<String> family) {
     this.name = checkNotNull(name);
     this.timestampUnixNanos = timestampUnixNanos;
     this.data = checkNotNull(data);
     this.errorType = checkNotNull(errorType);
+    this.family = checkNotNull(family);
+  }
+
+  /** An event of the family its name's namespace names. */
+  public TelemetryEvent(
+      final String name,
+      final long timestampUnixNanos,
+      final Map<String, ?> data,
+      final Optional<String> errorType) {
+    this(name, timestampUnixNanos, data, errorType, Optional.empty());
   }
 
   public static TelemetryEvent of(
@@ -55,6 +73,11 @@ public record TelemetryEvent(
   }
 
   public TelemetryEvent withErrorType(final String errorType) {
-    return new TelemetryEvent(name, timestampUnixNanos, data, Optional.of(errorType));
+    return new TelemetryEvent(name, timestampUnixNanos, data, Optional.of(errorType), family);
+  }
+
+  /** This event, as one of the family with this selector. */
+  public TelemetryEvent inFamily(final String selector) {
+    return new TelemetryEvent(name, timestampUnixNanos, data, errorType, Optional.of(selector));
   }
 }

@@ -46,6 +46,8 @@ import tech.pegasys.teku.networking.p2p.gossip.TopicHandler;
 import tech.pegasys.teku.networking.p2p.libp2p.config.LibP2PParamsFactory;
 import tech.pegasys.teku.service.serviceutils.ServiceCapacityExceededException;
 import tech.pegasys.teku.spec.config.NetworkingSpecConfig;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
+import tech.pegasys.teku.statetransition.cl.measurement.ClVoteMeasurement;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.storage.client.RecentChainData;
@@ -64,6 +66,9 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
   private final String topic;
   private final DecodedPrefixFilter decodedPrefixFilter;
   private final GossipInFlightLimiter inFlightLimiter;
+  // the CL object telemetry kind of the messages of this topic, if they're measured
+  private final Optional<ClMeasurement.ObjectKind> clObjectKind;
+  private final Optional<ClVoteMeasurement.VoteTopic> clVoteTopic;
   final TimeProvider timeProvider;
 
   // every slot of mainnet config
@@ -129,6 +134,8 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
     this.debugDataDumper = debugDataDumper;
     this.timeProvider = recentChainData.getStore();
     this.topic = GossipTopics.getTopic(forkDigest, topicName, gossipEncoding);
+    this.clObjectKind = ClMeasurement.ObjectKind.forTopicName(topicName);
+    this.clVoteTopic = ClVoteMeasurement.VoteTopic.forTopicName(topicName);
   }
 
   public Eth2TopicHandler(
@@ -157,18 +164,31 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
 
   @Override
   public SafeFuture<ValidationResult> handleMessage(final PreparedGossipMessage message) {
+    final ClMeasurement.Processing processing =
+        clObjectKind.isPresent() && ClMeasurement.isEnabled()
+            ? ClMeasurement.received(clObjectKind.get(), getTopic(), message.getMessageId())
+            : ClMeasurement.Processing.NOOP;
+    final ClVoteMeasurement.Receipt voteReceipt =
+        clVoteTopic.isPresent()
+            ? ClVoteMeasurement.received(
+                clVoteTopic.get(), getTopic(), forkDigest, message.getMessageId())
+            : ClVoteMeasurement.Receipt.NOOP;
     // kept from computing the message id, so this doesn't uncompress the payload again
     final Optional<DecodedMessagePrefix> decodedMessagePrefix = message.getDecodedMessagePrefix();
     // a message that can't be uncompressed is still queued, so decoding rejects it
     if (decodedMessagePrefix.isPresent()
         && !decodedPrefixFilter.shouldProcess(decodedMessagePrefix.get().prefix())) {
       LOG.trace("Ignoring message for topic {} before decoding it", this::getTopic);
+      processing.ended("ignored", "none");
+      voteReceipt.notDecoded();
       return SafeFuture.completedFuture(ValidationResult.Ignore);
     }
     final long messageBytes =
         decodedMessagePrefix
             .map(DecodedMessagePrefix::decodedSize)
             .orElseGet(() -> message.getOriginalMessage().size());
+    // presented to the in-flight limit ahead of the runner that decodes and validates it
+    processing.submitted();
     if (!inFlightLimiter.tryAcquire(messageBytes)) {
       loggerThrottler.invoke(
           timeProvider.getTimeInSeconds(),
@@ -180,32 +200,60 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
                   inFlightLimiter.takeDiscardedSinceLastReport(),
                   getTopic(),
                   inFlightLimiter.getMaxInFlightBytes()));
+      processing.refused();
+      voteReceipt.notDecoded();
       return SafeFuture.completedFuture(ValidationResult.Ignore);
     }
-    return queueForProcessing(message).alwaysRun(() -> inFlightLimiter.release(messageBytes));
+    return queueForProcessing(message, processing, voteReceipt)
+        .alwaysRun(() -> inFlightLimiter.release(messageBytes));
   }
 
-  private SafeFuture<ValidationResult> queueForProcessing(final PreparedGossipMessage message) {
+  private SafeFuture<ValidationResult> queueForProcessing(
+      final PreparedGossipMessage message,
+      final ClMeasurement.Processing processing,
+      final ClVoteMeasurement.Receipt voteReceipt) {
     // SSZ decode on the async runner to avoid blocking the single gossipsub event thread
     return asyncRunner
         .runAsync(
             () -> {
-              final MessageT deserialized = deserialize(message);
+              final MessageT deserialized;
+              processing.decodeStarted();
+              try {
+                deserialized = deserialize(message);
+              } catch (final DecodingException | RuntimeException e) {
+                processing.decodeFailed();
+                voteReceipt.notDecoded();
+                throw e;
+              }
+              processing.decoded(deserialized);
+              voteReceipt.decoded(deserialized);
               if (!forkValidator.isValid(deserialized)) {
+                processing.ended("rejected", "invalid");
                 return SafeFuture.completedFuture(
                     GossipSubValidationUtil.fromInternalValidationResult(
                         InternalValidationResult.reject("Incorrect spec milestone")));
               }
+              processing.validationStarted();
               return processor
                   .process(deserialized, message.getArrivalTimestamp())
                   .thenApply(
                       internalValidation -> {
+                        processing.validated(internalValidation);
                         processMessage(internalValidation, message);
                         return GossipSubValidationUtil.fromInternalValidationResult(
                             internalValidation);
                       });
             })
-        .exceptionally(error -> handleMessageProcessingError(message, error));
+        .exceptionally(
+            error -> {
+              if (ExceptionUtil.hasCause(error, RejectedExecutionException.class)) {
+                processing.refused();
+                voteReceipt.notDecoded();
+              } else {
+                processing.ended("error", "other");
+              }
+              return handleMessageProcessingError(message, error);
+            });
   }
 
   private void processMessage(

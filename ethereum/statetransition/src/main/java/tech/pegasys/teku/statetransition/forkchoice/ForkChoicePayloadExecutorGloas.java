@@ -23,6 +23,7 @@ import tech.pegasys.teku.spec.datastructures.execution.NewPayloadRequest;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannel;
 import tech.pegasys.teku.spec.executionlayer.PayloadStatus;
 import tech.pegasys.teku.spec.logic.versions.bellatrix.block.OptimisticExecutionPayloadExecutor;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
 
 class ForkChoicePayloadExecutorGloas implements OptimisticExecutionPayloadExecutor {
   private static final Logger LOG = LogManager.getLogger();
@@ -61,7 +62,9 @@ class ForkChoicePayloadExecutorGloas implements OptimisticExecutionPayloadExecut
                     error -> {
                       LOG.error("Error while validating payload", error);
                       return PayloadStatus.failedExecution(error);
-                    }));
+                    })
+                // the logical newPayload result, before fork choice maps it to optimistic or valid
+                .thenPeek(status -> ClMeasurement.envelopeExecuted(signedEnvelope, status)));
     return true;
   }
 }

@@ -91,8 +91,10 @@ import tech.pegasys.teku.infrastructure.io.PortAvailability;
 import tech.pegasys.teku.infrastructure.metrics.SettableGauge;
 import tech.pegasys.teku.infrastructure.metrics.SettableLabelledGauge;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvents;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.infrastructure.version.VersionProvider;
 import tech.pegasys.teku.kzg.KZG;
 import tech.pegasys.teku.networking.eth2.Eth2P2PNetwork;
 import tech.pegasys.teku.networking.eth2.Eth2P2PNetworkBuilder;
@@ -181,6 +183,8 @@ import tech.pegasys.teku.statetransition.block.BlockManager;
 import tech.pegasys.teku.statetransition.block.FailedExecutionPool;
 import tech.pegasys.teku.statetransition.block.FutureBlockPool;
 import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurementController;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurementMetrics;
 import tech.pegasys.teku.statetransition.datacolumns.BlobKzgCommitmentsProvider;
 import tech.pegasys.teku.statetransition.datacolumns.CanonicalBlockResolver;
 import tech.pegasys.teku.statetransition.datacolumns.CurrentSlotProvider;
@@ -443,6 +447,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
   protected volatile Optional<DataColumnSidecarRetriever> recoveringSidecarRetriever =
       Optional.empty();
   protected volatile Optional<DataColumnSidecarRetriever> simpleSidecarRetriever = Optional.empty();
+  protected volatile Optional<ClMeasurementController> clMeasurementController = Optional.empty();
+  protected final TelemetryEvents telemetryEvents;
   protected volatile AvailabilityCheckerFactory<UInt64> dasSamplerManager;
   protected volatile DasSamplerBasic dasSamplerBasic = DasSamplerBasic.NOOP;
   protected volatile DataAvailabilitySampler dataAvailabilitySampler;
@@ -485,6 +491,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
             eth2NetworkConfig.getAsyncBeaconChainMaxThreads(),
             eth2NetworkConfig.getAsyncBeaconChainMaxQueue());
     this.eventAsyncRunner = serviceConfig.createAsyncRunner("events", 10);
+    this.telemetryEvents = serviceConfig.getTelemetryEvents();
     this.networkAsyncRunner =
         serviceConfig.createAsyncRunner(
             "p2p",
@@ -656,7 +663,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
                   terminalPowBlockMonitor.ifPresent(TerminalPowBlockMonitor::stop);
                   recoveringSidecarRetriever.ifPresent(DataColumnSidecarRetriever::stop);
                 }))
-        .thenRun(forkChoiceExecutor::stop);
+        .thenRun(forkChoiceExecutor::stop)
+        .thenRun(() -> clMeasurementController.ifPresent(ClMeasurementController::stop));
   }
 
   protected SafeFuture<?> initialize() {
@@ -799,6 +807,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
     initLightClientUpdateStore();
     initLightClientServerService();
 
+    initClMeasurement();
     initAggregatingAttestationPool();
     initAttesterSlashingPool();
     initProposerSlashingPool();
@@ -2202,6 +2211,27 @@ public class BeaconChainController extends Service implements BeaconChainControl
     eventChannels
         .subscribe(SlotEventsChannel.class, syncCommitteeContributionPool)
         .subscribe(SlotEventsChannel.class, syncCommitteeMessagePool);
+  }
+
+  /**
+   * Exports the CL object telemetry events when --telemetry-events selects cl, and the vote
+   * profiles when it selects cl-ptc or cl-attestation.
+   */
+  protected void initClMeasurement() {
+    if (!ClMeasurementController.isSelected(telemetryEvents)) {
+      return;
+    }
+    final ClMeasurementController controller =
+        new ClMeasurementController(
+            spec,
+            recentChainData,
+            telemetryEvents,
+            VersionProvider.VERSION,
+            new ClMeasurementMetrics(metricsSystem),
+            beaconConfig.getMetricsConfig().getTelemetryPtcSlots(),
+            beaconConfig.getMetricsConfig().getTelemetryAttestationSlots());
+    clMeasurementController = Optional.of(controller);
+    eventChannels.subscribe(SlotEventsChannel.class, controller);
   }
 
   protected void initP2PNetwork() {

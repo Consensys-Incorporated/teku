@@ -27,15 +27,26 @@ import java.util.Set;
  * is emitted, its context record ({@link #contextEventName()}) must be published: every record
  * carries the id of the context current when it was emitted.
  *
+ * <p>An event belongs to the family its name's namespace names, unless the family is {@linkplain
+ * #explicit() explicit}: an explicit family shares its event names with another family of the same
+ * namespace, and has its own context, so each of its events names it ({@link
+ * TelemetryEvent#inFamily}).
+ *
  * @param selector the {@code --telemetry-events} selector
  * @param namespace the prefix of the family's event names and data attributes
  * @param contextEventName the event carrying the family's immutable context
  * @param eventNames every event name of the family, including the context event
+ * @param explicit whether events belong to the family only when they name it
  */
 public record TelemetryEventFamily(
-    String selector, String namespace, String contextEventName, Set<String> eventNames) {
+    String selector,
+    String namespace,
+    String contextEventName,
+    Set<String> eventNames,
+    boolean explicit) {
 
   private static final String NAME = "[a-z][a-z0-9_]*";
+  private static final String SELECTOR = NAME + "(-[a-z0-9_]+)*";
 
   /** A family whose namespace is its selector. */
   public TelemetryEventFamily(
@@ -43,18 +54,29 @@ public record TelemetryEventFamily(
     this(selector, selector, contextEventName, eventNames);
   }
 
+  /** A family that its events' namespace names. */
   public TelemetryEventFamily(
       final String selector,
       final String namespace,
       final String contextEventName,
       final Set<String> eventNames) {
-    checkArgument(selector.matches(NAME), "Invalid selector %s", selector);
+    this(selector, namespace, contextEventName, eventNames, false);
+  }
+
+  public TelemetryEventFamily(
+      final String selector,
+      final String namespace,
+      final String contextEventName,
+      final Set<String> eventNames,
+      final boolean explicit) {
+    checkArgument(selector.matches(SELECTOR), "Invalid selector %s", selector);
     checkArgument(
         namespace.matches(NAME + "(\\." + NAME + ")*"), "Invalid namespace %s", namespace);
     this.selector = selector;
     this.namespace = namespace;
     this.contextEventName = contextEventName;
     this.eventNames = Set.copyOf(eventNames);
+    this.explicit = explicit;
     checkArgument(
         this.eventNames.contains(contextEventName),
         "Context event %s is not an event of %s",

@@ -25,11 +25,14 @@ import tech.pegasys.teku.spec.config.NetworkingSpecConfig;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationMessage;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.statetransition.cl.measurement.ClVoteMeasurement;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
 public class PayloadAttestationMessageGossipManager
     extends AbstractGossipManager<PayloadAttestationMessage> {
+
+  private final Bytes4 forkDigest;
 
   public PayloadAttestationMessageGossipManager(
       final Spec spec,
@@ -60,9 +63,17 @@ public class PayloadAttestationMessageGossipManager
         GossipFailureLogger.createSuppressing(
             GossipTopicName.PAYLOAD_ATTESTATION_MESSAGE.toString()),
         debugDataDumper);
+    this.forkDigest = forkDigest;
   }
 
   public void publish(final PayloadAttestationMessage message) {
-    publishMessage(message);
+    final ClVoteMeasurement.Publication publication =
+        ClVoteMeasurement.publication(
+            ClVoteMeasurement.VoteKind.PAYLOAD_ATTESTATION, message, forkDigest);
+    if (!publication.isRecording()) {
+      publishMessage(message);
+      return;
+    }
+    publishMessageMeasured(message, publication::invoked, publication::returned).finishStackTrace();
   }
 }

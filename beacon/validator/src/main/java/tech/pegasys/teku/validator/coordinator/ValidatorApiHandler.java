@@ -21,6 +21,7 @@ import static tech.pegasys.teku.infrastructure.metrics.Validator.DutyType.ATTEST
 import static tech.pegasys.teku.infrastructure.metrics.Validator.ValidatorDutyMetricUtils.startTimer;
 import static tech.pegasys.teku.infrastructure.metrics.Validator.ValidatorDutyMetricsSteps.CREATE;
 import static tech.pegasys.teku.spec.config.SpecConfig.GENESIS_SLOT;
+import static tech.pegasys.teku.spec.config.SpecConfigGloas.BUILDER_INDEX_SELF_BUILD;
 import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel.EQUIVOCATION;
 import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel.GOSSIP;
 import static tech.pegasys.teku.spec.schemas.ApiSchemas.BUILDER_PREFERENCES_REQUEST_SCHEMA;
@@ -58,6 +59,7 @@ import tech.pegasys.teku.ethereum.events.SlotEventsChannel;
 import tech.pegasys.teku.ethereum.json.types.beacon.StateValidatorData;
 import tech.pegasys.teku.ethereum.json.types.node.PeerCount;
 import tech.pegasys.teku.ethereum.json.types.validator.AttesterDuties;
+import tech.pegasys.teku.ethereum.json.types.validator.AttesterDuty;
 import tech.pegasys.teku.ethereum.json.types.validator.BeaconCommitteeSelectionProof;
 import tech.pegasys.teku.ethereum.json.types.validator.PayloadTimelinessCommitteeDuties;
 import tech.pegasys.teku.ethereum.json.types.validator.ProposerDuties;
@@ -119,6 +121,8 @@ import tech.pegasys.teku.spec.logic.common.util.SyncCommitteeUtil;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.statetransition.attestation.AggregatingAttestationPool;
 import tech.pegasys.teku.statetransition.attestation.AttestationManager;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
+import tech.pegasys.teku.statetransition.cl.measurement.ClVoteMeasurement;
 import tech.pegasys.teku.statetransition.datacolumns.DataAvailabilitySampler;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager.RemoteBidOrigin;
@@ -349,7 +353,19 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
                             state,
                             epoch,
                             validatorIndices,
-                            combinedChainDataClient.isChainHeadOptimistic())));
+                            combinedChainDataClient.isChainHeadOptimistic())))
+        .thenPeek(duties -> duties.ifPresent(this::noteServedAttesterDuties));
+  }
+
+  /** Remembers the attester duties served, as the origin of the attestations they produce. */
+  private void noteServedAttesterDuties(final AttesterDuties duties) {
+    if (!ClVoteMeasurement.isTrackingDuties(ClVoteMeasurement.VoteKind.SINGLE_ATTESTATION)) {
+      return;
+    }
+    for (final AttesterDuty duty : duties.getDuties()) {
+      ClVoteMeasurement.dutyServed(
+          ClVoteMeasurement.VoteKind.SINGLE_ATTESTATION, duty.getSlot(), duty.getValidatorIndex());
+    }
   }
 
   @Override
@@ -441,7 +457,21 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
         .thenApply(
             maybeState ->
                 maybeState.map(
-                    state -> getPtcDutiesFromIndicesAndState(state, epoch, validatorIndices)));
+                    state -> getPtcDutiesFromIndicesAndState(state, epoch, validatorIndices)))
+        .thenPeek(duties -> duties.ifPresent(this::noteServedPtcDuties));
+  }
+
+  /** Remembers the PTC duties served, as the origin of the votes they produce. */
+  private void noteServedPtcDuties(final PayloadTimelinessCommitteeDuties duties) {
+    if (!ClVoteMeasurement.isTrackingDuties(ClVoteMeasurement.VoteKind.PAYLOAD_ATTESTATION)) {
+      return;
+    }
+    for (final PtcDuty duty : duties.duties()) {
+      ClVoteMeasurement.dutyServed(
+          ClVoteMeasurement.VoteKind.PAYLOAD_ATTESTATION,
+          duty.slot(),
+          duty.validatorIndex().intValue());
+    }
   }
 
   private PayloadTimelinessCommitteeDuties getPtcDutiesFromIndicesAndState(
@@ -1011,6 +1041,10 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
             maybeBlindedBlockContainer.getSlot());
 
     final boolean isLocallyCreated = isLocallyCreatedBlock(maybeBlindedBlockContainer);
+    ClMeasurement.submitted(
+        maybeBlindedBlockContainer.getSignedBlock(),
+        isLocallyCreated,
+        localProductionReference(maybeBlindedBlockContainer.getSlot()));
 
     LOG.info("starting to publish block at slot {}", maybeBlindedBlockContainer.getSlot());
 
@@ -1244,6 +1278,7 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
   public SafeFuture<PublishSignedExecutionPayloadResult> publishSignedExecutionPayload(
       final SignedExecutionPayloadEnvelope signedExecutionPayload,
       final Optional<BroadcastValidationLevel> broadcastValidationLevel) {
+    noteSubmittedEnvelope(signedExecutionPayload);
     return executionPayloadPublisher
         .publishSignedExecutionPayload(signedExecutionPayload, broadcastValidationLevel)
         .exceptionally(
@@ -1258,6 +1293,8 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
   public SafeFuture<PublishSignedExecutionPayloadResult> publishSignedExecutionPayload(
       final SignedExecutionPayloadEnvelopeContents signedExecutionPayloadEnvelopeContents,
       final Optional<BroadcastValidationLevel> broadcastValidationLevel) {
+    noteSubmittedEnvelope(
+        signedExecutionPayloadEnvelopeContents.getSignedExecutionPayloadEnvelope());
     return executionPayloadPublisher
         .publishSignedExecutionPayload(
             signedExecutionPayloadEnvelopeContents, broadcastValidationLevel)
@@ -1413,6 +1450,30 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
       proposerSlots.add(new ProposerDuty(publicKey, proposerIndex, slot));
     }
     return proposerSlots;
+  }
+
+  /**
+   * Notes for the CL object telemetry whether a submitted envelope is this node's own: self-built
+   * for a slot this node produced the block of.
+   */
+  private void noteSubmittedEnvelope(final SignedExecutionPayloadEnvelope envelope) {
+    if (!ClMeasurement.isEnabled()) {
+      return;
+    }
+    final UInt64 slot = envelope.getSlot();
+    final SafeFuture<Optional<BlockContainerAndMetaData>> localBlockProduction =
+        blockProductionBySlotCache.get(slot);
+    final boolean localDuty =
+        envelope.getMessage().getBuilderIndex().equals(BUILDER_INDEX_SELF_BUILD)
+            && localBlockProduction != null
+            && localBlockProduction.isCompletedNormally()
+            && localBlockProduction.getImmediately().isPresent();
+    ClMeasurement.submitted(envelope, localDuty, localProductionReference(slot));
+  }
+
+  /** Names this node's block production for the slot, as the duty a local publication is for. */
+  private static String localProductionReference(final UInt64 slot) {
+    return "teku-block-production/slot/" + slot;
   }
 
   private boolean isLocallyCreatedBlock(final SignedBlockContainer signedBlockContainer) {
