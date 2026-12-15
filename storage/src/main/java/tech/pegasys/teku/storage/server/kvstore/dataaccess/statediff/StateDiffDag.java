@@ -373,9 +373,8 @@ public class StateDiffDag {
   }
 
   /**
-   * The problem of the slot index entry {@code entry}, if any: no stored metadata under its root,
-   * or decodable metadata of another state slot. An entry naming a node whose metadata cannot be
-   * decoded has none of its own: the node is reported as corrupt.
+   * The problem of the slot index entry {@code entry}, if any. An entry naming a node whose
+   * metadata cannot be decoded has none of its own: the node is reported as corrupt.
    */
   private static Optional<IndexProblem> checkIndexEntry(
       final KvStoreCombinedDao dao, final ColumnEntry<UInt64, Bytes32> entry) {
@@ -476,40 +475,32 @@ public class StateDiffDag {
   /**
    * Drains an archive's state diff nodes, offline, so that prune or minimal mode can start on the
    * database: deletes every stored node outside the chain of the finalized anchor {@code
-   * anchorRoot} and the chains of {@code hotRoots}, and every entry of the slot index, behind the
-   * draining marker. In this order, each step one or more committed transactions:
+   * anchorRoot} and the chains of {@code hotRoots}, and every entry of the slot index. In this
+   * order, each step one or more committed transactions:
    *
    * <ol>
-   *   <li>Before anything is written, rebuilds the anchor's state from its snapshot up and checks
-   *       its state root: reads the metadata and the payload of every link of its chain, whatever
-   *       the base cache holds, and caches nothing.
-   *   <li>In one transaction: streams the stored metadata, computes the retained set as a
-   *       finalization in prune mode does ({@link #retainedRoots}), and puts the draining marker.
-   *   <li>Deletes every scanned node outside the retained set by the delete rule, with the metadata
-   *       the scan gave, {@value #DELETION_BATCH_NODES} nodes per transaction.
+   *   <li>Before anything is written, rebuilds the anchor's state from its snapshot up, whatever
+   *       the base cache holds, and checks its state root.
+   *   <li>Computes the retained set as a finalization in prune mode does ({@link #retainedRoots})
+   *       and puts the draining marker.
+   *   <li>Deletes every node outside the retained set, {@value #DELETION_BATCH_NODES} nodes per
+   *       transaction.
    *   <li>Deletes every entry of the slot index, {@value #INDEX_DELETION_BATCH_ENTRIES} entries per
    *       transaction.
    *   <li>Deletes the draining marker.
    * </ol>
    *
-   * <p>The nodes are deleted in scan order, so a rerun cuts the same batches.
-   *
-   * <p>A run interrupted at any commit is run again from the first step, with the marker present or
-   * not, which changes nothing it computes, and ends as an uninterrupted run does. A hot chain with
-   * a missing node does not stop it: the part its walk reached is retained. A node whose metadata
-   * cannot be decoded is not retained, so its batch meets it. The keys each step deletes are
-   * collected before its first commit, so no store stream is open across a commit. Meant for
-   * offline use: nothing may read or write the database meanwhile.
+   * <p>A run interrupted at any commit is run again from the first step and ends as an
+   * uninterrupted run does. The keys each step deletes are collected before its first commit, so no
+   * store stream is open across a commit. Nothing may read or write the database meanwhile.
    *
    * @param hotUpdaters opens the transaction of each commit
    * @param progress told the totals so far after each committed batch of node or index deletions
-   * @return the totals: the stored nodes the scan saw, the nodes and the index entries deleted
    * @throws StateDiffVerificationException when the anchor has no node or its state cannot be
-   *     rebuilt, naming the node at fault, or naming the anchor and keeping the cause when the
-   *     failure is of another type; nothing is written in that case
-   * @throws DatabaseInconsistencyException when a node of a batch fails the delete rule, naming it
-   *     and the failed check: that batch is not committed, the batches before it stay committed and
-   *     the draining marker stays set. A run against the same damage stops at the same node
+   *     rebuilt; nothing is written in that case
+   * @throws DatabaseInconsistencyException when a node of a batch fails the delete rule: that batch
+   *     is not committed, the batches before it stay committed and the draining marker stays set. A
+   *     run against the same damage stops at the same node
    */
   public StateDiffPruneReport drain(
       final KvStoreCombinedDao dao,
@@ -575,12 +566,10 @@ public class StateDiffDag {
   /**
    * The nodes prune retention keeps, for a finalization in prune or minimal mode and for {@link
    * #drain}: the chain of the anchor {@code anchorRoot}, and the chain of each of {@code hotRoots}
-   * as far as its walk reaches, which stops before a node that is missing or whose metadata cannot
-   * be decoded and keeps what it walked. A hole on one chain removes nothing another walk reaches.
-   * Walks over {@code scannedNodes} alone: a root it does not hold has no node, and no metadata is
-   * read by key.
+   * as far as it loads ({@link #loadChainPrefix}). A hole on one chain removes nothing another walk
+   * reaches.
    *
-   * @param scannedNodes every stored node root with its encoded metadata
+   * @param scannedNodes every stored node root with its encoded metadata, the only nodes walked
    * @throws StateDiffVerificationException when the anchor's chain cannot be loaded
    * @throws IllegalStateException when the anchor has no node: retention would then delete every
    *     stored node
@@ -606,12 +595,11 @@ public class StateDiffDag {
 
   /**
    * Rebuilds the state of the finalized anchor {@code anchorRoot} from its snapshot up, whatever
-   * the base cache holds: reads the metadata and the payload of every link of its chain and checks
-   * the state root. Caches nothing. A failure is counted as a verification failure.
+   * the base cache holds, and checks the state root. Caches nothing. A failure is counted as a
+   * verification failure.
    *
    * @throws StateDiffVerificationException when the anchor has no node or its state cannot be
-   *     rebuilt, naming the node at fault, or naming the anchor and keeping the cause when the
-   *     failure is of another type
+   *     rebuilt, whatever the type of the failure
    */
   private void rebuildAnchorFromSnapshot(final NodeReader reader, final Bytes32 anchorRoot) {
     final long start = System.nanoTime();
@@ -862,9 +850,8 @@ public class StateDiffDag {
   }
 
   /**
-   * Loads as much of the chain from {@code blockRoot} towards its snapshot as can be read, by
-   * metadata alone: stops before a node whose metadata is missing or cannot be decoded instead of
-   * failing.
+   * Loads the chain from {@code blockRoot} as {@link #loadChain(MetaReader, Bytes32)} does, but
+   * stops before a node whose metadata is missing or cannot be decoded instead of failing.
    */
   List<ChainLink> loadChainPrefix(final MetaReader reader, final Bytes32 blockRoot) {
     final List<ChainLink> chain = new ArrayList<>();

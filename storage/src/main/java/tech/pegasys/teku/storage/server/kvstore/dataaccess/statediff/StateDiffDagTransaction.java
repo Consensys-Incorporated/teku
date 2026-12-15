@@ -263,9 +263,8 @@ public class StateDiffDagTransaction {
    * Writes the node of {@code blockRoot} at {@code level}, unless it already exists, as {@link
    * #writeNode(Bytes32, BeaconState, String, int, List, boolean)} does without forcing a snapshot,
    * and writes it as a diff only on a parent whose chain loads by metadata down to its snapshot.
-   * The chain of the node written is then whole by metadata: the node and its parent's chain. The
-   * parent's chain is walked before its diff base is looked up, so a base served from the cache or
-   * from this transaction does not hide a broken link below it. Reads metadata only for that check.
+   * The parent's chain is walked before its diff base is looked up, so a base served from the cache
+   * or from this transaction does not hide a broken link below it.
    *
    * @param servedEpochs the epochs the node serves, as {@code first..last}, for the logs only
    * @throws StateDiffVerificationException when an earlier node's metadata cannot be decoded, a
@@ -397,24 +396,15 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Moves the finalized anchor to {@code anchorRoot} and applies {@code retention}: creates the
-   * anchor's node late from {@code anchorState} when it has none, as a snapshot when its diff base
-   * cannot be had, checks the anchor's chain by metadata, which aborts when the chain of a node
-   * that existed is broken, then keeps in prune and minimal mode exactly the chains of the anchor
-   * and of the hot roots, or in archive mode everything but the pruned fork nodes, indexing the
-   * finalized nodes by state slot. See {@link FinalizedChainMaintenance#onAnchorFinalized} for the
-   * rules. Reads no payload unless it writes a node.
+   * Moves the finalized anchor to {@code anchorRoot} and applies {@code retention}, by the rules of
+   * {@link FinalizedChainMaintenance#onAnchorFinalized}.
    *
-   * <p>Counts {@code nodes_total{state=anchor_created_late}} when the anchor node is created here,
-   * on publication.
-   *
+   * @param anchorState written as the anchor's node when it has none
    * @param anchorEpoch the epoch served by the anchor node when it has to be written
    * @param finalizedAncestorRoots the anchor's ancestors finalized by this move, nearest first,
-   *     followed by the previous anchor: the ancestors a node created late is chained through, its
-   *     parent being the nearest of them that has a node
+   *     followed by the previous anchor
    * @param retention the retention rule of the database's mode
-   * @throws DatabaseInconsistencyException as {@link FinalizedChainMaintenance#onAnchorFinalized}
-   *     says, naming the node at fault and {@code verify-state-diffs}
+   * @throws DatabaseInconsistencyException when the stored nodes are too damaged to finalize on
    */
   public void onAnchorFinalized(
       final Bytes32 anchorRoot,
@@ -428,9 +418,8 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Every stored node root with its encoded metadata, as this transaction would leave them: one
-   * stream of the stored metadata, merged with this transaction's own changes, a node it wrote with
-   * the metadata it wrote and a node it deleted left out. Decodes nothing.
+   * Every stored node root with its encoded metadata, as this transaction would leave them. Decodes
+   * nothing.
    */
   Map<Bytes32, Bytes> scanNodes() {
     final Map<Bytes32, Bytes> nodes = new LinkedHashMap<>();
@@ -445,19 +434,15 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Puts state slot → root for a stored node: the slot index entry of the node of {@code
-   * blockRoot}, under the slot of its state, never of its block, as this transaction sees the node,
-   * so a node it wrote is indexed at the state slot it wrote. Reads the node's metadata, once per
-   * transaction. A root without metadata has no node and gets no entry.
+   * Puts the slot index entry of the node of {@code blockRoot}, under the slot of its state, never
+   * of its block. A root without metadata has no node and gets no entry.
    *
-   * <p>Metadata that is present and cannot be decoded is a node whose state slot cannot be told.
-   * Leaving it out of the index would not only leave its slot unserved: a read by slot takes the
-   * nearest entry at or below the slot, so reads would silently start from an older base. The write
-   * stops instead.
+   * <p>Metadata that cannot be decoded stops the write. Leaving the node out of the index would not
+   * only leave its slot unserved: a read by slot takes the nearest entry at or below the slot, so
+   * reads would silently start from an older base.
    *
    * @return false when the root has no node
-   * @throws DatabaseInconsistencyException naming the root and {@code verify-state-diffs} when the
-   *     node's metadata cannot be decoded; nothing is put
+   * @throws DatabaseInconsistencyException when the node's metadata cannot be decoded
    */
   public boolean indexFinalizedNode(final Bytes32 blockRoot) {
     checkOpen();
@@ -496,9 +481,8 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Deletes the stored node of {@code blockRoot} as {@link #deleteExistingNode} does, by the delete
-   * rule of {@link #checkedReferences}, given its metadata {@code encodedMeta} as the caller has
-   * read it, so it is not read again: reads its reference list only.
+   * Deletes the stored node of {@code blockRoot} given its metadata {@code encodedMeta} as the
+   * caller has read it, so it is not read again.
    *
    * <p>The metadata must still be the stored one. A finalization passes what its own scan read; the
    * offline drain passes what its scan read before earlier batches committed, which holds only
@@ -733,7 +717,7 @@ public class StateDiffDagTransaction {
     }
   }
 
-  /** Counts, on publication, an anchor node created on finalization. */
+  /** Counted on publication. */
   void recordAnchorCreatedLate() {
     anchorsCreatedLate++;
   }

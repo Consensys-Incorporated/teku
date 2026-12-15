@@ -26,12 +26,12 @@ import org.apache.tuweni.bytes.Bytes32;
 public sealed interface FinalizedRetention {
 
   /**
-   * Prune and minimal mode: keep the chains of the anchor and of these hot roots.
+   * Prune and minimal mode: keep the chains of the anchor and of these hot roots, and delete every
+   * other stored node.
    *
-   * <p>Every stored node outside those chains is deleted. Each hot root's chain is walked on its
-   * own, by metadata, and its walk ends before the first missing or undecodable link: what it
-   * walked is kept, what lies below is kept only if another walk reaches it. A hot root without a
-   * node keeps nothing.
+   * <p>The walk of a hot root's chain ends before the first missing or undecodable link: what it
+   * walked is kept, what lies below is kept only if another walk reaches it. A node whose metadata
+   * cannot be decoded is therefore not kept, and its delete aborts the transaction.
    *
    * @param hotRoots the roots of the blocks that stay hot after this finalization, the anchor's
    *     excepted
@@ -44,10 +44,9 @@ public sealed interface FinalizedRetention {
    * Archive mode: keep everything, index the finalized nodes, drop the pruned fork nodes.
    *
    * <p>The anchor and each of {@code newlyFinalizedRoots} that has a node get an entry of the slot
-   * index, under the slot of the node's state; a root without metadata has no node and gets none,
-   * and one whose metadata cannot be decoded aborts the transaction. The node of each of {@code
-   * prunedForkRoots}, if any, is deleted, unless the root is also the anchor or newly finalized,
-   * which is logged at ERROR and keeps the node. No other node is deleted.
+   * index, under the slot of the node's state; a root whose metadata cannot be decoded aborts the
+   * transaction. The node of each of {@code prunedForkRoots} is deleted, unless the root is also
+   * the anchor or newly finalized.
    *
    * @param newlyFinalizedRoots the roots of the blocks this finalization finalizes; most have no
    *     node

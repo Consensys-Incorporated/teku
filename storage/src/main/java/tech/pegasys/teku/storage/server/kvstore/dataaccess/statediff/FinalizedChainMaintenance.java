@@ -30,11 +30,9 @@ import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag.ChainLink;
 
 /**
- * The anchor handling and finalized retention of one {@link StateDiffDagTransaction}: creating the
- * anchor node late when it has none, checking the anchor's chain by metadata, then applying the
- * {@link FinalizedRetention} of the database's mode. It reads and changes nodes only through the
- * transaction, so it sees the transaction's own writes and its deletions release supernode
- * references like any other.
+ * The anchor handling and finalized retention of one {@link StateDiffDagTransaction}. It reads and
+ * changes nodes only through the transaction, so it sees the transaction's own writes and its
+ * deletions release supernode references like any other.
  *
  * <p>A node is created here, never replaced: an anchor whose node exists and whose chain is broken
  * stops the write, while a missing anchor node whose diff base cannot be had is written as a
@@ -57,43 +55,20 @@ class FinalizedChainMaintenance {
    *
    * <ol>
    *   <li>creates the anchor's node late from {@code anchorState} when it has none (see {@link
-   *       #ensureNode}), counted as {@code anchor_created_late}. When the diff base of that node
-   *       cannot be had, it is written as a snapshot and logged at ERROR;
-   *   <li>checks the anchor's chain by metadata alone, down to its snapshot: no payload is read. A
-   *       link of it that is missing or whose metadata cannot be decoded, the anchor's own
-   *       included, aborts the transaction with a {@link DatabaseInconsistencyException}: the
-   *       anchor's node is not replaced. A node created late in the step before does not fail here,
-   *       since it is written on a chain that loads; the node the anchor had already, stored or
-   *       written earlier in this transaction, can;
-   *   <li>applies {@code retention}:
-   *       <ul>
-   *         <li>{@link FinalizedRetention.AnchorAndHotChains}, prune and minimal mode: scans every
-   *             stored node, as this transaction would leave them, and deletes each one outside the
-   *             anchor's chain and the chains of the hot roots. A hot chain's walk stops before a
-   *             missing node, keeping what it walked, and before a node whose metadata cannot be
-   *             decoded, which is then not retained: its delete fails the delete rule and aborts
-   *             the transaction.
-   *         <li>{@link FinalizedRetention.History}, archive mode: deletes nothing but the nodes of
-   *             the pruned fork roots, each found by one read of its metadata. Puts the anchor and
-   *             each newly finalized root that has a node in the slot index, by the slot of its
-   *             state. A newly finalized root without metadata has no node and gets no entry; one
-   *             whose metadata cannot be decoded aborts the transaction.
-   *       </ul>
+   *       #ensureNode});
+   *   <li>checks the anchor's chain by metadata, down to its snapshot. A missing or undecodable
+   *       link aborts the transaction;
+   *   <li>applies {@code retention}, as {@link FinalizedRetention} describes.
    * </ol>
    *
-   * <p>A payload missing under intact metadata on the anchor's chain is not looked for here: a
-   * reconstruction through it fails naming the node.
-   *
-   * <p>Every deletion goes through the delete rule of the transaction: a node whose metadata cannot
-   * be decoded, or whose reference list is missing, malformed or fails the checksum of its
-   * metadata, aborts the transaction with a {@link DatabaseInconsistencyException}.
+   * <p>No payload is read unless a node is written, so a payload missing under intact metadata is
+   * not noticed here: a reconstruction through it fails naming the node.
    *
    * @param anchorEpoch the epoch served by the anchor node when it has to be written
    * @param finalizedAncestorRoots the anchor's ancestors finalized by this move, nearest first,
    *     followed by the previous anchor: the ancestors a node created late is chained through
-   * @throws DatabaseInconsistencyException naming the node at fault and {@code verify-state-diffs},
-   *     when the anchor's chain is broken, a deletion fails the delete rule, or a newly finalized
-   *     root's metadata cannot be decoded in archive mode
+   * @throws DatabaseInconsistencyException when the anchor's chain is broken, a deletion fails the
+   *     delete rule, or a newly finalized root's metadata cannot be decoded in archive mode
    * @throws IllegalStateException when the anchor's node cannot be written, as when this
    *     transaction deleted it
    */
@@ -116,14 +91,11 @@ class FinalizedChainMaintenance {
   }
 
   /**
-   * Loads the chain of the anchor's node by metadata, down to its snapshot ({@link
-   * StateDiffDag#loadChain}), through the transaction's reader, which keeps what it reads:
-   * retention and the slot index read none of these metadata again.
+   * Checks that the chain of the anchor's node loads by metadata, down to its snapshot. Reads
+   * through the transaction's reader, which keeps what it reads for the slot index.
    *
-   * @throws DatabaseInconsistencyException naming the anchor and {@code verify-state-diffs}, with
-   *     the failure of the walk in its message and as its cause: that failure names the link that
-   *     is missing or whose metadata cannot be decoded, or says the chain is longer than any chain
-   *     can be, which only a parent cycle gives
+   * @throws DatabaseInconsistencyException when a link is missing or cannot be decoded, or the
+   *     parents form a cycle
    */
   private void checkAnchorChain(final Bytes32 anchorRoot) {
     final List<ChainLink> chain;
@@ -144,12 +116,9 @@ class FinalizedChainMaintenance {
   }
 
   /**
-   * Deletes every stored node outside the retained set of {@link StateDiffDag#retainedRoots}: the
-   * chain of {@code anchorRoot} and the chains of {@code hotRoots}. The stored nodes and their
-   * metadata come from one scan, and the chains are walked over that scan: no metadata is read
-   * again, by key, for a node it returned, nor for a hot root without a node. Each node is deleted
-   * with the metadata the scan gave ({@link StateDiffDagTransaction#deleteNodeWithMeta}), by the
-   * delete rule, which reads its reference list and no payload.
+   * Deletes every stored node outside the retained set of {@link StateDiffDag#retainedRoots}. One
+   * scan gives the stored nodes, the chains and the metadata of the deletions, so none is read
+   * again by key.
    */
   private void retainAnchorAndHotChains(final Bytes32 anchorRoot, final Set<Bytes32> hotRoots) {
     final Map<Bytes32, Bytes> nodes = transaction.scanNodes();
@@ -163,16 +132,12 @@ class FinalizedChainMaintenance {
   }
 
   /**
-   * Puts the anchor and each of {@code newlyFinalizedRoots} that has a node in the slot index, then
-   * deletes the nodes of {@code prunedForkRoots} by the delete rule: one read of the metadata of
-   * each tells whether it has a node; a root without metadata has none, and nothing else is read.
-   *
-   * <p>A newly finalized root whose metadata cannot be decoded aborts the transaction (see {@link
-   * StateDiffDagTransaction#indexFinalizedNode}).
+   * Indexes the anchor and each of {@code newlyFinalizedRoots} that has a node, then deletes the
+   * nodes of {@code prunedForkRoots}.
    *
    * <p>A pruned fork root that is also the anchor or a newly finalized root is a contradiction in
-   * the inputs: its node is left stored and indexed, and the root is logged at ERROR, rather than
-   * deleting the anchor's node or leaving an index entry that names no node.
+   * the inputs: its node is kept and the root is logged at ERROR, rather than deleting the anchor's
+   * node or leaving an index entry that names no node.
    */
   private void retainHistory(
       final Bytes32 anchorRoot,
@@ -201,23 +166,17 @@ class FinalizedChainMaintenance {
   }
 
   /**
-   * Writes the node of {@code blockRoot} serving only {@code epoch}, unless it already exists, that
-   * is unless its metadata exists. Nothing of an existing node is read here: the chain check that
-   * follows reads its metadata.
+   * Writes the node of {@code blockRoot} serving only {@code epoch}, unless it already exists.
    *
    * <p>A node written here is written late, after nodes of later epochs may already have been
    * written against its ancestors. It is written at the finest level whatever its epoch, so that
-   * its parent is its previous node, the nearest stored node of its ancestors, and its diff stays
-   * small. Coarse nodes written later walk past it through parent pointers. Retention does not
-   * depend on it: each hot node keeps its own chain. It is written as a diff only on a parent whose
-   * chain loads by metadata ({@link StateDiffDagTransaction#writeNodeOnLoadableChain}).
+   * its parent is the nearest stored node of its ancestors and its diff stays small. Coarse nodes
+   * written later walk past it through parent pointers. It is written as a diff only on a parent
+   * whose chain loads by metadata ({@link StateDiffDagTransaction#writeNodeOnLoadableChain}).
    *
-   * <p>When an earlier node's metadata cannot be decoded, a link of the parent's chain is missing
-   * or cannot be decoded, or the diff base cannot be reconstructed, the node is written as a
-   * snapshot of {@code state} at the level of {@code epoch} instead, logged at ERROR, as a hot node
-   * write does ({@link StateDiffDagTransaction#writeNodeOrSnapshot}). The failed attempt wrote
-   * nothing, and the damaged node is neither read again nor rewritten. A snapshot is a parent
-   * candidate at any level, so later nodes chain to it.
+   * <p>When an earlier node or the diff base cannot be read, the node is written as a snapshot at
+   * the level of {@code epoch} instead, logged at ERROR, as a hot node write does ({@link
+   * StateDiffDagTransaction#writeNodeOrSnapshot}).
    *
    * @return whether the node was written
    */

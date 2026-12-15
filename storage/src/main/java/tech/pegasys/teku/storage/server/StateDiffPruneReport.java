@@ -14,12 +14,11 @@
 package tech.pegasys.teku.storage.server;
 
 /**
- * What the offline drain of the state diff nodes has done so far, or did in all: the stored nodes
- * its scan saw, those among them it deleted, and the slot index entries it deleted.
+ * What the offline drain of the state diff nodes has done so far, or did in all.
  *
- * @param nodes the stored nodes the scan saw
- * @param deletedNodes the nodes deleted, outside the reconstruction chains of the finalized anchor
- *     and of the hot nodes; the supernodes they alone referenced are deleted too and not counted
+ * @param nodes the stored nodes its scan saw
+ * @param deletedNodes the nodes deleted; the supernodes they alone referenced are deleted too and
+ *     not counted
  * @param deletedIndexEntries the entries of the slot index deleted
  */
 public record StateDiffPruneReport(long nodes, long deletedNodes, long deletedIndexEntries) {}
