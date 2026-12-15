@@ -185,9 +185,10 @@ public class GenesisStateBuilder {
 
   /**
    * A PQ genesis has no deposits (GenesisStateBuilderPq): each validator gets the XMSS key and VRF
-   * root that Teku's validator client derives from its BLS secret key over the devnet's ranges
-   * ({@link PqDerivedKeys}), with its deposit's withdrawal credentials and amount. Building an XMSS
-   * key takes about a second, so the validators' keys are built in parallel.
+   * root that Teku's validator client derives from its BLS secret key, or from its account of the
+   * ERC-8517 mnemonic when one is set, over the devnet's ranges ({@link PqDerivedKeys}), with its
+   * deposit's withdrawal credentials and amount. Building an XMSS key takes about a second, so the
+   * validators' keys are built in parallel.
    */
   private BeaconState buildPq(final Bytes32 executionBlockHash) {
     final GenesisStateBuilderPq builder =

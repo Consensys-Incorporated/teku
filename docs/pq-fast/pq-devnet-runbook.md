@@ -92,16 +92,21 @@ build/install/teku/bin/teku --network=config.yaml --genesis-state=genesis.ssz \
 
 With `--genesis-state`, interop mode builds no genesis: it only gives the validator client the interop keys, in place of any `--validator-keys`.
 
+With a real execution client, and with other clients, `genesis mock` takes three more options:
+
+- `--Xexecution-block-hash` and `--Xexecution-gas-limit`: the execution genesis block's hash and gas limit, for the genesis bid. Without them the bid names a mock block that no execution client has.
+- `--Xpq-mnemonic-file`: the validators' PQ keys come from an ERC-8517 mnemonic (validator i is account i, chain id `DEPOSIT_CHAIN_ID`), as Prysm and Lodestar take them. Give the nodes `--Xinterop-pq-mnemonic-file` with the same file.
+
 ## Keys and leaves
 
-On a PQ network the validator client derives each validator's PQ keys from its BLS secret key, as the genesis tool, Prysm and Lighthouse do:
+On a PQ network the validator client derives each validator's PQ keys from its BLS secret key, as the genesis tool, Prysm and Lighthouse do, or with `--Xinterop-pq-mnemonic-file` from an ERC-8517 mnemonic (seeds at `m/5326/3600/<chain id>/0/<account>`), over the same ranges:
 
 - XMSS seed `sha256("leanxmss-seed" ‖ sk)`, a key over leaves [0, 2^16);
 - VRF seed `sha256("vrf-seed" ‖ sk)`, a tree over slots [0, 2^20).
 
 The genesis must hold the keys and VRF roots of those same ranges: a pruned key's public key and a pruned tree's root depend on the range. Teku's interop genesis does.
 
-Each XMSS signature uses a new leaf. The validator data directory holds:
+Each XMSS signature uses a new leaf, starting one past the first leaf of the key's range, which signs the EIP-8483 proof of possession. The validator data directory holds:
 
 - `slashprotection/<XMSS key>.xmss-leaf-counter`: the next leaf, `next_leaf_index: N`. It is written and synced before each signature.
 - `pq-keys/<BLS key>.xmss-cache`: the XMSS key's cache, rebuilt when missing.
@@ -113,7 +118,7 @@ Never copy a validator directory to a second node that runs at the same time, an
 On a live two-node network these serve PQ JSON:
 
 - blocks (`/eth/v2/beacon/blocks/{id}`, blinded blocks), block headers and states (`/eth/v2/debug/beacon/states/{id}`);
-- validators and balances: a PQ validator's `pubkey` is its 36-byte XMSS key, with its `vrf_root`, and validator ids take XMSS keys as well as indices;
+- validators and balances: a PQ validator's `pubkey` is its 40-byte XMSS key, with its `vrf_root`, and validator ids take XMSS keys as well as indices;
 - `/eth/v2/beacon/blocks/{id}/attestations` and the attestation pool: attestations with one XMSS signature per attester;
 - committees, the proposer lookahead, RANDAO, finality checkpoints, fork choice, duties (attester, proposer, PTC), the operation pools, and the block and attestation rewards;
 - events: `head`, `block`, `block_gossip`, `finalized_checkpoint`, `single_attestation`, `execution_payload`, `execution_payload_available`, `payload_attestation_message`, `proposer_preferences`, `payload_attributes`, with XMSS signatures. Send `Accept: text/event-stream`, as event clients do.
@@ -153,8 +158,27 @@ On OrbStack, set `DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock` for Kurtos
 - `supernode: true`: the package asks for one when Fulu is on at genesis;
 - `preset: minimal`, 6-second slots and `genesis_delay: 120`, enough for the nodes to build their validators' XMSS keys and VRF trees.
 
-A run on a laptop: genesis came 2 minutes after the first node started; the second node found the first by discovery at slot 6; epoch 2 was finalized at slot 32, and epoch 5 two and a half minutes later, with both nodes on the same head and finalized roots. Blocks are `pq`, with 1,894-byte XMSS signatures. The duties of the slots before the nodes met fail as "past slot" once they meet.
+A run on a laptop: genesis came 2 minutes after the first node started; the second node found the first by discovery at slot 6; epoch 2 was finalized at slot 32, and epoch 5 two and a half minutes later, with both nodes on the same head and finalized roots. Blocks are `pq`, with XMSS signatures of 1,894 bytes (lean-pq 0.23; 2,264 since 0.24). The duties of the slots before the nodes met fail as "past slot" once they meet.
 
-## Prysm
+## Other clients
 
-Prysm's `pq-fast-path` and `pq-orbit` branches still pin upstream `pq` (plan 3.4), so there is no Prysm to run against `pq-orbit` yet.
+[interop/run.sh](interop/run.sh) runs Teku against Prysm or Lodestar, all in Docker, mainnet preset, 64 validators. It writes its files under `build/pq-interop`:
+
+```bash
+./gradlew installDist localDocker
+PEER=prysm docs/pq-fast/interop/run.sh up       # genesis 5 minutes later (GENESIS_DELAY)
+PEER=prysm docs/pq-fast/interop/run.sh status   # each node's head, finality and peers
+docs/pq-fast/interop/run.sh down
+```
+
+What it sets up:
+
+- Two geth nodes (`ethpandaops/geth:hegota-devnet-0`, which has the Engine API's `newPayloadV5`, `getPayloadV6` and `forkchoiceUpdatedV4`), peered with `admin_addPeer`, from one execution genesis: chain id 3151908, every fork up to Amsterdam at time 0, a 60M gas limit.
+- A config from Teku's `mainnet.yaml` with every fork epoch 0, `MIN_GENESIS_ACTIVE_VALIDATOR_COUNT` 64, the chain and network id 3151908 and distinct fork versions. Prysm refuses four keys it does not know (`INCLUSION_LIST_DUE_BPS`, `MAX_REQUEST_INCLUSION_LIST`, `MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST`, `SUBNETS_PER_NODE_PQ`), so it gets a copy without them. Lodestar ignores unknown keys and reads `PQ_FORK_*` as its `IZAR_FORK_*`.
+- The genesis from `teku genesis mock --Xpq-mnemonic-file=mnemonic.txt --Xexecution-block-hash=<hash> --Xexecution-gas-limit=<gas>`.
+- Teku with `--Xinterop-owned-validator-start-index=0 --Xinterop-owned-validator-count=32 --Xinterop-pq-mnemonic-file=mnemonic.txt`.
+- The other client's validators 32 to 63 from the same mnemonic, over Teku's ranges:
+  - Prysm (`ethpandaops/prysm-beacon-chain:orb-devnet-0-linux-arm64`, `ethpandaops/prysm-validator:orb-devnet-0`): beacon node `--chain-config-file --genesis-state --peer=<Teku's multiaddr>`; validator client `--pq-mnemonic-file --pq-accounts=32:63 --xmss-leaves=0:65535 --vrf-slots=0:1048575 --init-signing-protection`.
+  - Lodestar (built from `nflaig/orb-devnet-0-impl`): `beacon --paramsFile --genesisStateFile --directPeers=<Teku's multiaddr>`; `validator --pq.mnemonicFile --pq.accounts=32..63 --pq.xmssLeaves=0:65535 --pq.vrfSlots=0:1048575 --pq.initLeafRecords`.
+
+Prysm (`d87cd43a37`): both clients read the genesis to the same validators root and peer, but each builds its own chain from slot 1. Prysm rewrites the genesis header's body root with its own hashing, the only field in which the two genesis states differ. Prysm hashes the block body's `randao_reveal` as one `ByteVector[1320]`, not the spec's `Vector[Bytes40, 33]`, so its genesis block root (`0xa02e7ae8…`) and every later block root differ from Teku's (`0xa4785e9b…`) and the spec's. A fix in Prysm's `BeaconBlockBodyPQ` hashing is needed.

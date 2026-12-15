@@ -17,13 +17,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSKeyPair;
+import tech.pegasys.teku.bls.keystore.pq.Erc8517Mnemonic;
 import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.datastructures.util.DepositGenerator;
 import tech.pegasys.teku.spec.signatures.xmss.PqDerivedKeys;
@@ -58,6 +62,43 @@ class GenesisStateBuilderPqInteropTest {
       assertThat(validator.getVrfRoot()).isEqualTo(PqDerivedKeys.vrfRoot(seeds.vrfSeed()));
       assertThat(validator.getActivationEpoch()).isEqualTo(UInt64.ZERO);
     }
+  }
+
+  @Test
+  void registersTheKeysOfEachMnemonicAccountAndTheGivenExecutionGenesis() {
+    // the default ethereum-package mnemonic and chain ID
+    final Erc8517Mnemonic mnemonic =
+        Erc8517Mnemonic.of(
+            "giant issue aisle success illegal bike spike question tent bar rely arctic volcano"
+                + " long crawl hungry vocal artwork sniff fantasy very lucky have athlete",
+            3151908);
+    final Bytes32 executionBlockHash =
+        Bytes32.fromHexString("0x22c5471876037bbaf1ab8e9a95c4f4aeb70e3b441424947431448f6f7da1cc48");
+    final UInt64 gasLimit = UInt64.valueOf(60_000_000);
+    final int validatorCount = spec.getGenesisSpecConfig().getSlotsPerEpoch();
+    final BeaconState genesis =
+        new GenesisStateBuilder()
+            .spec(spec)
+            .genesisTime(UInt64.valueOf(1_700_000_000))
+            .addMockValidators(validatorCount)
+            .pqMnemonic(mnemonic)
+            .mockExecutionGenesis(executionBlockHash, gasLimit)
+            .build();
+
+    for (int index = 0; index < validatorCount; index++) {
+      final PqValidatorSeeds seeds = mnemonic.validatorSeeds(index);
+      final ValidatorPq validator = (ValidatorPq) genesis.getValidators().get(index);
+      assertThat(validator.getXmssPublicKey())
+          .isEqualTo(PqDerivedKeys.xmssPublicKey(seeds.xmssSeed()));
+      assertThat(validator.getVrfRoot()).isEqualTo(PqDerivedKeys.vrfRoot(seeds.vrfSeed()));
+    }
+    final ExecutionPayloadBid bid =
+        BeaconStateGloas.required(genesis).getLatestExecutionPayloadBid();
+    // the genesis bid builds on the execution genesis block, as the spec's test helper's does
+    assertThat(bid.getParentBlockHash()).isEqualTo(executionBlockHash);
+    assertThat(bid.getGasLimit()).isEqualTo(gasLimit);
+    assertThat(BeaconStateGloas.required(genesis).getLatestBlockHash())
+        .isEqualTo(executionBlockHash);
   }
 
   @Test
