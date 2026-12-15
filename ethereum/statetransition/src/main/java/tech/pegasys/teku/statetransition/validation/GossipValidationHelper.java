@@ -25,6 +25,7 @@ import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.bls.BLS;
 import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
@@ -62,13 +63,18 @@ import tech.pegasys.teku.xmss.XmssSignature;
 public class GossipValidationHelper {
 
   private final Spec spec;
+  private final TimeProvider timeProvider;
   private final RecentChainData recentChainData;
   private final int maxOffsetTimeInMillis;
   private final AttestationStateSelector attestationStateSelector;
 
   public GossipValidationHelper(
-      final Spec spec, final RecentChainData recentChainData, final MetricsSystem metricsSystem) {
+      final Spec spec,
+      final TimeProvider timeProvider,
+      final RecentChainData recentChainData,
+      final MetricsSystem metricsSystem) {
     this.spec = spec;
+    this.timeProvider = timeProvider;
     this.recentChainData = recentChainData;
     this.maxOffsetTimeInMillis = spec.getNetworkingConfig().getMaximumGossipClockDisparity();
     this.attestationStateSelector =
@@ -422,7 +428,7 @@ public class GossipValidationHelper {
   }
 
   public UInt64 getCurrentTimeMillis() {
-    return recentChainData.getStore().getTimeInMillis();
+    return timeProvider.getTimeInMillis();
   }
 
   public ReadOnlyForkChoiceStrategy getForkChoiceStrategy() {

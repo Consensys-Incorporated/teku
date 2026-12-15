@@ -67,6 +67,16 @@ public class SimpleHttpClient {
     return Bytes.wrap(body.bytes());
   }
 
+  /** Empty when the response is 404 */
+  public Optional<Bytes> getOptionalAsBytes(
+      final URI baseUrl, final String path, final Map<String, String> headers) throws IOException {
+    final Optional<ResponseBody> maybeBody = getOptionalResponseBody(baseUrl, path, headers);
+    if (maybeBody.isEmpty()) {
+      return Optional.empty();
+    }
+    return Optional.of(Bytes.wrap(maybeBody.get().bytes()));
+  }
+
   private ResponseBody getResponseBody(
       final URI baseUrl, final String path, final Map<String, String> headers) throws IOException {
     Optional<ResponseBody> maybeBody = getOptionalResponseBody(baseUrl, path, headers);

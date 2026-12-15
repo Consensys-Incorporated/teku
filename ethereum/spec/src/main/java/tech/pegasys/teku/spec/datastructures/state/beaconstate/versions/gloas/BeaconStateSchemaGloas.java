@@ -278,9 +278,12 @@ public class BeaconStateSchemaGloas
   }
 
   public BeaconStateGloas createEmptyWithTransitionCachesFrom(final BeaconState sourceState) {
+    // The validator caches are shared across state copies, which assumes the states agree on the
+    // validator at each index. Builder onboarding can break that between states upgraded from
+    // different pre-fork states, so each upgraded state gets its own validator caches.
     return new BeaconStateGloasImpl(
         this,
-        BeaconStateCache.getTransitionCaches(sourceState).copy(),
+        BeaconStateCache.getTransitionCaches(sourceState).copyWithNewValidatorCaches(),
         SlotCaches.createNewEmpty());
   }
 

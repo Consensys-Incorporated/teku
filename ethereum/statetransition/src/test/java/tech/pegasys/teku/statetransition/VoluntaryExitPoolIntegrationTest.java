@@ -99,7 +99,7 @@ class VoluntaryExitPoolIntegrationTest {
                 spec,
                 recentChainData,
                 timeProvider,
-                new GossipValidationHelper(spec, recentChainData, metricsSystem)),
+                new GossipValidationHelper(spec, timeProvider, recentChainData, metricsSystem)),
             asyncRunner,
             timeProvider);
   }

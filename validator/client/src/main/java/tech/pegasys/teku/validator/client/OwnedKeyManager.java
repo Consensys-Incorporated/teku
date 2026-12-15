@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -252,7 +253,7 @@ public class OwnedKeyManager implements KeyManager {
   public synchronized List<PostKeyResult> importValidators(
       final List<String> keystores,
       final List<String> passwords,
-      final Optional<SlashingProtectionImporter> slashingProtectionImporter,
+      final Optional<Supplier<SlashingProtectionImporter>> slashingProtectionImporter,
       final Optional<DoppelgangerDetector> maybeDoppelgangerDetector,
       final SlashingRiskAction doppelgangerDetectionAction) {
     final List<LocalValidatorImportResult> importResults = new ArrayList<>();
@@ -368,7 +369,7 @@ public class OwnedKeyManager implements KeyManager {
   private boolean importValidators(
       final List<String> keystores,
       final List<String> passwords,
-      final Optional<SlashingProtectionImporter> slashingProtectionImporter,
+      final Optional<Supplier<SlashingProtectionImporter>> slashingProtectionImporter,
       final List<LocalValidatorImportResult> importResults,
       final Object importRequest,
       final boolean addToOwnedValidators) {

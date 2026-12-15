@@ -17,6 +17,7 @@ dependencies {
 	implementation project(':infrastructure:metrics')
 	implementation project(':infrastructure:serviceutils')
 	implementation project(':infrastructure:ssz')
+	implementation project(':infrastructure:state-diff')
 	implementation project(':infrastructure:time')
 	implementation project(':infrastructure:version')
 	implementation project(':storage:api')
@@ -36,7 +37,9 @@ dependencies {
 	testImplementation testFixtures(project(':beacon:pow'))
 	testImplementation testFixtures(project(':infrastructure:bls'))
 	testImplementation project(':infrastructure:crypto')
+	testImplementation project(':infrastructure:state-diff')
 	testImplementation testFixtures(project(':infrastructure:metrics'))
+	testImplementation testFixtures(project(':infrastructure:ssz'))
 	testImplementation project(':ethereum:networks')
 	testImplementation testFixtures(project(':ethereum:spec'))
 	testImplementation testFixtures(project(':infrastructure:logging'))
@@ -51,6 +54,7 @@ dependencies {
 	testFixturesApi project(':storage')
 	testFixturesApi project(':storage:api')
 	testFixturesApi project(':ethereum:spec')
+	testFixturesApi project(':infrastructure:time')
 
 	testFixturesImplementation testFixtures(project(':beacon:pow'))
 	testFixturesImplementation 'com.fasterxml.jackson.core:jackson-annotations'
@@ -61,7 +65,6 @@ dependencies {
 	testFixturesImplementation project(':ethereum:networks')
 	testFixturesImplementation testFixtures(project(':infrastructure:async'))
 	testFixturesImplementation project(':infrastructure:events')
-	testFixturesImplementation project(':infrastructure:time')
 	testFixturesImplementation project(':ethereum:statetransition')
 	testFixturesImplementation 'org.mockito:mockito-core'
 	testFixturesImplementation 'org.junit.jupiter:junit-jupiter-api'

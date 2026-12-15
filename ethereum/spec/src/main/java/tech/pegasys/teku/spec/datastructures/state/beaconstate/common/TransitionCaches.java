@@ -67,6 +67,11 @@ public class TransitionCaches {
         public TransitionCaches copy() {
           return this;
         }
+
+        @Override
+        public TransitionCaches copyWithNewValidatorCaches() {
+          return this;
+        }
       };
 
   /** Creates new instance with clean caches */
@@ -265,10 +270,26 @@ public class TransitionCaches {
   }
 
   /**
-   * Makes an independent copy which contains all the data in this instance Modifications to
-   * returned caches shouldn't affect caches from this instance
+   * Makes a copy which contains all the data in this instance. Modifications to the returned caches
+   * don't affect caches from this instance, except for the validator pubkey and index caches, which
+   * are shared with it. Sharing them assumes every copy agrees on the validator at each index.
    */
   public TransitionCaches copy() {
+    return copy(validatorsPubKeys, validatorIndexCache);
+  }
+
+  /**
+   * Makes a copy like {@link #copy()}, except that the validator pubkey and index caches start
+   * empty instead of being shared with this instance. Use it when the copy may disagree with other
+   * copies on the validator at an index.
+   */
+  public TransitionCaches copyWithNewValidatorCaches() {
+    return copy(LRUCache.create(Integer.MAX_VALUE - 1), new ValidatorIndexCache());
+  }
+
+  private TransitionCaches copy(
+      final Cache<UInt64, BLSPublicKey> validatorsPubKeys,
+      final ValidatorIndexCache validatorIndexCache) {
     return new TransitionCaches(
         activeValidators.copy(),
         beaconProposerIndex.copy(),
