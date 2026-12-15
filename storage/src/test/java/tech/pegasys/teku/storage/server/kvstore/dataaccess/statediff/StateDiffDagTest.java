@@ -34,6 +34,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.MutableBytes;
 import org.hyperledger.besu.plugin.services.metrics.Counter;
 import org.hyperledger.besu.plugin.services.metrics.Histogram;
 import org.hyperledger.besu.plugin.services.metrics.LabelledMetric;
@@ -2154,6 +2155,32 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
     assertThat(report.anchorReconstructionOk()).isFalse();
     assertThat(report.anchorChainLength()).isZero();
     assertThat(report.hasProblems()).isTrue();
+  }
+
+  @Test
+  void verifyReportsCorruptCompressedDeltasOutsideTheAnchorChain() {
+    buildChain(2);
+    writeEpochs(0, 0);
+    setFinalizedCheckpoint(0);
+    final Bytes32 root = roots.get(1);
+    update(tx -> tx.writeNode(root, states.get(1), epoch(1), epoch(1), List.of(), true));
+
+    // Damage the end of the last compressed delta, leaving the frame header readable.
+    final MutableBytes damaged = payload(root).mutableCopy();
+    damaged.mutableSlice(damaged.size() - 8, 8).fill((byte) 0xff);
+    assertThat(TreeDiffCodec.supernodeEntries(damaged)).isNotEmpty();
+    overwritePayload(root, damaged);
+
+    final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
+    assertThat(report.anchorReconstructionOk()).isTrue();
+    assertThat(report.hasProblems()).isTrue();
+    assertThat(report.corruptNodes())
+        .singleElement()
+        .satisfies(
+            node -> {
+              assertThat(node.root()).isEqualTo(root);
+              assertThat(node.reason()).contains("Corrupt compressed deltas");
+            });
   }
 
   @Test

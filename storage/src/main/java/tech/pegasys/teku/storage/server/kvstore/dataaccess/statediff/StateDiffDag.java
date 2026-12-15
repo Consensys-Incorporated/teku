@@ -733,7 +733,8 @@ public class StateDiffDag {
 
     private static Decoded<List<SupernodeEntry>> decodeSupernodes(final Bytes payload) {
       try {
-        return Decoded.of(TreeDiffCodec.supernodeEntries(payload));
+        // The entries-only reader skips compressed delta bodies, which verification must check.
+        return Decoded.of(TreeDiffCodec.deserialize(payload).supernodes());
       } catch (final IllegalArgumentException e) {
         return Decoded.failed(e);
       }
