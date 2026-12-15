@@ -123,6 +123,7 @@ import tech.pegasys.teku.statetransition.attestation.AggregatingAttestationPool;
 import tech.pegasys.teku.statetransition.attestation.AttestationManager;
 import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
 import tech.pegasys.teku.statetransition.cl.measurement.ClVoteMeasurement;
+import tech.pegasys.teku.statetransition.cl.measurement.OrbitMeasurement;
 import tech.pegasys.teku.statetransition.datacolumns.DataAvailabilitySampler;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager.RemoteBidOrigin;
@@ -659,7 +660,9 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
       final Optional<BuilderConfig> builderConfig) {
     LOG.info("Creating unsigned block for slot {}", slot);
     performanceTracker.reportBlockProductionAttempt(spec.computeEpochAtSlot(slot));
+    final OrbitMeasurement.Attempt attempt = OrbitMeasurement.proposalAttempt(slot);
     if (isSyncActive()) {
+      attempt.failed();
       return NodeSyncingException.failedFuture();
     }
 
@@ -671,6 +674,14 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
     return blockProductionPreparationContext
         .toBlockProductionContext(spec, slot, randaoReveal, graffiti, includePayload, builderConfig)
         .thenApply(context -> vrfRandaoReveal.map(context::withVrfRandaoReveal).orElse(context))
+        .thenPeek(
+            context ->
+                attempt.prepared(
+                    context.parentRoot(),
+                    // block production asks for it next, from the state's proposer cache
+                    () ->
+                        UInt64.valueOf(
+                            spec.getBeaconProposerIndex(context.blockSlotState(), slot))))
         .thenCompose(this::createBlock)
         .thenPeek(
             maybeBlock ->
@@ -678,6 +689,11 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
                     block ->
                         performanceTracker.saveProducedBlock(
                             block.blockContainer().getBlock().getSlotAndBlockRoot())))
+        .thenPeek(
+            maybeBlock ->
+                maybeBlock.ifPresentOrElse(
+                    block -> attempt.built(block.blockContainer().getBlock()), attempt::failed))
+        .whenException(__ -> attempt.failed())
         .alwaysRun(blockProductionPreparationContext.blockProductionPerformance::complete);
   }
 

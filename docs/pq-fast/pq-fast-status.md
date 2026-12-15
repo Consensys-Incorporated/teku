@@ -8,6 +8,7 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 - 73 of 73 version-1 plan entries are done (A1–A9, B1–B5, C1–C5, D1–D9, E1–E7, F1–F8, G1–G4, H1–H3, I1–I3, J1–J5, K1–K4, L1–L5, M1–M6). M4's Prysm half waits for Prysm on `pq-orbit`'s pin. Phase U (live upgrade) has 10 more entries and phase O (deferred) has 7. This page counted 5 too many from phase D until F8.
 - Spec pin: consensus-specs `pq-orbit` at `eda0e51e` (orb-devnet-0's tentative pin), `lean-pq` 0.24.0-beta.1 (160-bit leanXMSS). Until 2026-12-15 it was `60cdd0746` with `lean-pq` 0.23.0-beta.3.
 - Other clients: Prysm's `orb-devnet-0` and Lodestar's `nflaig/orb-devnet-0-impl` implement `pq-orbit` at `03107a1c5`, which differs from this pin only in the orbit signature cap (256, not 128) and docs. Teku and Lodestar finalize together; Prysm forks at genesis on a Prysm hashing bug ("Interop" below).
+- Telemetry: `--telemetry-events` exports pq-measurement-spec's `cl`, `cl-ptc`, `cl-attestation` and `orbit` profiles, checked live with the spec's own validators ("Telemetry" below).
 
 **Moved to orb-devnet-0's spec (2026-12-15)**
 
@@ -25,6 +26,15 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
 - Teku + Prysm (`orb-devnet-0`, `d87cd43a37`), 32 validators each from one mnemonic, geth `hegota-devnet-0`, mainnet preset: both clients read Teku's genesis to the same validators root, and peer; Prysm rewrites the genesis header's body root, the only field in which their states differ. They fork at genesis: Prysm hashes the PQ block body's `randao_reveal` as one `ByteVector[1320]` (`hh.PutBytes` in `BeaconBlockBodyPQ.ProgressiveHashTreeRootWith`), while the spec's `VRFProof` is a `Vector[Bytes40, 33]`. Its genesis body root is `0x6dfd026e…9966`, Teku's and the spec's `0x094d7c99…ff87`; the same difference changes every block root, so neither client imports the other's blocks. A Prysm bug at both its pin and this one, not a version difference. Prysm also refuses four keys of the spec's own `configs/mainnet.yaml` and keeps the orbit cap at 256.
 - Teku + Lodestar (`nflaig/orb-devnet-0-impl`, PR 11176 at `0f2b0bd796`, built locally), the same setup: both read the genesis to the same block, state and body roots, and their validators find their keys. Over 130 slots, with no slot missed, Teku proposed 55 blocks and Lodestar 77, each imported by the other with valid payloads; both justified epoch 3 and finalized epoch 2 on the same root (`0xf557f0ea…`). Neither holds two thirds of the stake, so finality needs the other's XMSS attestations. Lodestar's only errors came at genesis, its proposer preferences and first attestations sent before Teku subscribed to gossip. At `0f2b0bd796` Lodestar does not compile (`packages/era/src/era/reader.ts`, TS2322 at lines 87 and 122); the run cast the two return values.
+
+**Telemetry (2026-12-15)**
+
+orb-devnet-0 asks every client for `--telemetry-events=cl,orbit,cl-attestation`, by pq-measurement-spec at `fbd0188` (registry 0.19.0, `eth.telemetry/0.6`). [pq-devnet-runbook.md](pq-devnet-runbook.md) says what each profile reports.
+
+- `cl`, `cl-ptc` and `cl-attestation` are `pq-devnet-2`'s, ported in `771df6b629`. Two fixes since: `client_revision` read `teku/teku/v…`, and leaving or rejoining every attestation subnet (out of sync and back, shutdown) was reported as a snapshot that differs from the history it continues, which the spec rejects; each subnet is now its own `unsubscribe` or `subscribe`.
+- `orbit` is new: proposer duties from the validator client in the node's process, each block the node builds with its attestation packing (`AttestationUtilPq` counts eligible and selected signatures by core and orbit), and the attestation signature phase of each PQ block it imports (`AttestationSignaturePhase` observes `BlockProcessorPq` while recording). It starts at the first PQ slot and publishes a new context when the fork digest changes.
+- Checked live, two Teku nodes with 32 validators each, minimal preset, 6-second slots, both exporting to a local OTLP receiver: over 67 slots, with one node restarted, 2,373 records. The spec's schemas and `validate_orbit`, and `cl`'s sequence checks, found no problem but the subscription snapshot, now fixed. Each of the 66 slots proposed has one duty on its proposer's node, one built attempt with its packing, a `valid` verification on both nodes and a `published` duty joined to its CL publication. The restarted node's open duties close with no record (counted as lost); the new process schedules its duties again.
+- Not reported: `missed_deadline` (Teku has no proposal deadline); attester slashings' reserved signatures are `not_applicable`.
 
 **What works today**
 

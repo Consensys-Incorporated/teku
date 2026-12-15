@@ -25,7 +25,7 @@ import java.util.stream.Collectors;
 public final class TelemetryEventFamilies {
 
   /**
-   * The consensus-object timing events of eth.telemetry/0.6 (registry 0.16.0, spec/cl.md and
+   * The consensus-object timing events of eth.telemetry/0.6 (registry 0.19.0, spec/cl.md and
    * spec/cl-stages.md of github.com/ethDreamer/pq-measurement-spec): publication, gossip receipt,
    * processing, and import, data availability and execution results of signed beacon blocks and
    * execution payload envelopes.
@@ -43,7 +43,7 @@ public final class TelemetryEventFamilies {
               "eth.cl.object_stage"));
 
   /**
-   * The optional PTC vote timing profile of registry 0.16.0 (spec/cl-ptc.md): publication and
+   * The optional PTC vote timing profile of registry 0.19.0 (spec/cl-ptc.md): publication and
    * gossip receipt of individual payload attestation messages, under a context of their own.
    */
   public static final TelemetryEventFamily CL_PTC =
@@ -55,7 +55,7 @@ public final class TelemetryEventFamilies {
           true);
 
   /**
-   * The optional individual attestation timing profile of registry 0.16.0 (spec/cl-attestation.md):
+   * The optional individual attestation timing profile of registry 0.19.0 (spec/cl-attestation.md):
    * publication and gossip receipt of single attestations, and the history of the attestation
    * subnets this node is subscribed to, under a context of their own.
    */
@@ -72,10 +72,28 @@ public final class TelemetryEventFamilies {
           true);
 
   /**
+   * The Orbit proposer packing and block signature verification events of registry 0.19.0
+   * (spec/orbit.md): proposal duties and their outcome, block construction attempts with their
+   * ordinary attestation packing, and the ordinary attestation signature phase of block validation.
+   */
+  public static final TelemetryEventFamily ORBIT =
+      new TelemetryEventFamily(
+          "orbit",
+          "eth.orbit",
+          "eth.orbit.context",
+          Set.of(
+              "eth.orbit.context",
+              "eth.orbit.duty_scheduled",
+              "eth.orbit.duty_completed",
+              "eth.orbit.proposal_attempt",
+              "eth.orbit.block_verification"));
+
+  /**
    * Every family registered in this build. A family is added here alongside the code that emits its
    * events.
    */
-  public static final List<TelemetryEventFamily> REGISTERED = List.of(CL, CL_PTC, CL_ATTESTATION);
+  public static final List<TelemetryEventFamily> REGISTERED =
+      List.of(CL, CL_PTC, CL_ATTESTATION, ORBIT);
 
   private TelemetryEventFamilies() {}
 

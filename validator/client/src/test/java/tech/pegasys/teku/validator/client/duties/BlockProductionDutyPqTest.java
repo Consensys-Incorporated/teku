@@ -24,7 +24,10 @@ import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFuture.completedFuture;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
@@ -32,8 +35,12 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.logging.ValidatorLogger;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvent;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvents;
+import tech.pegasys.teku.infrastructure.telemetry.TimePoint;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -45,6 +52,9 @@ import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
 import tech.pegasys.teku.spec.signatures.Signer;
 import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurementMetrics;
+import tech.pegasys.teku.statetransition.cl.measurement.OrbitMeasurement;
 import tech.pegasys.teku.validator.api.FileBackedGraffitiProvider;
 import tech.pegasys.teku.validator.api.SendSignedBlockResult;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
@@ -122,6 +132,114 @@ class BlockProductionDutyPqTest {
   }
 
   @Test
+  void reportsAPublishedDutyToTheOrbitTelemetryEvents() {
+    final List<TelemetryEvent> records = startOrbitMeasurement();
+    try {
+      final Validator validator =
+          createValidator(Optional.of(new PqValidatorKeys(xmssSigner, vrfTree)));
+      OrbitMeasurement.proposerDutiesLoaded(
+          spec.computeEpochAtSlot(SLOT),
+          List.of(
+              new OrbitMeasurement.Proposer(
+                  SLOT, UInt64.valueOf(3), Optional.of(validator.getPublicKey()))));
+      final BlockContainerAndMetaData blockContainerAndMetaData =
+          dataStructureUtil.randomBlockContainerAndMetaData(
+              dataStructureUtil.randomBeaconBlock(SLOT), SLOT);
+      final BeaconBlock unsignedBlock = blockContainerAndMetaData.blockContainer().getBlock();
+      when(validatorApiChannel.createUnsignedPqBlock(any(), any(), any(), anyBoolean(), any()))
+          .thenReturn(completedFuture(Optional.of(blockContainerAndMetaData)));
+      when(xmssSigner.signBlock(unsignedBlock, fork))
+          .thenReturn(completedFuture(dataStructureUtil.randomXmssSignature()));
+      when(validatorApiChannel.sendSignedBlock(any(), any(), any()))
+          .thenReturn(completedFuture(SendSignedBlockResult.success(unsignedBlock.getRoot())));
+
+      performAndReportDuty(createDuty(validator));
+
+      final Map<String, Object> completed = data(records.getLast());
+      assertThat(records.getLast().name()).isEqualTo("eth.orbit.duty_completed");
+      assertThat(completed)
+          .containsEntry("slot", SLOT.longValue())
+          .containsEntry("proposer_index", 3L)
+          .containsEntry("outcome", "published")
+          .containsEntry("block_root", unsignedBlock.getRoot().toHexString());
+    } finally {
+      OrbitMeasurement.stop();
+    }
+  }
+
+  @Test
+  void reportsASigningFailureToTheOrbitTelemetryEvents() {
+    final List<TelemetryEvent> records = startOrbitMeasurement();
+    try {
+      final Validator validator = createValidator(Optional.empty());
+      OrbitMeasurement.proposerDutiesLoaded(
+          spec.computeEpochAtSlot(SLOT),
+          List.of(
+              new OrbitMeasurement.Proposer(
+                  SLOT, UInt64.valueOf(3), Optional.of(validator.getPublicKey()))));
+
+      performAndReportDuty(createDuty(validator));
+
+      // the VRF proof, which needs the PQ keys, signs
+      assertThat(records.getLast().name()).isEqualTo("eth.orbit.duty_completed");
+      assertThat(data(records.getLast()))
+          .containsEntry("outcome", "failed")
+          .containsEntry("reason", "signing");
+    } finally {
+      OrbitMeasurement.stop();
+    }
+  }
+
+  /** Starts the Orbit events with slot 40 current, recording them. */
+  private List<TelemetryEvent> startOrbitMeasurement() {
+    final List<TelemetryEvent> records = new ArrayList<>();
+    final Duration slotDuration = Duration.ofSeconds(6);
+    final long genesisSeconds = 1_800_000_000L;
+    final long nowNanos =
+        Duration.ofSeconds(genesisSeconds).plus(slotDuration.multipliedBy(40)).toNanos();
+    final TelemetryEvents events =
+        new TelemetryEvents() {
+          @Override
+          public boolean isEnabled(final String family) {
+            return family.equals(OrbitMeasurement.FAMILY);
+          }
+
+          @Override
+          public TimePoint now() {
+            return new TimePoint("55555555-5555-4555-8555-555555555555", nowNanos, 1);
+          }
+
+          @Override
+          public void publishContext(final TelemetryEvent context) {
+            records.add(context);
+          }
+
+          @Override
+          public void emit(final TelemetryEvent event) {
+            records.add(event);
+          }
+
+          @Override
+          public void close() {}
+        };
+    OrbitMeasurement.start(
+        new OrbitMeasurement.Context(
+            new ClMeasurement.Context(
+                Bytes32.ZERO, UInt64.valueOf(genesisSeconds), slotDuration, "test"),
+            Bytes4.fromHexString("0x01020304"),
+            new OrbitMeasurement.SignatureLimits(1024, 128, 128, 2264)),
+        spec,
+        events,
+        ClMeasurementMetrics.NOOP);
+    return records;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> data(final TelemetryEvent event) {
+    return (Map<String, Object>) event.data();
+  }
+
+  @Test
   void failsWithoutPqKeys() {
     performAndReportDuty(createDuty(Optional.empty()));
 
@@ -158,11 +276,15 @@ class BlockProductionDutyPqTest {
   }
 
   private BlockProductionDuty createDuty(final Optional<PqValidatorKeys> pqKeys) {
+    return createDuty(createValidator(pqKeys));
+  }
+
+  private BlockProductionDuty createDuty(final Validator validator) {
     when(forkProvider.getForkInfo(any())).thenReturn(completedFuture(fork));
     when(builderConfigProvider.getBuilderConfig(any(), any()))
         .thenReturn(SafeFuture.completedFuture(Optional.empty()));
     return new BlockProductionDuty(
-        createValidator(pqKeys),
+        validator,
         SLOT,
         forkProvider,
         validatorApiChannel,

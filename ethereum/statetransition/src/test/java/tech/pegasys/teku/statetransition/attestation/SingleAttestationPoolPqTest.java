@@ -19,9 +19,12 @@ import static org.mockito.Mockito.when;
 
 import it.unimi.dsi.fastutil.ints.IntList;
 import java.nio.ByteOrder;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes;
@@ -29,8 +32,12 @@ import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvent;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvents;
+import tech.pegasys.teku.infrastructure.telemetry.TimePoint;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -45,6 +52,9 @@ import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.spec.util.pq.PqTestGenesis;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
+import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurementMetrics;
+import tech.pegasys.teku.statetransition.cl.measurement.OrbitMeasurement;
 import tech.pegasys.teku.storage.client.RecentChainData;
 import tech.pegasys.teku.xmss.XmssConstants;
 import tech.pegasys.teku.xmss.XmssSignature;
@@ -239,6 +249,88 @@ class SingleAttestationPoolPqTest {
     assertThat(limitedPool.getAttestationsForBlock(state, new AttestationForkChecker(spec, state)))
         .hasSize(1)
         .allMatch(attestation -> attestation.getAggregationBits().getBitCount() == 6);
+  }
+
+  @Test
+  void reportsItsPackingToTheOrbitTelemetryEvents() {
+    final Spec limitedSpec = specWithoutXmss(maxSignatures(6));
+    final SingleAttestationPoolPq limitedPool = createPool(limitedSpec);
+    final BeaconState state = stateAtSlot(limitedSpec, 2);
+    final AttestationData data = attestationData(state, UInt64.ONE, UInt64.ZERO);
+    final List<SingleAttestation> singles =
+        concat(fakeSingles(state, data, COMMITTEE_0, 0), fakeSingles(state, data, COMMITTEE_1, 0));
+    singles.forEach(single -> limitedPool.add(ValidatableAttestation.from(limitedSpec, single)));
+    final List<TelemetryEvent> records = new ArrayList<>();
+    OrbitMeasurement.start(
+        new OrbitMeasurement.Context(
+            new ClMeasurement.Context(
+                state.getGenesisValidatorsRoot(),
+                state.getGenesisTime(),
+                Duration.ofSeconds(6),
+                "test"),
+            Bytes4.fromHexString("0x01020304"),
+            new OrbitMeasurement.SignatureLimits(6, 128, 128, XmssConstants.SIGNATURE_SIZE)),
+        limitedSpec,
+        recordingEvents(records),
+        ClMeasurementMetrics.NOOP);
+    try {
+      final OrbitMeasurement.Attempt attempt = OrbitMeasurement.proposalAttempt(state.getSlot());
+      attempt.prepared(Bytes32.ZERO, () -> UInt64.ZERO);
+
+      limitedPool.getAttestationsForBlock(
+          state,
+          List.of(
+              new DataStructureUtil(limitedSpec)
+                  .randomAttesterSlashing(singles.get(0).getValidatorIndexRequired())));
+      attempt.failed();
+
+      @SuppressWarnings("unchecked")
+      final Map<String, Object> packing =
+          (Map<String, Object>) ((Map<String, Object>) records.getLast().data()).get("packing");
+      assertThat(packing).containsEntry("outcome", "completed").containsEntry("ordinary_limit", 4L);
+      // the budget of four was spent before the fifth single attestation was examined
+      assertThat(counts(packing.get("eligible"))).isEqualTo(4);
+      assertThat(((Map<?, ?>) packing.get("eligible")).get("scope")).isEqualTo("examined");
+      assertThat(counts(packing.get("selected"))).isEqualTo(4);
+      assertThat(((Map<?, ?>) packing.get("attester_slashing")).get("selected")).isEqualTo(2L);
+      assertThat(packing.get("selection_cut")).isInstanceOf(Map.class);
+    } finally {
+      OrbitMeasurement.stop();
+    }
+  }
+
+  private static long counts(final Object coreAndOrbit) {
+    final Map<?, ?> counts = (Map<?, ?>) coreAndOrbit;
+    return (Long) counts.get("core") + (Long) counts.get("orbit");
+  }
+
+  private static TelemetryEvents recordingEvents(final List<TelemetryEvent> records) {
+    final AtomicLong nanos = new AtomicLong();
+    return new TelemetryEvents() {
+      @Override
+      public boolean isEnabled(final String family) {
+        return family.equals(OrbitMeasurement.FAMILY);
+      }
+
+      @Override
+      public TimePoint now() {
+        final long now = nanos.incrementAndGet();
+        return new TimePoint("44444444-4444-4444-8444-444444444444", now, now);
+      }
+
+      @Override
+      public void publishContext(final TelemetryEvent context) {
+        records.add(context);
+      }
+
+      @Override
+      public void emit(final TelemetryEvent event) {
+        records.add(event);
+      }
+
+      @Override
+      public void close() {}
+    };
   }
 
   @Test

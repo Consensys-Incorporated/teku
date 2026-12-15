@@ -73,10 +73,29 @@ class TelemetryEventFamiliesTest {
   }
 
   @Test
-  void shouldRegisterTheClFamilies() {
+  void shouldRegisterTheClAndOrbitFamilies() {
     assertThat(TelemetryEventFamilies.parse("cl")).containsExactly(TelemetryEventFamilies.CL);
     assertThatThrownBy(() -> TelemetryEventFamilies.parse("pq"))
-        .hasMessageContaining("Registered families: cl,cl-ptc,cl-attestation");
+        .hasMessageContaining("Registered families: cl,cl-ptc,cl-attestation,orbit");
+  }
+
+  @Test
+  void shouldRegisterOrbitAsItsOwnFamily() {
+    assertThat(TelemetryEventFamilies.parse("cl,orbit,cl-attestation"))
+        .containsExactly(
+            TelemetryEventFamilies.CL,
+            TelemetryEventFamilies.ORBIT,
+            TelemetryEventFamilies.CL_ATTESTATION);
+    assertThat(TelemetryEventFamilies.ORBIT.explicit()).isFalse();
+    assertThat(TelemetryEventFamilies.ORBIT.attributePrefix()).isEqualTo("eth.orbit.");
+    assertThat(TelemetryEventFamilies.ORBIT.contextEventName()).isEqualTo("eth.orbit.context");
+    assertThat(TelemetryEventFamilies.ORBIT.eventNames())
+        .containsExactlyInAnyOrder(
+            "eth.orbit.context",
+            "eth.orbit.duty_scheduled",
+            "eth.orbit.duty_completed",
+            "eth.orbit.proposal_attempt",
+            "eth.orbit.block_verification");
   }
 
   @Test

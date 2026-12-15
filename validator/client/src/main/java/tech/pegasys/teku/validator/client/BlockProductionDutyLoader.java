@@ -21,6 +21,7 @@ import tech.pegasys.teku.ethereum.json.types.validator.ProposerDuties;
 import tech.pegasys.teku.ethereum.json.types.validator.ProposerDuty;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.statetransition.cl.measurement.OrbitMeasurement;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.api.ValidatorTimingChannel;
 import tech.pegasys.teku.validator.client.duties.BlockProductionDuty;
@@ -66,7 +67,25 @@ public class BlockProductionDutyLoader
     final SlotBasedScheduledDuties<BlockProductionDuty, Duty> scheduledDuties =
         scheduledDutiesFactory.apply(duties.getDependentRoot());
     duties.getDuties().forEach(duty -> scheduleDuty(scheduledDuties, duty));
+    noteProposerDuties(epoch, duties);
     return SafeFuture.completedFuture(scheduledDuties);
+  }
+
+  /** Tells the Orbit telemetry events which of the epoch's proposers are this client's. */
+  private void noteProposerDuties(final UInt64 epoch, final ProposerDuties duties) {
+    if (!OrbitMeasurement.isEnabled()) {
+      return;
+    }
+    OrbitMeasurement.proposerDutiesLoaded(
+        epoch,
+        duties.getDuties().stream()
+            .map(
+                duty ->
+                    new OrbitMeasurement.Proposer(
+                        duty.getSlot(),
+                        UInt64.valueOf(duty.getValidatorIndex()),
+                        validators.getValidator(duty.getPublicKey()).map(Validator::getPublicKey)))
+            .toList());
   }
 
   private void scheduleDuty(

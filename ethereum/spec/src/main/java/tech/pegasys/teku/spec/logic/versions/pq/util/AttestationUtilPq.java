@@ -236,14 +236,32 @@ public class AttestationUtilPq extends AttestationUtilGloas {
       final BeaconState state,
       final List<SingleAttestation> singleAttestations,
       final long signatureBudget) {
+    return groupSingleAttestationsCounted(state, singleAttestations, signatureBudget).groups();
+  }
+
+  /**
+   * As {@link #groupSingleAttestations}, with the counts it keeps as it goes. A single attestation
+   * is eligible once it passes is_valid_single_attestation_for_block, whether or not the orbit,
+   * attestation or signature limits then leave it out; the pool supplies one single attestation per
+   * attester and data, so the duplicate check leaves none out. Single attestations after the
+   * signature budget is spent are not examined.
+   */
+  public SingleAttestationGrouping groupSingleAttestationsCounted(
+      final BeaconState state,
+      final List<SingleAttestation> singleAttestations,
+      final long signatureBudget) {
     final Map<Bytes32, List<SingleAttestation>> groups = new LinkedHashMap<>();
     final Map<Bytes32, Set<UInt64>> attesters = new HashMap<>();
     final Map<UInt64, IntSet> orbitByEpoch = new HashMap<>();
     final int maxOrbitSignatures = specConfigPq.getMaxOrbitAttestationSignaturesPerBlock();
     long signatureCount = 0;
     long orbitSignatureCount = 0;
+    long eligibleCore = 0;
+    long eligibleOrbit = 0;
+    boolean examinedAll = true;
     for (final SingleAttestation singleAttestation : singleAttestations) {
       if (signatureCount == signatureBudget) {
+        examinedAll = false;
         break;
       }
       if (!isValidSingleAttestationForBlock(state, singleAttestation)) {
@@ -254,6 +272,11 @@ public class AttestationUtilPq extends AttestationUtilGloas {
           orbitByEpoch
               .computeIfAbsent(epoch, e -> beaconStateAccessorsPq.getOrbitIndices(state, e))
               .contains(singleAttestation.getValidatorIndexRequired().intValue());
+      if (isOrbit) {
+        eligibleOrbit++;
+      } else {
+        eligibleCore++;
+      }
       if (isOrbit && orbitSignatureCount == maxOrbitSignatures) {
         continue;
       }
@@ -273,7 +296,13 @@ public class AttestationUtilPq extends AttestationUtilGloas {
         }
       }
     }
-    return List.copyOf(groups.values());
+    return new SingleAttestationGrouping(
+        List.copyOf(groups.values()),
+        eligibleCore,
+        eligibleOrbit,
+        examinedAll,
+        signatureCount - orbitSignatureCount,
+        orbitSignatureCount);
   }
 
   /**
@@ -331,6 +360,15 @@ public class AttestationUtilPq extends AttestationUtilGloas {
       final BeaconState state,
       final List<SingleAttestation> singleAttestations,
       final Iterable<AttesterSlashing> attesterSlashings) {
+    return computeBlockAttestationsCounted(state, singleAttestations, attesterSlashings)
+        .attestations();
+  }
+
+  /** As {@link #computeBlockAttestations}, with the budget it packed within and its counts. */
+  public BlockAttestations computeBlockAttestationsCounted(
+      final BeaconState state,
+      final List<SingleAttestation> singleAttestations,
+      final Iterable<AttesterSlashing> attesterSlashings) {
     final long slashingSignatureCount =
         BeaconStateAccessorsPq.getAttesterSlashingSignatureCount(attesterSlashings);
     checkArgument(
@@ -339,10 +377,35 @@ public class AttestationUtilPq extends AttestationUtilGloas {
         slashingSignatureCount);
     final long signatureBudget =
         specConfigPq.getMaxAttestationSignaturesPerBlock() - slashingSignatureCount;
-    return groupSingleAttestations(state, singleAttestations, signatureBudget).stream()
-        .map(group -> computeAttestationFromGroup(state, group))
-        .toList();
+    final SingleAttestationGrouping grouping =
+        groupSingleAttestationsCounted(state, singleAttestations, signatureBudget);
+    final List<Attestation> attestations =
+        grouping.groups().stream().map(group -> computeAttestationFromGroup(state, group)).toList();
+    return new BlockAttestations(attestations, grouping, slashingSignatureCount, signatureBudget);
   }
+
+  /**
+   * What group_single_attestations kept, and its counts: single attestations it found eligible and
+   * the signatures it selected, each split into core and orbit by the target epoch's orbit, and
+   * whether it examined every single attestation it was given.
+   */
+  public record SingleAttestationGrouping(
+      List<List<SingleAttestation>> groups,
+      long eligibleCore,
+      long eligibleOrbit,
+      boolean examinedAll,
+      long selectedCore,
+      long selectedOrbit) {}
+
+  /**
+   * compute_block_attestations' attestations, the grouping they came from, the signatures the
+   * block's attester slashings carry and the signature budget they left.
+   */
+  public record BlockAttestations(
+      List<Attestation> attestations,
+      SingleAttestationGrouping grouping,
+      long attesterSlashingSignatures,
+      long signatureBudget) {}
 
   /**
    * The attester slashings that {@code indices}, indices that both attestations of {@code

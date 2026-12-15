@@ -158,7 +158,16 @@ public class MetricsOptionsTest extends AbstractBeaconNodeCommandTest {
     assertThat(beaconNodeCommand.parse(new String[] {"--telemetry-events", "el"})).isEqualTo(2);
     assertThat(getCommandLineOutput())
         .contains("Unknown telemetry event family 'el'")
-        .contains("Registered families: cl,cl-ptc,cl-attestation");
+        .contains("Registered families: cl,cl-ptc,cl-attestation,orbit");
+  }
+
+  @Test
+  public void telemetryEvents_shouldAcceptOrbitWithTheClProfiles() {
+    final MetricsConfig config =
+        getTekuConfigurationFromArguments("--telemetry-events", "cl,orbit,cl-attestation")
+            .metricsConfig();
+    assertThat(config.getTelemetryEventFamilies())
+        .containsExactlyInAnyOrder("cl", "orbit", "cl-attestation");
   }
 
   @Test

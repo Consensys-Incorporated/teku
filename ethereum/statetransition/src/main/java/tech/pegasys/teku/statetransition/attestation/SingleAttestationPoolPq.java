@@ -47,7 +47,9 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.altair.BeaconStateAltair;
 import tech.pegasys.teku.spec.logic.versions.altair.helpers.BeaconStateAccessorsAltair;
 import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
+import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq.BlockAttestations;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
+import tech.pegasys.teku.statetransition.cl.measurement.OrbitMeasurement;
 import tech.pegasys.teku.storage.client.RecentChainData;
 import tech.pegasys.teku.xmss.XmssSignature;
 
@@ -248,20 +250,40 @@ public class SingleAttestationPoolPq extends AggregatingAttestationPool {
    */
   public SszList<Attestation> getAttestationsForBlock(
       final BeaconState stateAtBlockSlot, final Iterable<AttesterSlashing> attesterSlashings) {
-    final SpecVersion specVersion = spec.atSlot(stateAtBlockSlot.getSlot());
-    final List<SingleAttestation> singles = getSingleAttestationsByPriority(stateAtBlockSlot);
-    final List<Attestation> attestations =
-        AttestationUtilPq.required(specVersion.getAttestationUtil())
-            .computeBlockAttestations(stateAtBlockSlot, singles, attesterSlashings);
-    return specVersion
-        .getSchemaDefinitions()
-        .getBeaconBlockBodySchema()
-        .getAttestationsSchema()
-        .createFromElements(attestations);
+    final OrbitMeasurement.Packing packing = OrbitMeasurement.packing(stateAtBlockSlot.getSlot());
+    try {
+      final SpecVersion specVersion = spec.atSlot(stateAtBlockSlot.getSlot());
+      final List<SingleAttestation> singles =
+          getSingleAttestationsByPriority(stateAtBlockSlot, packing::selectionCut);
+      final BlockAttestations packed =
+          AttestationUtilPq.required(specVersion.getAttestationUtil())
+              .computeBlockAttestationsCounted(stateAtBlockSlot, singles, attesterSlashings);
+      final SszList<Attestation> attestations =
+          specVersion
+              .getSchemaDefinitions()
+              .getBeaconBlockBodySchema()
+              .getAttestationsSchema()
+              .createFromElements(packed.attestations());
+      packing.completed(packed);
+      return attestations;
+    } catch (final RuntimeException e) {
+      packing.failed();
+      throw e;
+    }
   }
 
-  synchronized List<SingleAttestation> getSingleAttestationsByPriority(
-      final BeaconState stateAtBlockSlot) {
+  List<SingleAttestation> getSingleAttestationsByPriority(final BeaconState stateAtBlockSlot) {
+    return getSingleAttestationsByPriority(stateAtBlockSlot, () -> {});
+  }
+
+  /**
+   * The pooled single attestations that would earn a new participation flag in {@code
+   * stateAtBlockSlot}, in order of priority, with {@code atSnapshot} run once the pool's lock is
+   * taken, so its contents are fixed.
+   */
+  private synchronized List<SingleAttestation> getSingleAttestationsByPriority(
+      final BeaconState stateAtBlockSlot, final Runnable atSnapshot) {
+    atSnapshot.run();
     final UInt64 blockSlot = stateAtBlockSlot.getSlot();
     final SpecVersion specVersion = spec.atSlot(blockSlot);
     final BeaconStateAccessorsAltair accessors =

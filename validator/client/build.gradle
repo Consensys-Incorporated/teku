@@ -8,6 +8,7 @@ dependencies {
 	implementation project(':infrastructure:http')
 	implementation project(':ethereum:json-types')
 	implementation project(':ethereum:spec')
+	implementation project(':ethereum:statetransition')
 	implementation project(':infrastructure:events')
 	implementation project(':infrastructure:async')
 	implementation project(':infrastructure:json')

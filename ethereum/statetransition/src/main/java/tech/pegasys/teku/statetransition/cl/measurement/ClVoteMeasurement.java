@@ -47,7 +47,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestat
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 
 /**
- * The optional vote timing profiles of eth.telemetry/0.6, registry 0.16.0 (spec/cl-ptc.md and
+ * The optional vote timing profiles of eth.telemetry/0.6, registry 0.19.0 (spec/cl-ptc.md and
  * spec/cl-attestation.md of github.com/ethDreamer/pq-measurement-spec): the gossip publication and
  * receipt of individual PTC votes ({@code --telemetry-events=cl-ptc}) and of single attestations
  * ({@code cl-attestation}), and the history of this node's attestation subnet subscriptions. Each

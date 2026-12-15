@@ -92,11 +92,13 @@ import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportRe
 import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayloadImportResult;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.logic.common.util.ForkChoiceUtil;
+import tech.pegasys.teku.spec.logic.versions.pq.block.AttestationSignaturePhase;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.statetransition.attestation.DeferredAttestations;
 import tech.pegasys.teku.statetransition.attestation.VoteUpdates;
 import tech.pegasys.teku.statetransition.block.BlockImportPerformance;
 import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
+import tech.pegasys.teku.statetransition.cl.measurement.OrbitMeasurement;
 import tech.pegasys.teku.statetransition.execution.ReceivedExecutionPayloadEventsChannel;
 import tech.pegasys.teku.statetransition.forkchoice.fastconfirmation.FastConfirmationTracker;
 import tech.pegasys.teku.statetransition.forkchoice.fastconfirmation.ForkChoiceFastConfirmation;
@@ -721,10 +723,12 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
 
     final ForkChoicePayloadExecutor payloadExecutor =
         ForkChoicePayloadExecutor.create(spec, recentChainData, block, executionLayer);
+    final OrbitMeasurement.Verification verification = OrbitMeasurement.verification(block);
     final BlockImportResult preconditionCheckResult =
         forkChoiceUtil.checkOnBlockConditions(
             block, blockSlotState.get(), recentChainData.getStore());
     if (!preconditionCheckResult.isSuccessful()) {
+      verification.close();
       reportInvalidBlock(block, preconditionCheckResult);
       return SafeFuture.completedFuture(preconditionCheckResult);
     }
@@ -737,19 +741,26 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
 
     availabilityChecker.initiateDataAvailabilityCheck();
 
+    final AttestationSignaturePhase.Work<BeaconState, StateTransitionException> processBlock =
+        () ->
+            spec.getBlockProcessor(block.getSlot())
+                .processAndValidateBlock(
+                    block,
+                    blockSlotState.get(),
+                    indexedAttestationCache,
+                    Optional.of(payloadExecutor));
     final BeaconState postState;
     try {
       postState =
-          spec.getBlockProcessor(block.getSlot())
-              .processAndValidateBlock(
-                  block,
-                  blockSlotState.get(),
-                  indexedAttestationCache,
-                  Optional.of(payloadExecutor));
+          verification.isRecording()
+              ? AttestationSignaturePhase.observe(verification, processBlock)
+              : processBlock.run();
     } catch (final StateTransitionException e) {
       final BlockImportResult result = BlockImportResult.failedStateTransition(e);
       reportInvalidBlock(block, result);
       return SafeFuture.completedFuture(result);
+    } finally {
+      verification.close();
     }
     blockImportPerformance.ifPresent(BlockImportPerformance::postStateCreated);
 

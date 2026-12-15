@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes;
@@ -41,7 +42,7 @@ import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayl
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 /**
- * The consensus-object timing events of eth.telemetry/0.6 (registry 0.16.0: spec/cl.md and
+ * The consensus-object timing events of eth.telemetry/0.6 (registry 0.19.0: spec/cl.md and
  * spec/cl-stages.md of github.com/ethDreamer/pq-measurement-spec), for signed beacon blocks and
  * signed execution payload envelopes: their gossip publication, gossip receipt and processing, and
  * the import, data availability and execution results that make them useful locally. Exported
@@ -84,7 +85,7 @@ public final class ClMeasurement {
   static final String PROTOCOL_VARIANT = "whole-object-default";
 
   /** The spec revision the records follow. */
-  static final String SPEC_REVISION = "spec-16faded-registry-0.16.0";
+  static final String SPEC_REVISION = "spec-fbd0188-registry-0.19.0";
 
   /** The processing outcomes that carry error.type. */
   private static final Set<String> FAILED_PROCESSING =
@@ -257,11 +258,48 @@ public final class ClMeasurement {
               handoff,
               topic);
       current.track(publication, handoff);
+      current.notePublication(object, publication);
       return publication;
     } catch (final RuntimeException e) {
       LOG.debug("Could not record a CL object publication", e);
       return Publication.NOOP;
     }
+  }
+
+  /**
+   * The reference of the processing attempt that decoded {@code object} from gossip, for a record
+   * of later work on it: {@code not_applicable} for an object submitted to this node for
+   * publication, and {@code not_exposed} when no attempt is known.
+   */
+  public static Map<String, Object> processingReference(final Object object) {
+    final Session current = session;
+    if (current == null) {
+      return missing("not_exposed");
+    }
+    return current
+        .link(object)
+        .map(link -> link.isLocal() ? missing("not_applicable") : current.ref(link.attemptId()))
+        .orElseGet(() -> missing("not_exposed"));
+  }
+
+  /** How a gossip publication of a signed object closed, for a record that refers to it. */
+  public record PublicationResult(
+      Map<String, Object> publication, Optional<TimePoint> invoked, String outcome) {}
+
+  /**
+   * Calls {@code listener} once the gossip publication of the signed {@code object} closes, at once
+   * if it already has. Returns false, and never calls it, when no publication of the object is
+   * tracked. A publication abandoned at shutdown never calls it.
+   */
+  public static boolean whenPublished(
+      final Object object, final Consumer<PublicationResult> listener) {
+    final Session current = session;
+    if (current == null) {
+      return false;
+    }
+    final Optional<Publication> publication = current.publicationOf(object);
+    publication.ifPresent(found -> found.whenClosed(listener));
+    return publication.isPresent();
   }
 
   /** The block was imported: its fork choice and store changes are committed. */
@@ -751,6 +789,8 @@ public final class ClMeasurement {
     private final String topic;
     private TimePoint invoked;
     private boolean finished;
+    private PublicationResult closedResult;
+    private final List<Consumer<PublicationResult>> listeners = new ArrayList<>();
 
     private Publication(
         final Session session,
@@ -816,6 +856,21 @@ public final class ClMeasurement {
     @Override
     public synchronized void abandon() {
       finished = true;
+      listeners.clear();
+    }
+
+    void whenClosed(final Consumer<PublicationResult> listener) {
+      final PublicationResult result;
+      synchronized (this) {
+        if (closedResult == null) {
+          if (!finished) {
+            listeners.add(listener);
+          }
+          return;
+        }
+        result = closedResult;
+      }
+      listener.accept(result);
     }
 
     private void finish(
@@ -825,6 +880,11 @@ public final class ClMeasurement {
       }
       finished = true;
       session.untrack(this);
+      closedResult =
+          new PublicationResult(
+              session.ref(publicationId),
+              Optional.ofNullable(invoked),
+              (String) result.get("outcome"));
       try {
         final Map<String, Object> data = new LinkedHashMap<>();
         data.put("publication", session.ref(publicationId));
@@ -849,6 +909,16 @@ public final class ClMeasurement {
       } catch (final RuntimeException e) {
         LOG.debug("Could not record a CL object publication of {}", topic, e);
       }
+      final List<Consumer<PublicationResult>> waiting = List.copyOf(listeners);
+      listeners.clear();
+      waiting.forEach(
+          listener -> {
+            try {
+              listener.accept(closedResult);
+            } catch (final RuntimeException e) {
+              LOG.debug("A CL object publication listener failed", e);
+            }
+          });
     }
   }
 
@@ -870,16 +940,16 @@ public final class ClMeasurement {
    * with it. A key whose object was collected matches nothing, and waits to be evicted as the
    * oldest.
    */
-  private static final class IdentityKey {
+  static final class IdentityKey {
     private final WeakReference<Object> value;
     private final int hash;
 
-    private IdentityKey(final Object value) {
+    IdentityKey(final Object value) {
       this.value = new WeakReference<>(value);
       this.hash = System.identityHashCode(value);
     }
 
-    private boolean isCollected() {
+    boolean isCollected() {
       return value.get() == null;
     }
 
@@ -915,6 +985,7 @@ public final class ClMeasurement {
     private final Map<Lifecycle, Long> pending = new LinkedHashMap<>();
     private final Map<IdentityKey, Link> links = new LinkedHashMap<>();
     private final Map<IdentityKey, Role> roles = new LinkedHashMap<>();
+    private final Map<IdentityKey, Publication> publications = new LinkedHashMap<>();
 
     private Session(
         final TelemetryEvents events, final ClMeasurementMetrics metrics, final Context context) {
@@ -1077,6 +1148,23 @@ public final class ClMeasurement {
           oldest.next();
           oldest.remove();
         }
+      }
+    }
+
+    void notePublication(final Object object, final Publication publication) {
+      synchronized (publications) {
+        publications.put(new IdentityKey(object), publication);
+        final Iterator<Publication> oldest = publications.values().iterator();
+        while (publications.size() > MAX_ROLES) {
+          oldest.next();
+          oldest.remove();
+        }
+      }
+    }
+
+    Optional<Publication> publicationOf(final Object object) {
+      synchronized (publications) {
+        return Optional.ofNullable(publications.get(new IdentityKey(object)));
       }
     }
 

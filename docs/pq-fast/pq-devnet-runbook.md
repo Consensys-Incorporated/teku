@@ -132,6 +132,25 @@ What PQ removed answers empty or with a 400:
 
 Attester, proposer and PTC duties name the all-zero key, as a PQ state holds no BLS keys. The validator client finds its own validators by index.
 
+## Telemetry
+
+`--telemetry-events` exports the events of [pq-measurement-spec](https://github.com/ethDreamer/pq-measurement-spec) (at `fbd0188`: registry 0.19.0, `eth.telemetry/0.6`) as OTLP logs. orb-devnet-0 asks for `cl,orbit,cl-attestation`; `cl-ptc` is also there. The exporter takes the standard OpenTelemetry variables:
+
+```bash
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318 \
+OTEL_RESOURCE_ATTRIBUTES=eth.node.id=teku-0,service.name=teku-0 \
+teku ... --telemetry-events=cl,orbit,cl-attestation
+```
+
+- `cl`: each gossip object's receipt, stages, processing and publication. `cl-attestation` and `cl-ptc`: the single attestations and PTC messages of the slots `--telemetry-attestation-slots` and `--telemetry-ptc-slots` pick.
+- `orbit`, from the first PQ slot:
+  - `duty_scheduled` and `duty_completed`: the proposer duties of the validator client in the node's process, each closed with the block's CL publication result (`published`, or `failed` with its stage). A duty not performed within two slots closes as `unknown`.
+  - `proposal_attempt`: each block the node builds, with its packing: the single attestations that pass the block's checks (`eligible`) and those packed (`selected`), by core and orbit, within what `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` leaves after the attester slashings.
+  - `block_verification`: the attestation signature phase of each PQ block the node imports: how many signatures it checked and how long it took. Teku keeps no XMSS signature cache, so `cache_hits` is 0.
+  - Not reported: `missed_deadline`, as Teku has no proposal deadline.
+
+To check a node's output, decode it with the spec's `tools/otlp.py` and run `validate_orbit.check_record` and `check_sequence` and `cl.check_sequence` over the records.
+
 ## Kurtosis
 
 A network of Teku nodes runs under Kurtosis from `ethpandaops/ethereum-package`'s `pq` branch with a patch, [kurtosis/](kurtosis/), that is not upstream. That branch's genesis tool writes the upstream `pq` genesis, which `pq-orbit` clients cannot read, so in the patch Teku writes the genesis:

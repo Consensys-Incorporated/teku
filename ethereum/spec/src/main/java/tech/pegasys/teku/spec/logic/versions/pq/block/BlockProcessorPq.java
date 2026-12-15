@@ -18,11 +18,13 @@ import static com.google.common.base.Preconditions.checkArgument;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.function.Supplier;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
+import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.cache.IndexedAttestationCache;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
@@ -38,6 +40,7 @@ import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsDataCodec;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsPq;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
+import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestationLight;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
@@ -314,6 +317,70 @@ public class BlockProcessorPq extends BlockProcessorGloas {
             verifyAttestationSignatures(
                 preState, body.getAttestations(), signatureVerifier, indexedAttestationCache),
         () -> verifyProposerSlashings(preState, body.getProposerSlashings(), signatureVerifier));
+  }
+
+  /**
+   * As every fork checks them, unless an {@link AttestationSignaturePhase} observer is installed on
+   * this thread: then the observer is told when the phase starts, as each signature position's
+   * verification begins and how the phase ends.
+   */
+  @Override
+  protected BlockValidationResult verifyAttestationSignatures(
+      final BeaconState state,
+      final SszList<Attestation> attestations,
+      final BLSSignatureVerifier signatureVerifier,
+      final IndexedAttestationProvider indexedAttestationProvider) {
+    final Optional<AttestationSignaturePhase.Observer> observer =
+        AttestationSignaturePhase.current();
+    if (observer.isEmpty()) {
+      return super.verifyAttestationSignatures(
+          state, attestations, signatureVerifier, indexedAttestationProvider);
+    }
+    return verifyObservedAttestationSignatures(
+        state,
+        attestations,
+        XmssVerifiers.forBlsVerifier(specConfigPq, signatureVerifier),
+        indexedAttestationProvider,
+        observer.get());
+  }
+
+  private BlockValidationResult verifyObservedAttestationSignatures(
+      final BeaconState state,
+      final SszList<Attestation> attestations,
+      final XmssSignatureVerifier xmssVerifier,
+      final IndexedAttestationProvider indexedAttestationProvider,
+      final AttestationSignaturePhase.Observer observer) {
+    final AttestationUtilPq attestationUtilPq = AttestationUtilPq.required(attestationUtil);
+    final XmssSignatureVerifier observedVerifier =
+        (publicKey, message, signature) -> {
+          observer.verificationStarted();
+          return xmssVerifier.verify(publicKey, message, signature);
+        };
+    observer.phaseStarted();
+    try {
+      long inputSignatures = 0;
+      for (final Attestation attestation : attestations) {
+        final IndexedAttestationLight indexedAttestation =
+            indexedAttestationProvider.getIndexedAttestation(attestation);
+        inputSignatures += indexedAttestation.xmssSignatures().size();
+        // BlockProcessorAltair's own AttestationProcessingResult hides the util's type name
+        final Optional<String> invalidReason =
+            Optional.of(
+                    attestationUtilPq.isValidIndexedAttestation(
+                        state.getFork(), state, indexedAttestation, observedVerifier))
+                .filter(result -> !result.isSuccessful())
+                .map(result -> String.valueOf(result.getInvalidReason()));
+        if (invalidReason.isPresent()) {
+          observer.phaseFinished(false, OptionalLong.empty());
+          return BlockValidationResult.failed("Invalid attestation: " + invalidReason.get());
+        }
+      }
+      observer.phaseFinished(true, OptionalLong.of(inputSignatures));
+      return BlockValidationResult.SUCCESSFUL;
+    } catch (final RuntimeException e) {
+      observer.phaseFailed(e);
+      throw e;
+    }
   }
 
   // verify_block_signature
