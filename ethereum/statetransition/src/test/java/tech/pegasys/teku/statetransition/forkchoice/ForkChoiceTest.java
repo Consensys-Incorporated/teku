@@ -765,6 +765,35 @@ class ForkChoiceTest {
   }
 
   @ParameterizedTest
+  @CsvSource({"true, 500", "true, 1", "false, 500", "false, 1"})
+  void onPayloadAttestationMessage_shouldCountCurrentSlotVotesAfterEarlyProductionTick(
+      final boolean fromNetwork, final int millisBeforeNextSlot) {
+    setupWithSpec(TestSpecFactory.createMinimalGloas());
+    final SignedBlockAndState block = storageSystem.chainUpdater().advanceChain(ONE);
+    final ValidatablePayloadAttestationMessage message =
+        createPayloadAttestationMessage(block, fromNetwork);
+    final UInt64 proposalSlot = block.getSlot().plus(ONE);
+    final UInt64 liveTimeMillis =
+        spec.computeTimeMillisAtSlot(proposalSlot, recentChainData.getGenesisTimeMillis())
+            .minus(millisBeforeNextSlot);
+    when(timeProvider.getTimeInMillis()).thenReturn(liveTimeMillis);
+
+    assertThat(forkChoice.prepareForBlockProduction(proposalSlot, BlockProductionPerformance.NOOP))
+        .isCompleted();
+    assertThat(recentChainData.getCurrentSlot()).contains(proposalSlot);
+
+    forkChoice.onPayloadAttestationMessage(message, InternalValidationResult.ACCEPT, fromNetwork);
+
+    assertThat(
+            recentChainData
+                .getStore()
+                .getForkChoiceStrategy()
+                .getPayloadAttesterCount(block.getRoot()))
+        .isEqualTo(
+            UInt64.valueOf(message.getPayloadTimelinessCommitteePositions().orElseThrow().size()));
+  }
+
+  @ParameterizedTest
   @CsvSource({"true, 0", "true, 120", "true, 500", "false, 0", "false, 120", "false, 500"})
   void onPayloadAttestationMessage_shouldNotCountPreviousSlotVotes(
       final boolean fromNetwork, final int millisIntoNextSlot) {
@@ -788,13 +817,40 @@ class ForkChoiceTest {
   }
 
   @ParameterizedTest
+  @CsvSource({"true, 0", "true, 120", "true, 500", "false, 0", "false, 120", "false, 500"})
+  void onPayloadAttestationMessage_shouldNotCountPreviousSlotVotesWhenStoreHasNotTicked(
+      final boolean fromNetwork, final int millisIntoNextSlot) {
+    setupWithSpec(TestSpecFactory.createMinimalGloas());
+    final SignedBlockAndState block = storageSystem.chainUpdater().advanceChain(ONE);
+    final ValidatablePayloadAttestationMessage message =
+        createPayloadAttestationMessage(block, fromNetwork);
+    final UInt64 nextSlotStartTimeMillis =
+        spec.computeTimeMillisAtSlot(
+            block.getSlot().plus(ONE), recentChainData.getGenesisTimeMillis());
+    when(timeProvider.getTimeInMillis())
+        .thenReturn(nextSlotStartTimeMillis.plus(millisIntoNextSlot));
+    assertThat(recentChainData.getCurrentSlot()).contains(block.getSlot());
+
+    forkChoice.onPayloadAttestationMessage(message, InternalValidationResult.ACCEPT, fromNetwork);
+
+    assertThat(
+            recentChainData
+                .getStore()
+                .getForkChoiceStrategy()
+                .getPayloadAttesterCount(block.getRoot()))
+        .isEqualTo(ZERO);
+  }
+
+  @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void onPayloadAttestationMessage_shouldNotCountFutureSlotVotes(final boolean fromNetwork) {
     setupWithSpec(TestSpecFactory.createMinimalGloas());
     final SignedBlockAndState block = storageSystem.chainUpdater().advanceChain(ONE);
     final ValidatablePayloadAttestationMessage message =
         createPayloadAttestationMessage(block, fromNetwork);
-    doReturn(ZERO).when(spec).getCurrentSlot(recentChainData.getStore());
+    final UInt64 blockStartTimeMillis =
+        spec.computeTimeMillisAtSlot(block.getSlot(), recentChainData.getGenesisTimeMillis());
+    when(timeProvider.getTimeInMillis()).thenReturn(blockStartTimeMillis.minus(1));
 
     forkChoice.onPayloadAttestationMessage(message, InternalValidationResult.ACCEPT, fromNetwork);
 

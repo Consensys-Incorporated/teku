@@ -535,11 +535,14 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
       return;
     }
     // Gossip permits clock disparity, but only current-slot standalone votes affect fork choice.
+    // Use live time because block production may tick the store into the next slot early.
     if (!validatableMessage.isFromBlock()
         && !validatableMessage
             .getData()
             .getSlot()
-            .equals(spec.getCurrentSlot(recentChainData.getStore()))) {
+            .equals(
+                spec.getCurrentSlotFromTimeMillis(
+                    timeProvider.getTimeInMillis(), recentChainData.getGenesisTimeMillis()))) {
       return;
     }
     final IntSet ptcPositions =
