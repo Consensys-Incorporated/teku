@@ -20,7 +20,7 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - `CHURN_LIMIT_QUOTIENT_GLOAS` is read as a `UInt64`, since the vectors set it to 2^40.
 - Vectors: the new `xmss/verify` (8, general preset) and `random` (16) suites run. The spec no longer ships `ssz_static` `XMSSSignatures` and `Deposits`.
 - Devnet keys from a mnemonic (ERC-8517), as Prysm and Lodestar take them: `--Xinterop-pq-mnemonic-file` gives interop validator i the seeds of account i, and `teku genesis mock --Xpq-mnemonic-file` writes the genesis with them. `--Xexecution-block-hash` and `--Xexecution-gas-limit` set the genesis bid from a real execution genesis.
-- ERC-8519 keystores (eth2-val-tools `pq-keys`) load through `--validator-keys` as PQ validators with no BLS key, for genesis built by eth-beacon-genesis (orb-devnet-0 feedback). See the runbook's "ERC-8519 keystores".
+- ERC-8519 keystores (eth2-val-tools `pq-keys`) load through `--validator-keys` as PQ validators with no BLS key, for genesis built by eth-beacon-genesis (orb-devnet-0 feedback). See the runbook's "ERC-8519 keystores". Its config's missing FOCIL keys default to pq-orbit's values.
 - Checks: PQ spec unit tests 224, other modules' PQ tests 10,775 (before the last rule changes; targeted reruns after them pass), and every PQ vector Teku runs at `eda0e51e`: 9,009 tests, 0 failures, 948 skipped (fast confirmation 194, fork 39, fork choice 9, networking 9, `ssz_static` types Teku never runs 664, transition 33). Generating the minimal vectors, 2 phase0 fast confirmation spec tests fail and write none.
 
 **Interop**

@@ -26,9 +26,12 @@ import tech.pegasys.teku.spec.config.SpecConfigHezeImpl;
 public class HezeBuilder extends BaseForkBuilder
     implements ForkConfigBuilder<SpecConfigGloas, SpecConfigHeze> {
 
-  private Integer inclusionListDueBps;
-  private Integer maxRequestInclusionList;
-  private Integer maxTransactionsBytesPerInclusionList;
+  // FOCIL (EIP-7805). On pq-orbit it is a feature of its own rather than part of Heze, and PQ
+  // builds on Heze, so configs written for a PQ network, such as eth-beacon-genesis's, leave these
+  // out. Nothing reads them yet: the defaults are pq-orbit eda0e51e's values.
+  private Integer inclusionListDueBps = 7500;
+  private Integer maxRequestInclusionList = 16;
+  private Integer maxTransactionsBytesPerInclusionList = 8192;
 
   // heze preset
   private Integer inclusionListCommitteeSize;

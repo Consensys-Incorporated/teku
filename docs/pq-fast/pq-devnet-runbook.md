@@ -117,6 +117,8 @@ For a genesis built by eth-beacon-genesis (ethereum-package, egg), give `--valid
 
 The keystore's checksum is `sha256(dk[32:64] ‖ cipher message)`, as eth2-val-tools and Lodestar compute it.
 
+eth-beacon-genesis's config has no FOCIL keys (`INCLUSION_LIST_DUE_BPS`, `MAX_REQUEST_INCLUSION_LIST`, `MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST`): on pq-orbit FOCIL is a feature of its own, while Teku's Heze, which PQ builds on, holds it. Teku defaults them to pq-orbit's 7500, 16 and 8192, which nothing reads.
+
 Each XMSS signature uses a new leaf, starting one past the first leaf of the key's range, which signs the EIP-8483 proof of possession. The validator data directory holds:
 
 - `slashprotection/<XMSS key>.xmss-leaf-counter`: the next leaf, `next_leaf_index: N`. It is written and synced before each signature.
