@@ -363,13 +363,16 @@ class ForkChoiceTest {
   }
 
   @Test
-  void onTick_shouldProcessHeadAtSlotStartWhenFastConfirmationDisabled() {
+  void onTick_shouldNotNotifyAtSlotStartWhenHeadUnchanged() {
+    clearInvocations(forkChoiceNotifier);
     final UInt64 lastProcessHeadSlot = forkChoice.getLastProcessHeadSlot();
     final UInt64 nextSlot = recentChainData.getCurrentSlot().orElseThrow().plus(ONE);
 
     tickToSlot(nextSlot);
 
-    verify(forkChoiceNotifier).onForkChoiceUpdated(any(), eq(Optional.empty()));
+    // The head is still genesis, so the slot-start run sends no fcU: that would make the notifier
+    // prepare payload attributes for the next slot on an unchanged head.
+    verifyNoInteractions(forkChoiceNotifier);
     // The slot-start run must not count as the slot's fork choice, so it still runs again when
     // attestations are due.
     assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(lastProcessHeadSlot);
@@ -415,11 +418,15 @@ class ForkChoiceTest {
 
     // At the start of slot 2 the boost expires and the deferred vote applies, so the head switches
     // without waiting for attestation due or for the next block.
+    clearInvocations(forkChoiceNotifier);
     tickToSlot(UInt64.valueOf(2));
 
     assertThat(recentChainData.getStore().getProposerBoostRoot()).isEmpty();
     assertThat(recentChainData.getBestBlockRoot()).contains(votedBlock.getRoot());
     assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(ONE);
+    // The head changed, so exactly one fcU is sent for it.
+    verify(forkChoiceNotifier).onForkChoiceUpdated(any(), eq(Optional.empty()));
+    verifyNoMoreInteractions(forkChoiceNotifier);
   }
 
   @Test
