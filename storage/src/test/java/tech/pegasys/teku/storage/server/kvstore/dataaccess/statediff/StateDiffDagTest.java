@@ -1332,6 +1332,29 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
     assertThat(verificationFailures()).isEqualTo(1);
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void mismatchedParentStateRootForcesSnapshotRegardlessOfCache(final boolean warmCache) {
+    buildChain(2);
+    writeEpochs(0, 0);
+    final Bytes32 parent = roots.get(0);
+    if (!warmCache) {
+      dag = uncachedDag();
+    }
+    assertThat(dag.baseCache().find(parent).isPresent()).isEqualTo(warmCache);
+    overwriteStateRoot(parent, dataStructureUtil.randomBytes32());
+
+    updateLoggingOneError(
+        roots.get(1),
+        "writing it as a snapshot",
+        tx ->
+            tx.writeNodeOrSnapshot(
+                roots.get(1), states.get(1), epoch(1), epoch(1), ancestorsBefore(1)));
+
+    assertThat(meta(roots.get(1)).snapshot()).isTrue();
+    assertThat(uncachedDag().reconstruct(dao, roots.get(1))).contains(states.get(1));
+  }
+
   @Test
   void writeNodeOrSnapshotWritesSnapshotWhenPreviousNodeMetadataIsUnreadable() {
     buildChain(3);

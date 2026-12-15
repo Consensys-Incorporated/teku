@@ -678,7 +678,9 @@ public class StateDiffDagTransaction {
    */
   private TreeNode diffBase(final ChainLink parent) {
     final Optional<TreeNode> cached =
-        writtenTree(parent.root()).or(() -> dag.baseCache().find(parent.root()));
+        writtenTree(parent.root())
+            .or(() -> dag.baseCache().find(parent.root()))
+            .filter(tree -> tree.hashTreeRoot().equals(parent.meta().stateRoot()));
     if (cached.isPresent()) {
       dag.metrics().onBaseCacheHit();
       return cached.get();
