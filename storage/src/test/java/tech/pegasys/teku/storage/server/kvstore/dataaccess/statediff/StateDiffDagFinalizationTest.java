@@ -23,6 +23,8 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -1565,6 +1567,34 @@ class StateDiffDagFinalizationTest extends AbstractStateDiffDagTest {
           .isEqualTo(stored == 0 ? Optional.empty() : Optional.of(UInt64.valueOf(stored)));
       assertThat(dao.getStateSupernode(hash).isPresent()).isEqualTo(stored > 0);
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void drainRefusesToDeleteASupernodeNeededByTheAnchorChain(final boolean diffAnchor) {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Bytes32 anchor = diffAnchor ? nodes.diff() : nodes.otherSnapshot();
+    // For a diff anchor this hash is loaded only by its parent snapshot.
+    final Bytes32 shared =
+        diffAnchor ? onlyInOtherSnapshot(nodes) : supernodeHashes(nodes.diff()).iterator().next();
+    assertThat(dao.getStateSupernodeRefCount(shared)).contains(UInt64.valueOf(2));
+    updateDao(updater -> updater.setStateSupernodeRefCount(shared, UInt64.ONE));
+    final List<StateDiffPruneReport> progress = new ArrayList<>();
+    final KvStoreCombinedDao reads = spy(dao);
+
+    assertThatThrownBy(() -> dag.drain(reads, dao::hotUpdater, anchor, Set.of(), progress::add))
+        .isInstanceOf(DatabaseInconsistencyException.class)
+        .hasMessageContaining(shared.toHexString())
+        .hasMessageContaining("finalized anchor")
+        .hasMessageContaining("verify-state-diffs");
+
+    final int chainLength = diffAnchor ? 2 : 1;
+    verify(reads, times(chainLength)).getStateDiffNodePayload(any());
+    verify(reads, times(chainLength)).getStateSupernodes(any());
+    assertThat(progress).isEmpty();
+    assertThat(dao.isStateDiffDraining()).isTrue();
+    assertThat(storedNodeCount()).isEqualTo(3);
+    assertThat(uncachedDag().reconstruct(dao, anchor)).contains(nodes.secondState());
   }
 
   @Test

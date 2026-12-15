@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -622,6 +623,11 @@ public class StateDiffDagTransaction {
    * @throws IllegalStateException when this transaction was flushed already
    */
   public void flushToUpdater() {
+    flushToUpdater(Set.of());
+  }
+
+  /** During an offline drain, an undercount must not let a batch delete the anchor's data. */
+  void flushToUpdater(final Set<Bytes32> anchorSupernodes) {
     checkPhase(Phase.OPEN, "flush");
     // Until it succeeds the flush has failed: neither a retry nor a publication is allowed
     phase = Phase.FLUSH_FAILED;
@@ -679,6 +685,13 @@ public class StateDiffDagTransaction {
         incremented++;
       }
       if (newCount == 0) {
+        if (anchorSupernodes.contains(hash)) {
+          throw new DatabaseInconsistencyException(
+              "Cannot delete supernode "
+                  + hash
+                  + ": its reference count would reach zero but the"
+                  + " finalized anchor still needs it. Run verify-state-diffs");
+        }
         writes.add(() -> updater.deleteStateSupernode(hash));
         deleted++;
       } else {

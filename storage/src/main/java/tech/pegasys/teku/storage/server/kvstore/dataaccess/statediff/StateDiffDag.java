@@ -498,9 +498,10 @@ public class StateDiffDag {
    * @param progress told the totals so far after each committed batch of node or index deletions
    * @throws StateDiffVerificationException when the anchor has no node or its state cannot be
    *     rebuilt; nothing is written in that case
-   * @throws DatabaseInconsistencyException when a node of a batch fails the delete rule: that batch
-   *     is not committed, the batches before it stay committed and the draining marker stays set. A
-   *     run against the same damage stops at the same node
+   * @throws DatabaseInconsistencyException when a node fails the delete rule or a batch would
+   *     delete a supernode needed to reconstruct the finalized anchor: that batch is not committed,
+   *     the batches before it stay committed and the draining marker stays set. A run against the
+   *     same damage stops at the same node
    */
   public StateDiffPruneReport drain(
       final KvStoreCombinedDao dao,
@@ -508,7 +509,14 @@ public class StateDiffDag {
       final Bytes32 anchorRoot,
       final Set<Bytes32> hotRoots,
       final Consumer<StateDiffPruneReport> progress) {
-    rebuildAnchorFromSnapshot(new CommittedNodeReader(dao), anchorRoot);
+    // Protect every hash needed during replay, including those only used by intermediate states.
+    final Set<Bytes32> anchorSupernodes = new HashSet<>();
+    final SupernodeSource source =
+        hashes -> {
+          anchorSupernodes.addAll(hashes);
+          return dao.getStateSupernodes(hashes);
+        };
+    rebuildAnchorFromSnapshot(new CommittedNodeReader(dao, source), anchorRoot);
 
     final Map<Bytes32, Bytes> nodes;
     final Set<Bytes32> retained;
@@ -534,7 +542,7 @@ public class StateDiffDag {
             deletedNodes++;
           }
         }
-        transaction.flushToUpdater();
+        transaction.flushToUpdater(anchorSupernodes);
         updater.commit();
         transaction.publishAfterCommit();
       }
@@ -1062,7 +1070,12 @@ public class StateDiffDag {
     }
   }
 
-  private record CommittedNodeReader(KvStoreCombinedDao dao) implements NodeReader {
+  private record CommittedNodeReader(KvStoreCombinedDao dao, SupernodeSource source)
+      implements NodeReader {
+
+    private CommittedNodeReader(final KvStoreCombinedDao dao) {
+      this(dao, dao::getStateSupernodes);
+    }
 
     @Override
     public Optional<Bytes> getEncodedMeta(final Bytes32 blockRoot) {
@@ -1076,7 +1089,7 @@ public class StateDiffDag {
 
     @Override
     public Map<Bytes32, Bytes> loadAll(final Collection<Bytes32> hashes) {
-      return dao.getStateSupernodes(hashes);
+      return source.loadAll(hashes);
     }
   }
 }
