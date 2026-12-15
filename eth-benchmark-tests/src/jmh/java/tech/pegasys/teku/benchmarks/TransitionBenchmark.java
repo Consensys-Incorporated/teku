@@ -14,6 +14,7 @@
 package tech.pegasys.teku.benchmarks;
 
 import static org.mockito.Mockito.mock;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.Iterator;
 import java.util.List;
@@ -99,6 +100,7 @@ public abstract class TransitionBenchmark {
     ForkChoice forkChoice =
         new ForkChoice(
             spec,
+            storeTimeProvider(recentChainData),
             new InlineEventThread(),
             recentChainData,
             new NoopForkChoiceNotifier(),

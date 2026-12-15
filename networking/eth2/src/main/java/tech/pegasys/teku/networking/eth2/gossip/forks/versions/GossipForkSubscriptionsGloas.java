@@ -19,6 +19,7 @@ import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
+import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.networking.eth2.gossip.ExecutionPayloadBidGossipManager;
 import tech.pegasys.teku.networking.eth2.gossip.ExecutionPayloadGossipManager;
 import tech.pegasys.teku.networking.eth2.gossip.PayloadAttestationMessageGossipManager;
@@ -65,6 +66,7 @@ public class GossipForkSubscriptionsGloas extends GossipForkSubscriptionsFulu {
   public GossipForkSubscriptionsGloas(
       final Fork fork,
       final Spec spec,
+      final TimeProvider timeProvider,
       final AsyncRunner asyncRunner,
       final MetricsSystem metricsSystem,
       final DiscoveryNetwork<?> discoveryNetwork,
@@ -101,6 +103,7 @@ public class GossipForkSubscriptionsGloas extends GossipForkSubscriptionsFulu {
     super(
         fork,
         spec,
+        timeProvider,
         asyncRunner,
         metricsSystem,
         discoveryNetwork,

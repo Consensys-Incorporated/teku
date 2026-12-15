@@ -939,14 +939,18 @@ public abstract class RecentChainData
         .orElse(Collections.emptyList());
   }
 
-  public ForkChoiceNode getProposerHead(final ForkChoiceNode headRoot, final UInt64 slot) {
-    return spec.atSlot(slot).getForkChoiceUtil().getProposerHead(this, headRoot, slot);
+  public ForkChoiceNode getProposerHead(
+      final ForkChoiceNode headRoot, final UInt64 slot, final UInt64 currentTimeMillis) {
+    return spec.atSlot(slot)
+        .getForkChoiceUtil()
+        .getProposerHead(this, headRoot, slot, currentTimeMillis);
   }
 
-  public boolean shouldOverrideForkChoiceUpdate(final Bytes32 headRoot, final UInt64 headSlot) {
+  public boolean shouldOverrideForkChoiceUpdate(
+      final Bytes32 headRoot, final UInt64 headSlot, final UInt64 currentTimeMillis) {
     return spec.atSlot(headSlot)
         .getForkChoiceUtil()
-        .shouldOverrideForkChoiceUpdate(this, headRoot, headSlot);
+        .shouldOverrideForkChoiceUpdate(this, headRoot, headSlot, currentTimeMillis);
   }
 
   @Override
