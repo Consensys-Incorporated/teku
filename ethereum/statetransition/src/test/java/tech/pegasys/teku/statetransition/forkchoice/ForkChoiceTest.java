@@ -3172,6 +3172,146 @@ class ForkChoiceTest {
         .contains(false);
   }
 
+  /**
+   * Blocks dropped from fork choice because the execution layer invalidated the payload they build
+   * on must still lose their hot rows at finalization, or the restart has rows without a parent.
+   */
+  @Test
+  void onForkChoiceUpdatedResult_gloasShouldPruneBlocksBuiltOnInvalidatedPayloadAtFinalization() {
+    setupWithSpec(
+        TestSpecFactory.createMinimalGloas(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+
+    final SignedBlockAndState grandparent = chainBuilder.generateBlockAtSlot(ONE);
+    importBlock(grandparent);
+    importPayload(grandparent);
+    final ChainBuilder canonicalChain = chainBuilder.fork();
+
+    // The execution layer is syncing: the parent's payload is imported optimistically and blocks
+    // building on FULL(parent) are imported before the verdict. The last one sits above the slot
+    // finalized below, so it is only pruned because its parent is.
+    final SignedBlockAndState parent = chainBuilder.generateBlockAtSlot(2);
+    importBlock(parent);
+    final SignedExecutionPayloadEnvelope parentPayload = importPayloadOptimistically(parent);
+    final SignedBlockAndState child1 = chainBuilder.fork().generateBlockAtSlot(3);
+    final SignedBlockAndState child2 = chainBuilder.fork().generateBlockAtSlot(4);
+    final SignedBlockAndState child3 = chainBuilder.fork().generateBlockAtSlot(20);
+    for (final SignedBlockAndState child : List.of(child1, child2, child3)) {
+      assertThat(getExecutionPayloadBidParentBlockHash(child))
+          .isEqualTo(parentPayload.getMessage().getPayload().getBlockHash());
+      importBlock(child);
+    }
+
+    // The execution layer catches up and answers INVALID for the parent's payload
+    invalidateExecutionPayload(parent, parentPayload);
+    assertThat(recentChainData.containsBlock(parent.getRoot())).isTrue();
+    assertThat(recentChainData.containsBlock(child1.getRoot())).isFalse();
+    assertThat(recentChainData.containsBlock(child2.getRoot())).isFalse();
+    assertThat(recentChainData.containsBlock(child3.getRoot())).isFalse();
+
+    // The canonical chain never included the parent, and finality moves past it
+    saveCanonicalBlocks(storageSystem, canonicalChain, 5, 25);
+    finalizeCheckpoint(storageSystem, canonicalChain.getCurrentCheckpointForEpoch(2));
+    assertThat(recentChainData.getFinalizedEpoch()).isEqualTo(UInt64.valueOf(2));
+    assertThat(canonicalChain.getCurrentCheckpointForEpoch(2).getEpochStartSlot(spec))
+        .isLessThan(child3.getSlot());
+
+    assertThat(storageSystem.database().getHotBlock(parent.getRoot())).isEmpty();
+    assertThat(storageSystem.database().getHotBlock(child1.getRoot())).isEmpty();
+    assertThat(storageSystem.database().getHotBlock(child2.getRoot())).isEmpty();
+    assertThat(storageSystem.database().getHotBlock(child3.getRoot())).isEmpty();
+
+    storageSystem.restarted();
+  }
+
+  /**
+   * Blocks pruned at one finalization stay in the protoarray until it is compacted. The next
+   * finalization must not prune them again: they are no longer finalized in that update, so their
+   * finalized payload envelope would be deleted as non-canonical.
+   */
+  @Test
+  void finalization_shouldKeepFinalizedPayloadEnvelopeWhenFinalizingAgainBeforeCompaction() {
+    setupWithSpec(
+        TestSpecFactory.createMinimalGloas(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+    recentChainData.getUpdatableForkChoiceStrategy().orElseThrow().setPruneThreshold(10_000);
+
+    saveCanonicalBlocks(storageSystem, chainBuilder, 1, 33);
+    final SignedBlockAndState finalizedFirst = chainBuilder.getBlockAndStateAtSlot(10);
+    finalizeCheckpoint(storageSystem, chainBuilder.getCurrentCheckpointForEpoch(2));
+    assertThat(storageSystem.database().getHotBlock(finalizedFirst.getRoot())).isEmpty();
+    assertThat(
+            storageSystem.database().getBlindedExecutionPayloadEnvelope(finalizedFirst.getRoot()))
+        .isPresent();
+
+    finalizeCheckpoint(storageSystem, chainBuilder.getCurrentCheckpointForEpoch(3));
+    assertThat(recentChainData.getFinalizedEpoch()).isEqualTo(UInt64.valueOf(3));
+
+    assertThat(
+            storageSystem.database().getBlindedExecutionPayloadEnvelope(finalizedFirst.getRoot()))
+        .isPresent();
+  }
+
+  /**
+   * A database written before finalization pruned such blocks can already hold hot rows whose
+   * parent row is gone. The node must still start, and finalization must prune them afterwards.
+   */
+  @Test
+  void restart_gloasShouldRebuildAndPruneHotBlocksWhoseParentIsNotInTheDatabase() {
+    setupWithSpec(
+        TestSpecFactory.createMinimalGloas(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+
+    final SignedBlockAndState grandparent = chainBuilder.generateBlockAtSlot(ONE);
+    importBlock(grandparent);
+    importPayload(grandparent);
+    final ChainBuilder canonicalChain = chainBuilder.fork();
+
+    final SignedBlockAndState parent = chainBuilder.generateBlockAtSlot(2);
+    importBlock(parent);
+    importPayload(parent);
+    final SignedBlockAndState child1 = chainBuilder.fork().generateBlockAtSlot(3);
+    final SignedBlockAndState child2 = chainBuilder.fork().generateBlockAtSlot(4);
+    importBlock(child1);
+    importBlock(child2);
+    saveCanonicalBlocks(storageSystem, canonicalChain, 5, 10);
+
+    // As left behind by finalization before it pruned these blocks: the parent's row is gone, its
+    // children's rows are not
+    storageSystem.database().deleteHotBlocks(Set.of(parent.getRoot()));
+
+    final StorageSystem restarted = storageSystem.restarted();
+    assertThat(restarted.recentChainData().containsBlock(child1.getRoot())).isTrue();
+    assertThat(restarted.recentChainData().containsBlock(child2.getRoot())).isTrue();
+
+    saveCanonicalBlocks(restarted, canonicalChain, 11, 25);
+    finalizeCheckpoint(restarted, canonicalChain.getCurrentCheckpointForEpoch(2));
+
+    assertThat(restarted.database().getHotBlock(child1.getRoot())).isEmpty();
+    assertThat(restarted.database().getHotBlock(child2.getRoot())).isEmpty();
+    restarted.restarted();
+  }
+
+  private void finalizeCheckpoint(final StorageSystem storage, final Checkpoint checkpoint) {
+    final StoreTransaction tx = storage.recentChainData().startStoreTransaction();
+    tx.setFinalizedCheckpoint(checkpoint, false);
+    assertThat(tx.commit()).isCompleted();
+  }
+
+  private void saveCanonicalBlocks(
+      final StorageSystem storage,
+      final ChainBuilder canonicalChain,
+      final long fromSlot,
+      final long toSlot) {
+    for (long slot = fromSlot; slot <= toSlot; slot++) {
+      final SignedBlockAndState block = canonicalChain.generateBlockAtSlot(slot);
+      storage.chainUpdater().saveBlock(block);
+      storage
+          .chainUpdater()
+          .saveExecutionPayload(canonicalChain.getExecutionPayload(block.getRoot()).orElseThrow());
+    }
+  }
+
   private PayloadStatus invalidWithLatestValidPayloadOf(final SignedBlockAndState block) {
     final Bytes32 latestValidHash =
         chainBuilder
