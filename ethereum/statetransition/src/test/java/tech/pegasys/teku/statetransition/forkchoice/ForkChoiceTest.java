@@ -363,16 +363,63 @@ class ForkChoiceTest {
   }
 
   @Test
-  void onTick_shouldNotSendForkChoiceUpdatedWhenFastConfirmationDisabled() {
-    // With FCR disabled, the slot tick does not process the head or send an fcU (master behaviour);
-    // the FCR path — which sends the fcU after on_fast_confirmation — is only taken when enabled.
+  void onTick_shouldProcessHeadAtSlotStartWhenFastConfirmationDisabled() {
+    final UInt64 lastProcessHeadSlot = forkChoice.getLastProcessHeadSlot();
     final UInt64 nextSlot = recentChainData.getCurrentSlot().orElseThrow().plus(ONE);
 
+    tickToSlot(nextSlot);
+
+    verify(forkChoiceNotifier).onForkChoiceUpdated(any(), eq(Optional.empty()));
+    // The slot-start run must not count as the slot's fork choice, so it still runs again when
+    // attestations are due.
+    assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(lastProcessHeadSlot);
+  }
+
+  @Test
+  void onTick_shouldNotProcessHeadWithinSlot() {
+    final UInt64 currentSlot = recentChainData.getCurrentSlot().orElseThrow();
+
     forkChoice.onTick(
-        spec.computeTimeMillisAtSlot(nextSlot, recentChainData.getGenesisTimeMillis()),
+        spec.computeTimeMillisAtSlot(currentSlot, recentChainData.getGenesisTimeMillis())
+            .plus(1000),
         Optional.empty());
 
     verify(forkChoiceNotifier, never()).onForkChoiceUpdated(any(), any());
+  }
+
+  @Test
+  void onTick_shouldSwitchHeadAtSlotStartWhenBoostedBlockLosesOnVotes() {
+    // Two blocks for slot 1: the first one imported is timely and gets the proposer boost, while
+    // the other gets a vote during slot 1 that is deferred until the start of slot 2.
+    final ChainBuilder forkChain = chainBuilder.fork();
+    final SignedBlockAndState boostedBlock = chainBuilder.generateBlockAtSlot(ONE);
+    final SignedBlockAndState votedBlock =
+        forkChain.generateBlockAtSlot(
+            ONE,
+            BlockOptions.create()
+                .setEth1Data(new Eth1Data(Bytes32.ZERO, UInt64.valueOf(6), Bytes32.ZERO)));
+
+    importBlock(boostedBlock);
+    importBlock(votedBlock);
+    assertThat(recentChainData.getStore().getProposerBoostRoot()).contains(boostedBlock.getRoot());
+
+    // Fork choice when attestations are due in slot 1 follows the proposer boost
+    processHead(ONE);
+    assertThat(recentChainData.getBestBlockRoot()).contains(boostedBlock.getRoot());
+
+    final Attestation attestation =
+        forkChain.streamValidAttestationsWithTargetBlock(votedBlock).findFirst().orElseThrow();
+    assertThat(forkChoice.onAttestation(ValidatableAttestation.from(spec, attestation)))
+        .isCompletedWithValue(AttestationProcessingResult.DEFER_FOR_FORK_CHOICE);
+    assertThat(recentChainData.getBestBlockRoot()).contains(boostedBlock.getRoot());
+
+    // At the start of slot 2 the boost expires and the deferred vote applies, so the head switches
+    // without waiting for attestation due or for the next block.
+    tickToSlot(UInt64.valueOf(2));
+
+    assertThat(recentChainData.getStore().getProposerBoostRoot()).isEmpty();
+    assertThat(recentChainData.getBestBlockRoot()).contains(votedBlock.getRoot());
+    assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(ONE);
   }
 
   @Test

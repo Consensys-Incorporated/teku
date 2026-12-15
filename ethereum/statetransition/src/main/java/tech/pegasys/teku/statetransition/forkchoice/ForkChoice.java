@@ -566,9 +566,11 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     final UInt64 currentSlot = spec.getCurrentSlot(store);
     if (currentSlot.isGreaterThan(slotAtStartOfTick)) {
       final SafeFuture<Void> deferredAttestationsFuture = applyDeferredAttestations(currentSlot);
-      // When fast confirmation is disabled this is exactly the master behaviour. When enabled, the
-      // slot-start work runs entirely off the fork-choice thread (on the fast confirmation runner)
-      // with no blocking join; it never gates tick processing.
+      // The slot boundary expires the previous slot's proposer boost and makes the previous slot's
+      // votes applicable, either of which can change the head, so recompute it now rather than
+      // waiting for attestation due. When fast confirmation is enabled, the slot-start work runs
+      // entirely off the fork-choice thread (on the fast confirmation runner) with no blocking
+      // join; it never gates tick processing.
       if (fastConfirmationTracker.isEnabled()) {
         forkChoiceFastConfirmation.processForSlot(
             currentSlot,
@@ -576,7 +578,11 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
             this::processHeadWithoutForkChoiceUpdate,
             this::notifyForkChoiceUpdatedForFastConfirmation);
       } else {
-        deferredAttestationsFuture.finishStackTrace();
+        // No node slot is passed so lastProcessHeadSlot is left alone and fork choice still runs
+        // again at attestation due, picking up votes that arrive after the slot starts.
+        deferredAttestationsFuture
+            .thenCompose(__ -> processHead())
+            .finish(error -> LOG.error("Fork choice updating head at slot start failed", error));
       }
     }
     performanceRecord.ifPresent(TickProcessingPerformance::deferredAttestationsApplied);
