@@ -3,7 +3,11 @@
 # validators 0-31 and the other client with validators 32-63, from one ERC-8517 mnemonic, mainnet
 # preset, every fork at genesis.
 #
-# Usage: [PEER=prysm|lodestar] run.sh up | down | status
+# Usage: [PEER=prysm|lodestar] [SLOT_MS=4000] [GENESIS_DELAY=120] run.sh up | down | status
+#
+# Mainnet slots take 12 s, so the first finality (epoch 2) comes about 26 minutes after genesis.
+# SLOT_MS shortens the slot: 4000 finalizes in about 9. The minimal preset would be faster, but
+# Lodestar's minimal MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK is 32, not the spec's 16.
 #
 # Needs build/install/teku (./gradlew installDist) and local/teku:develop (./gradlew localDocker).
 # Lodestar has no published image of its pq-orbit branch: build one and pass it as LODESTAR.
@@ -20,6 +24,7 @@ TEKU=${TEKU:-local/teku:develop}
 PEER=${PEER:-prysm}
 VALIDATORS=64
 GENESIS_DELAY=${GENESIS_DELAY:-300}
+SLOT_MS=${SLOT_MS:-12000}
 # the default ethereum-package mnemonic
 MNEMONIC="giant issue aisle success illegal bike spike question tent bar rely arctic volcano long crawl hungry vocal artwork sniff fantasy very lucky have athlete"
 # the ranges Teku builds devnet keys over (PqDerivedKeys)
@@ -36,10 +41,11 @@ network_files() {
   echo "$MNEMONIC" > "$NET/mnemonic.txt"
   openssl rand -hex 32 > "$NET/jwt.hex"
   # Teku's mainnet config with every fork at epoch 0, distinct fork versions and chain 3151908
-  python3 - "$REPO/ethereum/spec/src/main/resources/tech/pegasys/teku/spec/config/configs/mainnet.yaml" "$NET" <<'EOF'
+  python3 - "$REPO/ethereum/spec/src/main/resources/tech/pegasys/teku/spec/config/configs/mainnet.yaml" "$NET" "$SLOT_MS" <<'EOF'
 import re, sys
 s = open(sys.argv[1]).read()
 values = {
+    "SLOT_DURATION_MS": sys.argv[3],
     "CONFIG_NAME": "'pq-orbit-interop'", "TERMINAL_TOTAL_DIFFICULTY": "0",
     "MIN_GENESIS_ACTIVE_VALIDATOR_COUNT": "64", "MIN_GENESIS_TIME": "0", "GENESIS_DELAY": "0",
     "GENESIS_FORK_VERSION": "0x10000038", "DEPOSIT_CHAIN_ID": "3151908",
