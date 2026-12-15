@@ -24,6 +24,11 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
  * pointers, a reconstruction of the finalized anchor state, and the stored nodes that nothing
  * retains.
  *
+ * <p>References are recounted only from payloads that decode and belong to a node. Those held by a
+ * corrupt node, a node without a payload or a leftover value without metadata are missing from the
+ * recount, so each shows in {@link #refCountMismatches} with the stored count above the recount,
+ * and a supernode only they held shows as unreferenced.
+ *
  * @param nodeCount the number of stored nodes, those with metadata
  * @param supernodeCount the number of stored supernodes (their SSZ)
  * @param refCountMismatches supernodes whose stored reference count differs from the number of
@@ -39,10 +44,8 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
  *     reconstruction also fails when the anchor's state is built from one of these
  * @param nodesWithMissingParent nodes, other than snapshots, whose parent node is not stored
  * @param corruptNodes nodes whose metadata or payload cannot be decoded, with the reason; their
- *     references and parents are not counted. The references such a node still holds are not
- *     recounted, so each count it holds appears in {@link #refCountMismatches} with the stored
- *     count above the recount, and a supernode only it held appears as unreferenced. A node whose
- *     payload is missing is not among them: see {@link NodeValueProblem.Kind#NO_PAYLOAD}
+ *     references and parents are not counted. A node whose payload is missing is not among them:
+ *     see {@link NodeValueProblem.Kind#NO_PAYLOAD}
  * @param anchorRoot the root of the finalized checkpoint, empty when the database has none
  * @param anchorChainLength the number of nodes in the anchor's reconstruction chain, 0 when the
  *     chain cannot be loaded
@@ -133,31 +136,16 @@ public record StateDiffVerificationReport(
   public record NodeValueProblem(Bytes32 root, NodeValueProblem.Kind kind) {
 
     public enum Kind {
-      /**
-       * The node's metadata is stored, decodable or not, and its payload is not. The references the
-       * node still holds are not recounted, so each count it holds appears in {@link
-       * StateDiffVerificationReport#refCountMismatches} with the stored count above the recount,
-       * and a supernode only it held appears as unreferenced.
-       */
+      /** The node's metadata is stored, decodable or not, and its payload is not. */
       NO_PAYLOAD,
       /**
        * The node's metadata is stored and its reference list is not; an empty list value counts as
        * stored.
        */
       NO_REFS,
-      /**
-       * A payload is stored under a root without metadata. Such a leftover is no node: the
-       * references it still holds are not recounted, so each count it holds appears in {@link
-       * StateDiffVerificationReport#refCountMismatches} with the stored count above the recount,
-       * and a supernode only it held appears as unreferenced.
-       */
+      /** A payload is stored under a root without metadata. Such a leftover is no node. */
       PAYLOAD_WITHOUT_METADATA,
-      /**
-       * A reference list is stored under a root without metadata. Such a leftover is no node: the
-       * references it still holds are not recounted, so each count it holds appears in {@link
-       * StateDiffVerificationReport#refCountMismatches} with the stored count above the recount,
-       * and a supernode only it held appears as unreferenced.
-       */
+      /** A reference list is stored under a root without metadata. Such a leftover is no node. */
       REFS_WITHOUT_METADATA,
       /** The reference list does not match the checksum its decodable metadata records. */
       REFS_CHECKSUM_MISMATCH,

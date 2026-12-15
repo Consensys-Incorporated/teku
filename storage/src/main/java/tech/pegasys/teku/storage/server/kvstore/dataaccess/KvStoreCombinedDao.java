@@ -412,18 +412,15 @@ public interface KvStoreCombinedDao extends AutoCloseable {
     // State diff storage requires a V6 database: the defaults below serve the V4 adapter
 
     /**
-     * Puts the three values of the state diff DAG node of {@code blockRoot}, its metadata, its
-     * payload and its reference list, each over its key, together in this one transaction.
+     * Puts the metadata, payload and reference list of the state diff DAG node of {@code
+     * blockRoot}.
      */
     default void putStateDiffNode(
         final Bytes32 blockRoot, final Bytes meta, final Bytes payload, final Bytes refs) {
       throw stateDiffStorageUnsupported();
     }
 
-    /**
-     * Deletes the three values of the state diff DAG node of {@code blockRoot}, its metadata, its
-     * payload and its reference list, together in this one transaction.
-     */
+    /** Deletes all three values of the state diff DAG node of {@code blockRoot}. */
     default void deleteStateDiffNode(final Bytes32 blockRoot) {
       throw stateDiffStorageUnsupported();
     }

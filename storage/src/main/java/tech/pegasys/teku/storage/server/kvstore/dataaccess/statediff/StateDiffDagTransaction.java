@@ -44,31 +44,20 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffMe
 /**
  * The state diff DAG changes made within one {@link KvStoreCombinedDao.HotUpdater} transaction.
  *
- * <p>A node is written as three values, its metadata, its payload and its reference list, and
- * deleted as three. Node writes and deletions go to the updater immediately and are mirrored in
- * memory, so later operations of the same transaction see them, for each of the three values,
- * although the DAO only reads committed data. Supernode reference count changes are accumulated in
- * memory per hash.
+ * <p>Node writes and deletions go to the updater immediately and are mirrored in memory, so later
+ * operations of the same transaction see them although the DAO only reads committed data. Supernode
+ * reference count changes are accumulated per hash: a node references each distinct supernode hash
+ * of its payload once, so a supernode's count is the number of stored nodes whose payload
+ * references it.
  *
- * <p>The transaction ends in two phases around the commit of the updater, which its caller owns:
+ * <p>The caller owns the commit. It calls {@link #flushToUpdater()}, commits the updater and, only
+ * once that commit has succeeded, calls {@link #publishAfterCommit()}, which makes the base cache
+ * entries and the metrics of this transaction visible outside it.
  *
- * <ol>
- *   <li>{@link #flushToUpdater()} stages the remaining changes, the supernode reference counts, in
- *       the updater. Nothing is durable yet.
- *   <li>The caller commits the updater.
- *   <li>Only once that commit has succeeded, the caller calls {@link #publishAfterCommit()}, which
- *       makes the transaction's outcomes visible outside it: the base cache entries of the nodes it
- *       wrote, and the metrics of its node writes and deletions and supernode changes.
- * </ol>
- *
- * <p>If any operation, {@link #flushToUpdater()} included, throws, or the commit of the updater
- * fails, the updater holds a change set that must be discarded (closed without committing),
- * together with this transaction: its writes, deletions and outcomes are then dropped unpublished.
- * A discarded transaction does not undo what reading had already done: base cache hits and misses,
- * reconstruction failures, and the base cache entry of a stored node reconstructed as a diff base.
- *
- * <p>A node references each distinct supernode hash of its payload once, so a supernode's count is
- * the number of stored nodes whose payload references it.
+ * <p>If any operation, {@link #flushToUpdater()} included, throws, or the commit fails, the updater
+ * must be closed without committing and this transaction discarded with it. That does not undo what
+ * reading had already done: base cache hits and misses, reconstruction failures, and the base cache
+ * entry of a stored node reconstructed as a diff base.
  */
 public class StateDiffDagTransaction {
 
@@ -92,11 +81,7 @@ public class StateDiffDagTransaction {
    */
   private final Map<Bytes32, Optional<Bytes>> committedMeta = new HashMap<>();
 
-  /**
-   * Metadata decoded in this transaction, absent ones included. When this transaction writes a
-   * node, its entry is replaced by the metadata written; when it deletes one, its entry is dropped,
-   * so the next read finds the node absent.
-   */
+  /** Metadata decoded in this transaction, absent ones included. */
   private final Map<Bytes32, Optional<StateDiffNodeMeta>> decodedMeta = new HashMap<>();
 
   /** SSZ of the supernodes referenced by nodes written in this transaction. */
@@ -114,12 +99,9 @@ public class StateDiffDagTransaction {
   private final Set<Bytes32> releasedFromStoredNodes = new HashSet<>();
 
   /**
-   * Nodes written in this transaction by root, in the order of their writes. A root is written at
-   * most once: a node that exists is not written again, and one this transaction deleted cannot be.
-   * Their state trees are visible within the transaction only, as the diff bases of its later nodes
-   * and the start of the reconstructions through them. Their base cache entries and metrics are
-   * published by {@link #publishAfterCommit()}, so a transaction whose updater is not committed
-   * neither caches nor counts them.
+   * Nodes written in this transaction by root, in the order of their writes. Until {@link
+   * #publishAfterCommit}, their state trees are visible within the transaction only, as diff bases
+   * of its later nodes and starts of reconstructions.
    */
   private final Map<Bytes32, WrittenNode> writtenNodes = new LinkedHashMap<>();
 
@@ -280,7 +262,6 @@ public class StateDiffDagTransaction {
         "Cannot write state diff node %s: this transaction has deleted it, and a delete and a put"
             + " of one key in one batch are refused",
         blockRoot);
-    // A node that exists is left as it is: nothing of it changes, nothing is counted
     if (hasNode(blockRoot)) {
       try {
         reader.getMeta(blockRoot);
@@ -377,10 +358,9 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Deletes the node of {@code blockRoot} as {@link #deleteExistingNode} does, by the delete rule
-   * of {@link #checkedReferences}, if it has one: if its metadata exists. Reads its metadata, and
-   * only when that exists its reference list. A root without metadata has no node: nothing else is
-   * read, released or deleted, even when a payload or a reference list is stored under it.
+   * Deletes the node of {@code blockRoot} if it has one, that is if its metadata exists. Without
+   * metadata nothing is read, released or deleted, even when a payload or a reference list is
+   * stored under the root.
    *
    * @return whether a node was deleted
    * @throws DatabaseInconsistencyException as {@link #checkedReferences} does
@@ -395,14 +375,11 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Deletes the three values of the node of {@code blockRoot}, which exists as this transaction
-   * sees it, releasing one reference of each hash of its reference list, as checked by {@link
-   * #checkedReferences}, the delete rule. Every path that deletes a node comes here.
+   * Deletes the node of {@code blockRoot}, which exists as this transaction sees it, releasing its
+   * references. Every path that deletes a node comes here.
    *
-   * <p>A node this transaction wrote can be deleted too: its puts are followed by deletes of the
-   * same keys, which every store resolves as deleted, and the references it added are released, so
-   * a supernode only it referenced is never stored. A node this transaction deleted cannot be
-   * written again in it.
+   * <p>A node this transaction wrote can be deleted too: every store resolves a put followed by a
+   * delete of the same key as deleted, and a supernode only that node referenced is never stored.
    *
    * @throws DatabaseInconsistencyException as {@link #checkedReferences} does, before anything of
    *     the node is released or deleted
@@ -414,13 +391,6 @@ public class StateDiffDagTransaction {
     deletedNodes++;
   }
 
-  /**
-   * Releases one reference of each supernode hash of the node of {@code blockRoot}, which exists as
-   * this transaction sees it, as {@link #checkedReferences} gives them.
-   *
-   * @throws DatabaseInconsistencyException as {@link #checkedReferences} does, before anything is
-   *     released
-   */
   private void releaseReferences(final Bytes32 blockRoot) {
     final List<Bytes32> hashes = checkedReferences(blockRoot);
     // A node this transaction has not changed is the one stored before it
@@ -432,18 +402,15 @@ public class StateDiffDagTransaction {
 
   /**
    * The delete rule: the supernode hashes the node of {@code blockRoot}, which exists as this
-   * transaction sees it, holds one reference each, as every path that deletes a node releases them.
-   * Its metadata must decode, and its reference list must be present, a whole number of 32-byte
-   * hashes, and match the checksum of the metadata. Reads the metadata, unless this transaction has
-   * read it already, and the reference list; never the payload.
+   * transaction sees it, holds one reference each. Reads its metadata and its reference list, never
+   * its payload.
    *
-   * <p>A node that fails any of these checks is a confirmed inconsistency of the stored data: which
-   * references it holds cannot be told without guessing from damaged values, so the write that
-   * meets it stops rather than releasing or deleting anything of it.
+   * <p>When the two do not check out, which references the node holds cannot be told without
+   * guessing from damaged values, so the write stops rather than releasing or deleting anything of
+   * it.
    *
-   * @throws DatabaseInconsistencyException naming the node, the failed check and {@code
-   *     verify-state-diffs}, when its metadata cannot be decoded, or its reference list is missing,
-   *     malformed, or fails the checksum of its metadata. Nothing has been released or deleted
+   * @throws DatabaseInconsistencyException when the metadata cannot be decoded, or the reference
+   *     list is missing, malformed, or fails the checksum of the metadata
    */
   private List<Bytes32> checkedReferences(final Bytes32 blockRoot) {
     final StateDiffNodeMeta meta;
@@ -478,7 +445,6 @@ public class StateDiffDagTransaction {
     return StateDiffNodeRefs.hashes(refs.get());
   }
 
-  /** The failure of the delete rule for the node of {@code blockRoot}, as {@code check} says. */
   private static DatabaseInconsistencyException refuseDelete(
       final Bytes32 blockRoot, final String check, final Throwable cause) {
     return new DatabaseInconsistencyException(
@@ -492,44 +458,24 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Stages the remaining changes of this transaction in the updater, which is not committed, so
-   * nothing is durable yet: inserts the SSZ of supernodes gaining their first reference, updates
-   * counts, and deletes supernodes whose count reaches zero. Every count change is checked before
-   * any is staged. Ends the changes of this transaction: once called, whether or not it succeeds,
-   * no operation changing the transaction is accepted and it cannot be called again.
+   * Stages the supernode changes of this transaction in the updater, without committing it: inserts
+   * the SSZ of supernodes gaining their first reference, updates counts, and deletes supernodes
+   * whose count reaches zero. Every change is checked before any is staged. No operation changing
+   * the transaction is accepted afterwards, whether or not the flush succeeds.
    *
-   * <p>It reads the counts of the supernodes whose count changes, and no other; the checks below
-   * add no read. Each of these finds the stored counts inconsistent and fails the flush:
-   *
-   * <ul>
-   *   <li>A net release of a supernode whose count is missing.
-   *   <li>A supernode whose stored count is 0, whatever the sign of its net change: a count that
-   *       reaches zero is deleted together with the supernode's bytes, so a stored 0 says nothing
-   *       about how many nodes reference the supernode. A net release from a stored 0 fails this
-   *       check, not the next one.
-   *   <li>A net release that would take a supernode's count below zero.
-   *   <li>A supernode whose count is missing although this transaction released a reference to it
-   *       from a node stored before the transaction: a stored node had its counts stored with it,
-   *       so the count was lost, and treating the supernode as new would count only this
-   *       transaction's references. This holds at a positive net change too, as when one stored
-   *       node referencing the supernode is deleted and two new ones reference it.
-   * </ul>
-   *
-   * <p>Two cases of a damaged count stay undetected, since telling them needs a read the flush does
-   * not make:
+   * <p>Only the counts that change are read, so two cases of a damaged count stay undetected:
    *
    * <ul>
    *   <li>A net change of 0: the count is not read, so a lost count stays lost and a stored 0 stays
    *       stored.
-   *   <li>A positive net change with no release from a node stored before the transaction: the
-   *       supernode is taken as new, its bytes are put again and its count is created from this
-   *       transaction's references alone. A lost count cannot be told from a new supernode without
-   *       reading its bytes.
+   *   <li>A positive net change with no release from a node stored before the transaction: a lost
+   *       count cannot be told from a new supernode without reading its bytes, so the count is
+   *       created from this transaction's references alone.
    * </ul>
    *
-   * @throws DatabaseInconsistencyException naming the supernode, the failed check and {@code
-   *     verify-state-diffs}, when the stored counts fail a check above; nothing is staged, and the
-   *     transaction can be neither flushed again nor published
+   * @throws DatabaseInconsistencyException when a count that changes is stored as 0, would go below
+   *     zero, or is missing although a node stored before this transaction held a reference;
+   *     nothing is staged
    * @throws IllegalStateException when this transaction was flushed already
    */
   public void flushToUpdater() {
@@ -605,10 +551,8 @@ public class StateDiffDagTransaction {
   }
 
   /**
-   * Publishes the outcomes of this transaction once the caller has committed its updater: puts the
-   * nodes it wrote, unless it deleted them afterwards, in the base cache and counts its node writes
-   * and deletions and supernode changes. Must not be called when the commit failed or was not made,
-   * as from a {@code finally} block: the outcomes are then dropped with the transaction.
+   * Publishes the outcomes of this transaction, its base cache entries and its metrics. Must only
+   * be called once the commit of the updater has succeeded, so never from a {@code finally} block.
    *
    * @throws IllegalStateException unless this transaction was flushed successfully and not
    *     published yet
@@ -674,10 +618,7 @@ public class StateDiffDagTransaction {
         phase.description);
   }
 
-  /**
-   * Puts the three values of a node, each over its key. The caller has checked that this
-   * transaction has not deleted that node.
-   */
+  /** The caller has checked that this transaction has not deleted the node. */
   private void putNode(final Bytes32 blockRoot, final NodeValues values) {
     setNode(blockRoot, Optional.of(values));
     updater.putStateDiffNode(blockRoot, values.meta(), values.payload(), values.refs());
@@ -713,12 +654,9 @@ public class StateDiffDagTransaction {
    * Walks parent pointers from {@code prev} (inclusive) to the first node that can be the diff base
    * of a node at {@code level}: a snapshot or a node of that level or a coarser one.
    *
-   * <p>Parent pointers, not previous-node pointers: a parent is the nearest earlier node at least
-   * as coarse as its child, so the parent chain skips only nodes too fine to qualify and reaches
-   * the same nearest qualifying ancestor. It also stays inside reconstruction chains, which
-   * retention keeps, whereas the finer nodes between them are deleted and would dead-end a
-   * previous-node walk. The walk ends at a snapshot, which always qualifies, so it fails only on a
-   * missing parent node. Reads metadata only.
+   * <p>Parent pointers, not previous-node pointers: the parent chain skips only nodes too fine to
+   * qualify, so it reaches the same ancestor, and it stays inside reconstruction chains, which
+   * retention keeps, whereas a previous-node walk would dead-end at a deleted finer node.
    */
   private Optional<ChainLink> resolveParent(final ChainLink prev, final int level) {
     ChainLink link = prev;
@@ -767,17 +705,12 @@ public class StateDiffDagTransaction {
 
   /**
    * Whether {@code blockRoot} has a node as this transaction sees it: whether its metadata exists.
-   * The metadata is read through the transaction, so a later operation of the transaction on that
-   * node does not read it again.
    */
   boolean hasNode(final Bytes32 blockRoot) {
     return reader.getEncodedMeta(blockRoot).isPresent();
   }
 
-  /**
-   * The reference list of the node of {@code blockRoot} as this transaction sees it: the one it
-   * wrote, none for a node it deleted, otherwise the committed one, read each time.
-   */
+  /** The reference list of the node of {@code blockRoot} as this transaction sees it. */
   Optional<Bytes> getRefs(final Bytes32 blockRoot) {
     final Optional<NodeValues> changed = changedNodes.get(blockRoot);
     if (changed != null) {
@@ -811,8 +744,6 @@ public class StateDiffDagTransaction {
 
   /** The three values of a node as written. */
   private record NodeValues(Bytes meta, Bytes payload, Bytes refs) {
-
-    /** The bytes of the three values together. */
     int size() {
       return meta.size() + payload.size() + refs.size();
     }

@@ -86,7 +86,7 @@ public class StateDiffDag {
 
   /**
    * The epoch periods of the diff levels: a snapshot every 256 epochs, then diffs every 64, 16 and
-   * 1 epochs, archive databases included (decision 45).
+   * 1 epochs, archive databases included.
    */
   public static final DiffLevels DEFAULT_LEVELS = DiffLevels.of(List.of(256L, 64L, 16L, 1L));
 
@@ -143,9 +143,8 @@ public class StateDiffDag {
 
   /**
    * Reconstructs the state of the node stored for {@code blockRoot} as {@link
-   * #reconstruct(KvStoreCombinedDao, Bytes32)} does, then puts it in the base cache at the node's
-   * level: the diff base of the next nodes written above it and the start of the reconstructions
-   * whose chain passes through it. For the finalized anchor when the store is loaded.
+   * #reconstruct(KvStoreCombinedDao, Bytes32)} does, then puts it in the base cache. For the
+   * finalized anchor when the store is loaded.
    */
   public Optional<BeaconState> reconstructAndCache(
       final KvStoreCombinedDao dao, final Bytes32 blockRoot) {
@@ -159,14 +158,10 @@ public class StateDiffDag {
 
   /**
    * Reconstructs the state of the node stored for {@code blockRoot} as {@link
-   * #reconstruct(KvStoreCombinedDao, Bytes32)} does, but neither counts nor logs a failure: the
-   * caller reports it with {@link #reportVerificationFailure} or {@link
-   * #reportReconstructionFailure} once it knows the failure stands. For a read that drops a failure
-   * seen while a finalization changed the nodes under it, which is no fault of the stored DAG.
-   *
-   * @return empty when there is no node for {@code blockRoot}
-   * @throws StateDiffVerificationException as {@link #reconstruct(KvStoreCombinedDao, Bytes32)}
-   *     does, uncounted
+   * #reconstruct(KvStoreCombinedDao, Bytes32)} does, but does not count a failure: the caller
+   * reports it with {@link #reportVerificationFailure} or {@link #reportReconstructionFailure} once
+   * it knows the failure stands. For a read that drops a failure seen while a finalization changed
+   * the nodes under it, which is no fault of the stored DAG.
    */
   public Optional<BeaconState> reconstructUnreported(
       final KvStoreCombinedDao dao, final Bytes32 blockRoot) {
@@ -174,18 +169,14 @@ public class StateDiffDag {
         .map(ReconstructedNode::state);
   }
 
-  /**
-   * Counts a failure of {@link #reconstructUnreported} that the caller keeps and raises, as {@link
-   * #reconstruct(KvStoreCombinedDao, Bytes32)} counts its own.
-   */
+  /** Counts a failure of {@link #reconstructUnreported} that the caller raises. */
   public void reportVerificationFailure() {
     metrics.onVerificationFailure();
   }
 
   /**
-   * Counts a failure of {@link #reconstructUnreported} that the caller keeps and answers as no
-   * state, the caller then regenerating the state by replaying blocks, and logs it at ERROR at most
-   * once a minute, with the count of the failures not logged since. Every call is counted.
+   * Counts a failure of {@link #reconstructUnreported} that the caller answers by regenerating the
+   * state from blocks, and logs it at ERROR at most once a minute.
    */
   public void reportReconstructionFailure(
       final Bytes32 blockRoot, final StateDiffVerificationException e) {
@@ -193,7 +184,6 @@ public class StateDiffDag {
     logReconstructionFailure(blockRoot, e);
   }
 
-  /** Logs a reconstruction failure at most once per interval, counting the others. */
   private void logReconstructionFailure(
       final Bytes32 blockRoot, final StateDiffVerificationException e) {
     unloggedReconstructionFailures.incrementAndGet();
@@ -221,24 +211,13 @@ public class StateDiffDag {
   }
 
   /**
-   * Checks the stored DAG: the three values of every node, the supernode references of every stored
-   * node, recounted from its payload, against the stored counts and supernodes, that the content of
-   * every referenced supernode hashes to the hash it is stored under, and that the parent of every
-   * node other than a snapshot is stored; reconstructs the state of the finalized checkpoint, and
-   * lists the nodes outside the reconstruction chains of the nodes {@code retentionSeeds} gives.
-   * Reads every node and supernode, so it is meant for offline use.
-   *
-   * <p>Streams the payload column once, reading the metadata and the reference list of each node by
-   * key while it is visited; then the metadata column, visiting the nodes the payload stream did
-   * not; then the reference list column, of which only the keys are used; then the counts and the
-   * supernode hashes. Each stream is closed before the next opens. The scan reads each payload from
-   * the store once and holds one at a time; the anchor's reconstruction reads the payloads of its
-   * chain again. No reference list is held beyond its node's visit or its stream entry.
+   * Checks the stored DAG, as {@link StateDiffVerificationReport} describes. Reads every node and
+   * supernode, so it is meant for offline use; it holds one payload at a time.
    *
    * @param retentionSeeds the roots of the nodes the finalized retention keeps for themselves,
    *     asked for once, after the scan and the anchor's reconstruction; empty when the retained
-   *     nodes are not defined, and the unretained nodes are then not reported. A seed without a
-   *     node that is not corrupt is ignored
+   *     nodes are not defined, and the unretained nodes are then not reported. Seeds without a
+   *     decodable node are ignored
    */
   public StateDiffVerificationReport verify(
       final KvStoreCombinedDao dao, final Supplier<Optional<Set<Bytes32>>> retentionSeeds) {
@@ -249,15 +228,14 @@ public class StateDiffDag {
       payloads.forEach(entry -> scan.visitPayload(dao, entry.getKey(), entry.getValue()));
     }
     final Set<Bytes32> nodeRoots = scan.nodeRoots;
-    // The nodes whose metadata has no payload. A node already visited is skipped: the first pass
-    // read its metadata by key
+    // The nodes without a payload, which the first pass did not visit
     try (final Stream<ColumnEntry<Bytes32, Bytes>> nodes = dao.streamStateDiffNodeMeta()) {
       nodes
           .filter(entry -> !nodeRoots.contains(entry.getKey()))
           .forEach(entry -> scan.visit(dao, entry.getKey(), entry.getValue(), Optional.empty()));
     }
     final List<NodeValueProblem> nodeValueProblems = scan.nodeValueProblems;
-    // A second read of the reference lists, which are small, for the lists a lost metadata left
+    // The reference lists left by a lost metadata
     try (final Stream<ColumnEntry<Bytes32, Bytes>> refLists = dao.streamStateDiffNodeRefs()) {
       refLists
           .map(ColumnEntry::getKey)
@@ -449,12 +427,10 @@ public class StateDiffDag {
   }
 
   /**
-   * Reconstructs the state of {@code blockRoot}, counting any failure as a verification failure,
-   * also starting from a state tree of {@code knownTrees}, such as one written in the running
-   * transaction, when its node is in the chain. Codec errors in a node's metadata or payload, a
-   * missing payload and a missing supernode are reported as a {@link
-   * StateDiffVerificationException} naming the node, so that one type carries every reason the DAG
-   * cannot serve a state.
+   * Reconstructs the state of {@code blockRoot}, also starting from a state tree of {@code
+   * knownTrees}, such as one written in the running transaction, when its node is in the chain.
+   * Every reason the DAG cannot serve the state is reported as a {@link
+   * StateDiffVerificationException} and counted as a verification failure.
    */
   Optional<BeaconState> reconstruct(
       final NodeReader reader,
@@ -464,11 +440,9 @@ public class StateDiffDag {
   }
 
   /**
-   * Loads the chain of {@code blockRoot} down to its snapshot or to the first link below the node
-   * whose state tree is known, from {@code knownTrees} or the base cache, by metadata alone, then
-   * reads the payloads above it, each once, and applies them. The node's own payload is always
-   * applied, so a read never skips the node it asks for. The state root of the result is checked
-   * against the node's metadata either way. Any failure is counted as a verification failure.
+   * Reconstructs the node of {@code blockRoot} from its snapshot, or from the nearest link below it
+   * whose state tree is in {@code knownTrees} or the base cache. The node's own payload is always
+   * applied, so a read never skips the node it asks for.
    */
   private Optional<ReconstructedNode> reconstructChain(
       final NodeReader reader,
@@ -488,7 +462,6 @@ public class StateDiffDag {
       final Bytes32 blockRoot,
       final Function<Bytes32, Optional<TreeNode>> knownTrees) {
     final long start = System.nanoTime();
-    // Set by the link that ends the chain when its state tree is known
     final AtomicReference<TreeNode> knownStartTree = new AtomicReference<>();
     final List<ChainLink> chain =
         loadChain(
@@ -514,11 +487,10 @@ public class StateDiffDag {
   }
 
   /**
-   * Applies the payloads of {@code chain}, the loaded chain of {@code blockRoot} (node first), on
-   * {@code startTree}, the state tree of its last link, or when empty on the default tree of the
-   * last link, its snapshot, reading the payload of each link applied as it is applied. Checks the
-   * state root of the result against the node's metadata.
+   * Applies the payloads of {@code chain}, the loaded chain of {@code blockRoot} (node first), and
+   * checks the state root of the result against the node's metadata.
    *
+   * @param startTree the state tree of the last link, or empty to start from its snapshot
    * @param startNanos when the reconstruction started, for the reconstruction time metric
    */
   private ReconstructedNode applyChain(
@@ -598,7 +570,6 @@ public class StateDiffDag {
     return new ReconstructedNode(head, state);
   }
 
-  /** The failure of a read that finds a node's metadata and not its payload. */
   static StateDiffVerificationException missingPayload(final Bytes32 blockRoot) {
     return new StateDiffVerificationException(
         "State diff node " + blockRoot + " has metadata and no payload");
@@ -663,7 +634,6 @@ public class StateDiffDag {
     return chain;
   }
 
-  /** The suffix of the exception messages of a reconstruction that names its loaded chain. */
   private static String describeChainSuffix(final List<ChainLink> chain) {
     return "; chain from node to snapshot or cached node: " + describe(chain);
   }
@@ -675,11 +645,8 @@ public class StateDiffDag {
   }
 
   /**
-   * What {@link #verify} gathers from the stored nodes, visiting one node at a time: neither a
-   * node's metadata, its reference list nor its payload is kept past its visit. The reference list
-   * is read by key during every visit. The metadata is read by key for the nodes visited from the
-   * stream of the payloads, the first pass; the nodes without a payload, visited in the second
-   * pass, have it from the stream of the metadata.
+   * What {@link #verify} gathers from the stored nodes, visiting one node at a time. None of a
+   * node's three values is kept past its visit.
    */
   private static class NodeScan {
     private final Set<Bytes32> nodeRoots = new HashSet<>();
@@ -692,10 +659,6 @@ public class StateDiffDag {
     private final List<CorruptNode> corruptNodes = new ArrayList<>();
     private final List<NodeValueProblem> nodeValueProblems = new ArrayList<>();
 
-    /**
-     * Visits the stored payload {@code payload} of {@code root}: the node it belongs to, or a
-     * payload without metadata, whose references are not counted.
-     */
     void visitPayload(final KvStoreCombinedDao dao, final Bytes32 root, final Bytes payload) {
       final Optional<Bytes> encodedMeta = dao.getStateDiffNodeMeta(root);
       if (encodedMeta.isEmpty()) {
@@ -707,10 +670,8 @@ public class StateDiffDag {
     }
 
     /**
-     * Visits the node of {@code root}, whose stored metadata is {@code encodedMeta} and stored
-     * payload {@code payload}. A missing payload is a value problem, not a corruption: a node with
-     * decodable metadata and no payload still links its parent and its children, and references
-     * nothing that can be counted.
+     * A missing payload is a value problem, not a corruption: a node with decodable metadata and no
+     * payload still links its parent and its children, and references nothing that can be counted.
      */
     void visit(
         final KvStoreCombinedDao dao,
@@ -755,10 +716,6 @@ public class StateDiffDag {
       }
     }
 
-    /**
-     * Checks the reference list {@code refs} of the node of {@code root} against the checksum of
-     * its metadata and against the hashes of its payload, each when it decodes.
-     */
     private void checkRefs(
         final Bytes32 root,
         final Optional<Bytes> refs,
@@ -772,7 +729,6 @@ public class StateDiffDag {
         nodeValueProblems.add(
             new NodeValueProblem(root, NodeValueProblem.Kind.REFS_CHECKSUM_MISMATCH));
       }
-      // The canonical list of the hashes of the payload's entries decoded above
       if (supernodes.isPresent()
           && !StateDiffNodeRefs.canonical(
                   supernodes.get().stream().map(SupernodeEntry::hash).toList())
@@ -836,20 +792,14 @@ public class StateDiffDag {
     Optional<StateDiffNodeMeta> getMeta(Bytes32 blockRoot);
   }
 
-  /**
-   * Read access to the metadata and the payloads of nodes and to supernodes, either committed or as
-   * seen inside a transaction. A reader is the {@link SupernodeSource} of the reconstructions it
-   * serves.
-   */
+  /** Read access to nodes and supernodes, either committed or as seen inside a transaction. */
   interface NodeReader extends MetaReader, SupernodeSource {
 
     /** The encoded metadata of the node of {@code blockRoot}: present exactly when it exists. */
     Optional<Bytes> getEncodedMeta(Bytes32 blockRoot);
 
-    /** The payload of the node of {@code blockRoot}. */
     Optional<Bytes> getPayload(Bytes32 blockRoot);
 
-    /** Reads and decodes the metadata of the node of {@code blockRoot}. */
     @Override
     default Optional<StateDiffNodeMeta> getMeta(final Bytes32 blockRoot) {
       return getEncodedMeta(blockRoot).map(encoded -> decodeMeta(blockRoot, encoded));
