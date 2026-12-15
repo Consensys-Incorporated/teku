@@ -16,6 +16,7 @@ package tech.pegasys.teku.storage.server.rocksdb;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -56,6 +57,7 @@ import org.rocksdb.Options;
 import org.rocksdb.PerfLevel;
 import org.rocksdb.ReadOptions;
 import org.rocksdb.RocksDB;
+import org.rocksdb.RocksDBException;
 import org.rocksdb.RocksIterator;
 import org.rocksdb.SstFileMetaData;
 import org.rocksdb.SstFileWriter;
@@ -63,6 +65,7 @@ import org.rocksdb.TransactionDB;
 import org.rocksdb.TransactionDBOptions;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.storage.server.DatabaseStorageException;
 import tech.pegasys.teku.storage.server.ShuttingDownException;
 import tech.pegasys.teku.storage.server.kvstore.ColumnEntry;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreAccessor;
@@ -160,6 +163,27 @@ class RocksDbInstanceTest {
     assertThat(instance.getAll(column, List.of(last, UInt64.ZERO, first)))
         .isEqualTo(Map.of(first, first.times(2), last, last.times(2)));
     assertThat(instance.getAll(column, List.of())).isEmpty();
+  }
+
+  @Test
+  void getAll_shouldRetryNullBatchResultsAndPropagateReadErrors() throws Exception {
+    final TransactionDB database = mock(TransactionDB.class);
+    final RocksDBException failure = new RocksDBException("Corruption");
+    when(database.multiGetAsList(anyList(), anyList()))
+        .thenReturn(Arrays.asList(UINT64_SERIALIZER.serialize(UInt64.ONE), null));
+    when(database.get(columnHandle, UINT64_SERIALIZER.serialize(UInt64.ONE)))
+        .thenReturn(UINT64_SERIALIZER.serialize(UInt64.ZERO))
+        .thenThrow(failure);
+    final List<UInt64> keys = List.of(UInt64.ZERO, UInt64.ONE);
+    try (final RocksDbInstance store =
+        new RocksDbInstance(
+            database, columnHandle, ImmutableMap.of(column, columnHandle), Map.of(), List.of())) {
+      assertThat(store.getAll(column, keys))
+          .isEqualTo(Map.of(UInt64.ZERO, UInt64.ONE, UInt64.ONE, UInt64.ZERO));
+      assertThatThrownBy(() -> store.getAll(column, keys))
+          .isInstanceOf(DatabaseStorageException.class)
+          .hasCause(failure);
+    }
   }
 
   @Test

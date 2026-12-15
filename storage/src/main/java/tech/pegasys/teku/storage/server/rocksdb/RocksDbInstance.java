@@ -150,9 +150,14 @@ public class RocksDbInstance implements KvStoreAccessor {
       throw RocksDbExceptionUtil.wrapException("Failed to get values", e);
     }
     for (int i = 0; i < keyList.size(); i++) {
+      final K key = keyList.get(i);
       final byte[] rawValue = rawValues.get(i);
       if (rawValue != null) {
-        values.put(keyList.get(i), column.getValueSerializer().deserialize(rawValue));
+        values.put(key, column.getValueSerializer().deserialize(rawValue));
+      } else {
+        // RocksJava returns null for per-key errors as well as NotFound. A point read distinguishes
+        // them.
+        get(column, key).ifPresent(value -> values.put(key, value));
       }
     }
     return values;
