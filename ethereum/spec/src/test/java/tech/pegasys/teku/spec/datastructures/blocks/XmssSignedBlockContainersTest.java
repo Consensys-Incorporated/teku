@@ -47,9 +47,9 @@ class XmssSignedBlockContainersTest {
   void xmssSignatureFieldHasTheSpecSize() {
     assertThat(SszXmssSignatureSchema.INSTANCE.getLength())
         .isEqualTo(PqConstants.XMSS_SIGNATURE_SIZE)
-        .isEqualTo(1894);
+        .isEqualTo(2264);
     assertThat(SszXmssSignature.empty().getBytes().isZero()).isTrue();
-    assertThat(SszXmssSignature.empty().getBytes().size()).isEqualTo(1894);
+    assertThat(SszXmssSignature.empty().getBytes().size()).isEqualTo(2264);
   }
 
   @Test

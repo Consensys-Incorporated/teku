@@ -101,7 +101,7 @@ public class DelegatingSpecConfigGloas extends DelegatingSpecConfigFulu implemen
   }
 
   @Override
-  public int getChurnLimitQuotientGloas() {
+  public UInt64 getChurnLimitQuotientGloas() {
     return delegate.getChurnLimitQuotientGloas();
   }
 

@@ -41,6 +41,7 @@ class SpecConfigPqTest {
     assertThat(config.getPtcSizePq()).isEqualTo(32);
     assertThat(config.getMaxAttestationSignaturesPerBlock()).isEqualTo(1024);
     assertThat(config.getMaxAttesterSlashingSignaturesPerBlock()).isEqualTo(128);
+    assertThat(config.getMaxOrbitAttestationSignaturesPerBlock()).isEqualTo(128);
     assertThat(config.getMaxAttesterSlashingsPq()).isEqualTo(64);
     assertThat(config.getPreregistrationsLimit()).isEqualTo(524288);
     assertThat(config.getPreregistrationExpiryEpochs()).isEqualTo(8192);
@@ -56,6 +57,7 @@ class SpecConfigPqTest {
     assertThat(config.getPtcSizePq()).isEqualTo(8);
     assertThat(config.getMaxAttestationSignaturesPerBlock()).isEqualTo(128);
     assertThat(config.getMaxAttesterSlashingSignaturesPerBlock()).isEqualTo(64);
+    assertThat(config.getMaxOrbitAttestationSignaturesPerBlock()).isEqualTo(16);
     assertThat(config.getMaxAttesterSlashingsPq()).isEqualTo(32);
     assertThat(config.getPreregistrationsLimit()).isEqualTo(64);
     assertThat(config.getPreregistrationExpiryEpochs()).isEqualTo(8);
@@ -170,7 +172,6 @@ class SpecConfigPqTest {
   private static void assertValuesSharedByThePresets(final SpecConfigPq config) {
     assertThat(config.getAttestingSetEpochs()).isEqualTo(3);
     assertThat(config.getAttestingSetLimit()).isEqualTo(16384);
-    assertThat(config.getMaxEffectiveBalancePq()).isEqualTo(UInt64.valueOf(8_192_000_000_000L));
     assertThat(config.getMaxAttestationsPq()).isEqualTo(16);
     assertThat(config.getMaxVoluntaryExitRequestsPerPayload()).isEqualTo(16);
     assertThat(config.getMaxValidatorPreregistrationRequestsPerPayload()).isEqualTo(64);
@@ -179,8 +180,8 @@ class SpecConfigPqTest {
     assertThat(config.getMaxBuilderPqRegistrationRequestsPerPayload()).isEqualTo(1024);
     // Configs, the same in both
     assertThat(config.getUnregisteredValidatorWithdrawabilityDelay()).isEqualTo(16384);
-    assertThat(config.getCoreSize()).isEqualTo(6144);
-    assertThat(config.getOrbitSize()).isEqualTo(2048);
+    assertThat(config.getCoreSize()).isEqualTo(7168);
+    assertThat(config.getOrbitSize()).isEqualTo(1024);
     assertThat(config.getAttestationSubnetCountPq()).isEqualTo(1);
     assertThat(config.getSubnetsPerNodePq()).isEqualTo(1);
   }
@@ -190,10 +191,10 @@ class SpecConfigPqTest {
         config.getPtcSizePq(),
         config.getAttestingSetEpochs(),
         config.getAttestingSetLimit(),
-        config.getMaxEffectiveBalancePq(),
         config.getMaxAttestationsPq(),
         config.getMaxAttestationSignaturesPerBlock(),
         config.getMaxAttesterSlashingSignaturesPerBlock(),
+        config.getMaxOrbitAttestationSignaturesPerBlock(),
         config.getMaxAttesterSlashingsPq(),
         config.getMaxVoluntaryExitRequestsPerPayload(),
         config.getMaxValidatorPreregistrationRequestsPerPayload(),

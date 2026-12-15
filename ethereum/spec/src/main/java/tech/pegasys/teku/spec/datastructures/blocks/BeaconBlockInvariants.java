@@ -34,7 +34,7 @@ public class BeaconBlockInvariants {
       BYTES_PER_LENGTH_OFFSET + SszSignatureSchema.INSTANCE.getSszFixedPartSize();
 
   /**
-   * {@link SignedBeaconBlockSchema} from PQ: 4 (MESSAGE variable length offset) + 1894 (leanXMSS
+   * {@link SignedBeaconBlockSchema} from PQ: 4 (MESSAGE variable length offset) + 2264 (leanXMSS
    * SIGNATURE fixed-size length)
    */
   private static final int BEACON_BLOCK_OFFSET_IN_XMSS_SIGNED_BEACON_BLOCK =

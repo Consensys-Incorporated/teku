@@ -18,11 +18,15 @@ import static tech.pegasys.teku.infrastructure.logging.SubCommandLogger.SUB_COMM
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.file.Path;
+import org.apache.tuweni.bytes.Bytes32;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
+import tech.pegasys.teku.bls.keystore.pq.Erc8517Mnemonic;
 import tech.pegasys.teku.cli.converter.PicoCliVersionProvider;
 import tech.pegasys.teku.cli.options.MinimalEth2NetworkOptions;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.interop.GenesisStateBuilder;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -70,12 +74,23 @@ public class GenesisCommand {
       }
 
       final long genesisTime = genesisParams.genesisTime;
-      final BeaconState genesisState =
+      final GenesisStateBuilder genesisStateBuilder =
           new GenesisStateBuilder()
               .spec(spec)
               .genesisTime(genesisTime)
-              .addMockValidators(genesisParams.validatorCount)
-              .build();
+              .addMockValidators(genesisParams.validatorCount);
+      if (genesisParams.executionBlockHash != null) {
+        genesisStateBuilder.mockExecutionGenesis(
+            Bytes32.fromHexString(genesisParams.executionBlockHash),
+            UInt64.valueOf(genesisParams.executionGasLimit));
+      }
+      if (genesisParams.pqMnemonicFile != null) {
+        genesisStateBuilder.pqMnemonic(
+            Erc8517Mnemonic.fromFile(
+                Path.of(genesisParams.pqMnemonicFile),
+                spec.getGenesisSpecConfig().getDepositChainId()));
+      }
+      final BeaconState genesisState = genesisStateBuilder.build();
 
       if (outputToFile) {
         SUB_COMMAND_LOG.storingGenesis(genesisParams.outputFile, false);
@@ -109,5 +124,28 @@ public class GenesisCommand {
         paramLabel = "<GENESIS_TIME>",
         description = "The genesis time")
     private long genesisTime = System.currentTimeMillis() / 1000;
+
+    @Option(
+        hidden = true,
+        names = {"--Xexecution-block-hash"},
+        paramLabel = "<HASH>",
+        description = "The block hash of the execution layer's genesis block")
+    private String executionBlockHash = null;
+
+    @Option(
+        hidden = true,
+        names = {"--Xexecution-gas-limit"},
+        paramLabel = "<GAS>",
+        description = "The gas limit of the execution layer's genesis block")
+    private long executionGasLimit = 0;
+
+    @Option(
+        hidden = true,
+        names = {"--Xpq-mnemonic-file"},
+        paramLabel = "<FILE>",
+        description =
+            "On a PQ network, a file holding the mnemonic whose ERC-8517 accounts give the"
+                + " validators' PQ keys, validator i taking account i")
+    private String pqMnemonicFile = null;
   }
 }

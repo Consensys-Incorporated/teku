@@ -28,7 +28,7 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
 class BuilderPqTest {
 
   private static final XmssPublicKey XMSS_PUBLIC_KEY =
-      XmssPublicKey.fromBytes(Bytes.repeat((byte) 0x11, 36));
+      XmssPublicKey.fromBytes(Bytes.repeat((byte) 0x11, 40));
   private static final Eth1Address EXECUTION_ADDRESS =
       Eth1Address.fromHexString("0x2222222222222222222222222222222222222222");
 
@@ -42,7 +42,7 @@ class BuilderPqTest {
           UInt64.valueOf(6));
 
   @Test
-  void isGloasBuilderWithA36ByteKey() {
+  void isGloasBuilderWithA40ByteKey() {
     assertThat(BuilderPq.SSZ_SCHEMA.getFieldNames())
         .containsExactly(
             "pubkey",
@@ -51,7 +51,7 @@ class BuilderPqTest {
             "balance",
             "deposit_epoch",
             "withdrawable_epoch");
-    assertThat(BuilderPq.SSZ_SCHEMA.getSszFixedPartSize()).isEqualTo(36 + 1 + 20 + 24);
+    assertThat(BuilderPq.SSZ_SCHEMA.getSszFixedPartSize()).isEqualTo(40 + 1 + 20 + 24);
   }
 
   @Test

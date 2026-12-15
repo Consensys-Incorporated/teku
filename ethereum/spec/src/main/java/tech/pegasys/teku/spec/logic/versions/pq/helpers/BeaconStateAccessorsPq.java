@@ -21,6 +21,8 @@ import static tech.pegasys.teku.spec.logic.common.helpers.MathHelpers.uint64ToBy
 
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -90,6 +92,11 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
     return attestingSet;
   }
 
+  /** The orbit of {@code epoch}'s attesting set, as a set of validator indices. */
+  public IntSet getOrbitIndices(final BeaconState state, final UInt64 epoch) {
+    return new IntOpenHashSet(toIntStream(getAttestingSet(state, epoch).getOrbit()).toArray());
+  }
+
   /**
    * get_active_validator_indices: the attesting set (core and orbit) of {@code epoch}, sorted. An
    * epoch's attesting set never changes once written, so it is cached by epoch.
@@ -128,6 +135,11 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
       }
     }
     return eligible;
+  }
+
+  /** is_active_validator */
+  public boolean isActiveValidator(final Validator validator, final UInt64 epoch) {
+    return predicates.isActiveValidator(validator, epoch);
   }
 
   /** get_attesting_candidates: the active, unslashed validators at {@code epoch}. */
@@ -199,7 +211,8 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
   }
 
   /**
-   * get_core_entry_churn_limit: half of get_consolidation_churn_limit.
+   * get_core_entry_churn_limit: get_exit_churn_limit, in units of quorum drift (an entrant's
+   * effective balance counts once, a displaced core validator's twice).
    *
    * <p>process_attesting_set_update reads it after the effective balance updates of the same epoch
    * transition, so the total active balance is computed from the state, not taken from the
@@ -209,8 +222,10 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
     final UInt64 totalActiveBalance =
         getTotalBalance(state, getActiveValidatorIndices(state, getCurrentEpoch(state)));
     final UInt64 churn =
-        totalActiveBalance.dividedBy(configPq.getConsolidationChurnLimitQuotient());
-    return churn.minusMinZero(churn.mod(configPq.getEffectiveBalanceIncrement())).dividedBy(2);
+        configPq
+            .getMinPerEpochChurnLimitElectra()
+            .max(totalActiveBalance.dividedBy(configPq.getChurnLimitQuotientGloas()));
+    return churn.minusMinZero(churn.mod(configPq.getEffectiveBalanceIncrement()));
   }
 
   /** The rank of a validator for the core of an epoch, lowest first (get_core_rank). */
@@ -241,7 +256,9 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
     final SszList<Validator> validators = state.getValidators();
     return index ->
         new CoreRank(
-            configPq.getMaxEffectiveBalancePq().minus(validators.get(index).getEffectiveBalance()),
+            configPq
+                .getMaxEffectiveBalanceElectra()
+                .minus(validators.get(index).getEffectiveBalance()),
             bytesToUInt64(Hash.sha256(Bytes.concatenate(seed, uint64ToBytes(index))).slice(0, 8)),
             index);
   }

@@ -24,7 +24,7 @@ import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.xmss.Vrf;
 
 /**
- * The spec's {@code VRFProof}: {@code Vector[Bytes36, VRF_TREE_DEPTH + 1]}, the slot's VRF secret
+ * The spec's {@code VRFProof}: {@code Vector[Bytes40, VRF_TREE_DEPTH + 1]}, the slot's VRF secret
  * followed by its sibling at each level of the VRF tree.
  */
 public class VrfProofSchema

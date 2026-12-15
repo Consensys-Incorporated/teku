@@ -15,7 +15,6 @@ package tech.pegasys.teku.spec.config;
 
 import java.util.Objects;
 import java.util.Optional;
-import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.SpecMilestone;
 
 public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecConfigPq {
@@ -23,7 +22,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   private final int ptcSizePq;
   private final int attestingSetEpochs;
   private final int attestingSetLimit;
-  private final UInt64 maxEffectiveBalancePq;
+  private final int maxOrbitAttestationSignaturesPerBlock;
   private final int maxAttestationsPq;
   private final int maxAttestationSignaturesPerBlock;
   private final int maxAttesterSlashingSignaturesPerBlock;
@@ -46,7 +45,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
       final int ptcSizePq,
       final int attestingSetEpochs,
       final int attestingSetLimit,
-      final UInt64 maxEffectiveBalancePq,
+      final int maxOrbitAttestationSignaturesPerBlock,
       final int maxAttestationsPq,
       final int maxAttestationSignaturesPerBlock,
       final int maxAttesterSlashingSignaturesPerBlock,
@@ -67,7 +66,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
     this.ptcSizePq = ptcSizePq;
     this.attestingSetEpochs = attestingSetEpochs;
     this.attestingSetLimit = attestingSetLimit;
-    this.maxEffectiveBalancePq = maxEffectiveBalancePq;
+    this.maxOrbitAttestationSignaturesPerBlock = maxOrbitAttestationSignaturesPerBlock;
     this.maxAttestationsPq = maxAttestationsPq;
     this.maxAttestationSignaturesPerBlock = maxAttestationSignaturesPerBlock;
     this.maxAttesterSlashingSignaturesPerBlock = maxAttesterSlashingSignaturesPerBlock;
@@ -109,8 +108,8 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   }
 
   @Override
-  public UInt64 getMaxEffectiveBalancePq() {
-    return maxEffectiveBalancePq;
+  public int getMaxOrbitAttestationSignaturesPerBlock() {
+    return maxOrbitAttestationSignaturesPerBlock;
   }
 
   @Override
@@ -210,7 +209,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
     return ptcSizePq == that.ptcSizePq
         && attestingSetEpochs == that.attestingSetEpochs
         && attestingSetLimit == that.attestingSetLimit
-        && Objects.equals(maxEffectiveBalancePq, that.maxEffectiveBalancePq)
+        && maxOrbitAttestationSignaturesPerBlock == that.maxOrbitAttestationSignaturesPerBlock
         && maxAttestationsPq == that.maxAttestationsPq
         && maxAttestationSignaturesPerBlock == that.maxAttestationSignaturesPerBlock
         && maxAttesterSlashingSignaturesPerBlock == that.maxAttesterSlashingSignaturesPerBlock
@@ -241,7 +240,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         ptcSizePq,
         attestingSetEpochs,
         attestingSetLimit,
-        maxEffectiveBalancePq,
+        maxOrbitAttestationSignaturesPerBlock,
         maxAttestationsPq,
         maxAttestationSignaturesPerBlock,
         maxAttesterSlashingSignaturesPerBlock,

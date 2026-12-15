@@ -96,9 +96,9 @@ class EpochProcessorPqTest {
   @Test
   void statesMatchTheSpecs() {
     assertThat(normal.hashTreeRoot())
-        .isEqualTo(root("0x0cce29dc9fa5c458fc75d72f664873dcc33cf04cf5a6fbb8929db1d8bc000429"));
+        .isEqualTo(root("0xcc270719905014be866e12428ba99e7f8453218407281420b26083dccfedcd5a"));
     assertThat(leak.hashTreeRoot())
-        .isEqualTo(root("0xbce30e676dac79f865eaa0926219dc87ed75d346ec4aa2f3d2a0dbfe89226a66"));
+        .isEqualTo(root("0x0e4a15a176649583a40e23d818d663196125abfbd19efbad4f58a4940bd2d7b2"));
     assertThat(accessors.isInactivityLeak(normal)).isFalse();
     assertThat(accessors.isInactivityLeak(leak)).isTrue();
   }
@@ -151,22 +151,22 @@ class EpochProcessorPqTest {
   @Test
   void stepsMatchTheSpecs() throws Exception {
     assertThat(justify(normal).hashTreeRoot())
-        .isEqualTo(root("0x734a058d62f3798cf9cf3dc3f57e35fbf3d8ac9ce212cb8922c10213b49e621c"));
+        .isEqualTo(root("0x7a7686bea3ca4885678bee4eba666f281ac5e8675ddbebdd869ababc630847fa"));
     assertThat(updateInactivity(normal).hashTreeRoot())
-        .isEqualTo(root("0xbf5f7d3b719803dbbb14a4cde363058f46a743cf48265aadfd7b717532ea37e8"));
+        .isEqualTo(root("0x279b52bc62731eb52fca860c1dd4a505cffc96dba176092e890698599ce26e14"));
     assertThat(reward(normal).hashTreeRoot())
-        .isEqualTo(root("0xa0d68509cb0a989a61caf373c673eb7b2078b6085fc3eadc499ea36aa8414547"));
+        .isEqualTo(root("0x2757a59a4796172fcf32b4f78646b88c94d45509d5e1b5e18cd61a58101c91cb"));
     assertThat(updateRegistry(normal).hashTreeRoot())
-        .isEqualTo(root("0xdc88edd117bac5f48cedfd386ad324d920c87cc5e137477f8157c47b274b2725"));
+        .isEqualTo(root("0xa29642a853aa0e20e7ca3f8b62c3fd14487975412b2194cd891d299db4419585"));
 
     assertThat(justify(leak).hashTreeRoot())
-        .isEqualTo(root("0x5b25adfc5d98a790a3c95b0da37dcb1263afcd342a0ffc6ddd3309d6ab0996c2"));
+        .isEqualTo(root("0x011040deaef6dff51a642248b95dccaef67a339a7236b84a5ea9fdda9a3b9056"));
     assertThat(updateInactivity(leak).hashTreeRoot())
-        .isEqualTo(root("0x066e27f3bd2d2d98bef4d47ced439b69b04d2c6105669911db65602c024349ac"));
+        .isEqualTo(root("0xf56cc37b5c42b4e0b6a3c128c93aadd4998fc3a12ae816fb1c9a2d14b3be717c"));
     assertThat(reward(leak).hashTreeRoot())
-        .isEqualTo(root("0xa29be06f7d50cf5c8ffa8c17f3bd6b464501c8fd6af1e2f6c5119bacdc71d20e"));
+        .isEqualTo(root("0x841642ab345e885fd9f72417c1584639a519f416643c1ce1b3b881075273baf9"));
     assertThat(updateRegistry(leak).hashTreeRoot())
-        .isEqualTo(root("0xd52143a5b84e130e68bd15873dc3042c92ce36f663fd3b1495f944fd72432865"));
+        .isEqualTo(root("0x46e1f8772ebabbf53a4a664fbda184810c88ad213476c3d005703c3c9af43bc7"));
   }
 
   private void assertDeltas(
@@ -263,8 +263,8 @@ class EpochProcessorPqTest {
 
   private static ValidatorPq validator(final int index) {
     return new ValidatorPq(
-        XmssPublicKey.fromBytes(Bytes.repeat((byte) (index + 1), 36)),
-        Bytes.repeat((byte) 0xAA, 36),
+        XmssPublicKey.fromBytes(Bytes.repeat((byte) (index + 1), 40)),
+        Bytes.repeat((byte) 0xAA, 40),
         Bytes32.wrap(
             Bytes.concatenate(
                 Bytes.of(0x02), Bytes.wrap(new byte[11]), Bytes.repeat((byte) index, 20))),

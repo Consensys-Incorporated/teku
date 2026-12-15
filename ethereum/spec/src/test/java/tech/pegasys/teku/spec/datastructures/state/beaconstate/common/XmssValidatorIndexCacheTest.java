@@ -100,7 +100,7 @@ class XmssValidatorIndexCacheTest {
                     .append(
                         new ValidatorPq(
                             key(keyId),
-                            Bytes.wrap(new byte[36]),
+                            Bytes.wrap(new byte[40]),
                             Bytes32.ZERO,
                             UInt64.ZERO,
                             false,
@@ -113,6 +113,6 @@ class XmssValidatorIndexCacheTest {
   }
 
   private static XmssPublicKey key(final int index) {
-    return XmssPublicKey.fromBytes(Bytes.repeat((byte) (index + 1), 36));
+    return XmssPublicKey.fromBytes(Bytes.repeat((byte) (index + 1), 40));
   }
 }

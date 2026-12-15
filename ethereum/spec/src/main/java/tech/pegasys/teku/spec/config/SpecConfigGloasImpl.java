@@ -36,7 +36,7 @@ public class SpecConfigGloasImpl extends DelegatingSpecConfigFulu implements Spe
   private final int payloadDueBps;
   private final int ptcSize;
   private final int syncMessageDueBps;
-  private final int churnLimitQuotientGloas;
+  private final UInt64 churnLimitQuotientGloas;
   private final UInt64 consolidationChurnLimitQuotient;
   private final UInt64 maxPerEpochActivationChurnLimitGloas;
   private final List<GasLimitScheduleEntry> gasLimitSchedule;
@@ -59,7 +59,7 @@ public class SpecConfigGloasImpl extends DelegatingSpecConfigFulu implements Spe
       final int payloadDueBps,
       final int ptcSize,
       final int syncMessageDueBps,
-      final int churnLimitQuotientGloas,
+      final UInt64 churnLimitQuotientGloas,
       final UInt64 consolidationChurnLimitQuotient,
       final UInt64 maxPerEpochActivationChurnLimitGloas,
       final List<GasLimitScheduleEntry> gasLimitSchedule) {
@@ -167,7 +167,7 @@ public class SpecConfigGloasImpl extends DelegatingSpecConfigFulu implements Spe
   }
 
   @Override
-  public int getChurnLimitQuotientGloas() {
+  public UInt64 getChurnLimitQuotientGloas() {
     return churnLimitQuotientGloas;
   }
 
@@ -221,7 +221,7 @@ public class SpecConfigGloasImpl extends DelegatingSpecConfigFulu implements Spe
         && builderRegistryLimit == that.builderRegistryLimit
         && builderPendingWithdrawalsLimit == that.builderPendingWithdrawalsLimit
         && maxBuildersPerWithdrawalsSweep == that.maxBuildersPerWithdrawalsSweep
-        && churnLimitQuotientGloas == that.churnLimitQuotientGloas
+        && Objects.equals(churnLimitQuotientGloas, that.churnLimitQuotientGloas)
         && Objects.equals(consolidationChurnLimitQuotient, that.consolidationChurnLimitQuotient)
         && Objects.equals(
             maxPerEpochActivationChurnLimitGloas, that.maxPerEpochActivationChurnLimitGloas)

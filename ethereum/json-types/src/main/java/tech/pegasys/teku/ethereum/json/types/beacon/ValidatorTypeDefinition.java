@@ -34,7 +34,7 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
  * The JSON of a validator in the state, BLS-keyed or PQ. They differ only in their keys: a
- * BLS-keyed validator has a 48-byte BLS {@code pubkey}, and a PQ validator a 36-byte XMSS {@code
+ * BLS-keyed validator has a 48-byte BLS {@code pubkey}, and a PQ validator a 40-byte XMSS {@code
  * pubkey} followed by its {@code vrf_root} (EIP-8530), as in the spec's container. The {@code
  * vrf_root} tells a parsed validator's kind.
  */
@@ -48,7 +48,7 @@ public class ValidatorTypeDefinition {
               "0x93247f2209abcacf57b75a51dafae777f9dd38bc7053d1af"
                   + "526f220a7489a6d3a2753e5f3e8b1cfe39b56f43611df74a")
           .description(
-              "The validator's public key: a 48-byte BLS public key, or on PQ a 36-byte XMSS public"
+              "The validator's public key: a 48-byte BLS public key, or on PQ a 40-byte XMSS public"
                   + " key. Hex encoded with 0x prefix, case insensitive.")
           .format("byte")
           .build();
@@ -59,7 +59,7 @@ public class ValidatorTypeDefinition {
           .parser(Bytes::fromHexString)
           .example("0x" + "cf".repeat(PqConstants.VRF_NODE_SIZE))
           .description(
-              "The root of a PQ validator's VRF tree, 36 bytes. Hex encoded with 0x prefix, case"
+              "The root of a PQ validator's VRF tree, 40 bytes. Hex encoded with 0x prefix, case"
                   + " insensitive.")
           .format("byte")
           .build();

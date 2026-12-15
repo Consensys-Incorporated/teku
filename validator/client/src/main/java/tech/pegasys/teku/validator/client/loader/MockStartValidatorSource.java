@@ -20,6 +20,7 @@ import java.net.http.HttpClient;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -27,6 +28,7 @@ import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.bls.BLSKeyPair;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
+import tech.pegasys.teku.bls.keystore.pq.Erc8517Mnemonic;
 import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.ThrottlingTaskQueueWithPriority;
@@ -72,13 +74,29 @@ public class MockStartValidatorSource implements ValidatorSource {
         startIndex,
         endIndex,
         useExternalSigner ? "External" : "Local");
-    return new MockStartValidatorKeyPairFactory()
-        .generateKeyPairs(startIndex, endIndex).stream().map(this::getValidatorProvider).toList();
+    final List<BLSKeyPair> keyPairs =
+        new MockStartValidatorKeyPairFactory().generateKeyPairs(startIndex, endIndex);
+    final Optional<Erc8517Mnemonic> pqMnemonic =
+        interopConfig
+            .getInteropPqMnemonicFile()
+            .map(
+                file ->
+                    Erc8517Mnemonic.fromFile(
+                        file, spec.getGenesisSpecConfig().getDepositChainId()));
+    return IntStream.range(0, keyPairs.size())
+        .mapToObj(
+            position ->
+                getValidatorProvider(
+                    keyPairs.get(position),
+                    pqMnemonic.map(
+                        mnemonic -> mnemonic.validatorSeeds(startIndex + (long) position))))
+        .toList();
   }
 
-  private ValidatorProvider getValidatorProvider(final BLSKeyPair keyPair) {
+  private ValidatorProvider getValidatorProvider(
+      final BLSKeyPair keyPair, final Optional<PqValidatorSeeds> mnemonicPqSeeds) {
     if (!useExternalSigner) {
-      return new MockStartValidatorProvider(keyPair);
+      return new MockStartValidatorProvider(keyPair, mnemonicPqSeeds);
     }
 
     return new ExternalValidatorProvider(
@@ -116,9 +134,12 @@ public class MockStartValidatorSource implements ValidatorSource {
 
   private class MockStartValidatorProvider implements ValidatorProvider {
     private final BLSKeyPair keyPair;
+    private final Optional<PqValidatorSeeds> mnemonicPqSeeds;
 
-    private MockStartValidatorProvider(final BLSKeyPair keyPair) {
+    private MockStartValidatorProvider(
+        final BLSKeyPair keyPair, final Optional<PqValidatorSeeds> mnemonicPqSeeds) {
       this.keyPair = keyPair;
+      this.mnemonicPqSeeds = mnemonicPqSeeds;
     }
 
     @Override
@@ -138,7 +159,10 @@ public class MockStartValidatorSource implements ValidatorSource {
 
     @Override
     public Optional<PqValidatorSeeds> getPqSeeds() {
-      return Optional.of(PqValidatorSeeds.deriveFromBlsSecretKey(keyPair.getSecretKey().toBytes()));
+      return mnemonicPqSeeds.or(
+          () ->
+              Optional.of(
+                  PqValidatorSeeds.deriveFromBlsSecretKey(keyPair.getSecretKey().toBytes())));
     }
   }
 

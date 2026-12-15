@@ -18,8 +18,8 @@ SEED = bytes.fromhex("07" * 32)
 FIRST_LEAF = xmss.TEST_KEY_FIRST_LEAF
 LAST_LEAF = xmss.TEST_KEY_FIRST_LEAF + xmss.TEST_KEY_LEAVES - 1
 LEAF_INDEX = FIRST_LEAF + 5
-# A signing root padded to 36 bytes, as compute_signing_root pads it
-MESSAGE = bytes(range(32, 64)) + bytes(4)
+# A signing root padded to 40 bytes, as compute_signing_root pads it
+MESSAGE = bytes(range(32, 64)) + bytes(8)
 
 
 def main():

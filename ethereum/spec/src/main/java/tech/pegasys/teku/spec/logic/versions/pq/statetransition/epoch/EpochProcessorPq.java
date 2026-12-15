@@ -127,12 +127,16 @@ public class EpochProcessorPq extends EpochProcessorGloas {
     attestingSets.processAttestingSetUpdate(MutableBeaconStatePq.required(state));
   }
 
-  /** process_pending_deposits looks a deposit's validator up by compute_deposit_pubkey. */
+  /**
+   * process_pending_deposits looks a deposit's validator up by compute_validator_deposit_pubkey.
+   */
   @Override
   protected Optional<Integer> getPendingDepositValidatorIndex(
       final BeaconState state, final PendingDeposit deposit) {
     return beaconStateAccessorsPq.getValidatorIndex(
-        state, MiscHelpersPq.computeDepositPubkey(deposit.getPublicKeyBytes()));
+        state,
+        MiscHelpersPq.computeValidatorDepositPubkey(
+            deposit.getPublicKeyBytes(), deposit.getWithdrawalCredentials()));
   }
 
   /**
@@ -142,7 +146,9 @@ public class EpochProcessorPq extends EpochProcessorGloas {
    */
   @Override
   public void applyPendingDeposits(final MutableBeaconState state, final PendingDeposit deposit) {
-    final XmssPublicKey pubkey = MiscHelpersPq.computeDepositPubkey(deposit.getPublicKeyBytes());
+    final XmssPublicKey pubkey =
+        MiscHelpersPq.computeValidatorDepositPubkey(
+            deposit.getPublicKeyBytes(), deposit.getWithdrawalCredentials());
     final Optional<Integer> validatorIndex =
         beaconStateAccessorsPq.getValidatorIndex(state, pubkey);
     if (validatorIndex.isPresent()) {

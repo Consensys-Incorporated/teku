@@ -305,7 +305,7 @@ public class ExecutionPayloadBidValidator {
                         .equals(builder.getExecutionAddress().getWrappedBytes()));
   }
 
-  /** A PQ request names a PQ builder by its XMSS key: {@code XMSSPubkey(request.pubkey[12:])}. */
+  /** A PQ request names a PQ builder by its XMSS key: {@code XMSSPubkey(request.pubkey[8:])}. */
   private static boolean isExitRequestForBuilder(
       final BuilderExitRequest request, final Builder builder) {
     if (builder instanceof BuilderPq) {

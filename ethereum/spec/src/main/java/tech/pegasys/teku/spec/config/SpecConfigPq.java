@@ -14,7 +14,6 @@
 package tech.pegasys.teku.spec.config;
 
 import java.util.Optional;
-import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
 public interface SpecConfigPq extends SpecConfigHeze, NetworkingSpecConfigPq {
 
@@ -34,15 +33,14 @@ public interface SpecConfigPq extends SpecConfigHeze, NetworkingSpecConfigPq {
 
   int getAttestingSetLimit();
 
-  // Preset: gwei values
-  UInt64 getMaxEffectiveBalancePq();
-
   // Preset: max operations per block
   int getMaxAttestationsPq();
 
   int getMaxAttestationSignaturesPerBlock();
 
   int getMaxAttesterSlashingSignaturesPerBlock();
+
+  int getMaxOrbitAttestationSignaturesPerBlock();
 
   int getMaxAttesterSlashingsPq();
 

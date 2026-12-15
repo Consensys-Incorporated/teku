@@ -54,7 +54,7 @@ public class ValidatorPq
 
   public static final String VRF_ROOT_FIELD_NAME = "vrf_root";
 
-  /** The spec's {@code VRFRoot}: {@code Bytes36}. */
+  /** The spec's {@code VRFRoot}: {@code Bytes40}. */
   public static final SszByteVectorSchema<SszByteVector> VRF_ROOT_SCHEMA =
       SszByteVectorSchema.create(PqConstants.VRF_NODE_SIZE);
 

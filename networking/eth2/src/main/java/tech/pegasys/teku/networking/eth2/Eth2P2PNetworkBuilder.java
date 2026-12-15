@@ -485,6 +485,7 @@ public class Eth2P2PNetworkBuilder {
           new GossipForkSubscriptionsPq(
               forkAndSpecMilestone.getFork(),
               spec,
+              timeProvider,
               asyncRunner,
               metricsSystem,
               network,
@@ -579,6 +580,7 @@ public class Eth2P2PNetworkBuilder {
           new GossipForkSubscriptionsPqBpo(
               forkAndSpecMilestone.getFork(),
               spec,
+              timeProvider,
               asyncRunner,
               metricsSystem,
               network,

@@ -18,11 +18,11 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 /** Sizes of leanXMSS, the hash-based signature scheme. */
 public final class XmssConstants {
 
-  public static final int PUBLIC_KEY_SIZE = 36;
-  public static final int SIGNATURE_SIZE = 1894;
+  public static final int PUBLIC_KEY_SIZE = 40;
+  public static final int SIGNATURE_SIZE = 2264;
   public static final int SEED_SIZE = 32;
-  // leanXMSS signs 36 bytes: the spec pads its 32-byte signing roots with four zero bytes
-  public static final int MESSAGE_SIZE = 36;
+  // leanXMSS signs 40 bytes: the spec pads its 32-byte signing roots with eight zero bytes
+  public static final int MESSAGE_SIZE = 40;
 
   // A signature starts with its leaf index, a little-endian uint32
   public static final int LEAF_INDEX_SIZE = 4;

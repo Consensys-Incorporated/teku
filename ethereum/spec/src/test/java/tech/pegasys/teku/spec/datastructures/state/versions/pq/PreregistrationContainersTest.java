@@ -26,9 +26,9 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
 
 class PreregistrationContainersTest {
 
-  private static final XmssPublicKey KEY = XmssPublicKey.fromBytes(Bytes.repeat((byte) 0x11, 36));
+  private static final XmssPublicKey KEY = XmssPublicKey.fromBytes(Bytes.repeat((byte) 0x11, 40));
   private static final Bytes32 CREDENTIALS = Bytes32.repeat((byte) 0x22);
-  private static final Bytes VRF_ROOT = Bytes.repeat((byte) 0x33, 36);
+  private static final Bytes VRF_ROOT = Bytes.repeat((byte) 0x33, 40);
   private static final UInt64 EXPIRY = UInt64.valueOf(7);
 
   @Test

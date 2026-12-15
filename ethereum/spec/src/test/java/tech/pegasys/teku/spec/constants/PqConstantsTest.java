@@ -27,14 +27,16 @@ class PqConstantsTest {
   // consensus-specs pq-orbit, specs/_features/pq/beacon-chain.md and validator.md
   @Test
   void valuesAreTheSpecs() {
-    assertThat(PqConstants.XMSS_SIGNATURE_SIZE).isEqualTo(1894);
-    assertThat(PqConstants.XMSS_PUBKEY_SIZE).isEqualTo(36);
+    assertThat(PqConstants.XMSS_SIGNATURE_SIZE).isEqualTo(2264);
+    assertThat(PqConstants.XMSS_PUBKEY_SIZE).isEqualTo(40);
     assertThat(Domain.ORBIT).isEqualTo(Bytes4.fromHexString("0x12000000"));
     assertThat(PqConstants.VRF_TREE_DEPTH).isEqualTo(32);
     assertThat(PqConstants.VRF_LEAF_DOMAIN).isEqualTo(Bytes.fromHexString("0x5652465f4c454146"));
-    assertThat(PqConstants.XMSS_DEPOSIT_PREFIX).isEqualTo(Bytes.wrap(new byte[12]));
+    assertThat(PqConstants.XMSS_DEPOSIT_PREFIX).isEqualTo(Bytes.wrap(new byte[8]));
     assertThat(PqConstants.LEGACY_XMSS_PUBKEY_DOMAIN).isEqualTo(Bytes.fromHexString("0x00"));
     assertThat(PqConstants.LEGACY_VRF_ROOT_DOMAIN).isEqualTo(Bytes.fromHexString("0x01"));
+    assertThat(PqConstants.LEGACY_DEPOSIT_PUBKEY_DOMAIN).isEqualTo(Bytes.fromHexString("0x02"));
+    assertThat(PqConstants.VRF_NODE_SIZE).isEqualTo(40);
     assertThat(PqConstants.VRF_SECRET_DOMAIN)
         .isEqualTo(Bytes.fromHexString("0x5652465f534543524554"));
     assertThat(PqConstants.VRF_SECRET_BATCH_SIZE).isEqualTo(1024);
@@ -48,17 +50,15 @@ class PqConstantsTest {
   }
 
   @Test
-  void weightsSumToTheDenominatorWithNoSyncReward() {
+  void weightsSumToTheDenominatorWithoutTheSyncReward() {
+    assertThat(PqConstants.TIMELY_SOURCE_WEIGHT_PQ).isEqualTo(UInt64.valueOf(15));
+    assertThat(PqConstants.TIMELY_HEAD_WEIGHT_PQ).isEqualTo(UInt64.valueOf(15));
     assertThat(
-            PqConstants.TIMELY_SOURCE_WEIGHT
-                .plus(PqConstants.TIMELY_TARGET_WEIGHT)
-                .plus(PqConstants.TIMELY_HEAD_WEIGHT)
-                .plus(PqConstants.SYNC_REWARD_WEIGHT)
-                .plus(PqConstants.PROPOSER_WEIGHT))
+            PqConstants.PARTICIPATION_FLAG_WEIGHTS_PQ.stream()
+                .reduce(UInt64.ZERO, UInt64::plus)
+                .plus(IncentivizationWeights.PROPOSER_WEIGHT))
         .isEqualTo(WEIGHT_DENOMINATOR);
-    assertThat(PqConstants.SYNC_REWARD_WEIGHT).isEqualTo(UInt64.ZERO);
-    // The proposer's share of what attesters earn is unchanged: 8 / (64 - 8)
-    assertThat(WEIGHT_DENOMINATOR.minus(PqConstants.PROPOSER_WEIGHT))
-        .isEqualTo(WEIGHT_DENOMINATOR.minus(IncentivizationWeights.PROPOSER_WEIGHT));
+    assertThat(PqConstants.PARTICIPATION_FLAG_WEIGHTS_PQ.get(1))
+        .isEqualTo(IncentivizationWeights.TIMELY_TARGET_WEIGHT);
   }
 }

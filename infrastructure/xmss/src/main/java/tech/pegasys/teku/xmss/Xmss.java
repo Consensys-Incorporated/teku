@@ -56,7 +56,7 @@ public final class Xmss {
 
   /**
    * The spec's xmss_verify: {@code signature} verifies at the leaf it carries, whichever it is.
-   * {@code message} is the 36 bytes the spec signs, never a 32-byte root.
+   * {@code message} is the 40 bytes the spec signs, never a 32-byte root.
    */
   public static boolean verify(
       final XmssPublicKey publicKey, final Bytes message, final XmssSignature signature) {

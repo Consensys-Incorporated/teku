@@ -50,12 +50,16 @@ class MiscHelpersPqTest {
           "0x97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb");
   private static final XmssPublicKey LEGACY_XMSS_PUBKEY =
       XmssPublicKey.fromHexString(
-          "0xe8125d20b71487d5e1436268a356a0da1f328aa21dc34480f87d5a6eaaf90c9f863e9629");
+          "0xe8125d20b71487d5e1436268a356a0da1f328aa21dc34480f87d5a6eaaf90c9f863e96298e3ac03c");
   private static final Bytes LEGACY_VRF_ROOT =
       Bytes.fromHexString(
-          "0x9e3d21507b95e6e569bf19feed25aade886ad4a7147244b74ade0449d230a4ef00a51cd7");
-  private static final Bytes XMSS_KEY = Bytes.repeat((byte) 0x05, 36);
-  private static final Bytes VRF_ROOT = Bytes.repeat((byte) 0x06, 36);
+          "0x9e3d21507b95e6e569bf19feed25aade886ad4a7147244b74ade0449d230a4ef00a51cd767f87331");
+  private static final Bytes XMSS_KEY = Bytes.repeat((byte) 0x05, 40);
+  private static final Bytes VRF_ROOT = Bytes.repeat((byte) 0x06, 40);
+  private static final Bytes32 CREDENTIALS =
+      Bytes32.wrap(
+          Bytes.concatenate(
+              Bytes.of(0x02), Bytes.wrap(new byte[11]), Bytes.repeat((byte) 0x11, 20)));
 
   private final Spec spec = TestSpecFactory.createMinimalPq();
   private final SpecConfigPq config =
@@ -79,15 +83,15 @@ class MiscHelpersPqTest {
   }
 
   @Test
-  void signingRootIsPaddedTo36Bytes() {
+  void signingRootIsPaddedTo40Bytes() {
     final Checkpoint checkpoint = new Checkpoint(UInt64.valueOf(3), Bytes32.repeat((byte) 0x42));
     final Bytes32 domain = Bytes32.repeat((byte) 0x07);
     // compute_signing_root of the executable spec
     assertThat(miscHelpers.computeSigningRoot(checkpoint, domain))
         .isEqualTo(
             Bytes.fromHexString(
-                "0x0ddcb6ae098b92554e75f897ff827623858b03e77269741aef57b1f9f5d6c33500000000"));
-    assertThat(miscHelpers.computeSigningRoot(UInt64.ONE, domain).size()).isEqualTo(36);
+                "0x0ddcb6ae098b92554e75f897ff827623858b03e77269741aef57b1f9f5d6c3350000000000000000"));
+    assertThat(miscHelpers.computeSigningRoot(UInt64.ONE, domain).size()).isEqualTo(40);
   }
 
   @Test
@@ -103,9 +107,24 @@ class MiscHelpersPqTest {
     assertThat(MiscHelpersPq.computeDepositPubkey(BLS_PUBKEY)).isEqualTo(LEGACY_XMSS_PUBKEY);
   }
 
+  // compute_validator_deposit_pubkey binds a legacy key to the withdrawal credentials
+  @Test
+  void validatorDepositPubkeyBindsALegacyKeyToItsCredentials() {
+    assertThat(MiscHelpersPq.computeValidatorDepositPubkey(prefixed(XMSS_KEY), CREDENTIALS))
+        .isEqualTo(XmssPublicKey.fromBytes(XMSS_KEY));
+    assertThat(MiscHelpersPq.computeValidatorDepositPubkey(BLS_PUBKEY, Bytes32.ZERO))
+        .isEqualTo(
+            XmssPublicKey.fromHexString(
+                "0xb0656835260d825fc70c4727b5e155f22c6396d6cdf91bccf283f8a70f068625dda3c82baf8ea4cb"));
+    assertThat(MiscHelpersPq.computeValidatorDepositPubkey(BLS_PUBKEY, CREDENTIALS))
+        .isEqualTo(
+            XmssPublicKey.fromHexString(
+                "0x30aced2783be4703230edff465bfe8c871e236777a17ebbda3012eb97970a6fd47fa4f0e2628bf03"));
+  }
+
   @Test
   void depositVrfRootIsTheSignaturePrefixOfAnXmssDeposit() {
-    final Bytes signature = Bytes.concatenate(VRF_ROOT, Bytes.repeat((byte) 0x09, 60));
+    final Bytes signature = Bytes.concatenate(VRF_ROOT, Bytes.repeat((byte) 0x09, 56));
     assertThat(MiscHelpersPq.computeDepositVrfRoot(deposit(prefixed(XMSS_KEY), signature)))
         .isEqualTo(VRF_ROOT);
     assertThat(MiscHelpersPq.computeDepositVrfRoot(deposit(BLS_PUBKEY, signature)))
@@ -120,40 +139,37 @@ class MiscHelpersPqTest {
             deposit(prefixed(XMSS_KEY), Bytes.wrap(new byte[96])));
     assertThat(miscHelpers.isPendingValidator(deposits, XmssPublicKey.fromBytes(XMSS_KEY)))
         .isTrue();
-    assertThat(miscHelpers.isPendingValidator(deposits, LEGACY_XMSS_PUBKEY)).isTrue();
+    // A legacy deposit's key is bound to its credentials, all zero here
     assertThat(
             miscHelpers.isPendingValidator(
-                deposits, XmssPublicKey.fromBytes(Bytes.repeat((byte) 0x07, 36))))
+                deposits, MiscHelpersPq.computeValidatorDepositPubkey(BLS_PUBKEY, Bytes32.ZERO)))
+        .isTrue();
+    assertThat(miscHelpers.isPendingValidator(deposits, LEGACY_XMSS_PUBKEY)).isFalse();
+    assertThat(
+            miscHelpers.isPendingValidator(
+                deposits, XmssPublicKey.fromBytes(Bytes.repeat((byte) 0x07, 40))))
         .isFalse();
   }
 
-  @Test
-  void maxEffectiveBalanceIsThePredicates() {
-    final ValidatorPq validator =
-        validator(UInt64.valueOf(32 * ETH))
-            .withWithdrawalCredentials(PredicatesPqTest.credentials((byte) 0x02, 4096));
-    assertThat(miscHelpers.getMaxEffectiveBalance(validator)).isEqualTo(UInt64.valueOf(4096 * ETH));
-  }
-
-  // compute_balance_weighted_selection against the executable spec, which draws by balances up
-  // to MAX_EFFECTIVE_BALANCE_PQ
+  // compute_balance_weighted_selection against the executable spec: PQ keeps Gloas's, which draws
+  // by balances up to MAX_EFFECTIVE_BALANCE_ELECTRA
   @Test
   void balanceWeightedSelectionMatchesTheSpec() {
-    final BeaconStatePq state = stateWithBalances(32, 2048, 4096, 8192, 1, 100, 8192, 3000);
+    final BeaconStatePq state = stateWithBalances(32, 2048, 1024, 2048, 1, 100, 1500, 64);
     final Bytes32 seed = Hash.sha256(Bytes.wrap("seed".getBytes(StandardCharsets.US_ASCII)));
     final IntList all = IntList.of(0, 1, 2, 3, 4, 5, 6, 7);
     assertThat(
             (List<Integer>)
                 miscHelpers.computeBalanceWeightedSelection(state, all, seed, 12, false))
-        .containsExactly(1, 3, 6, 2, 3, 6, 7, 3, 6, 2, 3, 6);
+        .containsExactly(1, 3, 6, 1, 2, 3, 6, 1, 3, 1, 2, 3);
     assertThat(
             (List<Integer>) miscHelpers.computeBalanceWeightedSelection(state, all, seed, 12, true))
-        .containsExactly(7, 2, 6, 3, 6, 3, 6, 3, 7, 2, 6, 3);
+        .containsExactly(2, 1, 6, 3, 1, 3, 1, 6, 3, 2, 1, 6);
     assertThat(
             (List<Integer>)
                 miscHelpers.computeBalanceWeightedSelection(
                     state, IntList.of(6, 1, 3), seed, 5, false))
-        .containsExactly(6, 1, 3, 6, 3);
+        .containsExactly(6, 1, 3, 6, 1);
   }
 
   @Test
@@ -189,7 +205,7 @@ class MiscHelpersPqTest {
   }
 
   private static Bytes prefixed(final Bytes key) {
-    return Bytes.concatenate(Bytes.wrap(new byte[12]), key);
+    return Bytes.concatenate(Bytes.wrap(new byte[8]), key);
   }
 
   private static PendingDeposit deposit(final Bytes pubkey, final Bytes signature) {

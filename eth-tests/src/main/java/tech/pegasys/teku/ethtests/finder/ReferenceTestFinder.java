@@ -84,6 +84,7 @@ public class ReferenceTestFinder {
               }
               return Stream.of(
                       new BlsTestFinder(),
+                      new XmssTestFinder(),
                       new KzgTestFinder(),
                       new SszTestFinder("ssz_generic"),
                       new SszTestFinder("ssz_static"),

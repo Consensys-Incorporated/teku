@@ -39,13 +39,15 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateSchemaGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.MutableBeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSet;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
+import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.BeaconStateAccessorsFulu;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.MiscHelpersFulu;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateAccessorsGloas;
-import tech.pegasys.teku.spec.logic.versions.pq.helpers.PredicatesPq;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
+import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.AttestingSets;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
@@ -56,24 +58,26 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
  * create_genesis_state for PQ:
  *
  * <ul>
- *   <li>a validator whose effective balance reaches MIN_ACTIVATION_BALANCE is active at genesis,
- *       and every such validator is in the core of epochs 0 and 1, with an empty orbit;
+ *   <li>a validator whose effective balance reaches MIN_ACTIVATION_BALANCE is active at genesis;
+ *   <li>the attesting sets of epochs 0 and 1 are those of an upgrade at genesis
+ *       (initialize_attesting_sets): a core of the top CORE_SIZE active validators by core rank,
+ *       and an orbit drawn from the rest;
  *   <li>the genesis bid names the execution genesis block as its parent and commits to no payload
  *       of its own, so the genesis block is EMPTY, as in Gloas;
  *   <li>every RANDAO mix starts as {@link #randaoMix(Bytes32)}, the execution genesis block hash
  *       unless set.
  * </ul>
  *
- * <p>The effective balance is capped by PQ's get_max_effective_balance, which reads the withdrawal
- * credentials. The helper caps it at MAX_EFFECTIVE_BALANCE_ELECTRA, which is the same for its
- * credentials.
+ * <p>The effective balance is capped by get_max_effective_balance: MAX_EFFECTIVE_BALANCE_ELECTRA
+ * for compounding credentials, MIN_ACTIVATION_BALANCE otherwise.
  */
 public class GenesisStateBuilderPq {
 
   private final SpecVersion specVersion;
   private final SpecConfigPq config;
   private final SchemaDefinitionsPq schemaDefinitions;
-  private final PredicatesPq predicates;
+  private final MiscHelpers miscHelpers;
+  private final AttestingSets attestingSets;
   private final List<ValidatorPq> validators = new ArrayList<>();
   private final List<UInt64> balances = new ArrayList<>();
   private final List<Builder> builders = new ArrayList<>();
@@ -92,7 +96,13 @@ public class GenesisStateBuilderPq {
     this.specVersion = spec.getGenesisSpec();
     this.config = SpecConfigPq.required(specVersion.getConfig());
     this.schemaDefinitions = SchemaDefinitionsPq.required(specVersion.getSchemaDefinitions());
-    this.predicates = PredicatesPq.required(specVersion.predicates());
+    this.miscHelpers = specVersion.miscHelpers();
+    this.attestingSets =
+        new AttestingSets(
+            config,
+            MiscHelpersPq.required(specVersion.miscHelpers()),
+            BeaconStateAccessorsPq.required(specVersion.beaconStateAccessors()),
+            schemaDefinitions);
     this.fork = spec.getForkSchedule().getGenesisFork();
   }
 
@@ -144,7 +154,7 @@ public class GenesisStateBuilderPq {
     final UInt64 effectiveBalance =
         balance
             .minus(balance.mod(config.getEffectiveBalanceIncrement()))
-            .min(predicates.getMaxEffectiveBalance(pending));
+            .min(miscHelpers.getMaxEffectiveBalance(pending));
     final ValidatorPq validator =
         effectiveBalance.isGreaterThanOrEqualTo(config.getMinActivationBalance())
             ? pending
@@ -181,17 +191,8 @@ public class GenesisStateBuilderPq {
       state.getCurrentEpochParticipation().append(SszByte.ZERO);
       state.getInactivityScores().append(SszUInt64.ZERO);
     }
-    final List<UInt64> core =
-        IntStream.range(0, validators.size())
-            .filter(index -> validators.get(index).getActivationEpoch().equals(GENESIS_EPOCH))
-            .mapToObj(UInt64::valueOf)
-            .toList();
-    final int attestingSetEpochs = state.getAttestingSets().size();
-    for (final UInt64 epoch : List.of(GENESIS_EPOCH, GENESIS_EPOCH.plus(1))) {
-      final AttestingSet attestingSet =
-          schemaDefinitions.getAttestingSetSchema().create(epoch, core, List.of(), UInt64.ZERO);
-      state.getAttestingSets().set(epoch.mod(attestingSetEpochs).intValue(), attestingSet);
-    }
+    // The attesting sets of the first two epochs are those of an upgrade at genesis
+    attestingSets.initializeAttestingSets(state);
     state.setGenesisValidatorsRoot(state.getValidators().hashTreeRoot());
 
     state.setLatestBlockHash(executionBlockHash);

@@ -43,7 +43,7 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
 
 class BeaconStateMutatorsPqTest {
   private static final long ETH = 1_000_000_000L;
-  private static final Bytes VRF_ROOT = Bytes.repeat((byte) 0x0A, 36);
+  private static final Bytes VRF_ROOT = Bytes.repeat((byte) 0x0A, 40);
   private static final Eth1Address ADDRESS =
       Eth1Address.fromHexString("0x2222222222222222222222222222222222222222");
 
@@ -73,7 +73,7 @@ class BeaconStateMutatorsPqTest {
     assertThat(updated.getPendingDeposits()).hasSize(1);
     final PendingDeposit deposit = updated.getPendingDeposits().get(0);
     assertThat(deposit.getPublicKeyBytes())
-        .isEqualTo(Bytes.concatenate(Bytes.wrap(new byte[12]), key(0).toBytes()));
+        .isEqualTo(Bytes.concatenate(Bytes.wrap(new byte[8]), key(0).toBytes()));
     assertThat(deposit.getSignatureBytes()).isEqualTo(Bytes.wrap(new byte[96]));
     assertThat(deposit.getAmount()).isEqualTo(UInt64.valueOf(8 * ETH));
     assertThat(deposit.getSlot()).isEqualTo(UInt64.ZERO);
@@ -94,14 +94,15 @@ class BeaconStateMutatorsPqTest {
 
   // The spec's test_deposit_chooses_cap
   @Test
-  void aNewValidatorsCapComesFromItsCredentials() {
+  void aNewValidatorIsCappedAtElectrasMaximum() {
+    // Bytes 1 and 2 of the credentials no longer raise the cap
     final ValidatorPq capped =
         miscHelpers.getValidatorFromDeposit(
             key(0),
             VRF_ROOT,
             PredicatesPqTest.credentials((byte) 0x02, 4096),
             UInt64.valueOf(5000 * ETH));
-    assertThat(capped.getEffectiveBalance()).isEqualTo(UInt64.valueOf(4096 * ETH));
+    assertThat(capped.getEffectiveBalance()).isEqualTo(UInt64.valueOf(2048 * ETH));
     final ValidatorPq defaultCap =
         miscHelpers.getValidatorFromDeposit(
             key(0),
@@ -265,6 +266,6 @@ class BeaconStateMutatorsPqTest {
   }
 
   private static XmssPublicKey key(final int index) {
-    return XmssPublicKey.fromBytes(Bytes.repeat((byte) (index + 1), 36));
+    return XmssPublicKey.fromBytes(Bytes.repeat((byte) (index + 1), 40));
   }
 }

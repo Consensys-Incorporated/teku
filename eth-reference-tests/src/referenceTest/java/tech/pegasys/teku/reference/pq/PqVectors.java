@@ -61,7 +61,6 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPqRe
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
-import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
@@ -108,6 +107,7 @@ public class PqVectors {
           "finality/finality",
           "sanity/blocks",
           "sanity/slots",
+          "random/random",
           "fork_choice/ex_ante",
           "fork_choice/filter_node_tree_variants",
           "fork_choice/get_head",
@@ -190,12 +190,6 @@ public class PqVectors {
               new SszTestExecutor<>(
                   schemas -> executionRequests(schemas).getBuilderPqRegistrationRequestsSchema()))
           .put(
-              "ssz_static/XMSSSignatures",
-              new SszTestExecutor<>(
-                  schemas ->
-                      AttestationPqSchema.xmssSignaturesSchema(
-                          schemas.getSchemaRegistry().getSpecConfig())))
-          .put(
               "ssz_static/AttestingSet",
               new SszTestExecutor<>(schemas -> pq(schemas).getAttestingSetSchema()))
           .put(
@@ -228,8 +222,6 @@ public class PqVectors {
           .put("epoch_processing/pending_deposits", epoch(PENDING_DEPOSITS))
           .put("epoch_processing/pending_deposits_churn", epoch(PENDING_DEPOSITS))
           .put("epoch_processing/preregistration_expiry", epoch(PREREGISTRATION_EXPIRY))
-          // PQ's body has no deposits field, but the spec keeps the Deposits type
-          .put("ssz_static/Deposits", new SszTestExecutor<>(SchemaDefinitions::getDepositsSchema))
           .put("operations/randao", OperationsTestExecutor.randao())
           .put(
               "operations/validator_preregistration_request",
@@ -243,6 +235,7 @@ public class PqVectors {
           .put("rewards/random", new RewardsTestExecutorPq())
           .put("rewards/inactivity_scores", new RewardsTestExecutorPq())
           .put("fork_choice/payload_boost", new ForkChoiceTestExecutor())
+          .put("xmss/verify", new XmssVerifyTestExecutor())
           .putAll(NetworkingTests.NETWORKING_TEST_TYPES)
           .build();
 

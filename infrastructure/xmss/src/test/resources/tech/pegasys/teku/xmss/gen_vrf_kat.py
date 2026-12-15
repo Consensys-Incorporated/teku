@@ -55,7 +55,7 @@ def derived(slot):
 
 
 def shake256(data):
-    return shake_256(data).digest(36)
+    return shake_256(data).digest(40)
 
 
 def parents(nodes):
@@ -64,10 +64,10 @@ def parents(nodes):
 
 def batch_node(seed, batch):
     """compute_vrf_node at the height of a batch of secrets, from one SHAKE256 stream."""
-    secrets = shake_256(SECRET_DOMAIN + seed + batch.to_bytes(8, "little")).digest(36 * BATCH_SIZE)
+    secrets = shake_256(SECRET_DOMAIN + seed + batch.to_bytes(8, "little")).digest(40 * BATCH_SIZE)
     first = batch * BATCH_SIZE
     nodes = [
-        shake256(LEAF_DOMAIN + secrets[36 * i : 36 * i + 36] + (first + i).to_bytes(8, "little"))
+        shake256(LEAF_DOMAIN + secrets[40 * i : 40 * i + 40] + (first + i).to_bytes(8, "little"))
         for i in range(BATCH_SIZE)
     ]
     while len(nodes) > 1:

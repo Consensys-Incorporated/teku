@@ -20,8 +20,6 @@ import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -30,6 +28,7 @@ import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
+import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 import tech.pegasys.teku.spec.util.pq.PqTestVrfTrees;
 import tech.pegasys.teku.xmss.Vrf;
 import tech.pegasys.teku.xmss.XmssPublicKey;
@@ -43,51 +42,18 @@ class PredicatesPqTest {
       SpecConfigPq.required(spec.forMilestone(SpecMilestone.PQ).getConfig());
   private final PredicatesPq predicates = new PredicatesPq(config);
 
+  // PQ keeps Electra's get_max_effective_balance: bytes 1 and 2 of the credentials mean nothing
   @Test
-  void bytesToUInt16IsLittleEndian() {
-    assertThat(PredicatesPq.bytesToUInt16(Bytes.fromHexString("0x0020"))).isEqualTo(8192);
-    assertThat(PredicatesPq.bytesToUInt16(Bytes.fromHexString("0xffff"))).isEqualTo(65535);
-  }
-
-  // The spec's test_max_effective_balance_from_credentials
-  @ParameterizedTest
-  @CsvSource({
-    "0, 2048",
-    "32, 2048",
-    "2047, 2048",
-    "2048, 2048",
-    "4096, 4096",
-    "8192, 8192",
-    "31, 2048",
-    "8193, 2048"
-  })
-  void maxEffectiveBalanceComesFromCompoundingCredentials(
-      final int capEth, final long expectedEth) {
-    final ValidatorPq validator = validator(credentials((byte) 0x02, capEth), Bytes.EMPTY);
-    assertThat(predicates.getMaxEffectiveBalance(validator))
-        .isEqualTo(UInt64.valueOf(expectedEth * ETH));
-  }
-
-  @Test
-  void maxEffectiveBalanceOfExecutionCredentialsIsTheActivationBalance() {
-    final ValidatorPq validator = validator(credentials((byte) 0x01, 8192), Bytes.EMPTY);
-    assertThat(predicates.getMaxEffectiveBalance(validator))
+  void maxEffectiveBalanceIsElectras() {
+    final MiscHelpers miscHelpers = spec.forMilestone(SpecMilestone.PQ).miscHelpers();
+    assertThat(
+            miscHelpers.getMaxEffectiveBalance(
+                validator(credentials((byte) 0x02, 4096), Bytes.EMPTY)))
+        .isEqualTo(config.getMaxEffectiveBalanceElectra());
+    assertThat(
+            miscHelpers.getMaxEffectiveBalance(
+                validator(credentials((byte) 0x01, 4096), Bytes.EMPTY)))
         .isEqualTo(config.getMinActivationBalance());
-  }
-
-  @Test
-  void partialWithdrawalsUseTheCredentialsMaximum() {
-    final ValidatorPq atCap =
-        validator(credentials((byte) 0x02, 4096), Bytes.EMPTY)
-            .withEffectiveBalance(UInt64.valueOf(4096 * ETH));
-    assertThat(predicates.isPartiallyWithdrawableValidator(atCap, UInt64.valueOf(4097 * ETH)))
-        .isTrue();
-    assertThat(predicates.isPartiallyWithdrawableValidator(atCap, UInt64.valueOf(4096 * ETH)))
-        .isFalse();
-    // Under Electra's rule a 2,048 ETH validator with these credentials would be withdrawable
-    final ValidatorPq belowCap = atCap.withEffectiveBalance(UInt64.valueOf(2048 * ETH));
-    assertThat(predicates.isPartiallyWithdrawableValidator(belowCap, UInt64.valueOf(3000 * ETH)))
-        .isFalse();
   }
 
   @Test
@@ -96,20 +62,20 @@ class PredicatesPqTest {
         Bytes.fromHexString(
             "0x97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb");
     assertThat(PredicatesPq.isLegacyPubkey(bls)).isTrue();
-    assertThat(PredicatesPq.isLegacyPubkey(Bytes.concatenate(Bytes.wrap(new byte[12]), key(1))))
+    assertThat(PredicatesPq.isLegacyPubkey(Bytes.concatenate(Bytes.wrap(new byte[8]), key(1))))
         .isFalse();
     final Bytes almostPrefixed =
-        Bytes.concatenate(Bytes.wrap(new byte[11]), Bytes.of(1), Bytes.wrap(new byte[36]));
+        Bytes.concatenate(Bytes.wrap(new byte[7]), Bytes.of(1), Bytes.wrap(new byte[40]));
     assertThat(PredicatesPq.isLegacyPubkey(almostPrefixed)).isTrue();
   }
 
   @Test
   void computeVrfLeafMatchesTheSpec() {
-    final Bytes secret = Bytes.wrap(range(36));
+    final Bytes secret = Bytes.wrap(range(40));
     assertThat(PredicatesPq.computeVrfLeaf(secret, UInt64.valueOf(5)))
         .isEqualTo(
             Bytes.fromHexString(
-                "0x1048b40fdfeca1139a977f8157fb5609e91ba6bcdcb04cfd7f1826887eaecb32adad341a"));
+                "0xd364370a4e16e6b70c855a3d8acc323088451b0ce04a451fd38143c98279adb2506fff965644d345"));
   }
 
   @Test
@@ -117,11 +83,11 @@ class PredicatesPqTest {
     assertThat(PqTestVrfTrees.getRoot(0))
         .isEqualTo(
             Bytes.fromHexString(
-                "0x778a157ca5c534f1efd5d0d0b2fe532df67e2f4de3adc7492ae7bce89b3cf3db35c7fb11"));
+                "0xfb907438becbba1d3e85940c8916641ed1ad8ffe46ff851330f512498601db0137e52961a14f5e7d"));
     assertThat(PqTestVrfTrees.getRoot(1))
         .isEqualTo(
             Bytes.fromHexString(
-                "0x88e2bc48cbc410252869dc3da9045084280cbe9938d099a0a639f8e9828a6e14abaa9ef3"));
+                "0xe146b7411c4fbef1d6978dac5e9a703ea60573660bbe2aae4397fd56604801e3309c5857e89a48d9"));
   }
 
   // The spec's test_vrf_proof, on a state of two validators at slot 9
@@ -140,7 +106,7 @@ class PredicatesPqTest {
     final BeaconStatePq state = stateWithPlaceholderVrfTrees();
     final UInt64 slot = UInt64.valueOf(9);
     final List<Bytes> proof = new ArrayList<>(PqTestVrfTrees.getProof(0, slot));
-    proof.set(0, Bytes.repeat((byte) 0x01, 36));
+    proof.set(0, Bytes.repeat((byte) 0x01, 40));
     assertThat(predicates.isValidVrfProof(state, 0, slot, proof)).isFalse();
     assertThat(Vrf.verify(PqTestVrfTrees.getRoot(0), slot, proof)).isFalse();
   }
@@ -208,7 +174,7 @@ class PredicatesPqTest {
   }
 
   private static ValidatorPq validator(final Bytes32 credentials, final Bytes vrfRoot) {
-    return validator(credentials, vrfRoot.isEmpty() ? Bytes.wrap(new byte[36]) : vrfRoot, 0);
+    return validator(credentials, vrfRoot.isEmpty() ? Bytes.wrap(new byte[40]) : vrfRoot, 0);
   }
 
   private static ValidatorPq validator(
@@ -226,7 +192,7 @@ class PredicatesPqTest {
   }
 
   private static Bytes key(final int seed) {
-    return Bytes.repeat((byte) (seed + 1), 36);
+    return Bytes.repeat((byte) (seed + 1), 40);
   }
 
   private static byte[] range(final int size) {

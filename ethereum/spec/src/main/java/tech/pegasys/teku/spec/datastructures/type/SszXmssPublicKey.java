@@ -20,7 +20,7 @@ import tech.pegasys.teku.infrastructure.ssz.collections.impl.SszByteVectorImpl;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
-/** A leanXMSS public key, the spec's `XMSSPubkey`: `Bytes36`. */
+/** A leanXMSS public key, the spec's `XMSSPubkey`: `Bytes40`. */
 public class SszXmssPublicKey extends SszByteVectorImpl {
 
   private final Supplier<XmssPublicKey> publicKey;

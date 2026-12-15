@@ -33,7 +33,7 @@ class ExecutionRequestsPqTest {
   // pinned commit
   private static final String PRE_FORK_REQUESTS =
       "0x"
-          + "28000000e800000034010000a801000060020000a40200003003000098030000980300009803"
+          + "28000000e800000034010000a801000060020000a402000038030000a4030000a4030000a403"
           + "0000010101010101010101010101010101010101010101010101010101010101010101010101"
           + "0101010101010101010101010202020202020202020202020202020202020202020202020202"
           + "0202020202020040597307000000030303030303030303030303030303030303030303030303"
@@ -54,15 +54,15 @@ class ExecutionRequestsPqTest {
           + "0f0f0f0f0f0f0f0f0f0f0f0f1010101010101010101010101010101010101010101010101010"
           + "1010101010101010101010101010101010101010101011111111111111111111111111111111"
           + "1111111111111111111111111111111111111111111111111111111111111111111111111111"
-          + "1111111111111111111111111111111111111212121212121212121212121212121212121212"
-          + "1313131313131313131313131313131313131313131313131313131313131313131313131313"
-          + "1313131313131313131314141414141414141414141414141414141414141414141414141414"
-          + "1414141414141414";
+          + "1111111111111111111111111111111111111111111111111111121212121212121212121212"
+          + "1212121212121212131313131313131313131313131313131313131313131313131313131313"
+          + "1313131313131313131313131313131313131414141414141414141414141414141414141414"
+          + "1414141414141414141414141414141414141414";
 
   // The same requests and a voluntary exit
   private static final String PQ_REQUESTS =
       "0x"
-          + "28000000e800000034010000a801000060020000a40200003003000098030000980300009803"
+          + "28000000e800000034010000a801000060020000a402000038030000a4030000a4030000a403"
           + "0000010101010101010101010101010101010101010101010101010101010101010101010101"
           + "0101010101010101010101010202020202020202020202020202020202020202020202020202"
           + "0202020202020040597307000000030303030303030303030303030303030303030303030303"
@@ -83,11 +83,11 @@ class ExecutionRequestsPqTest {
           + "0f0f0f0f0f0f0f0f0f0f0f0f1010101010101010101010101010101010101010101010101010"
           + "1010101010101010101010101010101010101010101011111111111111111111111111111111"
           + "1111111111111111111111111111111111111111111111111111111111111111111111111111"
-          + "1111111111111111111111111111111111111212121212121212121212121212121212121212"
-          + "1313131313131313131313131313131313131313131313131313131313131313131313131313"
-          + "1313131313131313131314141414141414141414141414141414141414141414141414141414"
-          + "1414141414141414151515151515151515151515151515151515151515151515151515151515"
-          + "151515151515";
+          + "1111111111111111111111111111111111111111111111111111121212121212121212121212"
+          + "1212121212121212131313131313131313131313131313131313131313131313131313131313"
+          + "1313131313131313131313131313131313131414141414141414141414141414141414141414"
+          + "1414141414141414141414141414141414141414151515151515151515151515151515151515"
+          + "15151515151515151515151515151515151515151515";
 
   private final Spec spec = TestSpecFactory.createMinimalPq();
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
@@ -95,7 +95,7 @@ class ExecutionRequestsPqTest {
       new ExecutionRequestsSchemaPq(
           spec.forMilestone(SpecMilestone.PQ).getSchemaDefinitions().getSchemaRegistry(),
           "ExecutionRequestsPq");
-  private final XmssPublicKey xmssKey = XmssPublicKey.fromBytes(Bytes.repeat((byte) 0x11, 36));
+  private final XmssPublicKey xmssKey = XmssPublicKey.fromBytes(Bytes.repeat((byte) 0x11, 40));
 
   @Test
   void hasTheTenRequestListsInTypeOrder() {
@@ -199,19 +199,19 @@ class ExecutionRequestsPqTest {
         schema.sszDeserialize(Bytes.fromHexString(PRE_FORK_REQUESTS));
     final ExecutionRequestsPq withExit = schema.sszDeserialize(Bytes.fromHexString(PQ_REQUESTS));
     final Bytes32 preForkRoot =
-        Bytes32.fromHexString("0x9978069bfcb63eb6aca0c09783d7c5f6248b2e47159fb5c0cbfc4f39b8ed67ee");
+        Bytes32.fromHexString("0xe912fb676b9db0510c308dc643cfe69d8552420fc7bbb6b1a3cacec3a9a96972");
 
     assertThat(schema.computePreForkRoot(preFork)).isEqualTo(preForkRoot);
     assertThat(preFork.hashTreeRoot())
         .isEqualTo(
             Bytes32.fromHexString(
-                "0x3d91d9fd9913dab973f8d7420fa6dc03f27580d69d555fb3ea779e975b8e62c9"));
+                "0xfd04a385d180b6afe9de163c61b233bc33af94c6c3417c7a91d03103758313ce"));
     // Heze's type has no voluntary exits, so the pre-fork root leaves them out
     assertThat(schema.computePreForkRoot(withExit)).isEqualTo(preForkRoot);
     assertThat(withExit.hashTreeRoot())
         .isEqualTo(
             Bytes32.fromHexString(
-                "0x8b1b11fb88a62618b75378f6d9a3f6db383e781d9cea069003ac10d90286946b"));
+                "0x3af7066653953c0c45f5b1ae1775e0c10829c2c5ebf315a0a109da05f2d7e58c"));
   }
 
   private ExecutionRequestsPq allTypes() {
@@ -227,17 +227,17 @@ class ExecutionRequestsPqTest {
                 new ValidatorPqRegistrationRequest(
                     dataStructureUtil.randomBytes20(),
                     dataStructureUtil.randomPublicKey(),
-                    Bytes.repeat((byte) 0x22, 72))))
+                    Bytes.repeat((byte) 0x22, 80))))
         .builderPqRegistrations(
             List.of(
                 new BuilderPqRegistrationRequest(
                     dataStructureUtil.randomBytes20(),
                     dataStructureUtil.randomPublicKey(),
-                    Bytes.repeat((byte) 0x33, 36))))
+                    Bytes.repeat((byte) 0x33, 40))))
         .validatorPreregistrations(
             List.of(
                 new ValidatorPreregistrationRequest(
-                    xmssKey, dataStructureUtil.randomBytes32(), Bytes.repeat((byte) 0x44, 36))))
+                    xmssKey, dataStructureUtil.randomBytes32(), Bytes.repeat((byte) 0x44, 40))))
         .builderPreregistrations(
             List.of(new BuilderPreregistrationRequest(xmssKey, dataStructureUtil.randomBytes32())))
         .voluntaryExits(List.of(new VoluntaryExitRequest(xmssKey)))

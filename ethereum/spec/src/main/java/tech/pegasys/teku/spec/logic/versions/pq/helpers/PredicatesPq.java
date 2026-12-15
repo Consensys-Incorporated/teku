@@ -25,15 +25,11 @@ import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfig;
-import tech.pegasys.teku.spec.config.SpecConfigPq;
-import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.common.helpers.Predicates;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
 
 public class PredicatesPq extends PredicatesGloas {
-  private final SpecConfigPq specConfigPq;
-
   public static PredicatesPq required(final Predicates predicates) {
     return predicates
         .toVersionPq()
@@ -45,50 +41,11 @@ public class PredicatesPq extends PredicatesGloas {
 
   public PredicatesPq(final SpecConfig specConfig) {
     super(specConfig);
-    this.specConfigPq = SpecConfigPq.required(specConfig);
   }
 
-  /** The spec's shake256: the first 36 bytes of the SHAKE256 output of {@code data}. */
+  /** The spec's shake256: the first 40 bytes of the SHAKE256 output of {@code data}. */
   public static Bytes shake256(final Bytes data) {
     return Hash.shake256(data, VRF_NODE_SIZE);
-  }
-
-  /** The spec's bytes_to_uint16, little-endian. */
-  public static int bytesToUInt16(final Bytes data) {
-    if (data.size() != 2) {
-      throw new IllegalArgumentException("Expected 2 bytes but got " + data.size());
-    }
-    return (data.get(0) & 0xFF) | ((data.get(1) & 0xFF) << 8);
-  }
-
-  /**
-   * get_max_effective_balance
-   *
-   * <p>Bytes 1 and 2 of compounding withdrawal credentials hold the maximum effective balance in
-   * ETH (EIP-8148). A value outside [MAX_EFFECTIVE_BALANCE_ELECTRA, MAX_EFFECTIVE_BALANCE_PQ], zero
-   * included, means MAX_EFFECTIVE_BALANCE_ELECTRA.
-   */
-  public UInt64 getMaxEffectiveBalance(final Validator validator) {
-    if (!hasCompoundingWithdrawalCredential(validator)) {
-      return specConfigPq.getMinActivationBalance();
-    }
-    final int increments = bytesToUInt16(validator.getWithdrawalCredentials().slice(1, 2));
-    final UInt64 maxEffectiveBalance =
-        specConfigPq.getEffectiveBalanceIncrement().times(increments);
-    if (maxEffectiveBalance.isGreaterThanOrEqualTo(specConfigPq.getMaxEffectiveBalanceElectra())
-        && maxEffectiveBalance.isLessThanOrEqualTo(specConfigPq.getMaxEffectiveBalancePq())) {
-      return maxEffectiveBalance;
-    }
-    return specConfigPq.getMaxEffectiveBalanceElectra();
-  }
-
-  /** is_partially_withdrawable_validator, with PQ's get_max_effective_balance */
-  @Override
-  public boolean isPartiallyWithdrawableValidatorEth1CredentialsChecked(
-      final Validator validator, final UInt64 balance) {
-    final UInt64 maxEffectiveBalance = getMaxEffectiveBalance(validator);
-    return validator.getEffectiveBalance().equals(maxEffectiveBalance)
-        && balance.isGreaterThan(maxEffectiveBalance);
   }
 
   /** is_legacy_pubkey: whether a deposit's 48-byte key is a BLS key rather than an XMSS key. */

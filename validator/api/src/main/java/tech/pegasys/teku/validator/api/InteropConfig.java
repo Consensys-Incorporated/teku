@@ -32,6 +32,7 @@ public class InteropConfig {
   private final int interopOwnedValidatorCount;
   private final int interopNumberOfValidators;
   private final boolean interopEnabled;
+  private final Optional<Path> interopPqMnemonicFile;
 
   private InteropConfig(
       final Integer interopGenesisTime,
@@ -39,13 +40,15 @@ public class InteropConfig {
       final int interopOwnedValidatorStartIndex,
       final int interopOwnedValidatorCount,
       final int interopNumberOfValidators,
-      final boolean interopEnabled) {
+      final boolean interopEnabled,
+      final Optional<Path> interopPqMnemonicFile) {
     this.interopGenesisTime = interopGenesisTime;
     this.interopGenesisPayloadHeader = interopGenesisPayloadHeader;
     this.interopOwnedValidatorStartIndex = interopOwnedValidatorStartIndex;
     this.interopOwnedValidatorCount = interopOwnedValidatorCount;
     this.interopNumberOfValidators = interopNumberOfValidators;
     this.interopEnabled = interopEnabled;
+    this.interopPqMnemonicFile = interopPqMnemonicFile;
   }
 
   public static InteropConfigBuilder builder() {
@@ -76,6 +79,15 @@ public class InteropConfig {
     return interopEnabled;
   }
 
+  /**
+   * On a PQ network, the mnemonic whose ERC-8517 accounts give the interop validators' PQ keys:
+   * validator {@code i} takes account {@code i}. Empty: the keys come from each validator's BLS
+   * secret key.
+   */
+  public Optional<Path> getInteropPqMnemonicFile() {
+    return interopPqMnemonicFile;
+  }
+
   public static final class InteropConfigBuilder {
 
     private Integer interopGenesisTime = DEFAULT_INTEROP_GENESIS_TIME;
@@ -84,6 +96,7 @@ public class InteropConfig {
     private int interopOwnedValidatorCount;
     private int interopNumberOfValidators = DEFAULT_INTEROP_NUMBER_OF_VALIDATORS;
     private boolean interopEnabled = false;
+    private Optional<Path> interopPqMnemonicFile = Optional.empty();
     private Spec spec;
 
     private InteropConfigBuilder() {}
@@ -142,6 +155,11 @@ public class InteropConfig {
       return this;
     }
 
+    public InteropConfigBuilder interopPqMnemonicFile(final Path interopPqMnemonicFile) {
+      this.interopPqMnemonicFile = Optional.ofNullable(interopPqMnemonicFile);
+      return this;
+    }
+
     public InteropConfig build() {
       initMissingDefaults();
       validate();
@@ -151,7 +169,8 @@ public class InteropConfig {
           interopOwnedValidatorStartIndex,
           interopOwnedValidatorCount,
           interopNumberOfValidators,
-          interopEnabled);
+          interopEnabled,
+          interopPqMnemonicFile);
     }
 
     private void initMissingDefaults() {

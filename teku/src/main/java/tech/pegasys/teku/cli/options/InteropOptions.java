@@ -71,6 +71,17 @@ public class InteropOptions {
       arity = "0..1")
   private boolean interopEnabled = false;
 
+  @Option(
+      hidden = true,
+      names = {"--Xinterop-pq-mnemonic-file"},
+      paramLabel = "<FILE>",
+      description =
+          "On a PQ network, a file holding the mnemonic whose ERC-8517 accounts give the interop"
+              + " validators' PQ keys, validator i taking account i, as Prysm's --pq-mnemonic-file"
+              + " does",
+      arity = "1")
+  private String interopPqMnemonicFile = null;
+
   public TekuConfiguration.Builder configure(final TekuConfiguration.Builder builder) {
     return builder.interop(
         interopBuilder ->
@@ -80,7 +91,8 @@ public class InteropOptions {
                 .interopOwnedValidatorStartIndex(interopOwnerValidatorStartIndex)
                 .interopOwnedValidatorCount(interopOwnerValidatorCount)
                 .interopNumberOfValidators(interopNumberOfValidators)
-                .interopEnabled(interopEnabled));
+                .interopEnabled(interopEnabled)
+                .interopPqMnemonicFile(convertToPath(interopPqMnemonicFile)));
   }
 
   private Path convertToPath(final String option) {

@@ -15,6 +15,7 @@ package tech.pegasys.teku.spec.logic.versions.pq.block;
 
 import static com.google.common.base.Preconditions.checkArgument;
 
+import it.unimi.dsi.fastutil.ints.IntSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -36,6 +37,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsDataCodec;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsPq;
+import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
@@ -240,7 +242,30 @@ public class BlockProcessorPq extends BlockProcessorGloas {
               state, body.getAttesterSlashings(), validatorExitContextSupplier);
           processAttestationsNoVerification(
               state, body.getAttestations(), indexedAttestationCache, parentSlot);
+          checkArgument(
+              getOrbitAttestationSignatureCount(state, BeaconBlockBodyPq.required(body))
+                  <= specConfigPq.getMaxOrbitAttestationSignaturesPerBlock(),
+              "process_operations: the block carries too many orbit attestation signatures");
         });
+  }
+
+  /**
+   * get_orbit_attestation_signature_count: the signatures of orbit validators that the attestations
+   * of {@code body} carry, each counted against the orbit of its attestation's target epoch.
+   */
+  public long getOrbitAttestationSignatureCount(
+      final BeaconState state, final BeaconBlockBodyPq body) {
+    long count = 0;
+    for (final Attestation attestation : body.getAttestations()) {
+      final IntSet orbit =
+          beaconStateAccessorsPq.getOrbitIndices(
+              state, attestation.getData().getTarget().getEpoch());
+      count +=
+          attestationUtil.getAttestingIndices(state, attestation).stream()
+              .filter(index -> orbit.contains(index.intValue()))
+              .count();
+    }
+    return count;
   }
 
   // The proposer's reward counts get_attester_base_reward

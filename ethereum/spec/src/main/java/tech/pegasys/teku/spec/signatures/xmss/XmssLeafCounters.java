@@ -26,7 +26,7 @@ public interface XmssLeafCounters {
   /**
    * Takes the next unused leaf of {@code publicKey}, whose signing key holds the leaves {@code
    * firstLeafIndex} to {@code lastLeafIndex}, and records it as used before completing. A key with
-   * no record starts at leaf 1, or at {@code firstLeafIndex} if that is higher.
+   * no record starts at {@code firstLeafIndex + 1}, past the leaf of its proof of possession.
    *
    * <p>Fails, and hands out no leaf, if the record cannot be read or written, or with {@link
    * XmssLeavesUsedUpException} once the key's leaves are used up.

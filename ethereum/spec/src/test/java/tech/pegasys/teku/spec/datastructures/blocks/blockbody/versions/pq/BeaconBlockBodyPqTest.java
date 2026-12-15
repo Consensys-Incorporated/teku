@@ -71,7 +71,7 @@ class BeaconBlockBodyPqTest {
           registry);
 
   private final List<Bytes> vrfProof =
-      IntStream.range(0, 33).mapToObj(i -> Bytes.repeat((byte) i, 36)).toList();
+      IntStream.range(0, 33).mapToObj(i -> Bytes.repeat((byte) i, 40)).toList();
   private final SignedExecutionPayloadBid bid =
       bidSchema.create(
           bidSchema.getMessageSchema().getDefault(),
@@ -103,7 +103,7 @@ class BeaconBlockBodyPqTest {
             assertThat(schema.getTreePosition(schema.getFieldIndex(name))).isEqualTo(slot));
     assertThat(schema.getActiveFields()).hasSize(13);
     assertThat(VrfProofSchema.INSTANCE.getLength()).isEqualTo(33);
-    assertThat(VrfProofSchema.INSTANCE.getSszFixedPartSize()).isEqualTo(33 * 36);
+    assertThat(VrfProofSchema.INSTANCE.getSszFixedPartSize()).isEqualTo(33 * 40);
   }
 
   @Test

@@ -25,6 +25,7 @@ import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.logic.common.helpers.MathHelpers;
+import tech.pegasys.teku.xmss.Vrf;
 
 /**
  * The spec's placeholder VRF trees (helpers/keys.py of consensus-specs {@code pq-orbit}): every
@@ -33,7 +34,7 @@ import tech.pegasys.teku.spec.logic.common.helpers.MathHelpers;
  */
 public final class PqTestVrfTrees {
   public static final int SUBTREE_DEPTH = 16;
-  private static final int NODE_SIZE = 36;
+  private static final int NODE_SIZE = Vrf.NODE_SIZE;
   private static final Bytes SECRET_DOMAIN = ascii("vrf secret");
   private static final Bytes NODE_DOMAIN = ascii("vrf node");
 

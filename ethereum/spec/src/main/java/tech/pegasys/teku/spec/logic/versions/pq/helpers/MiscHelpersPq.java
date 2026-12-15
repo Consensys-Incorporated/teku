@@ -14,6 +14,7 @@
 package tech.pegasys.teku.spec.logic.versions.pq.helpers;
 
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
+import static tech.pegasys.teku.spec.constants.PqConstants.LEGACY_DEPOSIT_PUBKEY_DOMAIN;
 import static tech.pegasys.teku.spec.constants.PqConstants.LEGACY_VRF_ROOT_DOMAIN;
 import static tech.pegasys.teku.spec.constants.PqConstants.LEGACY_XMSS_PUBKEY_DOMAIN;
 import static tech.pegasys.teku.spec.constants.PqConstants.VRF_NODE_SIZE;
@@ -40,11 +41,10 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public class MiscHelpersPq extends MiscHelpersGloas {
-  // leanXMSS signs 36-byte messages: a signing root is padded with zero bytes to that size
-  private static final Bytes SIGNING_ROOT_PADDING = Bytes.wrap(new byte[4]);
+  // leanXMSS signs 40-byte messages: a signing root is padded with zero bytes to that size
+  private static final Bytes SIGNING_ROOT_PADDING = Bytes.wrap(new byte[8]);
 
   private final SpecConfigPq specConfigPq;
-  private final PredicatesPq predicatesPq;
 
   public static MiscHelpersPq required(final MiscHelpers miscHelpers) {
     return miscHelpers
@@ -61,10 +61,9 @@ public class MiscHelpersPq extends MiscHelpersGloas {
       final SchemaDefinitionsPq schemaDefinitions) {
     super(specConfig, predicates, schemaDefinitions);
     this.specConfigPq = specConfig;
-    this.predicatesPq = predicates;
   }
 
-  /** compute_signing_root: the root of the signing data, padded to the 36 bytes leanXMSS signs. */
+  /** compute_signing_root: the root of the signing data, padded to the 40 bytes leanXMSS signs. */
   @Override
   public Bytes computeSigningRoot(final Merkleizable object, final Bytes32 domain) {
     return padSigningRoot(super.computeSigningRoot(object, domain));
@@ -81,12 +80,6 @@ public class MiscHelpersPq extends MiscHelpersGloas {
           "Expected a 32-byte signing root but got " + signingRoot.size() + " bytes");
     }
     return Bytes.concatenate(signingRoot, SIGNING_ROOT_PADDING);
-  }
-
-  /** get_max_effective_balance, which the spec puts among its predicates. */
-  @Override
-  public UInt64 getMaxEffectiveBalance(final Validator validator) {
-    return predicatesPq.getMaxEffectiveBalance(validator);
   }
 
   /** get_validator_from_deposit: a PQ validator, keyed by its XMSS key and VRF root. */
@@ -120,12 +113,6 @@ public class MiscHelpersPq extends MiscHelpersGloas {
     throw new UnsupportedOperationException("A PQ validator is created from an XMSS key");
   }
 
-  /** compute_balance_weighted_selection draws in proportion to balances up to the PQ maximum. */
-  @Override
-  protected UInt64 getMaxEffectiveBalanceForSelection() {
-    return specConfigPq.getMaxEffectiveBalancePq();
-  }
-
   /** compute_legacy_xmss_pubkey: the XMSS key derived from a BLS key. */
   public static XmssPublicKey computeLegacyXmssPubkey(final Bytes pubkey) {
     return XmssPublicKey.fromBytes(shake256(Bytes.concatenate(pubkey, LEGACY_XMSS_PUBKEY_DOMAIN)));
@@ -136,7 +123,7 @@ public class MiscHelpersPq extends MiscHelpersGloas {
     return shake256(Bytes.concatenate(pubkey, LEGACY_VRF_ROOT_DOMAIN));
   }
 
-  /** compute_deposit_pubkey: the XMSS key that a deposit naming {@code pubkey} is for. */
+  /** compute_deposit_pubkey: the XMSS key that a builder deposit naming {@code pubkey} is for. */
   public static XmssPublicKey computeDepositPubkey(final Bytes pubkey) {
     if (isLegacyPubkey(pubkey)) {
       return computeLegacyXmssPubkey(pubkey);
@@ -144,7 +131,21 @@ public class MiscHelpersPq extends MiscHelpersGloas {
     return XmssPublicKey.fromBytes(pubkey.slice(XMSS_DEPOSIT_PREFIX.size()));
   }
 
-  /** The XMSS key after the prefix of a request's key: {@code XMSSPubkey(pubkey[12:])}. */
+  /**
+   * compute_validator_deposit_pubkey: the XMSS key that a validator deposit naming {@code pubkey}
+   * with {@code withdrawalCredentials} is for. A legacy key is bound to the withdrawal credentials,
+   * so an earlier deposit with other credentials cannot take it.
+   */
+  public static XmssPublicKey computeValidatorDepositPubkey(
+      final Bytes pubkey, final Bytes32 withdrawalCredentials) {
+    if (isLegacyPubkey(pubkey)) {
+      return XmssPublicKey.fromBytes(
+          shake256(Bytes.concatenate(pubkey, withdrawalCredentials, LEGACY_DEPOSIT_PUBKEY_DOMAIN)));
+    }
+    return XmssPublicKey.fromBytes(pubkey.slice(XMSS_DEPOSIT_PREFIX.size()));
+  }
+
+  /** The XMSS key after the prefix of a request's key: {@code XMSSPubkey(pubkey[8:])}. */
   public static XmssPublicKey computeRequestXmssPubkey(final Bytes pubkey) {
     return XmssPublicKey.fromBytes(pubkey.slice(XMSS_DEPOSIT_PREFIX.size()));
   }
@@ -162,7 +163,11 @@ public class MiscHelpersPq extends MiscHelpersGloas {
   public boolean isPendingValidator(
       final List<PendingDeposit> pendingDeposits, final XmssPublicKey pubkey) {
     return pendingDeposits.stream()
-        .anyMatch(deposit -> computeDepositPubkey(deposit.getPublicKeyBytes()).equals(pubkey));
+        .anyMatch(
+            deposit ->
+                computeValidatorDepositPubkey(
+                        deposit.getPublicKeyBytes(), deposit.getWithdrawalCredentials())
+                    .equals(pubkey));
   }
 
   /** SUBNETS_PER_NODE_PQ (compute_subscribed_subnets) */
@@ -187,7 +192,7 @@ public class MiscHelpersPq extends MiscHelpersGloas {
   /** PQ moves the sync committee's weight to the source and head flags. */
   @Override
   public List<UInt64> getParticipationFlagWeights() {
-    return PqConstants.PARTICIPATION_FLAG_WEIGHTS;
+    return PqConstants.PARTICIPATION_FLAG_WEIGHTS_PQ;
   }
 
   @Override

@@ -85,14 +85,18 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
     this.beaconStateAccessorsPq = beaconStateAccessors;
   }
 
-  // process_deposit_request
+  // process_deposit_request: a request naming a BLS key is ignored, its amount not credited
   @Override
   public void processDepositRequests(
       final MutableBeaconState state, final List<DepositRequest> depositRequests) {
     final MutableBeaconStatePq statePq = MutableBeaconStatePq.required(state);
     for (final DepositRequest depositRequest : depositRequests) {
+      if (PredicatesPq.isLegacyPubkey(depositRequest.getPubkeyBytes())) {
+        continue;
+      }
       final XmssPublicKey pubkey =
-          MiscHelpersPq.computeDepositPubkey(depositRequest.getPubkeyBytes());
+          MiscHelpersPq.computeValidatorDepositPubkey(
+              depositRequest.getPubkeyBytes(), depositRequest.getWithdrawalCredentials());
       final Optional<ValidatorPreregistration> preregistration =
           beaconStateAccessorsPq.getValidatorPreregistration(state, pubkey);
       if (preregistration.isPresent()) {

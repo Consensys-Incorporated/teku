@@ -28,8 +28,8 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
 class ValidatorPqTest {
 
   private static final XmssPublicKey XMSS_PUBLIC_KEY =
-      XmssPublicKey.fromBytes(Bytes.repeat((byte) 0x11, 36));
-  private static final Bytes VRF_ROOT = Bytes.repeat((byte) 0x22, 36);
+      XmssPublicKey.fromBytes(Bytes.repeat((byte) 0x11, 40));
+  private static final Bytes VRF_ROOT = Bytes.repeat((byte) 0x22, 40);
 
   private final ValidatorPq validator =
       new ValidatorPq(
@@ -56,8 +56,8 @@ class ValidatorPqTest {
             "activation_epoch",
             "exit_epoch",
             "withdrawable_epoch");
-    // 36-byte key and root, then Phase0's fields without its 48-byte key
-    assertThat(ValidatorPq.SSZ_SCHEMA.getSszFixedPartSize()).isEqualTo(36 + 36 + 32 + 8 + 1 + 32);
+    // 40-byte key and root, then Phase0's fields without its 48-byte key
+    assertThat(ValidatorPq.SSZ_SCHEMA.getSszFixedPartSize()).isEqualTo(40 + 40 + 32 + 8 + 1 + 32);
   }
 
   @Test
@@ -77,8 +77,8 @@ class ValidatorPqTest {
   void roundTripsThroughSsz() {
     final Bytes serialized = validator.sszSerialize();
 
-    assertThat(serialized.slice(0, 36)).isEqualTo(XMSS_PUBLIC_KEY.toBytes());
-    assertThat(serialized.slice(36, 36)).isEqualTo(VRF_ROOT);
+    assertThat(serialized.slice(0, 40)).isEqualTo(XMSS_PUBLIC_KEY.toBytes());
+    assertThat(serialized.slice(40, 40)).isEqualTo(VRF_ROOT);
     final ValidatorPq deserialized = ValidatorPq.SSZ_SCHEMA.sszDeserialize(serialized);
     assertThat(deserialized).isEqualTo(validator);
     assertThat(deserialized.getXmssPublicKey()).isEqualTo(XMSS_PUBLIC_KEY);

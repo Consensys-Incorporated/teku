@@ -113,7 +113,7 @@ public class BeaconStateAccessorsGloas extends BeaconStateAccessorsFulu {
    * pending-deposit queue.
    */
   public UInt64 getActivationChurnLimit(final BeaconStateElectra state) {
-    return computeBalanceChurnLimit(state, UInt64.valueOf(configGloas.getChurnLimitQuotientGloas()))
+    return computeBalanceChurnLimit(state, configGloas.getChurnLimitQuotientGloas())
         .min(configGloas.getMaxPerEpochActivationChurnLimitGloas());
   }
 
@@ -123,8 +123,7 @@ public class BeaconStateAccessorsGloas extends BeaconStateAccessorsFulu {
    * <p>EIP-8061: uncapped exit churn limit. Used when scheduling validator exits.
    */
   public UInt64 getExitChurnLimit(final BeaconStateElectra state) {
-    return computeBalanceChurnLimit(
-        state, UInt64.valueOf(configGloas.getChurnLimitQuotientGloas()));
+    return computeBalanceChurnLimit(state, configGloas.getChurnLimitQuotientGloas());
   }
 
   /**

@@ -23,8 +23,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * Known answers for {@link Hash#shake256(Bytes, int)}. The 36-byte outputs are those of the PQ
- * spec's shake256, read from the executable spec at consensus-specs pq-orbit 60cdd0746; the other
+ * Known answers for {@link Hash#shake256(Bytes, int)}. The 40-byte outputs are those of the PQ
+ * spec's shake256, read from the executable spec at consensus-specs pq-orbit eda0e51e; the other
  * lengths are Python's hashlib.shake_256.
  */
 class HashShake256Test {
@@ -33,16 +33,16 @@ class HashShake256Test {
 
   @ParameterizedTest(name = "{0}")
   @CsvSource({
-    "empty, 0x, 0x46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762fd75dc4dd",
-    "abc, 0x616263, 0x483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739d5a15bef",
+    "empty, 0x, 0x46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762fd75dc4ddd8c0f200",
+    "abc, 0x616263, 0x483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739d5a15bef186a5386",
     // compute_legacy_xmss_pubkey of the BLS key 0x00..2f: the key, then LEGACY_XMSS_PUBKEY_DOMAIN
     "legacy key,"
         + " 0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
         + "202122232425262728292a2b2c2d2e2f00,"
-        + " 0x9ef877fddbe8891c6e4e79eaf022e563defaca6b152161b9a423e8fe96a403e774b2d352"
+        + " 0x9ef877fddbe8891c6e4e79eaf022e563defaca6b152161b9a423e8fe96a403e774b2d352cf74c934"
   })
   void shouldMatchTheSpecsShake256(final String name, final String input, final String output) {
-    assertThat(Hash.shake256(Bytes.fromHexString(input), 36))
+    assertThat(Hash.shake256(Bytes.fromHexString(input), 40))
         .isEqualTo(Bytes.fromHexString(output));
   }
 
@@ -53,10 +53,10 @@ class HashShake256Test {
     for (int i = 0; i < input.length; i++) {
       input[i] = (byte) i;
     }
-    assertThat(Hash.shake256(Bytes.wrap(input), 36))
+    assertThat(Hash.shake256(Bytes.wrap(input), 40))
         .isEqualTo(
             Bytes.fromHexString(
-                "0x4ee1ca03272b05d3bfb1e1c79a967f823b9fc5e4bb3987b1ba9e9cb5afb07a5ee3a07fbd"));
+                "0x4ee1ca03272b05d3bfb1e1c79a967f823b9fc5e4bb3987b1ba9e9cb5afb07a5ee3a07fbd457a9436"));
   }
 
   @Test

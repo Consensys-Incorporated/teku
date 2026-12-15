@@ -40,8 +40,8 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
 
 class BeaconStateSchemaPqTest {
 
-  private static final XmssPublicKey KEY = XmssPublicKey.fromBytes(Bytes.repeat((byte) 0x11, 36));
-  private static final Bytes VRF_ROOT = Bytes.repeat((byte) 0x22, 36);
+  private static final XmssPublicKey KEY = XmssPublicKey.fromBytes(Bytes.repeat((byte) 0x11, 40));
+  private static final Bytes VRF_ROOT = Bytes.repeat((byte) 0x22, 40);
 
   private final Spec spec = TestSpecFactory.createMinimalPq();
   private final SpecConfigPq config =

@@ -18,6 +18,7 @@ import static tech.pegasys.teku.infrastructure.async.SafeFuture.completedFuture;
 
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -67,6 +68,7 @@ public class AttestationUtilPq extends AttestationUtilGloas {
 
   private final SpecConfigPq specConfigPq;
   private final SchemaDefinitionsPq schemaDefinitionsPq;
+  private final BeaconStateAccessorsPq beaconStateAccessorsPq;
 
   public AttestationUtilPq(
       final SpecConfigPq specConfig,
@@ -76,6 +78,7 @@ public class AttestationUtilPq extends AttestationUtilGloas {
     super(specConfig, schemaDefinitions, beaconStateAccessors, miscHelpers);
     this.specConfigPq = specConfig;
     this.schemaDefinitionsPq = schemaDefinitions;
+    this.beaconStateAccessorsPq = beaconStateAccessors;
   }
 
   public static AttestationUtilPq required(final AttestationUtil attestationUtil) {
@@ -225,7 +228,8 @@ public class AttestationUtilPq extends AttestationUtilGloas {
   /**
    * group_single_attestations: the valid {@code singleAttestations} grouped by data, in order of
    * the first single attestation with each data, keeping the first single attestation of each
-   * attester for each data, within {@code signatureBudget} signatures and {@code
+   * attester for each data, within {@code signatureBudget} signatures, {@code
+   * MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK} of them of the orbit, and {@code
    * MAX_ATTESTATIONS_PQ} attestations.
    */
   public List<List<SingleAttestation>> groupSingleAttestations(
@@ -234,12 +238,23 @@ public class AttestationUtilPq extends AttestationUtilGloas {
       final long signatureBudget) {
     final Map<Bytes32, List<SingleAttestation>> groups = new LinkedHashMap<>();
     final Map<Bytes32, Set<UInt64>> attesters = new HashMap<>();
+    final Map<UInt64, IntSet> orbitByEpoch = new HashMap<>();
+    final int maxOrbitSignatures = specConfigPq.getMaxOrbitAttestationSignaturesPerBlock();
     long signatureCount = 0;
+    long orbitSignatureCount = 0;
     for (final SingleAttestation singleAttestation : singleAttestations) {
       if (signatureCount == signatureBudget) {
         break;
       }
       if (!isValidSingleAttestationForBlock(state, singleAttestation)) {
+        continue;
+      }
+      final UInt64 epoch = miscHelpers.computeEpochAtSlot(singleAttestation.getData().getSlot());
+      final boolean isOrbit =
+          orbitByEpoch
+              .computeIfAbsent(epoch, e -> beaconStateAccessorsPq.getOrbitIndices(state, e))
+              .contains(singleAttestation.getValidatorIndexRequired().intValue());
+      if (isOrbit && orbitSignatureCount == maxOrbitSignatures) {
         continue;
       }
       final Bytes32 dataRoot = singleAttestation.getData().hashTreeRoot();
@@ -253,6 +268,9 @@ public class AttestationUtilPq extends AttestationUtilGloas {
       if (attesters.get(dataRoot).add(singleAttestation.getValidatorIndexRequired())) {
         groups.get(dataRoot).add(singleAttestation);
         signatureCount++;
+        if (isOrbit) {
+          orbitSignatureCount++;
+        }
       }
     }
     return List.copyOf(groups.values());

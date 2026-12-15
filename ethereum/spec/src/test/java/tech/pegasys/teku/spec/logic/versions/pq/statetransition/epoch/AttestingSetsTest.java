@@ -68,7 +68,7 @@ class AttestingSetsTest {
   void entrantWaitsAndTheBudgetCarries() {
     final BeaconStatePq state = createState(3, UInt64.ZERO, Optional.empty());
     assertThat(state.hashTreeRoot())
-        .isEqualTo(root("0x5c77b41f821245b6c34c7c04a49838b737e78d4b406ad04a1d8015b376480856"));
+        .isEqualTo(root("0xfee8fede0a9801b627ab3ae2a90e1e86830e80d82cb1a36243628b075f49a275"));
     assertThat(accessors.isInactivityLeak(state)).isFalse();
 
     final BeaconStatePq post = update(state);
@@ -82,9 +82,9 @@ class AttestingSetsTest {
             50),
         List.of(0, 8, 20, 28, 36, 56),
         15);
-    assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(12 * ETH));
+    assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(188 * ETH));
     assertThat(post.hashTreeRoot())
-        .isEqualTo(root("0xff7ad6229ca0fe673cd80a15711d7a09236ab2b3ad29d946b01abd956cec3dc2"));
+        .isEqualTo(root("0xe5366a65315389c4743d4c0d4f3c066779a2e08fc34c7c776e2034f65feb4f72"));
   }
 
   @Test
@@ -104,19 +104,17 @@ class AttestingSetsTest {
         13);
     assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.ZERO);
     assertThat(post.hashTreeRoot())
-        .isEqualTo(root("0xf0de8efc72a1adcb879a4265a6d65224f88ac3b977037f3a869376286d7a2f87"));
+        .isEqualTo(root("0xd283989b3e4c8d56cbda82660ed948a09c13cc23d328e283c207b00aa126bc8d"));
   }
 
   @Test
-  void leakKeepsTheCoreAndBanksAtMostMaxEffectiveBalance() {
-    final BeaconStatePq state =
-        createState(
-            9, config.getMaxEffectiveBalancePq().minus(UInt64.valueOf(10 * ETH)), Optional.empty());
+  void leakKeepsTheCoreAndTheCarriedBalance() {
+    final BeaconStatePq state = createState(9, UInt64.valueOf(100 * ETH), Optional.empty());
     assertThat(accessors.isInactivityLeak(state)).isTrue();
 
     final BeaconStatePq post = update(state);
 
-    // Validators 7 and 11 leave; no candidate enters
+    // Validators 7 and 11 leave, having exited; no candidate enters
     assertAttestingSet(
         post,
         11,
@@ -125,9 +123,9 @@ class AttestingSetsTest {
             36, 37, 39, 40, 41, 43, 44, 45, 47, 48, 49, 51, 52, 53, 55, 56, 57, 59, 60, 61, 63),
         List.of(6, 10, 14, 26, 42, 46),
         16);
-    assertThat(post.getCoreEntryBalance()).isEqualTo(config.getMaxEffectiveBalancePq());
+    assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(100 * ETH));
     assertThat(post.hashTreeRoot())
-        .isEqualTo(root("0x0a1bf8ee2d6f6b384d7645864495db378bb52aba640f51e5c46e2ee13357fec8"));
+        .isEqualTo(root("0x7efd34c99044d35808842aad5af2c4f91ac3c7acfdbe072e915e3cfc79a27aea"));
   }
 
   @Test
@@ -138,9 +136,9 @@ class AttestingSetsTest {
     final BeaconStatePq post = update(state);
 
     assertAttestingSet(post, 11, List.of(61, 46, 31), List.of(10, 13, 17, 24, 27, 51), 57);
-    assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(ETH));
+    assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(266 * ETH));
     assertThat(post.hashTreeRoot())
-        .isEqualTo(root("0x9c27ca54e6df670527a0d5779e014d8275ed82c0ef7eb560b5481554f0cb3a6d"));
+        .isEqualTo(root("0xfe5ec29d2370206408779762817e30b71cb85b47bb91b70cd005d5bd86395578"));
   }
 
   private BeaconStatePq update(final BeaconStatePq state) {
@@ -222,7 +220,7 @@ class AttestingSetsTest {
   private static ValidatorPq validator(final int index) {
     return new ValidatorPq(
         key(index),
-        Bytes.repeat((byte) 0xAA, 36),
+        Bytes.repeat((byte) 0xAA, 40),
         Bytes32.wrap(
             Bytes.concatenate(
                 Bytes.of(0x02), Bytes.wrap(new byte[11]), Bytes.repeat((byte) index, 20))),
@@ -235,7 +233,7 @@ class AttestingSetsTest {
   }
 
   private static XmssPublicKey key(final int index) {
-    return XmssPublicKey.fromBytes(Bytes.repeat((byte) (index + 1), 36));
+    return XmssPublicKey.fromBytes(Bytes.repeat((byte) (index + 1), 40));
   }
 
   private static UInt64 effectiveBalance(final int index) {

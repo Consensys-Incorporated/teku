@@ -25,8 +25,8 @@ public final class Vrf {
   // The spec's VRF_TREE_DEPTH: a tree has a leaf for each of 2^32 slots
   public static final int TREE_DEPTH = 32;
 
-  // The spec's VRFRoot and the parts of a VRFProof are Bytes36
-  public static final int NODE_SIZE = 36;
+  // The spec's VRFRoot and the parts of a VRFProof are Bytes40
+  public static final int NODE_SIZE = 40;
 
   // A proof is the slot's secret, then the sibling at each level
   public static final int PROOF_LENGTH = TREE_DEPTH + 1;

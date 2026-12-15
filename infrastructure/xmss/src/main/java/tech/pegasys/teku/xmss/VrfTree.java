@@ -79,7 +79,7 @@ public final class VrfTree implements AutoCloseable {
     }
   }
 
-  /** The spec's VRF root of this tree, 36 bytes. */
+  /** The spec's VRF root of this tree, 40 bytes. */
   public Bytes getRoot() {
     return root;
   }

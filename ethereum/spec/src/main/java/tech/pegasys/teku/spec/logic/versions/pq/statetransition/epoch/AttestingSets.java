@@ -26,6 +26,7 @@ import java.util.function.IntFunction;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.constants.Domain;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
@@ -87,17 +88,17 @@ public class AttestingSets {
    * compute_core_indices_and_update_churn: update the core entry balance and return the core of
    * {@code epoch}, in rank order.
    *
-   * <p>The target core is the top CORE_SIZE by rank of the core and the non-exiting candidates. Its
-   * validators outside the core enter in rank order while the budget lasts. The budget is the
-   * carried balance, the core entry churn and the balance of departed core validators, and it is
-   * carried only while an entrant waits. During an inactivity leak no validator enters a non-empty
-   * core, and the carried balance grows only by departures, up to MAX_EFFECTIVE_BALANCE_PQ.
+   * <p>Core validators stay while active, slashed ones until their exit epoch. The target core is
+   * the top CORE_SIZE by rank of the core and the non-exiting candidates. Its validators outside
+   * the core enter in rank order while the budget lasts, each taking a free seat or displacing the
+   * lowest-ranked staying validator, whose effective balance then counts twice on top of the
+   * entrant's. The budget is the carried balance and the core entry churn, and it is carried only
+   * while an entrant waits. During an inactivity leak no validator enters a non-empty core and the
+   * carried balance is left as it is.
    */
   public IntList computeCoreIndicesAndUpdateChurn(
       final MutableBeaconStatePq state, final UInt64 epoch) {
     final SszList<Validator> validators = state.getValidators();
-    final IntList candidates = beaconStateAccessors.getAttestingCandidates(state, epoch);
-    final IntSet candidateSet = new IntOpenHashSet(candidates);
     final IntList previousCore = new IntArrayList();
     beaconStateAccessors
         .getAttestingSet(state, epoch.minus(1))
@@ -105,34 +106,24 @@ public class AttestingSets {
         .streamUnboxed()
         .forEach(index -> previousCore.add(index.intValue()));
 
-    // Core validators that are no longer candidates leave
-    final IntList stayingCore = new IntArrayList();
-    UInt64 departedBalance = UInt64.ZERO;
+    // Core validators stay while active, slashed ones until their exit epoch
+    final IntList stayingInOrder = new IntArrayList();
     for (final int index : previousCore) {
-      if (candidateSet.contains(index)) {
-        stayingCore.add(index);
-      } else {
-        departedBalance = departedBalance.plus(validators.get(index).getEffectiveBalance());
+      if (beaconStateAccessors.isActiveValidator(validators.get(index), epoch)) {
+        stayingInOrder.add(index);
       }
     }
-    final IntSet core = new IntOpenHashSet(stayingCore);
+    final IntSet core = new IntOpenHashSet(stayingInOrder);
 
     // During an inactivity leak no validator enters a non-empty core
     if (beaconStateAccessors.isInactivityLeak(state) && !core.isEmpty()) {
-      state.setCoreEntryBalance(
-          state
-              .getCoreEntryBalance()
-              .plus(departedBalance)
-              .min(specConfig.getMaxEffectiveBalancePq()));
-      return stayingCore;
+      return stayingInOrder;
     }
     UInt64 budget =
-        state
-            .getCoreEntryBalance()
-            .plus(beaconStateAccessors.getCoreEntryChurnLimit(state))
-            .plus(departedBalance);
+        state.getCoreEntryBalance().plus(beaconStateAccessors.getCoreEntryChurnLimit(state));
 
     // The target core is the top of the core and the non-exiting candidates
+    final IntList candidates = beaconStateAccessors.getAttestingCandidates(state, epoch);
     final IntFunction<CoreRank> ranks = beaconStateAccessors.getCoreRanks(state, epoch);
     final IntSet eligible = new IntOpenHashSet(core);
     for (final int index : candidates) {
@@ -142,36 +133,89 @@ public class AttestingSets {
     }
     final int[] target = sortByRank(eligible, ranks);
     final int targetSize = Math.min(target.length, specConfig.getCoreSize());
-
-    // Target validators outside the core enter in rank order while the budget lasts
-    int entrantCount = 0;
-    final IntList admitted = new IntArrayList();
-    boolean waiting = false;
+    final IntList entrants = new IntArrayList();
     for (int i = 0; i < targetSize; i++) {
-      final int index = target[i];
-      if (core.contains(index)) {
-        continue;
+      if (!core.contains(target[i])) {
+        entrants.add(target[i]);
       }
-      entrantCount++;
-      if (waiting) {
-        continue;
+    }
+
+    // Target validators outside the core enter in rank order while the budget lasts. Each takes a
+    // free seat or displaces the lowest-ranked staying validator, which counts twice.
+    final IntList staying = IntArrayList.wrap(sortByRank(core, ranks));
+    final IntList admitted = new IntArrayList();
+    for (final int index : entrants) {
+      UInt64 cost = validators.get(index).getEffectiveBalance();
+      final boolean displaces = staying.size() + admitted.size() >= specConfig.getCoreSize();
+      if (displaces) {
+        cost =
+            cost.plus(
+                validators.get(staying.getInt(staying.size() - 1)).getEffectiveBalance().times(2));
       }
-      final UInt64 balance = validators.get(index).getEffectiveBalance();
-      if (balance.isGreaterThan(budget)) {
-        waiting = true;
-        continue;
+      if (cost.isGreaterThan(budget)) {
+        break;
+      }
+      if (displaces) {
+        staying.removeInt(staying.size() - 1);
       }
       admitted.add(index);
-      budget = budget.minus(balance);
+      budget = budget.minus(cost);
     }
     // The leftover budget is kept only while an entrant waits
-    state.setCoreEntryBalance(admitted.size() < entrantCount ? budget : UInt64.ZERO);
+    state.setCoreEntryBalance(admitted.size() < entrants.size() ? budget : UInt64.ZERO);
 
-    // Each entrant takes a free seat or displaces the lowest-ranked core validator
-    final IntSet ranked = new IntOpenHashSet(core);
-    ranked.addAll(admitted);
-    final int[] newCore = sortByRank(ranked, ranks);
-    return IntList.of(Arrays.copyOf(newCore, Math.min(newCore.length, specConfig.getCoreSize())));
+    final IntSet newCore = new IntOpenHashSet(staying);
+    newCore.addAll(admitted);
+    return IntList.of(sortByRank(newCore, ranks));
+  }
+
+  /**
+   * initialize_attesting_sets: an empty attesting set for the epoch before the current one, if any,
+   * and the attesting sets of the current epoch and the next, sharing a core of the top CORE_SIZE
+   * non-exiting candidates by rank. Used at genesis and at the upgrade.
+   */
+  public void initializeAttestingSets(final MutableBeaconStatePq state) {
+    final UInt64 epoch = beaconStateAccessors.getCurrentEpoch(state);
+    final int attestingSetEpochs = specConfig.getAttestingSetEpochs();
+    if (epoch.isGreaterThan(SpecConfig.GENESIS_EPOCH)) {
+      final UInt64 previousEpoch = epoch.minus(1);
+      state
+          .getAttestingSets()
+          .set(
+              previousEpoch.mod(attestingSetEpochs).intValue(),
+              attestingSetSchema.create(previousEpoch, List.of(), List.of(), UInt64.ZERO));
+    }
+    final SszList<Validator> validators = state.getValidators();
+    final IntSet eligible = new IntOpenHashSet();
+    for (final int index : beaconStateAccessors.getAttestingCandidates(state, epoch)) {
+      if (validators.get(index).getExitEpoch().equals(FAR_FUTURE_EPOCH)) {
+        eligible.add(index);
+      }
+    }
+    final int[] ranked = sortByRank(eligible, beaconStateAccessors.getCoreRanks(state, epoch));
+    final IntList core =
+        IntList.of(Arrays.copyOf(ranked, Math.min(ranked.length, specConfig.getCoreSize())));
+    final IntSet coreIndices = new IntOpenHashSet(core);
+    for (final UInt64 nextEpoch : List.of(epoch, epoch.plus(1))) {
+      final IntList orbitCandidates = new IntArrayList();
+      beaconStateAccessors
+          .getAttestingCandidates(state, nextEpoch)
+          .forEach(
+              index -> {
+                if (!coreIndices.contains(index)) {
+                  orbitCandidates.add(index);
+                }
+              });
+      state
+          .getAttestingSets()
+          .set(
+              nextEpoch.mod(attestingSetEpochs).intValue(),
+              attestingSetSchema.create(
+                  nextEpoch,
+                  toUInt64List(core),
+                  toUInt64List(computeOrbitIndices(state, nextEpoch, orbitCandidates)),
+                  UInt64.valueOf(orbitCandidates.size())));
+    }
   }
 
   /**

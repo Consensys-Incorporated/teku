@@ -21,6 +21,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -51,6 +52,7 @@ import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.datacolumns.log.gossip.DasGossipLogger;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
 import tech.pegasys.teku.storage.client.MemoryOnlyRecentChainData;
+import tech.pegasys.teku.storage.client.RecentChainData;
 
 class GossipForkSubscriptionsPqTest {
 
@@ -117,14 +119,16 @@ class GossipForkSubscriptionsPqTest {
   @Test
   void bpoSubscriptionsShouldActivateAtTheBpoEpoch() {
     final BlobParameters bpo = new BlobParameters(UInt64.valueOf(5), 12);
+    final RecentChainData recentChainData = MemoryOnlyRecentChainData.create(spec);
     final GossipForkSubscriptionsPqBpo bpoSubscriptions =
         new GossipForkSubscriptionsPqBpo(
             fork,
             spec,
+            storeTimeProvider(recentChainData),
             new StubAsyncRunner(),
             new StubMetricsSystem(),
             discoveryNetwork,
-            MemoryOnlyRecentChainData.create(spec),
+            recentChainData,
             gossipEncoding,
             OperationProcessor.noop(),
             OperationProcessor.noop(),
@@ -164,13 +168,15 @@ class GossipForkSubscriptionsPqTest {
 
   @SuppressWarnings("unchecked")
   private GossipForkSubscriptionsPq createSubscriptions() {
+    final RecentChainData recentChainData = MemoryOnlyRecentChainData.create(spec);
     return new GossipForkSubscriptionsPq(
         fork,
         spec,
+        storeTimeProvider(recentChainData),
         new StubAsyncRunner(),
         new StubMetricsSystem(),
         discoveryNetwork,
-        MemoryOnlyRecentChainData.create(spec),
+        recentChainData,
         gossipEncoding,
         OperationProcessor.noop(),
         OperationProcessor.noop(),

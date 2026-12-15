@@ -19,6 +19,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ONE;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,7 +50,12 @@ class BlockGossipValidatorPqTest {
     storageSystem.chainUpdater().initializeGenesis(false);
     recentChainData = storageSystem.recentChainData();
     gossipValidationHelper =
-        spy(new GossipValidationHelper(spec, recentChainData, storageSystem.getMetricsSystem()));
+        spy(
+            new GossipValidationHelper(
+                spec,
+                storeTimeProvider(recentChainData),
+                recentChainData,
+                storageSystem.getMetricsSystem()));
     blockGossipValidator =
         new BlockGossipValidator(
             spec, gossipValidationHelper, mock(ReceivedBlockEventsChannel.class));

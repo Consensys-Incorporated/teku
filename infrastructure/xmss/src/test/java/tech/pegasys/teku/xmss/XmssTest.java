@@ -109,7 +109,7 @@ class XmssTest {
   }
 
   @Test
-  void shouldRefuseMessagesThatAreNot36Bytes() {
+  void shouldRefuseMessagesThatAreNot40Bytes() {
     // A 32-byte root must be padded as compute_signing_root pads it
     final Bytes root = message.slice(0, 32);
     for (final Bytes wrongSize : List.of(root, Bytes.concatenate(message, Bytes.of(0)))) {
@@ -118,7 +118,7 @@ class XmssTest {
       assertThatThrownBy(() -> Xmss.verify(publicKey, wrongSize, signature))
           .isInstanceOf(IllegalArgumentException.class);
     }
-    assertThat(Xmss.verify(publicKey, Bytes.concatenate(root, Bytes.wrap(new byte[4])), signature))
+    assertThat(Xmss.verify(publicKey, Bytes.concatenate(root, Bytes.wrap(new byte[8])), signature))
         .isTrue();
   }
 

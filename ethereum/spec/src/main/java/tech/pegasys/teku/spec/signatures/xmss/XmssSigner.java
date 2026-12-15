@@ -25,7 +25,7 @@ import tech.pegasys.teku.xmss.XmssSignature;
 
 /**
  * Signs a validator's PQ messages with its leanXMSS key (PQ validator.md and builder.md), each over
- * the 36-byte padded signing root and at a new leaf. The BLS {@link
+ * the 40-byte padded signing root and at a new leaf. The BLS {@link
  * tech.pegasys.teku.spec.signatures.Signer} keeps the validator's other duties.
  */
 public interface XmssSigner {

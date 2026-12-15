@@ -29,6 +29,11 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
  * key>.xmss-leaf-counter}, beside the slashing protection records. A leaf is handed out only once
  * the counter past it is written and synced, so a crash after signing never lets the key sign at
  * that leaf again. Keys take their leaves independently.
+ *
+ * <p>A key with no record starts past the first leaf of its range: the EIP-8483 proof of possession
+ * is signed there (leaf 0 of a full key; eth2-val-tools signs a pruned key's at the first leaf of
+ * its range), and the counter must start past every leaf used for one (validator.md,
+ * get_next_xmss_leaf_index).
  */
 public class LocalXmssLeafCounters implements XmssLeafCounters {
 
@@ -58,7 +63,7 @@ public class LocalXmssLeafCounters implements XmssLeafCounters {
       final NextLeaf next =
           loadCounter(publicKey)
               .orElse(XmssLeafCounter.REGISTERED_KEY)
-              .atLeast(firstLeafIndex)
+              .atLeast(firstLeafIndex.plus(1))
               .next();
       if (next.leafIndex().isGreaterThan(lastLeafIndex)) {
         throw new XmssLeavesUsedUpException(

@@ -85,13 +85,13 @@ class LocalXmssLeafCountersTest {
   }
 
   @Test
-  void prunedKeyStartsAtTheFirstLeafOfItsRange() {
+  void prunedKeyStartsPastTheProofOfPossessionAtTheFirstLeafOfItsRange() {
     final UInt64 first = UInt64.valueOf((1 << 15) - (1 << 9));
     final UInt64 last = UInt64.valueOf((1 << 15) + (1 << 9) - 1);
     final LocalXmssLeafCounters counters = counters();
 
-    assertThat(safeJoin(counters.takeNextLeaf(key, first, last))).isEqualTo(first);
     assertThat(safeJoin(counters.takeNextLeaf(key, first, last))).isEqualTo(first.plus(1));
+    assertThat(safeJoin(counters.takeNextLeaf(key, first, last))).isEqualTo(first.plus(2));
   }
 
   @Test
@@ -99,8 +99,7 @@ class LocalXmssLeafCountersTest {
     final UInt64 first = UInt64.valueOf(10);
     final UInt64 last = UInt64.valueOf(11);
     final LocalXmssLeafCounters counters = counters();
-    safeJoin(counters.takeNextLeaf(key, first, last));
-    safeJoin(counters.takeNextLeaf(key, first, last));
+    assertThat(safeJoin(counters.takeNextLeaf(key, first, last))).isEqualTo(last);
 
     assertThatSafeFuture(counters.takeNextLeaf(key, first, last))
         .isCompletedExceptionallyWith(XmssLeavesUsedUpException.class);
@@ -169,6 +168,6 @@ class LocalXmssLeafCountersTest {
   }
 
   private static XmssPublicKey publicKey(final int seed) {
-    return XmssPublicKey.fromBytes(Bytes.repeat((byte) seed, 36));
+    return XmssPublicKey.fromBytes(Bytes.repeat((byte) seed, 40));
   }
 }

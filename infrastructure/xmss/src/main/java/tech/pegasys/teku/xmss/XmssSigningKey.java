@@ -93,7 +93,7 @@ public final class XmssSigningKey implements AutoCloseable {
     return Bytes.wrap(key.cacheToBytes());
   }
 
-  /** Signs the 36-byte {@code message} at {@code leafIndex}, which must be in the key's range. */
+  /** Signs the 40-byte {@code message} at {@code leafIndex}, which must be in the key's range. */
   public XmssSignature sign(final UInt64 leafIndex, final Bytes message) {
     Xmss.checkMessage(message);
     checkArgument(

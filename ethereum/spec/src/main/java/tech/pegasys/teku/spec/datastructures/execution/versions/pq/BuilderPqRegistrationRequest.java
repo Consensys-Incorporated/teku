@@ -25,8 +25,8 @@ import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKeySchema;
 
 /**
- * Heze's request to register a builder's post-quantum material (EIP-8483): 36 bytes, enough for a
- * new public key. Its SSZ serialization is the 104-byte record of the builder predeploy contract.
+ * Heze's request to register a builder's post-quantum material (EIP-8483): 40 bytes, enough for a
+ * new public key. Its SSZ serialization is the 108-byte record of the builder predeploy contract.
  * Teku's Heze does not take it yet; PQ's {@code ExecutionRequests} carries it.
  */
 public class BuilderPqRegistrationRequest
@@ -34,7 +34,7 @@ public class BuilderPqRegistrationRequest
 
   public static final byte REQUEST_TYPE = 0x6;
   public static final Bytes REQUEST_TYPE_PREFIX = Bytes.of(REQUEST_TYPE);
-  public static final int PQ_DATA_SIZE = 36;
+  public static final int PQ_DATA_SIZE = 40;
 
   public static class BuilderPqRegistrationRequestSchema
       extends ContainerSchema3<

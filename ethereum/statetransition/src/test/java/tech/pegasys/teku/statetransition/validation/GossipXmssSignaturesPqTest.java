@@ -30,6 +30,7 @@ import org.apache.tuweni.bytes.Bytes48;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -74,7 +75,8 @@ class GossipXmssSignaturesPqTest {
   private final BeaconState state = PqTestGenesis.createGenesisState(spec, VALIDATOR_COUNT);
   private final SigningRootUtil signingRootUtil = new SigningRootUtil(spec);
   private final GossipValidationHelper gossipValidationHelper =
-      new GossipValidationHelper(spec, mock(RecentChainData.class), new StubMetricsSystem());
+      new GossipValidationHelper(
+          spec, mock(TimeProvider.class), mock(RecentChainData.class), new StubMetricsSystem());
   private final Bytes message =
       signingRootUtil.signingRootForSignBlock(
           dataStructureUtil.randomBeaconBlock(UInt64.ONE), state.getForkInfo());

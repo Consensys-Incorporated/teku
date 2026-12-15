@@ -89,7 +89,7 @@ class BeaconStateAccessorsPqTest {
     assertThat(state.hashTreeRoot())
         .isEqualTo(
             Bytes32.fromHexString(
-                "0x5c77b41f821245b6c34c7c04a49838b737e78d4b406ad04a1d8015b376480856"));
+                "0xfee8fede0a9801b627ab3ae2a90e1e86830e80d82cb1a36243628b075f49a275"));
   }
 
   @Test
@@ -169,30 +169,30 @@ class BeaconStateAccessorsPqTest {
     assertThat(accessors.getTotalCoreBalance(state)).isEqualTo(UInt64.valueOf(6_608L * ETH));
     assertThat(accessors.getTotalActiveBalance(state)).isEqualTo(UInt64.valueOf(7_369L * ETH));
     assertThat(accessors.getBaseRewardPerIncrement(state)).isEqualTo(UInt64.valueOf(21_116));
-    assertThat(accessors.getCoreEntryChurnLimit(state)).isEqualTo(UInt64.valueOf(115L * ETH));
+    assertThat(accessors.getCoreEntryChurnLimit(state)).isEqualTo(UInt64.valueOf(460L * ETH));
   }
 
   @Test
   void proposersAreDrawnFromAllCandidates() {
     assertThat(accessors.getBeaconProposerIndices(state, UInt64.valueOf(3)))
-        .containsExactly(32, 1, 50, 32, 12, 47, 25, 35);
+        .containsExactly(42, 2, 50, 33, 12, 47, 2, 36);
     assertThat(accessors.getBeaconProposerIndices(state, UInt64.valueOf(4)))
-        .containsExactly(2, 51, 58, 49, 32, 27, 38, 32);
+        .containsExactly(49, 42, 63, 51, 51, 21, 19, 3);
   }
 
   @Test
   void coreRanksBreakTiesByTheEpochHash() {
     final UInt64 epoch = UInt64.valueOf(4);
     assertThat(accessors.getCoreRank(state, epoch, 0))
-        .isEqualTo(rank(8_160L * ETH, "2719794252674384101", 0));
+        .isEqualTo(rank(2_016L * ETH, "2719794252674384101", 0));
     assertThat(accessors.getCoreRank(state, epoch, 10))
-        .isEqualTo(rank(8_160L * ETH, "15303714615647208998", 10));
+        .isEqualTo(rank(2_016L * ETH, "15303714615647208998", 10));
     assertThat(accessors.getCoreRank(state, epoch, 20))
-        .isEqualTo(rank(8_160L * ETH, "5402917455515335135", 20));
+        .isEqualTo(rank(2_016L * ETH, "5402917455515335135", 20));
     assertThat(accessors.getCoreRank(state, epoch, 30))
-        .isEqualTo(rank(8_160L * ETH, "16737787184598407521", 30));
+        .isEqualTo(rank(2_016L * ETH, "16737787184598407521", 30));
     assertThat(accessors.getCoreRank(state, epoch, 1))
-        .isEqualTo(rank(7_921L * ETH, "1756776544317056446", 1));
+        .isEqualTo(rank(1_777L * ETH, "1756776544317056446", 1));
 
     final IntFunction<CoreRank> ranks = accessors.getCoreRanks(state, epoch);
     final List<Integer> byRank =
@@ -215,10 +215,10 @@ class BeaconStateAccessorsPqTest {
         .containsExactly(38, 0, 61, 6, 14, 18, 2);
     assertThat(accessors.computePtc(state, UInt64.valueOf(26)).asListUnboxed())
         .extracting(UInt64::intValue)
-        .containsExactly(61, 38, 6, 6, 38, 2, 6, 18);
+        .containsExactly(6, 2, 61, 61, 18, 38, 61, 6);
     assertThat(accessors.computePtc(state, UInt64.valueOf(31)).asListUnboxed())
         .extracting(UInt64::intValue)
-        .containsExactly(16, 50, 11, 52, 11, 16, 52, 16);
+        .containsExactly(52, 48, 11, 52, 11, 52, 48, 16);
   }
 
   @Test
@@ -341,7 +341,7 @@ class BeaconStateAccessorsPqTest {
   private static ValidatorPq validator(final int index) {
     return new ValidatorPq(
         key(index),
-        Bytes.repeat((byte) 0xAA, 36),
+        Bytes.repeat((byte) 0xAA, 40),
         Bytes32.wrap(
             Bytes.concatenate(
                 Bytes.of(0x02), Bytes.wrap(new byte[11]), Bytes.repeat((byte) index, 20))),
@@ -361,7 +361,7 @@ class BeaconStateAccessorsPqTest {
   }
 
   private static XmssPublicKey key(final int index) {
-    return XmssPublicKey.fromBytes(Bytes.repeat((byte) (index + 1), 36));
+    return XmssPublicKey.fromBytes(Bytes.repeat((byte) (index + 1), 40));
   }
 
   private static CoreRank rank(final long shortfall, final String tieBreaker, final int index) {

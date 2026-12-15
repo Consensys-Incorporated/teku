@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
+import org.ethereum.leanpq.LeanPq;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
@@ -25,11 +26,19 @@ class XmssValueTypesTest {
 
   @Test
   void sizesShouldBeTheSpecs() {
-    // XMSSPubkey is Bytes36, XMSS_SIGNATURE_SIZE is 1894, and xmss_sign signs a Bytes36
-    assertThat(XmssConstants.PUBLIC_KEY_SIZE).isEqualTo(36);
-    assertThat(XmssConstants.SIGNATURE_SIZE).isEqualTo(1894);
-    assertThat(XmssConstants.MESSAGE_SIZE).isEqualTo(36);
+    // XMSSPubkey is Bytes40, XMSS_SIGNATURE_SIZE is 2264, and xmss_sign signs a Bytes40
+    assertThat(XmssConstants.PUBLIC_KEY_SIZE).isEqualTo(40);
+    assertThat(XmssConstants.SIGNATURE_SIZE).isEqualTo(2264);
+    assertThat(XmssConstants.MESSAGE_SIZE).isEqualTo(40);
     assertThat(XmssConstants.SEED_SIZE).isEqualTo(32);
+    // VRFRoot and the parts of a VRFProof are Bytes40
+    assertThat(Vrf.NODE_SIZE).isEqualTo(40);
+  }
+
+  @Test
+  void leanPqShouldBeTheSpecsRelease() {
+    // py-lean-pq 0.24.0b1, the spec's pin, reports protocol version 9; 0.23 reported 6
+    assertThat(LeanPq.protocolVersion()).isEqualTo(9);
   }
 
   @Test

@@ -25,8 +25,8 @@ import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKeySchema;
 
 /**
- * Heze's request to register a validator's post-quantum material (EIP-8483): 72 bytes, enough for a
- * new public key and a RANDAO commitment. Its SSZ serialization is the 140-byte record of the
+ * Heze's request to register a validator's post-quantum material (EIP-8483): 80 bytes, enough for a
+ * new public key and a RANDAO commitment. Its SSZ serialization is the 148-byte record of the
  * validator predeploy contract. Teku's Heze does not take it yet; PQ's {@code ExecutionRequests}
  * carries it.
  */
@@ -35,7 +35,7 @@ public class ValidatorPqRegistrationRequest
 
   public static final byte REQUEST_TYPE = 0x5;
   public static final Bytes REQUEST_TYPE_PREFIX = Bytes.of(REQUEST_TYPE);
-  public static final int PQ_DATA_SIZE = 72;
+  public static final int PQ_DATA_SIZE = 80;
 
   public static class ValidatorPqRegistrationRequestSchema
       extends ContainerSchema3<

@@ -108,7 +108,8 @@ class LocalXmssSignerTest {
 
     assertThat(postState.hashTreeRoot()).isEqualTo(block1.getState().hashTreeRoot());
     // A new key's counter starts at the first leaf of the test keys' range
-    assertThat(signature.getLeafIndex()).isEqualTo(PqTestKeys.FIRST_LEAF);
+    // The first leaf of the key's range is its proof of possession's
+    assertThat(signature.getLeafIndex()).isEqualTo(PqTestKeys.FIRST_LEAF.plus(1));
   }
 
   @Test
@@ -216,7 +217,9 @@ class LocalXmssSignerTest {
     assertThat(List.of(first, second, afterRestart))
         .extracting(XmssSignature::getLeafIndex)
         .containsExactly(
-            PqTestKeys.FIRST_LEAF, PqTestKeys.FIRST_LEAF.plus(1), PqTestKeys.FIRST_LEAF.plus(2));
+            PqTestKeys.FIRST_LEAF.plus(1),
+            PqTestKeys.FIRST_LEAF.plus(2),
+            PqTestKeys.FIRST_LEAF.plus(3));
   }
 
   @Test

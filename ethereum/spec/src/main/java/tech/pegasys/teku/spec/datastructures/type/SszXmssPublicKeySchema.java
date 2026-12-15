@@ -30,7 +30,7 @@ public class SszXmssPublicKeySchema extends SszByteVectorSchemaImpl<SszXmssPubli
 
   @Override
   protected DeserializableTypeDefinition<SszXmssPublicKey> createTypeDefinition() {
-    return SszPrimitiveTypeDefinitions.sszSerializedType(this, "Bytes36 hexadecimal");
+    return SszPrimitiveTypeDefinitions.sszSerializedType(this, "Bytes40 hexadecimal");
   }
 
   @Override
