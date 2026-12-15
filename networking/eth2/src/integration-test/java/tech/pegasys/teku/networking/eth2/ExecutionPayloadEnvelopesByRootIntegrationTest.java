@@ -134,7 +134,7 @@ public class ExecutionPayloadEnvelopesByRootIntegrationTest
     waitFor(
         peer.requestExecutionPayloadEnvelopesByRoot(
             beaconBlockRoots, RpcResponseListener.from(executionPayloadEnvelopes::add)));
-    assertThat(peer.getOutstandingRequests()).isEqualTo(0);
+    waitFor(() -> assertThat(peer.getOutstandingRequests()).isEqualTo(0));
     return executionPayloadEnvelopes;
   }
 }

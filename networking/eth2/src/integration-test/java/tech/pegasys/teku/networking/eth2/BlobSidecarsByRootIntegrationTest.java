@@ -114,7 +114,7 @@ public class BlobSidecarsByRootIntegrationTest extends AbstractRpcMethodIntegrat
     waitFor(
         peer.requestBlobSidecarsByRoot(
             blobIdentifiers, RpcResponseListener.from(blobSidecars::add)));
-    assertThat(peer.getOutstandingRequests()).isEqualTo(0);
+    waitFor(() -> assertThat(peer.getOutstandingRequests()).isEqualTo(0));
     return blobSidecars;
   }
 
@@ -123,7 +123,7 @@ public class BlobSidecarsByRootIntegrationTest extends AbstractRpcMethodIntegrat
       throws ExecutionException, InterruptedException, TimeoutException {
     final Optional<BlobSidecar> blobSidecar =
         waitFor(peer.requestBlobSidecarByRoot(blobIdentifier));
-    assertThat(peer.getOutstandingRequests()).isEqualTo(0);
+    waitFor(() -> assertThat(peer.getOutstandingRequests()).isEqualTo(0));
     return blobSidecar;
   }
 }

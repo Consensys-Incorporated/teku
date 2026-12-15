@@ -324,7 +324,7 @@ public abstract class AbstractRpcMethodIntegrationTest {
     waitFor(
         peer.requestDataColumnSidecarsByRoot(
             dataColumnIdentifiers, RpcResponseListener.from(dataColumnSidecars::add)));
-    assertThat(peer.getOutstandingRequests()).isEqualTo(0);
+    waitFor(() -> assertThat(peer.getOutstandingRequests()).isEqualTo(0));
     return dataColumnSidecars;
   }
 

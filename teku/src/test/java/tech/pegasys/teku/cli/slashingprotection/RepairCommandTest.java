@@ -299,6 +299,7 @@ class RepairCommandTest {
         Optional.ofNullable(initialState),
         Optional.empty(),
         false,
+        false,
         false);
   }
 }

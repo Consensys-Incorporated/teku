@@ -765,6 +765,13 @@ public class TekuBeaconNode extends TekuNode {
     return fetchBlock("head").orElseThrow();
   }
 
+  public BeaconState waitForStateAtSlot(final UInt64 slot) {
+    final AtomicReference<BeaconState> state = new AtomicReference<>();
+    // not served until the head has reached the slot
+    waitFor(() -> state.set(fetchState(slot.toString()).orElseThrow()));
+    return state.get();
+  }
+
   private Optional<BeaconState> fetchHeadState() throws IOException {
     return fetchState("head");
   }

@@ -456,6 +456,20 @@ public class TekuNodeConfigBuilder {
     return this;
   }
 
+  public TekuNodeConfigBuilder withInitialStateUrl(final String initialStateUrl) {
+    mustBe(NodeType.BEACON_NODE);
+    LOG.debug("initial-state: {}", initialStateUrl);
+    configMap.put("initial-state", initialStateUrl);
+    return this;
+  }
+
+  public TekuNodeConfigBuilder withUnfinalizedInitialStateEnabled() {
+    mustBe(NodeType.BEACON_NODE);
+    LOG.debug("Xinitial-state-unfinalized-enabled=true");
+    configMap.put("Xinitial-state-unfinalized-enabled", true);
+    return this;
+  }
+
   public TekuNodeConfigBuilder withInteropModeDisabled() {
     LOG.debug("Xinterop-enabled=false");
     configMap.put("Xinterop-enabled", false);

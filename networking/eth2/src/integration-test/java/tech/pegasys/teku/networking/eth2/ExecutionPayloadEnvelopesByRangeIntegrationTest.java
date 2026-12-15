@@ -230,7 +230,7 @@ public class ExecutionPayloadEnvelopesByRangeIntegrationTest
     waitFor(
         peer.requestExecutionPayloadEnvelopesByRange(
             startSlot, count, RpcResponseListener.from(executionPayloadEnvelopes::add)));
-    assertThat(peer.getOutstandingRequests()).isEqualTo(0);
+    waitFor(() -> assertThat(peer.getOutstandingRequests()).isEqualTo(0));
     return executionPayloadEnvelopes;
   }
 }

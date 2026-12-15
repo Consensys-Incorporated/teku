@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
@@ -326,6 +327,36 @@ public class PeerChainValidatorTest {
     // Setup mocks
     forksMatch();
     remoteCheckpointIsAtFutureEpoch();
+
+    final SafeFuture<Boolean> result = peerChainValidator.validate(peer, remoteStatus);
+    assertPeerChainRejected(result, DisconnectReason.IRRELEVANT_NETWORK);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1})
+  public void chainsAreCompatible_finalizedCheckpointsMatch_notBehindCurrentEpoch(
+      final int epochsAheadOfCurrent) {
+    // Setup mocks
+    forksMatch();
+    finalizedCheckpointsMatch();
+    when(combinedChainData.getCurrentEpoch())
+        .thenReturn(remoteFinalizedEpoch.minus(epochsAheadOfCurrent));
+
+    final SafeFuture<Boolean> result = peerChainValidator.validate(peer, remoteStatus);
+    assertPeerChainVerified(result);
+  }
+
+  @Test
+  public void chainsAreIncompatible_finalizedCheckpointsDiffer_atCurrentEpoch() {
+    // Setup mocks
+    forksMatch();
+    // same epoch, different root
+    withLocalFinalizedAnchor(
+        AnchorPoint.create(
+            spec,
+            new Checkpoint(remoteFinalizedEpoch, earlierBlockAndState.getRoot()),
+            earlierBlockAndState));
+    when(combinedChainData.getCurrentEpoch()).thenReturn(remoteFinalizedEpoch);
 
     final SafeFuture<Boolean> result = peerChainValidator.validate(peer, remoteStatus);
     assertPeerChainRejected(result, DisconnectReason.IRRELEVANT_NETWORK);

@@ -65,6 +65,19 @@ public class Eth2NetworkOptions {
   private boolean ignoreWeakSubjectivityPeriodEnabled = false;
 
   @Option(
+      names = {"--Xinitial-state-unfinalized-enabled"},
+      paramLabel = "<BOOLEAN>",
+      description =
+          "Allows starting from an initial state that is too recent to be finalized. The state is treated as "
+              + "finalized.",
+      arity = "0..1",
+      fallbackValue = "true",
+      showDefaultValue = Visibility.ALWAYS,
+      hidden = true)
+  private boolean initialStateUnfinalizedEnabled =
+      Eth2NetworkConfiguration.DEFAULT_ALLOW_UNFINALIZED_INITIAL_STATE;
+
+  @Option(
       names = {"--genesis-state"},
       paramLabel = "<STRING>",
       description =
@@ -589,6 +602,7 @@ public class Eth2NetworkOptions {
     }
     builder
         .ignoreWeakSubjectivityPeriodEnabled(ignoreWeakSubjectivityPeriodEnabled)
+        .initialStateUnfinalizedEnabled(initialStateUnfinalizedEnabled)
         .safeSlotsToImportOptimistically(safeSlotsToImportOptimistically)
         .asyncP2pMaxThreads(asyncP2pMaxThreads)
         .asyncBeaconChainMaxThreads(asyncBeaconChainMaxThreads)

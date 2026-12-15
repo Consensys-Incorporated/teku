@@ -150,7 +150,8 @@ public class PingIntegrationTest {
     peer1 = network2.getPeer(network1.getNodeId()).orElseThrow();
     peer2 = network1.getPeer(network2.getNodeId()).orElseThrow();
 
-    Eth2PeerManagerAccess.invokeSendPeriodicPing(getPeerManager(network2), peer1);
+    // the ping on connection is the 1st unanswered one
+    waitFor(() -> assertThat(peer1.getUnansweredPingCount()).isEqualTo(1));
     assertThat(peer1.isConnected()).isTrue();
     Eth2PeerManagerAccess.invokeSendPeriodicPing(getPeerManager(network2), peer1);
     assertThat(peer1.isConnected()).isTrue();

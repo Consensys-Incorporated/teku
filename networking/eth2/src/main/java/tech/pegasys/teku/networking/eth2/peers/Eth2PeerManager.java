@@ -202,8 +202,10 @@ public class Eth2PeerManager implements PeerLookup, PeerHandler {
   }
 
   Cancellable periodicallyPingPeer(final Eth2Peer peer) {
+    // first ping at once, its reply makes us request the peer's metadata
     return asyncRunner.runWithFixedDelay(
         () -> sendPeriodicPing(peer),
+        Duration.ZERO,
         eth2RpcPingInterval,
         err -> LOG.debug("Exception calling runnable for pinging peer", err));
   }
