@@ -17,6 +17,7 @@ import com.google.common.annotations.VisibleForTesting;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -74,14 +75,17 @@ abstract class CommitteeSubnetSubscriptions {
     return subnets;
   }
 
-  /** The subnet's topic was joined; called holding this object's lock. */
+  /**
+   * The subnet's topic was joined, alone or as {@link #subscribe()} joins every requested subnet;
+   * called holding this object's lock.
+   */
   protected void onSubnetJoined(final int subnetId) {}
 
-  /** The subnet's topic was left; called holding this object's lock. */
+  /**
+   * The subnet's topic was left, alone or as {@link #unsubscribe()} leaves every subnet; called
+   * holding this object's lock.
+   */
   protected void onSubnetLeft(final int subnetId) {}
-
-  /** Every requested subnet's topic was joined, or all were left; called holding the lock. */
-  protected void onAllSubnetsChanged() {}
 
   private RequestedSubscription createChannelForSubnetId(final int subnetId) {
     final Eth2TopicHandler<?> topicHandler = createTopicHandler(subnetId);
@@ -95,8 +99,11 @@ abstract class CommitteeSubnetSubscriptions {
       return;
     }
     subscribed = true;
-    subnetIdToSubscription.values().forEach(RequestedSubscription::subscribe);
-    onAllSubnetsChanged();
+    for (final int subnetId : requestedSubnets()) {
+      if (subnetIdToSubscription.get(subnetId).subscribe()) {
+        onSubnetJoined(subnetId);
+      }
+    }
   }
 
   public synchronized void unsubscribe() {
@@ -104,8 +111,17 @@ abstract class CommitteeSubnetSubscriptions {
       return;
     }
     subscribed = false;
-    subnetIdToSubscription.values().forEach(RequestedSubscription::unsubscribe);
-    onAllSubnetsChanged();
+    for (final int subnetId : requestedSubnets()) {
+      if (subnetIdToSubscription.get(subnetId).unsubscribe()) {
+        onSubnetLeft(subnetId);
+      }
+    }
+  }
+
+  private int[] requestedSubnets() {
+    final int[] subnetIds = subnetIdToSubscription.keySet().toIntArray();
+    Arrays.sort(subnetIds);
+    return subnetIds;
   }
 
   @VisibleForTesting

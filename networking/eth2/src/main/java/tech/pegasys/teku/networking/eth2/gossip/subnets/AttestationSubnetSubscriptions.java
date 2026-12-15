@@ -147,13 +147,6 @@ public class AttestationSubnetSubscriptions extends CommitteeSubnetSubscriptions
     }
   }
 
-  @Override
-  protected void onAllSubnetsChanged() {
-    if (subscriptionHistory.isRecording()) {
-      subscriptionHistory.snapshot(effectiveSubnets());
-    }
-  }
-
   @VisibleForTesting
   SafeFuture<Optional<TopicChannel>> getChannel(final Attestation attestation) {
     return computeSubnetForAttestation(attestation)

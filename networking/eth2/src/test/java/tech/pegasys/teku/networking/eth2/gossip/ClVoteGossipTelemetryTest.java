@@ -304,8 +304,11 @@ class ClVoteGossipTelemetryTest {
             tuple(1L, "subscribe", List.of(3L)),
             tuple(2L, "subscribe", List.of(9L)),
             tuple(3L, "unsubscribe", List.of(3L)),
-            tuple(4L, "snapshot", List.of()),
-            tuple(5L, "snapshot", List.of(5L, 9L)));
+            // leaving and joining everything reports each subnet, as a snapshot can't differ from
+            // the history it continues
+            tuple(4L, "unsubscribe", List.of(9L)),
+            tuple(5L, "subscribe", List.of(5L)),
+            tuple(6L, "subscribe", List.of(9L)));
   }
 
   private PayloadAttestationMessageGossipManager ptcGossipManager() {

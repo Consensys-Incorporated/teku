@@ -477,7 +477,7 @@ public final class ClMeasurement {
     chain.put("genesis_time_unix_seconds", context.genesisTime().longValue());
     chain.put("slot_duration_ns", Long.toString(context.slotDuration().toNanos()));
     data.put("chain", chain);
-    data.put("client_revision", "teku/" + context.clientVersion());
+    data.put("client_revision", context.clientVersion());
     data.put(
         "instrumentation_revision", "teku-cl/" + SPEC_REVISION + "/" + context.clientVersion());
     data.put("protocol", "gossipsub");
