@@ -317,8 +317,7 @@ public class DasCustodyBackfiller extends Service
                         latestSlot,
                         minCustodyPeriodSlot,
                         true)
-                    .thenCompose(this::executeBatch)
-                    .thenPeek(__ -> isFirstRoundAfterStartup = false))
+                    .thenCompose(this::executeBatch))
         .orElse(SafeFuture.completedFuture(false));
   }
 
@@ -400,21 +399,33 @@ public class DasCustodyBackfiller extends Service
     final Set<DataColumnSlotAndIdentifier> missingColumnsToRequest =
         batchData.calculateMissingColumnIndexes();
 
-    final List<SafeFuture<Void>> rpcFutures = new ArrayList<>();
-    for (DataColumnSlotAndIdentifier missingColumn : missingColumnsToRequest) {
-      rpcFutures.add(requestColumnSidecar(missingColumn));
+    if (missingColumnsToRequest.isEmpty()) {
+      return calculateAndUpdateEarliestAvailableCustodySlot(batchData);
     }
 
-    // We wait for the DB variable update AND all RPCs to finish.
-    return SafeFuture.allOf(rpcFutures.toArray(SafeFuture[]::new))
-        .thenCompose(__ -> calculateAndUpdateEarliestAvailableCustodySlot(batchData))
-        .thenPeek(
-            earliestAvailableCustodySlotUpdated -> {
-              LOG.debug("DasCustodyBackfiller: Batch completed: {}", batchData);
-              if (!earliestAvailableCustodySlotUpdated) {
-                LOG.debug(
-                    "DasCustodyBackfiller: No progress, waiting for blocks to be backfilled. Waiting next round.");
+    return SafeFuture.allOf(missingColumnsToRequest.stream().map(this::requestColumnSidecar))
+        .thenCompose(__ -> recheckBatch(batchData));
+  }
+
+  private SafeFuture<Boolean> recheckBatch(final BatchData batchData) {
+    if (cancelled) {
+      return SafeFuture.completedFuture(false);
+    }
+    return prepareBatch(
+            batchData.fromSlot(),
+            batchData.toSlot(),
+            batchData.minCustodyPeriodSlot(),
+            batchData.isHeadsCustodyCheckBatch())
+        .thenCompose(
+            refreshedBatch -> {
+              if (!refreshedBatch.calculateMissingColumnIndexes().isEmpty()) {
+                LOG.warn(
+                    "Custody columns still missing for slots {} to {}. Retrying on the next poll.",
+                    refreshedBatch.fromSlot(),
+                    refreshedBatch.toSlot());
+                return SafeFuture.completedFuture(false);
               }
+              return calculateAndUpdateEarliestAvailableCustodySlot(refreshedBatch);
             });
   }
 
@@ -425,6 +436,7 @@ public class DasCustodyBackfiller extends Service
   private SafeFuture<Boolean> calculateAndUpdateEarliestAvailableCustodySlot(
       final BatchData batchData) {
     if (batchData.isHeadsCustodyCheckBatch) {
+      isFirstRoundAfterStartup = false;
       return SafeFuture.completedFuture(true);
     }
 

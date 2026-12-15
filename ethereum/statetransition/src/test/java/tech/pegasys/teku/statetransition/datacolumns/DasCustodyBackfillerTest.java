@@ -27,6 +27,7 @@ import static tech.pegasys.teku.infrastructure.async.SafeFuture.completedFuture;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -226,7 +227,7 @@ class DasCustodyBackfillerTest {
         .getDataColumnIdentifiers(eq(UInt64.valueOf(90)), eq(UInt64.MAX_VALUE), eq(UInt64.ONE));
 
     // We expect a batch to be created from most recent head
-    verify(combinedChainDataClient)
+    verify(combinedChainDataClient, times(2))
         .getCustodyDataColumnIdentifiers(eq(UInt64.valueOf(193)), eq(UInt64.valueOf(202)));
 
     // we expect 4 columns to be retrieved and stored
@@ -235,6 +236,12 @@ class DasCustodyBackfillerTest {
 
     // no change in earliest available slot
     assertThat(earliestAvailableColumnSlotStore.get()).contains(UInt64.valueOf(90));
+
+    when(combinedChainDataClient.getCustodyDataColumnIdentifiers(any(), any()))
+        .thenReturn(completedFuture(custodyColumns(block1, block2)));
+    asyncRunner.executeQueuedActions();
+    verify(combinedChainDataClient, times(3))
+        .getCustodyDataColumnIdentifiers(UInt64.valueOf(193), UInt64.valueOf(202));
   }
 
   @Test
@@ -318,7 +325,8 @@ class DasCustodyBackfillerTest {
     // index 0 and 1 missing for hot 2
     when(combinedChainDataClient.getCustodyDataColumnIdentifiers(
             eq(UInt64.valueOf(91)), eq(UInt64.valueOf(100))))
-        .thenReturn(completedFuture(List.of(existingFinalizedCol, existingHot1Col)));
+        .thenReturn(completedFuture(List.of(existingFinalizedCol, existingHot1Col)))
+        .thenReturn(completedFuture(custodyColumns(block, hotBlock1, hotBlock2)));
 
     // Mock retrieval
     SafeFuture<DataColumnSidecar> retrievalFuture = completedFuture(mock(DataColumnSidecar.class));
@@ -349,6 +357,43 @@ class DasCustodyBackfillerTest {
 
     // Verify cursor update (moves to the block slot)
     assertThat(earliestAvailableColumnSlotStore.get()).isPresent().hasValue(finalizedBlockSlot);
+  }
+
+  @Test
+  void shouldRetryOnlyMissingColumnsAfterCancellation() {
+    final UInt64 slot = UInt64.valueOf(100);
+    earliestAvailableColumnSlotStore.set(Optional.of(slot.increment()));
+    final SignedBeaconBlock block =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(slot, 1);
+    when(combinedChainDataClient.isFinalized(slot)).thenReturn(true);
+    when(combinedChainDataClient.getFinalizedBlockAtSlotExact(slot))
+        .thenReturn(completedFuture(Optional.of(block)));
+    final DataColumnSlotAndIdentifier first =
+        new DataColumnSlotAndIdentifier(slot, block.getRoot(), UInt64.ZERO);
+    final DataColumnSlotAndIdentifier second =
+        new DataColumnSlotAndIdentifier(slot, block.getRoot(), UInt64.ONE);
+    final SafeFuture<DataColumnSidecar> pending = new SafeFuture<>();
+    when(retriever.retrieve(first)).thenReturn(completedFuture(mock(DataColumnSidecar.class)));
+    when(retriever.retrieve(second))
+        .thenReturn(pending)
+        .thenReturn(completedFuture(mock(DataColumnSidecar.class)));
+    when(dataColumnSidecarCustody.onNewValidatedDataColumnSidecar(any(), any()))
+        .thenReturn(SafeFuture.COMPLETE);
+
+    safeJoin(backfiller.start());
+    asyncRunner.executeQueuedActions();
+    when(combinedChainDataClient.getCustodyDataColumnIdentifiers(any(), any()))
+        .thenReturn(completedFuture(List.of(first)));
+    pending.cancel(false);
+    assertThat(earliestAvailableColumnSlotStore.get()).contains(slot.increment());
+
+    when(combinedChainDataClient.getCustodyDataColumnIdentifiers(any(), any()))
+        .thenReturn(completedFuture(List.of(first)))
+        .thenReturn(completedFuture(List.of(first, second)));
+    asyncRunner.executeQueuedActions();
+    verify(retriever).retrieve(first);
+    verify(retriever, times(2)).retrieve(second);
+    assertThat(earliestAvailableColumnSlotStore.get()).contains(slot);
   }
 
   @Test
@@ -513,6 +558,20 @@ class DasCustodyBackfillerTest {
     // 3. Verify Cancellation
     assertThat(pendingFutureCanonical.isCancelled()).isFalse();
     assertThat(pendingFutureFork.isCancelled()).isTrue();
+
+    when(combinedChainDataClient.isFinalized(blockSlot)).thenReturn(true);
+    when(combinedChainDataClient.getFinalizedBlockAtSlotExact(blockSlot))
+        .thenReturn(completedFuture(Optional.of(canonicalBlock)));
+    when(combinedChainDataClient.getCustodyDataColumnIdentifiers(any(), any()))
+        .thenReturn(
+            completedFuture(
+                List.of(
+                    new DataColumnSlotAndIdentifier(
+                        blockSlot, canonicalBlock.getRoot(), UInt64.ZERO))));
+    when(dataColumnSidecarCustody.onNewValidatedDataColumnSidecar(any(), any()))
+        .thenReturn(SafeFuture.COMPLETE);
+    pendingFutureCanonical.complete(mock(DataColumnSidecar.class));
+    assertThat(earliestAvailableColumnSlotStore.get()).contains(blockSlot);
   }
 
   @Test
@@ -530,6 +589,9 @@ class DasCustodyBackfillerTest {
     when(combinedChainDataClient.isFinalized(minCustodySlot)).thenReturn(true);
     when(combinedChainDataClient.getFinalizedBlockAtSlotExact(minCustodySlot))
         .thenReturn(completedFuture(Optional.of(block)));
+    when(combinedChainDataClient.getCustodyDataColumnIdentifiers(any(), any()))
+        .thenReturn(completedFuture(List.of()))
+        .thenReturn(completedFuture(custodyColumns(block)));
 
     when(retriever.retrieve(any())).thenReturn(completedFuture(mock(DataColumnSidecar.class)));
     when(dataColumnSidecarCustody.onNewValidatedDataColumnSidecar(any(), any()))
@@ -666,6 +728,18 @@ class DasCustodyBackfillerTest {
 
     assertThat(earliestAvailableColumnSlotStore.get()).contains(archivedSlot);
     verifyNoInteractions(retriever);
+  }
+
+  private List<DataColumnSlotAndIdentifier> custodyColumns(final SignedBeaconBlock... blocks) {
+    return Arrays.stream(blocks)
+        .flatMap(
+            block ->
+                CUSTODY_INDICES.stream()
+                    .map(
+                        index ->
+                            new DataColumnSlotAndIdentifier(
+                                block.getSlot(), block.getRoot(), index)))
+        .toList();
   }
 
   private DataColumnSlotAndIdentifier columnIdArgThatMatch(final UInt64 slot, final Bytes32 root) {
