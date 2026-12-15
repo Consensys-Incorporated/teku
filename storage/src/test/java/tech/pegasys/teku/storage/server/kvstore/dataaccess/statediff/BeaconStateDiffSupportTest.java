@@ -22,8 +22,7 @@ import java.util.Map;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
 import tech.pegasys.teku.infrastructure.ssz.tree.SszSuperNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
@@ -32,7 +31,9 @@ import tech.pegasys.teku.infrastructure.statediff.TreeDiffCodec;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateSchema;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields;
@@ -40,6 +41,7 @@ import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDepos
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit.PendingDepositSchema;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
+@TestSpecContext(allMilestones = true)
 class BeaconStateDiffSupportTest {
 
   /**
@@ -48,12 +50,10 @@ class BeaconStateDiffSupportTest {
    * first diff of the milestone, so a milestone that changes one of those fields has to fail here
    * instead.
    */
-  @ParameterizedTest
-  @EnumSource(SpecMilestone.class)
+  @TestTemplate
   void declaredFieldsHaveTheShapeTheirDeclarationNeedsInEveryMilestone(
-      final SpecMilestone milestone) {
-    final Spec spec = TestSpecFactory.createMinimal(milestone);
-    final BeaconStateDiffSupport support = new BeaconStateDiffSupport(spec);
+      final SpecContext specContext) {
+    final BeaconStateDiffSupport support = new BeaconStateDiffSupport(specContext.getSpec());
 
     assertThatCode(() -> support.differFor(UInt64.ZERO)).doesNotThrowAnyException();
   }

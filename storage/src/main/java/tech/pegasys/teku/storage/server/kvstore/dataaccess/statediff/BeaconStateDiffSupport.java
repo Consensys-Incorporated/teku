@@ -35,8 +35,9 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStat
  * pending withdrawals and the PTC window.
  *
  * <p>Callers diff {@code state.getBackingNode()} trees and rebuild states with {@code
- * schema.createFromBackingNode(tree)}. A diff is only meaningful between trees of the same schema,
- * so a base from another milestone (see {@link #sameMilestone}) needs a snapshot instead.
+ * schema.createFromBackingNode(tree)}. Diffs require the same state schema. To keep each chain
+ * within one milestone, callers start a new chain with a snapshot when the base is from another
+ * milestone (see {@link #sameMilestone}), even if both milestones share a schema.
  *
  * <p>Differs and appliers are memoized per milestone. An applier takes the supernode source of each
  * application as an argument, so one serves every reader.

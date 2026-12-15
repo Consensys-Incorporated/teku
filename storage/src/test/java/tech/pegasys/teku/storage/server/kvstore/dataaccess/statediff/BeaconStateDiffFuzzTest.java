@@ -15,9 +15,11 @@ package tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assumptions.assumeThat;
-import static tech.pegasys.teku.spec.SpecMilestone.ELECTRA;
-import static tech.pegasys.teku.spec.SpecMilestone.FULU;
-import static tech.pegasys.teku.spec.SpecMilestone.GLOAS;
+import static tech.pegasys.teku.spec.SpecMilestone.ALTAIR;
+import static tech.pegasys.teku.spec.SpecMilestone.BELLATRIX;
+import static tech.pegasys.teku.spec.SpecMilestone.CAPELLA;
+import static tech.pegasys.teku.spec.SpecMilestone.DENEB;
+import static tech.pegasys.teku.spec.SpecMilestone.PHASE0;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -54,7 +56,9 @@ import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDepos
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
-@TestSpecContext(milestone = {ELECTRA, FULU, GLOAS})
+@TestSpecContext(
+    allMilestones = true,
+    ignoredMilestones = {PHASE0, ALTAIR, BELLATRIX, CAPELLA, DENEB})
 class BeaconStateDiffFuzzTest {
 
   private static final int VALIDATOR_COUNT = 64;
