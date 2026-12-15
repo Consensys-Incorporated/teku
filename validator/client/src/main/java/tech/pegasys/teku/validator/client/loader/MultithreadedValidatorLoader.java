@@ -25,11 +25,14 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSPublicKey;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.service.serviceutils.layout.DataDirLayout;
 import tech.pegasys.teku.spec.signatures.DeletableSigner;
 import tech.pegasys.teku.spec.signatures.Signer;
+import tech.pegasys.teku.spec.signatures.xmss.PqDerivedKeys;
 import tech.pegasys.teku.validator.api.GraffitiProvider;
 import tech.pegasys.teku.validator.api.UpdatableGraffitiProvider;
 import tech.pegasys.teku.validator.client.PqValidatorKeys;
@@ -76,15 +79,25 @@ public class MultithreadedValidatorLoader {
                                                 () -> updatableGraffitiProvider.apply(publicKey),
                                                 defaultGraffitiProvider))
                                     .orElse(defaultGraffitiProvider);
+                            final Optional<Bytes> keystoreXmssKey = provider.getXmssPublicKey();
+                            if (keystoreXmssKey.isPresent() && pqKeyFactory.isEmpty()) {
+                              throw new InvalidConfigurationException(
+                                  "PQ validator "
+                                      + keystoreXmssKey.get()
+                                      + " has an ERC-8519 keystore, which holds no BLS key:"
+                                      + " it can only validate on a network with the PQ fork");
+                            }
                             final Signer signer = provider.createSigner();
                             // Only after createSigner: the provider has the seeds once it has
-                            // loaded the BLS key
+                            // decrypted its keystore
                             final Optional<PqValidatorKeys> pqKeys =
                                 pqKeyFactory.flatMap(
                                     factory ->
                                         provider
                                             .getPqSeeds()
                                             .map(seeds -> factory.create(publicKey, seeds)));
+                            keystoreXmssKey.ifPresent(
+                                expected -> checkXmssKey(expected, pqKeys.orElseThrow()));
                             final Validator validator =
                                 new Validator(
                                     publicKey,
@@ -123,6 +136,27 @@ public class MultithreadedValidatorLoader {
       throw new RuntimeException("Unable to load validator key files", e);
     } finally {
       executorService.shutdownNow();
+    }
+  }
+
+  /**
+   * An ERC-8519 keystore names its XMSS key, and leaves out over which leaves it was built: the key
+   * Teku signs with is over the devnet's leaves, so it must be the keystore's.
+   */
+  private static void checkXmssKey(final Bytes expected, final PqValidatorKeys pqKeys) {
+    final Bytes built = pqKeys.xmssSigner().getPublicKey().toBytes();
+    if (!built.equals(expected)) {
+      throw new InvalidConfigurationException(
+          String.format(
+              "The ERC-8519 keystore of PQ validator %s holds the seed of XMSS key %s over the"
+                  + " leaves %s:%s, which Teku signs with. Generate its keystores over those"
+                  + " leaves, as eth2-val-tools pq-keys --xmss-leaves %s:%s does",
+              expected,
+              built,
+              PqDerivedKeys.FIRST_XMSS_LEAF,
+              PqDerivedKeys.LAST_XMSS_LEAF,
+              PqDerivedKeys.FIRST_XMSS_LEAF,
+              PqDerivedKeys.LAST_XMSS_LEAF));
     }
   }
 }

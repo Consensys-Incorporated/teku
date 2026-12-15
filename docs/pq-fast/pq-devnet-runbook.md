@@ -106,6 +106,17 @@ On a PQ network the validator client derives each validator's PQ keys from its B
 
 The genesis must hold the keys and VRF roots of those same ranges: a pruned key's public key and a pruned tree's root depend on the range. Teku's interop genesis does.
 
+### ERC-8519 keystores
+
+For a genesis built by eth-beacon-genesis (ethereum-package, egg), give `--validator-keys` the ERC-8519 keystores of eth2-val-tools `pq-keys`, without interop mode: `--validator-keys=<dir>/teku-keys:<dir>/teku-secrets`, which hold `0x<XMSS key>.json` and `0x<XMSS key>.txt`. Generate them with `--xmss-leaves 0:65535`. Teku recognises a keystore of version 5 and scheme `leanxmss` in the same directories as EIP-2335 keystores:
+
+- it decrypts the ERC-8517 account seed and expands it into the XMSS and VRF seeds, as Prysm and Lodestar do;
+- it builds the key over leaves [0, 2^16) and refuses to start if that key is not the keystore's `pubkey`;
+- the validator has no BLS key, and duties never need one on PQ. Teku keeps the validator under a placeholder BLS key derived from its XMSS key, which the log line `Loading PQ validator 0x<XMSS key> from the ERC-8519 keystore` names. The key manager API, slashing protection export and `pq-keys/<BLS key>.xmss-cache` use the placeholder;
+- the node refuses to start with such a keystore unless the network has the PQ fork.
+
+The keystore's checksum is `sha256(dk[32:64] ‖ cipher message)`, as eth2-val-tools and Lodestar compute it.
+
 Each XMSS signature uses a new leaf, starting one past the first leaf of the key's range, which signs the EIP-8483 proof of possession. The validator data directory holds:
 
 - `slashprotection/<XMSS key>.xmss-leaf-counter`: the next leaf, `next_leaf_index: N`. It is written and synced before each signature.

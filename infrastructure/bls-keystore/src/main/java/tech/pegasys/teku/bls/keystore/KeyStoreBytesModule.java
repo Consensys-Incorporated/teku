@@ -29,7 +29,7 @@ import tech.pegasys.teku.bls.keystore.model.ChecksumFunction;
 import tech.pegasys.teku.bls.keystore.model.CipherFunction;
 import tech.pegasys.teku.bls.keystore.model.Pbkdf2PseudoRandomFunction;
 
-class KeyStoreBytesModule extends SimpleModule {
+public class KeyStoreBytesModule extends SimpleModule {
   public KeyStoreBytesModule() {
     super("KeystoreBytes");
     addSerializer(Bytes.class, new BytesSerializer());

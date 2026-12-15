@@ -29,6 +29,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import org.apache.commons.lang3.tuple.Pair;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.bls.BLSKeyPair;
@@ -38,8 +41,10 @@ import tech.pegasys.teku.bls.keystore.KeyStore;
 import tech.pegasys.teku.bls.keystore.KeyStoreLoader;
 import tech.pegasys.teku.bls.keystore.KeyStoreValidationException;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
+import tech.pegasys.teku.bls.keystore.pq.Erc8519Keystore;
 import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
+import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.io.SecretFiles;
 import tech.pegasys.teku.service.serviceutils.layout.DataDirLayout;
@@ -51,8 +56,12 @@ import tech.pegasys.teku.validator.client.ValidatorClientService;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.DeleteKeyResult;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.DeletionStatus;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.PostKeyResult;
+import tech.pegasys.teku.validator.client.signer.NoBlsKeySigner;
 
 public class LocalValidatorSource extends AbstractValidatorSource implements ValidatorSource {
+  private static final Logger LOG = LogManager.getLogger();
+  private static final Bytes PLACEHOLDER_KEY_DOMAIN =
+      Bytes.wrap("teku-erc8519-placeholder-bls-key".getBytes(UTF_8));
 
   private final Spec spec;
   private final boolean validatorKeystoreLockingEnabled;
@@ -160,6 +169,10 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
   ValidatorProvider createValidatorProvider(final Pair<Path, Path> keystorePasswordFilePair) {
     final Path keystorePath = keystorePasswordFilePair.getLeft();
     final Path passwordPath = keystorePasswordFilePair.getRight();
+    final Optional<Erc8519Keystore> pqKeystore = readErc8519Keystore(keystorePath);
+    if (pqKeystore.isPresent()) {
+      return createErc8519ValidatorProvider(pqKeystore.get(), keystorePath, passwordPath);
+    }
     try {
       final KeyStoreData keyStoreData = KeyStoreLoader.loadFromFile(keystorePath.toUri());
       final BLSPublicKey publicKey =
@@ -175,6 +188,56 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
       }
       throw new InvalidConfigurationException("Invalid keystore: " + keystorePath, e);
     }
+  }
+
+  /**
+   * Empty if the file is not an ERC-8519 keystore, or cannot be read: the EIP-2335 path says why.
+   */
+  private Optional<Erc8519Keystore> readErc8519Keystore(final Path keystorePath) {
+    final String json;
+    try {
+      json = Files.readString(keystorePath, UTF_8);
+    } catch (final IOException e) {
+      return Optional.empty();
+    }
+    if (!Erc8519Keystore.isErc8519(json)) {
+      return Optional.empty();
+    }
+    try {
+      return Optional.of(Erc8519Keystore.parse(json));
+    } catch (final KeyStoreValidationException e) {
+      throw new InvalidConfigurationException(
+          "Invalid keystore: " + keystorePath + ": " + e.getMessage(), e);
+    }
+  }
+
+  private ValidatorProvider createErc8519ValidatorProvider(
+      final Erc8519Keystore keystore, final Path keystorePath, final Path passwordPath) {
+    final BLSPublicKey publicKey = placeholderBlsPublicKey(keystore.getPublicKey());
+    final String password = loadPassword(passwordPath);
+    LOG.info(
+        "Loading PQ validator 0x{} from the ERC-8519 keystore {}; it has no BLS key, and Teku"
+            + " refers to it by the placeholder BLS key {}",
+        keystore.getPublicKey().toUnprefixedHexString(),
+        keystorePath,
+        publicKey);
+    localValidatorSourceMap.put(
+        publicKey, new ActiveLocalValidatorSource(keystorePath, passwordPath));
+    return new Erc8519ValidatorProvider(keystore, keystorePath, publicKey, password, readOnly);
+  }
+
+  /**
+   * The BLS public key Teku keeps a validator from an ERC-8519 keystore under. The keystore has no
+   * BLS key, while this client keys its validators, slashing protection and XMSS caches by one.
+   * Derived from the XMSS public key, it stays the same from one start to the next. Its secret key
+   * is public, and nothing signs with it: the validator is found on chain by its XMSS key.
+   */
+  static BLSPublicKey placeholderBlsPublicKey(final Bytes xmssPublicKey) {
+    final byte[] secretKey =
+        Hash.sha256(Bytes.concatenate(PLACEHOLDER_KEY_DOMAIN, xmssPublicKey)).toArray();
+    // Below the curve order, which starts 0x73
+    secretKey[0] &= 0x3f;
+    return new BLSKeyPair(BLSSecretKey.fromBytes(Bytes32.wrap(secretKey))).getPublicKey();
   }
 
   private String loadPassword(final Path passwordFile) {
@@ -269,6 +332,74 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
     public String toString() {
       return MoreObjects.toStringHelper(this)
           .add("keystoreFile", keystoreFile)
+          .add("publicKey", publicKey)
+          .toString();
+    }
+  }
+
+  /** A PQ validator from an ERC-8519 keystore: its XMSS and VRF seeds, and no BLS key. */
+  private class Erc8519ValidatorProvider implements ValidatorProvider {
+
+    private final Erc8519Keystore keystore;
+    private final Path keystoreFile;
+    private final BLSPublicKey publicKey;
+    private final String password;
+    private final boolean readOnly;
+    private volatile Optional<PqValidatorSeeds> pqSeeds = Optional.empty();
+
+    private Erc8519ValidatorProvider(
+        final Erc8519Keystore keystore,
+        final Path keystoreFile,
+        final BLSPublicKey publicKey,
+        final String password,
+        final boolean readOnly) {
+      this.keystore = keystore;
+      this.keystoreFile = keystoreFile;
+      this.publicKey = publicKey;
+      this.password = password;
+      this.readOnly = readOnly;
+    }
+
+    @Override
+    public BLSPublicKey getPublicKey() {
+      return publicKey;
+    }
+
+    @Override
+    public boolean isReadOnly() {
+      return readOnly;
+    }
+
+    @Override
+    public Signer createSigner() {
+      try {
+        if (validatorKeystoreLockingEnabled) {
+          keystoreLocker.lockKeystore(keystoreFile);
+        }
+        pqSeeds = Optional.of(keystore.decryptValidatorSeeds(password));
+      } catch (final KeyStoreValidationException e) {
+        keystoreLocker.unlockKeystore(keystoreFile);
+        throw new InvalidConfigurationException(
+            "Failed to decrypt keystore " + keystoreFile + ". Check the password is correct.", e);
+      }
+      return new NoBlsKeySigner("0x" + keystore.getPublicKey().toUnprefixedHexString());
+    }
+
+    @Override
+    public Optional<PqValidatorSeeds> getPqSeeds() {
+      return pqSeeds;
+    }
+
+    @Override
+    public Optional<Bytes> getXmssPublicKey() {
+      return Optional.of(keystore.getPublicKey());
+    }
+
+    @Override
+    public String toString() {
+      return MoreObjects.toStringHelper(this)
+          .add("keystoreFile", keystoreFile)
+          .add("xmssPublicKey", keystore.getPublicKey())
           .add("publicKey", publicKey)
           .toString();
     }

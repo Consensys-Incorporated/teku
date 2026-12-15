@@ -16,6 +16,7 @@ package tech.pegasys.teku.validator.client.loader;
 import java.net.URL;
 import java.util.List;
 import java.util.Optional;
+import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
 import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
@@ -103,6 +104,11 @@ public class SlashingProtectedValidatorSource implements ValidatorSource {
     @Override
     public Optional<PqValidatorSeeds> getPqSeeds() {
       return delegate.getPqSeeds();
+    }
+
+    @Override
+    public Optional<Bytes> getXmssPublicKey() {
+      return delegate.getXmssPublicKey();
     }
   }
 }
