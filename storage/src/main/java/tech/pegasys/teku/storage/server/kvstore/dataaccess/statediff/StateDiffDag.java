@@ -252,6 +252,7 @@ public class StateDiffDag {
     final Map<Bytes32, Bytes32> parentRoots = scan.parentRoots;
     final Set<Bytes32> decodedRoots = scan.decodedRoots;
     final List<CorruptNode> corruptNodes = scan.corruptNodes;
+    reportParentCycles(parentRoots, corruptNodes);
     corruptNodes.sort(Comparator.comparing(CorruptNode::root));
     final Map<Bytes32, UInt64> storedCounts = new HashMap<>();
     try (final Stream<ColumnEntry<Bytes32, UInt64>> counts = dao.streamStateSupernodeRefCounts()) {
@@ -349,6 +350,28 @@ public class StateDiffDag {
         anchorReconstructionError,
         retentionSeeds.get().map(seeds -> findUnretainedNodes(seeds, decodedRoots, parentRoots)),
         nodeValueProblems);
+  }
+
+  private static void reportParentCycles(
+      final Map<Bytes32, Bytes32> parents, final List<CorruptNode> corruptNodes) {
+    // Rejoining another walk is normal. Rejoining this walk identifies the start of a cycle.
+    final Map<Bytes32, Bytes32> visitedBy = new HashMap<>();
+    for (final Bytes32 start : parents.keySet()) {
+      if (visitedBy.containsKey(start)) {
+        continue;
+      }
+      Bytes32 root = start;
+      while (root != null && visitedBy.putIfAbsent(root, start) == null) {
+        root = parents.get(root);
+      }
+      if (root != null && start.equals(visitedBy.get(root))) {
+        final Bytes32 cycleStart = root;
+        do {
+          corruptNodes.add(new CorruptNode(root, "Node is part of a parent cycle"));
+          root = parents.get(root);
+        } while (!cycleStart.equals(root));
+      }
+    }
   }
 
   /**
@@ -650,7 +673,7 @@ public class StateDiffDag {
    */
   private static class NodeScan {
     private final Set<Bytes32> nodeRoots = new HashSet<>();
-    // The nodes that are not corrupt: the parents and the retention walks pass through them
+    // Decodable nodes, including any that belong to a parent cycle.
     private final Set<Bytes32> decodedRoots = new HashSet<>();
     private final Map<Bytes32, Bytes32> parentRoots = new HashMap<>();
     private final Map<Bytes32, Long> referencingNodes = new HashMap<>();

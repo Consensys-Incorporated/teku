@@ -43,21 +43,20 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
  *     stored under. Reconstruction hashes a supernode from its content, so the anchor
  *     reconstruction also fails when the anchor's state is built from one of these
  * @param nodesWithMissingParent nodes, other than snapshots, whose parent node is not stored
- * @param corruptNodes nodes whose metadata or payload cannot be decoded, with the reason; their
- *     references and parents are not counted. A node whose payload is missing is not among them:
- *     see {@link NodeValueProblem.Kind#NO_PAYLOAD}
+ * @param corruptNodes nodes with undecodable metadata or payloads, or on a parent cycle. Only
+ *     undecodable nodes are excluded from reference counting and parent walks. Missing payloads are
+ *     reported separately by {@link NodeValueProblem.Kind#NO_PAYLOAD}.
  * @param anchorRoot the root of the finalized checkpoint, empty when the database has none
  * @param anchorChainLength the number of nodes in the anchor's reconstruction chain, 0 when the
  *     chain cannot be loaded
  * @param anchorReconstructionMillis the time the anchor reconstruction took
  * @param anchorReconstructionError why the anchor could not be reconstructed, empty when it was
  *     reconstructed and matched its recorded state root
- * @param unretainedNodes stored nodes, the corrupt ones excepted, outside the reconstruction chains
- *     of the seeds of the retained set: the finalized anchor, the hot roots and, on an archive
- *     database, every root the slot index names. No read serves them. A node that prune or minimal
- *     mode kept below the anchor of a switch to archive, and that no retained chain reaches,
- *     appears here. Empty when the caller defines no retained set. A warning only, not part of
- *     {@link #hasProblems()}
+ * @param unretainedNodes decodable nodes outside the reconstruction chains of the seeds of the
+ *     retained set: the finalized anchor, the hot roots and, on an archive database, every root the
+ *     slot index names. No read serves them. A node that prune or minimal mode kept below the
+ *     anchor of a switch to archive, and that no retained chain reaches, appears here. Empty when
+ *     the caller defines no retained set. A warning only, not part of {@link #hasProblems()}
  * @param nodeValueProblems a value of a node missing, stored without the node's metadata, or a
  *     reference list that does not match its node, by root and then kind
  */
@@ -110,12 +109,7 @@ public record StateDiffVerificationReport(
         || !anchorReconstructionOk();
   }
 
-  /**
-   * A stored node whose metadata or payload cannot be decoded.
-   *
-   * @param root the node's block root
-   * @param reason why it cannot be decoded
-   */
+  /** A corrupt node's block root and the reason verification failed. */
   public record CorruptNode(Bytes32 root, String reason) {}
 
   /**

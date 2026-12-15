@@ -2110,6 +2110,37 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
   }
 
   @Test
+  void verifyReportsOnlyCycleMembersOutsideTheAnchorChain() {
+    buildChain(6);
+    writeEpochs(0, 5);
+    setFinalizedCheckpoint(0);
+    // 2 -> 1 -> 1 and 5 -> 4 -> 3 -> 4, with a healthy anchor at 0.
+    for (final int index : List.of(1, 3)) {
+      final Bytes32 root = roots.get(index);
+      final StateDiffNodeMeta meta = meta(root);
+      overwriteMeta(
+          root,
+          new StateDiffNodeMeta(
+              meta.stateSlot(),
+              meta.stateRoot(),
+              meta.level(),
+              roots.get(index == 1 ? 1 : 4),
+              meta.refsChecksum()));
+    }
+
+    final StateDiffVerificationReport report =
+        dag.verify(dao, () -> Optional.of(Set.of(roots.get(0), roots.get(2), roots.get(5))));
+
+    assertThat(report.anchorReconstructionOk()).isTrue();
+    assertThat(report.hasProblems()).isTrue();
+    assertThat(report.corruptNodes())
+        .extracting(CorruptNode::root)
+        .containsExactlyInAnyOrder(roots.get(1), roots.get(3), roots.get(4));
+    assertThat(report.unretainedNodes()).contains(List.of());
+    assertThat(report.refCountMismatches()).isEmpty();
+  }
+
+  @Test
   void verifyReportsNodeWithMissingParent() {
     buildChain(3);
     writeEpochs(0, 2);
