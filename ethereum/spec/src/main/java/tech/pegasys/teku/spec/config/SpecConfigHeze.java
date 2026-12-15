@@ -26,10 +26,6 @@ public interface SpecConfigHeze extends SpecConfigGloas, NetworkingSpecConfigHez
                     "Expected Heze spec config but got: " + specConfig.getClass().getSimpleName()));
   }
 
-  int getInclusionListDueBps();
-
-  int getInclusionListCommitteeSize();
-
   @Override
   default Optional<SpecConfigHeze> toVersionHeze() {
     return Optional.of(this);

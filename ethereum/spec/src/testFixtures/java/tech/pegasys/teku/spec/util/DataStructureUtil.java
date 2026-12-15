@@ -199,7 +199,6 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.fulu.BlobsBundle
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionPayloadGloas;
-import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionList;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoiceNode;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus;
 import tech.pegasys.teku.spec.datastructures.forkchoice.VoteTracker;
@@ -287,7 +286,6 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsDeneb;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsFulu;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
-import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.xmss.Vrf;
 import tech.pegasys.teku.xmss.XmssConstants;
 import tech.pegasys.teku.xmss.XmssPublicKey;
@@ -4068,15 +4066,6 @@ public final class DataStructureUtil {
         executionProofSchema.getProofDataSchema().fromBytes(randomBytes(5)));
   }
 
-  public InclusionList randomInclusionList() {
-    final UInt64 slot = randomSlot();
-    final SchemaDefinitionsHeze schemaDefinitionsHeze = getHezeSchemaDefinitions(slot);
-    return schemaDefinitionsHeze
-        .getInclusionListSchema()
-        .create(
-            slot, randomValidatorIndex(), randomBytes32(), randomExecutionPayloadTransactions());
-  }
-
   private int randomInt(final int origin, final int bound) {
     return new Random(nextSeed()).ints(origin, bound).findFirst().orElse(0);
   }
@@ -4111,10 +4100,6 @@ public final class DataStructureUtil {
 
   private SchemaDefinitionsGloas getGloasSchemaDefinitions(final UInt64 slot) {
     return SchemaDefinitionsGloas.required(spec.atSlot(slot).getSchemaDefinitions());
-  }
-
-  private SchemaDefinitionsHeze getHezeSchemaDefinitions(final UInt64 slot) {
-    return SchemaDefinitionsHeze.required(spec.atSlot(slot).getSchemaDefinitions());
   }
 
   int getEpochsPerEth1VotingPeriod() {

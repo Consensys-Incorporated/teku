@@ -16,31 +16,9 @@ package tech.pegasys.teku.spec.config;
 import java.util.Optional;
 
 public class DelegatingSpecConfigHeze extends DelegatingSpecConfigGloas implements SpecConfigHeze {
-  private final SpecConfigHeze delegate;
 
   public DelegatingSpecConfigHeze(final SpecConfigHeze specConfig) {
     super(specConfig);
-    this.delegate = SpecConfigHeze.required(specConfig);
-  }
-
-  @Override
-  public int getInclusionListDueBps() {
-    return delegate.getInclusionListDueBps();
-  }
-
-  @Override
-  public int getMaxRequestInclusionList() {
-    return delegate.getMaxRequestInclusionList();
-  }
-
-  @Override
-  public int getMaxTransactionsBytesPerInclusionList() {
-    return delegate.getMaxTransactionsBytesPerInclusionList();
-  }
-
-  @Override
-  public int getInclusionListCommitteeSize() {
-    return delegate.getInclusionListCommitteeSize();
   }
 
   @Override

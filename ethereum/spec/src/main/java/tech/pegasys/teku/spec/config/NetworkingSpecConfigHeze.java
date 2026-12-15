@@ -13,9 +13,4 @@
 
 package tech.pegasys.teku.spec.config;
 
-public interface NetworkingSpecConfigHeze extends NetworkingSpecConfigGloas {
-
-  int getMaxRequestInclusionList();
-
-  int getMaxTransactionsBytesPerInclusionList();
-}
+public interface NetworkingSpecConfigHeze extends NetworkingSpecConfigGloas {}

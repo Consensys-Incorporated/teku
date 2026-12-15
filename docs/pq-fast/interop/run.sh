@@ -56,8 +56,7 @@ for key, value in values.items():
     assert n == 1, key
 open(sys.argv[2] + "/config.yaml", "w").write(s)
 # Prysm refuses keys it does not know
-unknown = ["INCLUSION_LIST_DUE_BPS", "MAX_REQUEST_INCLUSION_LIST",
-           "MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST", "SUBNETS_PER_NODE_PQ"]
+unknown = ["SUBNETS_PER_NODE_PQ"]
 s = "".join(l for l in s.splitlines(True) if l.split(":")[0] not in unknown)
 open(sys.argv[2] + "/config-prysm.yaml", "w").write(s)
 EOF

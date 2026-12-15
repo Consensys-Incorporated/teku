@@ -70,6 +70,14 @@ public class SpecConfigReader {
           "EIP6110_FORK_EPOCH",
           "WHISK_FORK_VERSION",
           "WHISK_FORK_EPOCH",
+          // FOCIL (EIP-7805), declined for Hegota: Teku no longer implements it
+          "EIP7805_FORK_VERSION",
+          "EIP7805_FORK_EPOCH",
+          "INCLUSION_LIST_DUE_BPS",
+          "MAX_REQUEST_INCLUSION_LIST",
+          "MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS",
+          "MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST",
+          "INCLUSION_LIST_COMMITTEE_SIZE",
           // Old merge config item which is no longer used, ignore for backwards compatibility
           "TRANSITION_TOTAL_DIFFICULTY",
           // Deprecated fields

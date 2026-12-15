@@ -159,7 +159,7 @@ class SpecConfigPqTest {
     final SpecConfigPq configB = load("mainnet", __ -> {});
     final SpecConfigPq other = load("mainnet", builder -> builder.pqBuilder(pq -> pq.coreSize(1)));
     final SpecConfigPq otherParent =
-        load("mainnet", builder -> builder.hezeBuilder(heze -> heze.inclusionListDueBps(1)));
+        load("mainnet", builder -> builder.gloasBuilder(gloas -> gloas.maxRequestPayloads(1)));
 
     assertThat(configA).isEqualTo(configB);
     assertThat(configA.hashCode()).isEqualTo(configB.hashCode());

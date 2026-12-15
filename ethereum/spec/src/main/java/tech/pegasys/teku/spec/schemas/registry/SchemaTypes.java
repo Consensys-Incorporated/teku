@@ -85,8 +85,6 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDep
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequestSchema;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequestSchema;
-import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionListSchema;
-import tech.pegasys.teku.spec.datastructures.execution.versions.heze.SignedInclusionListSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientBootstrapSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientFinalityUpdateSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientHeader;
@@ -333,12 +331,6 @@ public class SchemaTypes {
       create("BUILDER_EXIT_REQUESTS_SCHEMA");
   public static final SchemaId<SszByteListSchema<SszByteList>> BLOCK_ACCESS_LIST_SCHEMA =
       create("BLOCK_ACCESS_LIST_SCHEMA");
-
-  // Heze
-  public static final SchemaId<InclusionListSchema> INCLUSION_LIST_SCHEMA =
-      create("INCLUSION_LIST_SCHEMA");
-  public static final SchemaId<SignedInclusionListSchema> SIGNED_INCLUSION_LIST_SCHEMA =
-      create("SIGNED_INCLUSION_LIST_SCHEMA");
 
   private SchemaTypes() {
     // Prevent instantiation

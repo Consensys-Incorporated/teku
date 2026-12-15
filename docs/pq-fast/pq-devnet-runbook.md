@@ -117,7 +117,7 @@ For a genesis built by eth-beacon-genesis (ethereum-package, egg), give `--valid
 
 The keystore's checksum is `sha256(dk[32:64] ‖ cipher message)`, as eth2-val-tools and Lodestar compute it.
 
-eth-beacon-genesis's config has no FOCIL keys (`INCLUSION_LIST_DUE_BPS`, `MAX_REQUEST_INCLUSION_LIST`, `MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST`): on pq-orbit FOCIL is a feature of its own, while Teku's Heze, which PQ builds on, holds it. Teku defaults them to pq-orbit's 7500, 16 and 8192, which nothing reads.
+FOCIL (EIP-7805) is declined for Hegotá, and Teku no longer has it: Heze has no configuration or preset of its own. Teku ignores FOCIL's keys (`INCLUSION_LIST_DUE_BPS`, `MAX_REQUEST_INCLUSION_LIST`, `MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS`, `MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST`, `INCLUSION_LIST_COMMITTEE_SIZE`, `EIP7805_FORK_*`) in a config that has them, and needs none, as eth-beacon-genesis writes none.
 
 Each XMSS signature uses a new leaf, starting one past the first leaf of the key's range, which signs the EIP-8483 proof of possession. The validator data directory holds:
 
@@ -206,7 +206,7 @@ docs/pq-fast/interop/run.sh down
 What it sets up:
 
 - Two geth nodes (`ethpandaops/geth:hegota-devnet-0`, which has the Engine API's `newPayloadV5`, `getPayloadV6` and `forkchoiceUpdatedV4`), peered with `admin_addPeer`, from one execution genesis: chain id 3151908, every fork up to Amsterdam at time 0, a 60M gas limit.
-- A config from Teku's `mainnet.yaml` with every fork epoch 0, `MIN_GENESIS_ACTIVE_VALIDATOR_COUNT` 64, the chain and network id 3151908 and distinct fork versions. Prysm refuses four keys it does not know (`INCLUSION_LIST_DUE_BPS`, `MAX_REQUEST_INCLUSION_LIST`, `MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST`, `SUBNETS_PER_NODE_PQ`), so it gets a copy without them. Lodestar ignores unknown keys and reads `PQ_FORK_*` as its `IZAR_FORK_*`.
+- A config from Teku's `mainnet.yaml` with every fork epoch 0, `MIN_GENESIS_ACTIVE_VALIDATOR_COUNT` 64, the chain and network id 3151908 and distinct fork versions. Prysm refuses `SUBNETS_PER_NODE_PQ`, which it does not know, so it gets a copy without it. Lodestar ignores unknown keys and reads `PQ_FORK_*` as its `IZAR_FORK_*`.
 - The genesis from `teku genesis mock --Xpq-mnemonic-file=mnemonic.txt --Xexecution-block-hash=<hash> --Xexecution-gas-limit=<gas>`.
 - Teku with `--Xinterop-owned-validator-start-index=0 --Xinterop-owned-validator-count=32 --Xinterop-pq-mnemonic-file=mnemonic.txt`.
 - The other client's validators 32 to 63 from the same mnemonic, over Teku's ranges:

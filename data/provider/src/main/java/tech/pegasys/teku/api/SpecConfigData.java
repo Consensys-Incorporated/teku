@@ -80,8 +80,6 @@ public class SpecConfigData {
     configAttributes.put(
         "DOMAIN_PROPOSER_PREFERENCES", getDomainProposerPreferences().toHexString());
     configAttributes.put("DOMAIN_BUILDER_DEPOSIT", getDomainBuilderDeposit().toHexString());
-    configAttributes.put(
-        "DOMAIN_INCLUSION_LIST_COMMITTEE", getDomainInclusionListCommittee().toHexString());
     configAttributes.put("BUILDER_INDEX_FLAG", ConfigProvider.formatValue(getBuilderIndexFlag()));
     configAttributes.put(
         "BUILDER_INDEX_SELF_BUILD", ConfigProvider.formatValue(getBuilderIndexSelfBuild()));
@@ -235,10 +233,6 @@ public class SpecConfigData {
 
   public Bytes4 getDomainBuilderDeposit() {
     return Domain.BUILDER_DEPOSIT;
-  }
-
-  public Bytes4 getDomainInclusionListCommittee() {
-    return Domain.INCLUSION_LIST_COMMITTEE;
   }
 
   private UInt64 getBuilderIndexFlag() {
