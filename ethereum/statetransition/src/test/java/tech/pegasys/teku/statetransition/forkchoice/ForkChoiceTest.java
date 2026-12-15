@@ -332,24 +332,48 @@ class ForkChoiceTest {
             metricsSystem,
             StubTimeProvider.withTimeInMillis(0)),
         LateBlockReorgPreparationHandler.NOOP);
+    // Two competing blocks for slot 1, neither with any votes yet.
+    final ChainBuilder forkChain = chainBuilder.fork();
+    final SignedBlockAndState block = chainBuilder.generateBlockAtSlot(ONE);
+    final SignedBlockAndState forkBlock =
+        forkChain.generateBlockAtSlot(
+            ONE,
+            BlockOptions.create()
+                .setEth1Data(new Eth1Data(Bytes32.ZERO, UInt64.valueOf(6), Bytes32.ZERO)));
+    importBlock(block);
+    importBlock(forkBlock);
     clearInvocations(forkChoiceNotifier);
     final UInt64 lastProcessHeadSlot = forkChoice.getLastProcessHeadSlot();
-    final UInt64 nextSlot = recentChainData.getCurrentSlot().orElseThrow().plus(ONE);
+    final UInt64 slot = UInt64.valueOf(2);
 
-    tickToSlot(nextSlot);
+    tickToSlot(slot);
     fastConfirmationAsyncRunner.executeQueuedActions();
 
     // The slot-start fast confirmation work updated the head and sent its fcU...
+    final Bytes32 slotStartHead = recentChainData.getBestBlockRoot().orElseThrow();
     assertThat(forkChoice.getFastConfirmationStore().orElseThrow().currentSlotHead())
-        .isEqualTo(genesis.getRoot());
+        .isEqualTo(slotStartHead);
     verify(forkChoiceNotifier).onForkChoiceUpdated(any(), eq(Optional.empty()));
     // ...without marking the slot's fork choice as done, so attestation due runs it again.
     assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(lastProcessHeadSlot);
 
-    assertThat(new ForkChoiceRatchet(forkChoice).ensureForkChoiceCompleteForSlot(nextSlot))
+    // A vote for the other block arrives after the slot-start work. It applies immediately, but
+    // the head only moves when fork choice next runs.
+    final boolean blockIsHead = slotStartHead.equals(block.getRoot());
+    final ChainBuilder votedChain = blockIsHead ? forkChain : chainBuilder;
+    final SignedBlockAndState votedBlock = blockIsHead ? forkBlock : block;
+    final Attestation attestation =
+        votedChain.streamValidAttestationsWithTargetBlock(votedBlock).findFirst().orElseThrow();
+    assertThat(forkChoice.onAttestation(ValidatableAttestation.from(spec, attestation)))
+        .isCompletedWithValue(AttestationProcessingResult.SUCCESSFUL);
+    assertThat(recentChainData.getBestBlockRoot()).contains(slotStartHead);
+
+    assertThat(new ForkChoiceRatchet(forkChoice).ensureForkChoiceCompleteForSlot(slot))
         .isCompleted();
 
-    assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(nextSlot);
+    // Fork choice at attestation due picks up the vote and switches the head.
+    assertThat(recentChainData.getBestBlockRoot()).contains(votedBlock.getRoot());
+    assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(slot);
     verify(forkChoiceNotifier, times(2)).onForkChoiceUpdated(any(), eq(Optional.empty()));
   }
 
