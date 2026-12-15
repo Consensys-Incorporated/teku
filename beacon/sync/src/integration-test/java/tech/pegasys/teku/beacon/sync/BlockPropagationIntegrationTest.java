@@ -80,6 +80,11 @@ public class BlockPropagationIntegrationTest {
             validatorKeys,
             c -> c.rpcEncoding(rpcEncoding).gossipEncoding(gossipEncoding));
 
+    // Advance both clocks before peer validation checks the advertised head slot.
+    currentSlot = currentSlot.plus(UInt64.ONE);
+    node1.setSlot(currentSlot);
+    node2.setSlot(currentSlot);
+
     // Connect networks
     Waiter.waitFor(node1.connect(node2));
     // Wait for connections to get set up
@@ -90,11 +95,6 @@ public class BlockPropagationIntegrationTest {
         });
     // Wait for subscriptions to complete (jvm-libp2p does this asynchronously)
     Thread.sleep(2000);
-
-    // Update slot so that blocks can be imported
-    currentSlot = currentSlot.plus(UInt64.ONE);
-    node1.setSlot(currentSlot);
-    node2.setSlot(currentSlot);
 
     // Propagate new block
     final SignedBeaconBlock newBlock =

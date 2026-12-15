@@ -24,9 +24,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.api.exceptions.BadRequestException;
 import tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.MilestoneDependentTypesUtil;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -73,6 +75,45 @@ public class MilestoneDependentTypesUtilTest {
                     Collections.emptyMap(), cache, SchemaDefinitions::getAttestationSchema))
         .isInstanceOf(BadRequestException.class)
         .hasMessageContaining("Missing required header value for (Eth-Consensus-Version)");
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{\"message\":{\"slot\":\"0\"}}",
+        "{\"signed_block\":{\"message\":{\"slot\":\"0\"}}}"
+      })
+  void headerSelector_shouldFallBackToBlockSlot(final String json) {
+    assertThat(
+            MilestoneDependentTypesUtil.headerBasedSelectorWithSlotFallback(
+                Map.of(), json, cache, SchemaDefinitions::getSignedBlockContainerSchema))
+        .isSameAs(
+            cache.atSlot(UInt64.ZERO).getSignedBlockContainerSchema().getJsonTypeDefinition());
+  }
+
+  @Test
+  void headerSelector_shouldPreferConsensusVersionOverSlot() {
+    assertThat(
+            MilestoneDependentTypesUtil.headerBasedSelectorWithSlotFallback(
+                Map.of(HEADER_CONSENSUS_VERSION, "deneb"),
+                "not JSON",
+                cache,
+                SchemaDefinitions::getSignedBlockContainerSchema))
+        .isSameAs(
+            cache
+                .getSchemaDefinition(SpecMilestone.DENEB)
+                .getSignedBlockContainerSchema()
+                .getJsonTypeDefinition());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"{}", "{", "[]", "{\"message\":{\"slot\":\"invalid\"}}"})
+  void headerSelector_shouldRejectInvalidSlotFallback(final String json) {
+    assertThatThrownBy(
+            () ->
+                MilestoneDependentTypesUtil.headerBasedSelectorWithSlotFallback(
+                    Map.of(), json, cache, SchemaDefinitions::getSignedBlockContainerSchema))
+        .isInstanceOf(BadRequestException.class);
   }
 
   private static Stream<Arguments> milestones() {

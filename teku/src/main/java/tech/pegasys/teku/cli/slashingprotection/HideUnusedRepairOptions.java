@@ -40,8 +40,12 @@ public class HideUnusedRepairOptions implements IModelTransformer {
 
   @Override
   public CommandSpec transform(final CommandSpec commandSpec) {
+    return hideOptions(commandSpec, UNUSED_OPTIONS);
+  }
+
+  static CommandSpec hideOptions(final CommandSpec commandSpec, final Set<String> optionNames) {
     for (final OptionSpec option : List.copyOf(commandSpec.options())) {
-      if (!option.hidden() && UNUSED_OPTIONS.contains(option.longestName())) {
+      if (!option.hidden() && optionNames.contains(option.longestName())) {
         commandSpec.remove(option);
         commandSpec.addOption(option.toBuilder().hidden(true).build());
       }

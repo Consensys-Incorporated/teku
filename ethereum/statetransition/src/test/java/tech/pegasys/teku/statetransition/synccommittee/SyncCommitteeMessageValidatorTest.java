@@ -20,6 +20,7 @@ import static org.mockito.Mockito.spy;
 import static tech.pegasys.teku.infrastructure.time.TimeUtilities.secondsToMillis;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ACCEPT;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.IGNORE;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import it.unimi.dsi.fastutil.ints.IntSet;
 import java.util.List;
@@ -76,7 +77,9 @@ class SyncCommitteeMessageValidatorTest {
     chainBuilder = storageSystem.chainBuilder();
     recentChainData = storageSystem.recentChainData();
     metricsSystem = storageSystem.getMetricsSystem();
-    gossipValidationHelper = new GossipValidationHelper(spec, recentChainData, metricsSystem);
+    gossipValidationHelper =
+        new GossipValidationHelper(
+            spec, storeTimeProvider(recentChainData), recentChainData, metricsSystem);
 
     validator =
         new SyncCommitteeMessageValidator(
