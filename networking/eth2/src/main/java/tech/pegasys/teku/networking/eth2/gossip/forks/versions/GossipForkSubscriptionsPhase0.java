@@ -21,6 +21,7 @@ import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
+import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.AggregateGossipManager;
 import tech.pegasys.teku.networking.eth2.gossip.AttestationGossipManager;
@@ -49,6 +50,7 @@ public class GossipForkSubscriptionsPhase0 implements GossipForkSubscriptions {
   private final List<GossipManager> gossipManagers = new ArrayList<>();
   private final Fork fork;
   protected final Spec spec;
+  private final TimeProvider timeProvider;
   protected final AsyncRunner asyncRunner;
   protected final MetricsSystem metricsSystem;
   protected final DiscoveryNetwork<?> discoveryNetwork;
@@ -74,6 +76,7 @@ public class GossipForkSubscriptionsPhase0 implements GossipForkSubscriptions {
   public GossipForkSubscriptionsPhase0(
       final Fork fork,
       final Spec spec,
+      final TimeProvider timeProvider,
       final AsyncRunner asyncRunner,
       final MetricsSystem metricsSystem,
       final DiscoveryNetwork<?> discoveryNetwork,
@@ -88,6 +91,7 @@ public class GossipForkSubscriptionsPhase0 implements GossipForkSubscriptions {
       final DebugDataDumper debugDataDumper) {
     this.fork = fork;
     this.spec = spec;
+    this.timeProvider = timeProvider;
     this.asyncRunner = asyncRunner;
     this.metricsSystem = metricsSystem;
     this.discoveryNetwork = discoveryNetwork;
@@ -143,6 +147,7 @@ public class GossipForkSubscriptionsPhase0 implements GossipForkSubscriptions {
         new BlockGossipManager(
             recentChainData,
             spec,
+            timeProvider,
             metricsSystem,
             asyncRunner,
             discoveryNetwork,

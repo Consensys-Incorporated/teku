@@ -22,6 +22,7 @@ import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.builder.rest.ResponseHandler;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderPreferencesRequest;
@@ -32,8 +33,11 @@ public class SubmitBuilderPreferencesRequest extends AbstractBuilderRequest {
   private final Spec spec;
 
   public SubmitBuilderPreferencesRequest(
-      final Spec spec, final HttpUrl baseEndpoint, final OkHttpClient httpClient) {
-    super(baseEndpoint, httpClient);
+      final Spec spec,
+      final HttpUrl baseEndpoint,
+      final OkHttpClient httpClient,
+      final AsyncRunner asyncRunner) {
+    super(baseEndpoint, httpClient, asyncRunner);
     this.spec = spec;
   }
 

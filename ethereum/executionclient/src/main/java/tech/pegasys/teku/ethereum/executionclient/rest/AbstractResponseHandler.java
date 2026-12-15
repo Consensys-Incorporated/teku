@@ -22,9 +22,11 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import tech.pegasys.teku.ethereum.executionclient.schema.Response;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.http.ResponseBodyPrefix;
 
 public abstract class AbstractResponseHandler {
   private static final Logger LOG = LogManager.getLogger();
+  private static final long MAX_ERROR_MESSAGE_BYTES = 1024;
 
   abstract void handleFailure(final IOException exception);
 
@@ -57,7 +59,8 @@ public abstract class AbstractResponseHandler {
       if (bodyIsEmpty(responseBody)) {
         return response.code() + ": " + response.message();
       }
-      return responseBody.string();
+      // Only the start of an error body is useful, so don't buffer more than that
+      return ResponseBodyPrefix.readUtf8(responseBody.source(), MAX_ERROR_MESSAGE_BYTES);
     }
   }
 

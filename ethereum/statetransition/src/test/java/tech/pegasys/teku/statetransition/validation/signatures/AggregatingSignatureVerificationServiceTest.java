@@ -29,6 +29,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.apache.tuweni.bytes.Bytes;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
@@ -43,6 +44,7 @@ import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.bls.RecordingBLS12381;
 import tech.pegasys.teku.bls.impl.blst.BlstLoader;
 import tech.pegasys.teku.infrastructure.async.AsyncRunnerFactory;
+import tech.pegasys.teku.infrastructure.async.ExceptionThrowingFutureSupplier;
 import tech.pegasys.teku.infrastructure.async.MetricTrackingExecutorFactory;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
@@ -305,8 +307,7 @@ public class AggregatingSignatureVerificationServiceTest {
     final List<SignatureTask> tasks = getPendingTasks();
 
     // Complete the first task up front, as if it had already been verified earlier in the batch.
-    tasks.getFirst().completeAsync(true);
-    completionRunner.executeQueuedActions();
+    tasks.getFirst().result.complete(true);
     assertThat(alreadyCompleted).isCompletedWithValue(true);
 
     service.verifyTasksIndividually(tasks);
@@ -317,6 +318,111 @@ public class AggregatingSignatureVerificationServiceTest {
     assertThat(alreadyCompleted).isCompletedWithValue(true);
     assertThat(pendingValid).isCompletedWithValue(true);
     assertThat(pendingMalformed).isCompletedExceptionally();
+  }
+
+  @Test
+  public void batchVerifySignatures_completesValidBatchInOneCompletionTask() {
+    startService();
+    final List<SafeFuture<Boolean>> futures = new ArrayList<>();
+    for (int i = 0; i < 10; i++) {
+      futures.add(executeValidVerify(i, i));
+    }
+
+    service.batchVerifySignatures(getPendingTasks());
+
+    assertThat(completionRunner.countDelayedActions()).isEqualTo(1);
+    futures.forEach(future -> assertThat(future).isNotDone());
+    completionRunner.executeQueuedActions();
+    futures.forEach(future -> assertThat(future).isCompletedWithValue(true));
+  }
+
+  @Test
+  public void batchVerifySignatures_completesEachVerifiedGroupInOneCompletionTask() {
+    startService();
+    // Six tasks (at least minBatchSizeToSplit) with one invalid signature: the failed batch splits
+    // into [invalid, valid, valid], verified individually, and [valid, valid, valid], valid.
+    final SafeFuture<Boolean> invalid = executeInvalidVerify(0, 0);
+    final List<SafeFuture<Boolean>> valid = new ArrayList<>();
+    for (int i = 1; i < 6; i++) {
+      valid.add(executeValidVerify(i, i));
+    }
+
+    service.batchVerifySignatures(getPendingTasks());
+
+    assertThat(completionRunner.countDelayedActions()).isEqualTo(2);
+    completionRunner.executeQueuedActions();
+    assertThat(invalid).isCompletedWithValue(false);
+    valid.forEach(future -> assertThat(future).isCompletedWithValue(true));
+  }
+
+  @Test
+  public void verifyTasksIndividually_completesInOneCompletionTask() {
+    startService();
+    final SafeFuture<Boolean> valid = executeValidVerify(0, 0);
+    final SafeFuture<Boolean> invalid = executeInvalidVerify(1, 1);
+    final SafeFuture<Boolean> malformed =
+        service.verify(
+            List.of(List.of(KEYS.get(2).getPublicKey())), List.of(Bytes.of(2)), List.of());
+
+    service.verifyTasksIndividually(getPendingTasks());
+
+    assertThat(completionRunner.countDelayedActions()).isEqualTo(1);
+    completionRunner.executeQueuedActions();
+    assertThat(valid).isCompletedWithValue(true);
+    assertThat(invalid).isCompletedWithValue(false);
+    assertThat(malformed).isCompletedExceptionally();
+  }
+
+  @Test
+  public void verifyTasksIndividually_skipsTasksWhoseCompletionIsAlreadyScheduled() {
+    startService();
+    final SafeFuture<Boolean> first = executeValidVerify(0, 0);
+    final SafeFuture<Boolean> second = executeValidVerify(1, 1);
+    final List<SignatureTask> tasks = getPendingTasks();
+
+    service.batchVerifySignatures(tasks);
+    assertThat(completionRunner.countDelayedActions()).isEqualTo(1);
+
+    // As if a later part of the batch had thrown: the scheduled but not yet run results are
+    // neither verified again nor completed a second time.
+    service.verifyTasksIndividually(tasks);
+    assertThat(completionRunner.countDelayedActions()).isEqualTo(1);
+
+    completionRunner.executeQueuedActions();
+    assertThat(first).isCompletedWithValue(true);
+    assertThat(second).isCompletedWithValue(true);
+  }
+
+  @Test
+  public void batchVerifySignatures_failsAllResultsWhenCompletionIsRejected() {
+    final RejectedExecutionException rejected = new RejectedExecutionException("queue full");
+    final StubAsyncRunner rejectingRunner =
+        new StubAsyncRunner() {
+          @Override
+          public <U> SafeFuture<U> runAsync(final ExceptionThrowingFutureSupplier<U> action) {
+            return SafeFuture.failedFuture(rejected);
+          }
+        };
+    service =
+        new AggregatingSignatureVerificationService(
+            new StubMetricsSystem(),
+            asyncRunnerFactory,
+            rejectingRunner,
+            numThreads,
+            queueCapacity,
+            batchSize,
+            minBatchSizeToSplit,
+            strictThreadLimitEnabled,
+            SignatureVerificationMode.GATHER_AND_GROUP,
+            batchGatherTimeout);
+    startService();
+    final SafeFuture<Boolean> first = executeValidVerify(0, 0);
+    final SafeFuture<Boolean> second = executeValidVerify(1, 1);
+
+    service.batchVerifySignatures(getPendingTasks());
+
+    assertThatThrownBy(first::join).hasCause(rejected);
+    assertThatThrownBy(second::join).hasCause(rejected);
   }
 
   @Test

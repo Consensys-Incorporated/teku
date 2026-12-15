@@ -45,15 +45,6 @@ public class SlashingProtectionInterchangeTestExecutor implements TestExecutor {
         TestDataUtils.loadJson(
             testDefinition, testDefinition.getTestName(), TestData.getJsonTypeDefinition());
 
-    // our implementation fails when importing one of the keys in an interchange, which is already
-    // in our slashprotection directory with a different genesis validators root. However, the test
-    // does not import any keys. This case is covered by
-    // SlashingProtectionImporterTest#shouldFailImportingIfValidatorExistingRecordHasDifferentGenesisValidatorsRoot()
-    if (testData.name().startsWith("wrong_genesis_validators_root")) {
-      LOG.info("Skipping {}", testData.name());
-      return;
-    }
-
     LOG.info("Running {}", testData.name());
 
     final Path slashingProtectionPath = Files.createTempDirectory("slashprotection");
@@ -66,12 +57,13 @@ public class SlashingProtectionInterchangeTestExecutor implements TestExecutor {
 
   private void runTest(final TestData testData, final Path slashingProtectionPath) {
     final SlashingProtectionImporter importer =
-        new SlashingProtectionImporter(slashingProtectionPath);
+        new SlashingProtectionImporter(
+            slashingProtectionPath, Optional.of(testData.genesisValidatorsRoot()));
     final LocalSlashingProtector slashingProtector =
         new LocalSlashingProtector(
             SyncDataAccessor.create(slashingProtectionPath), slashingProtectionPath);
     for (final Step step : testData.steps()) {
-      if (!runStep(step, importer, slashingProtector)) {
+      if (!runStep(step, importer, slashingProtector, testData.genesisValidatorsRoot())) {
         LOG.info("Skipping remaining steps of {} as slashable data was rejected", testData.name());
         return;
       }
@@ -87,18 +79,31 @@ public class SlashingProtectionInterchangeTestExecutor implements TestExecutor {
   private boolean runStep(
       final Step step,
       final SlashingProtectionImporter importer,
-      final LocalSlashingProtector slashingProtector) {
-    final Map<BLSPublicKey, String> importErrors = importInterchange(importer, step.interchange());
-    if (step.shouldSucceed() && step.containsSlashableData() && !importErrors.isEmpty()) {
-      return false;
-    }
+      final LocalSlashingProtector slashingProtector,
+      final Bytes32 genesisValidatorsRoot) {
+    final Optional<String> initialiseError = initialise(importer, step.interchange());
     if (step.shouldSucceed()) {
+      assertThat(initialiseError).isEmpty();
+      final Map<BLSPublicKey, String> importErrors = updateLocalRecords(importer);
+      if (step.containsSlashableData() && !importErrors.isEmpty()) {
+        return false;
+      }
       assertThat(importErrors).isEmpty();
+    } else if (initialiseError.isPresent()) {
+      // the only interchange-wide rejection the tests expect is one from another network
+      final Optional<Bytes32> interchangeRoot =
+          step.interchange().metadata().genesisValidatorsRoot();
+      assertThat(interchangeRoot).isPresent().isNotEqualTo(Optional.of(genesisValidatorsRoot));
+      assertThat(initialiseError.get())
+          .isEqualTo(
+              "Interchange genesis validators root "
+                  + interchangeRoot.get()
+                  + " does not match the expected root "
+                  + genesisValidatorsRoot
+                  + ".");
     } else {
-      assertThat(importErrors).isNotEmpty();
+      assertThat(updateLocalRecords(importer)).isNotEmpty();
     }
-    final Bytes32 genesisValidatorsRoot =
-        step.interchange().metadata().genesisValidatorsRoot().orElse(null);
     step.blocks()
         .forEach(
             block ->
@@ -119,7 +124,7 @@ public class SlashingProtectionInterchangeTestExecutor implements TestExecutor {
     return true;
   }
 
-  private Map<BLSPublicKey, String> importInterchange(
+  private Optional<String> initialise(
       final SlashingProtectionImporter importer,
       final SlashingProtectionInterchangeFormat interchange) {
     try {
@@ -129,12 +134,16 @@ public class SlashingProtectionInterchangeTestExecutor implements TestExecutor {
               interchange, SlashingProtectionInterchangeFormat.getJsonTypeDefinition());
       Files.writeString(importFile, data);
       final Optional<String> initialiseError = importer.initialise(importFile.toFile());
-      assertThat(initialiseError).isEmpty();
       // cleanup
       Files.delete(importFile);
+      initialiseError.ifPresent(error -> LOG.info("Import rejected: {}", error));
+      return initialiseError;
     } catch (IOException ex) {
       throw new UncheckedIOException(ex);
     }
+  }
+
+  private Map<BLSPublicKey, String> updateLocalRecords(final SlashingProtectionImporter importer) {
     return importer.updateLocalRecords(status -> LOG.info("Import status: " + status));
   }
 

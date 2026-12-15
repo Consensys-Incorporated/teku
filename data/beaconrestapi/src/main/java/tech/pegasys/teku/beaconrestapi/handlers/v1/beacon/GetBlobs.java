@@ -15,20 +15,24 @@ package tech.pegasys.teku.beaconrestapi.handlers.v1.beacon;
 
 import static tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.PARAMETER_BLOCK_ID;
 import static tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.VERSIONED_HASHES_PARAMETER;
+import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_NOT_FOUND;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.EXECUTION_OPTIMISTIC;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.FINALIZED;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.TAG_BEACON;
 import static tech.pegasys.teku.infrastructure.json.types.CoreTypes.BOOLEAN_TYPE;
+import static tech.pegasys.teku.infrastructure.json.types.CoreTypes.HTTP_ERROR_RESPONSE_TYPE;
 import static tech.pegasys.teku.infrastructure.json.types.SerializableTypeDefinition.listOf;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.google.common.base.Throwables;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.api.ChainDataProvider;
 import tech.pegasys.teku.api.DataProvider;
+import tech.pegasys.teku.api.exceptions.BlobsNotAvailableException;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.json.types.SerializableTypeDefinition;
@@ -68,8 +72,12 @@ public class GetBlobs extends RestApiEndpoint {
             """
     Retrieves blobs for a given block id.
     Depending on `Accept` header it can be returned either as json or as bytes serialized by SSZ.
-    If the `versioned_hashes` parameter is specified, only the blobs for the specified versioned hashes will be returned. Blobs are
-    returned as an ordered list matching the order of their corresponding KZG commitments in the block.
+
+    If the `versioned_hashes` parameter is specified, only the blobs for the specified versioned hashes will be returned.
+    The response contains one blob for each requested versioned hash that matches a KZG commitment in the block, also
+    when the block contains that commitment at more than one index. Blobs are returned as an ordered list matching the
+    order of the first occurrence of their corresponding KZG commitments in the block.
+
     After the Fulu fork, only supernodes (which custody all data columns) are required to return blobs. Clients may implement
     blob reconstruction logic for non-super nodes.
                 """)
@@ -81,7 +89,10 @@ public class GetBlobs extends RestApiEndpoint {
             "Request successful",
             getResponseType(schemaCache),
             getSszResponseType(schemaCache))
-        .withNotFoundResponse()
+        .response(
+            SC_NOT_FOUND,
+            "Block not found, or the node does not have all of the requested blobs",
+            HTTP_ERROR_RESPONSE_TYPE)
         .withChainDataResponses()
         .build();
   }
@@ -92,11 +103,21 @@ public class GetBlobs extends RestApiEndpoint {
     final SafeFuture<Optional<BlobsAndMetaData>> future =
         chainDataProvider.getBlobs(request.getPathParameter(PARAMETER_BLOCK_ID), versionedHashes);
     request.respondAsync(
-        future.thenApply(
-            maybeBlobsAndMetaData ->
-                maybeBlobsAndMetaData
-                    .map(AsyncApiResponse::respondOk)
-                    .orElse(AsyncApiResponse.respondNotFound())));
+        future
+            .thenApply(
+                maybeBlobsAndMetaData ->
+                    maybeBlobsAndMetaData
+                        .map(AsyncApiResponse::respondOk)
+                        .orElse(AsyncApiResponse.respondNotFound()))
+            .exceptionallyCompose(
+                error -> {
+                  final Throwable rootCause = Throwables.getRootCause(error);
+                  if (rootCause instanceof BlobsNotAvailableException) {
+                    return SafeFuture.completedFuture(
+                        AsyncApiResponse.respondWithError(SC_NOT_FOUND, rootCause.getMessage()));
+                  }
+                  return SafeFuture.failedFuture(error);
+                }));
   }
 
   private static SerializableTypeDefinition<BlobsAndMetaData> getResponseType(

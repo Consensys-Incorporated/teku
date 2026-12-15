@@ -78,13 +78,15 @@ public class AttestationStateSelector {
         attestationEpoch
             .plus(spec.getSpecConfig(headEpoch).getEpochsPerHistoricalVector())
             .isGreaterThan(headEpoch);
-    if (isWithinHistoricalEpochs && isAncestorOfChainHead(chainHead.getRoot(), targetBlockRoot)) {
+    final UInt64 earliestSlot =
+        spec.getEarliestQueryableSlotForBeaconCommitteeInTargetEpoch(attestationEpoch);
+    if (isWithinHistoricalEpochs
+        && isAncestorOfChainHead(chainHead.getRoot(), targetBlockRoot)
+        && hasSameShuffling(chainHead.getRoot(), targetBlockRoot, earliestSlot)) {
       appliedSelectorRule.labels("ancestor_of_head").inc();
       return chainHead.getState().thenApply(Optional::of);
     }
 
-    final UInt64 earliestSlot =
-        spec.getEarliestQueryableSlotForBeaconCommitteeInTargetEpoch(attestationEpoch);
     // If the attestation is within the lookahead period for the finalized state, use that
     // If the target block doesn't descend from finalized the attestation is invalid
     final BeaconState finalizedState = recentChainData.getStore().getLatestFinalized().getState();
@@ -108,7 +110,9 @@ public class AttestationStateSelector {
           recentChainData.getChainHeads().stream()
               .filter(
                   head ->
-                      isAncestorOfChainHead(head.getRoot(), targetBlockRoot, targetBlockSlot.get()))
+                      isAncestorOfChainHead(head.getRoot(), targetBlockRoot, targetBlockSlot.get())
+                          && hasSameShuffling(
+                              head.getRoot(), targetBlockRoot, targetBlockSlot.get(), earliestSlot))
               .findFirst()
               .flatMap(
                   protoNodeData -> {
@@ -197,6 +201,36 @@ public class AttestationStateSelector {
         .orElseThrow()
         .getAncestor(headRoot, blockSlot)
         .map(canonicalRoot -> canonicalRoot.equals(blockRoot))
+        .orElse(false);
+  }
+
+  private boolean hasSameShuffling(
+      final Bytes32 headRoot, final Bytes32 blockRoot, final UInt64 earliestSlot) {
+    return recentChainData
+        .getSlotForBlockRoot(blockRoot)
+        .map(blockSlot -> hasSameShuffling(headRoot, blockRoot, blockSlot, earliestSlot))
+        .orElse(false);
+  }
+
+  /**
+   * The committees of the target epoch are decided by the chain up to the slot before {@code
+   * earliestSlot}. A state of a descendant of {@code blockRoot} has the same committees as {@code
+   * blockRoot} only if the descendant's chain has no block after {@code blockRoot} up to that slot.
+   * Otherwise its RANDAO mix, and so its shuffling, can differ.
+   */
+  private boolean hasSameShuffling(
+      final Bytes32 headRoot,
+      final Bytes32 blockRoot,
+      final UInt64 blockSlot,
+      final UInt64 earliestSlot) {
+    if (blockSlot.isGreaterThanOrEqualTo(earliestSlot)) {
+      return true;
+    }
+    return recentChainData
+        .getForkChoiceStrategy()
+        .orElseThrow()
+        .getAncestor(headRoot, earliestSlot.minusMinZero(1))
+        .map(decisionRoot -> decisionRoot.equals(blockRoot))
         .orElse(false);
   }
 

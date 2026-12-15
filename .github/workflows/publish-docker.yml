@@ -30,6 +30,9 @@ jobs:
     environment: publish
     outputs:
       image_digest: ${{ steps.dockerBuildPush.outputs.digest }}
+    env:
+      # The release tag on a tag push, develop otherwise.
+      BUILD_VERSION: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || 'develop' }}
     steps:
       # Only the Dockerfile is needed from the checkout. Nothing in this job runs Gradle: every
       # step here can mint an OIDC token for the publish environment (id-token: write), so the
@@ -53,64 +56,26 @@ jobs:
           run-id: ${{ inputs.assemble_run_id }}
           name: distribution-tar
           path: ${{ runner.temp }}
-      - name: get workflow_details
-        id: jdkDetails
-        shell: bash
-        # Inputs go through env rather than ${{ }} in the script so a crafted ref name or dispatch
-        # input cannot inject shell into a job that can push to Docker Hub.
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-          SHA: ${{ github.sha }}
-          JDK_VERSION: ${{ inputs.jdk_version }}
-          INCLUDE_HASH_IN_DOCKER: ${{ inputs.include_hash_in_docker }}
-        run: |
-          # on a release tag also add `latest` and `maj.min` version tags if it's not an `rc`
-          if [ "$EVENT_NAME" == "push" ] && [ "$REF_TYPE" == "tag" ]; then
-            echo "buildVersion=$REF_NAME" >> "$GITHUB_OUTPUT"
-            dockertags="consensys/teku:$REF_NAME-$JDK_VERSION"
-            # Only the default jdk25 image gets the bare tags (as with `develop` below); otherwise
-            # each variant job pushes them and whichever finishes last wins.
-            if [ "$JDK_VERSION" = "jdk25" ]; then
-              dockertags="$dockertags,consensys/teku:$REF_NAME"
-            fi
-
-            semver="$REF_NAME"
-            if [[ ${semver,,} != *"-rc"* ]]; then
-              echo "It's not an rc version, proceeding with extra tags..."
-              # Extract major.minor 
-              if [[ $semver =~ ^([0-9]+)\.([0-9]+)\.[0-9]+(-rc)?$ ]]; then
-                major_minor="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
-                echo "major.minor: $major_minor"
-              else
-                echo "Invalid semver string"
-              fi              
-              dockertags="${dockertags},consensys/teku:${major_minor}-${JDK_VERSION},consensys/teku:latest-${JDK_VERSION}"
-              if [ "$JDK_VERSION" = "jdk25" ]; then
-                dockertags="${dockertags},consensys/teku:${major_minor},consensys/teku:latest"
-              fi
-            fi
-            echo "dockertags=${dockertags}" >> "$GITHUB_OUTPUT"
-
-          else
-            echo "buildVersion=develop" >> "$GITHUB_OUTPUT"
-            dockertags="consensys/teku:develop-$JDK_VERSION"
-            if [ "$JDK_VERSION" = "jdk25" ]; then
-              dockertags="$dockertags,consensys/teku:develop"
-            fi
-            if [ "$INCLUDE_HASH_IN_DOCKER" = "true" ]; then
-              dockertags="$dockertags,consensys/teku:$SHA"
-            fi
-            echo "dockertags=${dockertags}" >> "$GITHUB_OUTPUT"
-          fi
+      # Tags: <version>-<jdk>, or develop-<jdk> off a tag (plus the commit SHA when requested); a
+      # final x.y.z release also x.y-<jdk> and latest-<jdk>. Only the default jdk25 image also gets
+      # every tag without the suffix (as `develop`); otherwise each variant job would push them and
+      # whichever finishes last would win.
+      - name: Docker metadata
+        id: dockerMetadata
+        uses: Consensys-Incorporated/github-actions/java-docker-metadata@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
+        with:
+          publish-version: ${{ env.BUILD_VERSION }}
+          docker-repo: consensys/teku
+          tag-suffix: -${{ inputs.jdk_version }}
+          unsuffixed-tags: ${{ inputs.jdk_version == 'jdk25' }}
+          major-minor-tag: 'true'
+          sha-tag: ${{ inputs.include_hash_in_docker }}
       # Same layout as the dockerDistUntar Gradle task: build/docker-teku/teku/ plus the Dockerfile.
       - name: Get the artifacts in one place
         shell: bash
         env:
           JDK_VERSION: ${{ inputs.jdk_version }}
-          BUILD_VERSION: ${{ steps.jdkDetails.outputs.buildVersion }}
-          DOCKER_TAGS: ${{ steps.jdkDetails.outputs.dockertags }}
+          DOCKER_TAGS: ${{ steps.dockerMetadata.outputs.tags }}
         run: |
           mkdir -p build/docker-teku/
           tar -xzf "$RUNNER_TEMP"/teku-*.tar.gz -C build/docker-teku/
@@ -141,11 +106,11 @@ jobs:
           cache-to: type=local,dest=/tmp/.buildx-cache          
           build-args: |
             BASE_IMAGE_PREFIX=docker.io/library/
-            VERSION=${{ steps.jdkDetails.outputs.buildVersion }}
-            VCS_REF=${{ github.sha }}
-            BUILD_DATE=${{ steps.jdkDetails.outputs.build_date }}
+            VERSION=${{ env.BUILD_VERSION }}
+            VCS_REF=${{ steps.dockerMetadata.outputs.vcs-ref }}
+            BUILD_DATE=${{ steps.dockerMetadata.outputs.build-date }}
           push: true
-          tags: ${{ steps.jdkDetails.outputs.dockertags }}
+          tags: ${{ steps.dockerMetadata.outputs.tags }}
 
   signAndAttest:
     runs-on: ubuntu-24.04

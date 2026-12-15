@@ -72,6 +72,26 @@ public abstract class V6SchemaCombined implements SchemaCombined {
       KvStoreColumn.create(10, UINT64_SERIALIZER, BYTES_SERIALIZER);
   private static final KvStoreColumn<UInt64, Bytes> LIGHT_CLIENT_SYNC_COMMITTEES_BY_PERIOD =
       KvStoreColumn.create(11, UINT64_SERIALIZER, BYTES_SERIALIZER);
+  // Large opaque values, kept in RocksDB blob files when the blob DB is enabled.
+  // Not 10 or 11: the light client bootstrap and sync committee columns. Not 12: with the V4
+  // finalized offset of 0 the hot blob sidecar column is finalizedOffset + 12.
+  // V4 hot and finalized columns live in separate stores, so their IDs may overlap.
+  private static final KvStoreColumn<Bytes32, Bytes> STATE_DIFF_NODE_PAYLOADS =
+      KvStoreColumn.create(14, BYTES32_SERIALIZER, BYTES_SERIALIZER, true);
+  private static final KvStoreColumn<Bytes32, Bytes> STATE_DIFF_NODE_REFS =
+      KvStoreColumn.create(17, BYTES32_SERIALIZER, BYTES_SERIALIZER, true);
+  private static final KvStoreColumn<Bytes32, Bytes> STATE_SUPERNODES =
+      KvStoreColumn.create(15, BYTES32_SERIALIZER, BYTES_SERIALIZER, true);
+  // Small values rewritten on every reference change, kept apart from the immutable supernodes.
+  private static final KvStoreColumn<Bytes32, UInt64> STATE_SUPERNODE_REFCOUNTS =
+      KvStoreColumn.create(13, BYTES32_SERIALIZER, UINT64_SERIALIZER, false);
+  // Small values read on every walk of the node chain, kept apart from the large payloads.
+  private static final KvStoreColumn<Bytes32, Bytes> STATE_DIFF_NODE_META =
+      KvStoreColumn.create(16, BYTES32_SERIALIZER, BYTES_SERIALIZER, false);
+  // The slot index: the state slot of a finalized node to its block root, written in archive mode
+  // only. A plain column, not kept in blob files.
+  private static final KvStoreColumn<UInt64, Bytes32> STATE_DIFF_FINALIZED_NODES_BY_SLOT =
+      KvStoreColumn.create(18, UINT64_SERIALIZER, BYTES32_SERIALIZER, false);
 
   // Variables
   private static final KvStoreVariable<UInt64> GENESIS_TIME =
@@ -98,6 +118,11 @@ public abstract class V6SchemaCombined implements SchemaCombined {
       KvStoreVariable.create(12, UINT64_SERIALIZER);
   private static final KvStoreVariable<Bytes32> FAST_CONFIRMED_ROOT =
       KvStoreVariable.create(13, BYTES32_SERIALIZER);
+  // 14 is unused and must not be reused: an earlier state diff variable was reserved under it.
+  private static final KvStoreVariable<Bytes> STATE_DIFF_MODE =
+      KvStoreVariable.create(15, BYTES_SERIALIZER);
+  private static final KvStoreVariable<Bytes> STATE_DIFF_DRAINING =
+      KvStoreVariable.create(16, BYTES_SERIALIZER);
 
   private final KvStoreVariable<UInt64> optimisticTransitionBlockSlot;
   private final KvStoreVariable<UInt64> earliestBlobSidecarSlot;
@@ -193,6 +218,36 @@ public abstract class V6SchemaCombined implements SchemaCombined {
   @Override
   public KvStoreColumn<UInt64, Bytes> getLightClientSyncCommitteesByPeriod() {
     return LIGHT_CLIENT_SYNC_COMMITTEES_BY_PERIOD;
+  }
+
+  @Override
+  public KvStoreColumn<Bytes32, Bytes> getColumnStateDiffNodeMeta() {
+    return STATE_DIFF_NODE_META;
+  }
+
+  @Override
+  public KvStoreColumn<Bytes32, Bytes> getColumnStateDiffNodePayloads() {
+    return STATE_DIFF_NODE_PAYLOADS;
+  }
+
+  @Override
+  public KvStoreColumn<Bytes32, Bytes> getColumnStateDiffNodeRefs() {
+    return STATE_DIFF_NODE_REFS;
+  }
+
+  @Override
+  public KvStoreColumn<UInt64, Bytes32> getColumnStateDiffFinalizedNodesBySlot() {
+    return STATE_DIFF_FINALIZED_NODES_BY_SLOT;
+  }
+
+  @Override
+  public KvStoreColumn<Bytes32, Bytes> getColumnStateSupernodes() {
+    return STATE_SUPERNODES;
+  }
+
+  @Override
+  public KvStoreColumn<Bytes32, UInt64> getColumnStateSupernodeRefCounts() {
+    return STATE_SUPERNODE_REFCOUNTS;
   }
 
   @Override
@@ -296,6 +351,16 @@ public abstract class V6SchemaCombined implements SchemaCombined {
   }
 
   @Override
+  public KvStoreVariable<Bytes> getVariableStateDiffMode() {
+    return STATE_DIFF_MODE;
+  }
+
+  @Override
+  public KvStoreVariable<Bytes> getVariableStateDiffDraining() {
+    return STATE_DIFF_DRAINING;
+  }
+
+  @Override
   public Map<String, KvStoreColumn<?, ?>> getColumnMap() {
     return ImmutableMap.<String, KvStoreColumn<?, ?>>builder()
         .put("HOT_BLOCKS_BY_ROOT", getColumnHotBlocksByRoot())
@@ -322,6 +387,12 @@ public abstract class V6SchemaCombined implements SchemaCombined {
             getBestLightClientUpdateSignatureBlockRootsByPeriod())
         .put("LIGHT_CLIENT_BOOTSTRAPS_BY_SLOT", getLightClientBootstrapsBySlot())
         .put("LIGHT_CLIENT_SYNC_COMMITTEES_BY_PERIOD", getLightClientSyncCommitteesByPeriod())
+        .put("STATE_DIFF_NODE_META", getColumnStateDiffNodeMeta())
+        .put("STATE_DIFF_NODE_PAYLOADS", getColumnStateDiffNodePayloads())
+        .put("STATE_DIFF_NODE_REFS", getColumnStateDiffNodeRefs())
+        .put("STATE_DIFF_FINALIZED_NODES_BY_SLOT", getColumnStateDiffFinalizedNodesBySlot())
+        .put("STATE_SUPERNODES", getColumnStateSupernodes())
+        .put("STATE_SUPERNODE_REFCOUNTS", getColumnStateSupernodeRefCounts())
         .build();
   }
 
@@ -347,6 +418,8 @@ public abstract class V6SchemaCombined implements SchemaCombined {
         .put("EARLIEST_AVAILABLE_DATA_COLUMN_SLOT", getVariableEarliestAvailableDataColumnSlot())
         .put("LAST_DATA_COLUMN_SLOT_PRUNED", getVariableLastDataColumnSidecarPrunedSlot())
         .put("LAST_DATA_COLUMN_SLOT_ARCHIVED", getVariableLastDataColumnSidecarArchivedSlot())
+        .put("STATE_DIFF_MODE", getVariableStateDiffMode())
+        .put("STATE_DIFF_DRAINING", getVariableStateDiffDraining())
         .build();
   }
 

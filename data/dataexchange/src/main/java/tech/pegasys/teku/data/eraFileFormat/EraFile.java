@@ -156,7 +156,7 @@ public class EraFile {
     return state;
   }
 
-  private void verifyFile(final SignedBeaconBlock previousArchiveLastBlock) throws IOException {
+  void verifyFile(final SignedBeaconBlock previousArchiveLastBlock) throws IOException {
     System.out.println("\nVerifying " + filename);
     final BeaconState verifiedState = verifyStateInArchive();
     if (!verifiedState.getSlot().isZero()) {
@@ -171,18 +171,30 @@ public class EraFile {
   private void verifyBlocksWithReferenceState(
       final BeaconState verifiedState, final SignedBeaconBlock previousArchiveLastBlock)
       throws IOException {
-    currentSlot = blockIndices.getStartSlot();
     Bytes32 lastRoot = Bytes32.ZERO;
     int populatedSlots = 0;
     int emptySlots = 0;
     for (int i = 0; i < blockIndices.getCount(); i++) {
+      // The i-th offset of the block index is for the slot start_slot + i
+      currentSlot = blockIndices.getStartSlot().plus(i);
       final int offset = blockIndices.getSlotOffsets().get(i);
       if (blockIndices.getRecordStart() + offset == 0) {
-        currentSlot = currentSlot.increment();
-        Preconditions.checkArgument(
-            spec.getBlockRootAtSlot(verifiedState, currentSlot).equals(lastRoot),
-            "Block at slot %s did not match the root stored in the reference state.",
-            currentSlot);
+        // An empty slot repeats the root of the slot before it. The reference state holds no
+        // root before the first slot of the era, so that slot is checked against the last block
+        // of the previous archive when there is one.
+        if (i > 0) {
+          Preconditions.checkArgument(
+              spec.getBlockRootAtSlot(verifiedState, currentSlot)
+                  .equals(spec.getBlockRootAtSlot(verifiedState, currentSlot.minus(1))),
+              "Empty slot %s did not repeat the root of the previous slot in the reference state.",
+              currentSlot);
+        } else if (previousArchiveLastBlock != null) {
+          Preconditions.checkArgument(
+              spec.getBlockRootAtSlot(verifiedState, currentSlot)
+                  .equals(previousArchiveLastBlock.getRoot()),
+              "Empty slot %s did not repeat the root of the last block of the previous archive.",
+              currentSlot);
+        }
         ++emptySlots;
         continue;
       }
@@ -197,7 +209,11 @@ public class EraFile {
       final SignedBeaconBlock block = getBlock(entry);
       lastBlock = block;
 
-      currentSlot = block.getSlot();
+      Preconditions.checkArgument(
+          block.getSlot().equals(currentSlot),
+          "Block index entry for slot %s holds a block for slot %s.",
+          currentSlot,
+          block.getSlot());
       Preconditions.checkArgument(
           spec.getBlockRootAtSlot(verifiedState, block.getSlot()).equals(block.getRoot()),
           "Block at slot %s did not match the root stored in the reference state.",

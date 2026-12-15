@@ -101,7 +101,7 @@ public class ValidatorLoader {
   public synchronized LocalValidatorImportResult loadLocalMutableValidator(
       final KeyStoreData keyStoreData,
       final String password,
-      final Optional<SlashingProtectionImporter> slashingProtectionImporter,
+      final Optional<Supplier<SlashingProtectionImporter>> slashingProtectionImporter,
       final boolean addToOwnedValidators) {
 
     if (!canAddValidator(mutableLocalValidatorSource)) {
@@ -124,7 +124,7 @@ public class ValidatorLoader {
     }
     if (slashingProtectionImporter.isPresent()) {
       final Optional<String> errorString =
-          slashingProtectionImporter.get().updateSigningRecord(publicKey, LOG::debug);
+          slashingProtectionImporter.get().get().updateSigningRecord(publicKey, LOG::debug);
       if (errorString.isPresent()) {
         return new LocalValidatorImportResult.Builder(
                 PostKeyResult.error(errorString.get()), password)

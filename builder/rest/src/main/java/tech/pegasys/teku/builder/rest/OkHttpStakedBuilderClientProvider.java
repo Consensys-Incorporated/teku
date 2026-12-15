@@ -17,33 +17,63 @@ import static tech.pegasys.teku.spec.config.Constants.BUILDER_CALL_TIMEOUT;
 
 import java.util.concurrent.TimeUnit;
 import okhttp3.ConnectionPool;
+import okhttp3.Dispatcher;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.collections.cache.LRUCache;
+import tech.pegasys.teku.infrastructure.http.ResponseSizeLimitInterceptor;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfigSchema;
 
 public class OkHttpStakedBuilderClientProvider implements StakedBuilderClientProvider {
 
-  private final Spec spec;
+  // Builders return small JSON bids, so this leaves plenty of headroom while stopping a builder
+  // from making us buffer an arbitrarily large (e.g. gzip-inflated) response
+  static final int MAX_RESPONSE_SIZE_MEGABYTES = 1;
 
-  private final OkHttpClient okHttpClient =
-      new OkHttpClient.Builder()
-          // Default pool (5 connections, 5-min keep-alive) is too small and short-lived:
-          // connections
-          // expire mid-epoch (~6.4 min), forcing TCP/TLS re-handshakes during posting. Size the
-          // pool to one connection per known builder with a keep-alive that outlasts an epoch.
-          .connectionPool(
-              new ConnectionPool(
-                  (int) BuilderConfigSchema.MAX_BUILDER_ENTRIES, 10, TimeUnit.MINUTES))
-          .callTimeout(BUILDER_CALL_TIMEOUT)
-          .build();
+  private final Spec spec;
+  private final AsyncRunner asyncRunner;
+
+  private final OkHttpClient okHttpClient = createOkHttpClient();
   private final LRUCache<String, StakedBuilderClient> clients =
       // reuse MAX_BUILDER_ENTRIES for the clients cache capacity
       LRUCache.create((int) BuilderConfigSchema.MAX_BUILDER_ENTRIES);
 
-  public OkHttpStakedBuilderClientProvider(final Spec spec) {
+  /**
+   * @param asyncRunner times out the bid requests, so what follows a timeout (bid validation and,
+   *     for the last bid, block production) doesn't run on the JDK's shared timeout thread
+   */
+  public OkHttpStakedBuilderClientProvider(final Spec spec, final AsyncRunner asyncRunner) {
     this.spec = spec;
+    this.asyncRunner = asyncRunner;
+  }
+
+  private static OkHttpClient createOkHttpClient() {
+    final OkHttpClient.Builder builder =
+        new OkHttpClient.Builder()
+            // Default pool (5 connections, 5-min keep-alive) is too small and short-lived:
+            // connections
+            // expire mid-epoch (~6.4 min), forcing TCP/TLS re-handshakes during posting. Size the
+            // pool to one connection per known builder with a keep-alive that outlasts an epoch.
+            .connectionPool(
+                new ConnectionPool(
+                    (int) BuilderConfigSchema.MAX_BUILDER_ENTRIES, 10, TimeUnit.MINUTES))
+            .callTimeout(BUILDER_CALL_TIMEOUT)
+            .dispatcher(createDispatcher());
+    ResponseSizeLimitInterceptor.addTo(builder, MAX_RESPONSE_SIZE_MEGABYTES, "Builder API");
+    return builder.build();
+  }
+
+  private static Dispatcher createDispatcher() {
+    // Bids are requested from every builder at once and time out a fixed time after being queued.
+    // The default limit of 5 requests per host would queue the requests to builders that share a
+    // host, so they would time out before being sent.
+    final Dispatcher dispatcher = new Dispatcher();
+    dispatcher.setMaxRequests(
+        Math.max(dispatcher.getMaxRequests(), (int) BuilderConfigSchema.MAX_BUILDER_ENTRIES));
+    dispatcher.setMaxRequestsPerHost((int) BuilderConfigSchema.MAX_BUILDER_ENTRIES);
+    return dispatcher;
   }
 
   @Override
@@ -56,6 +86,7 @@ public class OkHttpStakedBuilderClientProvider implements StakedBuilderClientPro
                 // Trailing slash required so HttpUrl.resolve appends the API path rather than
                 // replacing the last segment of the base URL.
                 HttpUrl.get(url.endsWith("/") ? url : url + "/"),
-                okHttpClient));
+                okHttpClient,
+                asyncRunner));
   }
 }

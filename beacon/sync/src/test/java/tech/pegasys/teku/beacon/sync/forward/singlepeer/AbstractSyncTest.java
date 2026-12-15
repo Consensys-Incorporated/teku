@@ -20,6 +20,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -121,19 +122,44 @@ public abstract class AbstractSyncTest {
     return blobSidecarsBySlot;
   }
 
-  protected Map<UInt64, SignedExecutionPayloadEnvelope> completeRequestWithExecutionPayloadsAtSlots(
-      final SafeFuture<Void> request, final UInt64 startSlot, final UInt64 count) {
+  protected void completeRequestWithExecutionPayloads(
+      final SafeFuture<Void> request,
+      final List<SignedExecutionPayloadEnvelope> executionPayloads) {
     // Capture latest response listener
     verify(peer, atLeastOnce())
         .requestExecutionPayloadEnvelopesByRange(
             any(), any(), executionPayloadResponseListenerArgumentCaptor.capture());
     final RpcResponseListener<SignedExecutionPayloadEnvelope> responseListener =
         executionPayloadResponseListenerArgumentCaptor.getValue();
-    final Map<UInt64, SignedExecutionPayloadEnvelope> executionPayloadsBySlot =
-        respondWithExecutionPayloadsAtSlots(request, responseListener, startSlot, count);
+    for (final SignedExecutionPayloadEnvelope executionPayload : executionPayloads) {
+      responseListener.onResponse(executionPayload).propagateExceptionTo(request);
+    }
     request.complete(null);
     asyncRunner.executeQueuedActions();
-    return executionPayloadsBySlot;
+  }
+
+  protected void completeRequestWithBlocks(
+      final SafeFuture<Void> request, final List<SignedBeaconBlock> blocks) {
+    // Capture latest response listener
+    verify(peer, atLeastOnce())
+        .requestBlocksByRange(any(), any(), blockResponseListenerArgumentCaptor.capture());
+    final RpcResponseListener<SignedBeaconBlock> responseListener =
+        blockResponseListenerArgumentCaptor.getValue();
+    for (final SignedBeaconBlock block : blocks) {
+      responseListener.onResponse(block).propagateExceptionTo(request);
+    }
+    for (final SignedBeaconBlock block : blocks) {
+      verify(blockImporter).importBlock(block);
+    }
+    request.complete(null);
+    asyncRunner.executeQueuedActions();
+  }
+
+  protected List<SignedBeaconBlock> randomBlocksAtSlots(
+      final UInt64 startSlot, final UInt64 count) {
+    return Arrays.stream(getSlotsRange(startSlot, count))
+        .map(dataStructureUtil::randomSignedBeaconBlock)
+        .toList();
   }
 
   protected List<SignedBeaconBlock> respondWithBlocksAtSlots(
@@ -181,29 +207,6 @@ public abstract class AbstractSyncTest {
       responseListener.onResponse(blobSidecar).propagateExceptionTo(request);
     }
     return blobSidecarsBySlot;
-  }
-
-  protected Map<UInt64, SignedExecutionPayloadEnvelope> respondWithExecutionPayloadsAtSlots(
-      final SafeFuture<Void> request,
-      final RpcResponseListener<SignedExecutionPayloadEnvelope> responseListener,
-      final UInt64 startSlot,
-      final UInt64 count) {
-    return respondWithExecutionPayloadsAtSlots(
-        request, responseListener, getSlotsRange(startSlot, count));
-  }
-
-  protected Map<UInt64, SignedExecutionPayloadEnvelope> respondWithExecutionPayloadsAtSlots(
-      final SafeFuture<Void> request,
-      final RpcResponseListener<SignedExecutionPayloadEnvelope> responseListener,
-      final UInt64... slots) {
-    final Map<UInt64, SignedExecutionPayloadEnvelope> executionPayloadsBySlot = new HashMap<>();
-    for (final UInt64 slot : slots) {
-      final SignedExecutionPayloadEnvelope executionPayload =
-          dataStructureUtil.randomSignedExecutionPayloadEnvelope(slot.longValue());
-      executionPayloadsBySlot.put(slot, executionPayload);
-      responseListener.onResponse(executionPayload).propagateExceptionTo(request);
-    }
-    return executionPayloadsBySlot;
   }
 
   protected PeerStatus withPeerHeadSlot(

@@ -191,9 +191,6 @@ public class ActiveEth2P2PNetwork extends DelegatingP2PNetwork<Eth2Peer> impleme
           .ifPresent(discoveryNetwork::setNextForkDigest);
     }
     gossipForkManager.configureGossipForEpoch(currentEpoch);
-    if (allTopicsFilterEnabled) {
-      setAllTopicScoring();
-    }
     setTopicScoringParams();
   }
 
@@ -224,26 +221,29 @@ public class ActiveEth2P2PNetwork extends DelegatingP2PNetwork<Eth2Peer> impleme
   private void setTopicScoringParams() {
     gossipUpdateTask =
         asyncRunner.runWithFixedDelay(
-            this::updateDynamicTopicScoring,
-            allTopicsFilterEnabled ? Duration.ofMinutes(1) : Duration.ZERO,
+            this::updateTopicScoring,
+            Duration.ZERO,
             Duration.ofMinutes(1),
             (err) ->
                 LOG.error(
                     "Encountered error while attempting to updating gossip topic scoring", err));
   }
 
-  private void setAllTopicScoring() {
-    LOG.debug("Update all topic scoring on digest {}", currentForkDigest);
-    getEth2Context()
-        .thenApply(gossipConfigurator::configureAllTopics)
-        .thenAccept(discoveryNetwork::updateGossipTopicScoring)
-        .finishStackTrace();
-  }
-
-  private SafeFuture<?> updateDynamicTopicScoring() {
-    LOG.trace("Update dynamic topic scoring");
+  /**
+   * Topic names include the fork digest, so scoring must be installed again for the topics of each
+   * new fork or BPO digest. Refreshing all topics, not only the dynamic ones, means that happens
+   * within a minute of the digest changing.
+   */
+  private SafeFuture<?> updateTopicScoring() {
+    if (!allTopicsFilterEnabled) {
+      LOG.trace("Update dynamic topic scoring");
+      return getEth2Context()
+          .thenApply(gossipConfigurator::configureDynamicTopics)
+          .thenAccept(discoveryNetwork::updateGossipTopicScoring);
+    }
+    LOG.trace("Update all topic scoring on digest {}", currentForkDigest);
     return getEth2Context()
-        .thenApply(gossipConfigurator::configureDynamicTopics)
+        .thenApply(gossipConfigurator::configureAllTopics)
         .thenAccept(discoveryNetwork::updateGossipTopicScoring);
   }
 

@@ -24,16 +24,12 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import org.rocksdb.AbstractNativeReference;
 import org.rocksdb.RocksDBException;
 import org.rocksdb.RocksIterator;
 import tech.pegasys.teku.storage.server.ShuttingDownException;
 
 class RocksDbIterator<T> implements Iterator<T>, AutoCloseable {
-  private static final Logger LOG = LogManager.getLogger();
-
   private final RocksIterator rocksIterator;
   private final Function<RocksIterator, T> readEntry;
   private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -64,17 +60,30 @@ class RocksDbIterator<T> implements Iterator<T>, AutoCloseable {
   @Override
   public boolean hasNext() {
     assertOpen();
-    return rocksIterator.isValid();
+    if (rocksIterator.isValid()) {
+      return true;
+    }
+    // RocksDB reports a failed seek or a read error by making the iterator invalid with a non-OK
+    // status, so an invalid iterator is only the end of the data when its status is OK
+    checkStatus(rocksIterator);
+    return false;
+  }
+
+  /**
+   * Throws if the iterator stopped on an error. An iterator that reached the end of the data or its
+   * upper bound has an OK status.
+   */
+  static void checkStatus(final RocksIterator rocksIterator) {
+    try {
+      rocksIterator.status();
+    } catch (final RocksDBException e) {
+      throw RocksDbExceptionUtil.wrapException("Failed to iterate", e);
+    }
   }
 
   @Override
   public T next() {
     assertOpen();
-    try {
-      rocksIterator.status();
-    } catch (final RocksDBException e) {
-      LOG.error("RocksDbIterator encountered a problem while iterating.", e);
-    }
     if (!hasNext()) {
       throw new NoSuchElementException();
     }

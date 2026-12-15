@@ -20,15 +20,19 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.spec.config.Constants.BUILDER_PROPOSAL_DELAY_TOLERANCE;
 import static tech.pegasys.teku.spec.schemas.ApiSchemas.BUILDER_CONFIG_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.ApiSchemas.BUILDER_ENTRY_SCHEMA;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeoutException;
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.builder.rest.StakedBuilderClient;
 import tech.pegasys.teku.builder.rest.StakedBuilderClientProvider;
 import tech.pegasys.teku.ethereum.performance.trackers.BlockProductionPerformance;
@@ -40,7 +44,9 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfig;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderEntry;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager.RemoteBid;
 
@@ -61,7 +67,7 @@ public class BuilderBidFetcherTest {
 
   @BeforeEach
   void setUp() {
-    when(bidValidator.validateBid(any(), any(), any(), any(), any())).thenReturn(true);
+    when(bidValidator.validateBid(any(), any(), any(), any(), any(), any())).thenReturn(true);
   }
 
   @Test
@@ -76,6 +82,7 @@ public class BuilderBidFetcherTest {
                 BuilderConfig.NO_OP,
                 dataStructureUtil.randomBytes32(),
                 dataStructureUtil.randomBytes32(),
+                emptyParentExecutionRequests(),
                 blockProductionPerformance));
 
     verifyNoInteractions(blockProductionPerformance);
@@ -102,6 +109,7 @@ public class BuilderBidFetcherTest {
                 builderConfig,
                 dataStructureUtil.randomBytes32(),
                 dataStructureUtil.randomBytes32(),
+                emptyParentExecutionRequests(),
                 blockProductionPerformance));
 
     verify(blockProductionPerformance).builderGetHeader();
@@ -113,6 +121,40 @@ public class BuilderBidFetcherTest {
         .containsExactly(
             Optional.of(builderConfig.getBuilders().get(0)),
             Optional.of(builderConfig.getBuilders().get(1)));
+  }
+
+  @Test
+  void dropsBidThatTimesOut() {
+    final BeaconState state = dataStructureUtil.randomBeaconState();
+    final SignedExecutionPayloadBid bid = dataStructureUtil.randomSignedExecutionPayloadBid();
+    final BuilderConfig builderConfig = dataStructureUtil.randomBuilderConfig(2);
+    when(stakedBuilderClientProvider.getClient(any())).thenReturn(builderClient);
+    // The second builder doesn't answer in time
+    when(builderClient.getExecutionPayloadBid(any(), any(), any(), any(), any()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(bid)))
+        .thenReturn(SafeFuture.failedFuture(new TimeoutException()));
+
+    try (final LogCaptor logCaptor = LogCaptor.forClass(BuilderBidFetcher.class, Level.WARN)) {
+      final SafeFuture<List<RemoteBid>> result =
+          fetcher.getBuilderBids(
+              state,
+              state.getSlot(),
+              builderConfig,
+              dataStructureUtil.randomBytes32(),
+              dataStructureUtil.randomBytes32(),
+              emptyParentExecutionRequests(),
+              blockProductionPerformance);
+
+      assertThat(SafeFutureAssert.safeJoin(result)).map(RemoteBid::bid).containsExactly(bid);
+
+      // A builder that is too slow is expected, so it is a warning without a stack trace
+      assertThat(logCaptor.getErrorLogs()).isEmpty();
+      assertThat(logCaptor.getWarnLogs())
+          .anySatisfy(
+              log ->
+                  assertThat(log)
+                      .contains("within " + BUILDER_PROPOSAL_DELAY_TOLERANCE.toMillis() + " ms"));
+    }
   }
 
   @ParameterizedTest
@@ -151,6 +193,7 @@ public class BuilderBidFetcherTest {
                 builderConfig,
                 dataStructureUtil.randomBytes32(),
                 dataStructureUtil.randomBytes32(),
+                emptyParentExecutionRequests(),
                 blockProductionPerformance));
 
     assertThat(result)
@@ -169,7 +212,8 @@ public class BuilderBidFetcherTest {
     when(builderClient.getExecutionPayloadBid(any(), any(), any(), any(), any()))
         .thenReturn(SafeFuture.completedFuture(Optional.of(validBid)))
         .thenReturn(SafeFuture.completedFuture(Optional.of(invalidBid)));
-    when(bidValidator.validateBid(eq(invalidBid), any(), any(), any(), any())).thenReturn(false);
+    when(bidValidator.validateBid(eq(invalidBid), any(), any(), any(), any(), any()))
+        .thenReturn(false);
 
     final List<RemoteBid> result =
         SafeFutureAssert.safeJoin(
@@ -179,6 +223,7 @@ public class BuilderBidFetcherTest {
                 builderConfig,
                 dataStructureUtil.randomBytes32(),
                 dataStructureUtil.randomBytes32(),
+                emptyParentExecutionRequests(),
                 blockProductionPerformance));
 
     assertThat(result).map(RemoteBid::bid).containsExactly(validBid);
@@ -197,7 +242,7 @@ public class BuilderBidFetcherTest {
     // rejecting by entry rather than by bid: the second bid is only dropped if it was validated
     // against the second entry, the one whose request returned it
     when(bidValidator.validateBid(
-            any(), any(), any(), any(), eq(builderConfig.getBuilders().get(1))))
+            any(), any(), any(), any(), any(), eq(builderConfig.getBuilders().get(1))))
         .thenReturn(false);
 
     final List<RemoteBid> result =
@@ -208,6 +253,7 @@ public class BuilderBidFetcherTest {
                 builderConfig,
                 dataStructureUtil.randomBytes32(),
                 dataStructureUtil.randomBytes32(),
+                emptyParentExecutionRequests(),
                 blockProductionPerformance));
 
     assertThat(result).map(RemoteBid::bid).containsExactly(firstBid);
@@ -234,8 +280,15 @@ public class BuilderBidFetcherTest {
                 builderConfig,
                 dataStructureUtil.randomBytes32(),
                 dataStructureUtil.randomBytes32(),
+                emptyParentExecutionRequests(),
                 blockProductionPerformance));
 
     assertThat(result).map(RemoteBid::bid).containsExactly(successfulBid);
+  }
+
+  private ExecutionRequests emptyParentExecutionRequests() {
+    return SchemaDefinitionsGloas.required(spec.getGenesisSchemaDefinitions())
+        .getExecutionRequestsSchema()
+        .getDefault();
   }
 }

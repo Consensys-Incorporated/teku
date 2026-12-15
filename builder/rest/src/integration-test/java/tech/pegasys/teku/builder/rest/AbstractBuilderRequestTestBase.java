@@ -17,6 +17,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockWebServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
@@ -28,6 +29,7 @@ public abstract class AbstractBuilderRequestTestBase {
 
   protected final MockWebServer mockWebServer = new MockWebServer();
   protected final OkHttpClient okHttpClient = new OkHttpClient.Builder().build();
+  protected final StubAsyncRunner asyncRunner = new StubAsyncRunner();
 
   @BeforeEach
   public void beforeEach(final SpecContext specContext) throws Exception {

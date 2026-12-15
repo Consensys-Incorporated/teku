@@ -18,11 +18,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.spec.config.Constants.VALID_VALIDATOR_INDEX_SET_SIZE;
 
 import java.util.Optional;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
@@ -43,6 +46,7 @@ public class AttesterSlashingValidatorTest {
   void beforeEach() {
     when(recentChainData.getBestState())
         .thenReturn(Optional.of(SafeFuture.completedFuture(bestState)));
+    when(mockSpec.getGenesisSpecConfig()).thenReturn(spec.getGenesisSpecConfig());
     attesterSlashingValidator = new AttesterSlashingValidator(recentChainData, mockSpec);
   }
 
@@ -72,6 +76,30 @@ public class AttesterSlashingValidatorTest {
     assertThat(attesterSlashingValidator.validateForGossip(slashing1))
         .isCompletedWithValueMatching(InternalValidationResult::isAccept);
     assertThat(attesterSlashingValidator.validateForGossip(slashing2))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+  }
+
+  @Test
+  public void shouldIgnoreLargeAttesterSlashingForTheSameAttesters() {
+    final Spec electraSpec = TestSpecFactory.createMainnetElectra();
+    final DataStructureUtil electraDataStructureUtil = new DataStructureUtil(electraSpec);
+    when(mockSpec.getGenesisSpecConfig()).thenReturn(electraSpec.getGenesisSpecConfig());
+    final AttesterSlashingValidator validator =
+        new AttesterSlashingValidator(recentChainData, mockSpec);
+
+    // More attesters than the default size of a seen validator index set
+    final UInt64[] attestingIndices =
+        IntStream.rangeClosed(0, VALID_VALIDATOR_INDEX_SET_SIZE)
+            .mapToObj(UInt64::valueOf)
+            .toArray(UInt64[]::new);
+    final AttesterSlashing slashing1 =
+        electraDataStructureUtil.randomAttesterSlashing(attestingIndices);
+    final AttesterSlashing slashing2 =
+        slashing1.getSchema().create(slashing1.getAttestation1(), slashing1.getAttestation2());
+    when(mockSpec.validateAttesterSlashing(eq(bestState), any())).thenReturn(Optional.empty());
+    assertThat(validator.validateForGossip(slashing1))
+        .isCompletedWithValueMatching(InternalValidationResult::isAccept);
+    assertThat(validator.validateForGossip(slashing2))
         .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
   }
 }

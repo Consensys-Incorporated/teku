@@ -14,10 +14,12 @@
 package tech.pegasys.teku.statetransition.execution;
 
 import static tech.pegasys.teku.infrastructure.logging.Converter.gweiToEth;
+import static tech.pegasys.teku.spec.config.Constants.BUILDER_PROPOSAL_DELAY_TOLERANCE;
 
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
@@ -27,12 +29,14 @@ import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.builder.rest.StakedBuilderClientProvider;
 import tech.pegasys.teku.ethereum.performance.trackers.BlockProductionPerformance;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.exceptions.ExceptionUtil;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfig;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderEntry;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager.RemoteBid;
 
@@ -66,6 +70,8 @@ public class BuilderBidFetcher {
    * Requests a bid from every configured builder in parallel and returns the ones that both
    * answered and passed validation, so a failing or misbehaving builder cannot hold up the others.
    *
+   * @param parentExecutionRequests the parent execution requests the block carries, empty when
+   *     building on the EMPTY parent
    * @return the valid bids, which may be empty, never a failed future
    */
   public SafeFuture<List<RemoteBid>> getBuilderBids(
@@ -74,6 +80,7 @@ public class BuilderBidFetcher {
       final BuilderConfig builderConfig,
       final Bytes32 parentHash,
       final Bytes32 parentRoot,
+      final ExecutionRequests parentExecutionRequests,
       final BlockProductionPerformance blockProductionPerformance) {
     final SszList<BuilderEntry> configuredBuilders = builderConfig.getBuilders();
     if (configuredBuilders.isEmpty()) {
@@ -105,10 +112,26 @@ public class BuilderBidFetcher {
                                     .filter(
                                         bid ->
                                             validateBid(
-                                                bid, state, parentHash, parentRoot, builderEntry))
+                                                bid,
+                                                state,
+                                                parentHash,
+                                                parentRoot,
+                                                parentExecutionRequests,
+                                                builderEntry))
                                     .map(bid -> createRemoteBid(bid, builderEntry)))
                         .whenComplete(
                             (maybeBid, exception) -> {
+                              // The builder client times out the bid, and the stages after its
+                              // timeout wrap the TimeoutException in a CompletionException
+                              if (exception != null
+                                  && ExceptionUtil.hasCause(exception, TimeoutException.class)) {
+                                LOG.warn(
+                                    "No bid from {} within {} ms for block at slot {}",
+                                    builderEntry.getUrl(),
+                                    BUILDER_PROPOSAL_DELAY_TOLERANCE.toMillis(),
+                                    slot);
+                                return;
+                              }
                               if (exception != null) {
                                 LOG.error(
                                     "Error while retrieving an execution payload bid from {}",
@@ -159,9 +182,11 @@ public class BuilderBidFetcher {
       final BeaconState state,
       final Bytes32 parentHash,
       final Bytes32 parentRoot,
+      final ExecutionRequests parentExecutionRequests,
       final BuilderEntry builderEntry) {
     try {
-      return bidValidator.validateBid(bid, state, parentHash, parentRoot, builderEntry);
+      return bidValidator.validateBid(
+          bid, state, parentHash, parentRoot, parentExecutionRequests, builderEntry);
     } catch (final Exception ex) {
       LOG.warn(
           "Exception occurred while validating a bid from {} (builder {})",

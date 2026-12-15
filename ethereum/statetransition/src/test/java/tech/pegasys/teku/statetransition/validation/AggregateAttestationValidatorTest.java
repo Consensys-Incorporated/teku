@@ -25,6 +25,7 @@ import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ZERO;
 import static tech.pegasys.teku.spec.SpecMilestone.ELECTRA;
 import static tech.pegasys.teku.spec.SpecMilestone.PHASE0;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.reject;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.List;
 import java.util.Map;
@@ -177,7 +178,10 @@ class AggregateAttestationValidatorTest {
                 spec,
                 signatureVerifier,
                 new GossipValidationHelper(
-                    spec, storageSystem.recentChainData(), new StubMetricsSystem()),
+                    spec,
+                    storeTimeProvider(storageSystem.recentChainData()),
+                    storageSystem.recentChainData(),
+                    new StubMetricsSystem()),
                 Map.of()),
             signatureVerifier);
   }
