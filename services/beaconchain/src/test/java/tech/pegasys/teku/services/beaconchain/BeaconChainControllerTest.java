@@ -14,6 +14,7 @@
 package tech.pegasys.teku.services.beaconchain;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doNothing;
@@ -22,15 +23,22 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import io.libp2p.core.crypto.KeyKt;
+import io.libp2p.core.crypto.KeyType;
 import io.libp2p.core.crypto.PrivKey;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.units.bigints.UInt256;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.events.ChannelExceptionHandler;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -251,6 +259,30 @@ class BeaconChainControllerTest {
     controller.initP2PNetwork();
 
     verifyNoInteractions(keyValueStore);
+  }
+
+  @Test
+  void initP2PNetwork_shouldRejectEcdsaP2pPrivateKeyWhenP2pIsDisabledOnFulu(
+      @TempDir final Path tempDir) throws IOException {
+    final Spec spec = TestSpecFactory.createMinimalFulu();
+    final BeaconChainController controller = createController(spec);
+    final PrivKey ecdsaKey = KeyKt.generateKeyPair(KeyType.ECDSA).component1();
+    final Path keyFile = tempDir.resolve("ecdsa.key");
+    Files.writeString(keyFile, Bytes.wrap(ecdsaKey.raw()).toHexString());
+    final BeaconChainConfiguration beaconConfig = mock(BeaconChainConfiguration.class);
+    when(beaconConfig.p2pConfig())
+        .thenReturn(
+            P2PConfig.builder()
+                .specProvider(spec)
+                .network(b -> b.isEnabled(false).privateKeyFileEcdsa(keyFile.toString()))
+                .build());
+    controller.beaconConfig = beaconConfig;
+    controller.keyValueStore = new MemKeyValueStore<>();
+
+    assertThatThrownBy(controller::initP2PNetwork)
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining("secp256k1")
+        .hasMessageContaining("ECDSA");
   }
 
   private Spec createFuluSpecWithRetentionPeriod(
