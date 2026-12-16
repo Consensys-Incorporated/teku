@@ -373,6 +373,25 @@ public class BlockManagerTest {
   }
 
   @Test
+  void shouldRejectDescendantsWhenGossipValidationInvalidatesBlockRoot() {
+    final SignedBeaconBlock parent = dataStructureUtil.randomSignedBeaconBlock(1);
+    final SignedBeaconBlock child = dataStructureUtil.randomSignedBeaconBlock(2, parent.getRoot());
+    when(blockValidator.validateGossip(parent))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                InternalValidationResult.rejectInvalidBlockRoot("Invalid block body")));
+
+    assertThatSafeFuture(blockManager.validateAndImportBlock(parent, Optional.empty()))
+        .isCompletedWithValueMatching(InternalValidationResult::isReject);
+    assertThatSafeFuture(blockManager.validateAndImportBlock(child, Optional.empty()))
+        .isCompletedWithValueMatching(InternalValidationResult::isReject);
+
+    verify(blockValidator, never()).validateGossip(child);
+    assertThat(invalidBlockRoots)
+        .containsEntry(child.getRoot(), BlockImportResult.FAILED_DESCENDANT_OF_INVALID_BLOCK);
+  }
+
+  @Test
   public void shouldPutUnattachedBlockToPending() {
     final UInt64 nextSlot = GENESIS_SLOT.plus(UInt64.ONE);
     final UInt64 nextNextSlot = nextSlot.plus(UInt64.ONE);
@@ -630,6 +649,7 @@ public class BlockManagerTest {
     assertThat(blockManager.validateAndImportBlock(nextBlock, Optional.empty()))
         .isCompletedWithValueMatching(InternalValidationResult::isReject);
 
+    assertThat(invalidBlockRoots).doesNotContainKey(nextBlock.getRoot());
     assertThat(futureBlocks.size()).isZero();
     assertThat(pendingBlocks.size()).isZero();
     verify(blockEventsListenerRouter).removeAllForBlock(nextBlock.getSlotAndBlockRoot());

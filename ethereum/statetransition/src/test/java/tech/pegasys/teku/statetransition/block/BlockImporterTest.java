@@ -51,9 +51,11 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.StateAndBlockSummary;
 import tech.pegasys.teku.spec.datastructures.interop.MockStartValidatorKeyPairFactory;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
+import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.SignedBlsToExecutionChange;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.CheckpointState;
+import tech.pegasys.teku.spec.datastructures.util.BeaconBlockBodyLists;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannel;
 import tech.pegasys.teku.spec.generator.AttestationGenerator;
 import tech.pegasys.teku.spec.generator.BlsToExecutionChangeGenerator;
@@ -62,10 +64,12 @@ import tech.pegasys.teku.spec.generator.ChainBuilder.BlockOptions;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult.FailureReason;
 import tech.pegasys.teku.spec.signatures.Signer;
+import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoice;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoiceNotifier;
 import tech.pegasys.teku.statetransition.forkchoice.MergeTransitionBlockValidator;
 import tech.pegasys.teku.statetransition.forkchoice.NoopForkChoiceNotifier;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingLimit;
 import tech.pegasys.teku.storage.client.ChainUpdater;
 import tech.pegasys.teku.storage.client.MemoryOnlyRecentChainData;
 import tech.pegasys.teku.storage.client.RecentChainData;
@@ -135,6 +139,91 @@ public class BlockImporterTest {
     otherChainUpdater.initializeGenesis(false);
     localChainUpdater.initializeGenesis(false);
     when(weakSubjectivityValidator.isBlockValid(any(), any())).thenReturn(true);
+  }
+
+  @Test
+  void importBlock_checksEachAttestationOfEverySlashingIndependently() {
+    // Allow a second slashing to verify that the first one does not consume a shared limit.
+    final Spec gloasSpec =
+        TestSpecFactory.createMinimalGloas(
+            builder -> builder.electraBuilder(electra -> electra.maxAttesterSlashingsElectra(2)));
+    final DataStructureUtil data = new DataStructureUtil(gloasSpec);
+    final AttesterSlashing first = data.randomAttesterSlashing(UInt64.ONE);
+    final AttesterSlashing second = data.randomAttesterSlashing(UInt64.valueOf(2));
+    final AttesterSlashing oversized =
+        second
+            .getSchema()
+            .create(
+                second.getAttestation1(),
+                data.randomIndexedAttestation(UInt64.ONE, UInt64.valueOf(2)));
+    final SignedBeaconBlock block =
+        blockWithSlashings(gloasSpec, data, UInt64.ONE, first, oversized);
+    final BlockImporter limitedImporter = createLimitedImporter(gloasSpec);
+
+    final BlockImportResult result = safeJoin(limitedImporter.importBlock(block));
+
+    assertImportFailed(result, FailureReason.FAILED_STATE_TRANSITION);
+    assertThat(result.getFailureCause().orElseThrow())
+        .hasMessageContaining("per-attestation index limit");
+    verify(weakSubjectivityValidator, never()).isBlockValid(any(), any());
+    assertThat(
+            AttesterSlashingLimit.ENABLED.exceedsLimit(
+                gloasSpec, blockWithSlashings(gloasSpec, data, UInt64.ONE, first, second)))
+        .isFalse();
+    assertThat(AttesterSlashingLimit.DISABLED.exceedsLimit(gloasSpec, block)).isFalse();
+  }
+
+  @Test
+  void importBlock_appliesLimitFromFirstGloasSlotEvenWhenSyncingLater() {
+    final Spec transitionSpec = TestSpecFactory.createMinimalWithGloasForkEpoch(UInt64.ONE);
+    final UInt64 activationSlot = transitionSpec.computeStartSlotAtEpoch(UInt64.ONE);
+    final DataStructureUtil data = new DataStructureUtil(transitionSpec);
+    final BlockImporter importer = createLimitedImporter(transitionSpec);
+    localChainUpdater.setCurrentSlot(activationSlot.plus(10));
+    // Stop at the next check if the block passed the slashing limit.
+    when(weakSubjectivityValidator.isBlockValid(any(), any())).thenReturn(false);
+
+    final UInt64 previousSlot = activationSlot.decrement();
+    final SignedBeaconBlock before =
+        blockWithSlashings(
+            transitionSpec, data, previousSlot, data.randomAttesterSlashingAtSlot(previousSlot));
+    final SignedBeaconBlock at =
+        blockWithSlashings(
+            transitionSpec,
+            data,
+            activationSlot,
+            data.randomAttesterSlashingAtSlot(activationSlot));
+    assertImportFailed(
+        safeJoin(importer.importBlock(before)), FailureReason.FAILED_WEAK_SUBJECTIVITY_CHECKS);
+    final BlockImportResult result = safeJoin(importer.importBlock(at));
+    assertImportFailed(result, FailureReason.FAILED_STATE_TRANSITION);
+    assertThat(result.getFailureCause().orElseThrow())
+        .hasMessageContaining("per-attestation index limit");
+  }
+
+  private SignedBeaconBlock blockWithSlashings(
+      final Spec blockSpec,
+      final DataStructureUtil data,
+      final UInt64 slot,
+      final AttesterSlashing... items) {
+    final SszList<AttesterSlashing> slashings =
+        BeaconBlockBodyLists.ofSpecAtSlot(blockSpec, slot).createAttesterSlashings(items);
+    return data.signedBlock(
+        data.randomBeaconBlock(
+            slot,
+            data.randomBeaconBlockBody(slot, builder -> builder.attesterSlashings(slashings))));
+  }
+
+  private BlockImporter createLimitedImporter(final Spec blockSpec) {
+    return new BlockImporter(
+        asyncRunner,
+        blockSpec,
+        receivedBlockEventsChannelPublisher,
+        recentChainData,
+        forkChoice,
+        weakSubjectivityValidator,
+        ExecutionLayerChannel.NOOP,
+        AttesterSlashingLimit.ENABLED);
   }
 
   @Test

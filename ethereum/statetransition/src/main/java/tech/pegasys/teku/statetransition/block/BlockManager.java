@@ -193,29 +193,29 @@ public class BlockManager extends Service
     validationResult.thenAccept(
         result -> {
           switch (result.code()) {
-            case ACCEPT ->
+            case ACCEPT, SAVE_FOR_FUTURE ->
                 doImportBlock(
                         block,
                         blockImportPerformance,
                         BlockBroadcastValidator.NOOP,
                         Optional.of(RemoteOrigin.GOSSIP),
                         result.isSaveForFuture(),
-                        true)
-                    .finish(err -> LOG.error("Failed to process received block.", err));
-            case SAVE_FOR_FUTURE ->
-                doImportBlock(
-                        block,
-                        blockImportPerformance,
-                        BlockBroadcastValidator.NOOP,
-                        Optional.of(RemoteOrigin.GOSSIP),
-                        result.isSaveForFuture(),
-                        false)
+                        result.isAccept())
                     .finish(err -> LOG.error("Failed to process received block.", err));
 
             // block failed gossip validation, let's drop it from the pool, so it won't be served
             // via RPC anymore. This should not be done on ignore result (i.e. duplicate blocks
             // could cause an unwanted drop)
-            case REJECT -> blockEventsListener.removeAllForBlock(block.getSlotAndBlockRoot());
+            case REJECT -> {
+              if (result.isInvalidBlockRoot()) {
+                dropInvalidBlock(
+                    block,
+                    BlockImportResult.failedStateTransition(
+                        new StateTransitionException(result.getDescription().orElseThrow())));
+              } else {
+                blockEventsListener.removeAllForBlock(block.getSlotAndBlockRoot());
+              }
+            }
             case IGNORE -> {}
           }
         });

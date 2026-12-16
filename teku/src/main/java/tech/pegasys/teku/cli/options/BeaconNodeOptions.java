@@ -13,7 +13,9 @@
 
 package tech.pegasys.teku.cli.options;
 
+import static tech.pegasys.teku.config.BeaconNodeConfig.DEFAULT_ATTESTER_SLASHING_LIMIT_ENABLED;
 import static tech.pegasys.teku.config.BeaconNodeConfig.DEFAULT_EVENT_CHANNEL_VIRTUAL_THREADS_ENABLED;
+import static tech.pegasys.teku.statetransition.validation.AttesterSlashingLimit.MAX_ATTESTER_SLASHING_INDICES;
 
 import picocli.CommandLine.Help.Visibility;
 import picocli.CommandLine.Option;
@@ -31,7 +33,23 @@ public class BeaconNodeOptions {
       arity = "0..1")
   private boolean eventChannelVirtualThreadsEnabled = DEFAULT_EVENT_CHANNEL_VIRTUAL_THREADS_ENABLED;
 
+  @Option(
+      names = {"--Xattester-slashing-limit-enabled"},
+      description =
+          "From Gloas, limit the number of attesting indices in each indexed attestation of an attester slashing to "
+              + MAX_ATTESTER_SLASHING_INDICES
+              + ".",
+      paramLabel = "<BOOLEAN>",
+      showDefaultValue = Visibility.ALWAYS,
+      hidden = true,
+      fallbackValue = "true",
+      arity = "0..1")
+  private boolean attesterSlashingLimitEnabled = DEFAULT_ATTESTER_SLASHING_LIMIT_ENABLED;
+
   public void configure(final TekuConfiguration.Builder builder) {
-    builder.beaconNode(b -> b.eventChannelVirtualThreadsEnabled(eventChannelVirtualThreadsEnabled));
+    builder.beaconNode(
+        b ->
+            b.eventChannelVirtualThreadsEnabled(eventChannelVirtualThreadsEnabled)
+                .attesterSlashingLimitEnabled(attesterSlashingLimitEnabled));
   }
 }

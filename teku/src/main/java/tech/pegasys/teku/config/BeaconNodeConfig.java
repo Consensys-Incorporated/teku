@@ -13,9 +13,11 @@
 
 package tech.pegasys.teku.config;
 
-public record BeaconNodeConfig(boolean eventChannelVirtualThreadsEnabled) {
+public record BeaconNodeConfig(
+    boolean eventChannelVirtualThreadsEnabled, boolean attesterSlashingLimitEnabled) {
 
   public static final boolean DEFAULT_EVENT_CHANNEL_VIRTUAL_THREADS_ENABLED = true;
+  public static final boolean DEFAULT_ATTESTER_SLASHING_LIMIT_ENABLED = true;
 
   public static Builder builder() {
     return new Builder();
@@ -25,6 +27,12 @@ public record BeaconNodeConfig(boolean eventChannelVirtualThreadsEnabled) {
 
     private boolean eventChannelVirtualThreadsEnabled =
         DEFAULT_EVENT_CHANNEL_VIRTUAL_THREADS_ENABLED;
+    private boolean attesterSlashingLimitEnabled = DEFAULT_ATTESTER_SLASHING_LIMIT_ENABLED;
+
+    public Builder attesterSlashingLimitEnabled(final boolean attesterSlashingLimitEnabled) {
+      this.attesterSlashingLimitEnabled = attesterSlashingLimitEnabled;
+      return this;
+    }
 
     public Builder eventChannelVirtualThreadsEnabled(
         final boolean eventChannelVirtualThreadsEnabled) {
@@ -33,7 +41,7 @@ public record BeaconNodeConfig(boolean eventChannelVirtualThreadsEnabled) {
     }
 
     public BeaconNodeConfig build() {
-      return new BeaconNodeConfig(eventChannelVirtualThreadsEnabled);
+      return new BeaconNodeConfig(eventChannelVirtualThreadsEnabled, attesterSlashingLimitEnabled);
     }
   }
 }
