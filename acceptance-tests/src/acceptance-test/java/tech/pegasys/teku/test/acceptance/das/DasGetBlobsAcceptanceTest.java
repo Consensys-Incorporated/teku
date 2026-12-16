@@ -105,8 +105,8 @@ public class DasGetBlobsAcceptanceTest extends AcceptanceTestBase {
     final int columnsFromThirdNode = thirdNode.getDataColumnSidecarCount("head");
     assertThat(columnsFromThirdNode).isGreaterThan(0);
 
-    // third node should not have blobs as get blobs download is not enabled
-    assertThat(thirdNode.getBlobsAtSlot(headSlot)).isEmpty();
+    // third node cannot reconstruct the blobs, as get blobs download is not enabled
+    thirdNode.assertBlobsNotAvailableAtSlot(headSlot);
   }
 
   private TekuNodeConfigBuilder createConfigBuilder() throws Exception {

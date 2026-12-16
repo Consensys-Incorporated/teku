@@ -815,18 +815,26 @@ public class TekuBeaconNode extends TekuNode {
     return jsonNode.get("data");
   }
 
-  /** Empty when the block at the slot has no blobs, or the node does not have all of them. */
   public Optional<List<Blob>> getBlobsAtSlot(final UInt64 slot) throws IOException {
-    final Optional<Bytes> maybeResult =
-        httpClient.getOptionalAsBytes(
+    final Bytes result =
+        httpClient.getAsBytes(
             getRestApiUrl(),
             "/eth/v1/beacon/blobs/" + slot,
             Map.of("Accept", "application/octet-stream"));
-    if (maybeResult.isEmpty() || maybeResult.get().isEmpty()) {
+    if (result.isEmpty()) {
       return Optional.empty();
     } else {
-      return Optional.of(spec.deserializeBlobsInBlock(maybeResult.get(), slot).asList());
+      return Optional.of(spec.deserializeBlobsInBlock(result, slot).asList());
     }
+  }
+
+  /** The block at the slot has blobs, and the node does not have all of them. */
+  public void assertBlobsNotAvailableAtSlot(final UInt64 slot) throws IOException {
+    final SimpleHttpClient.StatusAndBody response =
+        httpClient.getStatusAndBody(getRestApiUrl(), "/eth/v1/beacon/blobs/" + slot);
+    assertThat(response.statusCode()).isEqualTo(404);
+    // a block that is not found is a 404 as well
+    assertThat(response.body()).contains("Blobs not available");
   }
 
   public void waitForCustodyBackfill(final UInt64 slot, final int expectedCustodyCount) {

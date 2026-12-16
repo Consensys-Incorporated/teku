@@ -67,14 +67,16 @@ public class SimpleHttpClient {
     return Bytes.wrap(body.bytes());
   }
 
-  /** Empty when the response is 404 */
-  public Optional<Bytes> getOptionalAsBytes(
-      final URI baseUrl, final String path, final Map<String, String> headers) throws IOException {
-    final Optional<ResponseBody> maybeBody = getOptionalResponseBody(baseUrl, path, headers);
-    if (maybeBody.isEmpty()) {
-      return Optional.empty();
+  public record StatusAndBody(int statusCode, String body) {}
+
+  /** The status and body of the response, also when the request was not successful. */
+  public StatusAndBody getStatusAndBody(final URI baseUrl, final String path) throws IOException {
+    LOG.debug("GET {}", path);
+    final Request request = new Request.Builder().url(baseUrl.resolve(path).toURL()).get().build();
+    try (final Response response = httpClient.newCall(request).execute()) {
+      final ResponseBody body = response.body();
+      return new StatusAndBody(response.code(), body != null ? body.string() : "");
     }
-    return Optional.of(Bytes.wrap(maybeBody.get().bytes()));
   }
 
   private ResponseBody getResponseBody(

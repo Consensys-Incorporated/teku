@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -141,6 +142,31 @@ public class FileSystemBlobSidecarsArchiverTest {
         blobSidecarsArchiver.retrieve(slotAndBlockRoot.getSlot());
 
     assertThat(retrievedBlobSidecarsBySlot).hasValue(blobSidecars);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        // not json
+        "not json",
+        // cut short
+        "[{\"index\":\"0\",",
+        // not a list of blob sidecars
+        "{}",
+        // a blob sidecar with a field that cannot be read
+        "[{\"index\":\"not a number\"}]",
+        // a blob sidecar without its fields
+        "[{\"index\":\"0\"}]"
+      })
+  void shouldRetrieveNothingWhenArchivedFileCannotBeRead(final String content) throws IOException {
+    final SlotAndBlockRoot slotAndBlockRoot =
+        new SlotAndBlockRoot(UInt64.valueOf(42), dataStructureUtil.randomBytes32());
+    final Path archivePath =
+        blobSidecarsArchiver.resolveArchivePath(slotAndBlockRoot.getBlockRoot());
+    Files.createDirectories(archivePath.getParent());
+    Files.writeString(archivePath, content);
+
+    assertThat(blobSidecarsArchiver.retrieve(slotAndBlockRoot)).isEmpty();
   }
 
   private BlobSidecar createBlobSidecar(final UInt64 slot) {

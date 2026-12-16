@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -138,15 +139,10 @@ public class BlobSelectorFactory extends AbstractSelectorFactory<BlobSelector> {
           addMetaData(
               Optional.of(List.of()), block.getSlot(), isOptimistic, isCanonical, isFinalized));
     } else {
-      // Each blob once, however often it was requested: the node returns it once, and the blobs
-      // returned are counted against these. In block order, so that the first blob found to be
-      // missing is the first one in the block.
+      // Each blob once and in block order, as toBlobIdentifiers returns them: the blobs returned
+      // are counted against these, and the first one found to be missing is the first in the block.
       final List<UInt64> blobIndices =
-          identifiers.stream()
-              .map(SlotAndBlockRootAndBlobIndex::getBlobIndex)
-              .distinct()
-              .sorted()
-              .toList();
+          identifiers.stream().map(SlotAndBlockRootAndBlobIndex::getBlobIndex).toList();
       final SafeFuture<List<Blob>> blobsFuture;
       if (spec.atSlot(block.getSlot()).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.FULU)) {
         blobsFuture = reconstructBlobs(block, blobIndices, isCanonical);
@@ -238,20 +234,44 @@ public class BlobSelectorFactory extends AbstractSelectorFactory<BlobSelector> {
       final BeaconBlock block, final List<UInt64> blobIndices) {
     return client
         .getBlobSidecars(block.getSlotAndBlockRoot(), blobIndices)
+        .thenCompose(
+            blobSidecars -> {
+              if (blobSidecars.size() < blobIndices.size()) {
+                // attempt retrieving from archive (when enabled)
+                return client
+                    .getArchivedBlobSidecars(block.getSlotAndBlockRoot(), blobIndices)
+                    .thenApply(
+                        archivedBlobSidecars ->
+                            withArchivedBlobSidecars(blobSidecars, archivedBlobSidecars));
+              }
+              return SafeFuture.completedFuture(blobSidecars);
+            })
         .thenApply(
             blobSidecars -> {
               if (blobSidecars.size() < blobIndices.size()) {
-                final List<UInt64> storedIndices =
+                final List<UInt64> availableIndices =
                     blobSidecars.stream().map(BlobSidecar::getIndex).toList();
                 throw blobsNotAvailable(
                     block,
                     blobIndices.stream()
-                        .filter(blobIndex -> !storedIndices.contains(blobIndex))
+                        .filter(blobIndex -> !availableIndices.contains(blobIndex))
                         .findFirst()
                         .orElseThrow());
               }
               return blobSidecars.stream().map(BlobSidecar::getBlob).toList();
             });
+  }
+
+  /** The stored blob sidecars, and the archived ones at the indices that are not stored. */
+  private static List<BlobSidecar> withArchivedBlobSidecars(
+      final List<BlobSidecar> storedBlobSidecars, final List<BlobSidecar> archivedBlobSidecars) {
+    // by index, so the result is in block order and has each index once
+    final Map<UInt64, BlobSidecar> blobSidecarsByIndex = new TreeMap<>();
+    archivedBlobSidecars.forEach(
+        blobSidecar -> blobSidecarsByIndex.put(blobSidecar.getIndex(), blobSidecar));
+    storedBlobSidecars.forEach(
+        blobSidecar -> blobSidecarsByIndex.put(blobSidecar.getIndex(), blobSidecar));
+    return List.copyOf(blobSidecarsByIndex.values());
   }
 
   private SafeFuture<List<Blob>> reconstructBlobs(

@@ -116,7 +116,8 @@ public class FileSystemBlobSidecarsArchiver implements BlobSidecarsArchiver {
       final List<BlobSidecar> blobSidecars =
           JsonUtil.parse(blobSidecarsJson, getJsonTypeDefinition(slotAndBlockRoot.getSlot()));
       return Optional.of(blobSidecars);
-    } catch (IOException ex) {
+    } catch (final IOException | RuntimeException ex) {
+      // a file that is not json is an IOException, a value in it that cannot be read is not
       LOG.error(
           String.format(
               "Failed to retrieve blob sidecars for slot %s and block root %s",
