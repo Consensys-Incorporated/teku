@@ -76,11 +76,6 @@ public class StoreBuilder {
     return new StoreBuilder();
   }
 
-  public static OnDiskStoreData forkChoiceStoreBuilder(
-      final Spec spec, final AnchorPoint anchor, final UInt64 currentTime) {
-    return forkChoiceStoreBuilder(spec, anchor, currentTime, false);
-  }
-
   /**
    * The data of a store starting from {@code anchor}.
    *

@@ -585,7 +585,7 @@ class StoreTest extends AbstractStoreTest {
     final AnchorPoint anchor = AnchorPoint.fromInitialState(spec, anchorState);
     final UpdatableStore store =
         StoreBuilder.create()
-            .onDiskStoreData(StoreBuilder.forkChoiceStoreBuilder(spec, anchor, UInt64.ZERO))
+            .onDiskStoreData(StoreBuilder.forkChoiceStoreBuilder(spec, anchor, UInt64.ZERO, false))
             .asyncRunner(SYNC_RUNNER)
             .metricsSystem(new StubMetricsSystem())
             .specProvider(spec)

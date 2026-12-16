@@ -150,7 +150,7 @@ class StoreBuilderTest {
     final UInt64 expectedBlockTime =
         spec.computeTimeAtSlot(anchor.getBlockSlot(), anchor.getState().getGenesisTime());
     final OnDiskStoreData storeData =
-        StoreBuilder.forkChoiceStoreBuilder(spec, anchor, UInt64.ZERO);
+        StoreBuilder.forkChoiceStoreBuilder(spec, anchor, UInt64.ZERO, false);
     final UpdatableStore store =
         StoreBuilder.create()
             .onDiskStoreData(storeData)
