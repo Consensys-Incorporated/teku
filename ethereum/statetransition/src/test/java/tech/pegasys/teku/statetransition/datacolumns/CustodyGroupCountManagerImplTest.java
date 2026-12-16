@@ -165,7 +165,7 @@ public class CustodyGroupCountManagerImplTest {
     assertThat(custodyGroupCountManager.getCustodyGroupCount()).isEqualTo(4);
 
     // prepare a validator
-    when(proposersDataManager.getConnectedValidatorIndices()).thenReturn(Set.of(UInt64.ZERO));
+    when(proposersDataManager.getValidatorIndicesForCustody()).thenReturn(Set.of(UInt64.ZERO));
 
     // make requirements go up
     when(miscHelpersFulu.getValidatorsCustodyRequirement(any(), anySet()))
@@ -196,8 +196,20 @@ public class CustodyGroupCountManagerImplTest {
 
     custodyGroupCountManager.onSlot(UInt64.ZERO);
 
-    // onSlot should exit immediately before calling getConnectedValidatorIndices
+    // onSlot should exit immediately before calling getValidatorIndicesForCustody
     verifyNoMoreInteractions(proposersDataManager);
+  }
+
+  @Test
+  public void onSlot_shouldOnlyReadValidatorsAtEpochStartAfterGenesis() {
+    setUpManager(4, 8, 8);
+
+    // minimal config has 8 slots per epoch, so slot 9 is in epoch 1 but not its first slot
+    custodyGroupCountManager.onSlot(UInt64.valueOf(9));
+    verify(proposersDataManager, never()).getValidatorIndicesForCustody();
+
+    custodyGroupCountManager.onSlot(UInt64.valueOf(16));
+    verify(proposersDataManager).getValidatorIndicesForCustody();
   }
 
   @Test
@@ -205,14 +217,14 @@ public class CustodyGroupCountManagerImplTest {
     setUpManager(4, 8, 8);
 
     // First call at genesis with no validators
-    when(proposersDataManager.getConnectedValidatorIndices()).thenReturn(Set.of());
+    when(proposersDataManager.getValidatorIndicesForCustody()).thenReturn(Set.of());
     custodyGroupCountManager.onSlot(UInt64.ZERO);
 
     // No genesis init — getBestFinalizedState not called
     verify(combinedChainDataClient, never()).getBestFinalizedState();
 
     // Validators appear, still epoch 0 (slot 1, minimal config has 8 slots/epoch)
-    when(proposersDataManager.getConnectedValidatorIndices()).thenReturn(Set.of(UInt64.ZERO));
+    when(proposersDataManager.getValidatorIndicesForCustody()).thenReturn(Set.of(UInt64.ZERO));
     custodyGroupCountManager.onSlot(UInt64.ONE);
 
     // Genesis initialization now fires

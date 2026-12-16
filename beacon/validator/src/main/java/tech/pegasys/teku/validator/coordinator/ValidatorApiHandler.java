@@ -783,7 +783,7 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
             activeValidatorTracker.onCommitteeSubscriptionRequest(
                 request.getValidatorIndex(), request.getSlot());
             proposersDataManager.onBeaconCommitteeSubscription(
-                UInt64.valueOf(request.getValidatorIndex()));
+                UInt64.valueOf(request.getValidatorIndex()), request.getSlot());
           }
 
           if (request.isAggregator()) {

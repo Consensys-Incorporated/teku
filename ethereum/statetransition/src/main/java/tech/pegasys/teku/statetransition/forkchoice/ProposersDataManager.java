@@ -62,6 +62,8 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
   private static final Logger LOG = LogManager.getLogger();
   private static final long PROPOSER_PREPARATION_EXPIRATION_EPOCHS = 3;
   private static final long VALIDATOR_REGISTRATION_EXPIRATION_EPOCHS = 2;
+  // counted from the slot of the attestation duty the subscription is for
+  private static final long COMMITTEE_SUBSCRIPTION_EXPIRATION_EPOCHS = 2;
 
   private final Spec spec;
   private final EventThread eventThread;
@@ -71,8 +73,8 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
       new ConcurrentHashMap<>();
   private final Map<UInt64, RegisteredValidatorInfo> validatorRegistrationInfoByValidatorIndex =
       new ConcurrentHashMap<>();
-  // Never expired: the custody group count they feed into never decreases anyway
-  private final Set<UInt64> subscribedValidatorIndices = ConcurrentHashMap.newKeySet();
+  private final Map<UInt64, UInt64> subscriptionExpirySlotByValidatorIndex =
+      new ConcurrentHashMap<>();
   private final Optional<Eth1Address> proposerDefaultFeeRecipient;
   private final boolean forkChoiceUpdatedAlwaysSendPayloadAttribute;
   private final ProposerPreferencesManager proposerPreferencesManager;
@@ -114,7 +116,7 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
 
     labelledGauge.labels(preparedProposerInfoByValidatorIndex::size, "prepared_proposers");
     labelledGauge.labels(validatorRegistrationInfoByValidatorIndex::size, "registered_validators");
-    labelledGauge.labels(subscribedValidatorIndices::size, "subscribed_validators");
+    labelledGauge.labels(subscriptionExpirySlotByValidatorIndex::size, "subscribed_validators");
 
     this.spec = spec;
     this.eventThread = eventThread;
@@ -153,6 +155,9 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
           registrationsBeforeRemoval - validatorRegistrationInfoByValidatorIndex.size();
       VALIDATOR_LOGGER.validatorRegistrationsExpiration(slot, registrationsAfterRemoval);
     }
+
+    // Remove expired committee subscriptions
+    subscriptionExpirySlotByValidatorIndex.values().removeIf(slot::isGreaterThan);
   }
 
   /**
@@ -559,20 +564,27 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
     return preparedProposerInfoByValidatorIndex;
   }
 
-  /** Records a validator which subscribed to a beacon committee through this node. */
-  public void onBeaconCommitteeSubscription(final UInt64 validatorIndex) {
-    subscribedValidatorIndices.add(validatorIndex);
+  /**
+   * Records a validator which subscribed to a beacon committee through this node, for an
+   * attestation duty at the given slot.
+   */
+  public void onBeaconCommitteeSubscription(final UInt64 validatorIndex, final UInt64 dutySlot) {
+    final UInt64 expirySlot =
+        dutySlot.plus(spec.getSlotsPerEpoch(dutySlot) * COMMITTEE_SUBSCRIPTION_EXPIRATION_EPOCHS);
+    subscriptionExpirySlotByValidatorIndex.merge(validatorIndex, expirySlot, UInt64::max);
   }
 
   /**
-   * Validators connected to this node: prepared proposers, plus any validator which has subscribed
-   * to a beacon committee through it. From Gloas prepare_beacon_proposer is deprecated, and the
-   * beacon API says to identify the node's validators by their committee subscriptions instead.
+   * Validators whose balance counts towards this node's custody requirement: prepared proposers,
+   * plus validators which recently subscribed to a beacon committee through it. From Gloas
+   * prepare_beacon_proposer is deprecated, and the beacon API says to identify the node's
+   * validators by their committee subscriptions instead.
    */
-  public Set<UInt64> getConnectedValidatorIndices() {
-    final Set<UInt64> connectedValidatorIndices = new HashSet<>(subscribedValidatorIndices);
-    connectedValidatorIndices.addAll(preparedProposerInfoByValidatorIndex.keySet());
-    return connectedValidatorIndices;
+  public Set<UInt64> getValidatorIndicesForCustody() {
+    final Set<UInt64> validatorIndices =
+        new HashSet<>(subscriptionExpirySlotByValidatorIndex.keySet());
+    validatorIndices.addAll(preparedProposerInfoByValidatorIndex.keySet());
+    return validatorIndices;
   }
 
   public Map<UInt64, RegisteredValidatorInfo> getValidatorRegistrationInfo() {

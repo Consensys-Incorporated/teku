@@ -1114,7 +1114,8 @@ class ValidatorApiHandlerTest {
     verify(attestationTopicSubscriptions)
         .subscribeToCommitteeForAggregation(committeeIndex, committeesAtSlot, aggregationSlot);
     verify(activeValidatorTracker).onCommitteeSubscriptionRequest(validatorIndex, aggregationSlot);
-    verify(proposersDataManager).onBeaconCommitteeSubscription(UInt64.valueOf(validatorIndex));
+    verify(proposersDataManager)
+        .onBeaconCommitteeSubscription(UInt64.valueOf(validatorIndex), aggregationSlot);
   }
 
   @Test
@@ -1133,7 +1134,8 @@ class ValidatorApiHandlerTest {
     assertThat(result).isCompleted();
     verifyNoInteractions(attestationTopicSubscriptions);
     verify(activeValidatorTracker).onCommitteeSubscriptionRequest(validatorIndex, aggregationSlot);
-    verify(proposersDataManager).onBeaconCommitteeSubscription(UInt64.valueOf(validatorIndex));
+    verify(proposersDataManager)
+        .onBeaconCommitteeSubscription(UInt64.valueOf(validatorIndex), aggregationSlot);
   }
 
   @Test
@@ -1146,7 +1148,7 @@ class ValidatorApiHandlerTest {
 
     assertThat(result).isCompleted();
     verifyNoInteractions(activeValidatorTracker);
-    verify(proposersDataManager, never()).onBeaconCommitteeSubscription(any());
+    verify(proposersDataManager, never()).onBeaconCommitteeSubscription(any(), any());
   }
 
   @Test
