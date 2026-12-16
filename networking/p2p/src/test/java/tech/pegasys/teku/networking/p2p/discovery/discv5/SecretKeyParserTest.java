@@ -14,11 +14,18 @@
 package tech.pegasys.teku.networking.p2p.discovery.discv5;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.libp2p.core.crypto.KeyKt;
+import io.libp2p.core.crypto.KeyType;
+import io.libp2p.core.crypto.PrivKey;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.crypto.SECP256K1.SecretKey;
 import org.ethereum.beacon.discovery.util.Functions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 
 class SecretKeyParserTest {
   @Test
@@ -33,6 +40,33 @@ class SecretKeyParserTest {
     assertPrivateKeyParsedCorrectly(
         "0x5794f6aeb9c58e6ee6406929f34c6753a2798ff2c3a4d55b98fb2acf430c9eeb",
         "0x0291ea40532745dff8d437a481b46a003dd0a08b1ba84cb8a3d88a6bae13204a59");
+  }
+
+  @Test
+  void toDiscoveryPrivateKey_shouldReturnTheScalarOfSecp256k1Key() {
+    final PrivKey privKey = KeyKt.generateKeyPair(KeyType.SECP256K1).component1();
+
+    final Bytes discoveryPrivateKey = SecretKeyParser.toDiscoveryPrivateKey(privKey);
+
+    assertThat(discoveryPrivateKey).isEqualTo(Bytes.wrap(privKey.raw()));
+    // The public key discovery derives is the one libp2p uses for the peer id
+    assertThat(
+            Functions.deriveCompressedPublicKeyFromPrivate(
+                SecretKeyParser.fromLibP2pPrivKey(discoveryPrivateKey)))
+        .isEqualTo(Bytes.wrap(privKey.publicKey().raw()));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = KeyType.class,
+      names = {"ECDSA", "ED25519"})
+  void toDiscoveryPrivateKey_shouldRejectKeyThatIsNotSecp256k1(final KeyType keyType) {
+    final PrivKey privKey = KeyKt.generateKeyPair(keyType).component1();
+
+    assertThatThrownBy(() -> SecretKeyParser.toDiscoveryPrivateKey(privKey))
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining("secp256k1")
+        .hasMessageContaining(privKey.getKeyType().name());
   }
 
   private static void assertPrivateKeyParsedCorrectly(
