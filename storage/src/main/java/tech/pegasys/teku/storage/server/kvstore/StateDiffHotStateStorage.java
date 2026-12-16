@@ -14,6 +14,7 @@
 package tech.pegasys.teku.storage.server.kvstore;
 
 import static com.google.common.base.Preconditions.checkState;
+import static tech.pegasys.teku.storage.server.kvstore.StateDiffStableRead.readAtStableCheckpoint;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -61,7 +62,7 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffVe
  * started or switched to archive mode; only the nodes of pruned fork blocks are deleted.
  *
  * <p>The reads of node data a running node makes, which race the finalizations, are each a {@link
- * CheckpointStableRead}.
+ * StateDiffStableRead}.
  *
  * <p>Writes have one owner and need no lock: on a running node, the nodes, the supernode reference
  * counts, the slot index and what the retention reads (the hot block index and the finalized
@@ -110,7 +111,7 @@ class StateDiffHotStateStorage implements HotStateStorage {
    * <p>On an archive database, the state of the node that the slot index names at the greatest slot
    * at or before {@code maxSlot}, which the caller replays blocks from; empty below the first entry
    * of the index, the start of history. The lookup and the reconstruction are one {@link
-   * CheckpointStableRead}: a read across a finalization is made again, the lookup included. A
+   * StateDiffStableRead}: a read across a finalization is made again, the lookup included. A
    * failure is counted only when it is kept, seen under a finalized checkpoint that did not move.
    *
    * @throws StateDiffVerificationException when the entry's node is missing or cannot be
@@ -122,7 +123,7 @@ class StateDiffHotStateStorage implements HotStateStorage {
       return dao.getLatestAvailableFinalizedState(maxSlot);
     }
     try {
-      return CheckpointStableRead.read(
+      return readAtStableCheckpoint(
           () -> "finalized state at or before slot " + maxSlot,
           dao::getFinalizedCheckpoint,
           __ -> indexedFinalizedStateAtOrBefore(maxSlot));
@@ -630,10 +631,10 @@ class StateDiffHotStateStorage implements HotStateStorage {
    * replaying blocks from an earlier state, unless it is the finalized anchor's node, which has no
    * fallback. A root without a node answers from the legacy hot state column, or no state, unless
    * it is the finalized anchor's, which always has a node. The read is a {@link
-   * CheckpointStableRead}: whether {@code root} is the anchor is decided by the finalized
-   * checkpoint of each attempt, and a read across a finalization is made again. A failure is
-   * counted, and for a node other than the anchor's logged, only when it is kept: one seen while
-   * the finalized checkpoint moved is dropped with its attempt.
+   * StateDiffStableRead}: whether {@code root} is the anchor is decided by the finalized checkpoint
+   * of each attempt, and a read across a finalization is made again. A failure is counted, and for
+   * a node other than the anchor's logged, only when it is kept: one seen while the finalized
+   * checkpoint moved is dropped with its attempt.
    *
    * @throws StateDiffVerificationException when the finalized anchor has no node or its node cannot
    *     be reconstructed
@@ -643,7 +644,7 @@ class StateDiffHotStateStorage implements HotStateStorage {
     final HotRead hotRead;
     try {
       hotRead =
-          CheckpointStableRead.read(
+          readAtStableCheckpoint(
                   () -> "hot state of block " + root,
                   dao::getFinalizedCheckpoint,
                   finalizedCheckpoint -> Optional.of(readHotState(root, finalizedCheckpoint)))

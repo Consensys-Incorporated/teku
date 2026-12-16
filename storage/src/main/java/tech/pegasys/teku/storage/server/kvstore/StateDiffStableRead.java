@@ -22,21 +22,21 @@ import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffVerificationException;
 
 /**
- * A read of state diff DAG nodes that answers only from a view no finalization changed while it
- * read.
+ * A read of state diff DAG nodes that answers only when the finalized checkpoint did not move while
+ * it read, so from a view no finalization changed.
  *
  * <p>A read of node data takes no snapshot, and node data is deleted only in a transaction that
  * moves the finalized checkpoint. So a read made between two equal looks at the finalized
  * checkpoint saw what is stored; a read across a move may have seen retention at work, and is made
  * again.
  */
-final class CheckpointStableRead {
+final class StateDiffStableRead {
   private static final Logger LOG = LogManager.getLogger();
 
   /** How many times a read is made again after its first attempt saw the checkpoint move. */
   static final int MAX_RETRIES = 8;
 
-  private CheckpointStableRead() {}
+  private StateDiffStableRead() {}
 
   /**
    * Runs attempt between two looks at the finalized checkpoint. Unmoved: returns its result or
@@ -49,7 +49,7 @@ final class CheckpointStableRead {
    * @param description what is read, for the warning logged when every attempt saw a move, such as
    *     {@code "hot state of block <root>"}
    */
-  static <T> Optional<T> read(
+  static <T> Optional<T> readAtStableCheckpoint(
       final Supplier<String> description,
       final Supplier<Optional<Checkpoint>> finalizedCheckpoint,
       final Function<Optional<Checkpoint>, Optional<T>> attempt) {

@@ -2249,7 +2249,7 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
 
     final Throwable thrown = catchThrowable(() -> database.update(update));
 
-    // The read raised after its checkpoint-stable retry, counted once: the update stops at once
+    // The read raised after its stable-read retry, counted once: the update stops at once
     assertThat(thrown)
         .isInstanceOf(DatabaseInconsistencyException.class)
         .hasMessageContaining(

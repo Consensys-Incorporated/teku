@@ -15,6 +15,7 @@ package tech.pegasys.teku.storage.server.kvstore;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static tech.pegasys.teku.storage.server.kvstore.StateDiffStableRead.readAtStableCheckpoint;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -31,7 +32,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffVerificationException;
 
-class CheckpointStableReadTest {
+class StateDiffStableReadTest {
 
   private static final String DESCRIPTION = "hot state of block 0x01";
   private static final Optional<Checkpoint> CHECKPOINT_1 = checkpoint(1);
@@ -43,8 +44,7 @@ class CheckpointStableReadTest {
     final ScriptedCheckpoints checkpoints = new ScriptedCheckpoints(CHECKPOINT_1, CHECKPOINT_1);
     final ScriptedAttempt attempt = new ScriptedAttempt(results("state"));
 
-    assertThat(CheckpointStableRead.read(() -> DESCRIPTION, checkpoints, attempt))
-        .contains("state");
+    assertThat(readAtStableCheckpoint(() -> DESCRIPTION, checkpoints, attempt)).contains("state");
 
     assertThat(attempt.givenCheckpoints).containsExactly(CHECKPOINT_1);
     checkpoints.assertAllLooksTaken();
@@ -57,8 +57,7 @@ class CheckpointStableReadTest {
         new ScriptedCheckpoints(CHECKPOINT_1, CHECKPOINT_2, CHECKPOINT_2, CHECKPOINT_2);
     final ScriptedAttempt attempt = new ScriptedAttempt(results("torn", "state"));
 
-    assertThat(CheckpointStableRead.read(() -> DESCRIPTION, checkpoints, attempt))
-        .contains("state");
+    assertThat(readAtStableCheckpoint(() -> DESCRIPTION, checkpoints, attempt)).contains("state");
 
     assertThat(attempt.givenCheckpoints).containsExactly(CHECKPOINT_1, CHECKPOINT_2);
     checkpoints.assertAllLooksTaken();
@@ -71,8 +70,7 @@ class CheckpointStableReadTest {
             CHECKPOINT_1, CHECKPOINT_2, CHECKPOINT_2, CHECKPOINT_3, CHECKPOINT_3, CHECKPOINT_3);
     final ScriptedAttempt attempt = new ScriptedAttempt(results("first", "second", "third"));
 
-    assertThat(CheckpointStableRead.read(() -> DESCRIPTION, checkpoints, attempt))
-        .contains("third");
+    assertThat(readAtStableCheckpoint(() -> DESCRIPTION, checkpoints, attempt)).contains("third");
 
     // Each attempt is given its own fresh look, not the look that ended the previous one
     assertThat(attempt.givenCheckpoints).containsExactly(CHECKPOINT_1, CHECKPOINT_2, CHECKPOINT_3);
@@ -86,8 +84,7 @@ class CheckpointStableReadTest {
     final ScriptedAttempt attempt =
         new ScriptedAttempt(List.of(__ -> Optional.empty(), __ -> Optional.of("state")));
 
-    assertThat(CheckpointStableRead.read(() -> DESCRIPTION, checkpoints, attempt))
-        .contains("state");
+    assertThat(readAtStableCheckpoint(() -> DESCRIPTION, checkpoints, attempt)).contains("state");
 
     assertThat(attempt.givenCheckpoints).containsExactly(CHECKPOINT_1, CHECKPOINT_2);
     checkpoints.assertAllLooksTaken();
@@ -104,7 +101,7 @@ class CheckpointStableReadTest {
                   throw failure;
                 }));
 
-    assertThatThrownBy(() -> CheckpointStableRead.read(() -> DESCRIPTION, checkpoints, attempt))
+    assertThatThrownBy(() -> readAtStableCheckpoint(() -> DESCRIPTION, checkpoints, attempt))
         .isSameAs(failure);
 
     assertThat(attempt.givenCheckpoints).containsExactly(CHECKPOINT_1);
@@ -123,8 +120,7 @@ class CheckpointStableReadTest {
                 },
                 __ -> Optional.of("state")));
 
-    assertThat(CheckpointStableRead.read(() -> DESCRIPTION, checkpoints, attempt))
-        .contains("state");
+    assertThat(readAtStableCheckpoint(() -> DESCRIPTION, checkpoints, attempt)).contains("state");
 
     assertThat(attempt.givenCheckpoints).containsExactly(CHECKPOINT_1, CHECKPOINT_2);
     checkpoints.assertAllLooksTaken();
@@ -134,23 +130,23 @@ class CheckpointStableReadTest {
   void answersEmptyAfterNineAttemptsThatAllMoved() {
     // Every look sees a later checkpoint than the one before it
     final List<Optional<Checkpoint>> looks = new ArrayList<>();
-    for (int epoch = 1; epoch <= 2 * (CheckpointStableRead.MAX_RETRIES + 1); epoch++) {
+    for (int epoch = 1; epoch <= 2 * (StateDiffStableRead.MAX_RETRIES + 1); epoch++) {
       looks.add(checkpoint(epoch));
     }
     final ScriptedCheckpoints checkpoints = new ScriptedCheckpoints(looks);
     final List<Function<Optional<Checkpoint>, Optional<String>>> results = new ArrayList<>();
-    for (int i = 0; i <= CheckpointStableRead.MAX_RETRIES; i++) {
+    for (int i = 0; i <= StateDiffStableRead.MAX_RETRIES; i++) {
       results.add(__ -> Optional.of("state"));
     }
     final ScriptedAttempt attempt = new ScriptedAttempt(results);
 
-    try (final LogCaptor logCaptor = LogCaptor.forClass(CheckpointStableRead.class)) {
-      assertThat(CheckpointStableRead.read(() -> DESCRIPTION, checkpoints, attempt)).isEmpty();
+    try (final LogCaptor logCaptor = LogCaptor.forClass(StateDiffStableRead.class)) {
+      assertThat(readAtStableCheckpoint(() -> DESCRIPTION, checkpoints, attempt)).isEmpty();
       // The warning names what was read
       assertThat(logCaptor.getWarnLogs()).singleElement().asString().contains(DESCRIPTION);
     }
 
-    assertThat(CheckpointStableRead.MAX_RETRIES).isEqualTo(8);
+    assertThat(StateDiffStableRead.MAX_RETRIES).isEqualTo(8);
     assertThat(attempt.givenCheckpoints).hasSize(9);
     checkpoints.assertAllLooksTaken();
   }
@@ -166,7 +162,7 @@ class CheckpointStableReadTest {
                   throw failure;
                 }));
 
-    assertThatThrownBy(() -> CheckpointStableRead.read(() -> DESCRIPTION, checkpoints, attempt))
+    assertThatThrownBy(() -> readAtStableCheckpoint(() -> DESCRIPTION, checkpoints, attempt))
         .isSameAs(failure);
 
     assertThat(attempt.givenCheckpoints).containsExactly(CHECKPOINT_1);
