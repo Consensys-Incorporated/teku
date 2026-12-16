@@ -678,7 +678,10 @@ class Store extends CacheableStore {
     }
   }
 
-  /** The post-state of {@code blockRoot} if it is in memory, where the persistence policy looks. */
+  /**
+   * The post-state of {@code blockRoot} if it is in one of the in-memory caches that the
+   * persistence policy consults.
+   */
   @Override
   public Optional<BeaconState> getBlockStateIfAvailable(final Bytes32 blockRoot) {
     return persistencePolicy.getBlockStateIfAvailable(
@@ -1090,7 +1093,7 @@ class Store extends CacheableStore {
       }
 
       final Map<Bytes32, StateAndBlockSummary> epochStates = maybeEpochStates.get();
-      if (!persistencePolicy.isEpochStartSlot(slot)) {
+      if (!slot.mod(spec.getSlotsPerEpoch(slot)).isZero()) {
         // pre-epoch transition state
         // This will be referenced during epoch transition if the first slot of the epoch is empty
         final Optional<StateAndBlockSummary> maybeParentStateAndBlockSummary =
@@ -1123,19 +1126,19 @@ class Store extends CacheableStore {
     // Create a hash tree from the finalized root to the target state
     // Capture the nearest block with a persisted state along the way, as the policy places them
     final HashTree.Builder treeBuilder = HashTree.builder();
-    final AtomicReference<SlotAndBlockRoot> latestEpochBoundary = new AtomicReference<>();
+    final AtomicReference<SlotAndBlockRoot> nearestPersistedBase = new AtomicReference<>();
     readLock.lock();
     try {
       forkChoiceStrategy.processBeaconBlockChain(
           blockRoot,
           (root, slot, parent) -> {
             treeBuilder.childAndParentRoots(root, parent);
-            if (latestEpochBoundary.get() != null) {
+            if (nearestPersistedBase.get() != null) {
               return;
             }
             persistencePolicy
                 .getPersistedBase(slot, root, parent, forkChoiceStrategy::blockSlot)
-                .ifPresent(latestEpochBoundary::set);
+                .ifPresent(nearestPersistedBase::set);
           });
       treeBuilder.rootHash(finalizedAnchor.getRoot());
     } finally {
@@ -1151,7 +1154,7 @@ class Store extends CacheableStore {
                 blockProvider,
                 new StateRegenerationBaseSelector(
                     spec,
-                    Optional.ofNullable(latestEpochBoundary.get()),
+                    Optional.ofNullable(nearestPersistedBase.get()),
                     () -> getClosestAvailableBlockRootAndState(blockRoot),
                     stateProvider,
                     Optional.empty(),

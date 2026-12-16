@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.entry;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 import org.apache.tuweni.bytes.Bytes32;
@@ -34,18 +35,12 @@ class HotStatePersistencePolicyTest {
 
   // Minimal spec: 8 slots per epoch
   private final Spec spec = TestSpecFactory.createMinimalDeneb();
+  private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
   private final Bytes32 root = Bytes32.fromHexString("0x01");
   private final Bytes32 parentRoot = Bytes32.fromHexString("0x02");
 
   private final HotStatePersistencePolicy everySecondEpoch =
       HotStatePersistencePolicy.everyNthEpoch(spec, 2);
-
-  @Test
-  void isEpochStartSlot() {
-    assertThat(everySecondEpoch.isEpochStartSlot(UInt64.ZERO)).isTrue();
-    assertThat(everySecondEpoch.isEpochStartSlot(UInt64.valueOf(16))).isTrue();
-    assertThat(everySecondEpoch.isEpochStartSlot(UInt64.valueOf(17))).isFalse();
-  }
 
   @Test
   void everyNthEpoch_persistedBaseIsFirstBlockOfEveryNthEpoch() {
@@ -64,6 +59,32 @@ class HotStatePersistencePolicyTest {
   }
 
   @Test
+  void everyNthEpoch_selectsOnlyFirstBlocksOfEveryNthEpoch() {
+    final SignedBlockAndState firstSlot = dataStructureUtil.randomSignedBlockAndState(16);
+    final SignedBlockAndState secondSlot = dataStructureUtil.randomSignedBlockAndState(17);
+    final SignedBlockAndState afterEmptyFirstSlot = dataStructureUtil.randomSignedBlockAndState(18);
+    final SignedBlockAndState unknownParent = dataStructureUtil.randomSignedBlockAndState(16);
+    // Epoch 1 is not a second epoch
+    final SignedBlockAndState otherEpoch = dataStructureUtil.randomSignedBlockAndState(8);
+    final Map<Bytes32, UInt64> parentSlots =
+        Map.of(
+            firstSlot.getParentRoot(), slot(15),
+            secondSlot.getParentRoot(), slot(16),
+            afterEmptyFirstSlot.getParentRoot(), slot(13),
+            otherEpoch.getParentRoot(), slot(7));
+
+    final TransactionView transaction =
+        transactionWith(
+            List.of(firstSlot, secondSlot, afterEmptyFirstSlot, unknownParent, otherEpoch),
+            blockRoot -> Optional.ofNullable(parentSlots.get(blockRoot)));
+
+    assertThat(everySecondEpoch.selectStatesToPersist(transaction))
+        .containsOnly(
+            entry(firstSlot.getRoot(), firstSlot.getState()),
+            entry(afterEmptyFirstSlot.getRoot(), afterEmptyFirstSlot.getState()));
+  }
+
+  @Test
   void everyNthEpoch_zeroPersistsNothing() {
     final HotStatePersistencePolicy never = HotStatePersistencePolicy.everyNthEpoch(spec, 0);
 
@@ -71,25 +92,25 @@ class HotStatePersistencePolicyTest {
         __ -> {
           throw new AssertionError("Parent looked up with persistence disabled");
         };
-    final SignedBlockAndState block = new DataStructureUtil(spec).randomSignedBlockAndState(16);
+    final SignedBlockAndState block = dataStructureUtil.randomSignedBlockAndState(16);
 
     assertThat(never.getPersistedBase(slot(16), root, parentRoot, noLookup)).isEmpty();
-    assertThat(never.selectStatesToPersist(transactionWith(block, noLookup))).isEmpty();
+    assertThat(never.selectStatesToPersist(transactionWith(List.of(block), noLookup))).isEmpty();
     assertThat(never.getReplayToleranceInEpochs()).isZero();
 
     // The same block has its state persisted when persistence is enabled
     assertThat(
             everySecondEpoch.selectStatesToPersist(
-                transactionWith(block, __ -> Optional.of(slot(15)))))
+                transactionWith(List.of(block), __ -> Optional.of(slot(15)))))
         .containsOnly(entry(block.getRoot(), block.getState()));
   }
 
   private static TransactionView transactionWith(
-      final SignedBlockAndState block, final Function<Bytes32, Optional<UInt64>> blockSlot) {
+      final List<SignedBlockAndState> blocks, final Function<Bytes32, Optional<UInt64>> blockSlot) {
     return new TransactionView() {
       @Override
       public Collection<SignedBlockAndState> blocks() {
-        return List.of(block);
+        return blocks;
       }
 
       @Override

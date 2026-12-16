@@ -43,11 +43,6 @@ abstract class HotStatePersistencePolicy {
     return new EveryNthEpoch(spec, epochs);
   }
 
-  /** Whether {@code slot} is the first slot of its epoch. */
-  final boolean isEpochStartSlot(final UInt64 slot) {
-    return spec.computeStartSlotAtEpoch(spec.computeEpochAtSlot(slot)).equals(slot);
-  }
-
   /**
    * Whether a block at {@code blockSlot} whose parent is at {@code parentSlot} is the first block
    * of an {@code epochs}-th epoch; false if the parent is unknown.
@@ -118,6 +113,11 @@ abstract class HotStatePersistencePolicy {
       this.epochs = epochs;
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Looks in the block states cache only.
+     */
     @Override
     Optional<BeaconState> getBlockStateIfAvailable(
         final Bytes32 blockRoot,

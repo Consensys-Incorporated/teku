@@ -21,7 +21,11 @@ import tech.pegasys.teku.storage.api.StorageUpdate;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.FinalizedUpdater;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.HotUpdater;
 
-/** Persistence operations for hot states and the finalized anchor. */
+/**
+ * Reads and writes of hot states and the finalized anchor.
+ *
+ * <p>Deletes are not part of this interface: full states are deleted directly through the DAO.
+ */
 interface HotStateStorage {
   Optional<BeaconState> getLatestAvailableFinalizedState(UInt64 maxSlot);
 

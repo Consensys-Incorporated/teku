@@ -79,7 +79,7 @@ public abstract class AbstractDatabaseTest {
   protected final List<StorageSystem> storageSystems = new ArrayList<>();
 
   @BeforeEach
-  public void setup(final DatabaseContext context) throws IOException {
+  public void setup() throws IOException {
     setupWithSpec(TestSpecFactory.createMinimalDeneb());
   }
 
@@ -116,10 +116,10 @@ public abstract class AbstractDatabaseTest {
 
   @AfterEach
   public void reset() throws Exception {
-    for (StorageSystem storageSystem : storageSystems) {
-      storageSystem.close();
+    for (final StorageSystem system : storageSystems) {
+      system.close();
     }
-    for (File tmpDirectory : tmpDirectories) {
+    for (final File tmpDirectory : tmpDirectories) {
       MoreFiles.deleteRecursively(tmpDirectory.toPath(), RecursiveDeleteOption.ALLOW_INSECURE);
     }
     tmpDirectories.clear();
@@ -145,7 +145,7 @@ public abstract class AbstractDatabaseTest {
   protected void addBlocksAndBlobSidecars(
       final List<SignedBlockAndState> blocks, final List<BlobSidecar> blobSidecars) {
     final StoreTransaction transaction = recentChainData.startStoreTransaction();
-    for (SignedBlockAndState block : blocks) {
+    for (final SignedBlockAndState block : blocks) {
       transaction.putBlockAndState(
           block,
           blobSidecars.stream()
@@ -157,7 +157,7 @@ public abstract class AbstractDatabaseTest {
   }
 
   protected void justifyAndFinalizeEpoch(final UInt64 epoch, final SignedBlockAndState block) {
-    StoreTransaction tx = recentChainData.startStoreTransaction();
+    final StoreTransaction tx = recentChainData.startStoreTransaction();
     justifyAndFinalizeEpoch(epoch, block, tx);
     assertThat(tx.commit()).isCompleted();
   }
