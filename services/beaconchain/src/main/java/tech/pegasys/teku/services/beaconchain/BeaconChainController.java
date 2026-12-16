@@ -1290,7 +1290,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
               this.dataAvailabilitySampler,
               this.dataColumnSidecarCustodyRef.get(),
               custodyGroupCountManager,
-              blobKzgCommitmentsProvider);
+              blobKzgCommitmentsProvider,
+              recentChainData);
       eventChannels.subscribe(SyncPreImportBlockChannel.class, dasPreSampler::onNewPreImportBlocks);
     }
   }

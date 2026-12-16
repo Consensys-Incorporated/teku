@@ -13,10 +13,8 @@
 
 package tech.pegasys.teku.networking.eth2.peers;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -40,9 +38,10 @@ import tech.pegasys.teku.spec.constants.Domain;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.state.Fork;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
-import tech.pegasys.teku.storage.client.CombinedChainDataClient;
+import tech.pegasys.teku.statetransition.datacolumns.retriever.DataColumnReqResp.DasProposerKeyUnavailableException;
+import tech.pegasys.teku.storage.client.RecentChainData;
+import tech.pegasys.teku.storage.client.RecentChainData.BlockProposerSigningContext;
 
 public class DataColumnSidecarSignatureValidatorTest {
   private final Spec spec = Mockito.mock(Spec.class);
@@ -50,7 +49,7 @@ public class DataColumnSidecarSignatureValidatorTest {
   private final DataStructureUtil dataStructureUtil =
       new DataStructureUtil(TestSpecFactory.createMinimalFulu());
 
-  private final CombinedChainDataClient chainDataClient = mock(CombinedChainDataClient.class);
+  private final RecentChainData recentChainData = mock(RecentChainData.class);
   private final BLSSignatureVerifier signatureVerifier = mock(BLSSignatureVerifier.class);
 
   private final UInt64 slot = UInt64.valueOf(42);
@@ -60,7 +59,8 @@ public class DataColumnSidecarSignatureValidatorTest {
   private final Bytes32 domain = dataStructureUtil.randomBytes32();
   private final Bytes signingRoot = dataStructureUtil.randomBytes32();
   private final BLSPublicKey proposerPubKey = dataStructureUtil.randomPublicKey();
-  private final BeaconState state = mock(BeaconState.class);
+  private final BlockProposerSigningContext signingContext =
+      new BlockProposerSigningContext(proposerPubKey, genesisValidatorsRoot);
 
   private final SignedBeaconBlockHeader signedBeaconBlockHeader =
       dataStructureUtil.randomSignedBeaconBlockHeader(slot, proposerIndex);
@@ -71,22 +71,20 @@ public class DataColumnSidecarSignatureValidatorTest {
           .build();
 
   private final DataColumnSidecarSignatureValidator validator =
-      new DataColumnSidecarSignatureValidator(spec, chainDataClient);
+      new DataColumnSidecarSignatureValidator(spec, recentChainData);
 
   @BeforeEach
   void setUp() {
     final ForkSchedule forkSchedule = mock(ForkSchedule.class);
     final Fork fork = mock(Fork.class);
 
-    when(chainDataClient.getBestState()).thenReturn(Optional.of(SafeFuture.completedFuture(state)));
-    when(state.getGenesisValidatorsRoot()).thenReturn(genesisValidatorsRoot);
+    setSigningContext(Optional.of(signingContext));
 
     when(spec.getForkSchedule()).thenReturn(forkSchedule);
     when(spec.computeEpochAtSlot(slot)).thenReturn(epoch);
     when(forkSchedule.getFork(epoch)).thenReturn(fork);
     when(spec.getDomain(Domain.BEACON_PROPOSER, epoch, fork, genesisValidatorsRoot))
         .thenReturn(domain);
-    when(spec.getValidatorPubKey(state, proposerIndex)).thenReturn(Optional.of(proposerPubKey));
     when(spec.computeSigningRoot(signedBeaconBlockHeader.getMessage(), domain))
         .thenReturn(signingRoot);
 
@@ -107,8 +105,7 @@ public class DataColumnSidecarSignatureValidatorTest {
     final SafeFuture<Boolean> result = validator.validateSignature(sidecar);
 
     assertThatSafeFuture(result).isCompletedWithValue(true);
-    verify(chainDataClient, never()).getBestState();
-    verifyNoInteractions(signatureVerifier);
+    verifyNoInteractions(recentChainData, signatureVerifier);
   }
 
   @Test
@@ -130,46 +127,59 @@ public class DataColumnSidecarSignatureValidatorTest {
   }
 
   @Test
-  void shouldReturnFalseForMissingPublicKey() {
-    when(spec.getValidatorPubKey(state, proposerIndex)).thenReturn(Optional.empty());
+  void shouldVerifyAgainWhenProposerPublicKeyBecomesAvailable() {
+    setSigningContext(Optional.empty());
 
-    final SafeFuture<Boolean> result = validator.validateSignature(dataColumnSidecar);
+    assertThatSafeFuture(validator.validateSignature(dataColumnSidecar))
+        .isCompletedExceptionallyWith(DasProposerKeyUnavailableException.class);
+    verifyNoInteractions(signatureVerifier);
 
-    assertThatSafeFuture(result).isCompletedWithValue(false);
+    setSigningContext(Optional.of(signingContext));
+
+    assertThatSafeFuture(validator.validateSignature(dataColumnSidecar)).isCompletedWithValue(true);
   }
 
   @Test
   void shouldCacheValidationForDifferentSidecarsWithSameSignedBlockHeader() {
-    final SafeFuture<BeaconState> stateFuture = new SafeFuture<>();
-    when(chainDataClient.getBestState()).thenReturn(Optional.of(stateFuture));
-
-    DataColumnSidecar dataColumnSidecar2 =
+    final DataColumnSidecar dataColumnSidecar2 =
         dataStructureUtil.new RandomDataColumnSidecarBuilder()
             .signedBeaconBlockHeader(signedBeaconBlockHeader)
             .build();
 
-    final SafeFuture<Boolean> result1 = validator.validateSignature(dataColumnSidecar);
-    final SafeFuture<Boolean> result2 = validator.validateSignature(dataColumnSidecar2);
-
-    assertThat(result1).isSameAs(result2);
-    assertThatSafeFuture(result1).isNotCompleted();
-
-    stateFuture.complete(state);
-
-    assertThat(result1).isCompletedWithValue(true);
-    assertThat(result2).isCompletedWithValue(true);
+    assertThatSafeFuture(validator.validateSignature(dataColumnSidecar)).isCompletedWithValue(true);
+    assertThatSafeFuture(validator.validateSignature(dataColumnSidecar2))
+        .isCompletedWithValue(true);
+    verify(signatureVerifier)
+        .verify(proposerPubKey, signingRoot, signedBeaconBlockHeader.getSignature());
   }
 
   @Test
-  void shouldFailIfStateIsUnavailable() {
-    when(chainDataClient.getBestState()).thenReturn(Optional.empty());
-    assertThatSafeFuture(validator.validateSignature(dataColumnSidecar)).isCompletedExceptionally();
+  void shouldVerifyAgainWhenProposerKeyChanges() {
+    final BLSPublicKey otherPublicKey = dataStructureUtil.randomPublicKey();
+    setSigningContext(
+        Optional.of(new BlockProposerSigningContext(otherPublicKey, genesisValidatorsRoot)));
+    assertThatSafeFuture(validator.validateSignature(dataColumnSidecar))
+        .isCompletedWithValue(false);
+
+    setSigningContext(Optional.of(signingContext));
+
+    assertThatSafeFuture(validator.validateSignature(dataColumnSidecar)).isCompletedWithValue(true);
   }
 
   @Test
-  void shouldFailIfStateRetrievalFails() {
-    when(chainDataClient.getBestState())
-        .thenReturn(Optional.of(SafeFuture.failedFuture(new RuntimeException("error"))));
+  void shouldNotCacheVerificationExceptions() {
+    when(signatureVerifier.verify(
+            proposerPubKey, signingRoot, signedBeaconBlockHeader.getSignature()))
+        .thenThrow(new IllegalStateException())
+        .thenReturn(true);
+
     assertThatSafeFuture(validator.validateSignature(dataColumnSidecar)).isCompletedExceptionally();
+    assertThatSafeFuture(validator.validateSignature(dataColumnSidecar)).isCompletedWithValue(true);
+  }
+
+  private void setSigningContext(final Optional<BlockProposerSigningContext> context) {
+    when(recentChainData.getBlockProposerSigningContext(
+            dataColumnSidecar.getBeaconBlockRoot(), proposerIndex))
+        .thenReturn(context);
   }
 }

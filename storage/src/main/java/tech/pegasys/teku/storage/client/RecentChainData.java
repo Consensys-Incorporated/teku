@@ -29,6 +29,7 @@ import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.hyperledger.besu.plugin.services.metrics.Counter;
+import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.dataproviders.lookup.BlindedExecutionPayloadProvider;
 import tech.pegasys.teku.dataproviders.lookup.BlockProvider;
 import tech.pegasys.teku.dataproviders.lookup.EarliestBlobSidecarSlotProvider;
@@ -125,6 +126,8 @@ public abstract class RecentChainData
   private final SingleBlockProvider validatedBlockProvider;
   private final SingleBlobSidecarProvider validatedBlobSidecarProvider;
   private final RecentlyValidatedDataColumnSlotProvider validatedSlotProvider;
+  private final Map<Bytes32, BlockProposerSigningContext> blockProposerSigningContexts =
+      LimitedMap.createSynchronizedLRU(100);
   private final BlockTimelinessTracker blockTimelinessTracker;
 
   private final ValidatorIsConnectedProvider validatorIsConnectedProvider;
@@ -721,6 +724,36 @@ public abstract class RecentChainData
   /** Retrieves the state of the block chosen by fork choice to build and attest on */
   public Optional<SafeFuture<BeaconState>> getBestState() {
     return chainHead.map(ChainHead::getState);
+  }
+
+  public record BlockProposerSigningContext(
+      BLSPublicKey publicKey, Bytes32 genesisValidatorsRoot) {}
+
+  /**
+   * Retains the proposer key from the block's pre-state for sidecar verification during import. The
+   * block root commits to the parent, slot and proposer index, so the key is branch-specific.
+   */
+  public void cacheBlockProposerSigningContext(
+      final SignedBeaconBlock block, final BeaconState preState) {
+    getBlockProposerSigningContext(preState, block.getProposerIndex())
+        .ifPresent(context -> blockProposerSigningContexts.put(block.getRoot(), context));
+  }
+
+  public Optional<BlockProposerSigningContext> getBlockProposerSigningContext(
+      final Bytes32 blockRoot, final UInt64 proposerIndex) {
+    return Optional.ofNullable(blockProposerSigningContexts.get(blockRoot))
+        .or(
+            () ->
+                getLatestFinalized()
+                    .flatMap(
+                        anchor ->
+                            getBlockProposerSigningContext(anchor.getState(), proposerIndex)));
+  }
+
+  private Optional<BlockProposerSigningContext> getBlockProposerSigningContext(
+      final BeaconState state, final UInt64 proposerIndex) {
+    return spec.getValidatorPubKey(state, proposerIndex)
+        .map(key -> new BlockProposerSigningContext(key, state.getGenesisValidatorsRoot()));
   }
 
   /** Retrieves the slot of the block chosen by fork choice to build and attest on */
