@@ -74,6 +74,10 @@ public interface P2PNetwork<T extends Peer> extends GossipNetwork {
 
   boolean isConnected(PeerAddress peerAddress);
 
+  /**
+   * Returns the node's private key as the secp256k1 scalar discovery signs the node record with.
+   * Fails with a configuration error if the node's private key is not a secp256k1 key.
+   */
   Bytes getPrivateKey();
 
   Optional<T> getPeer(NodeId id);
