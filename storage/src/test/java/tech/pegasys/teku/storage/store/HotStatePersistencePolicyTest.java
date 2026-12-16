@@ -67,19 +67,25 @@ class HotStatePersistencePolicyTest {
   void everyNthEpoch_zeroPersistsNothing() {
     final HotStatePersistencePolicy never = HotStatePersistencePolicy.everyNthEpoch(spec, 0);
 
-    assertThat(never.getPersistedBase(slot(16), root, parentRoot, parentAt(15))).isEmpty();
+    final Function<Bytes32, Optional<UInt64>> noLookup =
+        __ -> {
+          throw new AssertionError("Parent looked up with persistence disabled");
+        };
+    final SignedBlockAndState block = new DataStructureUtil(spec).randomSignedBlockAndState(16);
+
+    assertThat(never.getPersistedBase(slot(16), root, parentRoot, noLookup)).isEmpty();
+    assertThat(never.selectStatesToPersist(transactionWith(block, noLookup))).isEmpty();
     assertThat(never.getReplayToleranceInEpochs()).isZero();
 
-    final SignedBlockAndState block = new DataStructureUtil(spec).randomSignedBlockAndState(16);
-    final TransactionView transaction = transactionWith(block, slot(15));
-    assertThat(never.selectStatesToPersist(transaction)).isEmpty();
-    // The same transaction has a state to persist when persistence is enabled
-    assertThat(everySecondEpoch.selectStatesToPersist(transaction))
+    // The same block has its state persisted when persistence is enabled
+    assertThat(
+            everySecondEpoch.selectStatesToPersist(
+                transactionWith(block, __ -> Optional.of(slot(15)))))
         .containsOnly(entry(block.getRoot(), block.getState()));
   }
 
   private static TransactionView transactionWith(
-      final SignedBlockAndState block, final UInt64 parentSlot) {
+      final SignedBlockAndState block, final Function<Bytes32, Optional<UInt64>> blockSlot) {
     return new TransactionView() {
       @Override
       public Collection<SignedBlockAndState> blocks() {
@@ -88,7 +94,7 @@ class HotStatePersistencePolicyTest {
 
       @Override
       public Optional<UInt64> blockSlot(final Bytes32 root) {
-        return root.equals(block.getParentRoot()) ? Optional.of(parentSlot) : Optional.empty();
+        return blockSlot.apply(root);
       }
     };
   }
