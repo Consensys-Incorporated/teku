@@ -62,6 +62,13 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffVe
  *
  * <p>The reads of node data a running node makes, which race the finalizations, are each a {@link
  * CheckpointStableRead}.
+ *
+ * <p>Writes have one owner and need no lock: on a running node, the nodes, the supernode reference
+ * counts, the slot index and what the retention reads (the hot block index and the finalized
+ * checkpoint) are changed only by the storage update channel and, before it is used, by the node
+ * start. Everything else that writes to the database meanwhile (votes, sidecars, light client data,
+ * deposits, the pruners) changes other columns. The offline commands run on a stopped node. A new
+ * writer of any of these must go through the storage update channel.
  */
 class StateDiffHotStateStorage implements HotStateStorage {
   private static final Logger LOG = LogManager.getLogger();
@@ -434,6 +441,34 @@ class StateDiffHotStateStorage implements HotStateStorage {
         stagedTransaction.publishAfterCommit();
       }
     };
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The nodes of the blocks, except those that a remaining node is reconstructed from ({@link
+   * StateDiffDagTransaction#deleteNodesOfBlocksAndFlush}). On an archive database no later
+   * finalization would delete them: it deletes only the nodes of the fork blocks it prunes itself.
+   *
+   * @throws DatabaseInconsistencyException when a stored node or count is too damaged to tell what
+   *     can be deleted; the caller must not commit
+   */
+  @Override
+  public Runnable deleteHotStates(final HotUpdater updater, final Set<Bytes32> blockRoots) {
+    final Bytes32 anchorRoot = dao.getFinalizedCheckpoint().orElseThrow().getRoot();
+    final StateDiffDagTransaction transaction = dag.begin(dao, updater);
+    try {
+      transaction.deleteNodesOfBlocksAndFlush(anchorRoot, blockRoots);
+    } catch (final StateDiffVerificationException e) {
+      throw new DatabaseInconsistencyException(
+          "Cannot delete the state diff nodes of hot blocks: the chain of the finalized anchor "
+              + anchorRoot
+              + " is broken ("
+              + e.getMessage()
+              + "). Run verify-state-diffs to inspect the database",
+          e);
+    }
+    return transaction::publishAfterCommit;
   }
 
   /**

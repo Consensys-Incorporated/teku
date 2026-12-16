@@ -665,9 +665,15 @@ public class KvStoreDatabase implements Database {
 
   @Override
   public void deleteHotBlocks(final Set<Bytes32> blockRootsToDelete) {
+    if (blockRootsToDelete.isEmpty()) {
+      return;
+    }
     try (final HotUpdater updater = hotUpdater()) {
       blockRootsToDelete.forEach(updater::deleteHotBlock);
+      final Runnable publishDeletedStates =
+          hotStateStorage.deleteHotStates(updater, blockRootsToDelete);
       updater.commit();
+      publishDeletedStates.run();
     }
   }
 

@@ -15,6 +15,7 @@ package tech.pegasys.teku.storage.server.kvstore;
 
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
@@ -160,6 +161,16 @@ class FullHotStateStorage implements HotStateStorage {
         // Full states have no outcomes to publish
       }
     };
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Nothing to do: the DAO deletes a full state with its block.
+   */
+  @Override
+  public Runnable deleteHotStates(final HotUpdater updater, final Set<Bytes32> blockRoots) {
+    return () -> {};
   }
 
   @Override

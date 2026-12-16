@@ -1984,7 +1984,7 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     finalizeCheckpointOfEpoch(18);
 
     // The fork's node is deleted; the nodes below it stay, with no kept chain reaching them and no
-    // read serving them. Verify lists them as a warning
+    // read by slot serving them. Verify lists them as a warning
     assertThat(dao().getStateDiffNodeMeta(forkChild.getRoot())).isEmpty();
     assertThat(storedStateDiffNodeRoots()).containsAll(forkBases);
     assertThat(indexEntries())
@@ -2007,6 +2007,101 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
         .isEqualTo(chainsOfTheAnchorAndTheHotBlocks());
     restartStorage(StateStorageMode.PRUNE);
     assertStateDiffsVerify();
+  }
+
+  @TestTemplate
+  public void stateDiffs_deleteHotBlocksDeletesTheirNodesOnAnArchive(final DatabaseContext context)
+      throws IOException {
+    final SignedBlockAndState anchor = finalizeArchiveAtEpoch2(context);
+    final Set<Bytes32> nodesBefore = storedStateDiffNodeRoots();
+    final UInt64 firstDeletedSlot = spec.computeStartSlotAtEpoch(UInt64.valueOf(5));
+    final List<SignedBlockAndState> deletedBlocks =
+        chainBuilder.streamBlocksAndStates(firstDeletedSlot).toList();
+    final Set<Bytes32> deletedRoots =
+        deletedBlocks.stream().map(SignedBlockAndState::getRoot).collect(Collectors.toSet());
+    final Set<Bytes32> deletedNodes = checkpointRoots(5, 7);
+    assertThat(nodesBefore).containsAll(deletedNodes);
+
+    openOffline(StateStorageMode.ARCHIVE);
+    database.deleteHotBlocks(deletedRoots);
+
+    final Set<Bytes32> expectedNodes = new HashSet<>(nodesBefore);
+    expectedNodes.removeAll(deletedNodes);
+    assertThat(storedStateDiffNodeRoots()).isEqualTo(expectedNodes).contains(anchor.getRoot());
+    for (final Bytes32 deletedRoot : deletedRoots) {
+      assertThat(database.getHotBlock(deletedRoot)).isEmpty();
+      assertThat(database.getHotState(deletedRoot)).isEmpty();
+    }
+    assertStateDiffsVerify();
+
+    // The node starts from what is left, and stores the nodes again when the blocks come back
+    restartStorage(StateStorageMode.ARCHIVE);
+    addBlocks(deletedBlocks);
+    assertThat(storedStateDiffNodeRoots()).isEqualTo(nodesBefore);
+    finalizeCheckpointOfEpoch(6);
+    assertStateDiffsVerify();
+  }
+
+  @TestTemplate
+  public void stateDiffs_deleteHotBlocksKeepsANodeThatARemainingNodeNeeds(
+      final DatabaseContext context) throws IOException {
+    finalizeArchiveAtEpoch2(context);
+    final Bytes32 base = chainBuilder.getLatestBlockAndStateAtEpochBoundary(5).getRoot();
+    final SignedBlockAndState remaining = chainBuilder.getLatestBlockAndStateAtEpochBoundary(6);
+    final Bytes32 unneeded = chainBuilder.getLatestBlockAndStateAtEpochBoundary(7).getRoot();
+    assertThat(stateDiffNode(remaining.getRoot()).parentNodeRoot()).isEqualTo(base);
+    final Set<Bytes32> expectedNodes = storedStateDiffNodeRoots();
+    assertThat(expectedNodes.remove(unneeded)).isTrue();
+
+    openOffline(StateStorageMode.ARCHIVE);
+    database.deleteHotBlocks(Set.of(base, unneeded));
+
+    assertThat(database.getHotBlock(base)).isEmpty();
+    assertThat(database.getHotBlock(unneeded)).isEmpty();
+    assertThat(storedStateDiffNodeRoots()).isEqualTo(expectedNodes).contains(base);
+    assertThat(uncachedStorage(dao()).getHotState(remaining.getRoot()))
+        .contains(remaining.getState());
+    assertStateDiffsVerify();
+  }
+
+  @TestTemplate
+  public void stateDiffs_deleteHotBlocksThatFailsChangesNeitherBlocksNorNodes(
+      final DatabaseContext context) throws IOException {
+    finalizeArchiveAtEpoch2(context);
+    final Set<Bytes32> roots = checkpointRoots(5, 7);
+    // The references of this node are unknown, so it cannot be deleted
+    final Bytes32 undecodable = chainBuilder.getLatestBlockAndStateAtEpochBoundary(7).getRoot();
+    try (final KvStoreCombinedDao.HotUpdater updater = dao().hotUpdater()) {
+      updater.putStateDiffNode(undecodable, Bytes.of(3), Bytes.EMPTY, Bytes.EMPTY);
+      updater.commit();
+    }
+    final Set<Bytes32> nodes = storedStateDiffNodeRoots();
+    final Map<Bytes32, UInt64> supernodeRefCounts = storedSupernodeRefCounts();
+
+    openOffline(StateStorageMode.ARCHIVE);
+    assertThatThrownBy(() -> database.deleteHotBlocks(roots))
+        .isInstanceOf(DatabaseInconsistencyException.class)
+        .hasMessageContaining("Cannot delete state diff node " + undecodable);
+
+    for (final Bytes32 root : roots) {
+      assertThat(database.getHotBlock(root)).isPresent();
+    }
+    assertThat(storedStateDiffNodeRoots()).isEqualTo(nodes);
+    assertThat(storedSupernodeRefCounts()).isEqualTo(supernodeRefCounts);
+  }
+
+  /**
+   * An archive with the blocks up to the start of epoch 7 and the checkpoint block of epoch 2
+   * finalized, so with hot nodes for epochs 3 to 7.
+   *
+   * @return the finalized block
+   */
+  private SignedBlockAndState finalizeArchiveAtEpoch2(final DatabaseContext context)
+      throws IOException {
+    initialize(context, StateStorageMode.ARCHIVE);
+    chainBuilder.generateBlocksUpToSlot(spec.computeStartSlotAtEpoch(UInt64.valueOf(7)));
+    addBlocks(chainBuilder.streamBlocksAndStates(1).toList());
+    return finalizeCheckpointOfEpoch(2);
   }
 
   @TestTemplate
@@ -2697,6 +2792,13 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
       }
     }
     return chains;
+  }
+
+  private Map<Bytes32, UInt64> storedSupernodeRefCounts() {
+    try (final Stream<ColumnEntry<Bytes32, UInt64>> counts =
+        dao().streamStateSupernodeRefCounts()) {
+      return counts.collect(Collectors.toMap(ColumnEntry::getKey, ColumnEntry::getValue));
+    }
   }
 
   private Set<Bytes32> storedStateDiffNodeRoots() {

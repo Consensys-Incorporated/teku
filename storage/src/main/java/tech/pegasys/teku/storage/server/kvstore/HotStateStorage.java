@@ -14,6 +14,7 @@
 package tech.pegasys.teku.storage.server.kvstore;
 
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -34,6 +35,10 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.Ho
  * database's state diff mode marker, and replaced at most once, when state diff storage is
  * activated: by migrating a database that has a full finalized state, or by storing the initial
  * anchor of a new database.
+ *
+ * <p>Full states are deleted directly through the DAO, with their blocks. State diff nodes are
+ * deleted by the finalized retention, and by {@link #deleteHotStates} for blocks deleted outside a
+ * finalization.
  */
 interface HotStateStorage {
 
@@ -92,6 +97,15 @@ interface HotStateStorage {
 
   /** Reads what writing {@code update} needs before any of its hot changes is written. */
   HotStateUpdate startUpdate(StorageUpdate update);
+
+  /**
+   * Deletes the states that deleting the hot blocks {@code blockRoots} through the DAO leaves
+   * behind, in the same transaction {@code updater}. For blocks deleted outside a storage update,
+   * offline.
+   *
+   * @return publishes the outcomes of the deletes; run only once {@code updater} is committed
+   */
+  Runnable deleteHotStates(HotUpdater updater, Set<Bytes32> blockRoots);
 
   /** The persisted state of the hot block {@code root}, if any. */
   Optional<BeaconState> getHotState(Bytes32 root);
