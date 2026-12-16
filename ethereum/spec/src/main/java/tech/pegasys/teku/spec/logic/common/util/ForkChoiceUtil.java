@@ -138,16 +138,26 @@ public class ForkChoiceUtil {
       final UInt64 step,
       final UInt64 count) {
     final NavigableMap<UInt64, Bytes32> roots = new TreeMap<>();
-    // minus(ONE) because the start block is included
-    final UInt64 endSlot = startSlot.plus(step.times(count)).minusMinZero(1);
+    if (step.isZero()) {
+      throw new IllegalArgumentException("Attempting to retrieve ancestors, but step is zero");
+    }
+    if (count.isZero()) {
+      return roots;
+    }
+    // minus(ONE) from count because the start block is included
+    final UInt64 endSlot = startSlot.plus(step.times(count.minus(1)));
     Bytes32 parentRoot = root;
     Optional<UInt64> parentSlot = forkChoiceStrategy.blockSlot(parentRoot);
     while (parentSlot.isPresent() && parentSlot.get().compareTo(startSlot) > 0) {
-      maybeAddRoot(startSlot, step, roots, endSlot, parentRoot, parentSlot);
+      if (isSlotSelected(parentSlot, startSlot, endSlot, step)) {
+        roots.put(parentSlot.get(), parentRoot);
+      }
       parentRoot = forkChoiceStrategy.blockParentRoot(parentRoot).orElseThrow();
       parentSlot = forkChoiceStrategy.blockSlot(parentRoot);
     }
-    maybeAddRoot(startSlot, step, roots, endSlot, parentRoot, parentSlot);
+    if (isSlotSelected(parentSlot, startSlot, endSlot, step)) {
+      roots.put(parentSlot.get(), parentRoot);
+    }
     return roots;
   }
 
@@ -188,7 +198,7 @@ public class ForkChoiceUtil {
     Bytes32 parentRoot = root;
     Optional<UInt64> parentSlot = forkChoiceStrategy.blockSlot(parentRoot);
     while (parentSlot.isPresent() && parentSlot.get().isGreaterThan(startSlot)) {
-      maybeAddRoot(startSlot, UInt64.ONE, roots, UInt64.MAX_VALUE, parentRoot, parentSlot);
+      roots.put(parentSlot.get(), parentRoot);
       parentRoot = forkChoiceStrategy.blockParentRoot(parentRoot).orElseThrow();
       parentSlot = forkChoiceStrategy.blockSlot(parentRoot);
     }
@@ -213,12 +223,12 @@ public class ForkChoiceUtil {
         specConfig.getReorgMaxEpochsSinceFinalization());
   }
 
-  /** Spec reference: is_proposing_on_time. */
-  public boolean isProposingOnTime(final ReadOnlyStore store, final UInt64 slot) {
+  /** Spec reference: is_proposing_on_time. Uses live time without advancing the logical store. */
+  public boolean isProposingOnTime(
+      final ReadOnlyStore store, final UInt64 slot, final UInt64 currentTimeMillis) {
     final UInt64 slotStartTimeMillis =
         miscHelpers.computeTimeMillisAtSlot(store.getGenesisTimeMillis(), slot);
     final int timelinessLimit = getProposerReorgCutoffMillis();
-    final UInt64 currentTimeMillis = store.getTimeInMillis();
     final boolean isTimely =
         currentTimeMillis.minusMinZero(slotStartTimeMillis).isLessThanOrEqualTo(timelinessLimit);
     LOG.debug(
@@ -233,13 +243,16 @@ public class ForkChoiceUtil {
 
   /** Spec reference: get_proposer_head. */
   public ForkChoiceNode getProposerHead(
-      final ForkChoiceReorgContext context, final ForkChoiceNode headNode, final UInt64 slot) {
+      final ForkChoiceReorgContext context,
+      final ForkChoiceNode headNode,
+      final UInt64 slot,
+      final UInt64 currentTimeMillis) {
     LOG.debug("start getProposerHead");
     final ReadOnlyStore store = context.getStore();
     final boolean isProposerBoostActive = isProposerBoostActive(store, headNode.blockRoot());
     final boolean isProposerStable = isProposerStable(slot);
     final boolean isFinalizationOk = isFinalizationOk(store, slot);
-    final boolean isProposingOnTime = isProposingOnTime(store, slot);
+    final boolean isProposingOnTime = isProposingOnTime(store, slot, currentTimeMillis);
     final boolean isHeadLate = isHeadLate(context.getBlockTimeliness(headNode.blockRoot()));
     final Optional<SignedBeaconBlock> maybeHead = store.getBlockIfAvailable(headNode.blockRoot());
     if (!isHeadLate
@@ -293,7 +306,10 @@ public class ForkChoiceUtil {
 
   /** Spec reference: should_override_forkchoice_update. */
   public boolean shouldOverrideForkChoiceUpdate(
-      final ForkChoiceReorgContext context, final Bytes32 headRoot, final UInt64 headSlot) {
+      final ForkChoiceReorgContext context,
+      final Bytes32 headRoot,
+      final UInt64 headSlot,
+      final UInt64 currentTimeMillis) {
     final ReadOnlyStore store = context.getStore();
     final Optional<SignedBeaconBlock> maybeHead = store.getBlockIfAvailable(headRoot);
     if (maybeHead.isEmpty()) {
@@ -306,7 +322,9 @@ public class ForkChoiceUtil {
     }
 
     final SignedBeaconBlock head = maybeHead.orElseThrow();
-    final UInt64 currentSlot = getCurrentSlot(store);
+    // The store may still be in the head slot after the live proposal deadline has passed.
+    final UInt64 currentSlot =
+        miscHelpers.computeSlotAtTimeMillis(store.getGenesisTimeMillis(), currentTimeMillis);
     final UInt64 proposalSlot = headSlot.increment();
     // Unlike getProposerHead, this Teku-only optimization keeps the shuffling stability check at
     // every milestone: preparing a payload on the parent is only a latency win, so it stays
@@ -326,7 +344,8 @@ public class ForkChoiceUtil {
       return false;
     }
 
-    if (!shouldOverrideFcuCheckWeights(context, head, headRoot, proposalSlot, currentSlot)) {
+    if (!shouldOverrideFcuCheckWeights(
+        context, head, headRoot, proposalSlot, currentSlot, currentTimeMillis)) {
       return false;
     }
 
@@ -338,9 +357,10 @@ public class ForkChoiceUtil {
       final SignedBeaconBlock head,
       final Bytes32 headRoot,
       final UInt64 proposalSlot,
-      final UInt64 currentSlot) {
+      final UInt64 currentSlot,
+      final UInt64 currentTimeMillis) {
     final ReadOnlyStore store = context.getStore();
-    final boolean isProposingOnTime = isProposingOnTime(store, proposalSlot);
+    final boolean isProposingOnTime = isProposingOnTime(store, proposalSlot, currentTimeMillis);
     final boolean isCurrentTimeOk =
         head.getSlot().equals(currentSlot)
             || (currentSlot.equals(proposalSlot) && isProposingOnTime);
@@ -446,21 +466,18 @@ public class ForkChoiceUtil {
     return blockTimeliness.filter(timeliness -> !timeliness.isTimelyAttestation).isPresent();
   }
 
-  private void maybeAddRoot(
+  private boolean isSlotSelected(
+      final Optional<UInt64> maybeSlot,
       final UInt64 startSlot,
-      final UInt64 step,
-      final NavigableMap<UInt64, Bytes32> roots,
       final UInt64 endSlot,
-      final Bytes32 root,
-      final Optional<UInt64> maybeSlot) {
-    maybeSlot.ifPresent(
-        slot -> {
-          if (slot.compareTo(endSlot) <= 0
-              && slot.compareTo(startSlot) >= 0
-              && slot.minus(startSlot).mod(step).equals(UInt64.ZERO)) {
-            roots.put(slot, root);
-          }
-        });
+      final UInt64 step) {
+    return maybeSlot
+        .map(
+            (slot) ->
+                slot.compareTo(endSlot) <= 0
+                    && slot.compareTo(startSlot) >= 0
+                    && slot.minus(startSlot).mod(step).equals(UInt64.ZERO))
+        .orElse(false);
   }
 
   // Fork Choice Event Handlers

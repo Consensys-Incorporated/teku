@@ -20,8 +20,10 @@ import static tech.pegasys.teku.storage.server.StateStorageMode.PRUNE;
 import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.STORAGE_MODE_FILENAME;
 
 import java.io.File;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Optional;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -451,6 +453,18 @@ public class StorageConfiguration {
         final DataDirLayout dataDirLayout = DataDirLayout.createFrom(dataConfig);
         final Path beaconDataDirectory = dataDirLayout.getBeaconDataDirectory();
 
+        if (forceClearDb) {
+          // The existing database is deleted before it is opened, so its recorded storage mode
+          // must not carry over: pick the mode as for a new node.
+          final StateStorageMode newMode =
+              determineStorageDefault(false, Optional.empty(), dataStorageMode);
+          if (dataStorageMode == NOT_SET) {
+            warnIfStoredStorageModeDropped(beaconDataDirectory, newMode);
+          }
+          this.dataStorageMode = newMode;
+          return;
+        }
+
         Optional<StateStorageMode> storageModeFromStoredFile;
         try {
           storageModeFromStoredFile =
@@ -466,12 +480,40 @@ public class StorageConfiguration {
 
         this.dataStorageMode =
             determineStorageDefault(
-                beaconDataDirectory.toFile().exists(), storageModeFromStoredFile, dataStorageMode);
+                BeaconDatabaseFiles.databaseExists(beaconDataDirectory),
+                storageModeFromStoredFile,
+                dataStorageMode);
       } else {
         if (dataStorageMode.equals(NOT_SET)) {
           dataStorageMode = PRUNE;
         }
       }
+    }
+
+    private void warnIfStoredStorageModeDropped(
+        final Path beaconDataDirectory, final StateStorageMode newMode) {
+      final Optional<StateStorageMode> storedMode;
+      try {
+        storedMode =
+            DatabaseStorageModeFileHelper.readStateStorageMode(
+                beaconDataDirectory.resolve(STORAGE_MODE_FILENAME));
+      } catch (final DatabaseStorageException | UncheckedIOException e) {
+        // Only a hint: the file is deleted with the database, even when it is invalid or
+        // unreadable, so failing to read it must not stop the database being cleared
+        return;
+      }
+      storedMode
+          .filter(mode -> mode != newMode)
+          .ifPresent(
+              mode ->
+                  LOG.warn(
+                      "--force-clear-db creates the new database with data storage mode {} instead"
+                          + " of {}, the mode of the database it deletes. Set"
+                          + " --data-storage-mode={} to keep {}.",
+                      newMode.name().toLowerCase(Locale.ROOT),
+                      mode.name().toLowerCase(Locale.ROOT),
+                      mode.name().toLowerCase(Locale.ROOT),
+                      mode.name().toLowerCase(Locale.ROOT)));
     }
 
     private void validateStatePruningConfiguration() {

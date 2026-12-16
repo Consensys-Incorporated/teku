@@ -40,15 +40,18 @@ public final class TekuDefaultExceptionHandler
 
   private final StatusLogger statusLog;
   private final IntConsumer haltAction;
+  private final IntConsumer exitAction;
 
   public TekuDefaultExceptionHandler() {
-    this(StatusLogger.STATUS_LOG, exitCode -> Runtime.getRuntime().halt(exitCode));
+    this(StatusLogger.STATUS_LOG, exitCode -> Runtime.getRuntime().halt(exitCode), System::exit);
   }
 
   @VisibleForTesting
-  TekuDefaultExceptionHandler(final StatusLogger statusLog, final IntConsumer haltAction) {
+  TekuDefaultExceptionHandler(
+      final StatusLogger statusLog, final IntConsumer haltAction, final IntConsumer exitAction) {
     this.statusLog = statusLog;
     this.haltAction = haltAction;
+    this.exitAction = exitAction;
   }
 
   @Override
@@ -95,15 +98,15 @@ public final class TekuDefaultExceptionHandler
     if (fatalServiceError.isPresent()) {
       final String failedService = fatalServiceError.get().getService();
       statusLog.fatalError(failedService, exception);
-      System.exit(FATAL_EXIT_CODE);
+      exitAction.accept(FATAL_EXIT_CODE);
     } else if (ExceptionUtil.getCause(exception, DatabaseStorageException.class)
         .filter(DatabaseStorageException::isUnrecoverable)
         .isPresent()) {
       statusLog.fatalError(subscriberDescription, exception);
-      System.exit(FATAL_EXIT_CODE);
+      exitAction.accept(FATAL_EXIT_CODE);
     } else if (exception instanceof EphemeryLifecycleException) {
       statusLog.fatalError(subscriberDescription, exception);
-      System.exit(ERROR_EXIT_CODE);
+      exitAction.accept(ERROR_EXIT_CODE);
     } else if (exception instanceof ShuttingDownException) {
       LOG.debug("Shutting down", exception);
     } else if (isExpectedNettyError(exception)) {

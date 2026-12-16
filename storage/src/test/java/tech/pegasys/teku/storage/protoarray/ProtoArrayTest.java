@@ -1588,9 +1588,9 @@ class ProtoArrayTest {
     private void markNodeValid(final Bytes32 blockRoot) {
       blockNodeIndex
           .getVariants(blockRoot)
-          .ifPresentOrElse(
-              variants -> variants.allNodes().forEach(protoArray::markNodeValid),
-              () -> protoArray.markNodeValid(ForkChoiceNode.createBase(blockRoot)));
+          .map(BlockNodeVariants::allNodes)
+          .orElseGet(() -> List.of(ForkChoiceNode.createBase(blockRoot)))
+          .forEach(node -> protoArray.markNodeValid(node, ProtoNode::markValid));
     }
 
     private void markParentChainInvalid(

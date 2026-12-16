@@ -32,6 +32,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import tech.pegasys.teku.builder.rest.BuilderApiMethod;
 import tech.pegasys.teku.builder.rest.ResponseHandler;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.json.JsonUtil;
 import tech.pegasys.teku.infrastructure.json.types.SerializableTypeDefinition;
@@ -46,10 +47,17 @@ public abstract class AbstractBuilderRequest {
 
   private final HttpUrl baseEndpoint;
   private final OkHttpClient httpClient;
+  private final AsyncRunner asyncRunner;
 
-  protected AbstractBuilderRequest(final HttpUrl baseEndpoint, final OkHttpClient httpClient) {
+  /**
+   * @param asyncRunner times out the requests that have a timeout, so what follows a timeout
+   *     doesn't run on the JDK's shared timeout thread
+   */
+  protected AbstractBuilderRequest(
+      final HttpUrl baseEndpoint, final OkHttpClient httpClient, final AsyncRunner asyncRunner) {
     this.baseEndpoint = baseEndpoint;
     this.httpClient = httpClient;
+    this.asyncRunner = asyncRunner;
   }
 
   protected HttpUrl buildUrl(
@@ -115,11 +123,18 @@ public abstract class AbstractBuilderRequest {
             try (response) {
               LOG.trace("{} {} {}", request.method(), request.url(), response.code());
               responseFuture.complete(responseHandler.handleResponse(request, response));
-            } catch (final Exception ex) {
+            } catch (final Throwable ex) {
               responseFuture.completeExceptionally(ex);
             }
           }
         });
-    return responseFuture;
+    // The call's own timeout does not always stop the response from being read: with HTTP/2,
+    // OkHttp keeps delivering the bytes already received after cancelling the call. So also time
+    // out the response, and cancel the call when that happens.
+    return maybeTimeout
+        .map(
+            timeout ->
+                responseFuture.orTimeout(asyncRunner, timeout).whenException(__ -> call.cancel()))
+        .orElse(responseFuture);
   }
 }

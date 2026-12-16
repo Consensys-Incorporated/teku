@@ -51,6 +51,7 @@ import tech.pegasys.teku.cli.options.ValidatorOptions;
 import tech.pegasys.teku.cli.options.ValidatorRestApiOptions;
 import tech.pegasys.teku.cli.options.WeakSubjectivityOptions;
 import tech.pegasys.teku.cli.options.ZkChainOptions;
+import tech.pegasys.teku.cli.subcommand.ClearDatabaseCommand;
 import tech.pegasys.teku.cli.subcommand.GenesisCommand;
 import tech.pegasys.teku.cli.subcommand.MigrateDatabaseCommand;
 import tech.pegasys.teku.cli.subcommand.PeerCommand;
@@ -87,6 +88,7 @@ import tech.pegasys.teku.storage.server.DatabaseStorageException;
       GenesisCommand.class,
       SlashingProtectionCommand.class,
       MigrateDatabaseCommand.class,
+      ClearDatabaseCommand.class,
       DebugToolsCommand.class,
       UnstableOptionsCommand.class,
       VoluntaryExitCommand.class,

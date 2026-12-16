@@ -142,7 +142,7 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
     forkChoiceStrategy.onExecutionPayloadResult(
         dataStructureUtil.randomBytes32(), PayloadStatus.failedExecution(new Error()), true);
     verify(protoArray, never()).markNodeInvalid(any(), any(), any());
-    verify(protoArray, never()).markNodeValid(any());
+    verify(protoArray, never()).markNodeValid(any(), any());
   }
 
   @Test
@@ -157,7 +157,7 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
         PayloadStatus.invalid(Optional.of(dataStructureUtil.randomBytes32()), Optional.empty()),
         false);
     verify(protoArray, times(1)).markParentChainInvalid(any(), any(), any());
-    verify(protoArray, never()).markNodeValid(any());
+    verify(protoArray, never()).markNodeValid(any(), any());
   }
 
   @Test
@@ -281,6 +281,83 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
         .contains(ForkChoiceNode.createEmpty(blockRoot));
     assertThat(fixture.strategy().getSupportedNode(laterSlot, blockRoot, laterSlot, true))
         .contains(ForkChoiceNode.createFull(blockRoot));
+  }
+
+  @Test
+  void getSupportedNode_shouldResolvePreGloasBlockToBaseNodeAfterGloasFork() {
+    final Spec forkSpec = TestSpecFactory.createMinimalWithGloasForkEpoch(ONE);
+    final ChainBuilder chainBuilder = ChainBuilder.create(forkSpec);
+    final SignedBlockAndState genesis = chainBuilder.generateGenesis();
+    final SignedBlockAndState preGloasBlock = chainBuilder.generateBlockAtSlot(ONE);
+    final ProtoArray protoArray = createProtoArray(forkSpec, preGloasBlock.getState());
+    addBlockToProtoArray(forkSpec, protoArray, genesis);
+    addBlockToProtoArray(forkSpec, protoArray, preGloasBlock);
+    final ForkChoiceStrategy strategy = ForkChoiceStrategy.initialize(forkSpec, protoArray);
+    final Bytes32 blockRoot = preGloasBlock.getRoot();
+    final UInt64 firstGloasSlot = forkSpec.computeStartSlotAtEpoch(ONE);
+
+    assertThat(strategy.getSupportedNode(firstGloasSlot, blockRoot, firstGloasSlot, false))
+        .contains(ForkChoiceNode.createBase(blockRoot));
+    assertThat(strategy.getSupportedNode(firstGloasSlot, blockRoot, firstGloasSlot, true))
+        .contains(ForkChoiceNode.createBase(blockRoot));
+  }
+
+  @Test
+  void applyPendingVotes_shouldCountPostForkVotesForPreGloasBlockWhenFirstGloasSlotIsMissed() {
+    final Spec forkSpec = TestSpecFactory.createMinimalWithGloasForkEpoch(ONE);
+    final UInt64 firstGloasSlot = forkSpec.computeStartSlotAtEpoch(ONE);
+    final UInt64 lastPreGloasSlot = firstGloasSlot.minus(1);
+    final ChainBuilder chainBuilder = ChainBuilder.create(forkSpec);
+    final SignedBlockAndState genesis = chainBuilder.generateGenesis();
+    final ChainBuilder fork = chainBuilder.fork();
+    final SignedBlockAndState block = chainBuilder.generateBlockAtSlot(lastPreGloasSlot);
+    final SignedBlockAndState sibling =
+        fork.generateBlockAtSlot(
+            lastPreGloasSlot,
+            BlockOptions.create()
+                .setEth1Data(new Eth1Data(Bytes32.ZERO, UInt64.valueOf(6), Bytes32.ZERO)));
+    final BeaconState genesisState = genesis.getState();
+    final ProtoArray protoArray = createProtoArray(forkSpec, genesisState);
+    addBlockToProtoArray(forkSpec, protoArray, genesis);
+    addBlockToProtoArray(forkSpec, protoArray, block);
+    addBlockToProtoArray(forkSpec, protoArray, sibling);
+    final ForkChoiceStrategy strategy = ForkChoiceStrategy.initialize(forkSpec, protoArray);
+    final TestStoreImpl store = new TestStoreFactory(forkSpec).createGenesisStore();
+    final Checkpoint genesisCheckpoint = new Checkpoint(ZERO, genesis.getRoot());
+
+    // One validator voted for the sibling in the sibling's own slot, before the fork
+    strategy.processAttestation(
+        store,
+        ZERO,
+        sibling.getRoot(),
+        ZERO,
+        lastPreGloasSlot,
+        false,
+        forkSpec.atSlot(lastPreGloasSlot).getForkChoiceUtil());
+    // The first Gloas slot is missed, so two validators vote for the pre-Gloas block from it
+    strategy.processAttestation(store, ONE, block.getRoot(), ONE);
+    strategy.processAttestation(store, UInt64.valueOf(2), block.getRoot(), ONE);
+
+    final List<UInt64> balances =
+        forkSpec
+            .getBeaconStateUtil(genesisState.getSlot())
+            .getEffectiveActiveUnslashedBalances(genesisState);
+    final SlotAndForkChoiceNode head =
+        strategy.applyPendingVotes(
+            store,
+            Optional.empty(),
+            firstGloasSlot,
+            ONE,
+            genesisCheckpoint,
+            genesisCheckpoint,
+            balances,
+            ZERO);
+
+    // The block has two votes against the sibling's one, so it must be the head
+    assertThat(head.node()).isEqualTo(ForkChoiceNode.createBase(block.getRoot()));
+    assertThat(balances.get(0)).isGreaterThan(ZERO);
+    assertThat(strategy.getWeight(sibling.getRoot())).contains(balances.get(0));
+    assertThat(strategy.getWeight(block.getRoot())).contains(balances.get(1).plus(balances.get(2)));
   }
 
   @Test
@@ -1940,7 +2017,7 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
           block.getExecutionBlockHash().orElse(dataStructureUtil.randomBytes32()),
           true);
       if (fullyValidateFullNode) {
-        protoArray.markNodeValid(ForkChoiceNode.createFull(block.getRoot()));
+        protoArray.markNodeValid(ForkChoiceNode.createFull(block.getRoot()), ProtoNode::markValid);
       }
     }
 

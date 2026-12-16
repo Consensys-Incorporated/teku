@@ -19,6 +19,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.infrastructure.json.types.CoreTypes;
 import tech.pegasys.teku.infrastructure.json.types.OneOfTypeTestTypeDefinition;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -51,6 +53,18 @@ class JsonUtilTest {
     final Optional<String> result =
         JsonUtil.getAttribute("{\"data\": { \"slot\": \"1\"}}", CoreTypes.STRING_TYPE, "slot");
     assertThat(result).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{\"message\":{\"data\":{},\"slot\":\"1\"}}",
+        "{\"message\":{\"data\":{}},\"slot\":\"1\"}"
+      })
+  void getAttribute_missingInNestedObjectDoesNotMatchAncestorField(final String json)
+      throws Exception {
+    assertThat(JsonUtil.getAttribute(json, CoreTypes.UINT64_TYPE, "message", "data", "slot"))
+        .isEmpty();
   }
 
   @Test
@@ -89,6 +103,25 @@ class JsonUtilTest {
   void getAttribute_throwsJsonProcessingException() {
     assertThatThrownBy(() -> JsonUtil.getAttribute("{", CoreTypes.STRING_TYPE, "slot"))
         .isInstanceOf(JsonProcessingException.class);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "[]", "null", "1", "\"value\""})
+  void getAttribute_rejectsNonObjectRoot(final String json) {
+    assertThatThrownBy(() -> JsonUtil.getAttribute(json, CoreTypes.UINT64_TYPE, "slot"))
+        .isInstanceOf(JsonProcessingException.class)
+        .hasMessageContaining("Expected JSON object");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"null", "[]", "1", "\"value\""})
+  void getAttribute_rejectsNonObjectInPath(final String value) {
+    assertThatThrownBy(
+            () ->
+                JsonUtil.getAttribute(
+                    "{\"data\":" + value + "}", CoreTypes.UINT64_TYPE, "data", "slot"))
+        .isInstanceOf(JsonProcessingException.class)
+        .hasMessageContaining("Expected JSON object");
   }
 
   @Test

@@ -29,6 +29,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.state.BeaconStateTestBuilder;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.logic.common.helpers.BeaconStateMutators;
 import tech.pegasys.teku.spec.logic.common.helpers.StateTooOldException;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
@@ -39,6 +40,31 @@ public class BeaconStateUtilTest {
   private final BeaconStateUtil beaconStateUtil = genesisSpec.getBeaconStateUtil();
   private final SpecConfig specConfig = spec.atSlot(UInt64.ZERO).getConfig();
   private final long slotsPerEpoch = specConfig.getSlotsPerEpoch();
+
+  @Test
+  void getEffectiveActiveUnslashedBalances_shouldExcludeValidatorSlashedAfterCacheWasPopulated() {
+    final BeaconState state =
+        new BeaconStateTestBuilder(dataStructureUtil)
+            .activeValidator(UInt64.THIRTY_TWO_ETH)
+            .activeValidator(UInt64.THIRTY_TWO_ETH)
+            .build();
+    assertThat(beaconStateUtil.getEffectiveActiveUnslashedBalances(state))
+        .containsExactly(UInt64.THIRTY_TWO_ETH, UInt64.THIRTY_TWO_ETH);
+
+    final BeaconStateMutators beaconStateMutators = genesisSpec.beaconStateMutators();
+    final BeaconState slashedState =
+        state.updated(
+            mutableState ->
+                beaconStateMutators.slashValidator(
+                    mutableState,
+                    1,
+                    beaconStateMutators.createValidatorExitContextSupplier(mutableState)));
+
+    assertThat(beaconStateUtil.getEffectiveActiveUnslashedBalances(slashedState))
+        .containsExactly(UInt64.THIRTY_TWO_ETH, UInt64.ZERO);
+    assertThat(beaconStateUtil.getEffectiveActiveUnslashedBalances(state))
+        .containsExactly(UInt64.THIRTY_TWO_ETH, UInt64.THIRTY_TWO_ETH);
+  }
 
   @Test
   void getPreviousDutyDependentRoot_genesisStateReturnsFinalizedCheckpointRoot() {

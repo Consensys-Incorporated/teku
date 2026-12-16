@@ -47,6 +47,7 @@ import static tech.pegasys.teku.statetransition.block.BlockImportPerformance.TRA
 import static tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator.BroadcastValidationResult.SUCCESS;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.ValidationResultSubCode.IGNORE_ALREADY_SEEN;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.ValidationResultSubCode.IGNORE_EQUIVOCATION_DETECTED;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -211,6 +212,7 @@ public class BlockManagerTest {
     this.forkChoice =
         new ForkChoice(
             spec,
+            storeTimeProvider(localRecentChainData),
             new InlineEventThread(),
             localRecentChainData,
             forkChoiceNotifier,

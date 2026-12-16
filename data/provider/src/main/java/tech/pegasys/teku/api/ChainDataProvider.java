@@ -68,6 +68,7 @@ import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
+import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.deneb.BeaconBlockBodyDeneb;
 import tech.pegasys.teku.spec.datastructures.execution.versions.capella.Withdrawal;
@@ -912,15 +913,30 @@ public class ChainDataProvider {
               }
               final BlockAndMetaData blockAndMetaData = maybeBlockAndMetadata.get();
               final BeaconBlock block = blockAndMetaData.getData().getBeaconBlock().get();
+              // The genesis block has no parent state to compute rewards on
+              if (block.getSlot().isZero()) {
+                return SafeFuture.completedFuture(Optional.empty());
+              }
 
+              // The pre-state of the block is its parent's post-state, not the state of the
+              // canonical chain, which differs when the block is not canonical. When the parent's
+              // state is not available (e.g. a finalized non-canonical block),
+              // getStateAtSlotExact falls back to the canonical chain, so a state that is not built
+              // on the parent is dropped rather than used to compute wrong rewards.
               return combinedChainDataClient
-                  .getStateAtSlotExact(block.getSlot().decrement())
+                  .getStateAtSlotExact(block.getSlot().decrement(), block.getParentRoot())
                   .thenApply(
                       maybeState ->
-                          maybeState.map(
-                              state ->
-                                  rewardCalculator.getBlockRewardDataAndMetaData(
-                                      blockAndMetaData, state)));
+                          maybeState
+                              .filter(
+                                  state ->
+                                      BeaconBlockHeader.fromState(state)
+                                          .hashTreeRoot()
+                                          .equals(block.getParentRoot()))
+                              .map(
+                                  state ->
+                                      rewardCalculator.getBlockRewardDataAndMetaData(
+                                          blockAndMetaData, state)));
             });
   }
 

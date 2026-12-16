@@ -16,7 +16,7 @@ package tech.pegasys.teku.storage.server;
 public class DatabaseStorageException extends RuntimeException {
   private final boolean unrecoverable;
 
-  private DatabaseStorageException(
+  protected DatabaseStorageException(
       final String message, final boolean unrecoverable, final Throwable cause) {
     super(message, cause);
     this.unrecoverable = unrecoverable;

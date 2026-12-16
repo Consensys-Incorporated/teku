@@ -21,6 +21,7 @@ import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.builder.rest.handlers.GetExecutionPayloadBidRequest;
 import tech.pegasys.teku.builder.rest.handlers.SubmitBuilderPreferencesRequest;
 import tech.pegasys.teku.builder.rest.handlers.SubmitSignedBeaconBlockRequest;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -36,13 +37,16 @@ class OkHttpStakedBuilderClient implements StakedBuilderClient {
   private final SubmitSignedBeaconBlockRequest submitSignedBeaconBlockRequest;
 
   OkHttpStakedBuilderClient(
-      final Spec spec, final HttpUrl baseEndpoint, final OkHttpClient httpClient) {
+      final Spec spec,
+      final HttpUrl baseEndpoint,
+      final OkHttpClient httpClient,
+      final AsyncRunner asyncRunner) {
     this.getExecutionPayloadBidRequest =
-        new GetExecutionPayloadBidRequest(spec, baseEndpoint, httpClient);
+        new GetExecutionPayloadBidRequest(spec, baseEndpoint, httpClient, asyncRunner);
     this.submitBuilderPreferencesRequest =
-        new SubmitBuilderPreferencesRequest(spec, baseEndpoint, httpClient);
+        new SubmitBuilderPreferencesRequest(spec, baseEndpoint, httpClient, asyncRunner);
     this.submitSignedBeaconBlockRequest =
-        new SubmitSignedBeaconBlockRequest(spec, baseEndpoint, httpClient);
+        new SubmitSignedBeaconBlockRequest(spec, baseEndpoint, httpClient, asyncRunner);
   }
 
   @Override

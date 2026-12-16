@@ -7,19 +7,11 @@
 ## Unreleased Changes
 
 ### Breaking Changes
+- `teku slashing-protection import` now rejects interchanges from another network. Set the destination network with `--network`, or with `--genesis-validators-root` (`data.genesis_validators_root` from that network's `GET /eth/v1/beacon/genesis` response) when its root can't be read from the network's genesis or initial state. Without either option, an interchange with a genesis validators root is checked against mainnet, and one without a root is imported as before. `--network` must now come after `import`: `teku --network <NETWORK> slashing-protection import` is rejected.
 
 ### Additions and Improvements
-- The light client server is now enabled by default. Use `--Xlight-client-server-enabled=false` to disable it. [#11811](https://github.com/Consensys-Incorporated/teku/pull/11811)
 
 ### Bug Fixes
-- A valid block is no longer rejected after a peer served a copy of it with an invalid proposer signature. Previously the badly signed copy failed import and marked the block itself as invalid.
-- An attester slashing gossiped again after a slashing of more than 10,000 validators was accepted is now ignored. The set of seen attester slashing indices could not hold all indices of such a slashing.
-- `DataColumnSidecarsByRange` requests with an empty column list now get an empty response, whatever their count.
-- `BlobSidecarsByRoot` requests longer than the spec limit are now rejected before they are read.
-- `admin weak-subjectivity` subcommands no longer reset the recorded data storage mode of an existing database to `prune`.
-- Deleting a key through the key manager API (`DELETE /eth/v1/keystores` or `DELETE /eth/v1/remotekeys`) while its import is still waiting for doppelganger detection now cancels the import and reports the key as `deleted`. Previously the delete reported `not_active` or `not_found`, and the key was activated when detection finished. Importing a key that is already waiting for doppelganger detection now reports `duplicate`.
-- Gloas data column sidecars received over gossip are now rejected when their block is known to be invalid, and ignored when they are from a future slot.
-- Blob and Fulu data column sidecars received over gossip are now rejected when their block's parent is known to be invalid. Previously they were ignored, because an invalid parent is never imported and was treated as not yet seen.
-- Slashing protection import errors for an unsupported interchange format version now show the file's version instead of the `interchange_format` field.
-- Fixed a burst of verified gossip signatures (for example after a late first block of an epoch) overflowing the `beaconchain` task queue, which dropped attestations and could reject block import.
-- Fixed a REST API response header, such as `Eth-Consensus-Version`, being added to the next response on the same connection when it was set after its own request had timed out.
+- The chain head is now recomputed at the start of each slot, once the previous slot's attestations apply and its proposer boost expires. Previously it was only recomputed when attestations were due or a reorging block arrived, so a node that first saw the losing block of an equivocating proposer kept it as head until then. Head events, the head API, forkchoiceUpdated calls and sync committee messages used that block. [#11979](https://github.com/Consensys-Incorporated/teku/issues/11979)
+- The key manager rejects keystore imports with slashing protection from another network, even for new keys. If the beacon node's genesis data is not yet available when a key is imported with slashing protection data, the request returns HTTP 503 and can be retried. [#11862](https://github.com/Consensys-Incorporated/teku/issues/11862)
+- Teku now refuses to start with a configuration error that names the problem when the p2p private key is not a secp256k1 key and a discovery node id has to be derived from it, which is the case with discovery enabled, with `--p2p-enabled=false` on networks that schedule Fulu, and for the bootnode. An ECDSA key previously failed with `IllegalArgumentException: key integer is too large`, and an Ed25519 key was accepted and advertised a node record that did not match the node's peer id. [#11972](https://github.com/Consensys-Incorporated/teku/issues/11972)
