@@ -63,6 +63,9 @@ import tech.pegasys.teku.storage.server.kvstore.schema.SchemaCombined;
 
 public class CombinedKvStoreDao<S extends SchemaCombined>
     implements KvStoreCombinedDao, V4MigratableSourceDao {
+  /** The value of the draining marker: only its presence is read. */
+  private static final Bytes STATE_DIFF_DRAINING_MARKER = Bytes.of(1);
+
   // Persistent data
   private final KvStoreAccessor db;
   private final S schema;
@@ -215,6 +218,28 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
   @MustBeClosed
   public Stream<ColumnEntry<Bytes32, Bytes>> streamStateDiffNodeRefs() {
     return db.stream(schema.getColumnStateDiffNodeRefs());
+  }
+
+  @Override
+  public Optional<ColumnEntry<UInt64, Bytes32>> getStateDiffFinalizedNodeAtOrBefore(
+      final UInt64 slot) {
+    return db.getFloorEntry(schema.getColumnStateDiffFinalizedNodesBySlot(), slot);
+  }
+
+  @Override
+  public Optional<ColumnEntry<UInt64, Bytes32>> getEarliestStateDiffFinalizedNode() {
+    return db.getFirstEntry(schema.getColumnStateDiffFinalizedNodesBySlot());
+  }
+
+  @Override
+  @MustBeClosed
+  public Stream<ColumnEntry<UInt64, Bytes32>> streamStateDiffFinalizedNodesBySlot() {
+    return db.stream(schema.getColumnStateDiffFinalizedNodesBySlot());
+  }
+
+  @Override
+  public boolean isStateDiffDraining() {
+    return db.get(schema.getVariableStateDiffDraining()).isPresent();
   }
 
   @Override
@@ -1063,6 +1088,26 @@ public class CombinedKvStoreDao<S extends SchemaCombined>
       transaction.delete(schema.getColumnStateDiffNodeMeta(), blockRoot);
       transaction.delete(schema.getColumnStateDiffNodePayloads(), blockRoot);
       transaction.delete(schema.getColumnStateDiffNodeRefs(), blockRoot);
+    }
+
+    @Override
+    public void putStateDiffFinalizedNodeBySlot(final UInt64 stateSlot, final Bytes32 blockRoot) {
+      transaction.put(schema.getColumnStateDiffFinalizedNodesBySlot(), stateSlot, blockRoot);
+    }
+
+    @Override
+    public void deleteStateDiffFinalizedNodeBySlot(final UInt64 stateSlot) {
+      transaction.delete(schema.getColumnStateDiffFinalizedNodesBySlot(), stateSlot);
+    }
+
+    @Override
+    public void setStateDiffDraining() {
+      transaction.put(schema.getVariableStateDiffDraining(), STATE_DIFF_DRAINING_MARKER);
+    }
+
+    @Override
+    public void clearStateDiffDraining() {
+      transaction.delete(schema.getVariableStateDiffDraining());
     }
 
     @Override
