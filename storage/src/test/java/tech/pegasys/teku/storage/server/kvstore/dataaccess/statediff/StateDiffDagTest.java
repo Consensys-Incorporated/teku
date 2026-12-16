@@ -74,6 +74,7 @@ import tech.pegasys.teku.storage.server.StateDiffVerificationReport.NodeValuePro
 import tech.pegasys.teku.storage.server.kvstore.KvStoreAccessor;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreAccessor.KvStoreTransaction;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.HotUpdater;
+import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag.ChainLink;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffMetrics.WritePhase;
 import tech.pegasys.teku.storage.server.kvstore.schema.KvStoreColumn;
 
@@ -403,6 +404,11 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
 
     assertThat(dag.reconstructionChain(dao, roots.get(19)))
         .containsExactly(roots.get(19), roots.get(18), roots.get(17), roots.get(16), roots.get(0));
+    update(
+        tx ->
+            assertThat(dag.loadChainPrefix(tx.reader(), roots.get(19)))
+                .extracting(ChainLink::root)
+                .contains(roots.get(17)));
     // The diff base of node 20, node 19, is cached: the previous node and parent are found by
     // metadata alone
     writeEpochs(20, 20);
@@ -831,16 +837,16 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
   }
 
   @Test
-  void flushReadsOnlyTheCountsItChanges() {
+  void flushOfAFinalizationReadsOnlyTheCountsItChanges() {
     useEmptyDb(true);
     final SupernodeNodes nodes = writeSupernodeNodes();
     final Set<Bytes32> anchorHashes = supernodeHashes(nodes.snapshot());
     final Set<Bytes32> otherHashes = supernodeHashes(nodes.otherSnapshot());
-    // The snapshot stays, as a finalized anchor would: the diff and the other snapshot are
-    // deleted, and a snapshot of the second state is written in the transaction. The counts of
-    // the diff's two supernodes change by -1; the one the other snapshot shares with the anchor
-    // changes by 0, released by the other snapshot and referenced by the new one; the anchor's
-    // other two do not change
+    // The snapshot is the anchor and a snapshot of the second state, written in the transaction,
+    // stays hot: the diff and the other snapshot are deleted. The counts of the diff's two
+    // supernodes change by -1; the one the other snapshot shares with the anchor changes by 0,
+    // released by the other snapshot and referenced by the new one; the anchor's other two do not
+    // change
     final Set<Bytes32> changed = supernodeHashes(nodes.diff());
     final Set<Bytes32> netZero = new HashSet<>(otherHashes);
     netZero.removeAll(changed);
@@ -860,8 +866,12 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
           tx.deleteNodeIfStored(cancelled);
           tx.writeNode(hot, nodes.secondState(), epoch(1), epoch(1), List.of(), true);
           assertThat(supernodeHashes(tx, hot)).isEqualTo(otherHashes);
-          tx.deleteNodeIfStored(nodes.diff());
-          tx.deleteNodeIfStored(nodes.otherSnapshot());
+          tx.onAnchorFinalized(
+              nodes.snapshot(),
+              nodes.firstState(),
+              epoch(0),
+              List.of(),
+              FinalizedRetention.anchorAndHotChains(Set.of(hot)));
         });
 
     assertThat(cancelledHashes)
@@ -1034,7 +1044,7 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
 
     // The documented limit: the stored diff is deleted and a new snapshot of its state references
     // the supernode, a net change of 0. Its count is not read (as
-    // flushReadsOnlyTheCountsItChanges pins), so the flush commits and the 0 stays
+    // flushOfAFinalizationReadsOnlyTheCountsItChanges pins), so the flush commits and the 0 stays
     update(
         tx -> {
           tx.deleteNodeIfStored(nodes.diff());
@@ -1180,7 +1190,8 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
       final long diffBasesBefore =
           baseCache(metricsSystem, "hit") + baseCache(metricsSystem, "miss");
 
-      // A delete and a put of one key in one batch: refused
+      // A delete and a put of one key in one batch: refused, for a node write and for a late
+      // anchor node
       assertThatThrownBy(
               () ->
                   transaction.writeNode(
@@ -1192,7 +1203,17 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
                       false))
           .isInstanceOf(IllegalStateException.class)
           .hasMessageContaining(nodes.diff().toHexString());
-      // Refused before any work: no diff base was looked up for the write
+      assertThatThrownBy(
+              () ->
+                  transaction.onAnchorFinalized(
+                      nodes.otherSnapshot(),
+                      nodes.secondState(),
+                      epoch(1),
+                      List.of(nodes.snapshot()),
+                      FinalizedRetention.anchorAndHotChains(Set.of())))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining(nodes.otherSnapshot().toHexString());
+      // Refused before any work: no diff base was looked up for either write
       assertThat(baseCache(metricsSystem, "hit") + baseCache(metricsSystem, "miss"))
           .isEqualTo(diffBasesBefore);
       // The enclosing commit fails: the updater is closed without committing
@@ -1480,6 +1501,18 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
           .hasSizeLessThanOrEqualTo(3);
       assertReconstructs(epoch);
     }
+
+    retain(5, hotAbove(5));
+    assertStoredEpochs(range(4, 20));
+    // Once the anchor passes the next periodic snapshot, the whole older chain goes in one step
+    retain(9, hotAbove(9));
+    assertStoredEpochs(range(8, 20));
+    retain(13, hotAbove(13));
+    assertStoredEpochs(range(12, 20));
+    for (int epoch = 12; epoch <= 20; epoch++) {
+      assertThat(dag.reconstructionChain(dao, roots.get(epoch))).hasSizeLessThanOrEqualTo(3);
+      assertReconstructs(epoch);
+    }
   }
 
   @Test
@@ -1594,12 +1627,17 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
       final StateDiffDagTransaction transaction = dag.begin(dao, updater);
       transaction.writeNode(
           roots.get(1), states.get(1), epoch(1), epoch(1), ancestorsBefore(1), false);
-      // The transaction fails before it is committed: it writes a node it has deleted
+      // The transaction fails before it is committed: its finalization would write a node it has
+      // deleted
       transaction.deleteNodeIfStored(roots.get(0));
       assertThatThrownBy(
               () ->
-                  transaction.writeNode(
-                      roots.get(0), states.get(0), epoch(0), epoch(0), List.of(), false))
+                  transaction.onAnchorFinalized(
+                      roots.get(0),
+                      states.get(0),
+                      epoch(0),
+                      List.of(),
+                      FinalizedRetention.anchorAndHotChains(Set.of())))
           .isInstanceOf(IllegalStateException.class);
     }
 
@@ -1742,6 +1780,16 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
               () ->
                   transaction.writeNode(
                       dataStructureUtil.randomBytes32(), states.get(0), "0..0", 0, List.of(), true))
+          .isInstanceOf(IllegalStateException.class);
+      // Prune retention would change nothing here, so only the check at the entry can refuse it
+      assertThatThrownBy(
+              () ->
+                  transaction.onAnchorFinalized(
+                      roots.get(0),
+                      states.get(0),
+                      epoch(0),
+                      List.of(),
+                      FinalizedRetention.anchorAndHotChains(Set.of())))
           .isInstanceOf(IllegalStateException.class);
       updater.commit();
 
@@ -2400,6 +2448,7 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
         .containsExactly(
             new NodeValueProblem(nodes.diff(), NodeValueProblem.Kind.PAYLOAD_WITHOUT_METADATA),
             new NodeValueProblem(nodes.diff(), NodeValueProblem.Kind.REFS_WITHOUT_METADATA));
+    assertThat(report.indexProblems()).isEmpty();
     assertThat(report.hasProblems()).isTrue();
     // The counts the leftover holds stay: each of its supernodes is counted once more than the
     // stored nodes referencing it. Every other count equals its recount, so none is below it
@@ -2442,6 +2491,7 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
   private static void assertOnlyNodeValueProblems(
       final StateDiffVerificationReport report, final NodeValueProblem... expected) {
     assertThat(report.nodeValueProblems()).describedAs("%s", report).containsExactly(expected);
+    assertThat(report.indexProblems()).isEmpty();
     assertThat(report.hasProblems()).isTrue();
   }
 

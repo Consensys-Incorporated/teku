@@ -28,6 +28,7 @@ import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
@@ -88,7 +89,7 @@ abstract class AbstractStateDiffDagTest {
   /** Every label of the node and supernode counters, with its value. */
   Map<String, Long> nodeAndSupernodeMetrics() {
     final Map<String, Long> values = new HashMap<>();
-    for (final String state : List.of("written", "deleted")) {
+    for (final String state : List.of("written", "deleted", "anchor_created_late")) {
       values.put("nodes " + state, nodeCount(state));
     }
     for (final String op : List.of("inserted", "incremented", "deleted")) {
@@ -179,7 +180,10 @@ abstract class AbstractStateDiffDagTest {
     assertNoProblemBesideRefCountMismatches(report);
   }
 
-  /** Asserts that {@code report} has no problem, its reference count mismatches aside. */
+  /**
+   * Asserts that {@code report} has no problem, its reference count mismatches and draining marker
+   * aside.
+   */
   static void assertNoProblemBesideRefCountMismatches(final StateDiffVerificationReport report) {
     assertThat(
             List.of(
@@ -188,7 +192,8 @@ abstract class AbstractStateDiffDagTest {
                 report.supernodeHashMismatches(),
                 report.nodesWithMissingParent(),
                 report.corruptNodes(),
-                report.nodeValueProblems()))
+                report.nodeValueProblems(),
+                report.indexProblems()))
         .describedAs("%s", report)
         .allSatisfy(problems -> assertThat(problems).isEmpty());
   }
@@ -210,13 +215,15 @@ abstract class AbstractStateDiffDagTest {
 
   /**
    * Checks the stored nodes and supernodes with {@link StateDiffDag#verify}: reference counts,
-   * supernode content, parent pointers and the three values of every node. Its anchor
-   * reconstruction is not asserted: most tests store no finalized checkpoint.
+   * supernode content, parent pointers, the three values of every node, the slot index and the
+   * draining marker. Its anchor reconstruction is not asserted: most tests store no finalized
+   * checkpoint.
    */
   void assertDagConsistent() {
     final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
     assertThat(report.refCountMismatches()).describedAs("%s", report).isEmpty();
     assertNoProblemBesideRefCountMismatches(report);
+    assertThat(report.draining()).describedAs("%s", report).isFalse();
   }
 
   void setFinalizedCheckpoint(final int epoch) {
@@ -292,11 +299,57 @@ abstract class AbstractStateDiffDagTest {
     return result;
   }
 
+  /**
+   * Moves the anchor to {@code anchorEpoch} in prune mode, the roots of {@code hotEpochs} staying
+   * hot, then checks that the anchor's chain is stored and the DAG consistent.
+   */
+  void retain(final int anchorEpoch, final Set<Integer> hotEpochs) {
+    finalizeAnchor(anchorEpoch, FinalizedRetention.anchorAndHotChains(rootsOf(hotEpochs)));
+  }
+
+  void finalizeAnchor(final int anchorEpoch, final FinalizedRetention retention) {
+    update(
+        tx ->
+            tx.onAnchorFinalized(
+                roots.get(anchorEpoch),
+                states.get(anchorEpoch),
+                epoch(anchorEpoch),
+                ancestorsBefore(anchorEpoch),
+                retention));
+    for (final Bytes32 root : dag.reconstructionChain(dao, roots.get(anchorEpoch))) {
+      assertThat(isStored(root)).isTrue();
+    }
+    assertDagConsistent();
+  }
+
+  /** The epochs of the chain above {@code epoch}, whose nodes stay hot. */
+  Set<Integer> hotAbove(final int epoch) {
+    return range(epoch + 1, roots.size() - 1);
+  }
+
+  Set<Bytes32> rootsOf(final Set<Integer> epochs) {
+    return epochs.stream().map(roots::get).collect(Collectors.toSet());
+  }
+
   /** The roots of the stored nodes, those with metadata. */
   Set<Bytes32> storedNodeRoots() {
     try (final Stream<ColumnEntry<Bytes32, Bytes>> nodes = dao.streamStateDiffNodeMeta()) {
       return nodes.map(ColumnEntry::getKey).collect(Collectors.toSet());
     }
+  }
+
+  void assertStoredEpochs(final Set<Integer> expected) {
+    final Set<Integer> stored = new HashSet<>();
+    for (int epoch = 0; epoch < roots.size(); epoch++) {
+      if (isStored(roots.get(epoch))) {
+        stored.add(epoch);
+      }
+    }
+    assertThat(stored).isEqualTo(expected);
+  }
+
+  static Set<Integer> range(final int from, final int to) {
+    return IntStream.rangeClosed(from, to).boxed().collect(Collectors.toCollection(HashSet::new));
   }
 
   void update(final Consumer<StateDiffDagTransaction> action) {
