@@ -10,6 +10,7 @@
 - `teku slashing-protection import` now rejects interchanges from another network. Set the destination network with `--network`, or with `--genesis-validators-root` (`data.genesis_validators_root` from that network's `GET /eth/v1/beacon/genesis` response) when its root can't be read from the network's genesis or initial state. Without either option, an interchange with a genesis validators root is checked against mainnet, and one without a root is imported as before. `--network` must now come after `import`: `teku --network <NETWORK> slashing-protection import` is rejected.
 
 ### Additions and Improvements
+ - Scheduled the Gloas fork for MAINNET at epoch 505600 (26 Jan 2027, 14:40:23 UTC), raising the gas limit to 200M at the fork epoch. [#11991](https://github.com/Consensys-Incorporated/teku/issues/11991)
 
 ### Bug Fixes
 - The chain head is now recomputed at the start of each slot, once the previous slot's attestations apply and its proposer boost expires. Previously it was only recomputed when attestations were due or a reorging block arrived, so a node that first saw the losing block of an equivocating proposer kept it as head until then. Head events, the head API, forkchoiceUpdated calls and sync committee messages used that block. [#11979](https://github.com/Consensys-Incorporated/teku/issues/11979)
