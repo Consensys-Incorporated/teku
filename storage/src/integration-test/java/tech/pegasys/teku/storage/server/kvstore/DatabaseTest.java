@@ -29,12 +29,8 @@ import static tech.pegasys.teku.spec.config.SpecConfig.GENESIS_SLOT;
 import static tech.pegasys.teku.storage.store.StoreAssertions.assertStoresMatch;
 
 import com.google.common.collect.Streams;
-import com.google.common.io.MoreFiles;
-import com.google.common.io.RecursiveDeleteOption;
 import com.google.errorprone.annotations.MustBeClosed;
-import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -56,13 +52,10 @@ import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.metrics.noop.NoOpMetricsSystem;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestTemplate;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import tech.pegasys.teku.bls.BLSKeyGenerator;
-import tech.pegasys.teku.bls.BLSKeyPair;
 import tech.pegasys.teku.dataproviders.lookup.BlockProvider;
 import tech.pegasys.teku.dataproviders.lookup.StateAndBlockSummaryProvider;
 import tech.pegasys.teku.ethereum.pow.api.DepositTreeSnapshot;
@@ -75,7 +68,6 @@ import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.kzg.KZGProof;
-import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
@@ -103,7 +95,6 @@ import tech.pegasys.teku.spec.datastructures.util.SlotAndBlockRootAndBlobIndex;
 import tech.pegasys.teku.spec.executionlayer.PayloadStatus;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.generator.ChainBuilder.BlockOptions;
-import tech.pegasys.teku.spec.generator.ChainProperties;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.storage.api.FinalizedChainData;
 import tech.pegasys.teku.storage.api.GloasForkChoiceRebuildData;
@@ -113,11 +104,8 @@ import tech.pegasys.teku.storage.api.StoredBlockMetadata;
 import tech.pegasys.teku.storage.api.StoredLightClientUpdate;
 import tech.pegasys.teku.storage.api.WeakSubjectivityUpdate;
 import tech.pegasys.teku.storage.archive.BlobSidecarsArchiver;
-import tech.pegasys.teku.storage.archive.filesystem.FileSystemBlobSidecarsArchiver;
 import tech.pegasys.teku.storage.client.ChainUpdater;
-import tech.pegasys.teku.storage.client.RecentChainData;
 import tech.pegasys.teku.storage.server.ChainStorage;
-import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.DatabaseContext;
 import tech.pegasys.teku.storage.server.ShuttingDownException;
 import tech.pegasys.teku.storage.server.StateStorageMode;
@@ -125,7 +113,6 @@ import tech.pegasys.teku.storage.server.TestDatabaseContext;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.FinalizedUpdater;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.HotUpdater;
 import tech.pegasys.teku.storage.server.pruner.DataColumnSidecarPruner;
-import tech.pegasys.teku.storage.storageSystem.StorageSystem;
 import tech.pegasys.teku.storage.store.StoreAssertions;
 import tech.pegasys.teku.storage.store.StoreBuilder;
 import tech.pegasys.teku.storage.store.StoreConfig;
@@ -134,84 +121,8 @@ import tech.pegasys.teku.storage.store.UpdatableStore.StoreTransaction;
 
 @TestDatabaseContext
 @Execution(ExecutionMode.CONCURRENT)
-public class DatabaseTest {
+public class DatabaseTest extends AbstractDatabaseTest {
   private static final Logger LOG = LogManager.getLogger();
-  private static final List<BLSKeyPair> VALIDATOR_KEYS = BLSKeyGenerator.generateKeyPairs(3);
-
-  protected Spec spec;
-  DataStructureUtil dataStructureUtil;
-  private ChainBuilder chainBuilder;
-  private ChainProperties chainProperties;
-  private final List<File> tmpDirectories = new ArrayList<>();
-  private final UInt64 genesisTime = UInt64.valueOf(100);
-  private AnchorPoint genesisAnchor;
-  private SignedBlockAndState genesisBlockAndState;
-  private SignedBlockAndState checkpoint1BlockAndState;
-  private SignedBlockAndState checkpoint2BlockAndState;
-  private SignedBlockAndState checkpoint3BlockAndState;
-  private Checkpoint genesisCheckpoint;
-  private Checkpoint checkpoint1;
-  private Checkpoint checkpoint2;
-  private Checkpoint checkpoint3;
-  private StateStorageMode storageMode;
-  private StorageSystem storageSystem;
-  private Database database;
-  private FileSystemBlobSidecarsArchiver blobSidecarsArchiver;
-  private RecentChainData recentChainData;
-  private UpdatableStore store;
-  private final List<StorageSystem> storageSystems = new ArrayList<>();
-
-  @BeforeEach
-  public void setup(final DatabaseContext context) throws IOException {
-    setupWithSpec(TestSpecFactory.createMinimalDeneb());
-  }
-
-  private void setupWithSpec(final Spec spec) throws IOException {
-    setupWithSpec(spec, VALIDATOR_KEYS);
-  }
-
-  private void setupWithSpec(final Spec spec, final List<BLSKeyPair> validatorKeys)
-      throws IOException {
-    this.spec = spec;
-    this.dataStructureUtil = new DataStructureUtil(spec);
-    this.chainBuilder = ChainBuilder.create(spec, validatorKeys);
-    this.chainProperties = new ChainProperties(spec);
-    final Path blobsArchive = Files.createTempDirectory("blobs");
-    tmpDirectories.add(blobsArchive.toFile());
-    this.blobSidecarsArchiver = new FileSystemBlobSidecarsArchiver(spec, blobsArchive);
-    genesisBlockAndState = chainBuilder.generateGenesis(genesisTime, true);
-    genesisCheckpoint = getCheckpointForBlock(genesisBlockAndState.getBlock());
-    genesisAnchor = AnchorPoint.fromGenesisState(spec, genesisBlockAndState.getState());
-  }
-
-  private void initialize(final DatabaseContext context, final StateStorageMode storageMode)
-      throws IOException {
-    final StoreConfig config = StoreConfig.builder().stateCacheSize(32).build();
-    createStorageSystem(context, storageMode, config, false);
-
-    // Initialize genesis store
-    initGenesis();
-  }
-
-  private void initialize(final DatabaseContext context) throws IOException {
-    initialize(context, StateStorageMode.ARCHIVE);
-  }
-
-  @AfterEach
-  public void reset() throws Exception {
-    for (StorageSystem storageSystem : storageSystems) {
-      storageSystem.close();
-    }
-    for (File tmpDirectory : tmpDirectories) {
-      MoreFiles.deleteRecursively(tmpDirectory.toPath(), RecursiveDeleteOption.ALLOW_INSECURE);
-    }
-    tmpDirectories.clear();
-  }
-
-  private void restartStorage() {
-    final StorageSystem storage = storageSystem.restarted(storageMode);
-    setDefaultStorage(storage);
-  }
 
   @TestTemplate
   public void createMemoryStoreFromEmptyDatabase(final DatabaseContext context) throws IOException {
@@ -1237,10 +1148,6 @@ public class DatabaseTest {
 
     // Verify envelope was removed
     assertThat(database.getBlindedExecutionPayloadEnvelope(blockAndState.getRoot())).isEmpty();
-  }
-
-  private void commit(final StoreTransaction transaction) {
-    assertThat(transaction.commit()).isCompleted();
   }
 
   private StoredBlockMetadata getHotBlockMetadata(final SignedBlockAndState blockAndState) {
@@ -4413,28 +4320,6 @@ public class DatabaseTest {
         block -> assertThat(database.getBlobSidecarKeys(block.getSlotAndBlockRoot())).isEmpty());
   }
 
-  private void addBlocks(final SignedBlockAndState... blocks) {
-    addBlocks(Arrays.asList(blocks));
-  }
-
-  private void addBlocks(final List<SignedBlockAndState> blocks) {
-    addBlocksAndBlobSidecars(blocks, List.of());
-  }
-
-  private void addBlocksAndBlobSidecars(
-      final List<SignedBlockAndState> blocks, final List<BlobSidecar> blobSidecars) {
-    final StoreTransaction transaction = recentChainData.startStoreTransaction();
-    for (SignedBlockAndState block : blocks) {
-      transaction.putBlockAndState(
-          block,
-          blobSidecars.stream()
-              .filter(blobSidecar -> blobSidecar.getBlockRoot().equals(block.getRoot()))
-              .toList(),
-          spec.calculateBlockCheckpoints(block.getState()));
-    }
-    commit(transaction);
-  }
-
   private void add(final Collection<SignedBlockAndState> blocks) {
     add(blocks, List.of());
   }
@@ -4464,87 +4349,9 @@ public class DatabaseTest {
                     spec.calculateBlockCheckpoints(blockAndState.getState())));
   }
 
-  private void justifyAndFinalizeEpoch(final UInt64 epoch, final SignedBlockAndState block) {
-    StoreTransaction tx = recentChainData.startStoreTransaction();
-    justifyAndFinalizeEpoch(epoch, block, tx);
-    assertThat(tx.commit()).isCompleted();
-  }
-
-  private void justifyAndFinalizeEpoch(
-      final UInt64 epoch, final SignedBlockAndState block, final StoreTransaction tx) {
-    justifyEpoch(epoch, block, tx);
-    finalizeEpoch(epoch, block, tx);
-  }
-
-  private void finalizeEpoch(
-      final UInt64 epoch, final SignedBlockAndState block, final StoreTransaction transaction) {
-    final Checkpoint checkpoint = new Checkpoint(epoch, block.getRoot());
-    transaction.setFinalizedCheckpoint(checkpoint, false);
-  }
-
-  private void justifyEpoch(
-      final UInt64 epoch, final SignedBlockAndState block, final StoreTransaction transaction) {
-    final Checkpoint checkpoint = new Checkpoint(epoch, block.getRoot());
-    transaction.setJustifiedCheckpoint(checkpoint);
-  }
-
-  private Checkpoint getCheckpointForBlock(final SignedBeaconBlock block) {
-    final UInt64 blockEpoch = spec.computeEpochAtSlot(block.getSlot());
-    final UInt64 blockEpochBoundary = spec.computeStartSlotAtEpoch(blockEpoch);
-    final UInt64 checkpointEpoch =
-        equivalentLongs(block.getSlot(), blockEpochBoundary) ? blockEpoch : blockEpoch.plus(ONE);
-    return new Checkpoint(checkpointEpoch, block.getMessage().hashTreeRoot());
-  }
-
-  private boolean equivalentLongs(final UInt64 valA, final UInt64 valB) {
-    return valA.compareTo(valB) == 0;
-  }
-
-  private void initGenesis() {
-    recentChainData.initializeFromGenesis(genesisBlockAndState.getState(), UInt64.ZERO);
-    store = recentChainData.getStore();
-  }
-
   private void initFromAnchor(final AnchorPoint anchor) {
     recentChainData.initializeFromAnchorPoint(anchor, UInt64.ZERO);
     store = recentChainData.getStore();
-  }
-
-  private void generateCheckpoints() {
-    while (chainBuilder.getLatestEpoch().longValue() < 3) {
-      chainBuilder.generateNextBlock();
-    }
-
-    checkpoint1BlockAndState = chainBuilder.getLatestBlockAndStateAtEpochBoundary(1);
-    checkpoint1 = chainBuilder.getCurrentCheckpointForEpoch(1);
-    checkpoint2BlockAndState = chainBuilder.getLatestBlockAndStateAtEpochBoundary(2);
-    checkpoint2 = chainBuilder.getCurrentCheckpointForEpoch(2);
-    checkpoint3BlockAndState = chainBuilder.getLatestBlockAndStateAtEpochBoundary(3);
-    checkpoint3 = chainBuilder.getCurrentCheckpointForEpoch(3);
-  }
-
-  private UpdatableStore recreateStore() {
-    restartStorage();
-    return storageSystem.recentChainData().getStore();
-  }
-
-  private void createStorageSystem(
-      final DatabaseContext context,
-      final StateStorageMode storageMode,
-      final StoreConfig storeConfig,
-      final boolean storeNonCanonicalBlocks)
-      throws IOException {
-    this.storageMode = storageMode;
-    if (context.isInMemoryStorage()) {
-      setDefaultStorage(
-          context.createInMemoryStorage(spec, storageMode, storeConfig, storeNonCanonicalBlocks));
-    } else {
-      final Path tmpDir = Files.createTempDirectory("storageTest");
-      tmpDirectories.add(tmpDir.toFile());
-      setDefaultStorage(
-          context.createFileBasedStorage(
-              spec, tmpDir, storageMode, storeConfig, storeNonCanonicalBlocks));
-    }
   }
 
   @TestTemplate
@@ -4668,13 +4475,6 @@ public class DatabaseTest {
       return updates.collect(
           toMap(Map.Entry::getKey, Map.Entry::getValue, (a, b) -> a, TreeMap::new));
     }
-  }
-
-  private void setDefaultStorage(final StorageSystem storageSystem) {
-    this.storageSystem = storageSystem;
-    database = storageSystem.database();
-    recentChainData = storageSystem.recentChainData();
-    storageSystems.add(storageSystem);
   }
 
   private void assertBlobSidecarKeys(
