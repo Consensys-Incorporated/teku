@@ -95,13 +95,33 @@ class ForkChoiceModelGloas implements ForkChoiceModel {
     // number/hash stored on the new base/EMPTY nodes are inherited from the resolved parent, while
     // this block's own payload block number/hash are only attached later by onExecutionPayload(...)
     // when the FULL node is created.
-    final ForkChoiceNode baseNode = ForkChoiceNode.createBase(blockRoot);
     final Optional<ProtoNode> parentProtoNode =
         resolveParentNode(
             protoArray,
             blockNodeIndex,
             parentRoot,
             maybeExecutionBlockHash.orElse(ProtoNode.NO_EXECUTION_BLOCK_HASH));
+    addBlockNodes(
+        protoArray,
+        blockNodeIndex,
+        blockSlot,
+        blockRoot,
+        parentRoot,
+        stateRoot,
+        checkpoints,
+        parentProtoNode);
+  }
+
+  private void addBlockNodes(
+      final ProtoArray protoArray,
+      final BlockNodeVariantsIndex blockNodeIndex,
+      final UInt64 blockSlot,
+      final Bytes32 blockRoot,
+      final Bytes32 parentRoot,
+      final Bytes32 stateRoot,
+      final BlockCheckpoints checkpoints,
+      final Optional<ProtoNode> parentProtoNode) {
+    final ForkChoiceNode baseNode = ForkChoiceNode.createBase(blockRoot);
     final UInt64 executionBlockNumber =
         parentProtoNode
             .map(ProtoNode::getExecutionBlockNumber)
@@ -330,31 +350,58 @@ class ForkChoiceModelGloas implements ForkChoiceModel {
       final boolean optimisticallyProcessed) {
     // Recovery replays the same modified on_block logic as live import so the EMPTY/FULL layout
     // matches the Gloas store model after restart.
-    final Optional<Bytes32> parentBlockHash =
-        block
-            .getGloasForkChoiceRebuildData()
-            .map(GloasForkChoiceRebuildData::payloadParentBlockHash);
-    final Optional<UInt64> executionBlockNumber =
-        block
-            .getExecutionBlockNumber()
-            .or(
-                () ->
-                    blockNodeIndex
-                        .getBaseNode(block.getParentRoot())
-                        .flatMap(protoArray::getNode)
-                        .map(ProtoNode::getExecutionBlockNumber));
-    processBlock(
-        protoArray,
-        blockNodeIndex,
-        block.getBlockSlot(),
-        block.getBlockRoot(),
-        block.getParentRoot(),
-        block.getStateRoot(),
-        block.getCheckpointEpochs().orElseThrow(),
-        executionBlockNumber,
-        parentBlockHash,
-        block.getExecutionGasLimit(),
-        optimisticallyProcessed);
+    if (protoArray.getTotalTrackedNodeCount() > 0
+        && blockNodeIndex
+            .getBaseNode(block.getParentRoot())
+            .flatMap(protoArray::getNode)
+            .isEmpty()) {
+      // A hot block whose parent is not in the database. This is left behind when fork choice
+      // dropped the block after the execution layer invalidated a payload it builds on, and
+      // finality then pruned its parent. Rebuild it without a parent, as the pre-Gloas rebuild
+      // does: it can't become head because it doesn't descend from the justified checkpoint, and
+      // finalization prunes it once the finalized slot passes it.
+      LOG.info(
+          "Hot block {} at slot {} has no parent {} in the database, adding it to fork choice"
+              + " without one until finalization prunes it",
+          block.getBlockRoot(),
+          block.getBlockSlot(),
+          block.getParentRoot());
+      addBlockNodes(
+          protoArray,
+          blockNodeIndex,
+          block.getBlockSlot(),
+          block.getBlockRoot(),
+          block.getParentRoot(),
+          block.getStateRoot(),
+          block.getCheckpointEpochs().orElseThrow(),
+          Optional.empty());
+    } else {
+      final Optional<Bytes32> parentBlockHash =
+          block
+              .getGloasForkChoiceRebuildData()
+              .map(GloasForkChoiceRebuildData::payloadParentBlockHash);
+      final Optional<UInt64> executionBlockNumber =
+          block
+              .getExecutionBlockNumber()
+              .or(
+                  () ->
+                      blockNodeIndex
+                          .getBaseNode(block.getParentRoot())
+                          .flatMap(protoArray::getNode)
+                          .map(ProtoNode::getExecutionBlockNumber));
+      processBlock(
+          protoArray,
+          blockNodeIndex,
+          block.getBlockSlot(),
+          block.getBlockRoot(),
+          block.getParentRoot(),
+          block.getStateRoot(),
+          block.getCheckpointEpochs().orElseThrow(),
+          executionBlockNumber,
+          parentBlockHash,
+          block.getExecutionGasLimit(),
+          optimisticallyProcessed);
+    }
     block
         .getGloasForkChoiceRebuildData()
         .flatMap(this::getFullNodeRebuildPayload)

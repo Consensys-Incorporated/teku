@@ -17,6 +17,7 @@ import java.util.Optional;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
+import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.networking.eth2.gossip.LightClientUpdateGossipManager;
 import tech.pegasys.teku.networking.eth2.gossip.SignedContributionAndProofGossipManager;
 import tech.pegasys.teku.networking.eth2.gossip.SyncCommitteeMessageGossipManager;
@@ -63,6 +64,7 @@ public class GossipForkSubscriptionsAltair extends GossipForkSubscriptionsPhase0
   public GossipForkSubscriptionsAltair(
       final Fork fork,
       final Spec spec,
+      final TimeProvider timeProvider,
       final AsyncRunner asyncRunner,
       final MetricsSystem metricsSystem,
       final DiscoveryNetwork<?> discoveryNetwork,
@@ -86,6 +88,7 @@ public class GossipForkSubscriptionsAltair extends GossipForkSubscriptionsPhase0
     super(
         fork,
         spec,
+        timeProvider,
         asyncRunner,
         metricsSystem,
         discoveryNetwork,

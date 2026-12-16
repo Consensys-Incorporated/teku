@@ -70,8 +70,10 @@ class BlockTimelinessTracker {
 
   BlockTimeliness computeBlockTimeliness(final SignedBeaconBlock block, final UInt64 timeMillis) {
     final UInt64 genesisTimeMillis = genesisTimeMillisSupplier.get();
+    // An early production tick can allow import before the block's slot starts.
+    // Classify these observations at slot start, not as a block from another slot.
     final UInt64 computedSlot =
-        spec.getCurrentSlot(timeMillis.dividedBy(1000), genesisTimeMillis.dividedBy(1000));
+        spec.getCurrentSlotFromTimeMillis(timeMillis, genesisTimeMillis).max(block.getSlot());
     final Bytes32 root = block.getRoot();
     if (computedSlot.isGreaterThan(block.getMessage().getSlot())) {
       LOG.debug(

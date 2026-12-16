@@ -30,6 +30,7 @@ import static tech.pegasys.teku.statetransition.util.RPCFetchDelayProvider.DEFAU
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Throwables;
+import io.libp2p.core.crypto.PrivKey;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import java.io.IOException;
 import java.net.BindException;
@@ -112,6 +113,9 @@ import tech.pegasys.teku.networking.eth2.mock.NoOpEth2P2PNetwork;
 import tech.pegasys.teku.networking.eth2.peers.DataColumnPeerManagerImpl;
 import tech.pegasys.teku.networking.eth2.peers.MetadataDasPeerCustodyTracker;
 import tech.pegasys.teku.networking.p2p.discovery.DiscoveryConfig;
+import tech.pegasys.teku.networking.p2p.discovery.discv5.DiscV5Service;
+import tech.pegasys.teku.networking.p2p.discovery.discv5.SecretKeyParser;
+import tech.pegasys.teku.networking.p2p.libp2p.LibP2PPrivateKeyLoader;
 import tech.pegasys.teku.networks.Eth2NetworkConfiguration;
 import tech.pegasys.teku.networks.StateBoostrapConfig;
 import tech.pegasys.teku.service.serviceutils.Service;
@@ -1094,6 +1098,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
       final DefaultExecutionPayloadManager executionPayloadManager =
           new DefaultExecutionPayloadManager(
               spec,
+              timeProvider,
               beaconAsyncRunner,
               executionPayloadGossipValidator,
               forkChoice,
@@ -1499,7 +1504,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
 
   protected void initGossipValidationHelper() {
     LOG.debug("BeaconChainController.initGossipValidationHelper()");
-    gossipValidationHelper = new GossipValidationHelper(spec, recentChainData, metricsSystem);
+    gossipValidationHelper =
+        new GossipValidationHelper(spec, timeProvider, recentChainData, metricsSystem);
   }
 
   protected void initPerformanceTracker() {
@@ -1792,6 +1798,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
     forkChoice =
         new ForkChoice(
             spec,
+            timeProvider,
             forkChoiceExecutor,
             recentChainData,
             forkChoiceNotifier,
@@ -2164,6 +2171,11 @@ public class BeaconChainController extends Service implements BeaconChainControl
     LOG.debug("BeaconChainController.initP2PNetwork()");
     if (!beaconConfig.p2pConfig().getNetworkConfig().isEnabled()) {
       this.p2pNetwork = new NoOpEth2P2PNetwork(spec);
+      if (spec.isMilestoneSupported(SpecMilestone.FULU)) {
+        // Custody is computed from the node id. Derive it from the p2p private key, the same way
+        // discovery does, so the node keeps the custody columns it has when p2p is enabled.
+        this.nodeId = computeNodeIdFromP2pPrivateKey();
+      }
       return;
     }
 
@@ -2331,6 +2343,15 @@ public class BeaconChainController extends Service implements BeaconChainControl
                 () ->
                     new InvalidConfigurationException(
                         "Failed to get NodeId from Discovery System"));
+  }
+
+  private UInt256 computeNodeIdFromP2pPrivateKey() {
+    final PrivKey privateKey =
+        new LibP2PPrivateKeyLoader(
+                keyValueStore, beaconConfig.p2pConfig().getNetworkConfig().getPrivateKeySource())
+            .get();
+    return UInt256.fromBytes(
+        DiscV5Service.computeNodeId(SecretKeyParser.toDiscoveryPrivateKey(privateKey)));
   }
 
   private void publishLightClientUpdate(

@@ -186,6 +186,21 @@ class DiscV5ServiceTest {
     assertThat(enr.getTcp6Address().map(InetSocketAddress::getPort)).contains(9101);
   }
 
+  @Test
+  void computeNodeId_shouldMatchLocalNodeRecordNodeId() {
+    final Bytes privateKey =
+        Bytes.wrap(KeyKt.generateKeyPair(KeyType.SECP256K1).component1().raw());
+    final DiscV5Service service =
+        createService(
+            DiscoveryConfig.builder().listenUdpPort(9000).build(),
+            NetworkConfig.builder().build(),
+            new CapturingDiscoverySystemBuilder(),
+            privateKey);
+
+    assertThat(DiscV5Service.computeNodeId(privateKey))
+        .isEqualTo(service.getNodeId().orElseThrow());
+  }
+
   private static NodeRecord localNodeRecord(final DiscV5Service service) {
     return NodeRecordFactory.DEFAULT.fromEnr(service.getEnr().orElseThrow());
   }
