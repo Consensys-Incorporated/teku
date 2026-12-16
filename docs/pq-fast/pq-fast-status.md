@@ -1,13 +1,13 @@
-# PQ fast path status (2026-12-15)
+# PQ fast path status (2026-12-16)
 
 The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
 **Where it stands**
 
 - Branch `pq-fast-yolo` on master `2e9ff22110`, moved to orb-devnet-0's spec on 2026-12-15 (below). Phases A–L are done: a PQ spec has every PQ container, and its own state helpers, epoch processing and block processing pass every PQ `epoch_processing`, `operations`, `sanity`, `finality` and `rewards` vector. Tests build the spec's PQ genesis and chains of XMSS-signed blocks that finalize. PQ's fork choice passes the PQ `fork_choice` vectors but two that need a check Teku lacks on Gloas too. Single attestations pass the PQ `gossip_beacon_attestation` vectors, and a PQ node keeps them unaggregated and packs blocks by the validator guide. Block production builds PQ bodies with a VRF reveal, split attester slashings and a self-built bid. A validator client on a PQ network derives XMSS keys and VRF trees from its BLS keys, finds its validators by XMSS key, and attests, proposes and votes in the PTC with XMSS, each signature at a new leaf. A PQ node gossips only PQ's topics, with every attestation on one subnet, serves `MetaData` v4, checks XMSS signatures on gossip and in backfill, and passes the PQ networking vectors. One PQ node finalizes and restarts on its stored leaf counters, two nodes with half the validators each finalize together, and the Beacon API serves PQ's validators, headers, slashings, attestations, rewards and events. Two Teku nodes under Kurtosis, from a genesis Teku writes, finalize too. [pq-devnet-runbook.md](pq-devnet-runbook.md) says how to run them.
-- 73 of 73 version-1 plan entries are done (A1–A9, B1–B5, C1–C5, D1–D9, E1–E7, F1–F8, G1–G4, H1–H3, I1–I3, J1–J5, K1–K4, L1–L5, M1–M6). M4's Prysm half waits for Prysm on `pq-orbit`'s pin. Phase U (live upgrade) has 10 more entries and phase O (deferred) has 7. This page counted 5 too many from phase D until F8.
+- 73 of 73 version-1 plan entries are done (A1–A9, B1–B5, C1–C5, D1–D9, E1–E7, F1–F8, G1–G4, H1–H3, I1–I3, J1–J5, K1–K4, L1–L5, M1–M6). For orb-devnet-0 it has also done U3 (FOCIL out of Heze), O1 (ERC-8519 keystores) and O8 (telemetry) of the plan's later entries; phase U (live upgrade) has 9 more and phase O (deferred) 6. This page counted 5 too many from phase D until F8.
 - Spec pin: consensus-specs `pq-orbit` at `eda0e51e` (orb-devnet-0's tentative pin), `lean-pq` 0.24.0-beta.1 (160-bit leanXMSS). Until 2026-12-15 it was `60cdd0746` with `lean-pq` 0.23.0-beta.3.
-- Other clients: Prysm's `orb-devnet-0` and Lodestar's `nflaig/orb-devnet-0-impl` implement `pq-orbit` at `03107a1c5`, which differs from this pin only in the orbit signature cap (256, not 128) and docs. Teku and Lodestar finalize together; Prysm forks at genesis on a Prysm hashing bug ("Interop" below).
+- Other clients: Lodestar's `nflaig/orb-devnet-0-impl` implements `pq-orbit` at `03107a1c5`, which differs from this pin only in the orbit signature cap (256, not 128) and docs, and Teku and Lodestar finalize together. Prysm's `orb-devnet-0` has been updated since 2026-12-15. This branch at `20abf3f027` was tested on 2026-12-16 and is fully compliant ("Interop" below).
 - Telemetry: `--telemetry-events` exports pq-measurement-spec's `cl`, `cl-ptc`, `cl-attestation` and `orbit` profiles, checked live with the spec's own validators ("Telemetry" below).
 
 **Moved to orb-devnet-0's spec (2026-12-15)**
@@ -25,7 +25,7 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
 **Interop**
 
-- Teku + Prysm (`orb-devnet-0`, `d87cd43a37`), 32 validators each from one mnemonic, geth `hegota-devnet-0`, mainnet preset: both clients read Teku's genesis to the same validators root, and peer; Prysm rewrites the genesis header's body root, the only field in which their states differ. They fork at genesis: Prysm hashes the PQ block body's `randao_reveal` as one `ByteVector[1320]` (`hh.PutBytes` in `BeaconBlockBodyPQ.ProgressiveHashTreeRootWith`), while the spec's `VRFProof` is a `Vector[Bytes40, 33]`. Its genesis body root is `0x6dfd026e…9966`, Teku's and the spec's `0x094d7c99…ff87`; the same difference changes every block root, so neither client imports the other's blocks. A Prysm bug at both its pin and this one, not a version difference. Prysm also refuses four keys of the spec's own `configs/mainnet.yaml` and keeps the orbit cap at 256.
+- This branch at `20abf3f027`, on `origin` as `orb-devnet-0`, was tested on 2026-12-16 and is fully compliant.
 - Teku + Lodestar (`nflaig/orb-devnet-0-impl`, PR 11176 at `0f2b0bd796`, built locally), the same setup: both read the genesis to the same block, state and body roots, and their validators find their keys. Over 130 slots, with no slot missed, Teku proposed 55 blocks and Lodestar 77, each imported by the other with valid payloads; both justified epoch 3 and finalized epoch 2 on the same root (`0xf557f0ea…`). Neither holds two thirds of the stake, so finality needs the other's XMSS attestations. Lodestar's only errors came at genesis, its proposer preferences and first attestations sent before Teku subscribed to gossip. At `0f2b0bd796` Lodestar does not compile (`packages/era/src/era/reader.ts`, TS2322 at lines 87 and 122); the run cast the two return values.
 
 **Telemetry (2026-12-15)**
@@ -158,15 +158,15 @@ orb-devnet-0 asks every client for `--telemetry-events=cl,orbit,cl-attestation`,
 - **SHAKE256:** `Hash.shake256(input, outputLength)` in `infrastructure/crypto`, checked against the spec's `shake256`.
 - **ERC-8517:** XMSS and VRF seeds derived from a mnemonic (`infrastructure/bls-keystore/.../pq/`).
 
-**Measured** (lean-pq 0.23.0-beta.3, this machine, 14 cores; not measured again on 0.24)
+**Measured** (lean-pq 0.24.0-beta.1, this machine, one thread, measured on `pq-fast` in S1; 0.23.0-beta.3's figures in brackets)
 
 | Operation | Cost |
 |---|---|
-| XMSS key build | 60,600 leaves/s: 17 s for 2^20 leaves, about 20 h for a full key |
-| XMSS sign / verify | about 25 ms / 12 µs |
-| XMSS cache of 2^20 leaves | 18 KB, loads in under 1 ms |
-| Full VRF tree | about 16 min on one core, 2.4 MB cache |
-| VRF proof / verify | about 0.05 ms / 0.006 ms |
+| XMSS key build | 49,000 leaves/s (60,600): 21.4 s for 2^20 leaves (17 s), about 24 h for a full key (20 h) |
+| XMSS sign / verify | 26.7 ms (25) / 14.3 µs (12) |
+| XMSS cache of 2^20 leaves | 20,488 bytes (18 KB), loads in 1.6 ms (under 1 ms) |
+| Full VRF tree | 1,040 s, about 17 min (16 min) |
+| VRF proof / verify | 0.28 ms from a tree pruned to 2^20 slots / 0.0072 ms (0.006) |
 
 **Open decisions** (defaults in plan section 0)
 
@@ -174,9 +174,9 @@ orb-devnet-0 asks every client for `--telemetry-events=cl,orbit,cl-attestation`,
 |---|---|---|
 | a | Milestone name | `PQ` |
 | b | How the first devnet starts | PQ at genesis; the Heze upgrade later (phase U) |
-| c | Heze catch-up (EIP-8015, EIP-8483) | Only for phase U, agreed with the Teku team |
+| c | Heze catch-up (EIP-8015, EIP-8483) | Only for phase U, agreed with the Teku team. FOCIL is out of Heze here already (U3) |
 | d | Genesis attesting sets | Agree with the other clients and the genesis tool |
-| e | Devnet keys | Seeds from the BLS secret key, as the genesis tool, Prysm and Lighthouse do |
+| e | Devnet keys | ERC-8517 seeds over XMSS leaves 0:65535 and VRF slots 0:1048575: from ERC-8519 keystores (`--validator-keys`), or from a mnemonic for interop validators (`--Xinterop-pq-mnemonic-file`). Other local keys still derive them from the BLS secret key |
 | f | Fast confirmation | Refused on PQ in version 1 |
 | g | Beacon API | Read-only PQ JSON only |
 
@@ -216,8 +216,8 @@ orb-devnet-0 asks every client for `--telemetry-events=cl,orbit,cl-attestation`,
 
 **Next**
 
-1. Interop: Prysm needs its `VRFProof` hashing fixed; then Teku, Prysm and Lodestar together.
-2. Review the yolo move to `eda0e51e` into `pq-fast` steps.
+1. Follow orb-devnet-0: what it needs lands here first, then reaches `pq-fast` as reviewed steps.
+2. Review the yolo move to `eda0e51e`, U3, O1 and O8 into `pq-fast` steps (its plan, 3.6).
 3. Phase U, the upgrade from Heze.
 
 <details>
@@ -304,6 +304,18 @@ orb-devnet-0 asks every client for `--telemetry-events=cl,orbit,cl-attestation`,
 | `3f3ad9aa77` | M5 | Find PQ validators' status by XMSS key |
 | `ddde2d6290` | M5 | Serve PQ validators, headers, slashings and attestations over the Beacon API |
 | `aef5c32e89` | M5 | Answer the Beacon API's rewards, payload attestations and events on PQ |
+| `8e1025c831` | M6 | Document running a PQ network, under Kurtosis too |
+| `f5b8e13326` | | Merge branch 'master' into pq-fast-yolo (master `2e9ff22110`) |
+| `dc25b7cae1` | S | Move pq-fast-yolo to pq-orbit eda0e51e and 160-bit leanXMSS |
+| `27132492bc` | | Record the orb-devnet-0 move and the Prysm interop run |
+| `99b9120252` | M4 | Record Teku and Lodestar finalizing together on orb-devnet-0 |
+| `771df6b629` | O8 | Port the cl, cl-ptc and cl-attestation telemetry profiles from pq-devnet-2 |
+| `815f388b45` | O8 | Fix the ported CL telemetry's client revision and subnet snapshots |
+| `1a6fa96f47` | O8 | Add the orbit telemetry profile |
+| `4c5df5172a` | O1 | Load ERC-8519 PQ keystores through --validator-keys |
+| `38566d512b` | U3 | Default the FOCIL config values that eth-beacon-genesis leaves out |
+| `b22ee6a064` | U3 | Remove FOCIL, which is declined for Hegota |
+| `20abf3f027` | M4 | Shorten the interop run's slots on request, and record its run without FOCIL |
 
 A1–A7 are cherry-picks from `zilm/pq-dc-yolo`, each without its hunks to `docs/pqdc/` and its leanVM and `pqdc/crypto` files. That branch's leanVM commits are not taken.
 
@@ -326,8 +338,8 @@ A1–A7 are cherry-picks from `zilm/pq-dc-yolo`, each without its hunks to `docs
 | J. Keys and signing | J1–J5 | done |
 | K. Validator duties | K1–K4 | done |
 | L. Networking | L1–L5 | done |
-| M. One node, then two | M1–M6 | done, but M4's Prysm half |
-| U. Live upgrade from Heze | U1–U10 | not started |
-| O. Deferred | O1–O7 | not started |
+| M. One node, then two | M1–M6 | done |
+| U. Live upgrade from Heze | U1–U10 | U3 done (FOCIL removed); the rest not started |
+| O. Deferred | O1–O8 | O1 (ERC-8519 keystores) and O8 (telemetry) done; the rest not started |
 
 </details>

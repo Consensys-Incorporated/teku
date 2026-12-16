@@ -1,9 +1,9 @@
 # Plan: PQ fast path, post-quantum signatures with an attesting set (consensus-specs `pq-orbit`)
 
 A new fork after Heze, built on master. It moves validators and builders from BLS to leanXMSS and keeps everything else of Heze, including Casper FFG and the Gloas fork choice.
-Written 2026-12-11. Revised 2026-12-14: the crypto moves to 160-bit leanXMSS (4.10, phase S), and `pq-fast-yolo`, an unreviewed prototype of B2–M6, found what 3.6 lists. Revised 2026-12-15: orb-devnet-0, the first `pq-orbit` devnet (3.7), pins the spec at `eda0e51e` with 160-bit leanXMSS (lean-pq 0.24.0-beta.1). The pin moves there, phase S runs after B5 (decision 4), and 4.10 and 4.11 say what changed. The status page says what is done on `pq-fast`.
+Written 2026-12-11. Revised 2026-12-14: the crypto moves to 160-bit leanXMSS (4.10, phase S), and `pq-fast-yolo`, an unreviewed prototype of B2–M6, found what 3.6 lists. Revised 2026-12-15: orb-devnet-0, the first `pq-orbit` devnet (3.7), pins the spec at `eda0e51e` with 160-bit leanXMSS (lean-pq 0.24.0-beta.1). The pin moves there, phase S runs after B5 (decision 4), and 4.10 and 4.11 say what changed. Revised 2026-12-16: B5, S1 and S2 are done, and S1 measured the 160-bit scheme (5.9). `pq-fast-yolo` runs Teku in orb-devnet-0, and what that took moves FOCIL's removal (U3) and ERC-8519 keystores (O1) before M (3.6, 3.7). Telemetry is a new entry, O8. The status page says what is done on `pq-fast`.
 
-*This copy is on `pq-fast-yolo`. It is `pq-fast`'s plan as of `d4071f0356`, with the notes in 3.6 and 3.7 on the prototype's move to `eda0e51e`; the status page on this branch says what the prototype has done.*
+*This copy is on `pq-fast-yolo`. It is `pq-fast`'s plan as of `8d50085491`, which already records what the prototype did for orb-devnet-0 (3.6, 3.7); the status page on this branch says what the prototype has done.*
 
 - **Markers:** statements are read from the spec or the code unless marked **[inferred]** (my reasoning, not checked in code) or **[verify]** (check when the commit starts).
 - **Sizes** are estimates of added lines, main plus tests. They exist to keep every commit under about 1,000 lines, not as commitments.
@@ -42,12 +42,12 @@ Each entry in [section 7](#7-commit-plan) is one commit. Work them in order with
 |---|---|---|
 | a | Milestone name | `SpecMilestone.PQ`, class suffix `Pq`, packages `versions/pq`: the spec's own name and config keys (`PQ_FORK_VERSION`, `PQ_FORK_EPOCH`). The `pq-devnet-*` branches use the same names for another layout, so a port must be re-read anyway (rule 8). (5.1) |
 | b | How the first devnet starts | **PQ at genesis** (every fork epoch 0): the shortest path to a running chain, and the only start Prysm's branches support (3.4). orb-devnet-0 starts this way: Gloas, Heze and PQ at epoch 0 (3.7). The live Heze→PQ upgrade is phase U, after the genesis path works. If the devnet coordinators want the upgrade first, phase U moves before phase M. (2, 5.13) |
-| c | Heze | Left as it is on master for the genesis path. The upgrade needs the spec's Heze (EIP-8015, EIP-8483), which master does not have; that catch-up is U1–U4, ideally done on master with the Teku team since every Heze network needs it. (3.1, 5.15) |
+| c | Heze | Master's Heze for the genesis path, without FOCIL. FOCIL (EIP-7805) is declined for Hegotá, so the devnets' configs carry none of its keys, and master's Heze will not load a config without them once Heze is scheduled, which PQ forces: U3 runs before M (3.7). The upgrade needs the spec's Heze (EIP-8015, EIP-8483), which master does not have; that catch-up is U1–U4, ideally done on master with the Teku team since every Heze network needs it. (3.1, 5.15) |
 | d | Genesis input | A PQ state written by the genesis tool, loaded as SSZ. The spec settled the attesting sets at `eda0e51e`: `initialize_attesting_sets` serves genesis, and the pyspec genesis helper calls it (5.13). Which tool writes the devnets' genesis, and whether Prysm fills the sets the same way, is checked before M1 **[verify]**. Teku does not change a loaded genesis state. (5.13) |
-| e | Validator keys for devnets | **ERC-8517 seeds from a mnemonic** (A7), over XMSS and VRF ranges set per network. orb-devnet-0's key tool, `eth2-val-tools` `pq-keys` (PR #4), derives both seeds that way (chain ID, role, account index) and signs the proof of possession at the first leaf of the key's range. The seeds from the BLS secret key that the upstream-`pq` devnets used (port #11702) stay for interop keys at most. The derivation path, the ranges and the key files are checked against that tool before J3 **[verify]**. ERC-8519 keystores are deferred (O1). (5.10) |
+| e | Validator keys for devnets | **ERC-8517 seeds from a mnemonic** (A7), over XMSS and VRF ranges set per network. orb-devnet-0's key tool, `eth2-val-tools` `pq-keys` (PR #4), derives both seeds that way (chain ID, role, account index) and signs the proof of possession at the first leaf of the key's range. The seeds from the BLS secret key that the upstream-`pq` devnets used (port #11702) stay for interop keys at most. Devnets hand the keys to clients as that tool's ERC-8519 keystores, and orb-devnet-0's genesis registers the keys of `m/5326/3600/<chain id>/0/<account>` over XMSS leaves 0:65535 and VRF slots 0:1048575 (ethPandaOps, 2026-12-16). So ERC-8519 keystores come before M (O1), through `--validator-keys`. (5.10) |
 | f | Fast confirmation rule | Refused on a PQ network in version 1 (M1). The PQ changes to it are O4. (5.7) |
 | g | Beacon API | Read-only JSON for PQ blocks, states and events (M5), enough for Kurtosis tooling. No remote validator client. (2) |
-| h | Teku on an orb devnet before `pq-fast` reaches M | Not planned: Teku joins with `pq-fast` after M. Moving `pq-fast-yolo` to `eda0e51e` and 160 bits would be an earlier way in, without review. (3.7, risk 14) |
+| h | Teku on an orb devnet before `pq-fast` reaches M | Through `pq-fast-yolo`, unreviewed. It moved to `eda0e51e` and 160 bits on 2026-12-15 and is on `origin` as `orb-devnet-0` (image `ethpandaops/teku:orb-devnet-0`). `pq-fast` joins after M; what the devnet needed from yolo comes to `pq-fast` as reviewed steps. (3.6, 3.7, risk 14) |
 
 ---
 
@@ -62,14 +62,14 @@ Each entry in [section 7](#7-commit-plan) is one commit. Work them in order with
 | Spec lineage | `GLOAS → HEZE → PQ` (`pysetup/md_doc_paths.py`). The spec's Heze is EIP-8015 (no eth1 fields), EIP-8365 (no new `0x00` validators) and EIP-8483 (PQ registrations). It is **not** master's Heze (3.1). |
 | Reference tests | `pq` is in `TESTGEN_FORKS` on this branch, so `make test reftests=true fork=pq` writes consensus-spec-tests vectors for PQ. Teku runs a local directory of vectors with `-Dteku.ref-test.root-dir` (section 6). |
 | Upstream `pq` | `origin/pq` at `ba67f6b06`, on the same master commit. `pq-orbit` "follows upstream pq's key model" but differs from it by +2,186 / −1,600 lines in `specs/_features/pq` (at `60cdd0746`: no leanVM aggregation, no aggregation committees, attesting sets, other key sizes). Upstream `pq` is not a source for this plan. |
-| Crypto | `py-lean-pq==0.24.0b1` in the spec at the pin; Java `io.github.crate-crypto:lean-pq:0.24.0-beta.1` (on Maven Central since 2026-12-15), the bindings of leanVM `bindings-v0.24.0-beta.1` (`bf2fbc09`, a pre-release; the final release is pending). Its public API (`LeanPq`, `XmssSecretKey`, `VrfKey`, the same ten classes) is 0.23's, signature for signature, compared with `javap` on 2026-12-15; only the sizes change. The scheme is 160-bit leanXMSS: Keccak-256 truncated to 20 bytes, `PROTOCOL_VERSION` 9, not interoperable with 0.23, so every key is made again. Sizes: public key 40 bytes, signature 2,264 (the 4-byte little-endian leaf index, then 2,260), seed 32, message 40; VRF root and values 40, a VRF proof 1,320 (33 × 40). Teku is on `lean-pq` 0.23.0-beta.3 (144-bit: key 36, signature 1,894, message 36, VRF nodes 36) until S1. |
-| 160-bit scheme | `ethereum/lean-xmss` (leanXMSS) and `ethereum/lean-sphincs` (leanSPHINCS), each a Lean 4 specification with a security proof and an EVM verifier, both under audit (read 2026-12-14). leanXMSS is the validators' scheme: Keccak-256 truncated to 20 bytes, secrets from SHAKE256, one tree of height 32 over WOTS+C keys (80 chains of 4 positions, target sum 160), 159-bit SUF-CMA. Public key 40 bytes (root ‖ P), signature 2,260 (randomizer, 80 chain values, 32 path nodes) plus the leaf index, message 40, seed 32. leanSPHINCS is stateless, for signing transactions on the execution layer, not for the consensus layer: 6,772-byte signatures, 40-byte keys. leanVM 0.24 implements both, and the spec adopted it at `eda0e51e` (4.10). |
+| Crypto | `py-lean-pq==0.24.0b1` in the spec at the pin; Java `io.github.crate-crypto:lean-pq:0.24.0-beta.1` (on Maven Central since 2026-12-15), the bindings of leanVM `bindings-v0.24.0-beta.1` (`bf2fbc09`, a pre-release; the final release is pending). Its public API (`LeanPq`, `XmssSecretKey`, `VrfKey`, the same ten classes) is 0.23's, signature for signature, compared with `javap` on 2026-12-15; only the sizes change. The scheme is 160-bit leanXMSS: Keccak-256 truncated to 20 bytes, `PROTOCOL_VERSION` 9, not interoperable with 0.23, so every key is made again. Sizes: public key 40 bytes, signature 2,264 (the 4-byte little-endian leaf index, then 2,260), seed 32, message 40; VRF root and values 40, a VRF proof 1,320 (33 × 40). Teku moved to it from 0.23.0-beta.3 (144-bit: key 36, signature 1,894, message 36, VRF nodes 36) in S1 and S2 (`9393a48267`); B3's `PqConstants` keep the 144-bit sizes until S3. |
+| 160-bit scheme | `ethereum/lean-xmss` (leanXMSS) and `ethereum/lean-sphincs` (leanSPHINCS), each a Lean 4 specification with a security proof and an EVM verifier, both under audit (read 2026-12-14). leanXMSS is the validators' scheme: Keccak-256 truncated to 20 bytes, secrets from SHAKE256, one tree of height 32 over WOTS+C keys (80 chains of 4 positions, target sum 160), 159-bit SUF-CMA (4.10 says what that bound covers). Public key 40 bytes (root ‖ P), signature 2,260 (randomizer, 80 chain values, 32 path nodes) plus the leaf index, message 40, seed 32. leanSPHINCS is stateless, for signing transactions on the execution layer, not for the consensus layer: 6,772-byte signatures, 40-byte keys. leanVM 0.24 implements both, and the spec adopted it at `eda0e51e` (4.10). |
 | Teku base | `master` at `dab62cc901` (reference tests `v1.7.0-beta.6`). |
 | Cherry-pick source | `zilm/pq-dc-yolo` at `0427f1c10c`, on master `bda22420b4` (53 commits behind the base). Its plan and status are `docs/pqdc/` on that branch. |
 | Port sources | `origin/pq-devnet-2` `3468672538`, `origin/pq-devnet-2-wap` `8365d74f95`, `origin/pq-devnet-2-waggle` `45d89c3ed8`, `origin/pq-devnet-1` `6d014e7a88` (3.3). Their plan is `docs/pq/` on those branches. |
-| Other clients | Prysm (`OffchainLabs/prysm`): `orb-devnet-0` at `d87cd43a37` (2026-12-15), which follows `pq-orbit` at `03107a1c5` (the leanVM 0.24 sizes) with the 7,168 and 1,024 sizes, and orders PQ after Heze; its `pq-orbit` is at `a2477ef084`, and `pq-fast-path` (`8a2a327b8`) has not moved (3.4). Lighthouse: `pq-fast` at `52478e1581` (2026-12-15), which follows `pq-orbit` up to `ff59f2288`, before the 160-bit sizes. Lodestar: an `orb-devnet-0` branch, on 2026-12-15 the same commit as its `unstable` (`7ac829ef8f`) with no PQ code, and `nflaig/orb-devnet-0-impl` (`0f2b0bd796`, 2026-12-15 afternoon, work in progress), which implements `pq-orbit` at `03107a1c5` as the fork `izar` and reads `PQ_FORK_VERSION` and `PQ_FORK_EPOCH` as aliases; its older PQ branches (`pq-devnet-2`, `pq-gasper`) follow upstream `pq`, with aggregation and no attesting sets. Checked 2026-12-15. |
+| Other clients | Prysm (`OffchainLabs/prysm`): `orb-devnet-0` at `d87cd43a37` (2026-12-15), which follows `pq-orbit` at `03107a1c5` (the leanVM 0.24 sizes) with the 7,168 and 1,024 sizes, and orders PQ after Heze; its `pq-orbit` is at `a2477ef084`, and `pq-fast-path` (`8a2a327b8`) has not moved (3.4). Lighthouse: `pq-fast` at `52478e1581` (2026-12-15), which follows `pq-orbit` up to `ff59f2288`, before the 160-bit sizes. Lodestar: an `orb-devnet-0` branch, on 2026-12-15 the same commit as its `unstable` (`7ac829ef8f`) with no PQ code, and `nflaig/orb-devnet-0-impl` (PR 11176, `0f2b0bd796`, 2026-12-15 afternoon, work in progress), which implements `pq-orbit` at `03107a1c5` as the fork `izar` and reads `PQ_FORK_VERSION` and `PQ_FORK_EPOCH` as aliases. Its older PQ branches (`pq-devnet-2`, `pq-gasper`) follow upstream `pq`, with aggregation and no attesting sets. Checked 2026-12-15. How `pq-fast-yolo` fared with each: 3.7. |
 | Devnet | [orb-devnet-0](https://notes.ethereum.org/@ethpandaops/orb-devnet-0), ethPandaOps' spec page, a draft (read 2026-12-15): 3.7. |
-| Prototype | `pq-fast-yolo` at `8e1025c831`, local only: B2–M6 in 67 commits on top of this branch's B1 (`34696a9211`), with a runbook and a Kurtosis patch in `docs/pq-fast/`. Not reviewed (rule 9, 3.6). It is at the first pin, `60cdd0746`, and at 144 bits. |
+| Prototype | `pq-fast-yolo` at `20abf3f027`, on `origin` as `orb-devnet-0`. It holds B2–M6 in 67 commits on top of this branch's B1 (`34696a9211`), up to `8e1025c831`. It then moved to `eda0e51e` and 160 bits, and added telemetry, ERC-8519 keystores and FOCIL's removal for orb-devnet-0 (3.6). A runbook, an interop script and a Kurtosis patch are in its `docs/pq-fast/`. Not reviewed (rule 9, 3.6). |
 | Background | The team's draft introduction to the fast path (private, not linked here). Not read for this plan. |
 
 ---
@@ -86,11 +86,12 @@ Each entry in [section 7](#7-commit-plan) is one commit. Work them in order with
 - Networking with one attestation subnet and no aggregate topic.
 - A read-only Beacon API for PQ blocks, states and events (M5).
 - Execution layer through the engine API as for Heze, stubbed in tests (`unsafe-test-stub`). Which EL fork a devnet's EL runs is agreed with the devnet **[verify]**.
+- What a devnet built by ethPandaOps' tools needs (3.7): ERC-8519 keystores through `--validator-keys` (O1), and a Heze without FOCIL, whose keys their configs leave out (U3).
 
 **Not in version 1**
 
-- The live upgrade from Heze (phase U), and with it the Heze catch-up to the spec (U1–U4), the fork-choice and gossip rules that only matter across the upgrade (`get_checkpoint_state` advancing a pre-upgrade checkpoint, `get_head_state`, the pre-upgrade guards), and dual BLS/XMSS keys in the validator client.
-- Remote validator client, external signer (Web3Signer has no XMSS), keymanager API, ERC-8519 keystores, the key-generation command (phase O).
+- The live upgrade from Heze (phase U), and with it the rest of the Heze catch-up to the spec (U1, U2, U4), the fork-choice and gossip rules that only matter across the upgrade (`get_checkpoint_state` advancing a pre-upgrade checkpoint, `get_head_state`, the pre-upgrade guards), and dual BLS/XMSS keys in the validator client.
+- Remote validator client, external signer (Web3Signer has no XMSS), keymanager API, the key-generation command, telemetry (phase O).
 - Fast confirmation (O4), checkpoint sync and weak subjectivity checks (O5), external builders and the Builder API (O6).
 - Sync committees, light client, `BLSToExecutionChange`, voluntary exit messages, aggregation and aggregator selection: the fork removes them.
 
@@ -172,11 +173,12 @@ Waggle and wap move aggregate proofs, which `pq-orbit` does not have. Neither is
 | Devnet keys from the BLS key | `PqKeyStoreSecrets`: `sha256("leanxmss-seed" ‖ sk)`, `sha256("vrf-seed" ‖ sk)`, the upstream-`pq` genesis tool's derivation | #11702 | | Only for interop keys, if at all: orb-devnet-0 uses ERC-8517 seeds (decision e, J3) |
 | Devnet keys from a mnemonic | `PqValidatorKeyLoader` (673), its config and options | #11848 | 191 / 214 for the mnemonic part | Port the loader's structure (J3) |
 | Key caches served by the devnet | `DevnetXmssCacheSource` (512): full keys' bottom trees fetched by range from a URL; `XmssTreeCacheFile` | #11710, #11719, #11721, #11854 | | Port if the `pq-orbit` devnet serves caches (J4). Its leaf layout (attestations at `2^15 + epoch`) is upstream `pq`'s, not a counter |
-| ERC-8519 keystores, key generation | `Erc8519KeyStore`, `GeneratePqKeysCommand` | #11873, #11675 | 1.1k / 0.9k, 0.8k / 0.6k | Deferred (O1, O2) |
+| ERC-8519 keystores, key generation | `Erc8519KeyStore`, `GeneratePqKeysCommand` | #11873, #11675 | 1.1k / 0.9k, 0.8k / 0.6k | O1 (before M; `pq-fast-yolo`'s `4c5df5172a` follows `eth2-val-tools` instead, 5.10), O2 deferred |
 | REST and remote VC | handlers, json types, `validator/remote` | #11682–#11685, #11739, #11740, #11874, #11886, #11887, #11914 | 1.7k / 5.0k | JSON types only, for M5 |
 | Reference-test runner | `Eth2ReferenceTestCase` (`PQ_KNOWN_FAILURES`), executors | #11671, #11687, #11859 | 0 / 0.5k | Port the wiring (C5) |
 | Generic fixes only on these branches | | #11720, #11725, #11735, #11916, #11940 | | Read each; take a fix to master on its own if it applies there |
-| **Not ported** | the EIP8483 milestone and Heze-on-PQ ordering, STARK and leanVM (#11704–#11707, #11732, #11904, #11911), aggregation committees, `AggregatingAttestationPoolPq` (1,841) and aggregate gossip, 16 subnets (#11681), the Keccak VRF, Waggle, telemetry (about 7k / 4.3k) | | | |
+| **Not ported** | the EIP8483 milestone and Heze-on-PQ ordering, STARK and leanVM (#11704–#11707, #11732, #11904, #11911), aggregation committees, `AggregatingAttestationPoolPq` (1,841) and aggregate gossip, 16 subnets (#11681), the Keccak VRF, Waggle | | | |
+| Telemetry | `cl`, `cl-ptc`, `cl-attestation` profiles (about 7k / 4.3k) | | | O8: orb-devnet-0 asks for them (3.7); `pq-fast-yolo` ported them |
 
 Their `docs/pq/state-transition-plan.md` reports 8,604 minimal PQ reference tests passing on vectors generated locally with XMSS inactive (about 15 minutes and 283 MB at `2f43bc0f9`), with fork-choice, fast-confirmation and gossip vectors ignored. That is the approach of section 6.
 
@@ -190,6 +192,8 @@ Surveyed on 2026-12-11 from a read-only clone. Nothing was built or run. Checked
 - "Order the PQ fork after Heze".
 
 `03107a1c5` differs from this plan's pin only in the two sizes and in `MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK` (256 there, 128 at `eda0e51e`; 32 and 16 in minimal). The table and the list below describe the branches as they were on 2026-12-14. Whether `orb-devnet-0` still ranks genesis cores per epoch is **[verify]** before M4.
+
+**Update 2026-12-16:** Prysm has been updated for orb-devnet-0 since. `pq-fast-yolo` at `20abf3f027` was tested and is fully compliant (3.7).
 
 | Branch | Base | Size | What it is |
 |---|---|---|---|
@@ -224,7 +228,22 @@ Everything specific to `pq-orbit`: attesting sets (core, orbit, core entry churn
 
 `pq-fast-yolo` went through B2–M6 on 2026-12-13 and 2026-12-14, on top of this branch's B1, without review (rule 9). At the first pin, `60cdd0746`, every PQ vector Teku runs passes on it (8,281 tests, 0 failures), and two Teku nodes on it finalize, alone and under Kurtosis. Its status page says what each step did. This section keeps what changes the plan for `pq-fast`.
 
-Until 2026-12-15 it was at `60cdd0746` and 144 bits. It has since moved to `eda0e51e` and 160 bits (`lean-pq` 0.24.0-beta.1), with the sizes of 4.10, the rules of 4.11, the orbit signature cap in block packing, and the leaf counter past the proof of possession; its status page lists what each change touched and what the vectors say. Its commits for the entries below are still the `60cdd0746` ones: a step taken from it from C on also takes the re-pin's changes to the files it touches.
+Until 2026-12-15 it was at `60cdd0746` and 144 bits. Then `dc25b7cae1` moved it to `eda0e51e` and 160 bits (`lean-pq` 0.24.0-beta.1), with:
+- the sizes of 4.10 and the rules of 4.11;
+- the orbit signature cap in block packing;
+- the leaf counter starting past the proof of possession.
+
+There every PQ vector Teku runs passes on it: 9,009 tests, 0 failures, 948 skipped. Its commits for the entries below are still the `60cdd0746` ones. A step taken from it from C on also takes `dc25b7cae1`'s changes to the files it touches; 4.10 and 4.11 list the entries each change touches.
+
+**Its commits since M6**, for orb-devnet-0:
+
+| Commit | What | Plan |
+|---|---|---|
+| `dc25b7cae1` | the move to `eda0e51e` and 160 bits; ERC-8517 interop keys from a mnemonic (`--Xinterop-pq-mnemonic-file`, `teku genesis mock --Xpq-mnemonic-file`), and the genesis bid from a real execution genesis (`--Xexecution-block-hash`, `--Xexecution-gas-limit`) | S, 4.11, 5.10, M4 |
+| `771df6b629`, `815f388b45`, `1a6fa96f47` | telemetry: `cl`, `cl-ptc` and `cl-attestation` ported from `pq-devnet-2` (5,749 lines), fixes to the client revision and subnet snapshots, and the new `orbit` profile (2,754) | O8 |
+| `4c5df5172a` | ERC-8519 keystores through `--validator-keys` (1,130 lines) | O1 |
+| `38566d512b`, then `b22ee6a064` | FOCIL's three missing keys defaulted, then FOCIL removed (+53 / −714) | U3 |
+| `27132492bc`, `99b9120252`, `20abf3f027` | the status page, the runbook and `interop/run.sh` (`PEER=prysm\|lodestar`, `SLOT_MS`) | M4, M6 |
 
 **Its commit for each entry.** The "Record … in the PQ fast status" commits between them touch only its status page. Five are over rule 1's size and are split along their entries when taken: `041d9bb1fd` (1,169 lines), `cf44651457` (1,193), `db9b040fe3` (1,633), `abb7f2384e` (1,446) and `ddde2d6290` (1,720, most of it OpenAPI fixtures).
 
@@ -255,7 +274,10 @@ Until 2026-12-15 it was at `60cdd0746` and 144 bits. It has since moved to `eda0
 - **M1, M2:** M1 also refuses an initial state other than genesis, checkpoint sync, fast confirmation, a validator client outside the beacon node, and external signers (K4). M2 turns off the light client server, the sync committee pools and eth1 deposit tracking, and disables the exit and BLS change pools. Running one node found it: the light client server and the deposit provider threw at the first finalized checkpoint.
 - **M3, M4:** two nodes cannot start in one JVM (Prometheus's global registry), so the tests start each node as a process.
 - **M5:** the PQ envelope, blinded envelope and envelope contents need names of their own (`…Pq`), or the OpenAPI document breaks, and the OpenAPI snapshots gain 27 PQ types. Block rewards, sync committee rewards, the payload attestation pool, the bid, PTC message and preferences events, and attestation rewards each needed a PQ case, found by probing a live pair of nodes.
-- **Harnesses (C5, F6, F7, E5):** the operations harness takes the test's milestone, not the state's (four `parent_execution_payload` cases set `PQ_FORK_EPOCH: 1`); the sanity harness turns signatures off for `bls_setting: 2` vectors; Gloas's config reads `CONSOLIDATION_CHURN_LIMIT_QUOTIENT` as `UInt64`, since the vectors set it to 2^40.
+- **Harnesses (C5, F6, F7, E5):** the operations harness takes the test's milestone, not the state's (four `parent_execution_payload` cases set `PQ_FORK_EPOCH: 1`); the sanity harness turns signatures off for `bls_setting: 2` vectors; Gloas's config reads `CONSOLIDATION_CHURN_LIMIT_QUOTIENT` as `UInt64`, and since `eda0e51e` `CHURN_LIMIT_QUOTIENT_GLOAS` too, since the vectors set them to 2^40.
+- **U3 → before M:** the devnets' configs come from `eth-beacon-genesis` (egg), which writes no FOCIL keys, as FOCIL is declined for Hegotá. Master's Heze requires `MAX_REQUEST_INCLUSION_LIST`, `MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST` and `INCLUSION_LIST_DUE_BPS` whenever Heze is scheduled, so Teku refuses the config ("missing or invalid values for constants"). Teku fills in a missing value only for an unscheduled fork, or from the bundled config when `CONFIG_NAME` names a built-in network, and egg's is `testnet`. Prysm refuses unknown keys, so the tools will not add them.
+- **O1 → before M:** a genesis from `eth-beacon-genesis` registers ERC-8517 keys from the mnemonic, so a validator has no BLS key to derive PQ keys from. The devnet ships ERC-8519 keystores (5.10).
+- **Interop keys (5.10):** Prysm and Lodestar take interop keys from an ERC-8517 mnemonic, not from the spec's test keys, so M4 needs Teku's interop validators and genesis from a mnemonic too.
 
 **Bugs it found, which a step taken from it keeps fixed:**
 
@@ -267,6 +289,12 @@ Until 2026-12-15 it was at `60cdd0746` and 144 bits. It has since moved to `eda0
 - The validator index caches, shared by the states of every fork, trusted a cached index; PQ's cache checks the key (E7).
 
 **Known failures at `60cdd0746`:** two `fork_choice` cases and one `gossip_execution_payload_bid` case need checks Teku lacks on Gloas too (issue 10608); the partial column sidecar cases are skipped for every fork (issue 10578); fast confirmation, `fork` and `transition` wait for O4 and phase U.
+
+**At `eda0e51e`** the same hold.
+- The 948 skipped are fast confirmation (194), fork (39), fork choice (9), networking (9), `ssz_static` types Teku never runs (664) and transition (33).
+- The new `xmss/verify` (8, general) and `random` (16) suites run.
+- The spec no longer ships `ssz_static` `XMSSSignatures` and `Deposits`.
+- Generating the minimal vectors, 2 phase0 fast confirmation spec tests fail and write none.
 
 ### 3.7 orb-devnet-0, the first `pq-orbit` devnet
 
@@ -307,15 +335,35 @@ EIP-8483 changes are drafts too: EIPs PR 12927 (80-byte PQ data, consolidations 
 
 The core at genesis is all high-balance validators, with a cut-off of about 1,100 ETH. The other 832 high and all 16,000 low validators make up the orbit's candidates.
 
-**Where the clients are** (2026-12-15; section 1): Prysm's `orb-devnet-0` follows `pq-orbit` at nearly this pin, Lighthouse's `pq-fast` follows it up to just before the 160-bit sizes, and Lodestar's `nflaig/orb-devnet-0-impl` implements it, in progress, as the fork `izar`. Teku's `pq-fast` has no branch for it; `pq-fast-yolo` is at its pin (3.6).
+**Where the clients are** (2026-12-15; section 1): Prysm's `orb-devnet-0` follows `pq-orbit` at nearly this pin, Lighthouse's `pq-fast` follows it up to just before the 160-bit sizes, and Lodestar's `nflaig/orb-devnet-0-impl` implements it, in progress, as the fork `izar`. Teku's way in is `pq-fast-yolo`, on `origin` as `orb-devnet-0` (decision h).
+
+**Interop.** `pq-fast-yolo` at `20abf3f027` was tested on 2026-12-16 and is fully compliant. Before that, its own runs on one machine (2026-12-15; its runbook and `interop/run.sh`):
+- **Lodestar** (`0f2b0bd796`, built locally): both read the genesis to the same block, state and body roots, and their validators find their keys.
+  - Over 130 slots on the mainnet preset, Teku proposed 55 blocks and Lodestar 77, with none missed. Each imported the other's blocks, with valid payloads.
+  - Both finalized epoch 2 on the same root. Neither holds two thirds of the stake, so finality needs the other's XMSS attestations.
+  - After FOCIL's removal, with a config without its keys and 4-second slots, they finalized epoch 2 together 8 minutes 40 seconds after genesis, with no errors logged.
+  - At `0f2b0bd796` Lodestar does not compile (`packages/era/src/era/reader.ts`, TS2322 at lines 87 and 122) until two return values are cast.
+- **Timing:** with 12-second slots the first finality (epoch 2) comes about 26 minutes after genesis; `SLOT_DURATION_MS` 4,000, a config value both clients read, makes it about 9. The minimal preset is not an option with Lodestar: its minimal `MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK` is 32, not the spec's 16, so its block roots would differ.
+
+**Feedback from orb-devnet-0** (ethPandaOps, 2026-12-16, on networks that `ethereum-package`'s `pq-orb` branch builds with egg and `eth-beacon-genesis`):
+- `ethpandaops/teku:orb-devnet-0` derived each validator's PQ keys from its BLS secret key. The genesis registers ERC-8517 keys from the mnemonic (`m/5326/3600/<chain id>/0/<account>`, XMSS leaves 0:65535, VRF slots 0:1048575), which Prysm and Lodestar load. So Teku's validators held keys the genesis does not know. Lighthouse's validator client had the same problem; its beacon node followed head and finality.
+  - Asked: ERC-8519 keystores from `eth2-val-tools` `pq-keys` with password files, or a mnemonic and account range, for normal validators without interop mode.
+  - Done on yolo in `4c5df5172a` (O1, 5.10).
+- Then the beacon node refused egg's config for FOCIL's three missing keys (3.6). Done on yolo in `b22ee6a064` (U3).
+- egg's config adds `PQ_FORK_VERSION`, `PQ_FORK_EPOCH`, `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`, `CORE_SIZE`, `ORBIT_SIZE`, `ATTESTATION_SUBNET_COUNT_PQ` and `SUBNETS_PER_NODE_PQ` to a `CONFIG_NAME: testnet` config. B2 reads them all.
+- The package's `--Xpq-leanvm-sidecar-binary` flag is upstream `pq`'s, and the package will drop it.
+
+**Telemetry.** orb-devnet-0 asks every client for `--telemetry-events=cl,orbit,cl-attestation`, as pq-measurement-spec defines them at `fbd0188` (registry 0.19.0, `eth.telemetry/0.6`), exported as OTLP logs (O8).
 
 **What it means for `pq-fast`:**
-- `pq-fast` (B1–B4) cannot join a launch on 2026-12-16. `pq-fast-yolo` was at `60cdd0746` and 144 bits; on 2026-12-15 it moved to `eda0e51e` for an early, unreviewed interop run with Prysm (3.6, risk 14). This plan aims at a later orb devnet on this pin.
+- `pq-fast` cannot join orb-devnet-0's launch; `pq-fast-yolo` does, unreviewed (decision h, risk 14). This plan aims at a later orb devnet on this pin.
 - A Teku that joins needs everything below.
   - **Crypto and spec:** 160-bit crypto and the `eda0e51e` rules (phase S, 4.10, 4.11).
-  - **Genesis:** the genesis that `initialize_attesting_sets` gives (5.13).
-  - **Keys:** ERC-8517 keys from the devnet's key tool over its ranges (decision e, J3).
-  - **Scale:** 24,000 validators, 7,168 of them in the core and 1,024 drawn into the orbit each epoch. The page does not name the preset **[verify]**.
+  - **Genesis:** the genesis that `initialize_attesting_sets` gives (5.13), written by `eth-beacon-genesis`.
+  - **Config:** egg's, with no FOCIL keys (U3).
+  - **Keys:** ERC-8519 keystores of ERC-8517 account seeds from the devnet's key tool, over XMSS leaves 0:65535 and VRF slots 0:1048575, through `--validator-keys`. Validators have no BLS keys (decision e, J3, O1).
+  - **Scale:** 24,000 validators, 7,168 of them in the core and 1,024 drawn into the orbit each epoch. The page does not name the preset **[verify]**. The interop runs used mainnet's.
+  - **Telemetry** (O8).
 - The registration contract and the EIP-8483 drafts matter only before a live upgrade. A chain that starts at PQ keeps Heze's two registration lists in `ExecutionRequests`, empty and unprocessed (4.3), so they are phase U's (U2).
 
 ---
@@ -608,7 +656,13 @@ What stays: 2^32 leaves (`XMSS_KEY_LEAVES`), depth 32, `VRF_SECRET_BATCH_SIZE`, 
 
 Size: each attester's signature grows by 370 bytes, about a fifth. A full mainnet block's 1,024 signatures grow from about 1.9 MB to about 2.3 MB (risk 7).
 
-Teku is on the 144-bit sizes until phase S: `XmssConstants` (36, 1,894, 36), `Vrf.NODE_SIZE` 36, and B3's `PqConstants` (`XMSS_SIGNATURE_SIZE` 1,894, `XMSS_PUBKEY_SIZE` 36, `VRF_NODE_SIZE` 36, a 12-byte prefix).
+**Security.** "160-bit" names the hash length, 20 bytes. What `ethereum/lean-xmss` proves (its README and `formal/`, read 2026-12-16):
+- **The bound:** 159-bit SUF-CMA in the random permutation model, over Keccak-f[1600]. A forgery succeeds with probability at most `(q + 126) / 2^159`, where `q` counts the adversary's permutation calls. Bit security is as Kudinov, Wagner and Wambsgans define it ("The Exact Bit Security of Hash-Based Signatures", eprint 2026/2626, Definition 5).
+- **Its conditions:** the bound holds for a classical adversary and for one signature per leaf, which J1's counter keeps.
+- **Quantum:** lean-xmss states no level against a quantum adversary. Grover's generic search on 20-byte values would leave about 80 bits **[inferred]**.
+- **Status:** it is under audit and "may change for security reasons" (risk 2).
+
+Since S1 and S2 (`9393a48267`), `XmssConstants` (40, 2,264, 40) and `Vrf.NODE_SIZE` (40) are the 160-bit sizes. B3's `PqConstants` (`XMSS_SIGNATURE_SIZE` 1,894, `XMSS_PUBKEY_SIZE` 36, `VRF_NODE_SIZE` 36, a 12-byte prefix) keep the 144-bit ones until S3, so the two disagree until then. Only `PqConstantsTest` reads `PqConstants`' sizes yet.
 
 ### 4.11 What else changed from `60cdd0746` to `eda0e51e`
 
@@ -629,7 +683,7 @@ Read from `git diff 60cdd0746 eda0e51e -- specs/_features/pq specs/heze configs 
 | Heze: `PQ_CONSOLIDATION_PREFIX` removed; builder registrations get a `slot`; `pq_data` 80 and 40; a registration deadline in Heze's guide | `dcf80de99`, `cc381baf1`, `e956b70f8` | U2 |
 | Genesis: the pyspec helper calls `initialize_attesting_sets` (a core of at most `CORE_SIZE` by rank and a drawn orbit) instead of putting every validator in the core in index order | `f57febd8c`, `3aa8c09c6` | F8, 5.13 |
 | Validator guide: the leaf counter starts past the registration's proof-of-possession leaves (not at 1); the registration contract takes the leaf index big-endian | `e956b70f8` | J1 |
-| New PQ test modules: `xmss/verify` (a general suite), `random`, `sanity/slots`, `transition/stake_totals`, unit tests (6.3). Removed: PQ's own `withdrawals` and `effective_balance_updates` modules (both tested the 8,192 ETH cap) and `fork/test_pq_fork_merge` | `c49bb00df`, `dcf80de99`, others | S1, C5, F7, U5 |
+| New PQ test modules: `xmss/verify` (a general suite), `random`, `sanity/slots`, `transition/stake_totals`, unit tests (6.3). Removed: PQ's own `withdrawals` and `effective_balance_updates` modules (both tested the 8,192 ETH cap) and `fork/test_pq_fork_merge`. The `ssz_static` vectors no longer cover `XMSSSignatures` and `Deposits`. The vectors' config sets `CHURN_LIMIT_QUOTIENT_GLOAS` to 2^40 (3.6) | `c49bb00df`, `dcf80de99`, others | S1, C5, F7, U5 |
 
 Fork choice and p2p changed only in EIP tags and the `[8:]` builder-exit match (4.7). The state, block body and request containers keep their layouts (4.3).
 
@@ -711,12 +765,22 @@ Fast confirmation is refused on PQ in version 1 (M1); its PQ changes (core-only 
 
 - **No process-wide crypto switch** (as `pq-dc-yolo` 5.11). Whoever checks a signature is given an `XmssSignatureVerifier` (`LEAN_XMSS` or `NOOP`, from A2), the way `BLSSignatureVerifier` is passed. `SpecLogicPq` is given its verifier when the `Spec` is built; `SpecFactory` always passes the real one; tests name theirs.
 - **Reference tests** set the verifier from the vector's signature setting **[verify]** how `pq` vectors mark real and stub XMSS signatures (the spec's `xmss_active`, `STUB_SIGNATURE` of `0x11` bytes).
-- **Batching:** XMSS has none. A block carries up to 1,024 signatures (minimal 128). Verification runs on the existing signature-verification executor, in parallel, behind the verified-signature cache (5.8). Measured in A8 on lean-pq 0.23.0-beta.3 (this machine): a verification takes about 12 µs, so a full block's 1,152 take about 14 ms on one core; a signature takes about 25 ms to make.
+- **Batching:** XMSS has none. A block carries up to 1,024 signatures (minimal 128). Verification runs on the existing signature-verification executor, in parallel, behind the verified-signature cache (5.8). Measured in S1 on lean-pq 0.24.0-beta.1 (this machine, one thread): a verification takes about 14 µs, so a full block's 1,152 take about 16 ms on one core; a signature takes about 27 ms to make. On 0.23.0-beta.3 (A8) they were 12 µs and 25 ms.
 - On a PQ network the node calls `LeanPq.setup` at startup and logs `LeanPq.protocolVersion()`.
-- The costs above are the 144-bit scheme's. The 160-bit one hashes 20 bytes over 80 chains instead of 18 over 72, so expect signing and key building to cost somewhat more **[inferred]**; S1 measures again on `lean-pq` 0.24.0-beta.1. The devnet's key tool measured leanVM 0.24 on an Apple M5 Max (`eth2-val-tools` PR #4, README):
-- leanXMSS on one core: 1.25 s for 2^16 leaves and 4.9 s for 2^18. A full key would take about 22 h, extrapolated.
-- On the GPU (Metal): a full leanXMSS key in about 17 min, extrapolated. A full VRF tree in 8.4 s, or 1.9 min on 18 CPU threads.
-- One 160-bit one-time key costs 266 Keccak permutations, against 237 at 144 bits.
+- The devnet's key tool measured leanVM 0.24 on an Apple M5 Max (`eth2-val-tools` PR #4, README):
+  - leanXMSS on one core: 1.25 s for 2^16 leaves and 4.9 s for 2^18. A full key would take about 22 h, extrapolated.
+  - On the GPU (Metal): a full leanXMSS key in about 17 min, extrapolated. A full VRF tree in 8.4 s, or 1.9 min on 18 CPU threads.
+  - One 160-bit one-time key costs 266 Keccak permutations, against 237 at 144 bits.
+
+**What 160 bits costs.** S1 measured it through Teku's `xmss` module on one thread, with a scratch benchmark that is not in the tree. A8's figures on 0.23.0-beta.3 are in brackets.
+
+| Operation | lean-pq 0.24.0-beta.1 (0.23.0-beta.3) |
+|---|---|
+| XMSS key build | 49,000 leaves/s (60,600): 2^16 leaves in 1.35 s, 2^18 in 5.35 s, 2^20 in 21.4 s (17 s); a full key about 24 h (20 h) |
+| XMSS cache of 2^20 leaves | 20,488 bytes (18 KB), loads in 1.6 ms (under 1 ms) |
+| XMSS sign / verify | 26.7 ms (25) / 14.3 µs (12) |
+| VRF proof / verify | 0.28 ms from a tree pruned to 2^20 slots / 0.0072 ms (0.006). A8's 0.05 ms proof was not measured the same way, so the two do not compare |
+| Full VRF tree | 1,040 s in the opt-in full-tree test, about 17 min (16 min) |
 
 ### 5.10 Keys
 
@@ -727,9 +791,24 @@ Fast confirmation is refused on PQ in version 1 (M1); its PQ changes (core-only 
   - `<name>.json`: the ranges and the leanVM release.
 
   A client loads a key from its seed, public key and cache instead of building it (J4). The upstream-`pq` devnets derived both seeds from the BLS secret key (`sha256("leanxmss-seed" ‖ sk)`, `sha256("vrf-seed" ‖ sk)`; Prysm, Lighthouse, `pq-devnet-2` #11702), and `pq-fast-yolo` J3 did too. That is now for interop keys at most.
-- **XMSS key range.** A full key (2^32 leaves) takes about 20 hours to build on one core (60,600 leaves a second on lean-pq 0.23.0-beta.3; a pruned key of 2^20 leaves takes 17 s and caches in 18 KB; 5.9 for 0.24). A pruned key has a different public key from the full key of its seed, so the range is part of the key. The devnet's key tool takes the ranges as parameters of the network (`--xmss-leaves`, `--vrf-slots`, `first:last` or `full`), records them in `<name>.json`, and signs the registration's proof of possession at the first leaf of the range. orb-devnet-0's ranges are not on its page **[verify]** before J3. The spec's test keys use `[2^15 − 2^9, 2^15 + 2^9)`.
-- **VRF tree.** Depth 32, SHAKE256. A full tree takes about 16 minutes on one core (lean-pq 0.23.0-beta.3) and caches in 2.4 MB; a proof from it takes about 0.05 ms. A8 checked that lean-pq's tree is the spec's. A pruned VRF tree has another root, so the tree is pruned exactly as the network's key tool prunes it (`--vrf-slots`), and not otherwise.
-- **Interop keys:** the spec's test-key scheme (seed from the index, pruned range above), so Teku's tests can build the genesis states and blocks the spec builds (F8).
+- **ERC-8519 keystores (O1).** This is how a devnet hands its keys to the clients.
+  - **The package.** `ethereum-package`'s `pq-orb` branch (`cc31fe7`) runs `pq-keys --xmss-leaves 0:65535 --vrf=false --xmss-cache=false`, so it ships keystores and no caches. It gives Teku `--validator-keys=<pq-keys/teku-keys>:<pq-keys/teku-secrets>`, which hold `0x<XMSS key>.json` and `0x<XMSS key>.txt`. Lodestar gets `--pq.keystoresDir`, `--pq.xmssLeaves=0:65535` and `--pq.vrfSlots=0:1048575`.
+  - **The format,** as `eth2-val-tools` (`internal/pq/erc8519`) and Lodestar (`signers/erc8519.ts`) implement it:
+    - version 5 and scheme `leanxmss`. `pubkey` is the 40-byte XMSS key in hex without `0x`, and `path` is `m/5326/3600/<chain id>/0/<account>`;
+    - scrypt or PBKDF2 (HMAC-SHA256), with `dklen` 64;
+    - `aes-256-ctr`, with key `dk[0:32]` and a 16-byte IV. The message is the 32-byte ERC-8517 account seed, which A7's derivation expands into the XMSS and VRF seeds;
+    - the password normalized as in EIP-2335.
+  - **The checksum** is `sha256(dk[32:64] ‖ cipher message)`, as the tool and Lodestar (which follows the ERC at `c3874cb5`) compute it. The ERC's current text also hashes a 36-byte public key, and its checksums differ; which one the ERC settles on is **[verify]**.
+  - **Vectors:** `eth2-val-tools`' `erc8519_test.go` has one scrypt and one PBKDF2 keystore, and the ERC gives the leanXMSS seed of their account seed.
+  - **No BLS key.** Such a validator has none, and Teku's validator client keys validators by BLS key. `pq-fast-yolo` (`4c5df5172a`) does three things:
+    - it keeps the validator under a placeholder BLS key, `sha256("teku-erc8519-placeholder-bls-key" ‖ XMSS key)` with the top two bits cleared, whose signer refuses every BLS signature;
+    - it finds the validator in the state by its XMSS key (J5);
+    - it refuses to start if the key built over 0:65535 is not the keystore's `pubkey`.
+
+    The key manager API, the slashing protection export and the key cache's file name show the placeholder.
+- **XMSS key range.** A full key (2^32 leaves) takes about 20 hours to build on one core (60,600 leaves a second on lean-pq 0.23.0-beta.3; a pruned key of 2^20 leaves takes 17 s and caches in 18 KB; 5.9 for 0.24). A pruned key has a different public key from the full key of its seed, so the range is part of the key. The devnet's key tool takes the ranges as parameters of the network (`--xmss-leaves`, `--vrf-slots`, `first:last` or `full`), records them in `<name>.json`, and signs the registration's proof of possession at the first leaf of the range. orb-devnet-0's genesis uses XMSS leaves 0:65535 and VRF slots 0:1048575 (ethPandaOps, 2026-12-16; also `ethereum-package`'s defaults). These are the ranges `pq-fast-yolo`'s devnet keys already use. The spec's test keys use `[2^15 − 2^9, 2^15 + 2^9)`.
+- **VRF tree.** Depth 32, SHAKE256. A full tree takes about 16 minutes on one core (lean-pq 0.23.0-beta.3; about 17 on 0.24, 5.9) and caches in 2.4 MB; a proof from it takes about 0.05 ms. A8 checked that lean-pq's tree is the spec's. A pruned VRF tree has another root, so the tree is pruned exactly as the network's key tool prunes it (`--vrf-slots`), and not otherwise.
+- **Interop keys:** the spec's test-key scheme (seed from the index, pruned range above), so Teku's tests can build the genesis states and blocks the spec builds (F8). Prysm and Lodestar take interop keys from an ERC-8517 mnemonic instead. For M4, `pq-fast-yolo` gives interop validator i account i's seeds (`--Xinterop-pq-mnemonic-file`), and `teku genesis mock --Xpq-mnemonic-file` writes their genesis.
 - **Caches:** the XMSS key cache (A3) and the VRF tree cache (A4), saved next to the key on first build.
 - **At 160 bits** (phase S) the seeds and their derivations stay; the public keys, and so every genesis and key cache, change. The key tool refuses 0.23 key directories.
 
@@ -818,7 +897,7 @@ The validator client, leaf protection, the attestation pool and block packing, g
 
 ## 7. Commit plan
 
-Version 1 (phases A to M) is 73 commits, roughly 45,000 lines, of which about 2,700 are cherry-picks. Phase S (160 bits) adds 3, phase U about 10 and phase O 7.
+Version 1 (phases A to M) is 73 commits, roughly 45,000 lines, of which about 2,700 are cherry-picks. Phase S (160 bits) adds 3, phase U about 10 and phase O 8. Two of those, U3 and O1, run before M (3.7).
 
 | Phase | Commits | Ends when | Can overlap with |
 |---|---|---|---|
@@ -837,11 +916,11 @@ Version 1 (phases A to M) is 73 commits, roughly 45,000 lines, of which about 2,
 | M. One node, then two | M1–M6 | one node finalizes with real crypto; two Teku nodes stay in consensus; Prysm interop | |
 | S. 160-bit leanXMSS and the devnet pin | S1–S3 | the crypto, constants, config and presets are those of `eda0e51e` | after B5, before C (decision 4) |
 | U. Live upgrade from Heze | U1–U10 | `fork` and `transition` vectors pass; a Heze→PQ local network upgrades | after M (or before it, decision b) |
-| O. Deferred | O1–O7 | | any time after F |
+| O. Deferred | O1–O8 | | any time after F; O1 after J3, before M |
 
 Earliest end-to-end result: after M3.
 
-Order on `pq-fast`: A, B1–B5, S1–S3, then C onward. A and B1–B4 were written at `60cdd0746` and 144 bits, and S moves them. From C on, the entries name the 160-bit sizes of the pin (40, 2,264, 8, 80; 4.10) and its rules (4.11). Every entry still takes sizes from the constants (`XmssConstants`, `Vrf.NODE_SIZE`, `PqConstants`, the spec config), never a literal.
+Order on `pq-fast`: A, B1–B5, S1–S3, then C onward, with U3 and O1 before M. A and B1–B4 were written at `60cdd0746` and 144 bits, and S moves them. From C on, the entries name the 160-bit sizes of the pin (40, 2,264, 8, 80; 4.10) and its rules (4.11). Every entry still takes sizes from the constants (`XmssConstants`, `Vrf.NODE_SIZE`, `PqConstants`, the spec config), never a literal.
 
 ### Phase A. Crypto foundation
 
@@ -901,7 +980,7 @@ Templates from `pq-dc-yolo` B1–B5 (3.2), with PQ's keys.
 - Change: `SpecVersion.createPq`, `SpecFactory`, `SchemaDefinitionsPq` (Heze's), `SpecLogicPq` (Heze's wiring), an interim `PqStateUpgrade` that sets the fork version, `TestSpecFactory.createMinimalPq()` and friends.
 - Tests: as the template's.
 
-**B5 · Add the PQ fork epoch option** (~80)
+**B5 · Add the PQ fork epoch option** (~80; done, `eafad169f2`)
 - Template: `0e6633e370`. `--Xnetwork-pq-fork-epoch`.
 
 ### Phase C. Groundwork in shared types
@@ -1113,8 +1192,8 @@ Every class is constructed directly in its tests, on PQ states.
 
 **J3 · Load devnet PQ keys alongside the BLS keys** (~600)
 - Port: the structure of #11848's loader, its config and option. Seeds come from A7's ERC-8517 derivation, as orb-devnet-0's key tool makes them (decision e, 5.10); #11702's seeds from the BLS secret key only if interop keys need them.
-- Change: XMSS key over the network's range and VRF tree over its slots, both cached (5.10).
-- Tests: seeds against the key tool's `pq-seeds` output; known validators' public keys and VRF roots against its `<name>.bin` **[verify]**.
+- Change: XMSS key over the network's range and VRF tree over its slots, both cached (5.10). On a devnet the seeds come from ERC-8519 keystores, which O1 reads right after J3.
+- Tests: seeds against the key tool's `pq-seeds` output; known validators' public keys and VRF roots against its `<name>.bin` **[verify]**. `pq-fast-yolo` checks that the tool's test account seed gives the XMSS key `a7bf79c6…` over leaves 0:15.
 
 **J4 · Cache keys and VRF trees, on disk or from the devnet** (~500)
 - Port: the file handling of #11710 and #11719, on A3 and A4's caches. Read the key tool's `<name>.xmss` and `<name>.vrf` records (leanVM's `CacheBytes`) if the devnet ships them, so a node need not build 24,000 keys. If the devnet serves caches, also `DevnetXmssCacheSource` (#11721, #11854), with its leaf layout replaced by the counter's range.
@@ -1176,29 +1255,32 @@ Every class is constructed directly in its tests, on PQ states.
 - Tests: it justifies and finalizes; restart keeps the leaf counters.
 
 **M4 · Keep two nodes in consensus** (~300)
-- Tests: two Teku nodes. Then Prysm's `orb-devnet-0` on a local network, genesis root first (3.4), and Lighthouse's `pq-fast` once it is at 160 bits.
+- Tests: two Teku nodes. Then Prysm's `orb-devnet-0` on a local network, genesis root first (3.4), Lodestar's `nflaig/orb-devnet-0-impl`, and Lighthouse's `pq-fast` once it is at 160 bits.
+- The other clients take interop keys from an ERC-8517 mnemonic (5.10). Run on the mainnet preset with 4-second slots: Lodestar's minimal preset differs from the spec's (3.7). `pq-fast-yolo`'s `interop/run.sh` is the template.
 
 **M5 · Serve PQ blocks and states over the Beacon API** (~800)
 - Port: the JSON types of #11682–#11685.
 - Change: read-only endpoints and events for PQ types, with JSON matching what Prysm and Lighthouse serve **[verify]**; validator endpoints refuse PQ.
 
 **M6 · Document running a PQ devnet** (~300)
-- Change: a runbook in `docs/pq-fast/` and the status brought up to date.
+- Change: a runbook in `docs/pq-fast/` and the status brought up to date. Template: `pq-fast-yolo`'s runbook, `interop/run.sh` and `kurtosis/` patches.
 
 ### Phase S. 160-bit leanXMSS and the devnet pin
 
 Decisions 3 and 4, 4.10 and 4.11. The spec (`eda0e51e`, `py-lean-pq==0.24.0b1`) and `lean-pq` 0.24.0-beta.1 have the 160-bit scheme since 2026-12-15, so phase S runs after B5 and before C. It moves what A and B1–B4 wrote at `60cdd0746`; everything after it is written at the new pin. `pq-fast-yolo` keeps its 144-bit sizes in constants (its literal 36s are in comments, checked 2026-12-14), so a step taken from it moves with the constants.
 
-**S1 · Move to the 160-bit lean-pq** (~400 plus regenerated vectors)
+S1 and S2 were done as one commit, `9393a48267` (204 lines added, vectors included).
+
+**S1 · Move to the 160-bit lean-pq** (~400 plus regenerated vectors; done, `9393a48267`)
 - Spec: `utils/xmss.py`, `xmss_kat.json`, `xmss_pubkeys.bin` and the XMSS sizes at `eda0e51e`; the `xmss/verify` vectors.
 - Change: `lean-pq:0.24.0-beta.1` (its Java API is 0.23's, 4.10). `XmssConstants`: `PUBLIC_KEY_SIZE` 40, `SIGNATURE_SIZE` 2,264, `MESSAGE_SIZE` 40. `XmssPublicKey` of 40 bytes. `xmss_kat.json` copied from the spec, and `xmss_pruned_kat.json` written again by `gen_xmss_pruned_kat.py` at the pin. ERC-8517 and the seed derivations stay.
-- Measured again: 5.9 and 5.10.
+- Measured again: 5.9.
 - Tests:
   - as A8's;
-  - the spec's `xmss/verify` cases (valid at the test keys' first, middle and last leaves; wrong key, message, leaf and length), copied into the module's resources until C5 runs them from the vectors;
+  - the spec's `xmss/verify` cases (valid at the test keys' first, middle and last leaves; wrong key, message, leaf and length), copied into the module's resources until C5 runs them from the vectors (`XmssVerifySpecTest`, 8 cases);
   - `LeanPq.protocolVersion()` is 9.
 
-**S2 · Move the VRF and SHAKE256 lengths to 40 bytes** (~200 plus regenerated vectors)
+**S2 · Move the VRF and SHAKE256 lengths to 40 bytes** (~200 plus regenerated vectors; done, in `9393a48267`)
 - Spec: `validator.md`'s `compute_vrf_secret` and `compute_vrf_node`; `beacon-chain.md`'s `shake256`, `VRFRoot`, `VRFProof`, `compute_vrf_leaf`; `keys.py`'s placeholder VRF trees.
 - Change: `Vrf.NODE_SIZE` 40, `VrfTree` and proofs of 33 × 40 bytes; `vrf_kat.json` and the full tree's root written again by `gen_vrf_kat.py` (opt-in test, about 16 minutes); A9's SHAKE256 known answers at 40 bytes.
 - Tests: as A8's VRF tests; secrets and low siblings equal the spec's at both ends of the tree.
@@ -1219,7 +1301,7 @@ A devnet needs the other clients, the genesis tool and the key tool at the same 
 
 ### Phase U. Live upgrade from Heze
 
-Ordered after M by default (decision b). U1–U4 change master's Heze (5.15) and need the Teku team's agreement.
+Ordered after M by default (decision b), but U3, which version 1 needs (3.7), runs before M. U1–U4 change master's Heze (5.15) and need the Teku team's agreement.
 
 **U1 · Remove eth1 data and deposits from Heze (EIP-8015)** (~900)
 - Spec: Heze's `BeaconState` (gaps 8, 9, 10, 28), `BeaconBlockBody` (gaps 1, 6), `process_block`, `process_epoch`.
@@ -1228,8 +1310,16 @@ Ordered after M by default (decision b). U1–U4 change master's Heze (5.15) and
 - Spec: Heze's registration containers with `slot` (validators' and builders'), `pq_data` of 80 and 40 bytes, request types `0x05` and `0x06`, `process_*_pq_registration_request` (the first 40 bytes unique; no consolidation prefix since `dcf80de99`), removal on exit, consolidation and builder exit. The EIP-8483 drafts of 3.7 (EIPs PR 12927, consensus-specs PR 5989) may change it again.
 - Port: #11649, #11855, #11859, re-read against the spec's Heze.
 
-**U3 · Take inclusion lists out of Heze** (~600)
-- Change: master's EIP-7805 code moves out of Heze **[verify]** with the team where it goes.
+**U3 · Take inclusion lists out of Heze** (~770 changed lines, most of them removed; before M)
+- Why before M: FOCIL is declined for Hegotá, and the devnets' configs carry none of its keys, which master's Heze requires (3.6, 3.7).
+- `pq-fast-yolo`'s `b22ee6a064` (+53 / −714) removes FOCIL from Teku:
+  - the inclusion list containers, schemas and schema ids;
+  - Heze's config values and its four `heze.yaml` presets, leaving `HezeBuilder` with no fields;
+  - `DOMAIN_INCLUSION_LIST_COMMITTEE`;
+  - the keys in Teku's bundled configs.
+- The config reader ignores FOCIL's keys (`EIP7805_FORK_*` and the five list keys), so a config that still has them loads.
+- The earlier `38566d512b` defaulted the three missing keys instead.
+- Agree with the Teku team whether this goes to master: it changes Heze for every network.
 
 **U4 · Run the Heze vectors** (~300)
 - Change: `TestFork` gains Heze. **Gate for Heze.**
@@ -1259,32 +1349,36 @@ Ordered after M by default (decision b). U1–U4 change master's Heze (5.15) and
 
 ### Phase O. Deferred
 
-**O1 · ERC-8519 keystores.** Port #11873's keystore (as `pq-dc-yolo` O4).
+O1 runs before M, right after J3 (3.7). The others are deferred.
+
+**O1 · ERC-8519 keystores through `--validator-keys`.** Devnets ship their keys this way (5.10). `pq-fast-yolo`'s `4c5df5172a` (1,130 lines) is split at its seam: first the keystore (`Erc8519Keystore` in `infrastructure/bls-keystore`, with `eth2-val-tools`' vectors), then the loader (a validator with no BLS key, the placeholder key, the check of the built key against the keystore's). It follows `eth2-val-tools` and Lodestar where #11873 follows its own ERC draft (as `pq-dc-yolo` O4).
 **O2 · Key generation command.** Port #11675, writing ERC-8519 keystores.
 **O3 · Remote validator client and REST validator endpoints for PQ.**
 **O4 · Fast confirmation with PQ's changes** (4.6), with the `fast_confirmation` vectors.
 **O5 · Checkpoint sync and weak subjectivity** (`compute_weak_subjectivity_period` on the core, with exit churn weighted 2/3 and core entry churn 1/3 at `eda0e51e`).
 **O6 · External builders**: XMSS-signed bids from the Builder API.
 **O7 · Benchmarks**: XMSS verification per block, gossip load, key and tree build times.
+**O8 · Telemetry.** orb-devnet-0 asks for `--telemetry-events=cl,orbit,cl-attestation` (3.7). `pq-fast-yolo` ported `cl`, `cl-ptc` and `cl-attestation` from `pq-devnet-2` (`771df6b629`, 5,749 lines), fixed their client revision and subnet snapshots (`815f388b45`), and added `orbit` (`1a6fa96f47`, 2,754). It checked them live against pq-measurement-spec's schemas and `validate_orbit`. Each must be split to rule 1's size.
 
 ---
 
 ## 8. Risks and open questions
 
 1. **Spec churn.** `pq-orbit` took 74 commits in its first two days, and 240 more (117 merges) from `60cdd0746` to `eda0e51e` in four. Every vector run names its commit, so a re-pin shows up as failing vectors. Re-read `git diff <old> <new> -- specs/_features/pq specs/heze configs presets` before each re-pin, and update 4 first. The orb-devnet-0 page calls `eda0e51e` tentative, and five consensus-specs drafts on attestation inclusion and orbit rewards (5991–5994) and one on registration consolidations (5989) are waiting (3.7).
-2. **160 bits on a beta.** The spec and `lean-pq` moved on 2026-12-15 (phase S), but on leanVM's pre-release `bindings-v0.24.0-beta.1`; the final release is on the devnet's checklist. A final release with other bytes would change every key, signature and known answer again. The sizes are pinned by tests and kept in constants.
+2. **160 bits on a beta.** The spec and `lean-pq` moved on 2026-12-15 (phase S), but on leanVM's pre-release `bindings-v0.24.0-beta.1`; the final release is on the devnet's checklist. A final release with other bytes would change every key, signature and known answer again. The sizes are pinned by tests and kept in constants. leanXMSS itself is under audit and "may change for security reasons" (4.10).
 3. **Genesis agreement.** Settled in the spec: `initialize_attesting_sets` (5.13). What is left is that the genesis tool and Prysm compute it the same way, checked by genesis roots before M1.
-4. **Other clients move fast.** Prysm's `orb-devnet-0` and Lighthouse's `pq-fast` follow `pq-orbit` (3.4, 3.7), each at its own commit. M4's interop needs them and Teku at one pin.
-5. **Key ranges.** Pruned XMSS keys and any pruned VRF tree change the public values; the key tool, the genesis tool and the validator client must use the same ranges, which orb-devnet-0 has not published (5.10).
+4. **Other clients move fast.** Prysm's `orb-devnet-0`, Lodestar's `nflaig/orb-devnet-0-impl` and Lighthouse's `pq-fast` follow `pq-orbit` (3.4, 3.7), each at its own commit. M4's interop needs them and Teku at one pin. Their presets can differ from the spec's: Lodestar's minimal orbit cap is 32, not 16.
+5. **Key ranges.** Pruned XMSS keys and any pruned VRF tree change the public values; the key tool, the genesis tool and the validator client must use the same ranges. orb-devnet-0's are XMSS leaves 0:65535 and VRF slots 0:1048575, which ethPandaOps gave on 2026-12-16 but its page does not state (5.10).
 6. **"Active" means two things.** The attesting set for committees and totals, `is_active_validator` for everything else (4.9, 1 and 28). A wrong choice passes unit tests and fails only in vectors; run the epoch and sanity vectors on every commit that touches accessors.
-7. **Block size and verification.** A full mainnet block carries about 2.3 MB of signatures (1,024 of 2,264 bytes) and up to 1,152 XMSS checks, about 14 ms on one core at 144 bits (5.9; S1 measures 160). Signing is the slower side: about 25 ms a signature, which bounds how many keys one validator client can sign for in a slot. O7 measures under load.
+7. **Block size and verification.** A full mainnet block carries about 2.3 MB of signatures (1,024 of 2,264 bytes) and up to 1,152 XMSS checks, about 16 ms on one core at 160 bits (14 ms at 144; 5.9). Signing is the slower side: about 27 ms a signature, which bounds how many keys one validator client can sign for in a slot. O7 measures under load.
 8. **Gossip load.** Every node receives every single attestation (about 256 a slot on mainnet sizes, about 2.4 KB each). Fine for a devnet.
 9. **Heze catch-up** (U1–U4) touches master for every Heze network. If the team does it on master first, phase U shrinks to U5–U10.
 10. **Port drift.** The port sources follow upstream `pq` at an older commit and another protocol (3.3). A port that compiles is not thereby correct.
 11. **No CI for PQ vectors.** They are generated locally; a regression shows only when someone runs them. Every commit that names a suite runs it.
 12. **No Beacon API beyond M5.** Tooling that needs validator endpoints or a remote validator client will not follow a PQ chain in version 1.
 13. **The maximum effective balance may return.** EIP-8558 still lists `MAX_EFFECTIVE_BALANCE_PQ` at 8,192 ETH with a per-validator cap in the credentials; the spec dropped it at `c49bb00df` "for now" (3.7). If it comes back, E2 and E3 grow by what `60cdd0746` had (4.11).
-14. **Teku is not in orb-devnet-0.** The devnet targets 2026-12-16 with three clients not yet named; Prysm and Lodestar have branches for it. `pq-fast` aims at a later orb devnet. Keeping `pq-fast-yolo` near the pin would let Teku join one earlier, at the cost of work that is not reviewed (3.7).
+14. **Teku is in orb-devnet-0 through unreviewed work.** `pq-fast-yolo`, on `origin` as `orb-devnet-0`, was tested on 2026-12-16 and is fully compliant, but nobody reviewed it (rule 9). `pq-fast` aims at a later orb devnet. What the devnet needed from yolo (ERC-8519 keystores, FOCIL's removal, telemetry) comes to `pq-fast` as reviewed steps (U3, O1, O8). Until then a fix lands on yolo first.
+15. **The devnet's tools decide what a client must accept.** The configs come from egg and `eth-beacon-genesis`, the keys from `pq-keys`, and Prysm refuses config keys it does not know. A client that requires a key the tools leave out, as master's Heze did with FOCIL's, does not start (3.7).
 
 ---
 
@@ -1376,10 +1470,12 @@ git diff --cached --shortstat
 | #11668 | upgrade | U5 |
 | #11892 | attestation state across the fork | U7 |
 | #11873, #11675 | keystores, key generation | O1, O2 |
+| `pq-fast-yolo` since M6 (3.6) | the move to `eda0e51e`, telemetry, ERC-8519 keystores, FOCIL's removal, the interop script | S, O8, O1, U3, M4, M6 (rule 9) |
+| ethPandaOps' orb-devnet-0 feedback, `ethereum-package` `pq-orb`, egg | key ranges, keystores, the config | 3.7, 5.10, O1, U3 |
 | `pq-fast-yolo` (3.6) | B2–M6, unreviewed | B2–M6 (rule 9) |
 | `lean-pq` 0.24.0-beta.1 (leanVM `bindings-v0.24.0-beta.1`), `pq-orbit` `eda0e51e` | the 160-bit scheme and the devnet pin | S1–S3 |
 | orb-devnet-0's page, `eth2-val-tools` PR #4 | devnet scope, genesis, key derivation and key files | 3.7, 5.10, 5.13, J3, J4 |
-| not used | leanVM and STARK, aggregation committees, the aggregating PQ pool and aggregate gossip, 16 subnets, the Keccak VRF, the EIP8483 milestone ordering, Waggle and wap, telemetry | |
+| not used | leanVM and STARK, aggregation committees, the aggregating PQ pool and aggregate gossip, 16 subnets, the Keccak VRF, the EIP8483 milestone ordering, Waggle and wap | |
 
 ### 9.3 Names used in this plan
 
