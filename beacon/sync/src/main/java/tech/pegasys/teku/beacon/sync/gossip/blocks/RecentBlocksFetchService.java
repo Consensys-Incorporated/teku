@@ -199,7 +199,8 @@ public class RecentBlocksFetchService
                                         .getForkInfo(spec.computeEpochAtSlot(block.getSlot()))
                                         .orElseThrow()),
                                 block.getSignature()))
-                        //default to true to avoid penalising a peer due to our head state being out of date
+                    // default to true to avoid penalising a peer due to our head state being out of
+                    // date
                     .orElse(Boolean.TRUE))
         .finish(
             (validationResult) -> {
