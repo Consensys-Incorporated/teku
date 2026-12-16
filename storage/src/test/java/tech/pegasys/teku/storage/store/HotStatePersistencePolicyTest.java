@@ -14,7 +14,10 @@
 package tech.pegasys.teku.storage.store;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
 import org.apache.tuweni.bytes.Bytes32;
@@ -22,7 +25,10 @@ import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
+import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.storage.store.HotStatePersistencePolicy.TransactionView;
 
 class HotStatePersistencePolicyTest {
 
@@ -63,6 +69,28 @@ class HotStatePersistencePolicyTest {
 
     assertThat(never.getPersistedBase(slot(16), root, parentRoot, parentAt(15))).isEmpty();
     assertThat(never.getReplayToleranceInEpochs()).isZero();
+
+    final SignedBlockAndState block = new DataStructureUtil(spec).randomSignedBlockAndState(16);
+    final TransactionView transaction = transactionWith(block, slot(15));
+    assertThat(never.selectStatesToPersist(transaction)).isEmpty();
+    // The same transaction has a state to persist when persistence is enabled
+    assertThat(everySecondEpoch.selectStatesToPersist(transaction))
+        .containsOnly(entry(block.getRoot(), block.getState()));
+  }
+
+  private static TransactionView transactionWith(
+      final SignedBlockAndState block, final UInt64 parentSlot) {
+    return new TransactionView() {
+      @Override
+      public Collection<SignedBlockAndState> blocks() {
+        return List.of(block);
+      }
+
+      @Override
+      public Optional<UInt64> blockSlot(final Bytes32 root) {
+        return root.equals(block.getParentRoot()) ? Optional.of(parentSlot) : Optional.empty();
+      }
+    };
   }
 
   private static UInt64 slot(final long slot) {

@@ -48,17 +48,21 @@ abstract class HotStatePersistencePolicy {
     return spec.computeStartSlotAtEpoch(spec.computeEpochAtSlot(slot)).equals(slot);
   }
 
-  /** Whether a block at {@code blockSlot} whose parent is at {@code parentSlot} is persisted. */
+  /**
+   * Whether a block at {@code blockSlot} whose parent is at {@code parentSlot} is the first block
+   * of an {@code epochs}-th epoch; false if the parent is unknown.
+   *
+   * @param epochs the interval in epochs, which must be positive
+   */
   protected final boolean isFirstBlockOfNthEpoch(
       final UInt64 blockSlot, final Optional<UInt64> parentSlot, final int epochs) {
-    return epochs > 0
-        && parentSlot
-            .map(
-                slot ->
-                    spec.getGenesisSpec()
-                        .miscHelpers()
-                        .isSlotAtNthEpochBoundary(blockSlot, slot, epochs))
-            .orElse(false);
+    return parentSlot
+        .map(
+            slot ->
+                spec.getGenesisSpec()
+                    .miscHelpers()
+                    .isSlotAtNthEpochBoundary(blockSlot, slot, epochs))
+        .orElse(false);
   }
 
   /** Registers the metrics of this policy. */
@@ -124,6 +128,9 @@ abstract class HotStatePersistencePolicy {
 
     @Override
     Map<Bytes32, BeaconState> selectStatesToPersist(final TransactionView transaction) {
+      if (epochs <= 0) {
+        return Map.of();
+      }
       final Map<Bytes32, BeaconState> statesToPersist =
           transaction.blocks().stream()
               .filter(
@@ -144,8 +151,10 @@ abstract class HotStatePersistencePolicy {
         final Bytes32 root,
         final Bytes32 parentRoot,
         final Function<Bytes32, Optional<UInt64>> blockSlot) {
-      // Skip the parent lookup for every walked block when persistence is disabled
-      if (epochs > 0 && isFirstBlockOfNthEpoch(slot, blockSlot.apply(parentRoot), epochs)) {
+      if (epochs <= 0) {
+        return Optional.empty();
+      }
+      if (isFirstBlockOfNthEpoch(slot, blockSlot.apply(parentRoot), epochs)) {
         return Optional.of(new SlotAndBlockRoot(slot, root));
       }
       return Optional.empty();
