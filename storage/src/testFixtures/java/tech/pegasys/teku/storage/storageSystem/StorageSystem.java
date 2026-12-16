@@ -16,6 +16,7 @@ package tech.pegasys.teku.storage.storageSystem;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.infrastructure.async.SyncAsyncRunner.SYNC_RUNNER;
 
+import java.util.Optional;
 import tech.pegasys.teku.beacon.pow.api.TrackingEth1EventsChannel;
 import tech.pegasys.teku.dataproviders.lookup.BlindedExecutionPayloadProvider;
 import tech.pegasys.teku.dataproviders.lookup.ExecutionPayloadProvider;
@@ -68,8 +69,7 @@ public class StorageSystem implements AutoCloseable {
       final CombinedChainDataClient combinedChainDataClient,
       final RestartedStorageSupplier restartedSupplier,
       final ChainBuilder chainBuilder,
-      final BlobSidecarManager blobSidecarManager,
-      final Spec spec) {
+      final BlobSidecarManager blobSidecarManager) {
     this.metricsSystem = metricsSystem;
     this.chainStorage = chainStorage;
     this.recentChainData = recentChainData;
@@ -81,9 +81,7 @@ public class StorageSystem implements AutoCloseable {
     this.blobSidecarManager = blobSidecarManager;
 
     this.chainBuilder = chainBuilder;
-    this.chainUpdater =
-        new ChainUpdater(
-            this.recentChainData, this.chainBuilder, this.blobSidecarManager, spec, chainStorage);
+    this.chainUpdater = chainUpdater(chainBuilder);
   }
 
   static StorageSystem create(
@@ -145,8 +143,7 @@ public class StorageSystem implements AutoCloseable {
         combinedChainDataClient,
         restartedSupplier,
         chainBuilder,
-        blobSidecarManager,
-        spec);
+        blobSidecarManager);
   }
 
   public StateAndBlockSummary getChainHead() {
@@ -167,6 +164,11 @@ public class StorageSystem implements AutoCloseable {
 
   public ChainUpdater chainUpdater() {
     return chainUpdater;
+  }
+
+  public ChainUpdater chainUpdater(final ChainBuilder builder) {
+    return new ChainUpdater(
+        recentChainData, builder, blobSidecarManager, recentChainData.getSpec(), chainStorage);
   }
 
   public BlobSidecarManager blobSidecarManager() {
@@ -190,12 +192,21 @@ public class StorageSystem implements AutoCloseable {
   }
 
   public StorageSystem restarted(final StateStorageMode storageMode) {
+    return restarted(storageMode, Optional.empty());
+  }
+
+  public StorageSystem restarted(final StoreConfig storeConfig) {
+    return restarted(storageMode, Optional.of(storeConfig));
+  }
+
+  private StorageSystem restarted(
+      final StateStorageMode storageMode, final Optional<StoreConfig> storeConfig) {
     try {
       database.close();
     } catch (Exception e) {
       throw new RuntimeException(e);
     }
-    return restartedSupplier.restart(storageMode);
+    return restartedSupplier.restart(storageMode, storeConfig);
   }
 
   public CombinedChainDataClient combinedChainDataClient() {
@@ -216,6 +227,7 @@ public class StorageSystem implements AutoCloseable {
   }
 
   public interface RestartedStorageSupplier {
-    StorageSystem restart(final StateStorageMode storageMode);
+    /** Restarts with the given store config, or the one already in use when it is empty. */
+    StorageSystem restart(final StateStorageMode storageMode, Optional<StoreConfig> storeConfig);
   }
 }

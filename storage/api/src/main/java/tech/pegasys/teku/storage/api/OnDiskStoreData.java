@@ -34,4 +34,23 @@ public record OnDiskStoreData(
     Map<UInt64, VoteTracker> votes,
     Optional<Bytes32> latestCanonicalBlockRoot,
     Optional<UInt64> custodyGroupCount,
-    Optional<Bytes32> fastConfirmedRoot) {}
+    Optional<Bytes32> fastConfirmedRoot) {
+
+  /** Returns a copy of this data that restores the given blocks instead. */
+  public OnDiskStoreData withBlockInformation(
+      final Map<Bytes32, StoredBlockMetadata> blockInformation) {
+    return new OnDiskStoreData(
+        time,
+        anchor,
+        genesisTime,
+        latestFinalized,
+        finalizedOptimisticTransitionPayload,
+        justifiedCheckpoint,
+        bestJustifiedCheckpoint,
+        blockInformation,
+        votes,
+        latestCanonicalBlockRoot,
+        custodyGroupCount,
+        fastConfirmedRoot);
+  }
+}

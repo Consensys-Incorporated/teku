@@ -491,6 +491,7 @@ public class BlockManager extends Service
                   case DOES_NOT_DESCEND_FROM_LATEST_FINALIZED,
                       FAILED_STATE_TRANSITION,
                       FAILED_WEAK_SUBJECTIVITY_CHECKS,
+                      BLOCK_ROOT_DENYLISTED,
                       DESCENDANT_OF_INVALID_BLOCK -> {
                     logFailedBlockImport(block, result.getFailureReason());
                     dropInvalidBlock(block, result);

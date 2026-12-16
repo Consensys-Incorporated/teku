@@ -19,6 +19,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -29,6 +30,7 @@ import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.CancellationException;
 import java.util.function.Supplier;
@@ -166,6 +168,15 @@ public class PeerSyncTest extends AbstractSyncTest {
   }
 
   @Test
+  void sync_failedImport_blockRootDenylisted() {
+    // The peer is dropped so that sync moves on, but with a reason that doesn't ban it
+    testFailedBlockImport(
+        () -> BlockImportResult.FAILED_BLOCK_ROOT_DENYLISTED,
+        Optional.of(DisconnectReason.UNRESPONSIVE),
+        block);
+  }
+
+  @Test
   void sync_failedImport_unknownAncestry() {
     testFailedBlockImport(() -> BlockImportResult.FAILED_INVALID_ANCESTRY, false);
   }
@@ -183,6 +194,16 @@ public class PeerSyncTest extends AbstractSyncTest {
   void testFailedBlockImport(
       final Supplier<BlockImportResult> importResult,
       final boolean shouldDisconnect,
+      final SignedBeaconBlock block) {
+    testFailedBlockImport(
+        importResult,
+        shouldDisconnect ? Optional.of(DisconnectReason.REMOTE_FAULT) : Optional.empty(),
+        block);
+  }
+
+  void testFailedBlockImport(
+      final Supplier<BlockImportResult> importResult,
+      final Optional<DisconnectReason> expectedDisconnectReason,
       final SignedBeaconBlock block) {
     final SafeFuture<Void> requestFuture = new SafeFuture<>();
 
@@ -213,8 +234,9 @@ public class PeerSyncTest extends AbstractSyncTest {
 
     assertThat(syncFuture).isCompleted();
     final PeerSyncResult result = safeJoin(syncFuture);
-    if (shouldDisconnect) {
-      verify(peer).disconnectCleanly(DisconnectReason.REMOTE_FAULT);
+    if (expectedDisconnectReason.isPresent()) {
+      verify(peer).disconnectCleanly(expectedDisconnectReason.get());
+      verify(peer, times(1)).disconnectCleanly(any());
       assertThat(result).isEqualByComparingTo(PeerSyncResult.BAD_BLOCK);
     } else {
       verify(peer, never()).disconnectCleanly(any());

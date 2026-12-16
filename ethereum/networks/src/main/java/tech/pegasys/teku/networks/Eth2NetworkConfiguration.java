@@ -32,16 +32,20 @@ import static tech.pegasys.teku.spec.networks.Eth2Network.SWIFT;
 
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
+import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.units.bigints.UInt256;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
+import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.http.UrlSanitizer;
 import tech.pegasys.teku.infrastructure.io.MultilineEntriesReader;
@@ -122,6 +126,18 @@ public class Eth2NetworkConfiguration {
   private static final String MAINNET_TRUSTED_SETUP_FILENAME = "mainnet-trusted-setup.txt";
   private static final String MINIMAL_TRUSTED_SETUP_FILENAME = "minimal-trusted-setup.txt";
 
+  private static final Bytes4 HOLESKY_GENESIS_FORK_VERSION = Bytes4.fromHexString("0x01017000");
+
+  // Bad blocks from the Holesky Electra upgrade incident
+  private static final List<Bytes32> HOLESKY_DENIED_BLOCK_ROOTS =
+      List.of(
+          // slot 3712292
+          Bytes32.fromHexString(
+              "0xbdca18a873aec3c8d4b4461c4de229a36211175af8277d14ed287f913723712d"),
+          // slot 3711006
+          Bytes32.fromHexString(
+              "0x2db899881ed8546476d0b92c6aa9110bea9a4cd0dbeb5519eb0ea69575f1f359"));
+
   private final Spec spec;
   private final StateBoostrapConfig stateBoostrapConfig;
   private final int startupTargetPeerCount;
@@ -163,6 +179,7 @@ public class Eth2NetworkConfiguration {
   private final int attestationWaitLimitMillis;
   private final int dataColumnSidecarExtensionRetentionEpochs;
   private final int pendingPayloadAttestationsMaxQueue;
+  private final Set<Bytes32> blockRootDenylist;
 
   private Eth2NetworkConfiguration(
       final Spec spec,
@@ -205,7 +222,8 @@ public class Eth2NetworkConfiguration {
       final int aggregatingAttestationPoolV2TotalBlockAggregationTimeLimit,
       final int attestationWaitLimitMillis,
       final int dataColumnSidecarExtensionRetentionEpochs,
-      final int pendingPayloadAttestationsMaxQueue) {
+      final int pendingPayloadAttestationsMaxQueue,
+      final Set<Bytes32> blockRootDenylist) {
     this.spec = spec;
     this.stateBoostrapConfig = stateBoostrapConfig;
     this.startupTargetPeerCount = startupTargetPeerCount;
@@ -253,6 +271,7 @@ public class Eth2NetworkConfiguration {
     this.attestationWaitLimitMillis = attestationWaitLimitMillis;
     this.dataColumnSidecarExtensionRetentionEpochs = dataColumnSidecarExtensionRetentionEpochs;
     this.pendingPayloadAttestationsMaxQueue = pendingPayloadAttestationsMaxQueue;
+    this.blockRootDenylist = blockRootDenylist;
 
     LOG.debug("Attestation wait time limit in ratchet: {} ms", attestationWaitLimitMillis);
 
@@ -426,6 +445,10 @@ public class Eth2NetworkConfiguration {
     return pendingPayloadAttestationsMaxQueue;
   }
 
+  public Set<Bytes32> getBlockRootDenylist() {
+    return blockRootDenylist;
+  }
+
   @Override
   public boolean equals(final Object o) {
     if (this == o) {
@@ -476,7 +499,8 @@ public class Eth2NetworkConfiguration {
         && Objects.equals(totalTerminalDifficultyOverride, that.totalTerminalDifficultyOverride)
         && Objects.equals(terminalBlockHashEpochOverride, that.terminalBlockHashEpochOverride)
         && Objects.equals(eth2Network, that.eth2Network)
-        && Objects.equals(epochsStoreBlobs, that.epochsStoreBlobs);
+        && Objects.equals(epochsStoreBlobs, that.epochsStoreBlobs)
+        && Objects.equals(blockRootDenylist, that.blockRootDenylist);
   }
 
   @Override
@@ -514,7 +538,8 @@ public class Eth2NetworkConfiguration {
         prepareBlockProductionEnabled,
         forkChoiceUpdatedAlwaysSendPayloadAttributes,
         rustKzgEnabled,
-        dataColumnSidecarExtensionRetentionEpochs);
+        dataColumnSidecarExtensionRetentionEpochs,
+        blockRootDenylist);
   }
 
   public static class Builder {
@@ -572,6 +597,7 @@ public class Eth2NetworkConfiguration {
         DEFAULT_AGGREGATING_ATTESTATION_POOL_V2_TOTAL_BLOCK_AGGREGATION_TIME_LIMIT_MILLIS;
     private int attestationWaitLimitMillis = DEFAULT_ATTESTATION_WAIT_TIMEOUT_MILLIS;
     private OptionalInt pendingPayloadAttestationsMaxQueue = OptionalInt.empty();
+    private Set<Bytes32> blockRootDenylist = new LinkedHashSet<>();
 
     public void spec(final Spec spec) {
       this.spec = spec;
@@ -676,8 +702,22 @@ public class Eth2NetworkConfiguration {
           aggregatingAttestationPoolV2TotalBlockAggregationTimeLimit,
           attestationWaitLimitMillis,
           dataColumnSidecarExtensionRetentionEpochs,
-          pendingPayloadAttestationsMaxQueue.orElse(
-              DEFAULT_MAX_QUEUE_PENDING_PAYLOAD_ATTESTATIONS));
+          pendingPayloadAttestationsMaxQueue.orElse(DEFAULT_MAX_QUEUE_PENDING_PAYLOAD_ATTESTATIONS),
+          resolveBlockRootDenylist());
+    }
+
+    /**
+     * Adds Holesky's incident roots by genesis fork version rather than in the named preset, so a
+     * Holesky config loaded from a file is covered too.
+     */
+    private Set<Bytes32> resolveBlockRootDenylist() {
+      final Set<Bytes32> resolved = new LinkedHashSet<>(blockRootDenylist);
+      if (spec.getGenesisSpecConfig()
+          .getGenesisForkVersion()
+          .equals(HOLESKY_GENESIS_FORK_VERSION)) {
+        resolved.addAll(HOLESKY_DENIED_BLOCK_ROOTS);
+      }
+      return Set.copyOf(resolved);
     }
 
     private boolean resolvePrepareBlockProductionAbility(
@@ -886,6 +926,12 @@ public class Eth2NetworkConfiguration {
       }
     }
 
+    /** Adds block roots that must never be imported. Repeated calls accumulate. */
+    public Builder blockRootDenylist(final Collection<Bytes32> blockRoots) {
+      blockRoots.forEach(root -> this.blockRootDenylist.add(checkNotNull(root)));
+      return this;
+    }
+
     public Builder eth1DepositContractAddress(final String eth1Address) {
       this.eth1DepositContractAddress = Eth1Address.fromHexString(eth1Address);
       return this;
@@ -1067,6 +1113,7 @@ public class Eth2NetworkConfiguration {
       startupTargetPeerCount = DEFAULT_STARTUP_TARGET_PEER_COUNT;
       startupTimeoutSeconds = DEFAULT_STARTUP_TIMEOUT_SECONDS;
       discoveryBootnodes = new ArrayList<>();
+      blockRootDenylist = new LinkedHashSet<>();
       eth1DepositContractAddress = null;
       eth1DepositContractDeployBlock = Optional.empty();
       trustedSetup = Optional.empty();

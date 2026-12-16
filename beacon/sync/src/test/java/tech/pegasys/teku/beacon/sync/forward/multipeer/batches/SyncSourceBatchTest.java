@@ -269,6 +269,30 @@ public class SyncSourceBatchTest {
   }
 
   @Test
+  void shouldNotReportToConflictResolutionStrategyWhenDiscarded() {
+    final Batch batch = createBatch(70, 50);
+    batch.requestMoreBlocks(() -> {});
+    final StubSyncSource firstSyncSource = getSyncSource(batch);
+    firstSyncSource.receiveBlocks(dataStructureUtil.randomSignedBeaconBlock(72));
+    batch.markFirstBlockConfirmed();
+    assertThatBatch(batch).isNotEmpty();
+
+    batch.discard();
+
+    verifyNoInteractions(conflictResolutionStrategy);
+    // The batch is back in its initial state
+    assertThatBatch(batch).isEmpty();
+    assertThatBatch(batch).isNotComplete();
+    assertThatBatch(batch).hasUnconfirmedFirstBlock();
+
+    // And the next request selects a new peer to request data from
+    batch.requestMoreBlocks(() -> {});
+    assertThat(syncSources.get(batch)).hasSize(2);
+    assertThat(getSyncSource(batch)).isNotSameAs(firstSyncSource);
+    getSyncSource(batch).assertRequestedBlocks(70, 50);
+  }
+
+  @Test
   void shouldNotReportAsInvalidToConflictResolutionStrategyWhenAlreadyContested() {
     final Batch batch = createBatch(10, 10);
     batch.requestMoreBlocks(() -> {});

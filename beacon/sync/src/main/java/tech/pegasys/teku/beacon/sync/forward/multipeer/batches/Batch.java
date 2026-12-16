@@ -86,6 +86,12 @@ public interface Batch {
    */
   void markAsInvalid();
 
+  /**
+   * Discard the batch data without reporting the current sync source, for failures the peer is not
+   * responsible for.
+   */
+  void discard();
+
   void requestMoreBlocks(Runnable callback);
 
   TargetChain getTargetChain();

@@ -217,6 +217,11 @@ public class SyncSourceBatch implements Batch {
       currentSyncSource.ifPresent(
           source -> conflictResolutionStrategy.reportInvalidBatch(this, source));
     }
+    discard();
+  }
+
+  @Override
+  public void discard() {
     currentSyncSource = Optional.empty();
     reset();
   }
@@ -347,8 +352,7 @@ public class SyncSourceBatch implements Batch {
       markAsInvalid();
     } else {
       LOG.debug("Error while requesting blocks", error);
-      currentSyncSource = Optional.empty();
-      reset();
+      discard();
     }
   }
 

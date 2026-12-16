@@ -42,6 +42,9 @@ public interface BlockImportResult {
   BlockImportResult FAILED_BROADCAST_VALIDATION =
       new FailedBlockImportResult(FailureReason.FAILED_BROADCAST_VALIDATION, Optional.empty());
 
+  BlockImportResult FAILED_BLOCK_ROOT_DENYLISTED =
+      new FailedBlockImportResult(FailureReason.BLOCK_ROOT_DENYLISTED, Optional.empty());
+
   static BlockImportResult failedDataAvailabilityCheckInvalid(final Optional<Throwable> cause) {
     return new FailedBlockImportResult(FailureReason.FAILED_DATA_AVAILABILITY_CHECK_INVALID, cause);
   }
@@ -93,6 +96,8 @@ public interface BlockImportResult {
     FAILED_DATA_AVAILABILITY_CHECK_INVALID,
     FAILED_DATA_AVAILABILITY_CHECK_NOT_AVAILABLE,
     FAILED_BROADCAST_VALIDATION,
+    // Refused by local configuration; says nothing about the validity of the block
+    BLOCK_ROOT_DENYLISTED,
     INTERNAL_ERROR // A catch-all category for unexpected errors (bugs)
   }
 
