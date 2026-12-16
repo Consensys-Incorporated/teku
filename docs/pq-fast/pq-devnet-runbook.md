@@ -99,19 +99,19 @@ With a real execution client, and with other clients, `genesis mock` takes three
 
 ## Keys and leaves
 
-On a PQ network the validator client derives each validator's PQ keys from its BLS secret key, as the genesis tool, Prysm and Lighthouse do, or with `--Xinterop-pq-mnemonic-file` from an ERC-8517 mnemonic (seeds at `m/5326/3600/<chain id>/0/<account>`), over the same ranges:
+On a PQ network the validator client derives each validator's PQ keys from its BLS secret key, as the genesis tool, Prysm and Lighthouse do, or with `--Xinterop-pq-mnemonic-file` from an ERC-8517 mnemonic (seeds at `m/5326/3600/<chain id>/0/<account>`), over the network's ranges:
 
-- XMSS seed `sha256("leanxmss-seed" ‖ sk)`, a key over leaves [0, 2^16);
-- VRF seed `sha256("vrf-seed" ‖ sk)`, a tree over slots [0, 2^20).
+- XMSS seed `sha256("leanxmss-seed" ‖ sk)`, a key over the leaves of `--xmss-leaves`, by default `0:65535`;
+- VRF seed `sha256("vrf-seed" ‖ sk)`, a tree over the slots of `--vrf-slots`, by default `0:1048575`.
 
-The genesis must hold the keys and VRF roots of those same ranges: a pruned key's public key and a pruned tree's root depend on the range. Teku's interop genesis does.
+Both take `first:last`, both included, or `full`, as eth2-val-tools `pq-keys`, Prysm and Lighthouse take them. The genesis must hold the keys and VRF roots of those same ranges: a pruned key's public key and a pruned tree's root depend on the range. Teku's interop genesis and `teku genesis mock` use the same flags. On one core a key of 2^16 leaves takes about 1.3 s to build and one of 2^20 leaves about 21 s; the validator client builds 4 at a time at most, and caches each.
 
 ### ERC-8519 keystores
 
-For a genesis built by eth-beacon-genesis (ethereum-package, egg), give `--validator-keys` the ERC-8519 keystores of eth2-val-tools `pq-keys`, without interop mode: `--validator-keys=<dir>/teku-keys:<dir>/teku-secrets`, which hold `0x<XMSS key>.json` and `0x<XMSS key>.txt`. Generate them with `--xmss-leaves 0:65535`. Teku recognises a keystore of version 5 and scheme `leanxmss` in the same directories as EIP-2335 keystores:
+For a genesis built by eth-beacon-genesis (ethereum-package, egg), give `--validator-keys` the ERC-8519 keystores of eth2-val-tools `pq-keys`, without interop mode: `--validator-keys=<dir>/teku-keys:<dir>/teku-secrets`, which hold `0x<XMSS key>.json` and `0x<XMSS key>.txt`. Give Teku the ranges they were generated over: orb-devnet-0's keys are now over `--xmss-leaves=0:1048575 --vrf-slots=0:1048575`. Teku recognises a keystore of version 5 and scheme `leanxmss` in the same directories as EIP-2335 keystores:
 
 - it decrypts the ERC-8517 account seed and expands it into the XMSS and VRF seeds, as Prysm and Lodestar do;
-- it builds the key over leaves [0, 2^16) and refuses to start if that key is not the keystore's `pubkey`;
+- it builds the key over the leaves of `--xmss-leaves` and refuses to start if that key is not the keystore's `pubkey`, naming the leaves it used;
 - the validator has no BLS key, and duties never need one on PQ. Teku keeps the validator under a placeholder BLS key derived from its XMSS key, which the log line `Loading PQ validator 0x<XMSS key> from the ERC-8519 keystore` names. The key manager API, slashing protection export and `pq-keys/<BLS key>.xmss-cache` use the placeholder;
 - the node refuses to start with such a keystore unless the network has the PQ fork.
 
@@ -122,9 +122,9 @@ FOCIL (EIP-7805) is declined for Hegotá, and Teku no longer has it: Heze has no
 Each XMSS signature uses a new leaf, starting one past the first leaf of the key's range, which signs the EIP-8483 proof of possession. The validator data directory holds:
 
 - `slashprotection/<XMSS key>.xmss-leaf-counter`: the next leaf, `next_leaf_index: N`. It is written and synced before each signature.
-- `pq-keys/<BLS key>.xmss-cache`: the XMSS key's cache, rebuilt when missing.
+- `pq-keys/<BLS key>.xmss-cache`: the XMSS key's cache, rebuilt when missing or over other leaves than `--xmss-leaves`. A key over other leaves is another key, with its own leaf counter.
 
-Never copy a validator directory to a second node that runs at the same time, and never restore an older one. Two signatures at one leaf break the key's security. With 64 validators on minimal, a validator used about 1.6 leaves an epoch (an attestation, and a share of the PTC messages, proposals, envelopes and preferences), so a key of 2^16 leaves lasts about 40,000 epochs: 22 days on minimal.
+Never copy a validator directory to a second node that runs at the same time, and never restore an older one. Two signatures at one leaf break the key's security. With 64 validators on minimal, a validator used about 1.6 leaves an epoch (an attestation, and a share of the PTC messages, proposals, envelopes and preferences), so a key of 2^16 leaves lasts about 40,000 epochs: 22 days on minimal. One of 2^20 leaves lasts 16 times as long.
 
 ## Beacon API
 

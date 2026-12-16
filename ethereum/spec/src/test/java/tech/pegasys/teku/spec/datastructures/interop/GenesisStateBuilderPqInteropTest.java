@@ -31,6 +31,8 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.Be
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.datastructures.util.DepositGenerator;
 import tech.pegasys.teku.spec.signatures.xmss.PqDerivedKeys;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRange;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 
 /** An interop or mock genesis on PQ registers the keys the validator client derives. */
 class GenesisStateBuilderPqInteropTest {
@@ -58,8 +60,9 @@ class GenesisStateBuilderPqInteropTest {
           PqValidatorSeeds.deriveFromBlsSecretKey(keyPairs.get(index).getSecretKey().toBytes());
       final ValidatorPq validator = (ValidatorPq) genesis.getValidators().get(index);
       assertThat(validator.getXmssPublicKey())
-          .isEqualTo(PqDerivedKeys.xmssPublicKey(seeds.xmssSeed()));
-      assertThat(validator.getVrfRoot()).isEqualTo(PqDerivedKeys.vrfRoot(seeds.vrfSeed()));
+          .isEqualTo(PqDerivedKeys.xmssPublicKey(seeds.xmssSeed(), PqKeyRanges.DEFAULT));
+      assertThat(validator.getVrfRoot())
+          .isEqualTo(PqDerivedKeys.vrfRoot(seeds.vrfSeed(), PqKeyRanges.DEFAULT));
       assertThat(validator.getActivationEpoch()).isEqualTo(UInt64.ZERO);
     }
   }
@@ -89,8 +92,9 @@ class GenesisStateBuilderPqInteropTest {
       final PqValidatorSeeds seeds = mnemonic.validatorSeeds(index);
       final ValidatorPq validator = (ValidatorPq) genesis.getValidators().get(index);
       assertThat(validator.getXmssPublicKey())
-          .isEqualTo(PqDerivedKeys.xmssPublicKey(seeds.xmssSeed()));
-      assertThat(validator.getVrfRoot()).isEqualTo(PqDerivedKeys.vrfRoot(seeds.vrfSeed()));
+          .isEqualTo(PqDerivedKeys.xmssPublicKey(seeds.xmssSeed(), PqKeyRanges.DEFAULT));
+      assertThat(validator.getVrfRoot())
+          .isEqualTo(PqDerivedKeys.vrfRoot(seeds.vrfSeed(), PqKeyRanges.DEFAULT));
     }
     final ExecutionPayloadBid bid =
         BeaconStateGloas.required(genesis).getLatestExecutionPayloadBid();
@@ -99,6 +103,31 @@ class GenesisStateBuilderPqInteropTest {
     assertThat(bid.getGasLimit()).isEqualTo(gasLimit);
     assertThat(BeaconStateGloas.required(genesis).getLatestBlockHash())
         .isEqualTo(executionBlockHash);
+  }
+
+  @Test
+  void registersTheKeysOverTheGivenRanges() {
+    final PqKeyRanges ranges =
+        new PqKeyRanges(PqKeyRange.of(100, 4_195), PqKeyRange.of(5_000, 9_095));
+    final int validatorCount = spec.getGenesisSpecConfig().getSlotsPerEpoch();
+    final BeaconState genesis =
+        new GenesisStateBuilder()
+            .spec(spec)
+            .genesisTime(UInt64.valueOf(1_700_000_000))
+            .addMockValidators(validatorCount)
+            .pqKeyRanges(ranges)
+            .build();
+
+    final List<BLSKeyPair> keyPairs =
+        new MockStartValidatorKeyPairFactory().generateKeyPairs(0, validatorCount);
+    for (int index = 0; index < validatorCount; index++) {
+      final PqValidatorSeeds seeds =
+          PqValidatorSeeds.deriveFromBlsSecretKey(keyPairs.get(index).getSecretKey().toBytes());
+      final ValidatorPq validator = (ValidatorPq) genesis.getValidators().get(index);
+      assertThat(validator.getXmssPublicKey())
+          .isEqualTo(PqDerivedKeys.xmssPublicKey(seeds.xmssSeed(), ranges));
+      assertThat(validator.getVrfRoot()).isEqualTo(PqDerivedKeys.vrfRoot(seeds.vrfSeed(), ranges));
+    }
   }
 
   @Test

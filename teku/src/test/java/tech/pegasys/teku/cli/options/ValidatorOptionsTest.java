@@ -26,6 +26,8 @@ import tech.pegasys.teku.cli.AbstractBeaconNodeCommandTest;
 import tech.pegasys.teku.config.TekuConfiguration;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRange;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 import tech.pegasys.teku.validator.api.ClientGraffitiAppendFormat;
 import tech.pegasys.teku.validator.api.ValidatorConfig;
 
@@ -287,5 +289,52 @@ public class ValidatorOptionsTest extends AbstractBeaconNodeCommandTest {
     beaconNodeCommand.parse(new String[] {"--help"});
     assertThat(getCommandLineOutput())
         .doesNotContain("--Xvalidator-client-beacon-api-max-response-size");
+  }
+
+  @Test
+  public void pqKeyRanges_shouldDefaultToTheDevnetRanges() {
+    final ValidatorConfig config =
+        getTekuConfigurationFromArguments().validatorClient().getValidatorConfig();
+    assertThat(config.getPqKeyRanges()).isEqualTo(PqKeyRanges.DEFAULT);
+  }
+
+  @Test
+  public void pqKeyRanges_shouldBeSetAsEthereumPackagePassesThem() {
+    final ValidatorConfig config =
+        getTekuConfigurationFromArguments("--xmss-leaves=0:1048575", "--vrf-slots=0:1048575")
+            .validatorClient()
+            .getValidatorConfig();
+    assertThat(config.getPqKeyRanges())
+        .isEqualTo(new PqKeyRanges(PqKeyRange.of(0, 1_048_575), PqKeyRange.of(0, 1_048_575)));
+  }
+
+  @Test
+  public void pqKeyRanges_shouldAcceptFull() {
+    final ValidatorConfig config =
+        getTekuConfigurationFromArguments("--xmss-leaves", "16:65535", "--vrf-slots", "full")
+            .validatorClient()
+            .getValidatorConfig();
+    assertThat(config.getPqKeyRanges())
+        .isEqualTo(
+            new PqKeyRanges(
+                PqKeyRange.of(16, 65_535), new PqKeyRange(UInt64.ZERO, PqKeyRange.MAX_INDEX)));
+  }
+
+  @Test
+  public void xmssLeaves_shouldRejectWhatIsNotARange() {
+    final int result = beaconNodeCommand.parse(new String[] {"--xmss-leaves=0-65535"});
+    assertThat(getCommandLineOutput())
+        .contains(
+            "Invalid value for option '--xmss-leaves': Expected first:last or full but got"
+                + " 0-65535");
+    assertThat(result).isGreaterThan(0);
+  }
+
+  @Test
+  public void vrfSlots_shouldRejectARangeThatEndsBeforeItStarts() {
+    final int result = beaconNodeCommand.parse(new String[] {"--vrf-slots=10:9"});
+    assertThat(getCommandLineOutput())
+        .contains("Invalid value for option '--vrf-slots': The range 10:9 ends before it starts");
+    assertThat(result).isGreaterThan(0);
   }
 }

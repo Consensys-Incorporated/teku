@@ -47,6 +47,8 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.signatures.SlashingProtector;
 import tech.pegasys.teku.spec.signatures.xmss.LocalXmssLeafCounters;
 import tech.pegasys.teku.spec.signatures.xmss.PqDerivedKeys;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRange;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.api.KeyStoreFilesLocator;
 import tech.pegasys.teku.validator.client.PqValidatorKeys;
@@ -95,7 +97,8 @@ class Erc8519ValidatorLoadingTest {
 
   @Test
   void loadsAKeystoreAsAPqValidatorWithoutABlsKey() throws Exception {
-    final Bytes xmssPublicKey = PqDerivedKeys.xmssPublicKey(seeds.xmssSeed()).toBytes();
+    final Bytes xmssPublicKey =
+        PqDerivedKeys.xmssPublicKey(seeds.xmssSeed(), PqKeyRanges.DEFAULT).toBytes();
     final Path keystore = writeKeystore(xmssPublicKey);
 
     final Validator validator = loadValidator(Optional.of(pqKeyFactory()));
@@ -104,7 +107,8 @@ class Erc8519ValidatorLoadingTest {
     assertThat(validator.getPublicKey()).isEqualTo(placeholder);
     final PqValidatorKeys pqKeys = validator.getPqKeys().orElseThrow();
     assertThat(pqKeys.xmssSigner().getPublicKey().toBytes()).isEqualTo(xmssPublicKey);
-    assertThat(pqKeys.vrfTree().getRoot()).isEqualTo(PqDerivedKeys.vrfRoot(seeds.vrfSeed()));
+    assertThat(pqKeys.vrfTree().getRoot())
+        .isEqualTo(PqDerivedKeys.vrfRoot(seeds.vrfSeed(), PqKeyRanges.DEFAULT));
     assertThat(validator.getSigner().isLocal()).isTrue();
     assertThatSafeFuture(
             validator
@@ -140,7 +144,35 @@ class Erc8519ValidatorLoadingTest {
     assertThatThrownBy(() -> loadValidator(Optional.of(pqKeyFactory())))
         .isInstanceOf(InvalidConfigurationException.class)
         .hasMessageContaining("over the leaves 0:65535, which Teku signs with")
+        .hasMessageContaining("Set --xmss-leaves")
         .hasMessageContaining(otherLeavesKey.toHexString());
+  }
+
+  @Test
+  void loadsAKeystoreOverTheConfiguredRanges() throws Exception {
+    // As pq-keys --xmss-leaves 0:15 --vrf-slots 0:15 writes it, the ranges of the tool's test
+    final PqKeyRanges toolRanges = new PqKeyRanges(PqKeyRange.of(0, 15), PqKeyRange.of(0, 15));
+    final Bytes xmssPublicKey = PqDerivedKeys.xmssPublicKey(seeds.xmssSeed(), toolRanges).toBytes();
+    writeKeystore(xmssPublicKey);
+
+    final Validator validator = loadValidator(Optional.of(pqKeyFactory(toolRanges)));
+
+    final PqValidatorKeys pqKeys = validator.getPqKeys().orElseThrow();
+    assertThat(pqKeys.xmssSigner().getPublicKey().toBytes()).isEqualTo(xmssPublicKey);
+    assertThat(pqKeys.vrfTree().getRoot())
+        .isEqualTo(PqDerivedKeys.vrfRoot(seeds.vrfSeed(), toolRanges));
+  }
+
+  @Test
+  void namesTheConfiguredLeavesWhenTheKeystoreIsOverOthers() throws Exception {
+    final Bytes defaultLeavesKey =
+        PqDerivedKeys.xmssPublicKey(seeds.xmssSeed(), PqKeyRanges.DEFAULT).toBytes();
+    writeKeystore(defaultLeavesKey);
+    final PqKeyRanges otherRanges = PqKeyRanges.DEFAULT.withXmssLeaves(PqKeyRange.of(0, 15));
+
+    assertThatThrownBy(() -> loadValidator(Optional.of(pqKeyFactory(otherRanges))))
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining("over the leaves 0:15, which Teku signs with");
   }
 
   @Test
@@ -194,13 +226,18 @@ class Erc8519ValidatorLoadingTest {
   }
 
   private PqKeyFactory pqKeyFactory() {
+    return pqKeyFactory(PqKeyRanges.DEFAULT);
+  }
+
+  private PqKeyFactory pqKeyFactory(final PqKeyRanges ranges) {
     return new PqKeyFactory(
         spec,
         mock(SlashingProtector.class),
         new LocalXmssLeafCounters(
             SyncDataAccessor.create(slashingProtectionDir), slashingProtectionDir),
         cacheDir,
-        SYNC_RUNNER);
+        SYNC_RUNNER,
+        ranges);
   }
 
   // As pq-keys writes them: 0x<pubkey>.json, and its password with a line ending

@@ -2874,6 +2874,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
             .genesisTime(config.getInteropGenesisTime())
             .addMockValidators(config.getInteropNumberOfValidators())
             .executionPayloadHeader(executionPayloadHeader)
+            .pqKeyRanges(beaconConfig.validatorConfig().getPqKeyRanges())
             .build();
 
     recentChainData.initializeFromGenesis(genesisState, timeProvider.getTimeInSeconds());

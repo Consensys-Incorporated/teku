@@ -28,7 +28,10 @@ import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
 import tech.pegasys.teku.cli.converter.GraffitiConverter;
 import tech.pegasys.teku.cli.converter.OptionalIntConverter;
+import tech.pegasys.teku.cli.converter.PqKeyRangeConverter;
 import tech.pegasys.teku.config.TekuConfiguration;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRange;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 import tech.pegasys.teku.validator.api.ClientGraffitiAppendFormat;
 import tech.pegasys.teku.validator.api.FileBackedGraffitiProvider;
 import tech.pegasys.teku.validator.api.ValidatorConfig;
@@ -202,6 +205,29 @@ public class ValidatorOptions {
       fallbackValue = "true")
   private boolean shutdownWhenValidatorSlashed = DEFAULT_SHUTDOWN_WHEN_VALIDATOR_SLASHED_ENABLED;
 
+  // Prysm's and Lighthouse's names and format, as ethereum-package passes them: so not --X
+  @Option(
+      names = {"--xmss-leaves"},
+      paramLabel = "<first:last|full>",
+      description =
+          "On a PQ network, the leaves the validators' leanXMSS keys are built over, as the"
+              + " network's keys were generated (eth2-val-tools pq-keys --xmss-leaves)",
+      converter = PqKeyRangeConverter.class,
+      showDefaultValue = Visibility.ALWAYS,
+      arity = "1")
+  private PqKeyRange xmssLeaves = PqKeyRanges.DEFAULT.xmssLeaves();
+
+  @Option(
+      names = {"--vrf-slots"},
+      paramLabel = "<first:last|full>",
+      description =
+          "On a PQ network, the slots the validators' VRF trees are built over, as the network's"
+              + " keys were generated (eth2-val-tools pq-keys --vrf-slots)",
+      converter = PqKeyRangeConverter.class,
+      showDefaultValue = Visibility.ALWAYS,
+      arity = "1")
+  private PqKeyRange vrfSlots = PqKeyRanges.DEFAULT.vrfSlots();
+
   public void configure(final TekuConfiguration.Builder builder) {
     builder.validator(
         config ->
@@ -224,7 +250,8 @@ public class ValidatorOptions {
                 .executorMaxQueueSize(executorMaxQueueSize)
                 .beaconApiExecutorThreads(beaconApiExecutorThreads)
                 .beaconApiReadinessExecutorThreads(beaconApiReadinessExecutorThreads)
-                .beaconApiMaxResponseSizeMegabytes(beaconApiMaxResponseSizeMegabytes));
+                .beaconApiMaxResponseSizeMegabytes(beaconApiMaxResponseSizeMegabytes)
+                .pqKeyRanges(new PqKeyRanges(xmssLeaves, vrfSlots)));
     validatorProposerOptions.configure(builder);
     validatorKeysOptions.configure(builder);
     builderOptions.configure(builder);

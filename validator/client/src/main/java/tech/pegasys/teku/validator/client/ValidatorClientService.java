@@ -450,7 +450,8 @@ public class ValidatorClientService extends Service {
                     new LocalXmssLeafCounters(
                         SyncDataAccessor.create(slashingProtectionPath), slashingProtectionPath),
                     services.getDataDirLayout().getValidatorDataDirectory().resolve("pq-keys"),
-                    asyncRunner))
+                    asyncRunner,
+                    config.getValidatorConfig().getPqKeyRanges()))
             : Optional.empty();
     return ValidatorLoader.create(
         config.getSpec(),

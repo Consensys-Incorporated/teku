@@ -40,6 +40,8 @@ import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.spec.signatures.SlashingProtector;
 import tech.pegasys.teku.spec.signatures.xmss.LocalXmssLeafCounters;
 import tech.pegasys.teku.spec.signatures.xmss.PqDerivedKeys;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRange;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.client.PqValidatorKeys;
 import tech.pegasys.teku.xmss.Vrf;
@@ -67,8 +69,8 @@ class PqKeyFactoryTest {
     final PqValidatorKeys keys = factory().create(blsPublicKey, seeds);
 
     assertThat(keys.xmssSigner().getPublicKey())
-        .isEqualTo(PqDerivedKeys.xmssPublicKey(seeds.xmssSeed()));
-    final Bytes vrfRoot = PqDerivedKeys.vrfRoot(seeds.vrfSeed());
+        .isEqualTo(PqDerivedKeys.xmssPublicKey(seeds.xmssSeed(), PqKeyRanges.DEFAULT));
+    final Bytes vrfRoot = PqDerivedKeys.vrfRoot(seeds.vrfSeed(), PqKeyRanges.DEFAULT);
     assertThat(keys.vrfTree().getRoot()).isEqualTo(vrfRoot);
     assertThat(Vrf.verify(vrfRoot, UInt64.valueOf(9), keys.computeVrfProof(UInt64.valueOf(9))))
         .isTrue();
@@ -109,19 +111,59 @@ class PqKeyFactoryTest {
     final PqValidatorKeys other = factory().create(blsPublicKey, otherSeeds);
 
     assertThat(other.xmssSigner().getPublicKey())
-        .isEqualTo(PqDerivedKeys.xmssPublicKey(otherSeeds.xmssSeed()))
+        .isEqualTo(PqDerivedKeys.xmssPublicKey(otherSeeds.xmssSeed(), PqKeyRanges.DEFAULT))
         .isNotEqualTo(first.xmssSigner().getPublicKey());
     assertThat(Bytes.wrap(Files.readAllBytes(cacheFile()))).isNotEqualTo(cache);
   }
 
+  @Test
+  void buildsTheKeysOverTheConfiguredRangesAndRebuildsTheXmssKeyWhenTheyChange() throws Exception {
+    when(slashingProtector.maySignAttestation(any(), any(), any(), any()))
+        .thenReturn(SafeFuture.completedFuture(true));
+    final PqValidatorKeys first = factory().create(blsPublicKey, seeds);
+    final Bytes cache = Bytes.wrap(Files.readAllBytes(cacheFile()));
+    final PqKeyRanges otherRanges =
+        new PqKeyRanges(PqKeyRange.of(100, 4_195), PqKeyRange.of(5_000, 9_095));
+
+    // The cache is of this seed but over the default leaves
+    final PqValidatorKeys other = factory(otherRanges).create(blsPublicKey, seeds);
+
+    assertThat(other.xmssSigner().getPublicKey())
+        .isEqualTo(PqDerivedKeys.xmssPublicKey(seeds.xmssSeed(), otherRanges))
+        .isNotEqualTo(first.xmssSigner().getPublicKey());
+    assertThat(Bytes.wrap(Files.readAllBytes(cacheFile()))).isNotEqualTo(cache);
+    final Bytes vrfRoot = PqDerivedKeys.vrfRoot(seeds.vrfSeed(), otherRanges);
+    assertThat(other.vrfTree().getRoot()).isEqualTo(vrfRoot);
+    final UInt64 vrfSlot = UInt64.valueOf(5_000);
+    assertThat(Vrf.verify(vrfRoot, vrfSlot, other.computeVrfProof(vrfSlot))).isTrue();
+
+    final AttestationData data = dataStructureUtil.randomAttestationData(UInt64.ONE);
+    final ForkInfo forkInfo = dataStructureUtil.randomForkInfo();
+    final XmssSignature signature =
+        safeJoin(other.xmssSigner().signAttestationData(data, forkInfo));
+    // The first of the key's leaves belongs to its registration
+    assertThat(signature.getLeafIndex()).isEqualTo(UInt64.valueOf(101));
+    assertThat(
+            XmssSignatureVerifier.LEAN_XMSS.verify(
+                other.xmssSigner().getPublicKey(),
+                new SigningRootUtil(spec).signingRootForSignAttestationData(data, forkInfo),
+                signature))
+        .isTrue();
+  }
+
   private PqKeyFactory factory() {
+    return factory(PqKeyRanges.DEFAULT);
+  }
+
+  private PqKeyFactory factory(final PqKeyRanges ranges) {
     return new PqKeyFactory(
         spec,
         slashingProtector,
         new LocalXmssLeafCounters(
             SyncDataAccessor.create(slashingProtectionDir), slashingProtectionDir),
         cacheDir,
-        SYNC_RUNNER);
+        SYNC_RUNNER,
+        ranges);
   }
 
   private Path cacheFile() {

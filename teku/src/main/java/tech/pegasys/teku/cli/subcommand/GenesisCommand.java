@@ -25,11 +25,14 @@ import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
 import tech.pegasys.teku.bls.keystore.pq.Erc8517Mnemonic;
 import tech.pegasys.teku.cli.converter.PicoCliVersionProvider;
+import tech.pegasys.teku.cli.converter.PqKeyRangeConverter;
 import tech.pegasys.teku.cli.options.MinimalEth2NetworkOptions;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.interop.GenesisStateBuilder;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRange;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 
 @Command(
     name = "genesis",
@@ -90,6 +93,8 @@ public class GenesisCommand {
                 Path.of(genesisParams.pqMnemonicFile),
                 spec.getGenesisSpecConfig().getDepositChainId()));
       }
+      genesisStateBuilder.pqKeyRanges(
+          new PqKeyRanges(genesisParams.pqXmssLeaves, genesisParams.pqVrfSlots));
       final BeaconState genesisState = genesisStateBuilder.build();
 
       if (outputToFile) {
@@ -147,5 +152,23 @@ public class GenesisCommand {
             "On a PQ network, a file holding the mnemonic whose ERC-8517 accounts give the"
                 + " validators' PQ keys, validator i taking account i")
     private String pqMnemonicFile = null;
+
+    @Option(
+        names = {"--xmss-leaves"},
+        paramLabel = "<first:last|full>",
+        description =
+            "On a PQ network, the leaves the validators' leanXMSS keys are built over, as the"
+                + " network's keys were generated\nDefault: 0:65535",
+        converter = PqKeyRangeConverter.class)
+    private PqKeyRange pqXmssLeaves = PqKeyRanges.DEFAULT.xmssLeaves();
+
+    @Option(
+        names = {"--vrf-slots"},
+        paramLabel = "<first:last|full>",
+        description =
+            "On a PQ network, the slots the validators' VRF trees are built over, as the"
+                + " network's keys were generated\nDefault: 0:1048575",
+        converter = PqKeyRangeConverter.class)
+    private PqKeyRange pqVrfSlots = PqKeyRanges.DEFAULT.vrfSlots();
   }
 }

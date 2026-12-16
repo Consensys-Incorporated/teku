@@ -37,6 +37,7 @@ import tech.pegasys.teku.infrastructure.exceptions.ExceptionUtil;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.http.UrlSanitizer;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 
 public class ValidatorConfig {
 
@@ -135,6 +136,7 @@ public class ValidatorConfig {
   private final UInt64 p2pBuilderBoostFactor;
   private final UInt64 builderMaxExecutionPayment;
   private final List<URL> builderUrls;
+  private final PqKeyRanges pqKeyRanges;
 
   private ValidatorConfig(
       final List<String> validatorKeys,
@@ -184,7 +186,8 @@ public class ValidatorConfig {
       final UInt64 p2pBuilderMinBid,
       final UInt64 p2pBuilderBoostFactor,
       final UInt64 builderMaxExecutionPayment,
-      final List<URL> builderUrls) {
+      final List<URL> builderUrls,
+      final PqKeyRanges pqKeyRanges) {
     this.validatorKeys = validatorKeys;
     this.validatorExternalSignerPublicKeySources = validatorExternalSignerPublicKeySources;
     this.validatorExternalSignerUrl = validatorExternalSignerUrl;
@@ -238,6 +241,7 @@ public class ValidatorConfig {
     this.p2pBuilderBoostFactor = p2pBuilderBoostFactor;
     this.builderMaxExecutionPayment = builderMaxExecutionPayment;
     this.builderUrls = builderUrls;
+    this.pqKeyRanges = pqKeyRanges;
 
     LOG.debug(
         "Executor queue - {} threads, max queue size {} ", executorThreads, executorMaxQueueSize);
@@ -452,6 +456,11 @@ public class ValidatorConfig {
     return builderUrls;
   }
 
+  /** On a PQ network, the ranges the validators' XMSS keys and VRF trees are built over. */
+  public PqKeyRanges getPqKeyRanges() {
+    return pqKeyRanges;
+  }
+
   public static final class Builder {
     private List<String> validatorKeys = new ArrayList<>();
     private List<String> validatorExternalSignerPublicKeySources = new ArrayList<>();
@@ -514,6 +523,7 @@ public class ValidatorConfig {
     private UInt64 p2pBuilderBoostFactor = DEFAULT_P2P_BUILDER_BOOST_FACTOR;
     private UInt64 builderMaxExecutionPayment = DEFAULT_BUILDER_MAX_EXECUTION_PAYMENT;
     private List<URL> builderUrls = new ArrayList<>();
+    private PqKeyRanges pqKeyRanges = PqKeyRanges.DEFAULT;
 
     private Builder() {}
 
@@ -835,6 +845,11 @@ public class ValidatorConfig {
       return this;
     }
 
+    public Builder pqKeyRanges(final PqKeyRanges pqKeyRanges) {
+      this.pqKeyRanges = pqKeyRanges;
+      return this;
+    }
+
     public ValidatorConfig build() {
       validateExternalSignerUrlAndPublicKeys();
       validateExternalSignerKeystoreAndPasswordFileConfig();
@@ -888,7 +903,8 @@ public class ValidatorConfig {
           p2pBuilderMinBid,
           p2pBuilderBoostFactor,
           builderMaxExecutionPayment,
-          builderUrls);
+          builderUrls,
+          pqKeyRanges);
     }
 
     private void validateExternalSignerUrlAndPublicKeys() {

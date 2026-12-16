@@ -39,6 +39,7 @@ import tech.pegasys.teku.spec.datastructures.util.DepositGenerator;
 import tech.pegasys.teku.spec.genesis.GenesisStateBuilderPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsBellatrix;
 import tech.pegasys.teku.spec.signatures.xmss.PqDerivedKeys;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public class GenesisStateBuilder {
@@ -48,6 +49,7 @@ public class GenesisStateBuilder {
   private UInt64 genesisTime = UInt64.ZERO;
   private Optional<ExecutionPayloadHeader> executionPayloadHeader = Optional.empty();
   private Optional<Erc8517Mnemonic> pqMnemonic = Optional.empty();
+  private PqKeyRanges pqKeyRanges = PqKeyRanges.DEFAULT;
   private Bytes32 mockExecutionBlockHash = Bytes32.repeat((byte) 0x42);
   private UInt64 mockExecutionGasLimit = UInt64.ZERO;
   private final List<Deposit> genesisDeposits = new ArrayList<>();
@@ -184,6 +186,15 @@ public class GenesisStateBuilder {
   }
 
   /**
+   * A PQ genesis registers each validator's XMSS key over these leaves and VRF root over these
+   * slots, which its validator clients must build their keys over.
+   */
+  public GenesisStateBuilder pqKeyRanges(final PqKeyRanges pqKeyRanges) {
+    this.pqKeyRanges = pqKeyRanges;
+    return this;
+  }
+
+  /**
    * A PQ genesis has no deposits (GenesisStateBuilderPq): each validator gets the XMSS key and VRF
    * root that Teku's validator client derives from its BLS secret key, or from its account of the
    * ERC-8517 mnemonic when one is set, over the devnet's ranges ({@link PqDerivedKeys}), with its
@@ -232,9 +243,10 @@ public class GenesisStateBuilder {
     return pqGenesisKeys(PqValidatorSeeds.deriveFromBlsSecretKey(secretKey.toBytes()));
   }
 
-  private static PqGenesisKeys pqGenesisKeys(final PqValidatorSeeds seeds) {
+  private PqGenesisKeys pqGenesisKeys(final PqValidatorSeeds seeds) {
     return new PqGenesisKeys(
-        PqDerivedKeys.xmssPublicKey(seeds.xmssSeed()), PqDerivedKeys.vrfRoot(seeds.vrfSeed()));
+        PqDerivedKeys.xmssPublicKey(seeds.xmssSeed(), pqKeyRanges),
+        PqDerivedKeys.vrfRoot(seeds.vrfSeed(), pqKeyRanges));
   }
 
   private record PqGenesisKeys(XmssPublicKey xmssPublicKey, Bytes vrfRoot) {}

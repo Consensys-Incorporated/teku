@@ -27,9 +27,10 @@ GENESIS_DELAY=${GENESIS_DELAY:-300}
 SLOT_MS=${SLOT_MS:-12000}
 # the default ethereum-package mnemonic
 MNEMONIC="giant issue aisle success illegal bike spike question tent bar rely arctic volcano long crawl hungry vocal artwork sniff fantasy very lucky have athlete"
-# the ranges Teku builds devnet keys over (PqDerivedKeys)
-XMSS_LEAVES=0:65535
-VRF_SLOTS=0:1048575
+# the ranges every client builds the keys over: Teku's defaults, which orb-devnet-0 now
+# replaces with XMSS_LEAVES=0:1048575 (each key then takes about 21 s on one core)
+XMSS_LEAVES=${XMSS_LEAVES:-0:65535}
+VRF_SLOTS=${VRF_SLOTS:-0:1048575}
 
 rpc() { # url method params
   curl -s -X POST -H 'Content-Type: application/json' \
@@ -125,7 +126,8 @@ up() {
 
   "$REPO/build/install/teku/bin/teku" genesis mock --network="$NET/config.yaml" \
     --genesis-time=$GT --validator-count=$VALIDATORS --output-file="$NET/genesis.ssz" \
-    --Xpq-mnemonic-file="$NET/mnemonic.txt" --Xexecution-block-hash=$HASH --Xexecution-gas-limit=$GAS
+    --Xpq-mnemonic-file="$NET/mnemonic.txt" --xmss-leaves=$XMSS_LEAVES --vrf-slots=$VRF_SLOTS \
+    --Xexecution-block-hash=$HASH --Xexecution-gas-limit=$GAS
   printf 'genesis validators root 0x%s\n' $(od -An -tx1 -j8 -N32 "$NET/genesis.ssz" | tr -d ' \n')
 
   docker run -d --name teku --network $NETWORK --ip 172.30.0.20 -v "$NET:/network" \
@@ -134,6 +136,7 @@ up() {
     --ee-endpoint=http://172.30.0.10:8551 --ee-jwt-secret-file=/network/jwt.hex \
     --Xinterop-enabled=true --Xinterop-owned-validator-start-index=0 \
     --Xinterop-owned-validator-count=32 --Xinterop-pq-mnemonic-file=/network/mnemonic.txt \
+    --xmss-leaves=$XMSS_LEAVES --vrf-slots=$VRF_SLOTS \
     --p2p-port=9000 --p2p-advertised-ip=172.30.0.20 --p2p-discovery-enabled=false \
     --Xstartup-target-peer-count=0 --rest-api-enabled=true --rest-api-interface=0.0.0.0 \
     --rest-api-host-allowlist='*' --rest-api-port=5051 \

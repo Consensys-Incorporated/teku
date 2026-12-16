@@ -28,6 +28,7 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.signatures.SlashingProtector;
 import tech.pegasys.teku.spec.signatures.xmss.LocalXmssSigner;
 import tech.pegasys.teku.spec.signatures.xmss.PqDerivedKeys;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 import tech.pegasys.teku.spec.signatures.xmss.SlashingProtectedXmssSigner;
 import tech.pegasys.teku.spec.signatures.xmss.XmssLeafCounters;
 import tech.pegasys.teku.validator.client.PqValidatorKeys;
@@ -38,10 +39,11 @@ import tech.pegasys.teku.xmss.XmssSecretKey;
 import tech.pegasys.teku.xmss.XmssSigningKey;
 
 /**
- * Builds a validator's PQ keys from its seeds over the devnet's ranges ({@link PqDerivedKeys}). The
- * XMSS key's tree is saved in {@code <cache directory>/<BLS public key>.xmss-cache}, its public key
- * then the tree, and loaded from there on later starts. The VRF tree is derived each time, in about
- * a quarter of a second.
+ * Builds a validator's PQ keys from its seeds over the network's ranges ({@code --xmss-leaves},
+ * {@code --vrf-slots}). The XMSS key's tree is saved in {@code <cache directory>/<BLS public
+ * key>.xmss-cache}, its public key then the tree, and loaded from there on later starts unless it
+ * is over other leaves. The VRF tree is derived each time, in about a quarter of a second for 2^20
+ * slots.
  *
  * <p>Blocks and attestations pass the validator's slashing protection before the XMSS key signs
  * them, and every signature takes its leaf from the key's counter.
@@ -56,19 +58,26 @@ public class PqKeyFactory {
   private final Path cacheDirectory;
   private final SyncDataAccessor cacheAccessor;
   private final AsyncRunner asyncRunner;
+  private final PqKeyRanges ranges;
 
   public PqKeyFactory(
       final Spec spec,
       final SlashingProtector slashingProtector,
       final XmssLeafCounters leafCounters,
       final Path cacheDirectory,
-      final AsyncRunner asyncRunner) {
+      final AsyncRunner asyncRunner,
+      final PqKeyRanges ranges) {
     this.spec = spec;
     this.slashingProtector = slashingProtector;
     this.leafCounters = leafCounters;
     this.cacheDirectory = cacheDirectory;
     this.cacheAccessor = SyncDataAccessor.create(cacheDirectory);
     this.asyncRunner = asyncRunner;
+    this.ranges = ranges;
+  }
+
+  public PqKeyRanges getRanges() {
+    return ranges;
   }
 
   public PqValidatorKeys create(final BLSPublicKey blsPublicKey, final PqValidatorSeeds seeds) {
@@ -78,7 +87,7 @@ public class PqKeyFactory {
             blsPublicKey,
             slashingProtector,
             new LocalXmssSigner(spec, xmssKey, leafCounters, asyncRunner)),
-        PqDerivedKeys.deriveVrfTree(seeds.vrfSeed()));
+        PqDerivedKeys.deriveVrfTree(seeds.vrfSeed(), ranges));
   }
 
   private XmssSigningKey loadXmssKey(final BLSPublicKey blsPublicKey, final Bytes32 xmssSeed) {
@@ -89,7 +98,7 @@ public class PqKeyFactory {
     if (cached.isPresent()) {
       return cached.get();
     }
-    final XmssSigningKey key = PqDerivedKeys.buildXmssKey(xmssSeed);
+    final XmssSigningKey key = PqDerivedKeys.buildXmssKey(xmssSeed, ranges);
     try {
       cacheAccessor.syncedWrite(
           cachePath, Bytes.concatenate(key.getPublicKey().toBytes(), key.cacheToBytes()));
@@ -99,7 +108,7 @@ public class PqKeyFactory {
     return key;
   }
 
-  // Empty, so the key is built again, unless the cache is of this seed and the devnet's leaves
+  // Empty, so the key is built again, unless the cache is of this seed and the network's leaves
   private Optional<XmssSigningKey> readCachedKey(final Path cachePath, final Bytes32 xmssSeed) {
     final Optional<Bytes> cache;
     try {
@@ -118,7 +127,7 @@ public class PqKeyFactory {
                     bytes.slice(XmssConstants.PUBLIC_KEY_SIZE)))
         .flatMap(
             key -> {
-              if (PqDerivedKeys.hasDevnetRange(key)) {
+              if (PqDerivedKeys.isOverXmssLeaves(key, ranges)) {
                 return Optional.of(key);
               }
               key.close();

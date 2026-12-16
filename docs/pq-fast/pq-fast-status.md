@@ -176,7 +176,7 @@ orb-devnet-0 asks every client for `--telemetry-events=cl,orbit,cl-attestation`,
 | b | How the first devnet starts | PQ at genesis; the Heze upgrade later (phase U) |
 | c | Heze catch-up (EIP-8015, EIP-8483) | Only for phase U, agreed with the Teku team. FOCIL is out of Heze here already (U3) |
 | d | Genesis attesting sets | Agree with the other clients and the genesis tool |
-| e | Devnet keys | ERC-8517 seeds over XMSS leaves 0:65535 and VRF slots 0:1048575: from ERC-8519 keystores (`--validator-keys`), or from a mnemonic for interop validators (`--Xinterop-pq-mnemonic-file`). Other local keys still derive them from the BLS secret key |
+| e | Devnet keys | ERC-8517 seeds over the network's XMSS leaves and VRF slots (`--xmss-leaves`, `--vrf-slots`; by default 0:65535 and 0:1048575, orb-devnet-0 now 0:1048575 and 0:1048575): from ERC-8519 keystores (`--validator-keys`), or from a mnemonic for interop validators (`--Xinterop-pq-mnemonic-file`). Other local keys still derive them from the BLS secret key |
 | f | Fast confirmation | Refused on PQ in version 1 |
 | g | Beacon API | Read-only PQ JSON only |
 
