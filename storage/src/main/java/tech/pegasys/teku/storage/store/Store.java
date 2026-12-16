@@ -88,7 +88,7 @@ class Store extends CacheableStore {
   private static final Logger LOG = LogManager.getLogger();
   public static final int VOTE_TRACKER_SPARE_CAPACITY = 1000;
 
-  private final int hotStatePersistenceFrequencyInEpochs;
+  private final HotStatePersistencePolicy persistencePolicy;
 
   private final ReadWriteLock votesLock = new ReentrantReadWriteLock();
   private final Lock readVotesLock = votesLock.readLock();
@@ -135,7 +135,7 @@ class Store extends CacheableStore {
   private Store(
       final MetricsSystem metricsSystem,
       final Spec spec,
-      final int hotStatePersistenceFrequencyInEpochs,
+      final HotStatePersistencePolicy persistencePolicy,
       final BlockProvider blockProvider,
       final ExecutionPayloadProvider executionPayloadProvider,
       final BlindedExecutionPayloadProvider blindedExecutionPayloadProvider,
@@ -163,9 +163,7 @@ class Store extends CacheableStore {
         "Time must be greater than or equal to genesisTime");
     this.forkChoiceStrategy = forkChoiceStrategy;
     this.stateProvider = stateProvider;
-    LOG.trace(
-        "Create store with hot state persistence configured to {}",
-        hotStatePersistenceFrequencyInEpochs);
+    LOG.trace("Create store with hot state persistence configured to {}", persistencePolicy);
 
     // Set up metrics
     this.metricsSystem = metricsSystem;
@@ -175,7 +173,7 @@ class Store extends CacheableStore {
 
     // Store instance variables
     this.initialCheckpoint = initialCheckpoint;
-    this.hotStatePersistenceFrequencyInEpochs = hotStatePersistenceFrequencyInEpochs;
+    this.persistencePolicy = persistencePolicy;
     this.timeMillis = secondsToMillis(time);
     this.genesisTime = genesisTime;
     this.justifiedCheckpoint = justifiedCheckpoint;
@@ -316,7 +314,8 @@ class Store extends CacheableStore {
     return new Store(
         metricsSystem,
         spec,
-        config.getHotStatePersistenceFrequencyInEpochs(),
+        HotStatePersistencePolicy.everyNthEpoch(
+            spec, config.getHotStatePersistenceFrequencyInEpochs()),
         blockProvider,
         executionPayloadProvider,
         blindedExecutionPayloadProvider,
@@ -506,6 +505,7 @@ class Store extends CacheableStore {
                   TekuMetricCategory.STORAGE,
                   "memory_execution_payload_count",
                   "Number of execution payload envelopes held in the in-memory store"));
+      persistencePolicy.startMetrics(metricsSystem);
       blockStates.startMetrics();
       checkpointStates.startMetrics();
     } finally {
@@ -678,9 +678,18 @@ class Store extends CacheableStore {
     }
   }
 
+  /**
+   * The post-state of {@code blockRoot} if it is in one of the in-memory caches that the
+   * persistence policy consults.
+   */
   @Override
   public Optional<BeaconState> getBlockStateIfAvailable(final Bytes32 blockRoot) {
-    return blockStates.getIfAvailable(blockRoot).map(StateAndBlockSummary::getState);
+    return persistencePolicy.getBlockStateIfAvailable(
+        blockRoot, blockStates::getIfAvailable, maybeEpochStates);
+  }
+
+  HotStatePersistencePolicy getHotStatePersistencePolicy() {
+    return persistencePolicy;
   }
 
   @Override
@@ -1115,18 +1124,21 @@ class Store extends CacheableStore {
     }
 
     // Create a hash tree from the finalized root to the target state
-    // Capture the latest epoch boundary root along the way
+    // Capture the nearest block with a persisted state along the way, as the policy places them
     final HashTree.Builder treeBuilder = HashTree.builder();
-    final AtomicReference<SlotAndBlockRoot> latestEpochBoundary = new AtomicReference<>();
+    final AtomicReference<SlotAndBlockRoot> nearestPersistedBase = new AtomicReference<>();
     readLock.lock();
     try {
       forkChoiceStrategy.processBeaconBlockChain(
           blockRoot,
           (root, slot, parent) -> {
             treeBuilder.childAndParentRoots(root, parent);
-            if (shouldPersistState(slot, parent)) {
-              latestEpochBoundary.compareAndExchange(null, new SlotAndBlockRoot(slot, root));
+            if (nearestPersistedBase.get() != null) {
+              return;
             }
+            persistencePolicy
+                .getPersistedBase(slot, root, parent, forkChoiceStrategy::blockSlot)
+                .ifPresent(nearestPersistedBase::set);
           });
       treeBuilder.rootHash(finalizedAnchor.getRoot());
     } finally {
@@ -1142,11 +1154,11 @@ class Store extends CacheableStore {
                 blockProvider,
                 new StateRegenerationBaseSelector(
                     spec,
-                    Optional.ofNullable(latestEpochBoundary.get()),
+                    Optional.ofNullable(nearestPersistedBase.get()),
                     () -> getClosestAvailableBlockRootAndState(blockRoot),
                     stateProvider,
                     Optional.empty(),
-                    hotStatePersistenceFrequencyInEpochs))));
+                    persistencePolicy.getReplayToleranceInEpochs()))));
   }
 
   private Optional<BlockRootAndState> getClosestAvailableBlockRootAndState(
@@ -1194,23 +1206,6 @@ class Store extends CacheableStore {
     }
 
     return Optional.of(new BlockRootAndState(baseBlockRoot.get(), baseState.get()));
-  }
-
-  boolean shouldPersistState(final UInt64 blockSlot, final Bytes32 parentRoot) {
-    return hotStatePersistenceFrequencyInEpochs > 0
-        && isSlotAtNthEpochBoundary(blockSlot, parentRoot, hotStatePersistenceFrequencyInEpochs);
-  }
-
-  boolean shouldPersistState(final UInt64 blockSlot, final Optional<UInt64> parentSlot) {
-    return hotStatePersistenceFrequencyInEpochs > 0
-        && parentSlot
-            .map(
-                slot ->
-                    spec.getGenesisSpec()
-                        .miscHelpers()
-                        .isSlotAtNthEpochBoundary(
-                            blockSlot, slot, hotStatePersistenceFrequencyInEpochs))
-            .orElse(false);
   }
 
   private boolean isSlotAtNthEpochBoundary(
