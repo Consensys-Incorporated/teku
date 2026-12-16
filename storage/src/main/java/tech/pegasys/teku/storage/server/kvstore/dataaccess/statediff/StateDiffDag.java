@@ -13,6 +13,8 @@
 
 package tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff;
 
+import static com.google.common.base.Preconditions.checkState;
+
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Lists;
 import java.util.ArrayList;
@@ -26,6 +28,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -49,8 +52,11 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
+import tech.pegasys.teku.storage.server.StateDiffPruneReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport.CorruptNode;
+import tech.pegasys.teku.storage.server.StateDiffVerificationReport.IndexProblem;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport.NodeValueProblem;
 import tech.pegasys.teku.storage.server.kvstore.ColumnEntry;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao;
@@ -77,6 +83,12 @@ public class StateDiffDag {
 
   /** Upper bound on any pointer walk, so a corrupted pointer cycle fails instead of looping. */
   static final int MAX_WALK_LENGTH = 1 << 16;
+
+  /** The number of nodes {@link #drain} deletes in one transaction. */
+  static final int DELETION_BATCH_NODES = 64;
+
+  /** The number of slot index entries {@link #drain} deletes in one transaction. */
+  static final int INDEX_DELETION_BATCH_ENTRIES = 1024;
 
   /** The number of supernodes {@link #verify} loads in one batch to check their content. */
   private static final int VERIFY_SUPERNODE_BATCH_SIZE = 1024;
@@ -334,6 +346,12 @@ public class StateDiffDag {
     }
     final long anchorReconstructionMillis = (System.nanoTime() - start) / 1_000_000;
 
+    final List<IndexProblem> indexProblems = new ArrayList<>();
+    try (final Stream<ColumnEntry<UInt64, Bytes32>> index =
+        dao.streamStateDiffFinalizedNodesBySlot()) {
+      index.forEach(entry -> checkIndexEntry(dao, entry).ifPresent(indexProblems::add));
+    }
+
     return new StateDiffVerificationReport(
         nodeRoots.size(),
         storedSupernodes.size(),
@@ -349,7 +367,33 @@ public class StateDiffDag {
         anchorReconstructionMillis,
         anchorReconstructionError,
         retentionSeeds.get().map(seeds -> findUnretainedNodes(seeds, decodedRoots, parentRoots)),
-        nodeValueProblems);
+        nodeValueProblems,
+        indexProblems,
+        dao.isStateDiffDraining());
+  }
+
+  /**
+   * The problem of the slot index entry {@code entry}, if any. An entry naming a node whose
+   * metadata cannot be decoded has none of its own: the node is reported as corrupt.
+   */
+  private static Optional<IndexProblem> checkIndexEntry(
+      final KvStoreCombinedDao dao, final ColumnEntry<UInt64, Bytes32> entry) {
+    final UInt64 slot = entry.getKey();
+    final Bytes32 root = entry.getValue();
+    final Optional<Bytes> encodedMeta = dao.getStateDiffNodeMeta(root);
+    if (encodedMeta.isEmpty()) {
+      return Optional.of(new IndexProblem(slot, root, IndexProblem.Kind.NO_NODE));
+    }
+    final StateDiffNodeMeta meta;
+    try {
+      meta = StateDiffNodeMetaCodec.decode(encodedMeta.get());
+    } catch (final StateDiffVerificationException e) {
+      // Reported as a corrupt node
+      return Optional.empty();
+    }
+    return meta.stateSlot().equals(slot)
+        ? Optional.empty()
+        : Optional.of(new IndexProblem(slot, root, IndexProblem.Kind.SLOT_MISMATCH));
   }
 
   private static void reportParentCycles(
@@ -425,6 +469,162 @@ public class StateDiffDag {
           .equals(reference.entry().hash());
     } catch (final IllegalArgumentException e) {
       return false;
+    }
+  }
+
+  /**
+   * Drains an archive's state diff nodes, offline, so that prune or minimal mode can start on the
+   * database: deletes every stored node outside the chain of the finalized anchor {@code
+   * anchorRoot} and the chains of {@code hotRoots}, and every entry of the slot index. In this
+   * order, each step one or more committed transactions:
+   *
+   * <ol>
+   *   <li>Before anything is written, rebuilds the anchor's state from its snapshot up, whatever
+   *       the base cache holds, and checks its state root.
+   *   <li>Computes the retained set as a finalization in prune mode does ({@link #retainedRoots})
+   *       and puts the draining marker.
+   *   <li>Deletes every node outside the retained set, {@value #DELETION_BATCH_NODES} nodes per
+   *       transaction.
+   *   <li>Deletes every entry of the slot index, {@value #INDEX_DELETION_BATCH_ENTRIES} entries per
+   *       transaction.
+   *   <li>Deletes the draining marker.
+   * </ol>
+   *
+   * <p>A run interrupted at any commit is run again from the first step and ends as an
+   * uninterrupted run does. The keys each step deletes are collected before its first commit, so no
+   * store stream is open across a commit. Nothing may read or write the database meanwhile.
+   *
+   * @param hotUpdaters opens the transaction of each commit
+   * @param progress told the totals so far after each committed batch of node or index deletions
+   * @throws StateDiffVerificationException when the anchor has no node or its state cannot be
+   *     rebuilt; nothing is written in that case
+   * @throws DatabaseInconsistencyException when a node fails the delete rule or a batch would
+   *     delete a supernode needed to reconstruct the finalized anchor: that batch is not committed,
+   *     the batches before it stay committed and the draining marker stays set. A run against the
+   *     same damage stops at the same node
+   */
+  public StateDiffPruneReport drain(
+      final KvStoreCombinedDao dao,
+      final KvStoreCombinedDao.HotUpdaterSource hotUpdaters,
+      final Bytes32 anchorRoot,
+      final Set<Bytes32> hotRoots,
+      final Consumer<StateDiffPruneReport> progress) {
+    // Protect every hash needed during replay, including those only used by intermediate states.
+    final Set<Bytes32> anchorSupernodes = new HashSet<>();
+    final SupernodeSource source =
+        hashes -> {
+          anchorSupernodes.addAll(hashes);
+          return dao.getStateSupernodes(hashes);
+        };
+    rebuildAnchorFromSnapshot(new CommittedNodeReader(dao, source), anchorRoot);
+
+    final Map<Bytes32, Bytes> nodes;
+    final Set<Bytes32> retained;
+    try (final KvStoreCombinedDao.HotUpdater updater = hotUpdaters.hotUpdater()) {
+      final StateDiffDagTransaction transaction = begin(dao, updater);
+      nodes = transaction.scanNodes();
+      retained = retainedRoots(nodes, anchorRoot, hotRoots);
+      updater.setStateDiffDraining();
+      transaction.flushToUpdater();
+      updater.commit();
+      transaction.publishAfterCommit();
+    }
+
+    final List<Map.Entry<Bytes32, Bytes>> deletable =
+        nodes.entrySet().stream().filter(node -> !retained.contains(node.getKey())).toList();
+    long deletedNodes = 0;
+    for (final List<Map.Entry<Bytes32, Bytes>> batch :
+        Lists.partition(deletable, DELETION_BATCH_NODES)) {
+      try (final KvStoreCombinedDao.HotUpdater updater = hotUpdaters.hotUpdater()) {
+        final StateDiffDagTransaction transaction = begin(dao, updater);
+        for (final Map.Entry<Bytes32, Bytes> node : batch) {
+          if (transaction.deleteNodeWithMeta(node.getKey(), node.getValue())) {
+            deletedNodes++;
+          }
+        }
+        transaction.flushToUpdater(anchorSupernodes);
+        updater.commit();
+        transaction.publishAfterCommit();
+      }
+      progress.accept(new StateDiffPruneReport(nodes.size(), deletedNodes, 0));
+    }
+
+    final List<UInt64> indexSlots;
+    try (final Stream<ColumnEntry<UInt64, Bytes32>> index =
+        dao.streamStateDiffFinalizedNodesBySlot()) {
+      indexSlots = index.map(ColumnEntry::getKey).toList();
+    }
+    long deletedIndexEntries = 0;
+    for (final List<UInt64> batch : Lists.partition(indexSlots, INDEX_DELETION_BATCH_ENTRIES)) {
+      try (final KvStoreCombinedDao.HotUpdater updater = hotUpdaters.hotUpdater()) {
+        batch.forEach(updater::deleteStateDiffFinalizedNodeBySlot);
+        updater.commit();
+      }
+      deletedIndexEntries += batch.size();
+      progress.accept(new StateDiffPruneReport(nodes.size(), deletedNodes, deletedIndexEntries));
+    }
+
+    try (final KvStoreCombinedDao.HotUpdater updater = hotUpdaters.hotUpdater()) {
+      updater.clearStateDiffDraining();
+      updater.commit();
+    }
+    return new StateDiffPruneReport(nodes.size(), deletedNodes, deletedIndexEntries);
+  }
+
+  /**
+   * The nodes prune retention keeps, for a finalization in prune or minimal mode and for {@link
+   * #drain}: the chain of the anchor {@code anchorRoot}, and the chain of each of {@code hotRoots}
+   * as far as it loads ({@link #loadChainPrefix}). A hole on one chain removes nothing another walk
+   * reaches.
+   *
+   * @param scannedNodes every stored node root with its encoded metadata, the only nodes walked
+   * @throws StateDiffVerificationException when the anchor's chain cannot be loaded
+   * @throws IllegalStateException when the anchor has no node: retention would then delete every
+   *     stored node
+   */
+  Set<Bytes32> retainedRoots(
+      final Map<Bytes32, Bytes> scannedNodes,
+      final Bytes32 anchorRoot,
+      final Collection<Bytes32> hotRoots) {
+    final MetaReader scanned =
+        root ->
+            Optional.ofNullable(scannedNodes.get(root))
+                .map(encoded -> NodeReader.decodeMeta(root, encoded));
+    final List<ChainLink> anchorChain = loadChain(scanned, anchorRoot);
+    checkState(
+        !anchorChain.isEmpty(), "No state diff node for the finalized anchor %s", anchorRoot);
+    final Set<Bytes32> retained = new HashSet<>();
+    anchorChain.forEach(link -> retained.add(link.root()));
+    for (final Bytes32 hotRoot : hotRoots) {
+      loadChainPrefix(scanned, hotRoot).forEach(link -> retained.add(link.root()));
+    }
+    return retained;
+  }
+
+  /**
+   * Rebuilds the state of the finalized anchor {@code anchorRoot} from its snapshot up, whatever
+   * the base cache holds, and checks the state root. Caches nothing. A failure is counted as a
+   * verification failure.
+   *
+   * @throws StateDiffVerificationException when the anchor has no node or its state cannot be
+   *     rebuilt, whatever the type of the failure
+   */
+  private void rebuildAnchorFromSnapshot(final NodeReader reader, final Bytes32 anchorRoot) {
+    final long start = System.nanoTime();
+    try {
+      final List<ChainLink> chain = loadChain(reader, anchorRoot);
+      if (chain.isEmpty()) {
+        throw new StateDiffVerificationException(
+            "No state diff node for the finalized anchor " + anchorRoot);
+      }
+      applyChain(reader, anchorRoot, chain, Optional.empty(), start);
+    } catch (final StateDiffVerificationException e) {
+      metrics.onVerificationFailure();
+      throw e;
+    } catch (final RuntimeException e) {
+      metrics.onVerificationFailure();
+      throw new StateDiffVerificationException(
+          "Cannot rebuild the state of the finalized anchor " + anchorRoot + ": " + e, e);
     }
   }
 
@@ -657,6 +857,32 @@ public class StateDiffDag {
     return chain;
   }
 
+  /**
+   * Loads the chain from {@code blockRoot} as {@link #loadChain(MetaReader, Bytes32)} does, but
+   * stops before a node whose metadata is missing or cannot be decoded instead of failing.
+   */
+  List<ChainLink> loadChainPrefix(final MetaReader reader, final Bytes32 blockRoot) {
+    final List<ChainLink> chain = new ArrayList<>();
+    Bytes32 root = blockRoot;
+    while (chain.size() < MAX_WALK_LENGTH) {
+      final Optional<StateDiffNodeMeta> meta;
+      try {
+        meta = reader.getMeta(root);
+      } catch (final StateDiffVerificationException e) {
+        break;
+      }
+      if (meta.isEmpty()) {
+        break;
+      }
+      chain.add(new ChainLink(root, meta.get()));
+      if (meta.get().snapshot()) {
+        break;
+      }
+      root = meta.get().parentNodeRoot();
+    }
+    return chain;
+  }
+
   private static String describeChainSuffix(final List<ChainLink> chain) {
     return "; chain from node to snapshot or cached node: " + describe(chain);
   }
@@ -844,7 +1070,12 @@ public class StateDiffDag {
     }
   }
 
-  private record CommittedNodeReader(KvStoreCombinedDao dao) implements NodeReader {
+  private record CommittedNodeReader(KvStoreCombinedDao dao, SupernodeSource source)
+      implements NodeReader {
+
+    private CommittedNodeReader(final KvStoreCombinedDao dao) {
+      this(dao, dao::getStateSupernodes);
+    }
 
     @Override
     public Optional<Bytes> getEncodedMeta(final Bytes32 blockRoot) {
@@ -858,7 +1089,7 @@ public class StateDiffDag {
 
     @Override
     public Map<Bytes32, Bytes> loadAll(final Collection<Bytes32> hashes) {
-      return dao.getStateSupernodes(hashes);
+      return source.loadAll(hashes);
     }
   }
 }
