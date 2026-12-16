@@ -17,9 +17,11 @@ import static tech.pegasys.teku.infrastructure.logging.ValidatorLogger.VALIDATOR
 
 import com.google.common.annotations.VisibleForTesting;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
@@ -60,6 +62,8 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
   private static final Logger LOG = LogManager.getLogger();
   private static final long PROPOSER_PREPARATION_EXPIRATION_EPOCHS = 3;
   private static final long VALIDATOR_REGISTRATION_EXPIRATION_EPOCHS = 2;
+  // counted from the slot of the attestation duty the subscription is for
+  private static final long COMMITTEE_SUBSCRIPTION_EXPIRATION_EPOCHS = 2;
 
   private final Spec spec;
   private final EventThread eventThread;
@@ -68,6 +72,8 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
   private final Map<UInt64, PreparedProposerInfo> preparedProposerInfoByValidatorIndex =
       new ConcurrentHashMap<>();
   private final Map<UInt64, RegisteredValidatorInfo> validatorRegistrationInfoByValidatorIndex =
+      new ConcurrentHashMap<>();
+  private final Map<UInt64, UInt64> subscriptionExpirySlotByValidatorIndex =
       new ConcurrentHashMap<>();
   private final Optional<Eth1Address> proposerDefaultFeeRecipient;
   private final boolean forkChoiceUpdatedAlwaysSendPayloadAttribute;
@@ -110,6 +116,7 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
 
     labelledGauge.labels(preparedProposerInfoByValidatorIndex::size, "prepared_proposers");
     labelledGauge.labels(validatorRegistrationInfoByValidatorIndex::size, "registered_validators");
+    labelledGauge.labels(subscriptionExpirySlotByValidatorIndex::size, "subscribed_validators");
 
     this.spec = spec;
     this.eventThread = eventThread;
@@ -148,6 +155,9 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
           registrationsBeforeRemoval - validatorRegistrationInfoByValidatorIndex.size();
       VALIDATOR_LOGGER.validatorRegistrationsExpiration(slot, registrationsAfterRemoval);
     }
+
+    // Remove expired committee subscriptions
+    subscriptionExpirySlotByValidatorIndex.values().removeIf(slot::isGreaterThan);
   }
 
   /**
@@ -297,8 +307,34 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
       // stop producing blocks because the majority of validators see the optimistic chain as valid.
       return SafeFuture.completedFuture(Optional.empty());
     }
-    final UInt64 epoch = spec.computeEpochAtSlot(blockSlot);
     final ForkChoiceState forkChoiceState = forkChoiceUpdateData.getForkChoiceState();
+    if (mandatory || forkChoiceUpdatedAlwaysSendPayloadAttribute) {
+      return calculatePayloadBuildingAttributesFromBlockSlotState(
+          blockSlot, forkChoiceState, mandatory);
+    }
+    // Attributes are only needed when the proposer is one of our prepared validators. Advancing the
+    // head state to the block slot is expensive when the head is behind and an epoch boundary lies
+    // in between, and it would be repeated for every block imported while catching up, so rule our
+    // validators out first using what is already known.
+    if (preparedProposerInfoByValidatorIndex.isEmpty()) {
+      return SafeFuture.completedFuture(Optional.empty());
+    }
+    // The head state may still be loading, so hop back to the event thread rather than continuing
+    // on whichever thread completes it: callers update fork choice state from the result.
+    return isProposerKnownNotToBePrepared(blockSlot, forkChoiceState.headBlock())
+        .thenComposeAsync(
+            proposerNotPrepared ->
+                proposerNotPrepared
+                    ? SafeFuture.completedFuture(Optional.empty())
+                    : calculatePayloadBuildingAttributesFromBlockSlotState(
+                        blockSlot, forkChoiceState, false),
+            eventThread);
+  }
+
+  private SafeFuture<Optional<PayloadBuildingAttributes>>
+      calculatePayloadBuildingAttributesFromBlockSlotState(
+          final UInt64 blockSlot, final ForkChoiceState forkChoiceState, final boolean mandatory) {
+    final UInt64 epoch = spec.computeEpochAtSlot(blockSlot);
     final ForkChoiceNode currentHeadBlock = forkChoiceState.headBlock();
     return getStateForPayloadBuildingAttributes(blockSlot, forkChoiceState)
         .thenComposeAsync(
@@ -306,6 +342,36 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
                 calculatePayloadBuildingAttributes(
                     currentHeadBlock, blockSlot, epoch, maybeState, mandatory),
             eventThread);
+  }
+
+  /**
+   * Returns true when the head state already shows that the proposer at {@code blockSlot} is not a
+   * prepared validator, without processing any slots. That is possible within the head state's
+   * epoch, and from Fulu on also for the next epoch through the proposer lookahead. Returns false
+   * whenever this can't be determined cheaply, so the caller falls back to advancing the state.
+   */
+  private SafeFuture<Boolean> isProposerKnownNotToBePrepared(
+      final UInt64 blockSlot, final ForkChoiceNode headBlock) {
+    final Optional<ChainHead> maybeChainHead = recentChainData.getChainHead();
+    if (maybeChainHead.isEmpty() || !headBlock.blockRoot().equals(maybeChainHead.get().getRoot())) {
+      return SafeFuture.completedFuture(false);
+    }
+    return maybeChainHead
+        .get()
+        .getState()
+        .thenApply(
+            headState ->
+                spec.canCalculateProposerIndexAtSlot(headState, blockSlot)
+                    && !preparedProposerInfoByValidatorIndex.containsKey(
+                        UInt64.valueOf(spec.getBeaconProposerIndex(headState, blockSlot))))
+        .exceptionally(
+            error -> {
+              LOG.debug(
+                  "Unable to determine the proposer for slot {} from the head state",
+                  blockSlot,
+                  error);
+              return false;
+            });
   }
 
   /**
@@ -496,6 +562,29 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
 
   public Map<UInt64, PreparedProposerInfo> getPreparedProposerInfo() {
     return preparedProposerInfoByValidatorIndex;
+  }
+
+  /**
+   * Records a validator which subscribed to a beacon committee through this node, for an
+   * attestation duty at the given slot.
+   */
+  public void onBeaconCommitteeSubscription(final UInt64 validatorIndex, final UInt64 dutySlot) {
+    final UInt64 expirySlot =
+        dutySlot.plus(spec.getSlotsPerEpoch(dutySlot) * COMMITTEE_SUBSCRIPTION_EXPIRATION_EPOCHS);
+    subscriptionExpirySlotByValidatorIndex.merge(validatorIndex, expirySlot, UInt64::max);
+  }
+
+  /**
+   * Validators whose balance counts towards this node's custody requirement: prepared proposers,
+   * plus validators which recently subscribed to a beacon committee through it. From Gloas
+   * prepare_beacon_proposer is deprecated, and the beacon API says to identify the node's
+   * validators by their committee subscriptions instead.
+   */
+  public Set<UInt64> getValidatorIndicesForCustody() {
+    final Set<UInt64> validatorIndices =
+        new HashSet<>(subscriptionExpirySlotByValidatorIndex.keySet());
+    validatorIndices.addAll(preparedProposerInfoByValidatorIndex.keySet());
+    return validatorIndices;
   }
 
   public Map<UInt64, RegisteredValidatorInfo> getValidatorRegistrationInfo() {
