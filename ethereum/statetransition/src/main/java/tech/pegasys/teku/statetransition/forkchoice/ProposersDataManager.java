@@ -297,8 +297,34 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
       // stop producing blocks because the majority of validators see the optimistic chain as valid.
       return SafeFuture.completedFuture(Optional.empty());
     }
-    final UInt64 epoch = spec.computeEpochAtSlot(blockSlot);
     final ForkChoiceState forkChoiceState = forkChoiceUpdateData.getForkChoiceState();
+    if (mandatory || forkChoiceUpdatedAlwaysSendPayloadAttribute) {
+      return calculatePayloadBuildingAttributesFromBlockSlotState(
+          blockSlot, forkChoiceState, mandatory);
+    }
+    // Attributes are only needed when the proposer is one of our prepared validators. Advancing the
+    // head state to the block slot is expensive when the head is behind and an epoch boundary lies
+    // in between, and it would be repeated for every block imported while catching up, so rule our
+    // validators out first using what is already known.
+    if (preparedProposerInfoByValidatorIndex.isEmpty()) {
+      return SafeFuture.completedFuture(Optional.empty());
+    }
+    // The head state may still be loading, so hop back to the event thread rather than continuing
+    // on whichever thread completes it: callers update fork choice state from the result.
+    return isProposerKnownNotToBePrepared(blockSlot, forkChoiceState.headBlock())
+        .thenComposeAsync(
+            proposerNotPrepared ->
+                proposerNotPrepared
+                    ? SafeFuture.completedFuture(Optional.empty())
+                    : calculatePayloadBuildingAttributesFromBlockSlotState(
+                        blockSlot, forkChoiceState, false),
+            eventThread);
+  }
+
+  private SafeFuture<Optional<PayloadBuildingAttributes>>
+      calculatePayloadBuildingAttributesFromBlockSlotState(
+          final UInt64 blockSlot, final ForkChoiceState forkChoiceState, final boolean mandatory) {
+    final UInt64 epoch = spec.computeEpochAtSlot(blockSlot);
     final ForkChoiceNode currentHeadBlock = forkChoiceState.headBlock();
     return getStateForPayloadBuildingAttributes(blockSlot, forkChoiceState)
         .thenComposeAsync(
@@ -306,6 +332,36 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
                 calculatePayloadBuildingAttributes(
                     currentHeadBlock, blockSlot, epoch, maybeState, mandatory),
             eventThread);
+  }
+
+  /**
+   * Returns true when the head state already shows that the proposer at {@code blockSlot} is not a
+   * prepared validator, without processing any slots. That is possible within the head state's
+   * epoch, and from Fulu on also for the next epoch through the proposer lookahead. Returns false
+   * whenever this can't be determined cheaply, so the caller falls back to advancing the state.
+   */
+  private SafeFuture<Boolean> isProposerKnownNotToBePrepared(
+      final UInt64 blockSlot, final ForkChoiceNode headBlock) {
+    final Optional<ChainHead> maybeChainHead = recentChainData.getChainHead();
+    if (maybeChainHead.isEmpty() || !headBlock.blockRoot().equals(maybeChainHead.get().getRoot())) {
+      return SafeFuture.completedFuture(false);
+    }
+    return maybeChainHead
+        .get()
+        .getState()
+        .thenApply(
+            headState ->
+                spec.canCalculateProposerIndexAtSlot(headState, blockSlot)
+                    && !preparedProposerInfoByValidatorIndex.containsKey(
+                        UInt64.valueOf(spec.getBeaconProposerIndex(headState, blockSlot))))
+        .exceptionally(
+            error -> {
+              LOG.debug(
+                  "Unable to determine the proposer for slot {} from the head state",
+                  blockSlot,
+                  error);
+              return false;
+            });
   }
 
   /**
