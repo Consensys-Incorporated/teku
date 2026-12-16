@@ -13,8 +13,10 @@
 
 package tech.pegasys.teku.infrastructure.ssz.impl;
 
+import static com.google.common.base.Preconditions.checkArgument;
+
+import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -41,7 +43,7 @@ public class PackedChunkUpdateUtil {
    * Groups element-level changes by chunk index and applies {@link
    * SszPrimitiveSchema#updatePackedNode} per chunk.
    *
-   * @param changes element-level changes (elementIndex -> value)
+   * @param changes element-level changes with non-negative, strictly increasing indices
    * @param dataTree the current progressive data tree (left child of root)
    * @param elementsPerChunk how many primitive elements fit in one 32-byte chunk
    * @param previousSize the previous collection size (used to decide whether to read existing
@@ -61,26 +63,30 @@ public class PackedChunkUpdateUtil {
     final int previousMaxLevel =
         previousTotalChunks > 0 ? ProgressiveTreeUtil.levelForIndex(previousTotalChunks - 1) : -1;
 
-    // Group by chunk index
-    final Int2ObjectMap<List<SszPrimitiveSchema.PackedNodeUpdate<DataT, SszDataT>>> grouped =
-        new Int2ObjectOpenHashMap<>();
-    for (Map.Entry<Integer, SszDataT> entry : changes) {
-      final int chunkIndex = entry.getKey() / elementsPerChunk;
-      final int internalIndex = entry.getKey() % elementsPerChunk;
-      grouped
-          .computeIfAbsent(chunkIndex, k -> new ArrayList<>())
-          .add(new SszPrimitiveSchema.PackedNodeUpdate<>(internalIndex, entry.getValue()));
-    }
+    // Preserve chunk order so the next step receives sorted changes within each tree level.
+    final Int2ObjectMap<TreeNode> chunkUpdates = new Int2ObjectLinkedOpenHashMap<>();
+    final List<SszPrimitiveSchema.PackedNodeUpdate<DataT, SszDataT>> packedUpdates =
+        new ArrayList<>();
+    int cursor = 0;
+    int previousIndex = -1;
+    while (cursor < changes.size()) {
+      final int chunkIndex = changes.get(cursor).getKey() / elementsPerChunk;
+      packedUpdates.clear();
+      do {
+        final Map.Entry<Integer, SszDataT> entry = changes.get(cursor++);
+        final int index = entry.getKey();
+        checkArgument(
+            index > previousIndex,
+            "Packed update indices must be non-negative and strictly increasing: %s after %s",
+            index,
+            previousIndex);
+        previousIndex = index;
+        packedUpdates.add(
+            new SszPrimitiveSchema.PackedNodeUpdate<>(index % elementsPerChunk, entry.getValue()));
+      } while (cursor < changes.size()
+          && changes.get(cursor).getKey() / elementsPerChunk == chunkIndex);
 
-    // Apply packed updates per chunk
-    final Int2ObjectMap<TreeNode> chunkUpdates = new Int2ObjectOpenHashMap<>();
-    for (Int2ObjectMap.Entry<List<SszPrimitiveSchema.PackedNodeUpdate<DataT, SszDataT>>>
-        chunkEntry : grouped.int2ObjectEntrySet()) {
-      final int chunkIndex = chunkEntry.getIntKey();
-      final List<SszPrimitiveSchema.PackedNodeUpdate<DataT, SszDataT>> packedUpdates =
-          chunkEntry.getValue();
-
-      TreeNode originalChunk;
+      final TreeNode originalChunk;
       final int chunkLevel = ProgressiveTreeUtil.levelForIndex(chunkIndex);
       if (chunkLevel <= previousMaxLevel && packedUpdates.size() < elementsPerChunk) {
         final long chunkGIdx = ProgressiveTreeUtil.getElementGeneralizedIndex(chunkIndex);

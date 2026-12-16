@@ -248,7 +248,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
   }
 
   public SafeFuture<Optional<ChainHead>> processHead() {
-    return processHead(Optional.empty(), true);
+    return processHead(Optional.empty(), ForkChoiceUpdatedMode.ALWAYS);
   }
 
   /** on_block */
@@ -566,9 +566,11 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     final UInt64 currentSlot = spec.getCurrentSlot(store);
     if (currentSlot.isGreaterThan(slotAtStartOfTick)) {
       final SafeFuture<Void> deferredAttestationsFuture = applyDeferredAttestations(currentSlot);
-      // When fast confirmation is disabled this is exactly the master behaviour. When enabled, the
-      // slot-start work runs entirely off the fork-choice thread (on the fast confirmation runner)
-      // with no blocking join; it never gates tick processing.
+      // The slot boundary expires the previous slot's proposer boost and makes the previous slot's
+      // votes applicable, either of which can change the head, so recompute it now rather than
+      // waiting for attestation due. When fast confirmation is enabled, the slot-start work runs
+      // entirely off the fork-choice thread (on the fast confirmation runner) with no blocking
+      // join; it never gates tick processing.
       if (fastConfirmationTracker.isEnabled()) {
         forkChoiceFastConfirmation.processForSlot(
             currentSlot,
@@ -576,7 +578,14 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
             this::processHeadWithoutForkChoiceUpdate,
             this::notifyForkChoiceUpdatedForFastConfirmation);
       } else {
-        deferredAttestationsFuture.finishStackTrace();
+        // No node slot is passed so lastProcessHeadSlot is left alone and fork choice still runs
+        // again at attestation due, picking up votes that arrive after the slot starts. The fcU is
+        // only sent if the head changed: an fcU makes the notifier prepare payload attributes for
+        // the next slot, which loads a state on the head before checking the proposer, and is
+        // wasted work while the head is unchanged.
+        deferredAttestationsFuture
+            .thenCompose(__ -> processHead(Optional.empty(), ForkChoiceUpdatedMode.IF_HEAD_CHANGED))
+            .finish(error -> LOG.error("Fork choice updating head at slot start failed", error));
       }
     }
     performanceRecord.ifPresent(TickProcessingPerformance::deferredAttestationsApplied);
@@ -592,7 +601,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
   }
 
   SafeFuture<Optional<ChainHead>> processHead(final UInt64 nodeSlot) {
-    return processHead(Optional.of(nodeSlot), true);
+    return processHead(Optional.of(nodeSlot), ForkChoiceUpdatedMode.ALWAYS);
   }
 
   /**
@@ -600,13 +609,16 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
    * {@code safe_block_hash}, so the fcU is sent afterwards (see {@link
    * ForkChoiceFastConfirmation}), once {@code on_fast_confirmation} has updated it — otherwise the
    * slot-start fcU would carry the previous slot's confirmed root.
+   *
+   * <p>No node slot is passed, so {@link #lastProcessHeadSlot} is left alone and fork choice still
+   * runs again at attestation due, picking up votes and blocks that arrive after the slot starts.
    */
-  SafeFuture<Optional<ChainHead>> processHeadWithoutForkChoiceUpdate(final UInt64 nodeSlot) {
-    return processHead(Optional.of(nodeSlot), false);
+  SafeFuture<Optional<ChainHead>> processHeadWithoutForkChoiceUpdate() {
+    return processHead(Optional.empty(), ForkChoiceUpdatedMode.NEVER);
   }
 
   private SafeFuture<Optional<ChainHead>> processHead(
-      final Optional<UInt64> nodeSlot, final boolean sendForkChoiceUpdated) {
+      final Optional<UInt64> nodeSlot, final ForkChoiceUpdatedMode forkChoiceUpdatedMode) {
     final Checkpoint retrievedJustifiedCheckpoint =
         recentChainData.getStore().getJustifiedCheckpoint();
     return recentChainData
@@ -634,6 +646,9 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
                             justifiedCheckpoint::getRoot);
                         return recentChainData.getChainHead();
                       }
+                      // Read in the same fork-choice task as the update, so a concurrent block
+                      // import cannot land between the two reads.
+                      final Optional<ChainHead> previousHead = recentChainData.getChainHead();
                       final Optional<ChainHead> newHead =
                           updateHeadTransaction(
                               nodeSlot,
@@ -642,11 +657,10 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
                               justifiedCheckpoint);
                       nodeSlot.ifPresent(lastProcessHeadSlot::set);
 
-                      // Callers that pass sendForkChoiceUpdated=false send the fcU themselves:
-                      // pre-proposal (prepareForBlockProduction) after the proposer-head override,
-                      // and fast confirmation after on_fast_confirmation updates the confirmed
-                      // root.
-                      if (sendForkChoiceUpdated) {
+                      // Callers that pass NEVER send the fcU themselves: pre-proposal
+                      // (prepareForBlockProduction) after the proposer-head override, and fast
+                      // confirmation after on_fast_confirmation updates the confirmed root.
+                      if (forkChoiceUpdatedMode.shouldSend(previousHead, newHead)) {
                         notifyForkChoiceUpdatedAndOptimisticSyncingChanged(
                             Optional.empty(), Optional.empty());
                       }
@@ -1500,7 +1514,7 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
                 .thenPeek(__ -> blockProductionPerformance.prepareApplyDeferredAttestations()))
         // Block production sends its own fcU (after the proposer-head override), so suppress it
         // here; a chain head is required for block production.
-        .thenCompose(__ -> processHead(Optional.of(slot), false))
+        .thenCompose(__ -> processHead(Optional.of(slot), ForkChoiceUpdatedMode.NEVER))
         .thenApply(
             maybeHead ->
                 maybeHead.orElseThrow(
@@ -1743,5 +1757,25 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
 
   public interface OptimisticHeadSubscriber {
     void onOptimisticHeadChanged(boolean isHeadOptimistic);
+  }
+
+  /** Whether {@link #processHead} sends the fcU (and optimistic syncing change) itself. */
+  private enum ForkChoiceUpdatedMode {
+    ALWAYS,
+    /**
+     * Only when the chain head differs from the one before the update. Checkpoint-only changes are
+     * left to the next fcU.
+     */
+    IF_HEAD_CHANGED,
+    /** The caller sends the fcU itself. */
+    NEVER;
+
+    boolean shouldSend(final Optional<ChainHead> previousHead, final Optional<ChainHead> newHead) {
+      return switch (this) {
+        case ALWAYS -> true;
+        case IF_HEAD_CHANGED -> !previousHead.equals(newHead);
+        case NEVER -> false;
+      };
+    }
   }
 }

@@ -114,6 +114,7 @@ import tech.pegasys.teku.networking.eth2.peers.DataColumnPeerManagerImpl;
 import tech.pegasys.teku.networking.eth2.peers.MetadataDasPeerCustodyTracker;
 import tech.pegasys.teku.networking.p2p.discovery.DiscoveryConfig;
 import tech.pegasys.teku.networking.p2p.discovery.discv5.DiscV5Service;
+import tech.pegasys.teku.networking.p2p.discovery.discv5.SecretKeyParser;
 import tech.pegasys.teku.networking.p2p.libp2p.LibP2PPrivateKeyLoader;
 import tech.pegasys.teku.networks.Eth2NetworkConfiguration;
 import tech.pegasys.teku.networks.StateBoostrapConfig;
@@ -2349,7 +2350,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
         new LibP2PPrivateKeyLoader(
                 keyValueStore, beaconConfig.p2pConfig().getNetworkConfig().getPrivateKeySource())
             .get();
-    return UInt256.fromBytes(DiscV5Service.computeNodeId(Bytes.wrap(privateKey.raw())));
+    return UInt256.fromBytes(
+        DiscV5Service.computeNodeId(SecretKeyParser.toDiscoveryPrivateKey(privateKey)));
   }
 
   private void publishLightClientUpdate(

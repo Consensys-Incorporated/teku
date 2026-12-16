@@ -322,6 +322,62 @@ class ForkChoiceTest {
   }
 
   @Test
+  void onTick_shouldStillRunForkChoiceAtAttestationDueWhenFastConfirmationEnabled() {
+    final StubAsyncRunner fastConfirmationAsyncRunner = new StubAsyncRunner();
+    recreateForkChoice(
+        FastConfirmationTracker.create(
+            spec,
+            Optional.of(fastConfirmationAsyncRunner),
+            FastConfirmationEventChannel.NOOP,
+            metricsSystem,
+            StubTimeProvider.withTimeInMillis(0)),
+        LateBlockReorgPreparationHandler.NOOP);
+    // Two competing blocks for slot 1, neither with any votes yet.
+    final ChainBuilder forkChain = chainBuilder.fork();
+    final SignedBlockAndState block = chainBuilder.generateBlockAtSlot(ONE);
+    final SignedBlockAndState forkBlock =
+        forkChain.generateBlockAtSlot(
+            ONE,
+            BlockOptions.create()
+                .setEth1Data(new Eth1Data(Bytes32.ZERO, UInt64.valueOf(6), Bytes32.ZERO)));
+    importBlock(block);
+    importBlock(forkBlock);
+    clearInvocations(forkChoiceNotifier);
+    final UInt64 lastProcessHeadSlot = forkChoice.getLastProcessHeadSlot();
+    final UInt64 slot = UInt64.valueOf(2);
+
+    tickToSlot(slot);
+    fastConfirmationAsyncRunner.executeQueuedActions();
+
+    // The slot-start fast confirmation work updated the head and sent its fcU...
+    final Bytes32 slotStartHead = recentChainData.getBestBlockRoot().orElseThrow();
+    assertThat(forkChoice.getFastConfirmationStore().orElseThrow().currentSlotHead())
+        .isEqualTo(slotStartHead);
+    verify(forkChoiceNotifier).onForkChoiceUpdated(any(), eq(Optional.empty()));
+    // ...without marking the slot's fork choice as done, so attestation due runs it again.
+    assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(lastProcessHeadSlot);
+
+    // A vote for the other block arrives after the slot-start work. It applies immediately, but
+    // the head only moves when fork choice next runs.
+    final boolean blockIsHead = slotStartHead.equals(block.getRoot());
+    final ChainBuilder votedChain = blockIsHead ? forkChain : chainBuilder;
+    final SignedBlockAndState votedBlock = blockIsHead ? forkBlock : block;
+    final Attestation attestation =
+        votedChain.streamValidAttestationsWithTargetBlock(votedBlock).findFirst().orElseThrow();
+    assertThat(forkChoice.onAttestation(ValidatableAttestation.from(spec, attestation)))
+        .isCompletedWithValue(AttestationProcessingResult.SUCCESSFUL);
+    assertThat(recentChainData.getBestBlockRoot()).contains(slotStartHead);
+
+    assertThat(new ForkChoiceRatchet(forkChoice).ensureForkChoiceCompleteForSlot(slot))
+        .isCompleted();
+
+    // Fork choice at attestation due picks up the vote and switches the head.
+    assertThat(recentChainData.getBestBlockRoot()).contains(votedBlock.getRoot());
+    assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(slot);
+    verify(forkChoiceNotifier, times(2)).onForkChoiceUpdated(any(), eq(Optional.empty()));
+  }
+
+  @Test
   void processHead_shouldSendForkChoiceUpdatedWhenFastConfirmationDisabled() {
     // Default forkChoice uses FastConfirmationTracker.NOOP (FCR disabled). processHead must still
     // send the fcU itself, exactly as before the FCR fcU-ordering change.
@@ -363,16 +419,70 @@ class ForkChoiceTest {
   }
 
   @Test
-  void onTick_shouldNotSendForkChoiceUpdatedWhenFastConfirmationDisabled() {
-    // With FCR disabled, the slot tick does not process the head or send an fcU (master behaviour);
-    // the FCR path — which sends the fcU after on_fast_confirmation — is only taken when enabled.
+  void onTick_shouldNotNotifyAtSlotStartWhenHeadUnchanged() {
+    clearInvocations(forkChoiceNotifier);
+    final UInt64 lastProcessHeadSlot = forkChoice.getLastProcessHeadSlot();
     final UInt64 nextSlot = recentChainData.getCurrentSlot().orElseThrow().plus(ONE);
 
+    tickToSlot(nextSlot);
+
+    // The head is still genesis, so the slot-start run sends no fcU: that would make the notifier
+    // prepare payload attributes for the next slot on an unchanged head.
+    verifyNoInteractions(forkChoiceNotifier);
+    // The slot-start run must not count as the slot's fork choice, so it still runs again when
+    // attestations are due.
+    assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(lastProcessHeadSlot);
+  }
+
+  @Test
+  void onTick_shouldNotProcessHeadWithinSlot() {
+    final UInt64 currentSlot = recentChainData.getCurrentSlot().orElseThrow();
+
     forkChoice.onTick(
-        spec.computeTimeMillisAtSlot(nextSlot, recentChainData.getGenesisTimeMillis()),
+        spec.computeTimeMillisAtSlot(currentSlot, recentChainData.getGenesisTimeMillis())
+            .plus(1000),
         Optional.empty());
 
     verify(forkChoiceNotifier, never()).onForkChoiceUpdated(any(), any());
+  }
+
+  @Test
+  void onTick_shouldSwitchHeadAtSlotStartWhenBoostedBlockLosesOnVotes() {
+    // Two blocks for slot 1: the first one imported is timely and gets the proposer boost, while
+    // the other gets a vote during slot 1 that is deferred until the start of slot 2.
+    final ChainBuilder forkChain = chainBuilder.fork();
+    final SignedBlockAndState boostedBlock = chainBuilder.generateBlockAtSlot(ONE);
+    final SignedBlockAndState votedBlock =
+        forkChain.generateBlockAtSlot(
+            ONE,
+            BlockOptions.create()
+                .setEth1Data(new Eth1Data(Bytes32.ZERO, UInt64.valueOf(6), Bytes32.ZERO)));
+
+    importBlock(boostedBlock);
+    importBlock(votedBlock);
+    assertThat(recentChainData.getStore().getProposerBoostRoot()).contains(boostedBlock.getRoot());
+
+    // Fork choice when attestations are due in slot 1 follows the proposer boost
+    processHead(ONE);
+    assertThat(recentChainData.getBestBlockRoot()).contains(boostedBlock.getRoot());
+
+    final Attestation attestation =
+        forkChain.streamValidAttestationsWithTargetBlock(votedBlock).findFirst().orElseThrow();
+    assertThat(forkChoice.onAttestation(ValidatableAttestation.from(spec, attestation)))
+        .isCompletedWithValue(AttestationProcessingResult.DEFER_FOR_FORK_CHOICE);
+    assertThat(recentChainData.getBestBlockRoot()).contains(boostedBlock.getRoot());
+
+    // At the start of slot 2 the boost expires and the deferred vote applies, so the head switches
+    // without waiting for attestation due or for the next block.
+    clearInvocations(forkChoiceNotifier);
+    tickToSlot(UInt64.valueOf(2));
+
+    assertThat(recentChainData.getStore().getProposerBoostRoot()).isEmpty();
+    assertThat(recentChainData.getBestBlockRoot()).contains(votedBlock.getRoot());
+    assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(ONE);
+    // The head changed, so exactly one fcU is sent for it.
+    verify(forkChoiceNotifier).onForkChoiceUpdated(any(), eq(Optional.empty()));
+    verifyNoMoreInteractions(forkChoiceNotifier);
   }
 
   @Test
