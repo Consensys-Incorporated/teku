@@ -25,10 +25,17 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffVe
  * A read of state diff DAG nodes that answers only when the finalized checkpoint did not move while
  * it read, so from a view no finalization changed.
  *
- * <p>A read of node data takes no snapshot, and node data is deleted only in a transaction that
- * moves the finalized checkpoint. So a read made between two equal looks at the finalized
- * checkpoint saw what is stored; a read across a move may have seen retention at work, and is made
- * again.
+ * <p>Queries run alongside storage updates, and rebuilding a state takes many lookups, so a
+ * finalization can delete nodes in the middle of a read. This is normal on a healthy database; a
+ * hot state stored in full is one lookup and has no such race.
+ *
+ * <p>On a running node, node data is deleted only in a transaction that moves the finalized
+ * checkpoint. So a read made between two equal looks at the checkpoint saw what is stored, and its
+ * failure is real. A read across a move is made again at once, since that finalization has already
+ * committed.
+ *
+ * <p>A lock would make finalizations wait for reads, and {@link KvStoreAccessor} offers no snapshot
+ * to read from.
  */
 final class StateDiffStableRead {
   private static final Logger LOG = LogManager.getLogger();
