@@ -25,8 +25,6 @@ public class SpecConfigGloasImpl extends DelegatingSpecConfigFulu implements Spe
   private final int contributionDueBps;
   private final int maxBuilderDepositRequestsPerPayload;
   private final int maxBuilderExitRequestsPerPayload;
-  private final long builderRegistryLimit;
-  private final long builderPendingWithdrawalsLimit;
   private final int maxBuildersPerWithdrawalsSweep;
   private final int maxPayloadAttestations;
   private final int maxRequestPayloads;
@@ -48,8 +46,6 @@ public class SpecConfigGloasImpl extends DelegatingSpecConfigFulu implements Spe
       final int contributionDueBps,
       final int maxBuilderDepositRequestsPerPayload,
       final int maxBuilderExitRequestsPerPayload,
-      final long builderRegistryLimit,
-      final long builderPendingWithdrawalsLimit,
       final int maxBuildersPerWithdrawalsSweep,
       final int maxPayloadAttestations,
       final int maxRequestPayloads,
@@ -69,8 +65,6 @@ public class SpecConfigGloasImpl extends DelegatingSpecConfigFulu implements Spe
     this.contributionDueBps = contributionDueBps;
     this.maxBuilderDepositRequestsPerPayload = maxBuilderDepositRequestsPerPayload;
     this.maxBuilderExitRequestsPerPayload = maxBuilderExitRequestsPerPayload;
-    this.builderRegistryLimit = builderRegistryLimit;
-    this.builderPendingWithdrawalsLimit = builderPendingWithdrawalsLimit;
     this.maxBuildersPerWithdrawalsSweep = maxBuildersPerWithdrawalsSweep;
     this.maxPayloadAttestations = maxPayloadAttestations;
     this.maxRequestPayloads = maxRequestPayloads;
@@ -147,16 +141,6 @@ public class SpecConfigGloasImpl extends DelegatingSpecConfigFulu implements Spe
   }
 
   @Override
-  public long getBuilderRegistryLimit() {
-    return builderRegistryLimit;
-  }
-
-  @Override
-  public long getBuilderPendingWithdrawalsLimit() {
-    return builderPendingWithdrawalsLimit;
-  }
-
-  @Override
   public int getMaxBuildersPerWithdrawalsSweep() {
     return maxBuildersPerWithdrawalsSweep;
   }
@@ -218,8 +202,6 @@ public class SpecConfigGloasImpl extends DelegatingSpecConfigFulu implements Spe
         && syncMessageDueBps == that.syncMessageDueBps
         && maxBuilderDepositRequestsPerPayload == that.maxBuilderDepositRequestsPerPayload
         && maxBuilderExitRequestsPerPayload == that.maxBuilderExitRequestsPerPayload
-        && builderRegistryLimit == that.builderRegistryLimit
-        && builderPendingWithdrawalsLimit == that.builderPendingWithdrawalsLimit
         && maxBuildersPerWithdrawalsSweep == that.maxBuildersPerWithdrawalsSweep
         && churnLimitQuotientGloas == that.churnLimitQuotientGloas
         && consolidationChurnLimitQuotient == that.consolidationChurnLimitQuotient
@@ -237,8 +219,6 @@ public class SpecConfigGloasImpl extends DelegatingSpecConfigFulu implements Spe
         contributionDueBps,
         maxBuilderDepositRequestsPerPayload,
         maxBuilderExitRequestsPerPayload,
-        builderRegistryLimit,
-        builderPendingWithdrawalsLimit,
         maxBuildersPerWithdrawalsSweep,
         maxPayloadAttestations,
         maxRequestPayloads,
