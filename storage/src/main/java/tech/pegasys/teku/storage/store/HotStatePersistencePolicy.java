@@ -144,7 +144,8 @@ abstract class HotStatePersistencePolicy {
         final Bytes32 root,
         final Bytes32 parentRoot,
         final Function<Bytes32, Optional<UInt64>> blockSlot) {
-      if (isFirstBlockOfNthEpoch(slot, blockSlot.apply(parentRoot), epochs)) {
+      // Skip the parent lookup for every walked block when persistence is disabled
+      if (epochs > 0 && isFirstBlockOfNthEpoch(slot, blockSlot.apply(parentRoot), epochs)) {
         return Optional.of(new SlotAndBlockRoot(slot, root));
       }
       return Optional.empty();
