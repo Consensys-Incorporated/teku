@@ -64,6 +64,27 @@ class StateDiffSchemaTest {
         .noneMatch(schema.getDeletedVariableIds()::contains);
   }
 
+  static Stream<SchemaCombined> combinedSchemas() {
+    final Spec spec = TestSpecFactory.createMinimalElectra();
+    return Stream.of(V6SchemaCombinedSnapshot.createV6(spec), new V6SchemaCombinedTreeState(spec));
+  }
+
+  @ParameterizedTest
+  @MethodSource("combinedSchemas")
+  void registersTheColumnsAndVariablesItsGettersReturn(final SchemaCombined schema) {
+    assertThat(schema.getColumnMap())
+        .containsEntry("STATE_DIFF_NODE_META", schema.getColumnStateDiffNodeMeta())
+        .containsEntry("STATE_DIFF_NODE_PAYLOADS", schema.getColumnStateDiffNodePayloads())
+        .containsEntry("STATE_DIFF_NODE_REFS", schema.getColumnStateDiffNodeRefs())
+        .containsEntry(
+            "STATE_DIFF_FINALIZED_NODES_BY_SLOT", schema.getColumnStateDiffFinalizedNodesBySlot())
+        .containsEntry("STATE_SUPERNODES", schema.getColumnStateSupernodes())
+        .containsEntry("STATE_SUPERNODE_REFCOUNTS", schema.getColumnStateSupernodeRefCounts());
+    assertThat(schema.getVariableMap())
+        .containsEntry("STATE_DIFF_MODE", schema.getVariableStateDiffMode())
+        .containsEntry("STATE_DIFF_DRAINING", schema.getVariableStateDiffDraining());
+  }
+
   private static void assertColumn(
       final KvStoreColumn<?, ?> column, final int id, final boolean staticData) {
     assertThat(column.getId()).isEqualTo(KvStoreColumn.asColumnId(id));
