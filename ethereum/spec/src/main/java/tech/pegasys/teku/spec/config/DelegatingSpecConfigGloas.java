@@ -86,16 +86,6 @@ public class DelegatingSpecConfigGloas extends DelegatingSpecConfigFulu implemen
   }
 
   @Override
-  public long getBuilderRegistryLimit() {
-    return delegate.getBuilderRegistryLimit();
-  }
-
-  @Override
-  public long getBuilderPendingWithdrawalsLimit() {
-    return delegate.getBuilderPendingWithdrawalsLimit();
-  }
-
-  @Override
   public int getMaxBuildersPerWithdrawalsSweep() {
     return delegate.getMaxBuildersPerWithdrawalsSweep();
   }

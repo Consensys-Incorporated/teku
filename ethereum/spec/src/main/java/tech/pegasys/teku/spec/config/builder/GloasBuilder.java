@@ -50,8 +50,6 @@ public class GloasBuilder extends BaseForkBuilder
   private Integer maxPayloadAttestations;
   private Integer maxBuilderDepositRequestsPerPayload;
   private Integer maxBuilderExitRequestsPerPayload;
-  private Long builderRegistryLimit;
-  private Long builderPendingWithdrawalsLimit;
   private Integer maxBuildersPerWithdrawalsSweep;
 
   // EIP-8061: Increase exit and consolidation churn
@@ -76,8 +74,6 @@ public class GloasBuilder extends BaseForkBuilder
             contributionDueBpsGloas,
             maxBuilderDepositRequestsPerPayload,
             maxBuilderExitRequestsPerPayload,
-            builderRegistryLimit,
-            builderPendingWithdrawalsLimit,
             maxBuildersPerWithdrawalsSweep,
             maxPayloadAttestations,
             maxRequestPayloads,
@@ -159,18 +155,6 @@ public class GloasBuilder extends BaseForkBuilder
   public GloasBuilder ptcSize(final Integer ptcSize) {
     checkNotNull(ptcSize);
     this.ptcSize = ptcSize;
-    return this;
-  }
-
-  public GloasBuilder builderRegistryLimit(final Long builderRegistryLimit) {
-    checkNotNull(builderRegistryLimit);
-    this.builderRegistryLimit = builderRegistryLimit;
-    return this;
-  }
-
-  public GloasBuilder builderPendingWithdrawalsLimit(final Long builderPendingWithdrawalsLimit) {
-    checkNotNull(builderPendingWithdrawalsLimit);
-    this.builderPendingWithdrawalsLimit = builderPendingWithdrawalsLimit;
     return this;
   }
 
@@ -269,8 +253,6 @@ public class GloasBuilder extends BaseForkBuilder
     constants.put("payloadDueBps", payloadDueBps);
     constants.put("syncMessageDueBpsGloas", syncMessageDueBpsGloas);
 
-    constants.put("builderRegistryLimit", builderRegistryLimit);
-    constants.put("builderPendingWithdrawalsLimit", builderPendingWithdrawalsLimit);
     constants.put("maxBuildersPerWithdrawalsSweep", maxBuildersPerWithdrawalsSweep);
     constants.put("maxBuilderDepositRequestsPerPayload", maxBuilderDepositRequestsPerPayload);
     constants.put("maxBuilderExitRequestsPerPayload", maxBuilderExitRequestsPerPayload);
