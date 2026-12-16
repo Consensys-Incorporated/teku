@@ -29,6 +29,8 @@ import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
@@ -36,6 +38,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderEntry;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBidSchema;
@@ -407,6 +410,93 @@ public class BuilderBidValidatorTest {
     assertThat(validate(bid, lowBalanceState)).isFalse();
   }
 
+  @ParameterizedTest(name = "full={0}, parent age={1} epochs, parent builder={2}, bid={3}")
+  @CsvSource({
+    "true, 2, 0, 2, false",
+    "true, 2, 0, 1, true",
+    "false, 2, 0, 2, true",
+    "true, 2, 1, 2, true",
+    "true, 1, 0, 1, true",
+    "true, 2, 0, 18446744073709551615, false"
+  })
+  void accountsForParentPaymentWhenCheckingBidCollateral(
+      final boolean fullParent,
+      final int parentAgeEpochs,
+      final int parentBuilder,
+      final String bidValue,
+      final boolean expectedValid) {
+    final UInt64 minDeposit = spec.getGenesisSpec().getConfig().getMinDepositAmount();
+    final BeaconStateGloas stateWithBuilder = createStateWithActiveBuilder(minDeposit.plus(2));
+    final UInt64 slot = stateWithBuilder.getSlot();
+    final UInt64 parentSlot =
+        spec.computeStartSlotAtEpoch(spec.computeEpochAtSlot(slot).minus(parentAgeEpochs));
+    final SchemaDefinitionsGloas schemas =
+        SchemaDefinitionsGloas.required(spec.atSlot(slot).getSchemaDefinitions());
+    final ExecutionPayloadBid parentBid =
+        dataStructureUtil.randomExecutionPayloadBid(
+            stateWithBuilder.getLatestBlockHash(),
+            parentSlot,
+            UInt64.valueOf(parentBuilder),
+            UInt64.ONE,
+            UInt64.ZERO);
+    final BeaconStateGloas proposalState =
+        BeaconStateGloas.required(
+            stateWithBuilder.updated(
+                mutableState -> {
+                  final MutableBeaconStateGloas mutableGloas =
+                      MutableBeaconStateGloas.required(mutableState);
+                  mutableGloas.setLatestBlockHeader(
+                      new BeaconBlockHeader(
+                          parentSlot, UInt64.ZERO, Bytes32.ZERO, Bytes32.ZERO, Bytes32.ZERO));
+                  mutableGloas.setLatestExecutionPayloadBid(parentBid);
+                  if (parentBuilder != BUILDER_INDEX.intValue()) {
+                    mutableGloas
+                        .getBuilders()
+                        .append(
+                            dataStructureUtil.builderBuilder().balance(minDeposit.plus(1)).build());
+                  }
+                  if (parentAgeEpochs == 1) {
+                    // This parent is at the start of the previous epoch, so its payment is still
+                    // tracked at index zero.
+                    mutableGloas
+                        .getBuilderPendingPayments()
+                        .set(
+                            0,
+                            schemas
+                                .getBuilderPendingPaymentSchema()
+                                .create(
+                                    UInt64.ZERO,
+                                    schemas
+                                        .getBuilderPendingWithdrawalSchema()
+                                        .create(
+                                            parentBid.getFeeRecipient(),
+                                            parentBid.getValue(),
+                                            parentBid.getBuilderIndex()),
+                                    UInt64.ZERO));
+                  }
+                }));
+    final Bytes32 originalStateRoot = proposalState.hashTreeRoot();
+    final BeaconStateAccessorsGloas accessors =
+        BeaconStateAccessorsGloas.required(
+            spec.atSlot(proposalState.getSlot()).beaconStateAccessors());
+    final SignedExecutionPayloadBid bid =
+        signedBidWith(
+            BUILDER_INDEX,
+            slot,
+            UInt64.valueOf(bidValue),
+            fullParent ? parentBid.getBlockHash() : proposalState.getLatestBlockHash(),
+            proposalState.getLatestBlockHeader().hashTreeRoot(),
+            accessors.getRandaoMix(proposalState, accessors.getCurrentEpoch(proposalState)),
+            validGasLimit,
+            validFeeRecipient);
+
+    assertThat(validate(bid, proposalState)).isEqualTo(expectedValid);
+    assertThat(proposalState.hashTreeRoot()).isEqualTo(originalStateRoot);
+    assertThat(proposalState.getLatestBlockHash()).isEqualTo(stateWithBuilder.getLatestBlockHash());
+    assertThat(proposalState.getBuilders().get(BUILDER_INDEX.intValue()).getBalance())
+        .isEqualTo(minDeposit.plus(2));
+  }
+
   @Test
   void rejectsBidFromBuilderNotInTheEntryPubkeyAllowlist() {
     final BuilderEntry builderEntry =
@@ -744,6 +834,8 @@ public class BuilderBidValidatorTest {
       final UInt64 builderBalance, final int builderVersion) {
     final UInt64 slot =
         FINALIZED_EPOCH.times(spec.getGenesisSpec().getConfig().getSlotsPerEpoch()).plus(1);
+    final UInt64 parentSlot = slot.decrement();
+    final Bytes32 parentExecutionHash = dataStructureUtil.randomBytes32();
 
     final BeaconStateSchemaGloas stateSchema =
         BeaconStateSchemaGloas.required(
@@ -762,6 +854,13 @@ public class BuilderBidValidatorTest {
         .stateBuilderGloas(10, 0, 10)
         .builders(stateSchema.getBuildersSchema().createFromElements(List.of(activeBuilder)))
         .slot(slot)
+        .latestBlockHeader(
+            new BeaconBlockHeader(
+                parentSlot, UInt64.ZERO, Bytes32.ZERO, Bytes32.ZERO, Bytes32.ZERO))
+        .latestBlockHash(parentExecutionHash)
+        .latestExecutionPayloadBid(
+            dataStructureUtil.randomExecutionPayloadBid(
+                parentExecutionHash, parentSlot, BUILDER_INDEX, UInt64.ZERO, UInt64.ZERO))
         // stubbing the finalized checkpoint, because builder needs to be active
         .finalizedCheckpoint(new Checkpoint(FINALIZED_EPOCH, dataStructureUtil.randomBytes32()))
         .build();
