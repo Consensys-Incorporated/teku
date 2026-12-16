@@ -139,6 +139,28 @@ class ProposersDataManagerTest {
   }
 
   @TestTemplate
+  void getConnectedValidatorIndices_shouldIncludePreparedProposersAndSubscribedValidators() {
+    prepareProposers();
+    manager.onBeaconCommitteeSubscription(UInt64.valueOf(5));
+
+    assertThat(manager.getConnectedValidatorIndices())
+        .containsExactlyInAnyOrder(UInt64.ZERO, UInt64.ONE, UInt64.valueOf(5));
+  }
+
+  @TestTemplate
+  void getConnectedValidatorIndices_shouldKeepSubscribedValidatorsAfterPreparationsExpire() {
+    prepareProposers();
+    manager.onBeaconCommitteeSubscription(UInt64.valueOf(5));
+
+    // expired preparations are removed in the middle of an epoch
+    final int slotsPerEpoch = spec.getSlotsPerEpoch(UInt64.ONE);
+    manager.onSlot(UInt64.valueOf(slotsPerEpoch * 4L + slotsPerEpoch / 2 - 1));
+
+    assertThat(manager.getPreparedProposerInfo()).isEmpty();
+    assertThat(manager.getConnectedValidatorIndices()).containsExactly(UInt64.valueOf(5));
+  }
+
+  @TestTemplate
   void isBlockProposerConnected_notFound_currentEpoch() {
     doReturn(2).when(spec).getBeaconProposerIndex(any(), any());
     prepareProposers();

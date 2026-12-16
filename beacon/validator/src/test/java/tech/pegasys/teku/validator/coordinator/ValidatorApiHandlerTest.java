@@ -43,6 +43,7 @@ import static tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayload
 import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel.EQUIVOCATION;
 import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel.GOSSIP;
 import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel.NOT_REQUIRED;
+import static tech.pegasys.teku.validator.api.ValidatorApiChannel.UNKNOWN_VALIDATOR_ID;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntList;
@@ -1113,6 +1114,7 @@ class ValidatorApiHandlerTest {
     verify(attestationTopicSubscriptions)
         .subscribeToCommitteeForAggregation(committeeIndex, committeesAtSlot, aggregationSlot);
     verify(activeValidatorTracker).onCommitteeSubscriptionRequest(validatorIndex, aggregationSlot);
+    verify(proposersDataManager).onBeaconCommitteeSubscription(UInt64.valueOf(validatorIndex));
   }
 
   @Test
@@ -1131,6 +1133,20 @@ class ValidatorApiHandlerTest {
     assertThat(result).isCompleted();
     verifyNoInteractions(attestationTopicSubscriptions);
     verify(activeValidatorTracker).onCommitteeSubscriptionRequest(validatorIndex, aggregationSlot);
+    verify(proposersDataManager).onBeaconCommitteeSubscription(UInt64.valueOf(validatorIndex));
+  }
+
+  @Test
+  public void subscribeToBeaconCommittee_shouldNotTrackValidatorWhenIndexUnknown() {
+    final SafeFuture<Void> result =
+        validatorApiHandler.subscribeToBeaconCommittee(
+            List.of(
+                new CommitteeSubscriptionRequest(
+                    UNKNOWN_VALIDATOR_ID, 10, UInt64.valueOf(10), UInt64.valueOf(13), false)));
+
+    assertThat(result).isCompleted();
+    verifyNoInteractions(activeValidatorTracker);
+    verify(proposersDataManager, never()).onBeaconCommitteeSubscription(any());
   }
 
   @Test

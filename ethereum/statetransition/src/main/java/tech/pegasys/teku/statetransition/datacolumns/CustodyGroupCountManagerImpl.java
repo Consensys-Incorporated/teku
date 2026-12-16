@@ -14,7 +14,6 @@
 package tech.pegasys.teku.statetransition.datacolumns;
 
 import com.google.common.annotations.VisibleForTesting;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.apache.logging.log4j.LogManager;
@@ -30,7 +29,6 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.MiscHelpersFulu;
 import tech.pegasys.teku.statetransition.CustodyGroupCountChannel;
-import tech.pegasys.teku.statetransition.forkchoice.PreparedProposerInfo;
 import tech.pegasys.teku.statetransition.forkchoice.ProposersDataManager;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
 
@@ -113,19 +111,18 @@ public class CustodyGroupCountManagerImpl implements SlotEventsChannel, CustodyG
     }
 
     final UInt64 currentEpoch = spec.computeEpochAtSlot(slot);
-    final Map<UInt64, PreparedProposerInfo> preparedValidators =
-        proposersDataManager.getPreparedProposerInfo();
+    final Set<UInt64> connectedValidators = proposersDataManager.getConnectedValidatorIndices();
 
-    if (detectGenesisInitialization(currentEpoch, preparedValidators)) {
+    if (detectGenesisInitialization(currentEpoch, connectedValidators)) {
       return;
     }
 
     final UInt64 startSlotAtEpoch = spec.computeStartSlotAtEpoch(currentEpoch);
-    if (!startSlotAtEpoch.equals(slot) || preparedValidators.isEmpty()) {
+    if (!startSlotAtEpoch.equals(slot) || connectedValidators.isEmpty()) {
       return;
     }
 
-    computeAndUpdateCustodyGroupCount(preparedValidators)
+    computeAndUpdateCustodyGroupCount(connectedValidators)
         .finish(
             error ->
                 LOG.error(
@@ -133,7 +130,7 @@ public class CustodyGroupCountManagerImpl implements SlotEventsChannel, CustodyG
   }
 
   private boolean detectGenesisInitialization(
-      final UInt64 currentEpoch, final Map<UInt64, PreparedProposerInfo> preparedValidators) {
+      final UInt64 currentEpoch, final Set<UInt64> connectedValidators) {
     if (genesisInitialized) {
       return false;
     }
@@ -143,14 +140,14 @@ public class CustodyGroupCountManagerImpl implements SlotEventsChannel, CustodyG
       return false;
     }
 
-    if (preparedValidators.isEmpty()) {
+    if (connectedValidators.isEmpty()) {
       return false;
     }
 
     genesisInitialized = true;
 
     LOG.debug("Validators at genesis epoch detected, initializing custody group count.");
-    computeAndUpdateCustodyGroupCount(preparedValidators)
+    computeAndUpdateCustodyGroupCount(connectedValidators)
         .thenAccept(
             maybeCustodyGroupCountUpdated ->
                 maybeCustodyGroupCountUpdated.ifPresent(
@@ -167,7 +164,7 @@ public class CustodyGroupCountManagerImpl implements SlotEventsChannel, CustodyG
 
   @VisibleForTesting
   SafeFuture<Optional<Integer>> computeAndUpdateCustodyGroupCount(
-      final Map<UInt64, PreparedProposerInfo> preparedProposerInfo) {
+      final Set<UInt64> connectedValidators) {
     final Optional<Integer> maybeCustodyGroupCount =
         combinedChainDataClient.getCustodyGroupCount().map(UInt64::intValue);
     return combinedChainDataClient
@@ -180,8 +177,7 @@ public class CustodyGroupCountManagerImpl implements SlotEventsChannel, CustodyG
 
               final int computedCustody =
                   miscHelpersFulu
-                      .getValidatorsCustodyRequirement(
-                          maybeState.get(), preparedProposerInfo.keySet())
+                      .getValidatorsCustodyRequirement(maybeState.get(), connectedValidators)
                       .intValue();
               final int custodyGroupCount =
                   maybeCustodyGroupCount

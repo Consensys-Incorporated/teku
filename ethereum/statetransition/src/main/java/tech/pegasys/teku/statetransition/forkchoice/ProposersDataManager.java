@@ -17,9 +17,11 @@ import static tech.pegasys.teku.infrastructure.logging.ValidatorLogger.VALIDATOR
 
 import com.google.common.annotations.VisibleForTesting;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
@@ -69,6 +71,8 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
       new ConcurrentHashMap<>();
   private final Map<UInt64, RegisteredValidatorInfo> validatorRegistrationInfoByValidatorIndex =
       new ConcurrentHashMap<>();
+  // Never expired: the custody group count they feed into never decreases anyway
+  private final Set<UInt64> subscribedValidatorIndices = ConcurrentHashMap.newKeySet();
   private final Optional<Eth1Address> proposerDefaultFeeRecipient;
   private final boolean forkChoiceUpdatedAlwaysSendPayloadAttribute;
   private final ProposerPreferencesManager proposerPreferencesManager;
@@ -110,6 +114,7 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
 
     labelledGauge.labels(preparedProposerInfoByValidatorIndex::size, "prepared_proposers");
     labelledGauge.labels(validatorRegistrationInfoByValidatorIndex::size, "registered_validators");
+    labelledGauge.labels(subscribedValidatorIndices::size, "subscribed_validators");
 
     this.spec = spec;
     this.eventThread = eventThread;
@@ -552,6 +557,22 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
 
   public Map<UInt64, PreparedProposerInfo> getPreparedProposerInfo() {
     return preparedProposerInfoByValidatorIndex;
+  }
+
+  /** Records a validator which subscribed to a beacon committee through this node. */
+  public void onBeaconCommitteeSubscription(final UInt64 validatorIndex) {
+    subscribedValidatorIndices.add(validatorIndex);
+  }
+
+  /**
+   * Validators connected to this node: prepared proposers, plus any validator which has subscribed
+   * to a beacon committee through it. From Gloas prepare_beacon_proposer is deprecated, and the
+   * beacon API says to identify the node's validators by their committee subscriptions instead.
+   */
+  public Set<UInt64> getConnectedValidatorIndices() {
+    final Set<UInt64> connectedValidatorIndices = new HashSet<>(subscribedValidatorIndices);
+    connectedValidatorIndices.addAll(preparedProposerInfoByValidatorIndex.keySet());
+    return connectedValidatorIndices;
   }
 
   public Map<UInt64, RegisteredValidatorInfo> getValidatorRegistrationInfo() {

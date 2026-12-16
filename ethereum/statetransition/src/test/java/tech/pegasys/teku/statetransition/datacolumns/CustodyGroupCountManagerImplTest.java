@@ -27,7 +27,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -41,7 +40,6 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.MiscHelpersFulu;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.CustodyGroupCountChannel;
-import tech.pegasys.teku.statetransition.forkchoice.PreparedProposerInfo;
 import tech.pegasys.teku.statetransition.forkchoice.ProposersDataManager;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
 
@@ -146,7 +144,7 @@ public class CustodyGroupCountManagerImplTest {
         .thenReturn(SafeFuture.completedFuture(Optional.of(dataStructureUtil.randomBeaconState())));
 
     // update custody to no prepared validators
-    assertThat(custodyGroupCountManager.computeAndUpdateCustodyGroupCount(Map.of())).isCompleted();
+    assertThat(custodyGroupCountManager.computeAndUpdateCustodyGroupCount(Set.of())).isCompleted();
 
     // these are needed to compute the group count, and the result will be we don't need to update
     verify(combinedChainDataClient, times(1)).getCustodyGroupCount();
@@ -167,8 +165,7 @@ public class CustodyGroupCountManagerImplTest {
     assertThat(custodyGroupCountManager.getCustodyGroupCount()).isEqualTo(4);
 
     // prepare a validator
-    when(proposersDataManager.getPreparedProposerInfo())
-        .thenReturn(Map.of(UInt64.ZERO, mock(PreparedProposerInfo.class)));
+    when(proposersDataManager.getConnectedValidatorIndices()).thenReturn(Set.of(UInt64.ZERO));
 
     // make requirements go up
     when(miscHelpersFulu.getValidatorsCustodyRequirement(any(), anySet()))
@@ -199,7 +196,7 @@ public class CustodyGroupCountManagerImplTest {
 
     custodyGroupCountManager.onSlot(UInt64.ZERO);
 
-    // onSlot should exit immediately before calling getPreparedProposerInfo
+    // onSlot should exit immediately before calling getConnectedValidatorIndices
     verifyNoMoreInteractions(proposersDataManager);
   }
 
@@ -208,15 +205,14 @@ public class CustodyGroupCountManagerImplTest {
     setUpManager(4, 8, 8);
 
     // First call at genesis with no validators
-    when(proposersDataManager.getPreparedProposerInfo()).thenReturn(Map.of());
+    when(proposersDataManager.getConnectedValidatorIndices()).thenReturn(Set.of());
     custodyGroupCountManager.onSlot(UInt64.ZERO);
 
     // No genesis init — getBestFinalizedState not called
     verify(combinedChainDataClient, never()).getBestFinalizedState();
 
     // Validators appear, still epoch 0 (slot 1, minimal config has 8 slots/epoch)
-    when(proposersDataManager.getPreparedProposerInfo())
-        .thenReturn(Map.of(UInt64.ZERO, mock(PreparedProposerInfo.class)));
+    when(proposersDataManager.getConnectedValidatorIndices()).thenReturn(Set.of(UInt64.ZERO));
     custodyGroupCountManager.onSlot(UInt64.ONE);
 
     // Genesis initialization now fires
@@ -233,8 +229,7 @@ public class CustodyGroupCountManagerImplTest {
         .thenReturn(UInt64.valueOf(10));
 
     final SafeFuture<Optional<Integer>> result =
-        custodyGroupCountManager.computeAndUpdateCustodyGroupCount(
-            Map.of(UInt64.ZERO, mock(PreparedProposerInfo.class)));
+        custodyGroupCountManager.computeAndUpdateCustodyGroupCount(Set.of(UInt64.ZERO));
 
     assertThat(result).isCompletedWithValue(Optional.of(10));
 
@@ -266,9 +261,7 @@ public class CustodyGroupCountManagerImplTest {
     when(miscHelpersFulu.getValidatorsCustodyRequirement(any(), anySet()))
         .thenReturn(UInt64.valueOf(4));
 
-    assertThat(
-            custodyGroupCountManager.computeAndUpdateCustodyGroupCount(
-                Map.of(UInt64.ZERO, mock(PreparedProposerInfo.class))))
+    assertThat(custodyGroupCountManager.computeAndUpdateCustodyGroupCount(Set.of(UInt64.ZERO)))
         .isCompleted();
 
     // Channel should NOT be notified since count didn't change
