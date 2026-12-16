@@ -744,6 +744,9 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     final AvailabilityChecker<?> availabilityChecker =
         forkChoiceUtil.createAvailabilityCheckerOnBlock(block);
 
+    if (spec.dataColumnSidecarsHaveSignedBlockHeader(block.getSlot())) {
+      recentChainData.cacheBlockProposerSigningContext(block, blockSlotState.get());
+    }
     availabilityChecker.initiateDataAvailabilityCheck();
 
     final BeaconState postState;
