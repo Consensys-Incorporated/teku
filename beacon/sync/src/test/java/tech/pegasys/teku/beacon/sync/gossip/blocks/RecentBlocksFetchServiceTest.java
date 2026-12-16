@@ -15,6 +15,7 @@ package tech.pegasys.teku.beacon.sync.gossip.blocks;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -23,8 +24,10 @@ import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,21 +39,33 @@ import tech.pegasys.teku.beacon.sync.fetch.FetchResult.Status;
 import tech.pegasys.teku.beacon.sync.fetch.FetchTaskFactory;
 import tech.pegasys.teku.beacon.sync.forward.ForwardSync;
 import tech.pegasys.teku.beacon.sync.forward.ForwardSync.SyncSubscriber;
+import tech.pegasys.teku.bls.BLSPublicKey;
+import tech.pegasys.teku.bls.BLSSignature;
+import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.networking.eth2.peers.Eth2Peer;
+import tech.pegasys.teku.networking.p2p.reputation.ReputationAdjustment;
+import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
+import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationMessage;
+import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.blobs.BlockBlobSidecarsTrackersPool;
 import tech.pegasys.teku.statetransition.datacolumns.DasSamplerBasic;
 import tech.pegasys.teku.statetransition.util.PendingPool;
+import tech.pegasys.teku.storage.client.RecentChainData;
 
 public class RecentBlocksFetchServiceTest {
 
-  private final DataStructureUtil dataStructureUtil =
-      new DataStructureUtil(TestSpecFactory.createDefault());
+  private final Spec spec = TestSpecFactory.createDefault();
+  private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
 
   @SuppressWarnings("unchecked")
   private final PendingPool<SignedBeaconBlock> pendingBlockPool = mock(PendingPool.class);
@@ -71,6 +86,14 @@ public class RecentBlocksFetchServiceTest {
   private final FetchTaskFactory fetchTaskFactory = mock(FetchTaskFactory.class);
 
   private final ForwardSync forwardSync = mock(ForwardSync.class);
+
+  private final RecentChainData recentChainData = mock(RecentChainData.class);
+  private final SigningRootUtil signingRootUtil = new SigningRootUtil(spec);
+  private final BLSSignatureVerifier blsSignatureVerifier = mock(BLSSignatureVerifier.class);
+  private final Eth2Peer peer = mock(Eth2Peer.class);
+
+  private final BeaconState headState = dataStructureUtil.randomBeaconState(8);
+  private final ForkInfo forkInfo = dataStructureUtil.randomForkInfo();
 
   private final int maxConcurrentRequests = 2;
   private final StubAsyncRunner asyncRunner = new StubAsyncRunner();
@@ -93,11 +116,25 @@ public class RecentBlocksFetchServiceTest {
             dasSamplerBasic,
             forwardSync,
             fetchTaskFactory,
+            spec,
+            recentChainData,
+            signingRootUtil,
+            blsSignatureVerifier,
             maxConcurrentRequests);
 
     // blobs pool doesn't contain blocks by default
     when(blockBlobSidecarsTrackersPool.containsBlock(any())).thenReturn(false);
     lenient().when(fetchTaskFactory.createFetchBlockTask(any())).thenAnswer(this::createMockTask);
+    lenient()
+        .when(recentChainData.getBestState())
+        .thenReturn(Optional.of(SafeFuture.completedFuture(headState)));
+    lenient().when(recentChainData.getForkInfo(any())).thenReturn(Optional.of(forkInfo));
+    // fetched block signatures are valid by default
+    lenient()
+        .when(
+            blsSignatureVerifier.verify(
+                any(BLSPublicKey.class), any(Bytes.class), any(BLSSignature.class)))
+        .thenReturn(true);
     recentBlocksFetcher.subscribeBlockFetched(importedBlocks::add);
   }
 
@@ -283,6 +320,70 @@ public class RecentBlocksFetchServiceTest {
     final Set<Bytes32> requestingRoots =
         tasks.stream().map(FetchBlockTask::getKey).collect(Collectors.toSet());
     assertThat(requestingRoots).containsExactlyInAnyOrderElementsOf(requiredRoots);
+  }
+
+  @Test
+  void shouldNotPenalizePeerWhenFetchedBlockHasValidSignature() {
+    final Bytes32 root = dataStructureUtil.randomBytes32();
+    recentBlocksFetcher.requestRecentBlock(root);
+
+    final SignedBeaconBlock block = blockWithProposer(UInt64.valueOf(3));
+    taskFutures.get(0).complete(FetchResult.createSuccessful(peer, block));
+
+    verify(blsSignatureVerifier)
+        .verify(
+            headState.getValidators().get(3).getPublicKey(),
+            signingRootUtil.signingRootForSignBlock(block.getMessage(), forkInfo),
+            block.getSignature());
+    verify(peer, never()).adjustReputation(any());
+    assertThat(importedBlocks).containsExactly(block);
+    assertTaskCounts(0, 0, 0);
+  }
+
+  @Test
+  void shouldPenalizePeerWhenFetchedBlockHasInvalidSignature() {
+    when(blsSignatureVerifier.verify(
+            any(BLSPublicKey.class), any(Bytes.class), any(BLSSignature.class)))
+        .thenReturn(false);
+
+    final Bytes32 root = dataStructureUtil.randomBytes32();
+    recentBlocksFetcher.requestRecentBlock(root);
+
+    final SignedBeaconBlock block = blockWithProposer(UInt64.valueOf(3));
+    taskFutures.get(0).complete(FetchResult.createSuccessful(peer, block));
+
+    verify(peer).adjustReputation(eq(ReputationAdjustment.LARGE_PENALTY));
+    // the block is still handed to subscribers, which run full validation on import
+    assertThat(importedBlocks).containsExactly(block);
+    assertTaskCounts(0, 0, 0);
+  }
+
+  @Test
+  void shouldNotVerifySignatureWhenFetchFails() {
+    final Bytes32 root = dataStructureUtil.randomBytes32();
+    recentBlocksFetcher.requestRecentBlock(root);
+
+    taskFutures.get(0).complete(FetchResult.createFailed(peer, Status.FETCH_FAILED));
+
+    verify(blsSignatureVerifier, never())
+        .verify(any(BLSPublicKey.class), any(Bytes.class), any(BLSSignature.class));
+    verify(peer, never()).adjustReputation(any());
+    // task is retained and queued for retry
+    assertThat(asyncRunner.countDelayedActions()).isEqualTo(1);
+    assertTaskCounts(1, 0, 0);
+  }
+
+  private SignedBeaconBlock blockWithProposer(final UInt64 proposerIndex) {
+    final UInt64 slot = UInt64.ONE;
+    final BeaconBlock block =
+        new BeaconBlock(
+            spec.atSlot(slot).getSchemaDefinitions().getBeaconBlockSchema(),
+            slot,
+            proposerIndex,
+            dataStructureUtil.randomBytes32(),
+            dataStructureUtil.randomBytes32(),
+            dataStructureUtil.randomBeaconBlockBody(slot));
+    return dataStructureUtil.signedBlock(block);
   }
 
   private FetchBlockTask createMockTask(final InvocationOnMock invocationOnMock) {
