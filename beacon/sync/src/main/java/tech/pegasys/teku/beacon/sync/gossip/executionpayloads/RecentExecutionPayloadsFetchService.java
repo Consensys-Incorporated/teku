@@ -14,8 +14,11 @@
 package tech.pegasys.teku.beacon.sync.gossip.executionpayloads;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
@@ -63,10 +66,12 @@ public class RecentExecutionPayloadsFetchService
   // that payload fails. The ones for an imported payload are never replayed and age out.
   private final Set<Bytes32> skippedExecutionPayloadRequests =
       LimitedSet.createSynchronizedLRU(MAX_DEFERRED_REPLAY_REQUESTS);
-  // Requests made only because the head had no payload at payload due. Nothing showed the payload
+  // Tasks started only because the head had no payload at payload due. Nothing showed the payload
   // was revealed, and a builder can withhold it, so these are dropped once their slot is over.
-  private final Set<Bytes32> payloadDueOnlyRequests =
-      LimitedSet.createSynchronizedIterable(MAX_DEFERRED_REPLAY_REQUESTS);
+  private final Set<FetchExecutionPayloadTask> payloadDueOnlyTasks = ConcurrentHashMap.newKeySet();
+  // Retries made within the slot of the block, which don't count towards the backoff after it
+  private final Map<FetchExecutionPayloadTask, Integer> currentSlotRetries =
+      new ConcurrentHashMap<>();
   private final RecentChainData recentChainData;
 
   RecentExecutionPayloadsFetchService(
@@ -138,8 +143,6 @@ public class RecentExecutionPayloadsFetchService
 
   @Override
   public void requestRecentExecutionPayload(final Bytes32 beaconBlockRoot) {
-    // something showed the payload is needed, so keep fetching it after its slot
-    payloadDueOnlyRequests.remove(beaconBlockRoot);
     if (forwardSync.isSyncActive()) {
       // Forward sync is in progress, remember the request so we can replay it once sync stops
       executionPayloadsRequestedDuringSync.add(beaconBlockRoot);
@@ -153,14 +156,28 @@ public class RecentExecutionPayloadsFetchService
       return;
     }
     skippedExecutionPayloadRequests.remove(beaconBlockRoot);
-    final FetchExecutionPayloadTask task = createTask(beaconBlockRoot);
-    if (allTasks.putIfAbsent(beaconBlockRoot, task) != null) {
-      // We're already tracking this task
-      task.cancel();
-      return;
+    final AtomicReference<FetchExecutionPayloadTask> newTask = new AtomicReference<>();
+    allTasks.compute(
+        beaconBlockRoot,
+        (root, existingTask) -> {
+          if (existingTask != null && !payloadDueOnlyTasks.contains(existingTask)) {
+            // We're already tracking this task
+            return existingTask;
+          }
+          if (existingTask != null) {
+            // Started at payload due, and now known to be needed. Start again so peers asked
+            // before are asked again, without waiting for a request which may never be answered,
+            // and without the retries made so far.
+            existingTask.cancel();
+          }
+          final FetchExecutionPayloadTask task = createTask(root);
+          newTask.set(task);
+          return task;
+        });
+    if (newTask.get() != null) {
+      LOG.trace("Queue execution payload to be fetched: {}", beaconBlockRoot);
+      queueTask(newTask.get());
     }
-    LOG.trace("Queue execution payload to be fetched: {}", beaconBlockRoot);
-    queueTask(task);
   }
 
   @Override
@@ -175,16 +192,21 @@ public class RecentExecutionPayloadsFetchService
         .filter(root -> !executionPayloadManager.isExecutionPayloadImportedOrImporting(root))
         .ifPresent(
             root -> {
-              final FetchExecutionPayloadTask task = createTask(root);
-              if (allTasks.putIfAbsent(root, task) != null) {
-                // already requested for another reason
-                task.cancel();
-                return;
+              final AtomicReference<FetchExecutionPayloadTask> newTask = new AtomicReference<>();
+              allTasks.computeIfAbsent(
+                  root,
+                  __ -> {
+                    final FetchExecutionPayloadTask task = createTask(root);
+                    payloadDueOnlyTasks.add(task);
+                    newTask.set(task);
+                    return task;
+                  });
+              if (newTask.get() != null) {
+                LOG.debug(
+                    "Execution payload for head block {} missing at payload due, fetching it",
+                    root);
+                queueTask(newTask.get());
               }
-              LOG.debug(
-                  "Execution payload for head block {} missing at payload due, fetching it", root);
-              payloadDueOnlyRequests.add(root);
-              queueTask(task);
             });
   }
 
@@ -208,26 +230,59 @@ public class RecentExecutionPayloadsFetchService
   }
 
   @Override
-  protected void queueTaskWithRetryDelay(final FetchExecutionPayloadTask task) {
+  protected void requeueTask(final FetchExecutionPayloadTask task) {
     final Bytes32 beaconBlockRoot = task.getKey();
-    if (isBlockFromCurrentSlot(beaconBlockRoot)) {
-      queueTaskWithDelay(task, CURRENT_SLOT_RETRY_DELAY);
-      return;
-    }
-    if (payloadDueOnlyRequests.remove(beaconBlockRoot)) {
-      LOG.debug(
-          "Execution payload for block {} not fetched before the end of its slot, giving up",
-          beaconBlockRoot);
+    if (!task.equals(allTasks.get(beaconBlockRoot))) {
+      // replaced by a new task, or no longer requested
       removeTask(task);
       return;
     }
-    super.queueTaskWithRetryDelay(task);
+    if (isPayloadDueOnlyTaskForEndedSlot(task)) {
+      giveUp(task);
+      return;
+    }
+    if (executionPayloadManager.isExecutionPayloadImportedOrImporting(beaconBlockRoot)) {
+      // arrived another way while waiting to retry, fetched again if its import fails
+      if (!payloadDueOnlyTasks.contains(task)) {
+        skippedExecutionPayloadRequests.add(beaconBlockRoot);
+      }
+      removeTask(task);
+      return;
+    }
+    super.requeueTask(task);
+  }
+
+  @Override
+  protected void queueTaskWithRetryDelay(final FetchExecutionPayloadTask task) {
+    if (isBlockFromCurrentSlot(task.getKey())) {
+      currentSlotRetries.merge(task, 1, Integer::sum);
+      queueTaskWithDelay(task, CURRENT_SLOT_RETRY_DELAY);
+      return;
+    }
+    if (isPayloadDueOnlyTaskForEndedSlot(task)) {
+      giveUp(task);
+      return;
+    }
+    queueTaskWithRetryDelay(
+        task, Math.max(0, task.getNumberOfRetries() - currentSlotRetries.getOrDefault(task, 0)));
+  }
+
+  private boolean isPayloadDueOnlyTaskForEndedSlot(final FetchExecutionPayloadTask task) {
+    return payloadDueOnlyTasks.contains(task) && !isBlockFromCurrentSlot(task.getKey());
+  }
+
+  private void giveUp(final FetchExecutionPayloadTask task) {
+    LOG.debug(
+        "Execution payload for block {} not fetched before the end of its slot, giving up",
+        task.getKey());
+    removeTask(task);
   }
 
   @Override
   protected void removeTask(final FetchExecutionPayloadTask task) {
     super.removeTask(task);
-    payloadDueOnlyRequests.remove(task.getKey());
+    payloadDueOnlyTasks.remove(task);
+    currentSlotRetries.remove(task);
   }
 
   private boolean isBlockFromCurrentSlot(final Bytes32 beaconBlockRoot) {

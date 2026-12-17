@@ -381,18 +381,106 @@ class RecentExecutionPayloadsFetchServiceTest {
   }
 
   @Test
-  public void onPayloadDue_keepsFetchingAfterTheSlotWhenRequestedForAnotherReason() {
+  public void onPayloadDue_requestForAnotherReasonStartsAgainWithoutWaitingForThePeerAsked() {
     final Bytes32 headRoot = mockHead(currentSlot);
     when(recentChainData.getSlotForBlockRoot(headRoot)).thenReturn(Optional.of(currentSlot));
     recentExecutionPayloadsFetchService.onPayloadDue(currentSlot);
-    // e.g. a PTC vote saying the payload is present
+
+    // the peer asked at payload due hasn't answered when a PTC vote says the payload is present
     recentExecutionPayloadsFetchService.requestRecentExecutionPayload(headRoot);
 
+    verify(tasks.get(0)).cancel();
+    verify(tasks.get(1)).run();
+    assertTaskCounts(1, 2, 0);
+  }
+
+  @Test
+  public void onPayloadDue_requestForAnotherReasonAsksPeersAgainAndKeepsFetchingAfterTheSlot() {
+    final Bytes32 headRoot = mockHead(currentSlot);
+    when(recentChainData.getSlotForBlockRoot(headRoot)).thenReturn(Optional.of(currentSlot));
+    recentExecutionPayloadsFetchService.onPayloadDue(currentSlot);
+    // every peer was asked within the slot
+    taskFutures.get(0).complete(FetchResult.createFailed(Status.NO_AVAILABLE_PEERS));
+
+    recentExecutionPayloadsFetchService.requestRecentExecutionPayload(headRoot);
+    // a new task, which can ask the same peers again
+    verify(fetchTaskFactory, times(2)).createFetchExecutionPayloadTask(headRoot);
+    verify(tasks.get(1)).run();
+
     when(recentChainData.getCurrentSlot()).thenReturn(Optional.of(currentSlot.increment()));
+    taskFutures.get(1).complete(FetchResult.createFailed(Status.FETCH_FAILED));
+    assertTaskCounts(1, 0, 0);
+
+    // the replaced task waiting to retry is dropped without affecting the new one
+    when(tasks.get(1).run()).thenReturn(new SafeFuture<>());
+    timeProvider.advanceTimeByMillis(30_000);
+    asyncRunner.executeDueActions();
+    verify(tasks.get(0)).run();
+    verify(tasks.get(1), times(2)).run();
+    assertTaskCounts(1, 1, 0);
+  }
+
+  @Test
+  public void onPayloadDue_givesUpWhenNoPeersAreAvailableUntilTheSlotIsOver() {
+    final Bytes32 headRoot = mockHead(currentSlot);
+    when(recentChainData.getSlotForBlockRoot(headRoot)).thenReturn(Optional.of(currentSlot));
+    recentExecutionPayloadsFetchService.onPayloadDue(currentSlot);
+    taskFutures.getFirst().complete(FetchResult.createFailed(Status.NO_AVAILABLE_PEERS));
+
+    when(recentChainData.getCurrentSlot()).thenReturn(Optional.of(currentSlot.increment()));
+    timeProvider.advanceTimeByMillis(30_000);
+    asyncRunner.executeDueActions();
+
+    verify(tasks.getFirst()).run();
+    assertTaskCounts(0, 0, 0);
+  }
+
+  @Test
+  public void onPayloadDue_givesUpWhenTheRetryIsDueAfterTheSlot() {
+    final Bytes32 headRoot = mockHead(currentSlot);
+    when(recentChainData.getSlotForBlockRoot(headRoot)).thenReturn(Optional.of(currentSlot));
+    recentExecutionPayloadsFetchService.onPayloadDue(currentSlot);
     taskFutures.getFirst().complete(FetchResult.createFailed(Status.FETCH_FAILED));
 
-    assertTaskCounts(1, 0, 0);
-    assertThat(asyncRunner.countDelayedActions()).isEqualTo(1);
+    when(recentChainData.getCurrentSlot()).thenReturn(Optional.of(currentSlot.increment()));
+    timeProvider.advanceTimeByMillis(1000);
+    asyncRunner.executeDueActions();
+
+    verify(tasks.getFirst()).run();
+    assertTaskCounts(0, 0, 0);
+  }
+
+  @Test
+  public void retriesWithinTheSlotDoNotCountTowardsTheBackoffAfterIt() {
+    final Bytes32 beaconBlockRoot = dataStructureUtil.randomBytes32();
+    when(recentChainData.getSlotForBlockRoot(beaconBlockRoot)).thenReturn(Optional.of(currentSlot));
+    recentExecutionPayloadsFetchService.requestRecentExecutionPayload(beaconBlockRoot);
+    failFetchAndRetryAfter(1000);
+    verify(tasks.getFirst(), times(2)).run();
+
+    when(recentChainData.getCurrentSlot()).thenReturn(Optional.of(currentSlot.increment()));
+    when(tasks.getFirst().getNumberOfRetries()).thenReturn(1);
+    // backs off as after a first failure
+    failFetchAndRetryAfter(4999);
+    verify(tasks.getFirst(), times(2)).run();
+    timeProvider.advanceTimeByMillis(1);
+    asyncRunner.executeDueActions();
+    verify(tasks.getFirst(), times(3)).run();
+  }
+
+  @Test
+  public void doNotRetryWhenThePayloadArrivedWhileWaiting() {
+    final Bytes32 beaconBlockRoot = dataStructureUtil.randomBytes32();
+    recentExecutionPayloadsFetchService.requestRecentExecutionPayload(beaconBlockRoot);
+    taskFutures.getFirst().complete(FetchResult.createFailed(Status.FETCH_FAILED));
+
+    when(executionPayloadManager.isExecutionPayloadImportedOrImporting(beaconBlockRoot))
+        .thenReturn(true);
+    timeProvider.advanceTimeByMillis(5000);
+    asyncRunner.executeDueActions();
+
+    verify(tasks.getFirst()).run();
+    assertTaskCounts(0, 0, 0);
   }
 
   @Test
