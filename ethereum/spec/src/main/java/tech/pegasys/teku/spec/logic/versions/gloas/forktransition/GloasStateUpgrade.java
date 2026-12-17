@@ -16,6 +16,7 @@ package tech.pegasys.teku.spec.logic.versions.gloas.forktransition;
 import static tech.pegasys.teku.spec.config.SpecConfigGloas.PAYLOAD_BUILDER_VERSION;
 import static tech.pegasys.teku.spec.logic.common.helpers.Predicates.getExecutionAddressUnchecked;
 
+import com.google.common.collect.Lists;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -23,6 +24,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
 import java.util.stream.IntStream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -30,7 +33,11 @@ import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.bytes.Bytes20;
 import tech.pegasys.teku.infrastructure.ssz.SszMutableList;
+import tech.pegasys.teku.infrastructure.ssz.SszVector;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszBitvector;
+import tech.pegasys.teku.infrastructure.ssz.collections.SszUInt64Vector;
+import tech.pegasys.teku.infrastructure.ssz.tree.SszSuperNode;
+import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigGloas;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadHeader;
@@ -56,6 +63,9 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 public class GloasStateUpgrade implements StateUpgrade<BeaconStateFulu> {
 
   private static final Logger LOG = LogManager.getLogger();
+
+  // About 64 packed subtrees. Keep small registries on the sequential path.
+  private static final int PARALLEL_UPGRADE_THRESHOLD = 16_384;
 
   private final SpecConfigGloas specConfig;
   private final SchemaDefinitionsGloas schemaDefinitions;
@@ -207,10 +217,45 @@ public class GloasStateUpgrade implements StateUpgrade<BeaconStateFulu> {
                       .getExecutionPayloadSchema()
                       .getWithdrawalsSchemaRequired()
                       .of());
-              state.setPtcWindow(beaconStateAccessors.initializePtcWindow(preState));
-
-              onboardBuildersFromPendingDeposits(state);
+              initializeForkFields(state, preStateFulu);
             });
+  }
+
+  private void initializeForkFields(
+      final MutableBeaconStateGloas state, final BeaconStateFulu preState) {
+    if (preState.getValidators().size() < PARALLEL_UPGRADE_THRESHOLD) {
+      state.setPtcWindow(beaconStateAccessors.initializePtcWindow(preState));
+      onboardBuildersFromPendingDeposits(state);
+      return;
+    }
+    // Only onboarding touches the mutable state. The other tasks read the Fulu state and
+    // the immutable backing tree of the migrated registry.
+    final ForkJoinTask<SszVector<SszUInt64Vector>> ptcWindow =
+        ForkJoinTask.adapt(() -> beaconStateAccessors.initializePtcWindow(preState));
+    final List<ForkJoinTask<?>> tasks = new ArrayList<>();
+    tasks.add(ForkJoinTask.adapt(() -> onboardBuildersFromPendingDeposits(state)));
+    tasks.add(ptcWindow);
+    final TreeNode registry = state.getValidators().getBackingNode();
+    for (final List<SszSuperNode> batch : validatorHashBatches(registry)) {
+      tasks.add(ForkJoinTask.adapt(() -> batch.forEach(node -> node.hashTreeRoot())));
+    }
+    ForkJoinTask.invokeAll(tasks);
+    state.setPtcWindow(ptcWindow.resultNow());
+    registry.hashTreeRoot();
+  }
+
+  // Gloas packs validators at different offsets from Fulu, so their cached subtree roots
+  // cannot be reused. Split the populated subtrees across half the common pool.
+  private static List<List<SszSuperNode>> validatorHashBatches(final TreeNode registry) {
+    final List<SszSuperNode> nodes = new ArrayList<>();
+    registry.iterateAll(
+        node -> {
+          if (node instanceof final SszSuperNode superNode && !superNode.getData().isEmpty()) {
+            nodes.add(superNode);
+          }
+        });
+    final int maxBatches = (ForkJoinPool.getCommonPoolParallelism() + 1) / 2;
+    return Lists.partition(nodes, Math.max(1, Math.ceilDiv(nodes.size(), maxBatches)));
   }
 
   /**
