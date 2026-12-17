@@ -245,7 +245,7 @@ class StateDiffMetrics {
   enum SnapshotReason {
     /** Requested by the caller, e.g. for an anchor. */
     FORCED("forced"),
-    /** The node is at the coarsest level, which bounds every reconstruction chain. */
+    /** The node is at the coarsest level, so the chains of its descendants stop at it. */
     PERIODIC("periodic"),
     /** The parent's state is from another milestone. */
     MILESTONE("milestone"),

@@ -1598,6 +1598,123 @@ class StateDiffDagFinalizationTest extends AbstractStateDiffDagTest {
   }
 
   @Test
+  void offlineDeletionKeepsSharedSupernodesAndDeletesTheOthers() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Bytes32 ownSupernodes = writeSnapshotWithItsOwnSupernodes();
+    final Set<Bytes32> shared = supernodeHashes(nodes.diff());
+    final Set<Bytes32> deletedOnly = supernodeHashes(ownSupernodes);
+
+    deleteOffline(nodes.snapshot(), Set.of(nodes.diff(), ownSupernodes));
+
+    assertThat(storedNodeRoots())
+        .containsExactlyInAnyOrder(nodes.snapshot(), nodes.otherSnapshot());
+    for (final Bytes32 hash : shared) {
+      assertThat(dao.getStateSupernodeRefCount(hash)).contains(UInt64.ONE);
+    }
+    for (final Bytes32 hash : deletedOnly) {
+      assertThat(storedSupernode(hash)).containsOnly(Optional.empty());
+    }
+    assertDagConsistent();
+    assertThat(uncachedDag().reconstruct(dao, nodes.snapshot())).contains(nodes.firstState());
+    assertThat(uncachedDag().reconstruct(dao, nodes.otherSnapshot())).contains(nodes.secondState());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void offlineDeletionRefusesToDeleteASupernodeARemainingNodeReferences(
+      final boolean referencedByTheAnchor) {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Bytes32 anchor = referencedByTheAnchor ? nodes.otherSnapshot() : nodes.snapshot();
+    final Bytes32 shared = supernodeHashes(nodes.diff()).iterator().next();
+    assertThat(dao.getStateSupernodeRefCount(shared)).contains(UInt64.valueOf(2));
+    updateDao(updater -> updater.setStateSupernodeRefCount(shared, UInt64.ONE));
+    final StoreContent before = storeContent(db);
+
+    assertThatThrownBy(() -> deleteOffline(anchor, Set.of(nodes.diff())))
+        .isInstanceOf(DatabaseInconsistencyException.class)
+        .hasMessageContaining(shared.toHexString())
+        .hasMessageContaining(nodes.otherSnapshot() + " still references it")
+        .hasMessageContaining("verify-state-diffs");
+
+    assertThat(storeContent(db)).isEqualTo(before);
+    assertThat(uncachedDag().reconstruct(dao, nodes.otherSnapshot())).contains(nodes.secondState());
+  }
+
+  /** {@code keptBytes} of the 96 bytes of the list are left, none for a missing list. */
+  @ParameterizedTest
+  @ValueSource(ints = {0, 63, 64})
+  void offlineDeletionStopsWhenTheListOfARemainingNodeDoesNotCheckOut(final int keptBytes) {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Bytes32 ownSupernodes = writeSnapshotWithItsOwnSupernodes();
+    final Bytes refs = dao.getStateDiffNodeRefs(nodes.otherSnapshot()).orElseThrow();
+    assertThat(refs.size()).isEqualTo(3 * Bytes32.SIZE);
+    if (keptBytes == 0) {
+      deleteRaw(schema.getColumnStateDiffNodeRefs(), nodes.otherSnapshot());
+    } else {
+      putRaw(schema.getColumnStateDiffNodeRefs(), nodes.otherSnapshot(), refs.slice(0, keptBytes));
+    }
+    final StoreContent before = storeContent(db);
+
+    assertThatThrownBy(() -> deleteOffline(nodes.snapshot(), Set.of(ownSupernodes)))
+        .isInstanceOf(DatabaseInconsistencyException.class)
+        .hasMessageContaining(nodes.otherSnapshot().toHexString())
+        .hasMessageContaining(
+            switch (keptBytes) {
+              case 0 -> "its reference list is missing";
+              case 63 -> "its reference list is malformed: 63 bytes";
+              default -> "its reference list fails the checksum";
+            })
+        .hasMessageContaining("verify-state-diffs");
+
+    assertThat(storeContent(db)).isEqualTo(before);
+  }
+
+  @Test
+  void offlineDeletionIsNotStoppedByARemainingNodeWhoseMetadataCannotBeDecoded() {
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    final Bytes32 ownSupernodes = writeSnapshotWithItsOwnSupernodes();
+    corruptMeta(nodes.otherSnapshot());
+
+    deleteOffline(nodes.snapshot(), Set.of(ownSupernodes));
+
+    assertThat(storedNodeRoots())
+        .containsExactlyInAnyOrder(nodes.snapshot(), nodes.diff(), nodes.otherSnapshot());
+    assertThat(uncachedDag().reconstruct(dao, nodes.diff())).contains(nodes.secondState());
+  }
+
+  @Test
+  void offlineDeletionThatDeletesNoSupernodeReadsNoOtherList() {
+    useEmptyDb(true);
+    final SupernodeNodes nodes = writeSupernodeNodes();
+    clearInvocations(db);
+
+    deleteOffline(nodes.otherSnapshot(), Set.of(nodes.diff()));
+
+    assertThat(valueReads(db, schema.getColumnStateDiffNodeRefs())).containsExactly(nodes.diff());
+    assertDagConsistent();
+  }
+
+  private void deleteOffline(final Bytes32 anchorRoot, final Set<Bytes32> blockRoots) {
+    try (final HotUpdater updater = dao.hotUpdater()) {
+      final StateDiffDagTransaction transaction = dag.begin(dao, updater);
+      transaction.deleteNodesOfBlocksAndFlush(anchorRoot, blockRoots);
+      updater.commit();
+      transaction.publishAfterCommit();
+    }
+  }
+
+  /** Writes a snapshot whose supernodes no other node of the fixture references. */
+  private Bytes32 writeSnapshotWithItsOwnSupernodes() {
+    final Bytes32 root = dataStructureUtil.randomBytes32();
+    final BeaconState state = withValidators(states.get(0), 600, i -> UInt64.valueOf(i + 7));
+    update(tx -> tx.writeNode(root, state, epoch(2), epoch(2), List.of(), true));
+    for (final Bytes32 hash : supernodeHashes(root)) {
+      assertThat(dao.getStateSupernodeRefCount(hash)).contains(UInt64.ONE);
+    }
+    return root;
+  }
+
+  @Test
   void drainStopsAtANodeFailingTheDeleteRuleKeepingTheEarlierBatchesAndTheMarker() {
     buildChain(1);
     final BeaconState first = withValidators(states.get(0), 600, UInt64::valueOf);
