@@ -333,15 +333,9 @@ class DefaultExecutionPayloadManagerTest {
     givenValidationResult(lateExecutionPayload, SAVE_FOR_FUTURE);
     givenValidationResult(earlyExecutionPayload, SAVE_FOR_FUTURE);
 
-    final SafeFuture<InternalValidationResult> lateResult =
-        validateAndImport(
-            lateExecutionPayload, payloadDueDeadlineMillis(lateExecutionPayload).plus(1));
-    final SafeFuture<InternalValidationResult> earlyResult =
-        validateAndImport(earlyExecutionPayload, UInt64.ZERO);
-
-    // the late payload is no longer kept, so gossip can ignore it
-    assertThat(lateResult).isCompletedWithValue(SAVE_FOR_FUTURE);
-    assertThat(earlyResult).isNotDone();
+    validateAndImportAndJoin(
+        lateExecutionPayload, payloadDueDeadlineMillis(lateExecutionPayload).plus(1));
+    validateAndImportAndJoin(earlyExecutionPayload, UInt64.ZERO);
 
     givenValidationResult(earlyExecutionPayload, ACCEPT);
     givenSuccessfulImport(earlyExecutionPayload);
@@ -355,8 +349,7 @@ class DefaultExecutionPayloadManagerTest {
         .onExecutionPayloadEnvelope(eq(earlyExecutionPayload), eq(executionLayer), any());
     verify(forkChoice, never())
         .onExecutionPayloadEnvelope(eq(lateExecutionPayload), eq(executionLayer), any());
-    assertThat(earlyResult).isCompletedWithValue(ACCEPT);
-    assertThat(publishedExecutionPayload).isEmpty();
+    assertThat(publishedExecutionPayload).hasValue(earlyExecutionPayload);
     assertExecutionPayloadSeenBeforeDeadline(earlyExecutionPayload);
   }
 
@@ -371,9 +364,7 @@ class DefaultExecutionPayloadManagerTest {
     givenValidationResult(lateExecutionPayload, SAVE_FOR_FUTURE);
 
     timeProvider.advanceTimeByMillis(payloadDueDeadlineMillis(earlyExecutionPayload).minus(1));
-    final SafeFuture<InternalValidationResult> earlyResult =
-        validateAndImport(earlyExecutionPayload);
-    assertThat(earlyResult).isNotDone();
+    assertThat(validateAndImport(earlyExecutionPayload)).isCompletedWithValue(SAVE_FOR_FUTURE);
     timeProvider.advanceTimeByMillis(2);
     assertThat(validateAndImport(lateExecutionPayload)).isCompletedWithValue(SAVE_FOR_FUTURE);
 
@@ -389,8 +380,7 @@ class DefaultExecutionPayloadManagerTest {
         .onExecutionPayloadEnvelope(eq(earlyExecutionPayload), eq(executionLayer), any());
     verify(forkChoice, never())
         .onExecutionPayloadEnvelope(eq(lateExecutionPayload), eq(executionLayer), any());
-    assertThat(earlyResult).isCompletedWithValue(ACCEPT);
-    assertThat(publishedExecutionPayload).isEmpty();
+    assertThat(publishedExecutionPayload).hasValue(earlyExecutionPayload);
     assertExecutionPayloadSeenBeforeDeadline(earlyExecutionPayload);
   }
 
@@ -404,13 +394,8 @@ class DefaultExecutionPayloadManagerTest {
     givenValidationResult(firstExecutionPayload, SAVE_FOR_FUTURE);
     givenValidationResult(secondExecutionPayload, SAVE_FOR_FUTURE);
 
-    final SafeFuture<InternalValidationResult> firstResult =
-        validateAndImport(firstExecutionPayload, UInt64.ZERO);
-    final SafeFuture<InternalValidationResult> secondResult =
-        validateAndImport(secondExecutionPayload, UInt64.ONE);
-
-    assertThat(firstResult).isCompletedWithValue(SAVE_FOR_FUTURE);
-    assertThat(secondResult).isNotDone();
+    validateAndImportAndJoin(firstExecutionPayload, UInt64.ZERO);
+    validateAndImportAndJoin(secondExecutionPayload, UInt64.ONE);
 
     givenValidationResult(firstExecutionPayload, reject("unexpected"));
     givenValidationResult(secondExecutionPayload, ACCEPT);
@@ -425,8 +410,7 @@ class DefaultExecutionPayloadManagerTest {
         .onExecutionPayloadEnvelope(eq(secondExecutionPayload), eq(executionLayer), any());
     verify(forkChoice, never())
         .onExecutionPayloadEnvelope(eq(firstExecutionPayload), eq(executionLayer), any());
-    assertThat(secondResult).isCompletedWithValue(ACCEPT);
-    assertThat(publishedExecutionPayload).isEmpty();
+    assertThat(publishedExecutionPayload).hasValue(secondExecutionPayload);
     assertExecutionPayloadSeenBeforeDeadline(secondExecutionPayload);
   }
 
@@ -438,8 +422,7 @@ class DefaultExecutionPayloadManagerTest {
     givenValidationResult(signedExecutionPayload, SAVE_FOR_FUTURE);
 
     timeProvider.advanceTimeByMillis(payloadDueDeadlineMillis(signedExecutionPayload).minus(1));
-    final SafeFuture<InternalValidationResult> result = validateAndImport(signedExecutionPayload);
-    assertThat(result).isNotDone();
+    assertThat(validateAndImport(signedExecutionPayload)).isCompletedWithValue(SAVE_FOR_FUTURE);
 
     asyncRunner.executeDueActions();
     verifyNoInteractions(receivedExecutionPayloadEventsChannelPublisher);
@@ -453,119 +436,8 @@ class DefaultExecutionPayloadManagerTest {
 
     verify(receivedExecutionPayloadEventsChannelPublisher)
         .onExecutionPayloadImported(signedExecutionPayload, false);
-    // gossip forwards it once accepted, publishing it again would be refused as a duplicate
-    assertThat(result).isCompletedWithValue(ACCEPT);
-    assertThat(publishedExecutionPayload).isEmpty();
-    assertExecutionPayloadSeenBeforeDeadline(signedExecutionPayload);
-  }
-
-  @Test
-  public void shouldGiveHeldGossipResultTheRejectionOnceTheBlockIsImported() {
-    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(42);
-    final SignedExecutionPayloadEnvelope signedExecutionPayload =
-        signedExecutionPayloadForBlock(block);
-    givenValidationResult(signedExecutionPayload, SAVE_FOR_FUTURE);
-
-    final SafeFuture<InternalValidationResult> result = validateAndImport(signedExecutionPayload);
-    assertThat(result).isNotDone();
-
-    final InternalValidationResult rejection = reject("Invalid envelope");
-    givenValidationResult(signedExecutionPayload, rejection);
-    executionPayloadManager.onBlockImported(block, false);
-    asyncRunner.executeDueActions();
-
-    assertThat(result).isCompletedWithValue(rejection);
-    verify(forkChoice, never()).onExecutionPayloadEnvelope(any(), any(), any());
-    assertThat(publishedExecutionPayload).isEmpty();
-  }
-
-  @Test
-  public void shouldIgnoreHeldGossipPayloadWhenItsBlockIsNotImportedWithinASlot() {
-    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(42);
-    final SignedExecutionPayloadEnvelope signedExecutionPayload =
-        signedExecutionPayloadForBlock(block);
-    givenValidationResult(signedExecutionPayload, SAVE_FOR_FUTURE);
-
-    final SafeFuture<InternalValidationResult> result = validateAndImport(signedExecutionPayload);
-    timeProvider.advanceTimeByMillis(spec.getSlotDurationMillis(block.getSlot()) - 1);
-    asyncRunner.executeDueActions();
-    assertThat(result).isNotDone();
-
-    timeProvider.advanceTimeByMillis(1);
-    asyncRunner.executeDueActions();
-    assertThat(result).isCompletedWithValue(SAVE_FOR_FUTURE);
-
-    // it is still kept, so it is imported once its block is
-    givenValidationResult(signedExecutionPayload, ACCEPT);
-    givenSuccessfulImport(signedExecutionPayload);
-    executionPayloadManager.onBlockImported(block, false);
-    asyncRunner.executeDueActions();
-
-    verify(receivedExecutionPayloadEventsChannelPublisher)
-        .onExecutionPayloadImported(signedExecutionPayload, false);
-    assertThat(publishedExecutionPayload).isEmpty();
-  }
-
-  @Test
-  public void shouldHoldALimitedNumberOfGossipResults() {
-    final List<SafeFuture<InternalValidationResult>> heldResults = new ArrayList<>();
-    for (int i = 0; i < DefaultExecutionPayloadManager.MAX_HELD_GOSSIP_VALIDATIONS; i++) {
-      final SignedExecutionPayloadEnvelope executionPayload =
-          signedExecutionPayloadForBlock(dataStructureUtil.randomSignedBeaconBlock(42));
-      givenValidationResult(executionPayload, SAVE_FOR_FUTURE);
-      heldResults.add(validateAndImport(executionPayload));
-    }
-    assertThat(heldResults).allSatisfy(result -> assertThat(result).isNotDone());
-
-    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(42);
-    final SignedExecutionPayloadEnvelope executionPayloadOverLimit =
-        signedExecutionPayloadForBlock(block);
-    givenValidationResult(executionPayloadOverLimit, SAVE_FOR_FUTURE);
-    assertThat(validateAndImport(executionPayloadOverLimit)).isCompletedWithValue(SAVE_FOR_FUTURE);
-
-    // a payload whose result isn't held is still kept until its block is imported
-    givenValidationResult(executionPayloadOverLimit, ACCEPT);
-    givenSuccessfulImport(executionPayloadOverLimit);
-    executionPayloadManager.onBlockImported(block, false);
-    asyncRunner.executeDueActions();
-    verify(receivedExecutionPayloadEventsChannelPublisher)
-        .onExecutionPayloadImported(executionPayloadOverLimit, false);
-
-    // results are held again once held ones are released
-    timeProvider.advanceTimeByMillis(spec.getSlotDurationMillis(block.getSlot()));
-    asyncRunner.executeDueActions();
-    assertThat(heldResults).allSatisfy(result -> assertThat(result).isDone());
-    final SignedExecutionPayloadEnvelope executionPayload =
-        signedExecutionPayloadForBlock(dataStructureUtil.randomSignedBeaconBlock(42));
-    givenValidationResult(executionPayload, SAVE_FOR_FUTURE);
-    assertThat(validateAndImport(executionPayload)).isNotDone();
-  }
-
-  @Test
-  public void shouldPublishPayloadSubmittedForBroadcastOnceItsBlockIsImported() {
-    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(42);
-    final SignedExecutionPayloadEnvelope signedExecutionPayload =
-        signedExecutionPayloadForBlock(block);
-    givenValidationResult(signedExecutionPayload, SAVE_FOR_FUTURE);
-
-    final SafeFuture<ValidateAndImportResult> resultFuture =
-        executionPayloadManager.validateAndImportExecutionPayloadForBroadcast(
-            signedExecutionPayload, Optional.empty());
-    assertThat(resultFuture)
-        .isCompletedWithValueMatching(
-            result ->
-                result.validationResult().equals(SAVE_FOR_FUTURE)
-                    && result.importResult().isEmpty());
-
-    givenValidationResult(signedExecutionPayload, ACCEPT);
-    givenSuccessfulImport(signedExecutionPayload);
-    executionPayloadManager.onBlockImported(block, false);
-    asyncRunner.executeDueActions();
-
-    // it was not gossiped as it was not accepted when submitted, so it is published now
-    verify(receivedExecutionPayloadEventsChannelPublisher)
-        .onExecutionPayloadImported(signedExecutionPayload, false);
     assertThat(publishedExecutionPayload).hasValue(signedExecutionPayload);
+    assertExecutionPayloadSeenBeforeDeadline(signedExecutionPayload);
   }
 
   @Test
@@ -578,72 +450,15 @@ class DefaultExecutionPayloadManagerTest {
     givenSuccessfulImport(signedExecutionPayload);
     timeProvider.advanceTimeByMillis(payloadDueDeadlineMillis(signedExecutionPayload).minus(1));
 
-    final SafeFuture<InternalValidationResult> result = validateAndImport(signedExecutionPayload);
-    assertThat(result).isNotDone();
+    assertThat(validateAndImport(signedExecutionPayload)).isCompletedWithValue(SAVE_FOR_FUTURE);
     timeProvider.advanceTimeByMillis(101);
     asyncRunner.executeDueActions();
     asyncRunner.executeDueActions();
 
     verify(receivedExecutionPayloadEventsChannelPublisher)
         .onExecutionPayloadImported(signedExecutionPayload, false);
-    assertThat(result).isCompletedWithValue(ACCEPT);
-    assertThat(publishedExecutionPayload).isEmpty();
+    assertThat(publishedExecutionPayload).hasValue(signedExecutionPayload);
     assertExecutionPayloadSeenBeforeDeadline(signedExecutionPayload);
-  }
-
-  @Test
-  public void shouldIgnoreGossipPayloadAfterASlotWhenValidatingItAgainKeepsDeferringIt() {
-    when(recentChainData.containsBlock(signedExecutionPayload.getBeaconBlockRoot()))
-        .thenReturn(true);
-    givenValidationResult(signedExecutionPayload, SAVE_FOR_FUTURE);
-
-    final SafeFuture<InternalValidationResult> result = validateAndImport(signedExecutionPayload);
-    final int slotDurationMillis = spec.getSlotDurationMillis(signedExecutionPayload.getSlot());
-    for (int elapsedMillis = 0; elapsedMillis < slotDurationMillis - 100; elapsedMillis += 100) {
-      timeProvider.advanceTimeByMillis(100);
-      asyncRunner.executeDueActions();
-      // the one hold, and the next attempt
-      assertThat(asyncRunner.countDelayedActions()).isEqualTo(2);
-    }
-    assertThat(result).isNotDone();
-
-    timeProvider.advanceTimeByMillis(100);
-    asyncRunner.executeDueActions();
-    assertThat(result).isCompletedWithValue(SAVE_FOR_FUTURE);
-  }
-
-  @Test
-  public void shouldCountGossipResultsHeldWhileTheirBlockIsImportedTowardsTheLimit() {
-    for (int i = 0; i < DefaultExecutionPayloadManager.MAX_HELD_GOSSIP_VALIDATIONS; i++) {
-      final SignedExecutionPayloadEnvelope executionPayload =
-          signedExecutionPayloadForBlock(dataStructureUtil.randomSignedBeaconBlock(42));
-      when(recentChainData.containsBlock(executionPayload.getBeaconBlockRoot())).thenReturn(true);
-      givenValidationResult(executionPayload, SAVE_FOR_FUTURE);
-      assertThat(validateAndImport(executionPayload)).isNotDone();
-    }
-
-    final SignedExecutionPayloadEnvelope executionPayloadOverLimit =
-        signedExecutionPayloadForBlock(dataStructureUtil.randomSignedBeaconBlock(42));
-    givenValidationResult(executionPayloadOverLimit, SAVE_FOR_FUTURE);
-    assertThat(validateAndImport(executionPayloadOverLimit)).isCompletedWithValue(SAVE_FOR_FUTURE);
-  }
-
-  @Test
-  public void shouldLetGossipIgnoreHeldPayloadWhenValidatingItAgainFails() {
-    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(42);
-    final SignedExecutionPayloadEnvelope signedExecutionPayload =
-        signedExecutionPayloadForBlock(block);
-    givenValidationResult(signedExecutionPayload, SAVE_FOR_FUTURE);
-    final SafeFuture<InternalValidationResult> result = validateAndImport(signedExecutionPayload);
-    assertThat(result).isNotDone();
-
-    when(executionPayloadGossipValidator.validate(signedExecutionPayload, Optional.empty()))
-        .thenReturn(SafeFuture.failedFuture(new IllegalStateException("Validation failed")));
-    executionPayloadManager.onBlockImported(block, false);
-
-    // without waiting for the hold to expire
-    assertThat(result).isCompletedWithValue(SAVE_FOR_FUTURE);
-    verify(forkChoice, never()).onExecutionPayloadEnvelope(any(), any(), any());
   }
 
   @Test
@@ -914,6 +729,11 @@ class DefaultExecutionPayloadManagerTest {
       final SignedExecutionPayloadEnvelope executionPayload, final UInt64 arrivalTimestamp) {
     return executionPayloadManager.validateAndImportExecutionPayload(
         executionPayload, Optional.of(arrivalTimestamp));
+  }
+
+  private void validateAndImportAndJoin(
+      final SignedExecutionPayloadEnvelope executionPayload, final UInt64 arrivalTimestamp) {
+    SafeFutureAssert.safeJoin(validateAndImport(executionPayload, arrivalTimestamp));
   }
 
   /** Runs the import and hands the publisher fork choice was given the availability report. */
