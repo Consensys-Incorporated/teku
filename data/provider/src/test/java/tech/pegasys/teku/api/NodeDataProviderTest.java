@@ -260,6 +260,18 @@ public class NodeDataProviderTest {
     verify(specMock).atSlot(eq(currentSlot));
   }
 
+  @Test
+  void areValidatorRegistrationsExpected_shouldBeFalseFromGloas() {
+    final Spec specMock = setUpMockedSpec();
+    when(recentChainData.getCurrentEpoch()).thenReturn(Optional.of(UInt64.ONE));
+
+    when(specMock.areProposerAndBuilderPreferencesRequiredAtEpoch(UInt64.ONE)).thenReturn(false);
+    assertThat(provider.areValidatorRegistrationsExpected()).isTrue();
+
+    when(specMock.areProposerAndBuilderPreferencesRequiredAtEpoch(UInt64.ONE)).thenReturn(true);
+    assertThat(provider.areValidatorRegistrationsExpected()).isFalse();
+  }
+
   private Spec setUpMockedSpec() {
     final Spec specMock = mock(Spec.class);
     final SpecVersion specVersionMock = mock(SpecVersion.class);

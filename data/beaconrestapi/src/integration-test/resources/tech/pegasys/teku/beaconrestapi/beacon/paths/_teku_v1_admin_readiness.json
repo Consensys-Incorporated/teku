@@ -18,14 +18,14 @@
       "in" : "query",
       "schema" : {
         "type" : "boolean",
-        "description" : "Returns 503 status code if set to true and no proposers have been prepared"
+        "description" : "Returns 503 status code if set to true and no validator is attached, as shown by prepared proposers or beacon committee subscriptions"
       }
     }, {
       "name" : "require_validator_registrations",
       "in" : "query",
       "schema" : {
         "type" : "boolean",
-        "description" : "Returns 503 status code if set to true and no validators have been registered with the builder"
+        "description" : "Returns 503 status code if set to true and no validators have been registered with the builder. Always met from Gloas, as validators are no longer registered"
       }
     } ],
     "responses" : {

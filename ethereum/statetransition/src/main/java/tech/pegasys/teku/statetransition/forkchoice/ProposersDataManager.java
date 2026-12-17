@@ -136,6 +136,11 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
       return;
     }
 
+    // From Gloas validator clients no longer prepare proposers nor register validators, so entries
+    // expiring is expected rather than a sign that a validator client stopped sending them
+    final boolean expiryIsExpected =
+        spec.areProposerAndBuilderPreferencesRequiredAtEpoch(spec.computeEpochAtSlot(slot));
+
     // Remove expired prepared proposers
     final int preparedProposersBeforeRemoval = preparedProposerInfoByValidatorIndex.size();
     final boolean hasRemovedExpiredProposers =
@@ -143,7 +148,14 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
     if (hasRemovedExpiredProposers) {
       final int preparedProposersAfterRemoval =
           preparedProposersBeforeRemoval - preparedProposerInfoByValidatorIndex.size();
-      VALIDATOR_LOGGER.preparedBeaconProposersExpiration(slot, preparedProposersAfterRemoval);
+      if (expiryIsExpected) {
+        LOG.debug(
+            "Information about {} prepared beacon proposer(s) expired at slot {}",
+            preparedProposersAfterRemoval,
+            slot);
+      } else {
+        VALIDATOR_LOGGER.preparedBeaconProposersExpiration(slot, preparedProposersAfterRemoval);
+      }
     }
 
     // Remove expired registered validators
@@ -153,7 +165,14 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
     if (hasRemovedExpiredRegistrations) {
       final int registrationsAfterRemoval =
           registrationsBeforeRemoval - validatorRegistrationInfoByValidatorIndex.size();
-      VALIDATOR_LOGGER.validatorRegistrationsExpiration(slot, registrationsAfterRemoval);
+      if (expiryIsExpected) {
+        LOG.debug(
+            "Information about {} validator registration(s) expired at slot {}",
+            registrationsAfterRemoval,
+            slot);
+      } else {
+        VALIDATOR_LOGGER.validatorRegistrationsExpiration(slot, registrationsAfterRemoval);
+      }
     }
 
     // Remove expired committee subscriptions
