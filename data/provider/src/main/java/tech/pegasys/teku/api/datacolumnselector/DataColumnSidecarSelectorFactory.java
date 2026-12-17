@@ -127,11 +127,18 @@ public class DataColumnSidecarSelectorFactory
 
   @Override
   public DataColumnSidecarSelector slotSelector(final UInt64 slot) {
-    return indices ->
-        getDataColumnSidecars(slot, indices)
-            .thenApply(
-                dataColumnSidecars ->
-                    addMetaData(dataColumnSidecars, slot, client.isChainHeadOptimistic()));
+    return indices -> {
+      // Until its slot is finalized, a fork block's sidecars are also returned by the slot lookup
+      final SafeFuture<Optional<List<DataColumnSidecar>>> dataColumnSidecarsFuture =
+          client.isFinalized(slot)
+              ? getDataColumnSidecars(slot, indices)
+              : client
+                  .getBlockAtSlotExact(slot)
+                  .thenCompose(maybeBlock -> getDataColumnSidecarsForBlock(maybeBlock, indices));
+      return dataColumnSidecarsFuture.thenApply(
+          dataColumnSidecars ->
+              addMetaData(dataColumnSidecars, slot, client.isChainHeadOptimistic()));
+    };
   }
 
   private SafeFuture<Optional<List<DataColumnSidecar>>> getDataColumnSidecarsForBlock(

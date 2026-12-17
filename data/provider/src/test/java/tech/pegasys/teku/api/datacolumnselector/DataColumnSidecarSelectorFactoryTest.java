@@ -95,7 +95,7 @@ public class DataColumnSidecarSelectorFactoryTest {
     when(client.isFinalized(block.getSlot())).thenReturn(false);
     when(client.getBlockAtSlotExact(block.getSlot()))
         .thenReturn(SafeFuture.completedFuture(Optional.of(block)));
-    when(client.getDataColumnSidecars(any(UInt64.class), anyList()))
+    when(client.getDataColumnSidecars(block.getSlotAndBlockRoot(), indices))
         .thenReturn(SafeFuture.completedFuture(dataColumnSidecars));
     dataColumnSidecarSelectorFactory
         .slotSelector(block.getSlot())
@@ -139,7 +139,7 @@ public class DataColumnSidecarSelectorFactoryTest {
   }
 
   @TestTemplate
-  public void headSelector_shouldOnlyGetDataColumnSidecarsOfHeadBlock() {
+  public void headAndSlotSelectors_shouldOnlyGetDataColumnSidecarsOfHeadBlock() {
     specContext.assumeFuluActive();
     final StorageSystem storageSystem = createStorageSystem();
     final SignedBlockAndState forkBlock =
@@ -151,6 +151,7 @@ public class DataColumnSidecarSelectorFactoryTest {
     storageSystem.chainUpdater().updateBestBlock(headBlock);
 
     assertThat(getSidecars(storageSystem, "head")).isEqualTo(headSidecars);
+    assertThat(getSidecars(storageSystem, headBlock.getSlot().toString())).isEqualTo(headSidecars);
   }
 
   @TestTemplate
@@ -278,7 +279,9 @@ public class DataColumnSidecarSelectorFactoryTest {
     specContext.assumeFuluActive();
 
     when(client.isFinalized(block.getSlot())).thenReturn(false);
-    when(client.getDataColumnSidecars(block.getSlot(), indices))
+    when(client.getBlockAtSlotExact(block.getSlot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(block)));
+    when(client.getDataColumnSidecars(block.getSlotAndBlockRoot(), indices))
         .thenReturn(SafeFuture.completedFuture(dataColumnSidecars));
 
     final Optional<DataColumnSidecarsAndMetaData> result =
@@ -287,6 +290,21 @@ public class DataColumnSidecarSelectorFactoryTest {
             .getDataColumnSidecars(indices)
             .get();
     assertThat(result.get().getData()).isEqualTo(dataColumnSidecars);
+  }
+
+  @TestTemplate
+  public void slotSelector_shouldReturnEmptyWhenNonFinalizedSlotHasNoBlock() {
+    specContext.assumeFuluActive();
+    when(client.isFinalized(block.getSlot())).thenReturn(false);
+    when(client.getBlockAtSlotExact(block.getSlot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+
+    assertThat(
+            safeJoin(
+                dataColumnSidecarSelectorFactory
+                    .slotSelector(block.getSlot())
+                    .getDataColumnSidecars(indices)))
+        .isEmpty();
   }
 
   @TestTemplate
@@ -384,7 +402,7 @@ public class DataColumnSidecarSelectorFactoryTest {
     when(client.isFinalized(block.getSlot())).thenReturn(false);
     when(client.getBlockAtSlotExact(block.getSlot()))
         .thenReturn(SafeFuture.completedFuture(Optional.of(block)));
-    when(client.getDataColumnSidecars(block.getSlot(), indices))
+    when(client.getDataColumnSidecars(block.getSlotAndBlockRoot(), indices))
         .thenReturn(SafeFuture.completedFuture(dataColumnSidecars));
     when(client.isChainHeadOptimistic()).thenReturn(false);
 
@@ -443,10 +461,10 @@ public class DataColumnSidecarSelectorFactoryTest {
 
   private void validateDataClientGetDataColumnSidecarsCalled() {
     if (!spec.isMilestoneSupported(SpecMilestone.FULU)) {
-      verify(client, never()).getDataColumnSidecars(any(UInt64.class), anyList());
+      verify(client, never()).getDataColumnSidecars(any(SlotAndBlockRoot.class), anyList());
       return;
     }
 
-    verify(client).getDataColumnSidecars(any(UInt64.class), anyList());
+    verify(client).getDataColumnSidecars(any(SlotAndBlockRoot.class), anyList());
   }
 }
