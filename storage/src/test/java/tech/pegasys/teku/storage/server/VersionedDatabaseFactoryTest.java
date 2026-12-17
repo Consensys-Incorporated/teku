@@ -209,6 +209,26 @@ public class VersionedDatabaseFactoryTest {
   }
 
   @Test
+  public void createDatabase_failedStorageModeWriteClosesDatabase() throws Exception {
+    assumeTrue(DatabaseVersion.tryLoadRocksdbLibrary());
+    createAndCloseDatabase(stateDiffsFactory(DatabaseVersion.V6, PRUNE));
+    // A directory in place of the temporary file makes the write of the mode fail
+    final Path blockedTmpFile =
+        Files.createDirectory(
+            dataDir.resolve(VersionedDatabaseFactory.STORAGE_MODE_FILENAME + ".tmp"));
+
+    assertThatThrownBy(() -> stateDiffsFactory(DatabaseVersion.V6, MINIMAL).createDatabase())
+        .isInstanceOf(DatabaseStorageException.class)
+        .hasMessageContaining("Failed to write database storage mode");
+    assertStorageModeSaved(dataDir, PRUNE);
+
+    // Opening again in the same process fails if the first attempt still holds the RocksDB lock
+    Files.delete(blockedTmpFile);
+    createAndCloseDatabase(stateDiffsFactory(DatabaseVersion.V6, MINIMAL));
+    assertStorageModeSaved(dataDir, MINIMAL);
+  }
+
+  @Test
   public void createDatabase_failedFirstOpenRecordsRequestedStorageMode() throws Exception {
     // A network file of another network fails the open before any store is opened
     Files.writeString(
