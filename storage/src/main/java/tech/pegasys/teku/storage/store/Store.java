@@ -288,6 +288,7 @@ class Store extends CacheableStore {
       final Checkpoint bestJustifiedCheckpoint,
       final Map<UInt64, VoteTracker> votes,
       final StoreConfig config,
+      final HotStatePersistencePolicy persistencePolicy,
       final ForkChoiceStrategy forkChoiceStrategy,
       final Optional<UInt64> custodyGroupCount,
       final Optional<Bytes32> fastConfirmedRoot) {
@@ -314,8 +315,7 @@ class Store extends CacheableStore {
     return new Store(
         metricsSystem,
         spec,
-        HotStatePersistencePolicy.everyNthEpoch(
-            spec, config.getHotStatePersistenceFrequencyInEpochs()),
+        persistencePolicy,
         blockProvider,
         executionPayloadProvider,
         blindedExecutionPayloadProvider,
@@ -360,6 +360,7 @@ class Store extends CacheableStore {
       final Optional<Bytes32> initialCanonicalBlockRoot,
       final Map<UInt64, VoteTracker> votes,
       final StoreConfig config,
+      final HotStatePersistencePolicy persistencePolicy,
       final Optional<UInt64> custodyGroupCount,
       final Optional<Bytes32> fastConfirmedRoot) {
     final UInt64 currentEpoch = spec.computeEpochAtSlot(spec.getCurrentSlot(time, genesisTime));
@@ -392,6 +393,7 @@ class Store extends CacheableStore {
         bestJustifiedCheckpoint,
         votes,
         config,
+        persistencePolicy,
         forkChoiceStrategy,
         custodyGroupCount,
         fastConfirmedRoot);

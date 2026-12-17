@@ -14,6 +14,8 @@
 package tech.pegasys.teku.spec.logic.versions.gloas.forktransition;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static tech.pegasys.teku.infrastructure.ssz.SszDataAssert.assertThatSszData;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 import static tech.pegasys.teku.spec.config.SpecConfigGloas.PAYLOAD_BUILDER_VERSION;
@@ -37,6 +39,8 @@ import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.bls.BLSTestUtil;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
+import tech.pegasys.teku.infrastructure.crypto.Hash;
+import tech.pegasys.teku.infrastructure.crypto.Sha256;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.SszMutableList;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszBitvector;
@@ -96,6 +100,35 @@ class GloasStateUpgradeTest {
                 .getActiveValidators()
                 .getCached(GLOAS_EPOCH))
         .isPresent();
+  }
+
+  @Test
+  void shouldPrecomputeValidatorRootWhileInitializingTheFork() {
+    final BeaconStateFulu initial = createPreState(16_384);
+    final PendingDeposit builder =
+        signedPendingDeposit(NEW_KEY_PAIR_A, randomBuilderWithdrawalCredentials());
+    final PendingDeposit topUp =
+        builderPendingDepositWithInvalidSignature(
+            initial.getValidators().asList().getLast().getPublicKey());
+    final BeaconStateFulu preState = withPendingDeposits(initial, List.of(builder, topUp));
+
+    final BeaconStateGloas postState = createStateUpgrade().upgrade(preState);
+
+    final SszList<Validator> validators = postState.getValidators();
+    final SszList<Validator> expected =
+        validators.getSchema().sszDeserialize(preState.getValidators().sszSerialize());
+    final Sha256 sha256 = spy(Hash.getSha256Instance());
+    assertThat(validators.getBackingNode().hashTreeRoot(sha256)).isEqualTo(expected.hashTreeRoot());
+    verifyNoInteractions(sha256);
+
+    assertThat(postState.getBuilders().asList())
+        .extracting(Builder::getPublicKey)
+        .containsExactly(builder.getPublicKey());
+    assertThat(postState.getPendingDeposits().asList()).containsExactly(topUp);
+    assertThat(postState.getPtcWindow())
+        .isEqualTo(
+            BeaconStateAccessorsGloas.required(spec.atEpoch(GLOAS_EPOCH).beaconStateAccessors())
+                .initializePtcWindow(preState));
   }
 
   @Test
@@ -589,9 +622,13 @@ class GloasStateUpgradeTest {
   }
 
   private BeaconStateFulu createPreState() {
+    return createPreState(64);
+  }
+
+  private BeaconStateFulu createPreState(final int validatorCount) {
     return BeaconStateFulu.required(
         dataStructureUtil
-            .stateBuilder(SpecMilestone.FULU, 64, 0)
+            .stateBuilder(SpecMilestone.FULU, validatorCount, 0)
             .setSlotToStartOfEpoch(GLOAS_EPOCH)
             .build()
             .updated(this::activateAllValidators));

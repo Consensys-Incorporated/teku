@@ -194,7 +194,7 @@ class CombinedChainDataClientTest {
         AnchorPoint.fromInitialState(spec, spec.processSlots(block.getState(), checkpointSlot));
     final UpdatableStore anchorStore =
         StoreBuilder.create()
-            .onDiskStoreData(StoreBuilder.forkChoiceStoreBuilder(spec, anchor, UInt64.ZERO))
+            .onDiskStoreData(StoreBuilder.forkChoiceStoreBuilder(spec, anchor, UInt64.ZERO, false))
             .asyncRunner(SyncAsyncRunner.SYNC_RUNNER)
             .metricsSystem(new StubMetricsSystem())
             .specProvider(spec)

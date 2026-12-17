@@ -14,7 +14,7 @@
 package tech.pegasys.teku.storage.server;
 
 /**
- * What the offline drain of the state diff nodes has done so far, or did in all.
+ * What {@link Database#pruneStateDiffs} has done so far, or did in all.
  *
  * @param nodes the stored nodes its scan saw
  * @param deletedNodes the nodes deleted; the supernodes they alone referenced are deleted too and
