@@ -432,6 +432,44 @@ class CombinedChainDataClientTest {
   }
 
   @Test
+  void isCanonicalBlock_shouldNotQueryStorageForFinalizedBlockTrackedByForkChoice() {
+    final UInt64 slot = spec.computeStartSlotAtEpoch(UInt64.ONE);
+    final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 headRoot = dataStructureUtil.randomBytes32();
+    when(recentChainData.getFinalizedEpoch()).thenReturn(UInt64.ONE);
+    when(forkChoiceStrategy.getAncestor(headRoot, slot)).thenReturn(Optional.of(blockRoot));
+
+    assertThat(client.isCanonicalBlock(slot, blockRoot, headRoot)).isCompletedWithValue(true);
+    verify(historicalChainData, never()).getFinalizedSlotByBlockRoot(any());
+  }
+
+  @Test
+  void isCanonicalBlock_shouldBeTrueForFinalizedBlockPrunedFromForkChoice() {
+    final UInt64 slot = spec.computeStartSlotAtEpoch(UInt64.ONE);
+    final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 headRoot = dataStructureUtil.randomBytes32();
+    when(recentChainData.getFinalizedEpoch()).thenReturn(UInt64.ONE);
+    when(forkChoiceStrategy.getAncestor(headRoot, slot)).thenReturn(Optional.empty());
+    when(historicalChainData.getFinalizedSlotByBlockRoot(blockRoot))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(slot)));
+
+    assertThat(client.isCanonicalBlock(slot, blockRoot, headRoot)).isCompletedWithValue(true);
+  }
+
+  @Test
+  void isCanonicalBlock_shouldBeFalseForNonCanonicalBlockAtFinalizedSlot() {
+    final UInt64 slot = spec.computeStartSlotAtEpoch(UInt64.ONE);
+    final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 headRoot = dataStructureUtil.randomBytes32();
+    when(recentChainData.getFinalizedEpoch()).thenReturn(UInt64.ONE);
+    when(forkChoiceStrategy.getAncestor(headRoot, slot)).thenReturn(Optional.empty());
+    when(historicalChainData.getFinalizedSlotByBlockRoot(blockRoot))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+
+    assertThat(client.isCanonicalBlock(slot, blockRoot, headRoot)).isCompletedWithValue(false);
+  }
+
+  @Test
   void getSlotByBlockRoot_shouldFallBackToFinalizedSlotLookup() {
     final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
     final UInt64 slot = UInt64.valueOf(42);

@@ -56,7 +56,7 @@ public class BlobSidecarSelectorFactory extends AbstractSelectorFactory<BlobSide
                     final SlotAndBlockRoot slotAndBlockRoot =
                         new SlotAndBlockRoot(maybeSlot.get(), blockRoot);
                     return getBlobSidecars(slotAndBlockRoot, indices)
-                        .thenApply(blobSidecars -> addMetaData(blobSidecars, slotAndBlockRoot));
+                        .thenCompose(blobSidecars -> addMetaData(blobSidecars, slotAndBlockRoot));
                   }
                   return client
                       .getBlockByBlockRoot(blockRoot)
@@ -69,7 +69,7 @@ public class BlobSidecarSelectorFactory extends AbstractSelectorFactory<BlobSide
                             final SlotAndBlockRoot slotAndBlockRoot =
                                 new SlotAndBlockRoot(block.getSlot(), blockRoot);
                             return getBlobSidecarsForBlock(maybeBlock, indices)
-                                .thenApply(
+                                .thenCompose(
                                     blobSidecars -> addMetaData(blobSidecars, slotAndBlockRoot));
                           });
                 });
@@ -161,7 +161,7 @@ public class BlobSidecarSelectorFactory extends AbstractSelectorFactory<BlobSide
                         : addMetaData(
                             // We don't care about metadata since the api (teku only) that
                             // consumes the return value doesn't use it
-                            Optional.of(blobSidecars), new SlotAndBlockRoot(slot, Bytes32.ZERO)));
+                            Optional.of(blobSidecars), slot, false, false, false));
   }
 
   private SafeFuture<Optional<List<BlobSidecar>>> getBlobSidecarsForBlock(
@@ -234,29 +234,31 @@ public class BlobSidecarSelectorFactory extends AbstractSelectorFactory<BlobSide
         .thenApply(Optional::of);
   }
 
-  private Optional<BlobSidecarsAndMetaData> addMetaData(
+  private SafeFuture<Optional<BlobSidecarsAndMetaData>> addMetaData(
       final Optional<List<BlobSidecar>> maybeBlobSidecarList,
       final SlotAndBlockRoot slotAndBlockRoot) {
     if (maybeBlobSidecarList.isEmpty()) {
-      return Optional.empty();
+      return SafeFuture.completedFuture(Optional.empty());
     }
 
     final UInt64 slot = slotAndBlockRoot.getSlot();
     final Bytes32 blockRoot = slotAndBlockRoot.getBlockRoot();
     final Optional<ChainHead> maybeChainHead = client.getChainHead();
-    final boolean isFinalized = client.isFinalized(slot);
-    boolean isOptimistic;
-    boolean isCanonical = false;
-
-    if (maybeChainHead.isPresent()) {
-      ChainHead chainHead = maybeChainHead.get();
-      isOptimistic = chainHead.isOptimistic() || client.isOptimisticBlock(blockRoot);
-      isCanonical = client.isCanonicalBlock(slot, blockRoot, chainHead.getRoot());
-    } else {
-      // If there's no chain head, we assume the block is not optimistic and not canonical
-      isOptimistic = client.isOptimisticBlock(blockRoot);
-    }
-    return addMetaData(maybeBlobSidecarList, slot, isOptimistic, isCanonical, isFinalized);
+    // If there's no chain head, we assume the block is not optimistic and not canonical
+    final boolean isOptimistic =
+        maybeChainHead.map(ChainHead::isOptimistic).orElse(false)
+            || client.isOptimisticBlock(blockRoot);
+    return maybeChainHead
+        .map(chainHead -> client.isCanonicalBlock(slot, blockRoot, chainHead.getRoot()))
+        .orElse(SafeFuture.completedFuture(false))
+        .thenApply(
+            isCanonical ->
+                addMetaData(
+                    maybeBlobSidecarList,
+                    slot,
+                    isOptimistic,
+                    isCanonical,
+                    isCanonical && client.isFinalized(slot)));
   }
 
   private Optional<BlobSidecarsAndMetaData> addMetaData(

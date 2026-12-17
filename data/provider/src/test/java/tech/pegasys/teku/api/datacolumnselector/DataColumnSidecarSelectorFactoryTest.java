@@ -67,6 +67,8 @@ public class DataColumnSidecarSelectorFactoryTest {
     block = dataStructureUtil.randomSignedBeaconBlock();
     dataColumnSidecarSelectorFactory = new DataColumnSidecarSelectorFactory(spec, client);
 
+    when(client.isCanonicalBlock(any(), any(), any())).thenReturn(SafeFuture.completedFuture(true));
+
     // Post-FULU initialization part
     if (specContext.getSpecMilestone().isGreaterThanOrEqualTo(SpecMilestone.FULU)) {
       dataColumnSidecars =
@@ -200,6 +202,33 @@ public class DataColumnSidecarSelectorFactoryTest {
             .getDataColumnSidecars(indices)
             .get();
     assertThat(result.get().getData()).isEqualTo(dataColumnSidecars);
+  }
+
+  @TestTemplate
+  public void blockRootSelector_shouldNotBeFinalizedWhenNonCanonicalAtFinalizedSlot()
+      throws ExecutionException, InterruptedException {
+    specContext.assumeFuluActive();
+    when(client.getChainHead())
+        .thenReturn(
+            Optional.of(ChainHead.create(dataStructureUtil.randomSignedBlockAndState(100))));
+    when(client.isFinalized(block.getSlot())).thenReturn(true);
+    when(client.isCanonicalBlock(any(), any(), any()))
+        .thenReturn(SafeFuture.completedFuture(false));
+    when(client.getFinalizedSlotByBlockRoot(block.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+    when(client.getBlockByBlockRoot(block.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(block)));
+    when(client.getDataColumnSidecars(block.getSlot(), indices))
+        .thenReturn(SafeFuture.completedFuture(dataColumnSidecars));
+
+    final DataColumnSidecarsAndMetaData result =
+        dataColumnSidecarSelectorFactory
+            .blockRootSelector(block.getRoot())
+            .getDataColumnSidecars(indices)
+            .get()
+            .orElseThrow();
+    assertThat(result.isCanonical()).isFalse();
+    assertThat(result.isFinalized()).isFalse();
   }
 
   @TestTemplate
