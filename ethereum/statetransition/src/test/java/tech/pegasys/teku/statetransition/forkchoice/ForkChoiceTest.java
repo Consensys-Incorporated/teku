@@ -92,6 +92,7 @@ import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.blocks.MinimalBeaconBlockSummary;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodyGloas;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodySchemaGloas;
@@ -152,6 +153,7 @@ import tech.pegasys.teku.storage.api.TrackingChainHeadChannel.ReorgEvent;
 import tech.pegasys.teku.storage.client.ChainHead;
 import tech.pegasys.teku.storage.client.ChainUpdater;
 import tech.pegasys.teku.storage.client.RecentChainData;
+import tech.pegasys.teku.storage.client.RecentChainData.BlockProposerSigningContext;
 import tech.pegasys.teku.storage.protoarray.ForkChoiceStrategy;
 import tech.pegasys.teku.storage.server.StateStorageMode;
 import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
@@ -525,6 +527,46 @@ class ForkChoiceTest {
 
     verify(blobSidecarsAvailabilityChecker).initiateDataAvailabilityCheck();
     verify(blobSidecarsAvailabilityChecker).getAndLogAvailabilityCheckResult(any());
+  }
+
+  @Test
+  void onBlock_shouldProvideBranchProposerKeyBeforeCheckingDataAvailability() {
+    setupWithSpec(TestSpecFactory.createMinimalFulu());
+    final SignedBlockAndState blockAndState = chainBuilder.generateBlockAtSlot(ONE);
+    final SignedBeaconBlock block = blockAndState.getBlock();
+    final UInt64 proposerIndex = block.getProposerIndex();
+    final BeaconState finalizedState =
+        recentChainData.getLatestFinalized().orElseThrow().getState();
+    final BlockProposerSigningContext expectedContext =
+        new BlockProposerSigningContext(
+            spec.getValidatorPubKey(blockAndState.getState(), proposerIndex).orElseThrow(),
+            blockAndState.getState().getGenesisValidatorsRoot());
+    doReturn(Optional.empty()).when(spec).getValidatorPubKey(finalizedState, proposerIndex);
+    assertThat(recentChainData.getBlockProposerSigningContext(block.getRoot(), proposerIndex))
+        .isEmpty();
+
+    final DataAvailabilitySampler dataAvailabilitySampler = mock(DataAvailabilitySampler.class);
+    when(dataAvailabilitySampler.checkSamplingEligibility(any(), anyBoolean()))
+        .thenReturn(DataAvailabilitySampler.SamplingEligibilityStatus.REQUIRED);
+    when(dataAvailabilitySampler.checkDataAvailability(block.getSlot(), block.getRoot()))
+        .thenAnswer(
+            __ -> {
+              assertThat(
+                      recentChainData.getBlockProposerSigningContext(
+                          block.getRoot(), proposerIndex))
+                  .contains(expectedContext);
+              return SafeFuture.completedFuture(List.of());
+            });
+    spec.reinitializeForTesting(
+        ignored -> blobSidecarsAvailabilityChecker,
+        candidate ->
+            new DataColumnSidecarAvailabilityChecker(
+                dataAvailabilitySampler, spec, recentChainData, candidate),
+        KZG.DISABLED);
+
+    importBlock(blockAndState);
+
+    verify(dataAvailabilitySampler).checkDataAvailability(block.getSlot(), block.getRoot());
   }
 
   @Test

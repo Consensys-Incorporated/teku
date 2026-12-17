@@ -273,4 +273,32 @@ public class StorageConfigurationTest {
         .isInstanceOf(InvalidConfigurationException.class)
         .hasMessageContaining("State pruner cannot be enabled using tree mode storage");
   }
+
+  @Test
+  public void warnsThatArchiveFrequencyIsIgnoredWithStateDiffs() {
+    try (LogCaptor logCaptor = LogCaptor.forClass(StorageConfiguration.Builder.class)) {
+      StorageConfiguration.builder()
+          .specProvider(spec)
+          .eth1DepositContract(eth1Address)
+          .dataStorageMode(PRUNE)
+          .dataStorageFrequency(64)
+          .stateDiffsEnabled(true)
+          .build();
+      logCaptor.assertWarnLog(
+          "--data-storage-archive-frequency (64) is ignored when state diff storage is enabled");
+    }
+  }
+
+  @Test
+  public void doesNotWarnAboutDefaultArchiveFrequencyWithStateDiffs() {
+    try (LogCaptor logCaptor = LogCaptor.forClass(StorageConfiguration.Builder.class)) {
+      StorageConfiguration.builder()
+          .specProvider(spec)
+          .eth1DepositContract(eth1Address)
+          .dataStorageMode(PRUNE)
+          .stateDiffsEnabled(true)
+          .build();
+      assertThat(logCaptor.getWarnLogs()).isEmpty();
+    }
+  }
 }

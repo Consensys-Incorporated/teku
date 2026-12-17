@@ -419,6 +419,25 @@ public class NodeDataProvider {
     return proposersDataManager.getPreparedProposerInfo();
   }
 
+  /**
+   * Validators known to be attached to the node, from proposer preparations, accepted proposer
+   * preferences or beacon committee subscriptions.
+   */
+  public Set<UInt64> getAttachedValidatorIndices() {
+    return proposersDataManager.getValidatorIndicesForCustody();
+  }
+
+  /**
+   * Whether validator clients call prepare_beacon_proposer and register_validator. From Gloas they
+   * no longer do.
+   */
+  public boolean areProposersPreparedByValidatorClients() {
+    return recentChainData
+        .getCurrentEpoch()
+        .map(epoch -> !spec.areProposerAndBuilderPreferencesRequiredAtEpoch(epoch))
+        .orElse(true);
+  }
+
   public Map<UInt64, RegisteredValidatorInfo> getValidatorRegistrationInfo() {
     return proposersDataManager.getValidatorRegistrationInfo();
   }

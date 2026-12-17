@@ -1284,6 +1284,13 @@ public class Spec {
             () -> new IllegalStateException("DataColumnSidecarUtil not available at slot " + slot));
   }
 
+  public boolean dataColumnSidecarsHaveSignedBlockHeader(final UInt64 slot) {
+    return atSlot(slot)
+        .getDataColumnSidecarUtil()
+        .map(DataColumnSidecarUtil::hasSignedBlockHeader)
+        .orElse(false);
+  }
+
   // Proposer Preferences Util
 
   public ProposerPreferencesUtil getProposerPreferencesUtil(final UInt64 epoch) {

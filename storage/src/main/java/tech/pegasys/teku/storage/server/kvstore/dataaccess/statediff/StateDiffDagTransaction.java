@@ -16,14 +16,17 @@ package tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff;
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkState;
 
+import com.google.common.collect.Sets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -184,9 +187,13 @@ public class StateDiffDagTransaction {
    * level of its served epochs; its previous node is the first of {@code ancestorCheckpointRoots}
    * that has a node; its parent is the nearest node reached from the previous node (inclusive)
    * through parent pointers that is a snapshot or has a level at least as coarse. With {@code
-   * forceSnapshot}, at the coarsest level (a periodic snapshot, which bounds every reconstruction
-   * chain), without such a parent, or when the parent's state is from another milestone, the node
-   * is a snapshot.
+   * forceSnapshot}, at the coarsest level (a periodic snapshot), without such a parent, or when the
+   * parent's state is from another milestone, the node is a snapshot.
+   *
+   * <p>A node keeps the level of the epochs it was known to serve when it was first written. If a
+   * later block shows that it also serves empty epochs of a coarser level, the node of that level,
+   * a periodic snapshot included, is missing. Reconstruction stays correct, but chains can be
+   * longer until the next periodic snapshot.
    *
    * @param ancestorCheckpointRoots checkpoint block roots of the ancestors, nearest first
    */
@@ -465,6 +472,83 @@ public class StateDiffDagTransaction {
   }
 
   /**
+   * Deletes the nodes of {@code blockRoots}, blocks deleted offline, outside a finalization, except
+   * those that a node staying in the store is reconstructed from: the anchor's node and the nodes
+   * of all other blocks stay, with their chains. A node kept for another one stays until the
+   * finalized retention or an offline drain deletes it. Then stages the supernode changes as {@link
+   * #flushToUpdater()} does.
+   *
+   * <p>A supernode whose count would reach zero is first looked for in the reference lists of the
+   * nodes that stay, so a count stored too low does not delete data they need. Only those
+   * supernodes are checked: a wrong count that stays above zero is left for {@code
+   * verify-state-diffs} to report. A node that stays and whose metadata cannot be decoded is not
+   * looked at, since its state cannot be rebuilt in any case.
+   *
+   * @param anchorRoot the root of the finalized checkpoint
+   * @throws StateDiffVerificationException when the anchor's chain cannot be loaded
+   * @throws DatabaseInconsistencyException as {@link #checkedReferences} and {@link
+   *     #flushToUpdater()} do, and when a node that stays references a supernode about to be
+   *     deleted, or has a reference list that does not check out
+   */
+  public void deleteNodesOfBlocksAndFlush(final Bytes32 anchorRoot, final Set<Bytes32> blockRoots) {
+    checkOpen();
+    final Map<Bytes32, Bytes> nodes = scanNodes();
+    final Set<Bytes32> retained =
+        dag.retainedRoots(nodes, anchorRoot, Sets.difference(nodes.keySet(), blockRoots));
+    for (final Bytes32 root : blockRoots) {
+      final Bytes encodedMeta = nodes.get(root);
+      if (encodedMeta != null && !retained.contains(root)) {
+        deleteNodeWithMeta(root, encodedMeta);
+        nodes.remove(root);
+      }
+    }
+    flushToUpdater(supernodes -> checkNotReferenced(supernodes, nodes));
+  }
+
+  /**
+   * Checks that no node of {@code remainingNodes}, given with their encoded metadata, references
+   * one of {@code supernodes}. Reads one reference list at a time, and none without supernodes.
+   */
+  private void checkNotReferenced(
+      final Set<Bytes32> supernodes, final Map<Bytes32, Bytes> remainingNodes) {
+    if (supernodes.isEmpty()) {
+      return;
+    }
+    for (final Map.Entry<Bytes32, Bytes> node : remainingNodes.entrySet()) {
+      final Bytes32 root = node.getKey();
+      final StateDiffNodeMeta meta;
+      try {
+        meta = NodeReader.decodeMeta(root, node.getValue());
+      } catch (final StateDiffVerificationException e) {
+        // Its state cannot be rebuilt in any case: it must not stop the recovery
+        continue;
+      }
+      final List<Bytes32> references;
+      try {
+        references = readReferences(root, meta);
+      } catch (final StateDiffVerificationException e) {
+        throw new DatabaseInconsistencyException(
+            "Cannot delete supernodes: whether the remaining state diff node "
+                + root
+                + " needs them is unknown, as "
+                + e.getMessage()
+                + ". Run verify-state-diffs to inspect the database",
+            e);
+      }
+      for (final Bytes32 hash : references) {
+        if (supernodes.contains(hash)) {
+          throw new DatabaseInconsistencyException(
+              "Cannot delete supernode "
+                  + hash
+                  + ": its reference count would reach zero but the remaining state diff node "
+                  + root
+                  + " still references it. Run verify-state-diffs to inspect the database");
+        }
+      }
+    }
+  }
+
+  /**
    * Deletes the node of {@code blockRoot} if it has one, that is if its metadata exists. Without
    * metadata nothing is read, released or deleted, even when a payload or a reference list is
    * stored under the root.
@@ -564,27 +648,36 @@ public class StateDiffDagTransaction {
     } catch (final StateDiffVerificationException e) {
       throw refuseDelete(blockRoot, "its metadata cannot be decoded (" + e.getMessage() + ")", e);
     }
-    final Optional<Bytes> refs = getRefs(blockRoot);
-    if (refs.isEmpty()) {
-      throw refuseDelete(blockRoot, "its reference list is missing", null);
+    try {
+      return readReferences(blockRoot, meta);
+    } catch (final StateDiffVerificationException e) {
+      throw refuseDelete(blockRoot, e.getMessage(), e);
     }
-    if (refs.get().size() % Bytes32.SIZE != 0) {
-      throw refuseDelete(
-          blockRoot,
+  }
+
+  /**
+   * The reference list of the node of {@code blockRoot}, checked against its metadata {@code meta}.
+   *
+   * @throws StateDiffVerificationException saying which check failed, when the list is missing,
+   *     malformed, not canonical, or fails the checksum of the metadata
+   */
+  private List<Bytes32> readReferences(final Bytes32 blockRoot, final StateDiffNodeMeta meta) {
+    final Bytes refs =
+        getRefs(blockRoot)
+            .orElseThrow(() -> new StateDiffVerificationException("its reference list is missing"));
+    if (refs.size() % Bytes32.SIZE != 0) {
+      throw new StateDiffVerificationException(
           "its reference list is malformed: "
-              + refs.get().size()
-              + " bytes, not a whole number of 32-byte hashes",
-          null);
+              + refs.size()
+              + " bytes, not a whole number of 32-byte hashes");
     }
-    if (StateDiffNodeRefs.checksum(refs.get()) != meta.refsChecksum()) {
-      throw refuseDelete(
-          blockRoot,
-          "its reference list fails the checksum of its metadata (checksum mismatch)",
-          null);
+    if (StateDiffNodeRefs.checksum(refs) != meta.refsChecksum()) {
+      throw new StateDiffVerificationException(
+          "its reference list fails the checksum of its metadata (checksum mismatch)");
     }
-    final List<Bytes32> hashes = StateDiffNodeRefs.hashes(refs.get());
+    final List<Bytes32> hashes = StateDiffNodeRefs.hashes(refs);
     if (!StateDiffNodeRefs.isCanonical(hashes)) {
-      throw refuseDelete(blockRoot, "its reference hashes are not strictly ascending", null);
+      throw new StateDiffVerificationException("its reference hashes are not strictly ascending");
     }
     return hashes;
   }
@@ -623,11 +716,30 @@ public class StateDiffDagTransaction {
    * @throws IllegalStateException when this transaction was flushed already
    */
   public void flushToUpdater() {
-    flushToUpdater(Set.of());
+    flushToUpdater(__ -> {});
   }
 
   /** During an offline drain, an undercount must not let a batch delete the anchor's data. */
   void flushToUpdater(final Set<Bytes32> anchorSupernodes) {
+    flushToUpdater(
+        deletedSupernodes -> {
+          for (final Bytes32 hash : deletedSupernodes) {
+            if (anchorSupernodes.contains(hash)) {
+              throw new DatabaseInconsistencyException(
+                  "Cannot delete supernode "
+                      + hash
+                      + ": its reference count would reach zero but the"
+                      + " finalized anchor still needs it. Run verify-state-diffs");
+            }
+          }
+        });
+  }
+
+  /**
+   * @param deletionCheck given the supernodes whose count reaches zero before any change is staged,
+   *     throws when one of them must not be deleted
+   */
+  private void flushToUpdater(final Consumer<Set<Bytes32>> deletionCheck) {
     checkPhase(Phase.OPEN, "flush");
     // Until it succeeds the flush has failed: neither a retry nor a publication is allowed
     phase = Phase.FLUSH_FAILED;
@@ -637,7 +749,7 @@ public class StateDiffDagTransaction {
     final List<Runnable> writes = new ArrayList<>();
     final List<Integer> insertedBytes = new ArrayList<>();
     int incremented = 0;
-    int deleted = 0;
+    final Set<Bytes32> deletedSupernodes = new HashSet<>();
     for (final Map.Entry<Bytes32, Long> entry : refCountDeltas.entrySet()) {
       final Bytes32 hash = entry.getKey();
       final long delta = entry.getValue();
@@ -685,21 +797,16 @@ public class StateDiffDagTransaction {
         incremented++;
       }
       if (newCount == 0) {
-        if (anchorSupernodes.contains(hash)) {
-          throw new DatabaseInconsistencyException(
-              "Cannot delete supernode "
-                  + hash
-                  + ": its reference count would reach zero but the"
-                  + " finalized anchor still needs it. Run verify-state-diffs");
-        }
         writes.add(() -> updater.deleteStateSupernode(hash));
-        deleted++;
+        deletedSupernodes.add(hash);
       } else {
         writes.add(() -> updater.setStateSupernodeRefCount(hash, UInt64.valueOf(newCount)));
       }
     }
+    deletionCheck.accept(deletedSupernodes);
     writes.forEach(Runnable::run);
-    stagedSupernodeChanges = new SupernodeChanges(insertedBytes, incremented, deleted);
+    stagedSupernodeChanges =
+        new SupernodeChanges(insertedBytes, incremented, deletedSupernodes.size());
     phase = Phase.FLUSHED;
   }
 
