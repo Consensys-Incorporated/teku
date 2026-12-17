@@ -101,8 +101,8 @@ final class ClMeasurementCoverage {
             "ExecutionPayloadGossipManager.publish: the complete signed envelope is handed to"
                 + " gossip, before encoding. A self-built envelope for a block this node produced"
                 + " is originator with a local_duty reference; other API submissions are"
-                + " api_submission, and deferred gossip envelopes published once accepted are"
-                + " republication."));
+                + " api_submission, and API submissions deferred until their block is imported"
+                + " and published once accepted are republication."));
     hooks.put("network_result", hook("available", NETWORK_RESULT));
     hooks.put("receipt", hook("available", RECEIPT.formatted("execution_payload")));
     hooks.put("decode", hook("available", DECODE.formatted("SignedExecutionPayloadEnvelope")));
@@ -112,9 +112,11 @@ final class ClMeasurementCoverage {
             "available",
             "From OperationProcessor.process"
                 + " (DefaultExecutionPayloadManager.validateAndImportExecutionPayload) until its"
-                + " gossip validation result from ExecutionPayloadGossipValidator. Envelopes"
-                + " deferred until their block is imported and validated again later are not new"
-                + " attempts and aren't recorded."));
+                + " gossip validation result from ExecutionPayloadGossipValidator. An envelope"
+                + " received before its block is imported has its gossip result held until it is"
+                + " validated again once the block is imported, for at most a slot, so its"
+                + " validation ends with that result, or deferred when it was not held or the"
+                + " hold expired."));
     hooks.put(
         "import",
         hook(
