@@ -1032,6 +1032,128 @@ public class BlockManagerTest {
   }
 
   @Test
+  void validateAndImportBlock_shouldKeepSidecarsOfBlockWhenBadlySignedCopyIsRejected() {
+    blockManager = createBlockManagerWithRealGossipValidation();
+    final SignedBeaconBlock block =
+        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
+    // the block root doesn't commit to the signature, so this copy has the root of the real block
+    final SignedBeaconBlock badlySignedCopy =
+        SignedBeaconBlock.create(spec, block.getMessage(), BLSSignature.empty());
+    assertThat(badlySignedCopy.getRoot()).isEqualTo(block.getRoot());
+
+    assertThatSafeFuture(blockManager.validateAndImportBlock(badlySignedCopy, Optional.empty()))
+        .isCompletedWithValue(InternalValidationResult.reject("Block signature is invalid"));
+
+    verify(blockEventsListenerRouter, never()).removeAllForBlock(any());
+    assertThat(invalidBlockRoots).isEmpty();
+  }
+
+  @Test
+  void validateAndImportBlock_shouldKeepSidecarsOfBlockWhenBadlySignedCopyIsRejectedUnqueued() {
+    blockManager = createBlockManagerWithRealGossipValidation();
+    // only the proposer signature of a block with an unknown parent is checked before it is queued
+    final SignedBeaconBlock badlySignedBlock =
+        unsignedBlock(
+            incrementSlot(),
+            localChain
+                .chainBuilder()
+                .generateBlockAtSlot(currentSlot)
+                .getBlock()
+                .getProposerIndex(),
+            dataStructureUtil.randomBytes32());
+
+    assertThatSafeFuture(blockManager.validateAndImportBlock(badlySignedBlock, Optional.empty()))
+        .isCompletedWithValue(InternalValidationResult.reject("Block signature is invalid"));
+
+    verify(blockEventsListenerRouter, never()).removeAllForBlock(any());
+    assertThat(pendingBlocks.size()).isZero();
+  }
+
+  @Test
+  void validateAndImportBlock_shouldDropSidecarsOfBlockRejectedForItsContent() {
+    blockManager = createBlockManagerWithRealGossipValidation();
+    final UInt64 slot = incrementSlot();
+    final SignedBeaconBlock validBlock =
+        localChain.chainBuilder().generateBlockAtSlot(slot).getBlock();
+    // no block with this root can be valid, whoever signs it
+    final SignedBeaconBlock block =
+        SignedBeaconBlock.create(
+            spec,
+            new BeaconBlock(
+                spec.atSlot(slot).getSchemaDefinitions().getBeaconBlockSchema(),
+                slot,
+                validBlock.getProposerIndex().plus(1),
+                validBlock.getParentRoot(),
+                validBlock.getStateRoot(),
+                validBlock.getMessage().getBody()),
+            BLSSignature.empty());
+
+    final SafeFuture<InternalValidationResult> result =
+        blockManager.validateAndImportBlock(block, Optional.empty());
+
+    assertThatSafeFuture(result)
+        .isCompletedWithValue(
+            InternalValidationResult.reject(
+                "Block proposed by incorrect proposer (%s)", block.getProposerIndex()));
+    assertThat(result.join().isRejectInvalidSignature()).isFalse();
+    verify(blockEventsListenerRouter).removeAllForBlock(block.getSlotAndBlockRoot());
+  }
+
+  @Test
+  void validateAndImportBlock_shouldNotMarkBadlySignedDescendantOfInvalidBlockAsInvalid() {
+    final SignedBeaconBlock descendant = badlySignedDescendantOfInvalidBlock();
+
+    assertThatSafeFuture(blockManager.validateAndImportBlock(descendant, Optional.empty()))
+        .isCompletedWithValueMatching(InternalValidationResult::isReject);
+
+    assertThat(invalidBlockRoots).doesNotContainKey(descendant.getRoot());
+    verify(blockValidator, never()).validateGossip(any());
+    verify(blockEventsListenerRouter, never()).removeAllForBlock(descendant.getSlotAndBlockRoot());
+  }
+
+  @Test
+  void importBlock_shouldNotMarkBadlySignedDescendantOfInvalidBlockAsInvalid() {
+    final SignedBeaconBlock descendant = badlySignedDescendantOfInvalidBlock();
+
+    assertImportBlockWithResult(descendant, BlockImportResult.FAILED_DESCENDANT_OF_INVALID_BLOCK);
+
+    assertThat(invalidBlockRoots).doesNotContainKey(descendant.getRoot());
+    verify(blockEventsListenerRouter, never()).removeAllForBlock(descendant.getSlotAndBlockRoot());
+  }
+
+  @Test
+  void validateAndImportBlock_shouldNotMarkDescendantOfInvalidBlockWithUnknownProposerAsInvalid() {
+    final SignedBeaconBlock descendant = badlySignedDescendantOfInvalidBlock();
+    when(blockValidator.validateProposerSignature(descendant))
+        .thenReturn(SafeFuture.completedFuture(InternalValidationResult.ignore("unknown")));
+
+    assertThatSafeFuture(blockManager.validateAndImportBlock(descendant, Optional.empty()))
+        .isCompletedWithValueMatching(InternalValidationResult::isReject);
+
+    assertThat(invalidBlockRoots).doesNotContainKey(descendant.getRoot());
+  }
+
+  /** Imports an invalid block and returns a child of it that its proposer didn't sign. */
+  private SignedBeaconBlock badlySignedDescendantOfInvalidBlock() {
+    final SignedBeaconBlock invalidBlock =
+        localChain
+            .chainBuilder()
+            .generateBlockAtSlot(incrementSlot(), BlockOptions.create().setWrongProposer(true))
+            .getBlock();
+    assertImportBlockWithResult(invalidBlock, FailureReason.FAILED_STATE_TRANSITION);
+    assertThat(invalidBlockRoots).containsOnlyKeys(invalidBlock.getRoot());
+    final SignedBeaconBlock descendant =
+        dataStructureUtil.randomSignedBeaconBlock(
+            incrementSlot().longValue(), invalidBlock.getRoot());
+    when(blockValidator.validateProposerSignature(descendant))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                InternalValidationResult.reject("Block signature is invalid")));
+    reset(blockEventsListenerRouter);
+    return descendant;
+  }
+
+  @Test
   public void onBlockImportFailure_withPendingDependantBlocks() {
     final int invalidChainDepth = 3;
     final List<SignedBeaconBlock> invalidBlockDescendants = new ArrayList<>(invalidChainDepth);

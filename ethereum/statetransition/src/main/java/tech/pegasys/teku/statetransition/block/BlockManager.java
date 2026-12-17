@@ -188,7 +188,6 @@ public class BlockManager extends Service
     return blockValidator.validateGossipBeforeComputingBlockRoot(block);
   }
 
-  @SuppressWarnings("FutureReturnValueIgnored")
   private SafeFuture<InternalValidationResult> validateGossipAndImportBlock(
       final SignedBeaconBlock block, final Optional<UInt64> arrivalTimestamp) {
 
@@ -207,11 +206,22 @@ public class BlockManager extends Service
     /*
      * [REJECT] The block's parent (defined by block.parent_root) passes validation.
      */
-    if (propagateInvalidity(block).isPresent()) {
-      return SafeFuture.completedFuture(
-          InternalValidationResult.reject("Block (or its parent) previously marked as invalid"));
-    }
+    return propagateInvalidity(block, false)
+        .thenCompose(
+            maybeInvalidBlockResult -> {
+              if (maybeInvalidBlockResult.isPresent()) {
+                return SafeFuture.completedFuture(
+                    InternalValidationResult.reject(
+                        "Block (or its parent) previously marked as invalid"));
+              }
+              return validateGossipAndImportBlockNotKnownAsInvalid(block, blockImportPerformance);
+            });
+  }
 
+  @SuppressWarnings("FutureReturnValueIgnored")
+  private SafeFuture<InternalValidationResult> validateGossipAndImportBlockNotKnownAsInvalid(
+      final SignedBeaconBlock block,
+      final Optional<BlockImportPerformance> blockImportPerformance) {
     final SafeFuture<InternalValidationResult> validationResult =
         blockValidator.validateGossip(block);
     validationResult.thenAccept(
@@ -238,8 +248,14 @@ public class BlockManager extends Service
 
             // block failed gossip validation, let's drop it from the pool, so it won't be served
             // via RPC anymore. This should not be done on ignore result (i.e. duplicate blocks
-            // could cause an unwanted drop)
-            case REJECT -> blockEventsListener.removeAllForBlock(block.getSlotAndBlockRoot());
+            // could cause an unwanted drop), nor when only the signature is invalid: the block
+            // root doesn't commit to the signature, so a badly signed copy of a valid block would
+            // drop what is tracked for the valid block
+            case REJECT -> {
+              if (!result.isRejectInvalidSignature()) {
+                blockEventsListener.removeAllForBlock(block.getSlotAndBlockRoot());
+              }
+            }
             case IGNORE -> {}
           }
         });
@@ -358,28 +374,34 @@ public class BlockManager extends Service
       final Optional<RemoteOrigin> origin,
       final boolean needsGossipValidationOnRetry,
       final boolean isBlockProposerAndSignatureVerified) {
-    return handleInvalidBlock(block)
-        .or(() -> handleKnownBlock(block))
-        .orElseGet(
-            () ->
-                validateProposerSignature(block, isBlockProposerAndSignatureVerified)
-                    .thenCompose(
-                        signatureValidationResult -> {
-                          if (!signatureValidationResult.isAccept()) {
-                            return SafeFuture.completedFuture(
-                                dropBlockWithInvalidProposerSignature(
-                                    block, signatureValidationResult));
-                          }
-                          return handleBlockImport(
-                              block,
-                              blockImportPerformance,
-                              blockBroadcastValidator,
-                              origin,
-                              needsGossipValidationOnRetry,
-                              isBlockProposerAndSignatureVerified);
-                        })
-                    .thenPeek(
-                        result -> lateBlockImportCheck(blockImportPerformance, block, result)));
+    return propagateInvalidity(block, isBlockProposerAndSignatureVerified)
+        .thenCompose(
+            maybeInvalidBlockResult ->
+                maybeInvalidBlockResult
+                    .map(SafeFuture::completedFuture)
+                    .or(() -> handleKnownBlock(block))
+                    .orElseGet(
+                        () ->
+                            validateProposerSignature(block, isBlockProposerAndSignatureVerified)
+                                .thenCompose(
+                                    signatureValidationResult -> {
+                                      if (!signatureValidationResult.isAccept()) {
+                                        return SafeFuture.completedFuture(
+                                            dropBlockWithInvalidProposerSignature(
+                                                block, signatureValidationResult));
+                                      }
+                                      return handleBlockImport(
+                                          block,
+                                          blockImportPerformance,
+                                          blockBroadcastValidator,
+                                          origin,
+                                          needsGossipValidationOnRetry,
+                                          isBlockProposerAndSignatureVerified);
+                                    })
+                                .thenPeek(
+                                    result ->
+                                        lateBlockImportCheck(
+                                            blockImportPerformance, block, result))));
   }
 
   /**
@@ -410,25 +432,33 @@ public class BlockManager extends Service
     return BlockImportResult.failedStateTransition(new StateTransitionException(failureReason));
   }
 
-  private Optional<BlockImportResult> propagateInvalidity(final SignedBeaconBlock block) {
-    final Optional<BlockImportResult> blockImportResult =
-        Optional.ofNullable(invalidBlockRoots.get(block.getRoot()))
-            .or(
-                () -> {
-                  if (invalidBlockRoots.containsKey(block.getParentRoot())) {
-                    return Optional.of(BlockImportResult.FAILED_DESCENDANT_OF_INVALID_BLOCK);
-                  }
-                  return Optional.empty();
-                });
-
-    blockImportResult.ifPresent(result -> dropInvalidBlock(block, result));
-
-    return blockImportResult;
-  }
-
-  private Optional<SafeFuture<BlockImportResult>> handleInvalidBlock(
-      final SignedBeaconBlock block) {
-    return propagateInvalidity(block).map(SafeFuture::completedFuture);
+  /**
+   * Returns the failure of a block that is marked as invalid or that descends from one, or empty
+   * for any other block.
+   *
+   * <p>A descendant of an invalid block is invalid whoever signed it, but it is only marked as
+   * invalid itself once its proposer signature is verified. {@link #invalidBlockRoots} is bounded,
+   * and otherwise anyone could fill it with made-up descendants until the blocks that were found
+   * invalid are evicted from it.
+   */
+  private SafeFuture<Optional<BlockImportResult>> propagateInvalidity(
+      final SignedBeaconBlock block, final boolean isBlockProposerAndSignatureVerified) {
+    final BlockImportResult invalidBlockResult = invalidBlockRoots.get(block.getRoot());
+    if (invalidBlockResult != null) {
+      dropInvalidBlock(block, invalidBlockResult);
+      return SafeFuture.completedFuture(Optional.of(invalidBlockResult));
+    }
+    if (!invalidBlockRoots.containsKey(block.getParentRoot())) {
+      return SafeFuture.completedFuture(Optional.empty());
+    }
+    return validateProposerSignature(block, isBlockProposerAndSignatureVerified)
+        .thenApply(
+            signatureValidationResult -> {
+              if (signatureValidationResult.isAccept()) {
+                dropInvalidBlock(block, BlockImportResult.FAILED_DESCENDANT_OF_INVALID_BLOCK);
+              }
+              return Optional.of(BlockImportResult.FAILED_DESCENDANT_OF_INVALID_BLOCK);
+            });
   }
 
   private Optional<SafeFuture<BlockImportResult>> handleKnownBlock(final SignedBeaconBlock block) {

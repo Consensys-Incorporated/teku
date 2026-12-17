@@ -22,6 +22,7 @@ import static tech.pegasys.teku.statetransition.validation.InternalValidationRes
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.reject;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.ValidationResultSubCode.IGNORE_ALREADY_SEEN;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.ValidationResultSubCode.IGNORE_EQUIVOCATION_DETECTED;
+import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.ValidationResultSubCode.REJECT_INVALID_SIGNATURE;
 
 import java.util.Map;
 import java.util.Optional;
@@ -321,7 +322,7 @@ public class BlockGossipValidator {
      * processing, so that only correctly signed blocks are queued.
      */
     if (!blockSignatureIsValidWithRespectToProposerIndex(block, parentState)) {
-      return reject("Block signature is invalid");
+      return invalidProposerSignature();
     }
 
     if (maybeSignedExecutionPayloadBid.isPresent()) {
@@ -504,6 +505,14 @@ public class BlockGossipValidator {
                     headState -> spec.getValidatorPubKey(headState, block.getProposerIndex())));
   }
 
+  /**
+   * The block root doesn't commit to the proposer signature, so this result says nothing about the
+   * block with this root: it may be a badly signed copy of a valid block.
+   */
+  private static InternalValidationResult invalidProposerSignature() {
+    return reject(REJECT_INVALID_SIGNATURE, "Block signature is invalid");
+  }
+
   private static InternalValidationResult unknownForkInfo(final SignedBeaconBlock block) {
     return ignore("Fork info for slot %s is not known", block.getSlot());
   }
@@ -518,7 +527,7 @@ public class BlockGossipValidator {
       final ForkInfo forkInfo) {
     final Bytes signingRoot = signingRootUtil.signingRootForSignBlock(block.getMessage(), forkInfo);
     if (!BLS.verify(proposerPublicKey, signingRoot, block.getSignature())) {
-      return reject("Block signature is invalid");
+      return invalidProposerSignature();
     }
     return InternalValidationResult.ACCEPT;
   }

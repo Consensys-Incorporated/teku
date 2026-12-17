@@ -481,6 +481,42 @@ public class BlockGossipValidatorTest {
   }
 
   @TestTemplate
+  void shouldTellInvalidSignatureFromOtherRejections() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    final SignedBeaconBlock validBlock =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+    final SignedBeaconBlock badlySignedBlock =
+        SignedBeaconBlock.create(spec, validBlock.getMessage(), BLSTestUtil.randomSignature(0));
+    final SignedBeaconBlock badlySignedBlockWithUnknownParent =
+        SignedBeaconBlock.create(
+            spec,
+            createBlockWithUnknownParent(validBlock, Optional.empty()),
+            BLSTestUtil.randomSignature(0));
+    final SignedBeaconBlock blockWithWrongProposer =
+        SignedBeaconBlock.create(
+            spec,
+            new BeaconBlock(
+                spec.atSlot(nextSlot).getSchemaDefinitions().getBeaconBlockSchema(),
+                nextSlot,
+                validBlock.getProposerIndex().plus(1),
+                validBlock.getParentRoot(),
+                validBlock.getMessage().getStateRoot(),
+                validBlock.getMessage().getBody()),
+            BLSTestUtil.randomSignature(0));
+
+    assertThat(blockGossipValidator.validate(badlySignedBlock, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isRejectInvalidSignature);
+    assertThat(blockGossipValidator.validate(badlySignedBlockWithUnknownParent, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isRejectInvalidSignature);
+    assertThat(blockGossipValidator.validateProposerSignature(badlySignedBlock))
+        .isCompletedWithValueMatching(InternalValidationResult::isRejectInvalidSignature);
+    assertThat(blockGossipValidator.validate(blockWithWrongProposer, true))
+        .isCompletedWithValueMatching(
+            result -> result.isReject() && !result.isRejectInvalidSignature());
+  }
+
+  @TestTemplate
   void shouldRejectBlockWithParentUnavailableAndInvalidSignature() {
     final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
     storageSystem.chainUpdater().setCurrentSlot(nextSlot);

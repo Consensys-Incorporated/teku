@@ -67,6 +67,17 @@ public class InternalValidationResult {
   }
 
   @FormatMethod
+  public static InternalValidationResult reject(
+      final ValidationResultSubCode validationResultSubCode,
+      final String descriptionTemplate,
+      final Object... args) {
+    return create(
+        ValidationResultCode.REJECT,
+        validationResultSubCode,
+        String.format(descriptionTemplate, args));
+  }
+
+  @FormatMethod
   public static InternalValidationResult ignore(
       final String descriptionTemplate, final Object... args) {
     return create(ValidationResultCode.IGNORE, String.format(descriptionTemplate, args));
@@ -150,6 +161,13 @@ public class InternalValidationResult {
 
   public boolean isReject() {
     return this.validationResultCode.equals(ValidationResultCode.REJECT);
+  }
+
+  public boolean isRejectInvalidSignature() {
+    return isReject()
+        && this.validationResultSubCode
+            .map(subCode -> subCode.equals(ValidationResultSubCode.REJECT_INVALID_SIGNATURE))
+            .orElse(false);
   }
 
   public boolean isSaveForFuture() {
