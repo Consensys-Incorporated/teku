@@ -237,11 +237,17 @@ class DasCustodyBackfillerTest {
     // no change in earliest available slot
     assertThat(earliestAvailableColumnSlotStore.get()).contains(UInt64.valueOf(90));
 
+    // the chain moves on before the retry, but the same slots are rechecked
+    final ProtoNodeData laterHead = mock(ProtoNodeData.class);
+    when(laterHead.getSlot()).thenReturn(UInt64.valueOf(230));
+    when(recentChainData.getChainHeads()).thenReturn(List.of(laterHead));
     when(combinedChainDataClient.getCustodyDataColumnIdentifiers(any(), any()))
         .thenReturn(completedFuture(custodyColumns(block1, block2)));
     asyncRunner.executeQueuedActions();
     verify(combinedChainDataClient, times(3))
         .getCustodyDataColumnIdentifiers(UInt64.valueOf(193), UInt64.valueOf(202));
+    verify(combinedChainDataClient, never())
+        .getCustodyDataColumnIdentifiers(UInt64.valueOf(221), UInt64.valueOf(230));
   }
 
   @Test
@@ -394,6 +400,8 @@ class DasCustodyBackfillerTest {
     verify(retriever).retrieve(first);
     verify(retriever, times(2)).retrieve(second);
     assertThat(earliestAvailableColumnSlotStore.get()).contains(slot);
+    // the batch is finalized, so its rechecks reuse the blocks read when it was prepared
+    verify(combinedChainDataClient, times(2)).getFinalizedBlockAtSlotExact(slot);
   }
 
   @Test
