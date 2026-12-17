@@ -115,7 +115,12 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
     validateStateDiffSupport(dbVersion);
     createDirectories(dbVersion);
     saveDatabaseVersion(dbVersion);
-    saveStorageMode(stateStorageMode);
+    // A directory without a mode file gets the requested mode now, so a first open that fails
+    // leaves it recorded rather than read as prune at the next start. A recorded mode is replaced
+    // only once the database opened in the new one: a refused open leaves the previous mode
+    if (!dbStorageModeFile.exists()) {
+      saveStorageMode(stateStorageMode);
+    }
 
     Database database;
     switch (dbVersion) {
@@ -191,10 +196,16 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
       }
       default -> throw new UnsupportedOperationException("Unhandled database version " + dbVersion);
     }
-    if (stateStorageMode.storesFinalizedStates()
-        && (stateDiffDagConfig.enabled() || database.isStateDiffStorageActive())) {
-      final DatabaseStorageException failure =
-          DatabaseStorageException.unrecoverable("Archive state diff storage is not supported");
+    // The caller never gets a database that fails here, so it has to be closed to release its locks
+    try {
+      if (stateStorageMode.storesFinalizedStates()
+          && (stateDiffDagConfig.enabled() || database.isStateDiffStorageActive())) {
+        throw DatabaseStorageException.unrecoverable("Archive state diff storage is not supported");
+      }
+      initDatabaseVersionMetrics(metricsSystem, dbVersion, stateStorageMode);
+      // Last, so that a failure in any other step leaves the previous mode recorded
+      saveStorageMode(stateStorageMode);
+    } catch (final RuntimeException failure) {
       try {
         database.close();
       } catch (final Exception e) {
@@ -202,7 +213,6 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
       }
       throw failure;
     }
-    initDatabaseVersionMetrics(metricsSystem, dbVersion, stateStorageMode);
 
     return database;
   }
