@@ -28,10 +28,12 @@ import static tech.pegasys.teku.infrastructure.async.SyncAsyncRunner.SYNC_RUNNER
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.MutableBytes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tech.pegasys.teku.bls.BLSKeyPair;
@@ -161,6 +163,80 @@ class PqKeyFactoryTest {
                 new SigningRootUtil(spec).signingRootForSignAttestationData(data, forkInfo),
                 signature))
         .isTrue();
+  }
+
+  @Test
+  void savesTheVrfTreeAndLoadsItOnLaterStarts() throws Exception {
+    final PqValidatorKeys first = factory().create(blsPublicKey, seeds);
+    final Path cache = vrfCacheFile();
+    final Bytes saved = Bytes.wrap(Files.readAllBytes(cache));
+    assertThat(saved.slice(16, Vrf.NODE_SIZE)).isEqualTo(first.vrfTree().getRoot());
+    Files.setLastModifiedTime(cache, OLD_TIME);
+
+    final PqValidatorKeys second = factory().create(blsPublicKey, seeds);
+
+    // Loaded, not derived and saved again
+    assertThat(Files.getLastModifiedTime(cache)).isEqualTo(OLD_TIME);
+    final Bytes vrfRoot = PqDerivedKeys.vrfRoot(seeds.vrfSeed(), PqKeyRanges.DEFAULT);
+    assertThat(second.vrfTree().getRoot()).isEqualTo(vrfRoot);
+    final UInt64 slot = UInt64.valueOf(12_345);
+    assertThat(second.computeVrfProof(slot)).isEqualTo(first.computeVrfProof(slot));
+    assertThat(Vrf.verify(vrfRoot, slot, second.computeVrfProof(slot))).isTrue();
+  }
+
+  @Test
+  void derivesTheVrfTreeAgainWhenItsCacheIsOverOtherSlots() throws Exception {
+    factory().create(blsPublicKey, seeds);
+    Files.setLastModifiedTime(vrfCacheFile(), OLD_TIME);
+    final PqKeyRanges otherRanges = PqKeyRanges.DEFAULT.withVrfSlots(PqKeyRange.of(16, 4_111));
+
+    final PqValidatorKeys other = factory(otherRanges).create(blsPublicKey, seeds);
+
+    final Bytes vrfRoot = PqDerivedKeys.vrfRoot(seeds.vrfSeed(), otherRanges);
+    assertThat(other.vrfTree().getRoot()).isEqualTo(vrfRoot);
+    assertThat(Vrf.verify(vrfRoot, UInt64.valueOf(16), other.computeVrfProof(UInt64.valueOf(16))))
+        .isTrue();
+    assertThat(Files.getLastModifiedTime(vrfCacheFile())).isNotEqualTo(OLD_TIME);
+    assertThat(Bytes.wrap(Files.readAllBytes(vrfCacheFile())).slice(0, 16))
+        .isEqualTo(Bytes.fromHexString("0x10000000000000000f10000000000000"));
+  }
+
+  @Test
+  void derivesTheVrfTreeAgainWhenItsCacheIsOfAnotherSeed() throws Exception {
+    factory().create(blsPublicKey, seeds);
+    final PqValidatorSeeds otherSeeds =
+        PqValidatorSeeds.deriveFromBlsSecretKey(dataStructureUtil.randomBytes32());
+
+    final PqValidatorKeys other = factory().create(blsPublicKey, otherSeeds);
+
+    assertThat(other.vrfTree().getRoot())
+        .isEqualTo(PqDerivedKeys.vrfRoot(otherSeeds.vrfSeed(), PqKeyRanges.DEFAULT));
+  }
+
+  @Test
+  void derivesTheVrfTreeAgainWhenItsCacheIsDamaged() throws Exception {
+    factory().create(blsPublicKey, seeds);
+    final Bytes saved = Bytes.wrap(Files.readAllBytes(vrfCacheFile()));
+    final MutableBytes flipped = saved.mutableCopy();
+    flipped.set(saved.size() - 1, (byte) (saved.get(saved.size() - 1) ^ 1));
+    final Bytes vrfRoot = PqDerivedKeys.vrfRoot(seeds.vrfSeed(), PqKeyRanges.DEFAULT);
+
+    for (final Bytes damaged :
+        List.of(saved.slice(0, 50), saved.slice(0, saved.size() - 1), flipped)) {
+      Files.write(vrfCacheFile(), damaged.toArrayUnsafe());
+
+      final PqValidatorKeys keys = factory().create(blsPublicKey, seeds);
+
+      assertThat(keys.vrfTree().getRoot()).isEqualTo(vrfRoot);
+      assertThat(Bytes.wrap(Files.readAllBytes(vrfCacheFile()))).isEqualTo(saved);
+    }
+  }
+
+  private static final FileTime OLD_TIME = FileTime.fromMillis(1_000_000_000L);
+
+  private Path vrfCacheFile() {
+    return cacheDir.resolve(
+        blsPublicKey.toBytesCompressed().toUnprefixedHexString() + PqKeyFactory.VRF_CACHE_SUFFIX);
   }
 
   @Test
