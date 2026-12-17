@@ -35,6 +35,7 @@ import tech.pegasys.teku.beacon.sync.forward.singlepeer.SinglePeerSyncService;
 import tech.pegasys.teku.beacon.sync.forward.singlepeer.SyncManager;
 import tech.pegasys.teku.beacon.sync.gossip.blocks.RecentBlocksFetchService;
 import tech.pegasys.teku.bls.BLSKeyPair;
+import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.ethereum.events.SlotEventsChannel;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -59,6 +60,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestat
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannelStub;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
+import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.statetransition.blobs.BlobSidecarManager;
 import tech.pegasys.teku.statetransition.blobs.BlockBlobSidecarsTrackersPool;
 import tech.pegasys.teku.statetransition.blobs.BlockEventsListenerRouter;
@@ -250,7 +252,11 @@ public class SyncingNodeManager {
             BlockBlobSidecarsTrackersPool.NOOP,
             DasSamplerBasic.NOOP,
             syncService,
-            fetchBlockTaskFactory);
+            fetchBlockTaskFactory,
+            spec,
+            recentChainData,
+            new SigningRootUtil(spec),
+            BLSSignatureVerifier.SIMPLE);
     recentBlocksFetcher.subscribeBlockFetched(blockManager::importBlock);
     eventChannels.subscribe(ReceivedBlockEventsChannel.class, recentBlocksFetcher);
 
