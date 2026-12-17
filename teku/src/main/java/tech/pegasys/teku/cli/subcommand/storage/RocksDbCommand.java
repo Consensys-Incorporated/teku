@@ -130,7 +130,8 @@ public class RocksDbCommand implements Runnable {
       @Mixin final Eth2NetworkOptions eth2NetworkOptions,
       @CommandLine.Option(
               names = {"--filter"},
-              description = "Only count the columns that contain the specified filter.")
+              description =
+                  "Only show the columns whose name contains the specified filter, ignoring case.")
           final String filter) {
 
     final Optional<String> maybeFilter = Optional.ofNullable(filter);

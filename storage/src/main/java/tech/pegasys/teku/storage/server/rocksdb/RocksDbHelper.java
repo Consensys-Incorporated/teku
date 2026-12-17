@@ -94,7 +94,7 @@ public class RocksDbHelper {
         && isPopulatedColumnFamily(sizeLong, numberOfKeysLong)) {
       final String nameById = nameFromIdFn.apply(cfHandle.getName());
       if (nameById != null) {
-        if (maybeFilter.isPresent() && !nameById.contains(maybeFilter.get())) {
+        if (!matchesColumnFilter(nameById, maybeFilter)) {
           return;
         }
         out.display("=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=");
