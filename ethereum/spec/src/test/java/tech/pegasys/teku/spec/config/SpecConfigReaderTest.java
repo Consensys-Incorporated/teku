@@ -77,6 +77,16 @@ public class SpecConfigReaderTest {
   }
 
   @Test
+  void read_ignoresRemovedGloasBuilderListLimits() {
+    final Map<String, Object> data =
+        Map.of(
+            "BUILDER_REGISTRY_LIMIT", "1099511627776",
+            "BUILDER_PENDING_WITHDRAWALS_LIMIT", "1048576");
+
+    assertDoesNotThrow(() -> reader.loadFromMap(data, false));
+  }
+
+  @Test
   public void read_emptyFile() {
     processFileAsInputStream(
         getInvalidConfigPath("empty"),

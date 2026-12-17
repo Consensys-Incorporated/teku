@@ -25,6 +25,7 @@ import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThat
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.metrics.noop.NoOpMetricsSystem;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
@@ -136,6 +137,64 @@ class ProposersDataManagerTest {
   void isValidatorConnected_notFound_withExpiredPreparedProposer() {
     prepareProposers();
     assertThat(manager.isValidatorConnected(1, UInt64.valueOf(26))).isFalse();
+  }
+
+  @TestTemplate
+  void getValidatorIndicesForCustody_shouldIncludePreparedProposersAndSubscribedValidators() {
+    prepareProposers();
+    manager.onBeaconCommitteeSubscription(UInt64.valueOf(5), UInt64.ONE);
+
+    assertThat(manager.getValidatorIndicesForCustody())
+        .containsExactlyInAnyOrder(UInt64.ZERO, UInt64.ONE, UInt64.valueOf(5));
+  }
+
+  @TestTemplate
+  void getValidatorIndicesForCustody_shouldKeepSubscribedValidatorsAfterPreparationsExpire() {
+    prepareProposers();
+    final int slotsPerEpoch = spec.getSlotsPerEpoch(UInt64.ONE);
+    final UInt64 cleanupSlot = UInt64.valueOf(slotsPerEpoch * 4L + slotsPerEpoch / 2 - 1);
+    manager.onBeaconCommitteeSubscription(UInt64.valueOf(5), cleanupSlot);
+
+    manager.onSlot(cleanupSlot);
+
+    assertThat(manager.getPreparedProposerInfo()).isEmpty();
+    assertThat(manager.getValidatorIndicesForCustody()).containsExactly(UInt64.valueOf(5));
+  }
+
+  @TestTemplate
+  void getValidatorIndicesForCustody_shouldNotCountValidatorsThatSubscribedEpochsApart() {
+    final int slotsPerEpoch = spec.getSlotsPerEpoch(UInt64.ONE);
+    // expired subscriptions are removed in the middle of an epoch
+    final UInt64 firstCleanupSlot = UInt64.valueOf(slotsPerEpoch / 2 - 1);
+    final UInt64 laterCleanupSlot = firstCleanupSlot.plus(slotsPerEpoch * 5L);
+    final Set<UInt64> firstValidators = Set.of(UInt64.valueOf(1), UInt64.valueOf(2));
+    final Set<UInt64> laterValidators = Set.of(UInt64.valueOf(3), UInt64.valueOf(4));
+
+    firstValidators.forEach(index -> manager.onBeaconCommitteeSubscription(index, UInt64.ONE));
+    manager.onSlot(firstCleanupSlot);
+    assertThat(manager.getValidatorIndicesForCustody())
+        .containsExactlyInAnyOrderElementsOf(firstValidators);
+
+    // the first validators moved to another node, other validators attached several epochs later
+    laterValidators.forEach(
+        index -> manager.onBeaconCommitteeSubscription(index, laterCleanupSlot));
+    manager.onSlot(laterCleanupSlot);
+
+    assertThat(manager.getValidatorIndicesForCustody())
+        .containsExactlyInAnyOrderElementsOf(laterValidators);
+  }
+
+  @TestTemplate
+  void getValidatorIndicesForCustody_shouldKeepValidatorUntilItsLatestDutyExpires() {
+    final int slotsPerEpoch = spec.getSlotsPerEpoch(UInt64.ONE);
+    final UInt64 cleanupSlot = UInt64.valueOf(slotsPerEpoch * 3L + slotsPerEpoch / 2 - 1);
+    // a subscription for an earlier duty must not shorten the expiry of a later one
+    manager.onBeaconCommitteeSubscription(UInt64.valueOf(5), UInt64.valueOf(slotsPerEpoch * 2L));
+    manager.onBeaconCommitteeSubscription(UInt64.valueOf(5), UInt64.ONE);
+
+    manager.onSlot(cleanupSlot);
+
+    assertThat(manager.getValidatorIndicesForCustody()).containsExactly(UInt64.valueOf(5));
   }
 
   @TestTemplate

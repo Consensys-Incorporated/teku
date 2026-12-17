@@ -11,6 +11,7 @@
 
 ### Additions and Improvements
 - From Gloas, Teku rejects blocks containing an attester slashing if either indexed attestation lists more than one validator. Teku also ignores these slashings on gossip and excludes them from proposals. The limit is enabled by default. To disable it, set `--Xattester-slashing-limit-enabled=false`.
+- `GET /eth/v1/config/spec` no longer returns `BUILDER_REGISTRY_LIMIT` or `BUILDER_PENDING_WITHDRAWALS_LIMIT`, which consensus-specs removed from the Gloas preset because the builder state lists are progressive. Network configurations that still set them load as before, and the values are ignored. [#11992](https://github.com/Consensys-Incorporated/teku/issues/11992)
 
 ### Bug Fixes
 - The chain head is now recomputed at the start of each slot, once the previous slot's attestations apply and its proposer boost expires. Previously it was only recomputed when attestations were due or a reorging block arrived, so a node that first saw the losing block of an equivocating proposer kept it as head until then. Head events, the head API, forkchoiceUpdated calls and sync committee messages used that block. [#11979](https://github.com/Consensys-Incorporated/teku/issues/11979)
