@@ -56,7 +56,12 @@ public class BlobSidecarSelectorFactory extends AbstractSelectorFactory<BlobSide
                     final SlotAndBlockRoot slotAndBlockRoot =
                         new SlotAndBlockRoot(maybeSlot.get(), blockRoot);
                     return getBlobSidecars(slotAndBlockRoot, indices)
-                        .thenCompose(blobSidecars -> addMetaData(blobSidecars, slotAndBlockRoot));
+                        .thenApply(
+                            blobSidecars ->
+                                addMetaData(
+                                    blobSidecars,
+                                    slotAndBlockRoot,
+                                    client.isChainHeadOptimistic()));
                   }
                   return client
                       .getBlockByBlockRoot(blockRoot)

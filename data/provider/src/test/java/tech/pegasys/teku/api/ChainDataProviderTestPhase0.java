@@ -70,6 +70,7 @@ import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.logic.common.util.BlockRewardCalculatorUtil;
 import tech.pegasys.teku.statetransition.lightclient.LightClientUpdateStore;
 import tech.pegasys.teku.storage.client.ChainDataUnavailableException;
+import tech.pegasys.teku.storage.client.ChainUpdater;
 import tech.pegasys.teku.storage.client.RecentChainData;
 import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
 import tech.pegasys.teku.storage.storageSystem.StorageSystem;
@@ -276,18 +277,16 @@ public class ChainDataProviderTestPhase0 extends AbstractChainDataProviderTest {
             .specProvider(spec)
             .storeNonCanonicalBlocks(true)
             .build();
-    storageWithForks.chainUpdater().initializeGenesis();
+    final ChainUpdater chainUpdater = storageWithForks.chainUpdater();
+    chainUpdater.initializeGenesis();
     final UInt64 slot = UInt64.valueOf(2);
     final SignedBlockAndState forkBlock =
         storageWithForks.chainBuilder().fork().generateBlockAtSlot(slot);
-    storageWithForks.chainUpdater().advanceChain(ONE);
-    final SignedBlockAndState canonicalBlock = storageWithForks.chainUpdater().advanceChain(slot);
-    storageWithForks.chainUpdater().saveBlock(forkBlock);
-    storageWithForks
-        .chainUpdater()
-        .updateBestBlock(
-            storageWithForks.chainUpdater().advanceChain(spec.computeStartSlotAtEpoch(ONE)));
-    storageWithForks.chainUpdater().finalizeEpoch(ONE);
+    chainUpdater.advanceChain(ONE);
+    final SignedBlockAndState canonicalBlock = chainUpdater.advanceChain(slot);
+    chainUpdater.saveBlock(forkBlock);
+    chainUpdater.updateBestBlock(chainUpdater.advanceChain(spec.computeStartSlotAtEpoch(ONE)));
+    chainUpdater.finalizeEpoch(ONE);
     final ChainDataProvider provider =
         new ChainDataProvider(
             spec,

@@ -50,12 +50,13 @@ public class DataColumnSidecarSelectorFactory
             .thenCompose(
                 maybeSlot -> {
                   if (maybeSlot.isPresent()) {
-                    final SlotAndBlockRoot slotAndBlockRoot =
-                        new SlotAndBlockRoot(maybeSlot.get(), blockRoot);
                     return getDataColumnSidecars(maybeSlot.get(), indices)
-                        .thenCompose(
+                        .thenApply(
                             dataColumnSidecars ->
-                                addMetaData(dataColumnSidecars, slotAndBlockRoot));
+                                addMetaData(
+                                    dataColumnSidecars,
+                                    maybeSlot.get(),
+                                    client.isOptimisticBlock(blockRoot)));
                   }
                   return client
                       .getBlockByBlockRoot(blockRoot)
