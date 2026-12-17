@@ -69,6 +69,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Answers;
+import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.bls.impl.BlsException;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
@@ -125,7 +126,9 @@ import tech.pegasys.teku.statetransition.util.PendingPool;
 import tech.pegasys.teku.statetransition.util.PoolFactory;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator.BroadcastValidationResult;
+import tech.pegasys.teku.statetransition.validation.BlockGossipValidator;
 import tech.pegasys.teku.statetransition.validation.BlockValidator;
+import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.storage.client.ChainHead;
 import tech.pegasys.teku.storage.client.RecentChainData;
@@ -252,6 +255,8 @@ public class BlockManagerTest {
         .thenReturn(blockBroadcastValidator);
     when(blockValidator.validateProposerSignature(any()))
         .thenReturn(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
+    when(blockValidator.validateGossipBeforeComputingBlockRoot(any()))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
     when(blockBroadcastValidator.getResult()).thenReturn(SafeFuture.completedFuture(SUCCESS));
   }
 
@@ -902,6 +907,131 @@ public class BlockManagerTest {
   }
 
   @Test
+  void validateAndImportBlock_shouldNotValidateOrImportBlockIgnoredBeforeComputingItsRoot() {
+    final SignedBeaconBlock block =
+        trackingBlockRoot(
+            localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock());
+    final InternalValidationResult ignoreResult = InternalValidationResult.ignore("ignored");
+    when(blockValidator.validateGossipBeforeComputingBlockRoot(block))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(ignoreResult)));
+
+    assertThatSafeFuture(blockManager.validateAndImportBlock(block, Optional.empty()))
+        .isCompletedWithValue(ignoreResult);
+
+    assertBlockRootWasNotComputed(block);
+    verify(blockValidator, never()).validateGossip(any());
+    verifyNoInteractions(blockEventsListenerRouter);
+    assertThat(invalidBlockRoots).isEmpty();
+  }
+
+  @Test
+  void validateAndImportBlock_shouldRejectDescendantOfInvalidBlockBeforeAnyOtherCheck() {
+    final SignedBeaconBlock invalidBlock =
+        localChain
+            .chainBuilder()
+            .generateBlockAtSlot(incrementSlot(), BlockOptions.create().setWrongProposer(true))
+            .getBlock();
+    assertImportBlockWithResult(invalidBlock, FailureReason.FAILED_STATE_TRANSITION);
+    final SignedBeaconBlock descendant =
+        dataStructureUtil.randomSignedBeaconBlock(
+            incrementSlot().longValue(), invalidBlock.getRoot());
+    when(blockValidator.validateGossipBeforeComputingBlockRoot(any()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(InternalValidationResult.IGNORE)));
+
+    assertThatSafeFuture(blockManager.validateAndImportBlock(descendant, Optional.empty()))
+        .isCompletedWithValueMatching(InternalValidationResult::isReject);
+
+    verify(blockValidator, never()).validateGossipBeforeComputingBlockRoot(any());
+    assertThat(invalidBlockRoots).containsKey(descendant.getRoot());
+  }
+
+  @Test
+  void onGossipedBlock_futureBlock_shouldRetryWithoutTheChecksThatDoNotNeedTheBlockRoot() {
+    incrementSlot();
+    final SignedBeaconBlock futureBlock =
+        localChain.chainBuilder().generateBlockAtSlot(currentSlot.plus(1)).getBlock();
+    when(blockValidator.validateGossip(futureBlock))
+        .thenReturn(SafeFuture.completedFuture(InternalValidationResult.SAVE_FOR_FUTURE))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                InternalValidationResult.ignore(
+                    IGNORE_ALREADY_SEEN, "retry validation found already seen")));
+
+    assertThatSafeFuture(blockManager.validateAndImportBlock(futureBlock, Optional.empty()))
+        .isCompletedWithValue(InternalValidationResult.SAVE_FOR_FUTURE);
+    Waiter.waitFor(() -> assertThat(futureBlocks.contains(futureBlock)).isTrue());
+
+    // the block was received again in the meantime, so the checks without its root, which can't
+    // tell it from an equivocation, would ignore it and the queued block would be lost
+    when(blockValidator.validateGossipBeforeComputingBlockRoot(futureBlock))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(InternalValidationResult.IGNORE)));
+    incrementSlot();
+
+    Waiter.waitFor(
+        () -> verify(receivedBlockEventsChannelPublisher).onBlockImported(futureBlock, false));
+    verify(blockValidator, times(1)).validateGossipBeforeComputingBlockRoot(futureBlock);
+  }
+
+  @Test
+  void validateAndImportBlock_shouldIgnoreBlockAtFinalizedSlotWithoutComputingItsRoot() {
+    blockManager = createBlockManagerWithRealGossipValidation();
+    final SignedBeaconBlock block =
+        trackingBlockRoot(dataStructureUtil.randomSignedBeaconBlock(GENESIS_SLOT));
+
+    assertThatSafeFuture(blockManager.validateAndImportBlock(block, Optional.empty()))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+    assertBlockRootWasNotComputed(block);
+  }
+
+  @Test
+  void validateAndImportBlock_shouldIgnoreBlockForSlotAndProposerOfReceivedBlockWithoutItsRoot() {
+    blockManager = createBlockManagerWithRealGossipValidation();
+    forwardBlockImportedNotificationsTo(blockManager);
+    final UInt64 slot = incrementSlot();
+    final SignedBeaconBlock receivedBlock =
+        localChain.chainBuilder().generateBlockAtSlot(slot).getBlock();
+    assertThatSafeFuture(blockManager.validateAndImportBlock(receivedBlock, Optional.empty()))
+        .isCompletedWithValueMatching(InternalValidationResult::isAccept);
+
+    // any other block for the same slot and proposer, whoever signed it
+    final SignedBeaconBlock block =
+        trackingBlockRoot(
+            unsignedBlock(slot, receivedBlock.getProposerIndex(), receivedBlock.getParentRoot()));
+
+    assertThatSafeFuture(blockManager.validateAndImportBlock(block, Optional.empty()))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+    assertBlockRootWasNotComputed(block);
+  }
+
+  @Test
+  void validateAndImportBlock_shouldIgnoreUnknownProposerOfUnknownParentBlockWithoutItsRoot() {
+    blockManager = createBlockManagerWithRealGossipValidation();
+    final SignedBeaconBlock block =
+        trackingBlockRoot(
+            unsignedBlock(
+                incrementSlot(), UInt64.valueOf(1_000_000), dataStructureUtil.randomBytes32()));
+
+    assertThatSafeFuture(blockManager.validateAndImportBlock(block, Optional.empty()))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+    assertBlockRootWasNotComputed(block);
+  }
+
+  @Test
+  void validateAndImportBlock_shouldIgnoreUnknownProposerOfFutureBlockWithoutItsRoot() {
+    blockManager = createBlockManagerWithRealGossipValidation();
+    final SignedBeaconBlock block =
+        trackingBlockRoot(
+            unsignedBlock(
+                currentSlot.plus(1),
+                UInt64.valueOf(1_000_000),
+                localRecentChainData.getBestBlockRoot().orElseThrow()));
+
+    assertThatSafeFuture(blockManager.validateAndImportBlock(block, Optional.empty()))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+    assertBlockRootWasNotComputed(block);
+  }
+
+  @Test
   public void onBlockImportFailure_withPendingDependantBlocks() {
     final int invalidChainDepth = 3;
     final List<SignedBeaconBlock> invalidBlockDescendants = new ArrayList<>(invalidChainDepth);
@@ -1520,6 +1650,63 @@ public class BlockManagerTest {
         .isCompletedWithValueMatching(InternalValidationResult::isReject);
     verify(blockValidator, never()).validateGossip(eq(block));
     verify(blockEventsListenerRouter).removeAllForBlock(block.getSlotAndBlockRoot());
+  }
+
+  /** A block manager with real gossip validation, where {@link #blockManager}'s is a mock. */
+  private BlockManager createBlockManagerWithRealGossipValidation() {
+    final BlockGossipValidator blockGossipValidator =
+        new BlockGossipValidator(
+            spec,
+            new GossipValidationHelper(
+                spec,
+                storeTimeProvider(localRecentChainData),
+                localRecentChainData,
+                new StubMetricsSystem()),
+            receivedBlockEventsChannelPublisher);
+    return new BlockManager(
+        localRecentChainData,
+        blockImporter,
+        blockEventsListenerRouter,
+        () -> executionPayloadEventsListener,
+        pendingBlockPool,
+        futureBlocks,
+        invalidBlockRoots,
+        new BlockValidator(blockGossipValidator),
+        timeProvider,
+        eventLogger,
+        Optional.empty());
+  }
+
+  private SignedBeaconBlock unsignedBlock(
+      final UInt64 slot, final UInt64 proposerIndex, final Bytes32 parentRoot) {
+    return SignedBeaconBlock.create(
+        spec,
+        new BeaconBlock(
+            spec.atSlot(slot).getSchemaDefinitions().getBeaconBlockSchema(),
+            slot,
+            proposerIndex,
+            parentRoot,
+            dataStructureUtil.randomBytes32(),
+            dataStructureUtil.randomBeaconBlockBody(slot)),
+        BLSSignature.empty());
+  }
+
+  /**
+   * Returns the block as a spy, so that {@link #assertBlockRootWasNotComputed} can tell whether its
+   * root was computed.
+   */
+  private static SignedBeaconBlock trackingBlockRoot(final SignedBeaconBlock block) {
+    final BeaconBlock message = spy(block.getMessage());
+    final SignedBeaconBlock trackedBlock = spy(block);
+    doReturn(message).when(trackedBlock).getMessage();
+    return trackedBlock;
+  }
+
+  private static void assertBlockRootWasNotComputed(final SignedBeaconBlock trackedBlock) {
+    final BeaconBlock message = trackedBlock.getMessage();
+    verify(trackedBlock, never()).getRoot();
+    verify(message, never()).getRoot();
+    verify(message, never()).hashTreeRoot();
   }
 
   private void assertImportBlockSuccessfully(final SignedBeaconBlock block) {

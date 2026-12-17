@@ -164,8 +164,32 @@ public class BlockManager extends Service
             importResult, blockBroadcastValidator.getResult()));
   }
 
-  @SuppressWarnings("FutureReturnValueIgnored")
+  /**
+   * Validates and imports a block received from gossip. Its root has not been computed yet, which
+   * takes a long time for a block with many small transactions, so the checks that ignore a block
+   * without its root run before anything else.
+   */
   public SafeFuture<InternalValidationResult> validateAndImportBlock(
+      final SignedBeaconBlock block, final Optional<UInt64> arrivalTimestamp) {
+    return validateGossipBeforeComputingBlockRoot(block)
+        .thenCompose(
+            maybeIgnoreResult ->
+                maybeIgnoreResult
+                    .map(SafeFuture::completedFuture)
+                    .orElseGet(() -> validateGossipAndImportBlock(block, arrivalTimestamp)));
+  }
+
+  private SafeFuture<Optional<InternalValidationResult>> validateGossipBeforeComputingBlockRoot(
+      final SignedBeaconBlock block) {
+    if (invalidBlockRoots.containsKey(block.getParentRoot())) {
+      // rejected as the descendant of an invalid block, whatever else is wrong with it
+      return SafeFuture.completedFuture(Optional.empty());
+    }
+    return blockValidator.validateGossipBeforeComputingBlockRoot(block);
+  }
+
+  @SuppressWarnings("FutureReturnValueIgnored")
+  private SafeFuture<InternalValidationResult> validateGossipAndImportBlock(
       final SignedBeaconBlock block, final Optional<UInt64> arrivalTimestamp) {
 
     final Optional<BlockImportPerformance> blockImportPerformance;
@@ -310,7 +334,9 @@ public class BlockManager extends Service
     // 5. Retry gossip may also return IGNORE_EQUIVOCATION_DETECTED.
     // 6. In that case, drop the block listeners and stop.
     if (futureBlock.needsGossipValidation()) {
-      validateAndImportBlock(futureBlock.block(), Optional.empty())
+      // the block's root is already computed, and the retry needs to know whether an ignored block
+      // is the one already seen or an equivocation, which the checks without the root don't tell
+      validateGossipAndImportBlock(futureBlock.block(), Optional.empty())
           .thenAccept(
               result -> {
                 if (result.isIgnoreAlreadySeen()) {

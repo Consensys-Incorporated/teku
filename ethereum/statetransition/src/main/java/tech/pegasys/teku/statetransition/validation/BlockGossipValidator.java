@@ -87,9 +87,61 @@ public class BlockGossipValidator {
             });
   }
 
-  private SafeFuture<InternalValidationResult> internalValidate(
-      final SignedBeaconBlock block, final boolean markAsReceived) {
+  /**
+   * Runs the checks that ignore a block without its root, for a block received from gossip whose
+   * root has not been computed yet.
+   *
+   * <p>Computing the root of a block with many small transactions takes a long time, and an ignored
+   * block costs nothing to the peer that sent it. Without these checks any peer could keep the
+   * threads that validate gossip busy with blocks nobody signed. A block that passes them is hashed
+   * and then rejected, which lowers the score of its peer, unless it is correctly signed or a copy
+   * of a block that was already imported.
+   *
+   * @return the result if the block is ignored, or empty if it has to go through {@link #validate}
+   */
+  public SafeFuture<Optional<InternalValidationResult>> validateBeforeComputingBlockRoot(
+      final SignedBeaconBlock block) {
+    final Optional<InternalValidationResult> slotValidationResult = validateSlot(block);
+    if (slotValidationResult.isPresent()) {
+      return completedFuture(slotValidationResult);
+    }
 
+    /*
+     * [IGNORE] The block is the first block with valid signature received for the proposer for the slot, signed_beacon_block.message.slot
+     * Whether the block is the one already received or another one can't be told without its root,
+     * and makes no difference to a block received from gossip.
+     */
+    if (hasReceivedValidBlock(new SlotAndProposer(block))) {
+      LOG.trace(
+          "BlockValidator: A block was already received for slot {} and proposer {}. Dropping.",
+          block.getSlot(),
+          block.getProposerIndex());
+      return completedFuture(
+          Optional.of(
+              ignore(
+                  "A block was already received for slot %s and proposer %s",
+                  block.getSlot(), block.getProposerIndex())));
+    }
+
+    // Only the proposer signature of these blocks is checked before they are saved for future
+    // processing, and a signature that can't be verified is ignored.
+    if (gossipValidationHelper.isSlotFromFuture(block.getSlot())
+        || !gossipValidationHelper.isBlockAvailable(block.getParentRoot())) {
+      if (gossipValidationHelper.getForkInfo(spec.computeEpochAtSlot(block.getSlot())).isEmpty()) {
+        return completedFuture(Optional.of(unknownForkInfo(block)));
+      }
+      return getProposerPublicKey(block)
+          .thenApply(
+              maybeProposerPublicKey ->
+                  maybeProposerPublicKey.isPresent()
+                      ? Optional.empty()
+                      : Optional.of(unknownProposer(block)));
+    }
+
+    return completedFuture(Optional.empty());
+  }
+
+  private Optional<InternalValidationResult> validateSlot(final SignedBeaconBlock block) {
     /*
      * [IGNORE] The block is from a slot greater than the latest finalized slot -- i.e. validate that
      * signed_beacon_block.message.slot > compute_start_slot_at_epoch(store.finalized_checkpoint.epoch)
@@ -98,7 +150,7 @@ public class BlockGossipValidator {
      */
     if (gossipValidationHelper.isSlotFinalized(block.getSlot())) {
       LOG.trace("BlockValidator: Block slot {} is finalized. Dropping.", block.getSlot());
-      return completedFuture(InternalValidationResult.IGNORE);
+      return Optional.of(InternalValidationResult.IGNORE);
     }
 
     /*
@@ -110,7 +162,18 @@ public class BlockGossipValidator {
         block.getSlot(), gossipValidationHelper.getMaxCurrentSlot())) {
       LOG.trace(
           "BlockValidator: Block slot {} is too far in the future. Dropping.", block.getSlot());
-      return completedFuture(InternalValidationResult.IGNORE);
+      return Optional.of(InternalValidationResult.IGNORE);
+    }
+
+    return Optional.empty();
+  }
+
+  private SafeFuture<InternalValidationResult> internalValidate(
+      final SignedBeaconBlock block, final boolean markAsReceived) {
+
+    final Optional<InternalValidationResult> slotValidationResult = validateSlot(block);
+    if (slotValidationResult.isPresent()) {
+      return completedFuture(slotValidationResult.get());
     }
 
     // Intermediate equivocation check without marking the block as received to avoid rejecting
@@ -370,6 +433,10 @@ public class BlockGossipValidator {
             });
   }
 
+  private synchronized boolean hasReceivedValidBlock(final SlotAndProposer slotAndProposer) {
+    return receivedValidBlockRoots.containsKey(slotAndProposer);
+  }
+
   public enum EquivocationCheckResult {
     FIRST_BLOCK_FOR_SLOT_PROPOSER,
     BLOCK_ALREADY_SEEN_FOR_SLOT_PROPOSER,
@@ -405,32 +472,44 @@ public class BlockGossipValidator {
     final Optional<ForkInfo> maybeForkInfo =
         gossipValidationHelper.getForkInfo(spec.computeEpochAtSlot(block.getSlot()));
     if (maybeForkInfo.isEmpty()) {
-      return completedFuture(ignore("Fork info for slot %s is not known", block.getSlot()));
+      return completedFuture(unknownForkInfo(block));
     }
+    return getProposerPublicKey(block)
+        .thenApply(
+            maybeProposerPublicKey ->
+                maybeProposerPublicKey
+                    .map(
+                        proposerPublicKey ->
+                            checkProposerSignature(block, proposerPublicKey, maybeForkInfo.get()))
+                    .orElseGet(() -> unknownProposer(block)));
+  }
+
+  /**
+   * Returns the proposer's pubkey from the latest finalized state, or from the head state for a
+   * validator that isn't finalized yet, or empty if neither state has the proposer.
+   */
+  private SafeFuture<Optional<BLSPublicKey>> getProposerPublicKey(final SignedBeaconBlock block) {
     final Optional<BLSPublicKey> maybeFinalizedProposerPublicKey =
         spec.getValidatorPubKey(
             gossipValidationHelper.getLatestFinalizedState(), block.getProposerIndex());
     if (maybeFinalizedProposerPublicKey.isPresent()) {
-      return completedFuture(
-          checkProposerSignature(
-              block, maybeFinalizedProposerPublicKey.get(), maybeForkInfo.get()));
+      return completedFuture(maybeFinalizedProposerPublicKey);
     }
     // the validator may have been added since the latest finalized state, so use the head state
     return gossipValidationHelper
         .getHeadState()
         .thenApply(
             maybeHeadState ->
-                maybeHeadState
-                    .flatMap(
-                        headState -> spec.getValidatorPubKey(headState, block.getProposerIndex()))
-                    .map(
-                        proposerPublicKey ->
-                            checkProposerSignature(block, proposerPublicKey, maybeForkInfo.get()))
-                    .orElseGet(
-                        () ->
-                            ignore(
-                                "Block proposer index %s is not a known validator",
-                                block.getProposerIndex())));
+                maybeHeadState.flatMap(
+                    headState -> spec.getValidatorPubKey(headState, block.getProposerIndex())));
+  }
+
+  private static InternalValidationResult unknownForkInfo(final SignedBeaconBlock block) {
+    return ignore("Fork info for slot %s is not known", block.getSlot());
+  }
+
+  private static InternalValidationResult unknownProposer(final SignedBeaconBlock block) {
+    return ignore("Block proposer index %s is not a known validator", block.getProposerIndex());
   }
 
   private InternalValidationResult checkProposerSignature(
