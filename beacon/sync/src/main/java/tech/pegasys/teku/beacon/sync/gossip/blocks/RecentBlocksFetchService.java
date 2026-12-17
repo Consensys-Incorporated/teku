@@ -29,6 +29,7 @@ import tech.pegasys.teku.infrastructure.subscribers.Subscribers;
 import tech.pegasys.teku.networking.p2p.reputation.ReputationAdjustment;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
+import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationMessage;
 import tech.pegasys.teku.spec.signatures.SigningRootUtil;
@@ -179,40 +180,50 @@ public class RecentBlocksFetchService
   protected void processFetchResult(
       final FetchBlockTask task, final FetchResult<SignedBeaconBlock> result) {
     super.processFetchResult(task, result);
-    final SignedBeaconBlock block = result.getResult().orElseThrow();
-    recentChainData
-        .getBestState()
-        .map(headState -> headState.thenApply(Optional::of))
-        .orElseGet(() -> SafeFuture.completedFuture(Optional.empty()))
-        .thenApply(
-            maybeHeadState ->
-                maybeHeadState
-                    .flatMap(
-                        headState -> spec.getValidatorPubKey(headState, block.getProposerIndex()))
-                    .map(
-                        proposerPublicKey ->
-                            blsSignatureVerifier.verify(
-                                proposerPublicKey,
-                                signingRootUtil.signingRootForSignBlock(
-                                    block.getBeaconBlock().orElseThrow(),
-                                    recentChainData
-                                        .getForkInfo(spec.computeEpochAtSlot(block.getSlot()))
-                                        .orElseThrow()),
-                                block.getSignature()))
-                    // default to true to avoid penalising a peer due to our head state being out of
-                    // date
-                    .orElse(Boolean.TRUE))
-        .finish(
-            (validationResult) -> {
-              if (!validationResult) {
-                result
-                    .getPeer()
-                    .ifPresent((peer) -> peer.adjustReputation(ReputationAdjustment.LARGE_PENALTY));
-              }
-            },
-            (throwable) -> {
-              // do nothing
-            });
+    final Optional<SignedBeaconBlock> signedBeaconBlock = result.getResult();
+    final Optional<BeaconBlock> beaconBlock =
+        signedBeaconBlock.flatMap(SignedBeaconBlock::getBeaconBlock);
+    if (signedBeaconBlock.isPresent() && beaconBlock.isPresent()) {
+      recentChainData
+          .getBestState()
+          .map(headState -> headState.thenApply(Optional::of))
+          .orElseGet(() -> SafeFuture.completedFuture(Optional.empty()))
+          .thenApply(
+              maybeHeadState ->
+                  maybeHeadState
+                      .flatMap(
+                          headState ->
+                              spec.getValidatorPubKey(
+                                  headState, signedBeaconBlock.get().getProposerIndex()))
+                      .map(
+                          proposerPublicKey ->
+                              blsSignatureVerifier.verify(
+                                  proposerPublicKey,
+                                  signingRootUtil.signingRootForSignBlock(
+                                      beaconBlock.get(),
+                                      recentChainData
+                                          .getForkInfo(
+                                              spec.computeEpochAtSlot(
+                                                  signedBeaconBlock.get().getSlot()))
+                                          .orElseThrow()),
+                                  signedBeaconBlock.get().getSignature()))
+                      // default to true to avoid penalising a peer due to our head state being out
+                      // of
+                      // date
+                      .orElse(Boolean.TRUE))
+          .finish(
+              (validationResult) -> {
+                if (!validationResult) {
+                  result
+                      .getPeer()
+                      .ifPresent(
+                          (peer) -> peer.adjustReputation(ReputationAdjustment.LARGE_PENALTY));
+                }
+              },
+              (throwable) -> {
+                // do nothing
+              });
+    }
   }
 
   @Override
