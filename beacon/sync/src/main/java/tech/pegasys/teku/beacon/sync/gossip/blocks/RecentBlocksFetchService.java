@@ -44,6 +44,7 @@ public class RecentBlocksFetchService
 
   private static final Logger LOG = LogManager.getLogger();
 
+  private final AsyncRunner asyncRunner;
   private final ForwardSync forwardSync;
   private final PendingPool<SignedBeaconBlock> pendingBlockPool;
   private final PendingPool<ValidatableAttestation> pendingAttestationsPool;
@@ -72,6 +73,7 @@ public class RecentBlocksFetchService
       final BLSSignatureVerifier blsSignatureVerifier,
       final int maxConcurrentRequests) {
     super(asyncRunner, maxConcurrentRequests);
+    this.asyncRunner = asyncRunner;
     this.forwardSync = forwardSync;
     this.pendingBlockPool = pendingBlockPool;
     this.pendingAttestationsPool = pendingAttestationsPool;
@@ -177,6 +179,7 @@ public class RecentBlocksFetchService
   }
 
   @Override
+  @SuppressWarnings("FutureReturnValueIgnored")
   protected void processFetchResult(
       final FetchBlockTask task, final FetchResult<SignedBeaconBlock> result) {
     super.processFetchResult(task, result);
@@ -184,45 +187,49 @@ public class RecentBlocksFetchService
     final Optional<BeaconBlock> beaconBlock =
         signedBeaconBlock.flatMap(SignedBeaconBlock::getBeaconBlock);
     if (signedBeaconBlock.isPresent() && beaconBlock.isPresent()) {
-      recentChainData
-          .getBestState()
-          .map(headState -> headState.thenApply(Optional::of))
-          .orElseGet(() -> SafeFuture.completedFuture(Optional.empty()))
-          .thenApply(
-              maybeHeadState ->
-                  maybeHeadState
-                      .flatMap(
-                          headState ->
-                              spec.getValidatorPubKey(
-                                  headState, signedBeaconBlock.get().getProposerIndex()))
-                      .map(
-                          proposerPublicKey ->
-                              blsSignatureVerifier.verify(
-                                  proposerPublicKey,
-                                  signingRootUtil.signingRootForSignBlock(
-                                      beaconBlock.get(),
-                                      recentChainData
-                                          .getForkInfo(
-                                              spec.computeEpochAtSlot(
-                                                  signedBeaconBlock.get().getSlot()))
-                                          .orElseThrow()),
-                                  signedBeaconBlock.get().getSignature()))
-                      // default to true to avoid penalising a peer due to our head state being out
-                      // of
-                      // date
-                      .orElse(Boolean.TRUE))
-          .finish(
-              (validationResult) -> {
-                if (!validationResult) {
-                  result
-                      .getPeer()
-                      .ifPresent(
-                          (peer) -> peer.adjustReputation(ReputationAdjustment.LARGE_PENALTY));
-                }
-              },
-              (throwable) -> {
-                // do nothing
-              });
+      asyncRunner.runAsync(
+          () ->
+              recentChainData
+                  .getBestState()
+                  .map(headState -> headState.thenApply(Optional::of))
+                  .orElseGet(() -> SafeFuture.completedFuture(Optional.empty()))
+                  .thenApply(
+                      maybeHeadState ->
+                          maybeHeadState
+                              .flatMap(
+                                  headState ->
+                                      spec.getValidatorPubKey(
+                                          headState, signedBeaconBlock.get().getProposerIndex()))
+                              .map(
+                                  proposerPublicKey ->
+                                      blsSignatureVerifier.verify(
+                                          proposerPublicKey,
+                                          signingRootUtil.signingRootForSignBlock(
+                                              beaconBlock.get(),
+                                              recentChainData
+                                                  .getForkInfo(
+                                                      spec.computeEpochAtSlot(
+                                                          signedBeaconBlock.get().getSlot()))
+                                                  .orElseThrow()),
+                                          signedBeaconBlock.get().getSignature()))
+                              // default to true to avoid penalising a peer due to our head state
+                              // being out
+                              // of
+                              // date
+                              .orElse(Boolean.TRUE))
+                  .finish(
+                      (validationResult) -> {
+                        if (!validationResult) {
+                          result
+                              .getPeer()
+                              .ifPresent(
+                                  (peer) ->
+                                      peer.adjustReputation(ReputationAdjustment.LARGE_PENALTY));
+                        }
+                      },
+                      (throwable) -> {
+                        // do nothing
+                      }));
     }
   }
 

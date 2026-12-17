@@ -330,6 +330,8 @@ public class RecentBlocksFetchServiceTest {
     final SignedBeaconBlock block = blockWithProposer(UInt64.valueOf(3));
     taskFutures.get(0).complete(FetchResult.createSuccessful(peer, block));
 
+    asyncRunner.executeUntilDone();
+
     verify(blsSignatureVerifier)
         .verify(
             headState.getValidators().get(3).getPublicKey(),
@@ -351,6 +353,8 @@ public class RecentBlocksFetchServiceTest {
 
     final SignedBeaconBlock block = blockWithProposer(UInt64.valueOf(3));
     taskFutures.get(0).complete(FetchResult.createSuccessful(peer, block));
+
+    asyncRunner.executeUntilDone();
 
     verify(peer).adjustReputation(eq(ReputationAdjustment.LARGE_PENALTY));
     // the block is still handed to subscribers, which run full validation on import
