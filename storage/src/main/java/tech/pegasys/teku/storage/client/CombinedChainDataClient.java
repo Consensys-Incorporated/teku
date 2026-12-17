@@ -295,17 +295,34 @@ public class CombinedChainDataClient {
         .thenCompose(this::getDataColumnSidecars);
   }
 
+  /**
+   * Returns the data column sidecars of the given block only. Sidecars of non-canonical blocks are
+   * moved to a separate table on finalization, so it is tried when there is no canonical sidecar.
+   */
   public SafeFuture<List<DataColumnSidecar>> getDataColumnSidecars(
       final SlotAndBlockRoot slotAndBlockRoot, final List<UInt64> indices) {
     return historicalChainData
         .getDataColumnIdentifiers(slotAndBlockRoot.getSlot())
         .thenApply(
+            identifiers -> filterDataColumnSidecarKeys(identifiers, slotAndBlockRoot, indices))
+        .thenCompose(identifiers -> historicalChainData.getSidecars(identifiers.toList()))
+        .thenCompose(
+            sidecars ->
+                sidecars.isEmpty()
+                    ? getNonCanonicalDataColumnSidecars(slotAndBlockRoot, indices)
+                    : SafeFuture.completedFuture(sidecars));
+  }
+
+  private SafeFuture<List<DataColumnSidecar>> getNonCanonicalDataColumnSidecars(
+      final SlotAndBlockRoot slotAndBlockRoot, final List<UInt64> indices) {
+    return historicalChainData
+        .getNonCanonicalDataColumnIdentifiers(slotAndBlockRoot.getSlot())
+        .thenCompose(
             identifiers ->
-                filterDataColumnSidecarKeys(identifiers, indices)
-                    .filter(
-                        identifier ->
-                            identifier.blockRoot().equals(slotAndBlockRoot.getBlockRoot())))
-        .thenCompose(identifiers -> historicalChainData.getSidecars(identifiers.toList()));
+                SafeFuture.collectAll(
+                    filterDataColumnSidecarKeys(identifiers, slotAndBlockRoot, indices)
+                        .map(this::getNonCanonicalSidecar)))
+        .thenApply(sidecars -> sidecars.stream().flatMap(Optional::stream).toList());
   }
 
   public SafeFuture<List<List<KZGProof>>> getDataColumnSidecarProofs(final UInt64 slot) {
@@ -316,6 +333,14 @@ public class CombinedChainDataClient {
 
   public SafeFuture<Optional<UInt64>> getLastDataColumnSidecarArchivedSlot() {
     return historicalChainData.getLastDataColumnSidecarArchivedSlot();
+  }
+
+  private Stream<DataColumnSlotAndIdentifier> filterDataColumnSidecarKeys(
+      final List<DataColumnSlotAndIdentifier> identifiers,
+      final SlotAndBlockRoot slotAndBlockRoot,
+      final List<UInt64> indices) {
+    return filterDataColumnSidecarKeys(identifiers, indices)
+        .filter(identifier -> identifier.blockRoot().equals(slotAndBlockRoot.getBlockRoot()));
   }
 
   private Stream<DataColumnSlotAndIdentifier> filterDataColumnSidecarKeys(
