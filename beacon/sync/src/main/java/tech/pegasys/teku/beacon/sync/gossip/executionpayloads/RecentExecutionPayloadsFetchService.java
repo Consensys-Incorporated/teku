@@ -243,10 +243,11 @@ public class RecentExecutionPayloadsFetchService
     }
     if (executionPayloadManager.isExecutionPayloadImportedOrImporting(beaconBlockRoot)) {
       // arrived another way while waiting to retry, fetched again if its import fails
-      if (!payloadDueOnlyTasks.contains(task)) {
-        skippedExecutionPayloadRequests.add(beaconBlockRoot);
-      }
+      final boolean payloadDueOnly = payloadDueOnlyTasks.contains(task);
       removeTask(task);
+      if (!payloadDueOnly) {
+        requestRecentExecutionPayload(beaconBlockRoot);
+      }
       return;
     }
     super.requeueTask(task);
