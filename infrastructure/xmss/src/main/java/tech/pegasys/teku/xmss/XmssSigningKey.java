@@ -38,6 +38,11 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
  */
 public final class XmssSigningKey implements AutoCloseable {
 
+  // The layout of lean-pq 0.24's cache, which cacheSize follows
+  private static final int CACHE_HEADER_SIZE = 2 * XmssConstants.LEAF_INDEX_SIZE;
+  private static final int CACHE_ROOT_SIZE = 20;
+  static final int CACHE_BOTTOM_TREE_LEAVES = 1 << 10;
+
   private final org.ethereum.leanpq.XmssSecretKey key;
   private final XmssPublicKey publicKey;
   private final UInt64 firstLeafIndex;
@@ -86,6 +91,19 @@ public final class XmssSigningKey implements AutoCloseable {
   /** The last leaf this key can sign at. */
   public UInt64 getLastLeafIndex() {
     return lastLeafIndex;
+  }
+
+  /**
+   * The size of the {@link #cacheToBytes() cache} of a key over the leaves {@code firstLeafIndex}
+   * to {@code lastLeafIndex}: the two leaves, each a little-endian uint32, then the root of each
+   * bottom tree of {@value #CACHE_BOTTOM_TREE_LEAVES} leaves the range touches. A file of caches of
+   * one range, such as a devnet's, holds them at multiples of this size.
+   */
+  public static int cacheSize(final UInt64 firstLeafIndex, final UInt64 lastLeafIndex) {
+    final long first = checkedLeafIndex(firstLeafIndex);
+    final long last = checkedLastLeafIndex(firstLeafIndex, lastLeafIndex);
+    final long bottomTrees = last / CACHE_BOTTOM_TREE_LEAVES - first / CACHE_BOTTOM_TREE_LEAVES + 1;
+    return Math.toIntExact(CACHE_HEADER_SIZE + bottomTrees * CACHE_ROOT_SIZE);
   }
 
   /** The key's tree, to load it from later. */

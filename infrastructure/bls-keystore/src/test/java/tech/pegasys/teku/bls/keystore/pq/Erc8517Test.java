@@ -253,6 +253,41 @@ class Erc8517Test {
     assertThat(Erc8517.accountOfSigningKeyPath(null)).isEmpty();
   }
 
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({
+    "m/5326/3600/3151908/0/0, 0",
+    "m/5326/3600/3151908/0/12345, 12345",
+    "' m/5326/3600/1/0/7 ', 7",
+    "m/5326/3600/2147483647/0/2147483647, 2147483647"
+  })
+  void validatorAccountOfPath_readsAccount(final String path, final long account) {
+    assertThat(Erc8517.validatorAccountOfPath(path)).contains(account);
+  }
+
+  @ParameterizedTest(name = "\"{0}\"")
+  @ValueSource(
+      strings = {
+        "",
+        "m/5326/3600/3151908/0",
+        "m/5326/3600/3151908/1/0",
+        "m/5326/3600/3151908/0/0/0",
+        "m/12381/3600/0/0/0",
+        "m/5326/60/3151908/0/0",
+        "m/5326/3600/3151908/0/2147483648",
+        "m/5326/3600/2147483648/0/0",
+        "m/5326/3600/3151908/0/99999999999",
+        "m/5326/3600/3151908/0/-1",
+        "m/5326/3600/3151908/0/x"
+      })
+  void validatorAccountOfPath_rejectsOtherPaths(final String path) {
+    assertThat(Erc8517.validatorAccountOfPath(path)).isEmpty();
+  }
+
+  @Test
+  void validatorAccountOfPath_rejectsNull() {
+    assertThat(Erc8517.validatorAccountOfPath(null)).isEmpty();
+  }
+
   @Test
   void constantsMatchTheErc() {
     assertThat(new String(Erc8517.MASTER_KEY_DOMAIN.toArrayUnsafe(), StandardCharsets.US_ASCII))

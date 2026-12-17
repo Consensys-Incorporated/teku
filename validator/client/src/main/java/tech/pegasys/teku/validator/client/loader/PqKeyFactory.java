@@ -13,7 +13,9 @@
 
 package tech.pegasys.teku.validator.client.loader;
 
+import com.google.common.annotations.VisibleForTesting;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Path;
 import java.util.Optional;
 import org.apache.logging.log4j.LogManager;
@@ -42,8 +44,9 @@ import tech.pegasys.teku.xmss.XmssSigningKey;
  * Builds a validator's PQ keys from its seeds over the network's ranges ({@code --xmss-leaves},
  * {@code --vrf-slots}). The XMSS key's tree is saved in {@code <cache directory>/<BLS public
  * key>.xmss-cache}, its public key then the tree, and loaded from there on later starts unless it
- * is over other leaves. The VRF tree is derived each time, in about a quarter of a second for 2^20
- * slots.
+ * is over other leaves. On a first start, a key from an ERC-8519 keystore loads from the network's
+ * published caches ({@code --xmss-cache-url}) if given, and is built otherwise. The VRF tree is
+ * derived each time, in about a quarter of a second for 2^20 slots.
  *
  * <p>Blocks and attestations pass the validator's slashing protection before the XMSS key signs
  * them, and every signature takes its leaf from the key's counter.
@@ -59,6 +62,7 @@ public class PqKeyFactory {
   private final SyncDataAccessor cacheAccessor;
   private final AsyncRunner asyncRunner;
   private final PqKeyRanges ranges;
+  private final Optional<PublishedXmssCaches> publishedCaches;
 
   public PqKeyFactory(
       final Spec spec,
@@ -67,6 +71,46 @@ public class PqKeyFactory {
       final Path cacheDirectory,
       final AsyncRunner asyncRunner,
       final PqKeyRanges ranges) {
+    this(
+        spec,
+        slashingProtector,
+        leafCounters,
+        cacheDirectory,
+        asyncRunner,
+        ranges,
+        Optional.empty());
+  }
+
+  /**
+   * @param xmssCacheUrl the network's published key caches ({@code --xmss-cache-url}), if any
+   */
+  public PqKeyFactory(
+      final Spec spec,
+      final SlashingProtector slashingProtector,
+      final XmssLeafCounters leafCounters,
+      final Path cacheDirectory,
+      final AsyncRunner asyncRunner,
+      final PqKeyRanges ranges,
+      final Optional<URI> xmssCacheUrl) {
+    this(
+        spec,
+        slashingProtector,
+        leafCounters,
+        cacheDirectory,
+        asyncRunner,
+        xmssCacheUrl.map(url -> new PublishedXmssCaches(url, ranges)),
+        ranges);
+  }
+
+  @VisibleForTesting
+  PqKeyFactory(
+      final Spec spec,
+      final SlashingProtector slashingProtector,
+      final XmssLeafCounters leafCounters,
+      final Path cacheDirectory,
+      final AsyncRunner asyncRunner,
+      final Optional<PublishedXmssCaches> publishedCaches,
+      final PqKeyRanges ranges) {
     this.spec = spec;
     this.slashingProtector = slashingProtector;
     this.leafCounters = leafCounters;
@@ -74,6 +118,15 @@ public class PqKeyFactory {
     this.cacheAccessor = SyncDataAccessor.create(cacheDirectory);
     this.asyncRunner = asyncRunner;
     this.ranges = ranges;
+    this.publishedCaches = publishedCaches;
+    publishedCaches.ifPresent(
+        caches ->
+            LOG.info(
+                "Loading the leanXMSS keys of ERC-8519 keystores from {}, with records of {} bytes"
+                    + " for the leaves {}",
+                caches.getSource(),
+                XmssSigningKey.cacheSize(ranges.xmssLeaves().first(), ranges.xmssLeaves().last()),
+                ranges.xmssLeaves()));
   }
 
   public PqKeyRanges getRanges() {
@@ -81,7 +134,18 @@ public class PqKeyFactory {
   }
 
   public PqValidatorKeys create(final BLSPublicKey blsPublicKey, final PqValidatorSeeds seeds) {
-    final XmssSigningKey xmssKey = loadXmssKey(blsPublicKey, seeds.xmssSeed());
+    return create(blsPublicKey, seeds, Optional.empty());
+  }
+
+  /**
+   * @param publishedKey the account and XMSS public key an ERC-8519 keystore names, to load the key
+   *     from the network's published caches when it isn't cached locally
+   */
+  public PqValidatorKeys create(
+      final BLSPublicKey blsPublicKey,
+      final PqValidatorSeeds seeds,
+      final Optional<PublishedKey> publishedKey) {
+    final XmssSigningKey xmssKey = loadXmssKey(blsPublicKey, seeds.xmssSeed(), publishedKey);
     return new PqValidatorKeys(
         new SlashingProtectedXmssSigner(
             blsPublicKey,
@@ -90,7 +154,13 @@ public class PqKeyFactory {
         PqDerivedKeys.deriveVrfTree(seeds.vrfSeed(), ranges));
   }
 
-  private XmssSigningKey loadXmssKey(final BLSPublicKey blsPublicKey, final Bytes32 xmssSeed) {
+  /** A key's account of the keys' mnemonic, and its public key, as its keystore names them. */
+  public record PublishedKey(long account, XmssPublicKey publicKey) {}
+
+  private XmssSigningKey loadXmssKey(
+      final BLSPublicKey blsPublicKey,
+      final Bytes32 xmssSeed,
+      final Optional<PublishedKey> publishedKey) {
     final Path cachePath =
         cacheDirectory.resolve(
             blsPublicKey.toBytesCompressed().toUnprefixedHexString() + XMSS_CACHE_SUFFIX);
@@ -98,7 +168,17 @@ public class PqKeyFactory {
     if (cached.isPresent()) {
       return cached.get();
     }
-    final XmssSigningKey key = PqDerivedKeys.buildXmssKey(xmssSeed, ranges);
+    final XmssSigningKey key =
+        publishedCaches
+            .flatMap(
+                caches ->
+                    publishedKey.flatMap(
+                        published ->
+                            caches.load(
+                                published.account(),
+                                XmssSecretKey.fromBytes(xmssSeed),
+                                published.publicKey())))
+            .orElseGet(() -> PqDerivedKeys.buildXmssKey(xmssSeed, ranges));
     try {
       cacheAccessor.syncedWrite(
           cachePath, Bytes.concatenate(key.getPublicKey().toBytes(), key.cacheToBytes()));

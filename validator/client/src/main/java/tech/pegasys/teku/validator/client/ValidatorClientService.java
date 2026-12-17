@@ -451,7 +451,8 @@ public class ValidatorClientService extends Service {
                         SyncDataAccessor.create(slashingProtectionPath), slashingProtectionPath),
                     services.getDataDirLayout().getValidatorDataDirectory().resolve("pq-keys"),
                     asyncRunner,
-                    config.getValidatorConfig().getPqKeyRanges()))
+                    config.getValidatorConfig().getPqKeyRanges(),
+                    config.getValidatorConfig().getPqXmssCacheUrl()))
             : Optional.empty();
     return ValidatorLoader.create(
         config.getSpec(),

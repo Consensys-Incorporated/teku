@@ -18,6 +18,8 @@ import static tech.pegasys.teku.validator.api.ValidatorConfig.DEFAULT_DOPPELGANG
 import static tech.pegasys.teku.validator.api.ValidatorConfig.DEFAULT_SHUTDOWN_WHEN_VALIDATOR_SLASHED_ENABLED;
 import static tech.pegasys.teku.validator.api.ValidatorConfig.DEFAULT_VALIDATOR_IS_LOCAL_SLASHING_PROTECTION_SYNCHRONIZED_ENABLED;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -30,6 +32,7 @@ import tech.pegasys.teku.cli.converter.GraffitiConverter;
 import tech.pegasys.teku.cli.converter.OptionalIntConverter;
 import tech.pegasys.teku.cli.converter.PqKeyRangeConverter;
 import tech.pegasys.teku.config.TekuConfiguration;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.spec.signatures.xmss.PqKeyRange;
 import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 import tech.pegasys.teku.validator.api.ClientGraffitiAppendFormat;
@@ -228,6 +231,20 @@ public class ValidatorOptions {
       arity = "1")
   private PqKeyRange vrfSlots = PqKeyRanges.DEFAULT.vrfSlots();
 
+  // Prysm's and Lighthouse's name, and the name ethereum-package's xmss_cache_url gives for Teku
+  @Option(
+      names = {"--xmss-cache-url", "--Xvalidators-pq-xmss-cache-url"},
+      paramLabel = "<URL>",
+      description =
+          "On a PQ network, a file of the network's pregenerated leanXMSS key caches"
+              + " (ethereum-package xmss_cache_url, a URL or a local path), one per account of the"
+              + " keys' mnemonic, from which the keys of ERC-8519 keystores load instead of being"
+              + " built on their first start. Each key saves its cache locally either way, so later"
+              + " starts are fast without it.",
+      hidden = true,
+      arity = "1")
+  private String xmssCacheUrl = null;
+
   public void configure(final TekuConfiguration.Builder builder) {
     builder.validator(
         config ->
@@ -251,10 +268,23 @@ public class ValidatorOptions {
                 .beaconApiExecutorThreads(beaconApiExecutorThreads)
                 .beaconApiReadinessExecutorThreads(beaconApiReadinessExecutorThreads)
                 .beaconApiMaxResponseSizeMegabytes(beaconApiMaxResponseSizeMegabytes)
-                .pqKeyRanges(new PqKeyRanges(xmssLeaves, vrfSlots)));
+                .pqKeyRanges(new PqKeyRanges(xmssLeaves, vrfSlots))
+                .pqXmssCacheUrl(parseXmssCacheUrl()));
     validatorProposerOptions.configure(builder);
     validatorKeysOptions.configure(builder);
     builderOptions.configure(builder);
+  }
+
+  private Optional<URI> parseXmssCacheUrl() {
+    if (xmssCacheUrl == null || xmssCacheUrl.isBlank()) {
+      return Optional.empty();
+    }
+    try {
+      return Optional.of(new URI(xmssCacheUrl.trim()));
+    } catch (final URISyntaxException e) {
+      throw new InvalidConfigurationException(
+          "Invalid configuration. --xmss-cache-url has invalid syntax: " + e.getMessage(), e);
+    }
   }
 
   public int getBeaconApiMaxResponseSizeMegabytes() {

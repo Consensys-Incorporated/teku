@@ -38,6 +38,8 @@ import tech.pegasys.teku.validator.api.UpdatableGraffitiProvider;
 import tech.pegasys.teku.validator.client.PqValidatorKeys;
 import tech.pegasys.teku.validator.client.Validator;
 import tech.pegasys.teku.validator.client.loader.ValidatorSource.ValidatorProvider;
+import tech.pegasys.teku.xmss.XmssConstants;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
  * Loads validators in parallel while also limiting the number of keystores being decrypted
@@ -95,7 +97,10 @@ public class MultithreadedValidatorLoader {
                                     factory ->
                                         provider
                                             .getPqSeeds()
-                                            .map(seeds -> factory.create(publicKey, seeds)));
+                                            .map(
+                                                seeds ->
+                                                    factory.create(
+                                                        publicKey, seeds, publishedKey(provider))));
                             keystoreXmssKey.ifPresent(
                                 expected ->
                                     checkXmssKey(
@@ -141,6 +146,21 @@ public class MultithreadedValidatorLoader {
     } finally {
       executorService.shutdownNow();
     }
+  }
+
+  // The account and key an ERC-8519 keystore names, to find the key in the published caches
+  private static Optional<PqKeyFactory.PublishedKey> publishedKey(
+      final ValidatorProvider provider) {
+    return provider
+        .getPqAccount()
+        .flatMap(
+            account ->
+                provider
+                    .getXmssPublicKey()
+                    .filter(key -> key.size() == XmssConstants.PUBLIC_KEY_SIZE)
+                    .map(
+                        key ->
+                            new PqKeyFactory.PublishedKey(account, XmssPublicKey.fromBytes(key))));
   }
 
   /**
