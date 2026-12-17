@@ -232,28 +232,6 @@ public class RocksDbInstanceFactory {
         .setTableFormatConfig(createBlockBasedTableConfig(cache));
   }
 
-  private static ColumnFamilyOptions enableBlobFiles(final ColumnFamilyOptions options) {
-    return options
-        .setEnableBlobFiles(true)
-        .setMinBlobSize(100)
-        .setBlobCompressionType(CompressionType.LZ4_COMPRESSION);
-  }
-
-  private static ColumnFamilyOptions selectColumnFamilyOptions(
-      final KvStoreConfiguration configuration,
-      final KvStoreColumn<?, ?> column,
-      final Set<KvStoreColumn<?, ?>> columnsWithoutBlobGarbageCollection,
-      final ColumnFamilyOptions defaultOptions,
-      final ColumnFamilyOptions blobDbOptions,
-      final ColumnFamilyOptions blobDbOptionsWithoutGc) {
-    if (!configuration.blobDbEnabled() || !column.containsStaticData()) {
-      return defaultOptions;
-    }
-    return columnsWithoutBlobGarbageCollection.contains(column)
-        ? blobDbOptionsWithoutGc
-        : blobDbOptions;
-  }
-
   private static ColumnFamilyDescriptors createColumnFamilyDescriptors(
       final KvStoreConfiguration configuration,
       final Collection<KvStoreColumn<?, ?>> columns,
@@ -265,27 +243,31 @@ public class RocksDbInstanceFactory {
     final ColumnFamilyOptions columnFamilyOptionsWithBlobDb =
         new ColumnFamilyOptions(columnFamilyOptions);
     resources.add(columnFamilyOptionsWithBlobDb);
-    final ColumnFamilyOptions columnFamilyOptionsWithBlobDbWithoutGc =
-        new ColumnFamilyOptions(columnFamilyOptions);
-    resources.add(columnFamilyOptionsWithBlobDbWithoutGc);
     if (configuration.blobDbEnabled()) {
-      enableBlobFiles(columnFamilyOptionsWithBlobDb).setEnableBlobGarbageCollection(true);
-      enableBlobFiles(columnFamilyOptionsWithBlobDbWithoutGc).setEnableBlobGarbageCollection(false);
+      columnFamilyOptionsWithBlobDb
+          .setEnableBlobFiles(true)
+          .setMinBlobSize(100)
+          .setBlobCompressionType(CompressionType.LZ4_COMPRESSION)
+          .setEnableBlobGarbageCollection(true);
     }
+    final ColumnFamilyOptions columnFamilyOptionsWithoutBlobGc =
+        new ColumnFamilyOptions(columnFamilyOptionsWithBlobDb)
+            .setEnableBlobGarbageCollection(false);
+    resources.add(columnFamilyOptionsWithoutBlobGc);
 
     final Map<Bytes, ColumnFamilyDescriptor> descriptorsById = new HashMap<>();
     final Map<KvStoreColumn<?, ?>, ColumnFamilyDescriptor> descriptorsByColumn = new HashMap<>();
     for (KvStoreColumn<?, ?> column : columns) {
+      final ColumnFamilyOptions options;
+      if (!column.containsStaticData()) {
+        options = columnFamilyOptions;
+      } else if (columnsWithoutBlobGarbageCollection.contains(column)) {
+        options = columnFamilyOptionsWithoutBlobGc;
+      } else {
+        options = columnFamilyOptionsWithBlobDb;
+      }
       final ColumnFamilyDescriptor descriptor =
-          new ColumnFamilyDescriptor(
-              column.getId().toArrayUnsafe(),
-              selectColumnFamilyOptions(
-                  configuration,
-                  column,
-                  columnsWithoutBlobGarbageCollection,
-                  columnFamilyOptions,
-                  columnFamilyOptionsWithBlobDb,
-                  columnFamilyOptionsWithBlobDbWithoutGc));
+          new ColumnFamilyDescriptor(column.getId().toArrayUnsafe(), options);
       descriptorsById.put(column.getId(), descriptor);
       descriptorsByColumn.put(column, descriptor);
     }

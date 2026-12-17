@@ -32,6 +32,7 @@ import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.rocksdb.ColumnFamilyDescriptor;
+import org.rocksdb.ColumnFamilyOptions;
 import org.rocksdb.ConfigOptions;
 import org.rocksdb.DBOptions;
 import org.rocksdb.Options;
@@ -101,11 +102,10 @@ class RocksDbInstanceFactoryTest {
   void shouldDisableBlobGarbageCollectionOnlyForRequestedColumns() throws Exception {
     writeToStaticColumns(Set.of(staticColumnWithoutGc));
 
-    final List<ColumnFamilyDescriptor> descriptors = loadLatestColumnFamilyDescriptors();
-    assertThat(blobFilesEnabled(descriptors, staticColumn)).isTrue();
-    assertThat(blobGarbageCollectionEnabled(descriptors, staticColumn)).isTrue();
-    assertThat(blobFilesEnabled(descriptors, staticColumnWithoutGc)).isTrue();
-    assertThat(blobGarbageCollectionEnabled(descriptors, staticColumnWithoutGc)).isFalse();
+    assertThat(loadPersistedOptions(staticColumn).enableBlobFiles()).isTrue();
+    assertThat(loadPersistedOptions(staticColumn).enableBlobGarbageCollection()).isTrue();
+    assertThat(loadPersistedOptions(staticColumnWithoutGc).enableBlobFiles()).isTrue();
+    assertThat(loadPersistedOptions(staticColumnWithoutGc).enableBlobGarbageCollection()).isFalse();
   }
 
   @Test
@@ -113,9 +113,8 @@ class RocksDbInstanceFactoryTest {
     writeToStaticColumns(Set.of(staticColumnWithoutGc));
     writeToStaticColumns(Set.of());
 
-    final List<ColumnFamilyDescriptor> descriptors = loadLatestColumnFamilyDescriptors();
-    assertThat(blobFilesEnabled(descriptors, staticColumnWithoutGc)).isTrue();
-    assertThat(blobGarbageCollectionEnabled(descriptors, staticColumnWithoutGc)).isTrue();
+    assertThat(loadPersistedOptions(staticColumnWithoutGc).enableBlobFiles()).isTrue();
+    assertThat(loadPersistedOptions(staticColumnWithoutGc).enableBlobGarbageCollection()).isTrue();
   }
 
   private void writeToStaticColumns(
@@ -139,32 +138,19 @@ class RocksDbInstanceFactoryTest {
     }
   }
 
-  private List<ColumnFamilyDescriptor> loadLatestColumnFamilyDescriptors() throws Exception {
+  private ColumnFamilyOptions loadPersistedOptions(final KvStoreColumn<?, ?> column)
+      throws Exception {
     RocksDB.loadLibrary();
     final List<ColumnFamilyDescriptor> descriptors = new ArrayList<>();
     try (final ConfigOptions configOptions = new ConfigOptions();
         final DBOptions dbOptions = new DBOptions()) {
       OptionsUtil.loadLatestOptions(configOptions, databaseDir.toString(), dbOptions, descriptors);
     }
-    return descriptors;
-  }
-
-  private static boolean blobFilesEnabled(
-      final List<ColumnFamilyDescriptor> descriptors, final KvStoreColumn<?, ?> column) {
-    return descriptor(descriptors, column).getOptions().enableBlobFiles();
-  }
-
-  private static boolean blobGarbageCollectionEnabled(
-      final List<ColumnFamilyDescriptor> descriptors, final KvStoreColumn<?, ?> column) {
-    return descriptor(descriptors, column).getOptions().enableBlobGarbageCollection();
-  }
-
-  private static ColumnFamilyDescriptor descriptor(
-      final List<ColumnFamilyDescriptor> descriptors, final KvStoreColumn<?, ?> column) {
     return descriptors.stream()
         .filter(descriptor -> Bytes.wrap(descriptor.getName()).equals(column.getId()))
         .findFirst()
-        .orElseThrow();
+        .orElseThrow()
+        .getOptions();
   }
 
   private KvStoreAccessor createDatabase(final Collection<KvStoreColumn<?, ?>> columns) {

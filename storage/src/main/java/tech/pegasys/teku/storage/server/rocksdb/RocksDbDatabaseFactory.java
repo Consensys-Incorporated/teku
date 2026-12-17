@@ -108,9 +108,7 @@ public class RocksDbDatabaseFactory {
             schema.getAllColumns(),
             schema.getDeletedColumnIds(),
             schema.getAllVariables(),
-            schema.getDeletedVariableIds(),
-            columnsWithoutBlobGarbageCollection(
-                stateStorageMode, schema.getColumnFinalizedBlocksBySlot()));
+            schema.getDeletedVariableIds());
     return KvStoreDatabase.createWithStateTree(
         metricsSystem,
         db,

@@ -11,6 +11,7 @@
 
 ### Additions and Improvements
 - `GET /eth/v1/config/spec` no longer returns `BUILDER_REGISTRY_LIMIT` or `BUILDER_PENDING_WITHDRAWALS_LIMIT`, which consensus-specs removed from the Gloas preset because the builder state lists are progressive. Network configurations that still set them load as before, and the values are ignored. [#11992](https://github.com/Consensys-Incorporated/teku/issues/11992)
+- RocksDB no longer runs blob garbage collection on finalized blocks in `ARCHIVE` and `PRUNE` modes, where they are never deleted. Compactions were copying live blocks to new blob files without freeing any space. This applies to databases created with `--data-storage-rocksdb-blob-db-enabled`, except `rocksdb-tree` databases, which do not store blocks in blob files.
 
 ### Bug Fixes
 - The chain head is now recomputed at the start of each slot, once the previous slot's attestations apply and its proposer boost expires. Previously it was only recomputed when attestations were due or a reorging block arrived, so a node that first saw the losing block of an equivocating proposer kept it as head until then. Head events, the head API, forkchoiceUpdated calls and sync committee messages used that block. [#11979](https://github.com/Consensys-Incorporated/teku/issues/11979)
