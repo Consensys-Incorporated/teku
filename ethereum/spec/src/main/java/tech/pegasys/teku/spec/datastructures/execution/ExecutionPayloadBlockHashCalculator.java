@@ -49,8 +49,8 @@ public class ExecutionPayloadBlockHashCalculator {
    * The envelope's builder index and beacon block root are not part of the block hash.
    *
    * <p>The header is RLP-encoded here field by field, as the spec does, and not through Besu's
-   * block header, which holds the uint64 fields as a long and does not accept a block number, gas
-   * limit or gas used of 2^63 or more.
+   * {@code BlockHeaderBuilder}, which does not accept a block number, gas limit or gas used of 2^63
+   * or more.
    */
   public static Bytes32 computeGloasBlockHash(
       final ExecutionPayload executionPayload,
@@ -88,9 +88,12 @@ public class ExecutionPayloadBlockHashCalculator {
     return keccak256(header.encoded());
   }
 
-  /** A uint64 as an RLP scalar: big-endian, unsigned, without leading zeros */
+  /**
+   * A uint64 as an RLP scalar: big-endian, unsigned, without leading zeros. {@code writeLongScalar}
+   * keeps all 64 bits of a long whose high bit is set.
+   */
   private static void writeScalar(final BytesValueRLPOutput rlpOutput, final UInt64 value) {
-    rlpOutput.writeBigIntegerScalar(value.bigIntegerValue());
+    rlpOutput.writeLongScalar(value.longValue());
   }
 
   private static Hash computeTransactionsRoot(final ExecutionPayloadGloas executionPayloadGloas) {
