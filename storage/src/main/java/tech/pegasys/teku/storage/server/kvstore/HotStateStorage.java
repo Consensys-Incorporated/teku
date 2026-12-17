@@ -61,13 +61,14 @@ interface HotStateStorage {
   Optional<BeaconState> loadLatestFinalizedState();
 
   /**
-   * Prepares the database for a node start, before the store is loaded: called on the node's start
-   * path only, never by the offline state diff tools. The full state storage switches the database
-   * to state diff storage in place, if that is requested and due, writing the switch in one hot
-   * transaction opened from {@code hotUpdaters}, committing it and logging it. The state diff
-   * storage refuses a database left half pruned by an interrupted {@code prune-state-diffs}, and on
-   * an archive database whose slot index is empty puts the finalized anchor's entry, where its
-   * served history starts.
+   * Prepares the database before the store is loaded: on a node start, and by {@code debug-tools db
+   * get-latest-finalized-state}, which loads the store too. The offline commands that verify or
+   * prune state diffs do not load it. The full state storage switches the database to state diff
+   * storage in place, if that is requested and due, writing the switch in one hot transaction
+   * opened from {@code hotUpdaters}, committing it and logging it. The state diff storage refuses a
+   * database left half pruned by an interrupted {@code prune-state-diffs}, and on an archive
+   * database whose slot index is empty puts the finalized anchor's entry, where its served history
+   * starts.
    *
    * @return the storage to use from now on, when the database switched
    * @throws DatabaseStorageException unrecoverable, when the state diff storage refuses the start

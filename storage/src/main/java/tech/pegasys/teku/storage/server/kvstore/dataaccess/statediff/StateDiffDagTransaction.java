@@ -187,9 +187,13 @@ public class StateDiffDagTransaction {
    * level of its served epochs; its previous node is the first of {@code ancestorCheckpointRoots}
    * that has a node; its parent is the nearest node reached from the previous node (inclusive)
    * through parent pointers that is a snapshot or has a level at least as coarse. With {@code
-   * forceSnapshot}, at the coarsest level (a periodic snapshot, which bounds every reconstruction
-   * chain), without such a parent, or when the parent's state is from another milestone, the node
-   * is a snapshot.
+   * forceSnapshot}, at the coarsest level (a periodic snapshot), without such a parent, or when the
+   * parent's state is from another milestone, the node is a snapshot.
+   *
+   * <p>A node keeps the level of the epochs it was known to serve when it was first written. If a
+   * later block shows that it also serves empty epochs of a coarser level, the node of that level,
+   * a periodic snapshot included, is missing. Reconstruction stays correct, but chains can be
+   * longer until the next periodic snapshot.
    *
    * @param ancestorCheckpointRoots checkpoint block roots of the ancestors, nearest first
    */

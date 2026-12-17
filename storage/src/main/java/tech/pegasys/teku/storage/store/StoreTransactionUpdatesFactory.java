@@ -214,7 +214,7 @@ class StoreTransactionUpdatesFactory {
     if (state.isPresent()) {
       return state;
     }
-    // The finalized anchor always has a node; only its served epochs may need extending
+    // The finalized anchor always has a node, so writing its state again changes nothing
     return Stream.of(latestFinalized, baseStore.getLatestFinalized())
         .filter(anchor -> anchor.getRoot().equals(checkpointRoot))
         .map(AnchorPoint::getState)
