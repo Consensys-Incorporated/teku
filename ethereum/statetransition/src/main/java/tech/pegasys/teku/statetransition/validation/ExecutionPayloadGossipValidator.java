@@ -359,11 +359,10 @@ public class ExecutionPayloadGossipValidator {
 
   /**
    * The spec allows an envelope whose block hasn't been seen to be queued until the block arrives.
-   * The envelope can't be fully validated without its block, so it is only queued if it is for the
-   * current slot, its builder's signature verifies against the head state and its block hash
-   * matches its content. Otherwise it is ignored, and fetched by root later if it is needed. This
-   * stops a peer from evicting the real envelope from the queue with envelopes for made up blocks,
-   * or replacing it with a forged one.
+   * It is only queued if it is for the current slot and its builder's signature verifies against
+   * the head state, otherwise it is ignored and fetched by root later if it is needed. This stops a
+   * peer from evicting the real envelope from the queue with envelopes for made up blocks, or
+   * replacing it with a forged one. The rest of the validation runs once the block has arrived.
    */
   private SafeFuture<InternalValidationResult> validateBeforeQueueing(
       final SignedExecutionPayloadEnvelope signedEnvelope) {
@@ -394,12 +393,6 @@ public class ExecutionPayloadGossipValidator {
                     envelope.getBeaconBlockRoot());
                 return ignore(
                     "Block %s for execution payload envelope not yet seen and its signature could not be verified against the head state",
-                    envelope.getBeaconBlockRoot());
-              }
-              if (!validateBlockHashMatchesContent(envelope).isAccept()) {
-                // the block not being seen is the first rule which applies, so it's ignored
-                return ignore(
-                    "Block %s for execution payload envelope not yet seen and its block hash does not match its content",
                     envelope.getBeaconBlockRoot());
               }
               LOG.trace(

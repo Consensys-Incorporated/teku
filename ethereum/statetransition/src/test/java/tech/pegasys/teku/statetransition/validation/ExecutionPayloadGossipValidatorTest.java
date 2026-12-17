@@ -195,18 +195,6 @@ public class ExecutionPayloadGossipValidatorTest {
   }
 
   @TestTemplate
-  void shouldIgnoreIfBlockNotSeenAndBlockHashDoesNotMatchContent() {
-    givenBlockNotSeen();
-    when(gossipValidationHelper.computeExecutionPayloadBlockHash(envelope))
-        .thenReturn(dataStructureUtil.randomBytes32());
-    assertThatSafeFuture(validator.validate(signedEnvelope))
-        .isCompletedWithValue(
-            ignore(
-                "Block %s for execution payload envelope not yet seen and its block hash does not match its content",
-                blockRoot));
-  }
-
-  @TestTemplate
   void shouldVerifySelfBuiltEnvelopeAgainstSlotProposerIfBlockNotSeen() {
     givenBlockNotSeen();
     final SignedExecutionPayloadEnvelope selfBuiltEnvelope =

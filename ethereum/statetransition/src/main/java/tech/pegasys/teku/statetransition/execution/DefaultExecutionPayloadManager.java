@@ -218,10 +218,10 @@ public class DefaultExecutionPayloadManager
   }
 
   /**
-   * A payload is only queued once its builder's signature and its block hash have been verified, so
-   * the first one for a block and builder is kept: a later one is either the same or an
-   * equivocation by the builder. When the queue is full new payloads are ignored rather than
-   * evicting queued ones, and are fetched by root later if they are needed.
+   * A payload is only queued once its builder's signature has been verified, so the first one for a
+   * block and builder is kept: a later one is either the same or an equivocation by the builder.
+   * When the queue is full new payloads are ignored rather than evicting queued ones, and are
+   * fetched by root later if they are needed.
    */
   private void addPendingExecutionPayload(
       final SignedExecutionPayloadEnvelope signedExecutionPayload, final UInt64 arrivalTimestamp) {
