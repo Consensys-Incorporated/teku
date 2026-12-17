@@ -198,6 +198,17 @@ public class VersionedDatabaseFactoryTest {
   }
 
   @Test
+  public void createDatabase_successfulOpenInAnotherModeRecordsIt() throws Exception {
+    assumeTrue(DatabaseVersion.tryLoadRocksdbLibrary());
+    createAndCloseDatabase(stateDiffsFactory(DatabaseVersion.V6, PRUNE));
+    assertStorageModeSaved(dataDir, PRUNE);
+
+    createAndCloseDatabase(stateDiffsFactory(DatabaseVersion.V6, MINIMAL));
+
+    assertStorageModeSaved(dataDir, MINIMAL);
+  }
+
+  @Test
   public void createDatabase_failedFirstOpenRecordsRequestedStorageMode() throws Exception {
     // A network file of another network fails the open before any store is opened
     Files.writeString(
