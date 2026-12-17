@@ -15,6 +15,7 @@ package tech.pegasys.teku.storage.store;
 
 import static tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus.PAYLOAD_STATUS_PENDING;
 
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -23,8 +24,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -42,10 +41,9 @@ import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.storage.api.FinalizedChainData;
 import tech.pegasys.teku.storage.protoarray.ExecutionPayloadUpdate;
+import tech.pegasys.teku.storage.store.HotStatePersistencePolicy.TransactionView;
 
 class StoreTransactionUpdatesFactory {
-  private static final Logger LOG = LogManager.getLogger();
-
   private final Spec spec;
   private final Store baseStore;
   private final StoreTransaction tx;
@@ -169,19 +167,22 @@ class StoreTransactionUpdatesFactory {
         blindedExecutionPayloads);
   }
 
-  /** Pull subset of hot states that sit at epoch boundaries to persist */
+  /** The hot states this transaction makes due for persisting, as the store's policy selects. */
   private Map<Bytes32, BeaconState> getHotStatesToPersist() {
-    final Map<Bytes32, BeaconState> statesToPersist =
-        hotBlockAndStates.entrySet().stream()
-            .filter(
-                e ->
-                    baseStore.shouldPersistState(
-                        e.getValue().getSlot(), blockSlot(e.getValue().getParentRoot())))
-            .collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().getState()));
-    if (statesToPersist.size() > 0) {
-      LOG.trace("Persist {} hot states", statesToPersist.size());
-    }
-    return statesToPersist;
+    return baseStore
+        .getHotStatePersistencePolicy()
+        .selectStatesToPersist(
+            new TransactionView() {
+              @Override
+              public Collection<SignedBlockAndState> blocks() {
+                return hotBlockAndStates.values();
+              }
+
+              @Override
+              public Optional<UInt64> blockSlot(final Bytes32 root) {
+                return StoreTransactionUpdatesFactory.this.blockSlot(root);
+              }
+            });
   }
 
   private Optional<UInt64> blockSlot(final Bytes32 root) {
