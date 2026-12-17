@@ -17,6 +17,7 @@ import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.STORAG
 import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.STORAGE_FINALIZED_DB;
 import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.STORAGE_HOT_DB;
 
+import java.util.Set;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.storage.server.Database;
@@ -25,6 +26,7 @@ import tech.pegasys.teku.storage.server.StateStorageMode;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreAccessor;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreConfiguration;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreDatabase;
+import tech.pegasys.teku.storage.server.kvstore.schema.KvStoreColumn;
 import tech.pegasys.teku.storage.server.kvstore.schema.SchemaCombinedSnapshotState;
 import tech.pegasys.teku.storage.server.kvstore.schema.SchemaFinalizedSnapshotStateAdapter;
 import tech.pegasys.teku.storage.server.kvstore.schema.SchemaHotAdapter;
@@ -32,6 +34,16 @@ import tech.pegasys.teku.storage.server.kvstore.schema.V6SchemaCombinedSnapshot;
 import tech.pegasys.teku.storage.server.kvstore.schema.V6SchemaCombinedTreeState;
 
 public class RocksDbDatabaseFactory {
+
+  /**
+   * Finalized blocks are only ever deleted by block pruning, which runs only in modes that do not
+   * store all blocks. In the other modes, blob garbage collection on that column finds no garbage
+   * and only rewrites live blocks.
+   */
+  static Set<KvStoreColumn<?, ?>> columnsWithoutBlobGarbageCollection(
+      final StateStorageMode stateStorageMode, final KvStoreColumn<?, ?> finalizedBlocksBySlot) {
+    return stateStorageMode.storesAllBlocks() ? Set.of(finalizedBlocksBySlot) : Set.of();
+  }
 
   public static Database createV4(
       final MetricsSystem metricsSystem,
@@ -62,7 +74,9 @@ public class RocksDbDatabaseFactory {
             schemaFinalized.getAllColumns(),
             schemaFinalized.getDeletedColumnIds(),
             schemaFinalized.getAllVariables(),
-            schemaFinalized.getDeletedVariableIds());
+            schemaFinalized.getDeletedVariableIds(),
+            columnsWithoutBlobGarbageCollection(
+                stateStorageMode, schemaFinalized.getColumnFinalizedBlocksBySlot()));
     return KvStoreDatabase.createV4(
         metricsSystem,
         hotDb,
@@ -94,7 +108,9 @@ public class RocksDbDatabaseFactory {
             schema.getAllColumns(),
             schema.getDeletedColumnIds(),
             schema.getAllVariables(),
-            schema.getDeletedVariableIds());
+            schema.getDeletedVariableIds(),
+            columnsWithoutBlobGarbageCollection(
+                stateStorageMode, schema.getColumnFinalizedBlocksBySlot()));
     return KvStoreDatabase.createWithStateTree(
         metricsSystem,
         db,
@@ -125,7 +141,9 @@ public class RocksDbDatabaseFactory {
             schema.getAllColumns(),
             schema.getDeletedColumnIds(),
             schema.getAllVariables(),
-            schema.getDeletedVariableIds());
+            schema.getDeletedVariableIds(),
+            columnsWithoutBlobGarbageCollection(
+                stateStorageMode, schema.getColumnFinalizedBlocksBySlot()));
 
     return KvStoreDatabase.createWithStateSnapshots(
         db,
