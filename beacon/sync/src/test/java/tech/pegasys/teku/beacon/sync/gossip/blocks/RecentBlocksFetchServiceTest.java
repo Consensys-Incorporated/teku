@@ -363,6 +363,53 @@ public class RecentBlocksFetchServiceTest {
   }
 
   @Test
+  void shouldNotPenalizePeerWhenHeadStateIsUnavailable() {
+    when(recentChainData.getBestState()).thenReturn(Optional.empty());
+    // would be penalised if the signature were checked
+    when(blsSignatureVerifier.verify(
+            any(BLSPublicKey.class), any(Bytes.class), any(BLSSignature.class)))
+        .thenReturn(false);
+
+    final Bytes32 root = dataStructureUtil.randomBytes32();
+    recentBlocksFetcher.requestRecentBlock(root);
+
+    final SignedBeaconBlock block = blockWithProposer(UInt64.valueOf(3));
+    taskFutures.get(0).complete(FetchResult.createSuccessful(peer, block));
+
+    asyncRunner.executeUntilDone();
+
+    verify(blsSignatureVerifier, never())
+        .verify(any(BLSPublicKey.class), any(Bytes.class), any(BLSSignature.class));
+    verify(peer, never()).adjustReputation(any());
+    assertThat(importedBlocks).containsExactly(block);
+    assertTaskCounts(0, 0, 0);
+  }
+
+  @Test
+  void shouldNotPenalizePeerWhenProposerIsNotInHeadState() {
+    // would be penalised if the signature were checked
+    when(blsSignatureVerifier.verify(
+            any(BLSPublicKey.class), any(Bytes.class), any(BLSSignature.class)))
+        .thenReturn(false);
+
+    final Bytes32 root = dataStructureUtil.randomBytes32();
+    recentBlocksFetcher.requestRecentBlock(root);
+
+    // head state only has 8 validators, e.g. our head is behind the proposer's activation
+    final UInt64 unknownProposerIndex = UInt64.valueOf(headState.getValidators().size());
+    final SignedBeaconBlock block = blockWithProposer(unknownProposerIndex);
+    taskFutures.get(0).complete(FetchResult.createSuccessful(peer, block));
+
+    asyncRunner.executeUntilDone();
+
+    verify(blsSignatureVerifier, never())
+        .verify(any(BLSPublicKey.class), any(Bytes.class), any(BLSSignature.class));
+    verify(peer, never()).adjustReputation(any());
+    assertThat(importedBlocks).containsExactly(block);
+    assertTaskCounts(0, 0, 0);
+  }
+
+  @Test
   void shouldNotVerifySignatureWhenFetchFails() {
     final Bytes32 root = dataStructureUtil.randomBytes32();
     recentBlocksFetcher.requestRecentBlock(root);
