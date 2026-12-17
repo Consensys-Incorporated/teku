@@ -127,7 +127,8 @@ public class BlockGossipValidatorTest {
     storageSystem.chainUpdater().setCurrentSlot(ONE);
 
     assertThat(blockGossipValidator.validate(block, true))
-        .isCompletedWithValueMatching(InternalValidationResult::isInvalidBlockRoot);
+        .isCompletedWithValue(
+            InternalValidationResult.reject(AttesterSlashingLimit.LIMIT_EXCEEDED));
     verify(receivedBlockEventsChannelPublisher, never()).onBlockValidated(block);
 
     blockGossipValidator.performBlockEquivocationCheck(true, block);

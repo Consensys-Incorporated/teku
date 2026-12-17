@@ -153,8 +153,7 @@ public class BlockGossipValidator {
     }
 
     if (attesterSlashingLimit.exceedsLimit(spec, block)) {
-      return completedFuture(
-          InternalValidationResult.rejectInvalidBlockRoot(AttesterSlashingLimit.LIMIT_EXCEEDED));
+      return completedFuture(reject(AttesterSlashingLimit.LIMIT_EXCEEDED));
     }
 
     /*

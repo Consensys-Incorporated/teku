@@ -66,14 +66,6 @@ public class InternalValidationResult {
     return create(ValidationResultCode.REJECT, String.format(descriptionTemplate, args));
   }
 
-  /** Only for failures committed to by the block root, independent of the proposer signature. */
-  public static InternalValidationResult rejectInvalidBlockRoot(final String description) {
-    return create(
-        ValidationResultCode.REJECT,
-        ValidationResultSubCode.REJECT_INVALID_BLOCK_ROOT,
-        description);
-  }
-
   @FormatMethod
   public static InternalValidationResult ignore(
       final String descriptionTemplate, final Object... args) {
@@ -158,13 +150,6 @@ public class InternalValidationResult {
 
   public boolean isReject() {
     return this.validationResultCode.equals(ValidationResultCode.REJECT);
-  }
-
-  public boolean isInvalidBlockRoot() {
-    return isReject()
-        && validationResultSubCode
-            .map(ValidationResultSubCode.REJECT_INVALID_BLOCK_ROOT::equals)
-            .orElse(false);
   }
 
   public boolean isSaveForFuture() {

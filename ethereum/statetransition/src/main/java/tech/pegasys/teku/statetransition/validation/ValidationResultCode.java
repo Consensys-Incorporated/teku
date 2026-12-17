@@ -21,7 +21,6 @@ public enum ValidationResultCode {
 
   public enum ValidationResultSubCode {
     IGNORE_EQUIVOCATION_DETECTED,
-    IGNORE_ALREADY_SEEN,
-    REJECT_INVALID_BLOCK_ROOT
+    IGNORE_ALREADY_SEEN
   }
 }
