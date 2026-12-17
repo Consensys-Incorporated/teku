@@ -130,6 +130,7 @@ Each XMSS signature uses a new leaf, starting one past the first leaf of the key
 
 - `slashprotection/<XMSS key>.xmss-leaf-counter`: the next leaf, `next_leaf_index: N`. It is written and synced before each signature.
 - `pq-keys/<BLS key>.xmss-cache`: the XMSS key's cache, rebuilt when missing or over other leaves than `--xmss-leaves`. A key over other leaves is another key, with its own leaf counter.
+- `pq-keys/<BLS key>.vrf-cache`: the VRF tree's cache (its slots, root and tree), derived again when missing, damaged, of another seed or over other slots than `--vrf-slots`. Deriving a tree over 2^20 slots takes about a quarter of a second, about a minute at every start for 1,000 validators without it.
 
 Never copy a validator directory to a second node that runs at the same time, and never restore an older one. Two signatures at one leaf break the key's security. With 64 validators on minimal, a validator used about 1.6 leaves an epoch (an attestation, and a share of the PTC messages, proposals, envelopes and preferences), so a key of 2^16 leaves lasts about 40,000 epochs: 22 days on minimal. One of 2^20 leaves lasts 16 times as long.
 

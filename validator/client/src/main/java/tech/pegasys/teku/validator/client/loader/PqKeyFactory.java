@@ -16,6 +16,7 @@ package tech.pegasys.teku.validator.client.loader;
 import com.google.common.annotations.VisibleForTesting;
 import java.io.IOException;
 import java.net.URI;
+import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.Optional;
 import org.apache.logging.log4j.LogManager;
@@ -34,6 +35,8 @@ import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 import tech.pegasys.teku.spec.signatures.xmss.SlashingProtectedXmssSigner;
 import tech.pegasys.teku.spec.signatures.xmss.XmssLeafCounters;
 import tech.pegasys.teku.validator.client.PqValidatorKeys;
+import tech.pegasys.teku.xmss.Vrf;
+import tech.pegasys.teku.xmss.VrfTree;
 import tech.pegasys.teku.xmss.Xmss;
 import tech.pegasys.teku.xmss.XmssConstants;
 import tech.pegasys.teku.xmss.XmssPublicKey;
@@ -45,8 +48,10 @@ import tech.pegasys.teku.xmss.XmssSigningKey;
  * {@code --vrf-slots}). The XMSS key's tree is saved in {@code <cache directory>/<BLS public
  * key>.xmss-cache}, its public key then the tree, and loaded from there on later starts unless it
  * is over other leaves. On a first start, a key from an ERC-8519 keystore loads from the network's
- * published caches ({@code --xmss-cache-url}) if given, and is built otherwise. The VRF tree is
- * derived each time, in about a quarter of a second for 2^20 slots.
+ * published caches ({@code --xmss-cache-url}) if given, and is built otherwise. The VRF tree, which
+ * takes about a quarter of a second to derive over 2^20 slots, is saved likewise in {@code <cache
+ * directory>/<BLS public key>.vrf-cache}: its first and last slots, each a little-endian uint64,
+ * its root, then the tree.
  *
  * <p>Blocks and attestations pass the validator's slashing protection before the XMSS key signs
  * them, and every signature takes its leaf from the key's counter.
@@ -54,6 +59,8 @@ import tech.pegasys.teku.xmss.XmssSigningKey;
 public class PqKeyFactory {
   private static final Logger LOG = LogManager.getLogger();
   static final String XMSS_CACHE_SUFFIX = ".xmss-cache";
+  static final String VRF_CACHE_SUFFIX = ".vrf-cache";
+  private static final int VRF_CACHE_HEADER_SIZE = 2 * Long.BYTES + Vrf.NODE_SIZE;
 
   private final Spec spec;
   private final SlashingProtector slashingProtector;
@@ -151,7 +158,7 @@ public class PqKeyFactory {
             blsPublicKey,
             slashingProtector,
             new LocalXmssSigner(spec, xmssKey, leafCounters, asyncRunner)),
-        PqDerivedKeys.deriveVrfTree(seeds.vrfSeed(), ranges));
+        loadVrfTree(blsPublicKey, seeds.vrfSeed()));
   }
 
   /** A key's account of the keys' mnemonic, and its public key, as its keystore names them. */
@@ -186,6 +193,51 @@ public class PqKeyFactory {
       LOG.warn("Unable to save the XMSS key cache {}: {}", cachePath, e.getMessage());
     }
     return key;
+  }
+
+  private VrfTree loadVrfTree(final BLSPublicKey blsPublicKey, final Bytes32 vrfSeed) {
+    final Path cachePath =
+        cacheDirectory.resolve(
+            blsPublicKey.toBytesCompressed().toUnprefixedHexString() + VRF_CACHE_SUFFIX);
+    final Optional<VrfTree> cached = readCachedVrfTree(cachePath, vrfSeed);
+    if (cached.isPresent()) {
+      return cached.get();
+    }
+    final VrfTree tree = PqDerivedKeys.deriveVrfTree(vrfSeed, ranges);
+    try {
+      cacheAccessor.syncedWrite(
+          cachePath, Bytes.concatenate(vrfSlotsHeader(), tree.getRoot(), tree.cacheToBytes()));
+    } catch (final IOException e) {
+      LOG.warn("Unable to save the VRF tree cache {}: {}", cachePath, e.getMessage());
+    }
+    return tree;
+  }
+
+  // Empty, so the tree is derived again, unless the cache is of this seed and the network's slots
+  private Optional<VrfTree> readCachedVrfTree(final Path cachePath, final Bytes32 vrfSeed) {
+    final Optional<Bytes> cache;
+    try {
+      cache = cacheAccessor.read(cachePath);
+    } catch (final IOException e) {
+      LOG.warn("Unable to read the VRF tree cache {}: {}", cachePath, e.getMessage());
+      return Optional.empty();
+    }
+    return cache
+        .filter(bytes -> bytes.size() > VRF_CACHE_HEADER_SIZE)
+        // lean-pq doesn't say over which slots a tree is, so the cache does
+        .filter(bytes -> bytes.slice(0, 2 * Long.BYTES).equals(vrfSlotsHeader()))
+        .flatMap(
+            bytes ->
+                VrfTree.fromCache(
+                    vrfSeed,
+                    bytes.slice(2 * Long.BYTES, Vrf.NODE_SIZE),
+                    bytes.slice(VRF_CACHE_HEADER_SIZE)));
+  }
+
+  private Bytes vrfSlotsHeader() {
+    return Bytes.concatenate(
+        Bytes.ofUnsignedLong(ranges.vrfSlots().first().longValue(), ByteOrder.LITTLE_ENDIAN),
+        Bytes.ofUnsignedLong(ranges.vrfSlots().last().longValue(), ByteOrder.LITTLE_ENDIAN));
   }
 
   // Empty, so the key is built again, unless the cache is of this seed and the network's leaves
