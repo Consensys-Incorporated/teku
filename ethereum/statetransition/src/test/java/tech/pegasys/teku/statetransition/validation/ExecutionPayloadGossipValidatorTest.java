@@ -16,8 +16,11 @@ package tech.pegasys.teku.statetransition.validation;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
+import static tech.pegasys.teku.spec.config.SpecConfigGloas.BUILDER_INDEX_SELF_BUILD;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ACCEPT;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.SAVE_FOR_FUTURE;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ignore;
@@ -47,6 +50,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.versions.capella.ExecutionPayloadCapella;
 import tech.pegasys.teku.spec.datastructures.execution.versions.capella.Withdrawal;
+import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateSchemaGloas;
@@ -155,8 +159,88 @@ public class ExecutionPayloadGossipValidatorTest {
 
   @TestTemplate
   void shouldSaveForFutureIfBlockNotSeen() {
-    when(gossipValidationHelper.getSlotForBlockRoot(blockRoot)).thenReturn(Optional.empty());
+    givenBlockNotSeen();
     assertThatSafeFuture(validator.validate(signedEnvelope)).isCompletedWithValue(SAVE_FOR_FUTURE);
+  }
+
+  @TestTemplate
+  void shouldIgnoreIfBlockNotSeenAndSlotIsNotCurrent() {
+    givenBlockNotSeen();
+    when(gossipValidationHelper.isSlotCurrent(slot)).thenReturn(false);
+    assertThatSafeFuture(validator.validate(signedEnvelope))
+        .isCompletedWithValue(
+            ignore(
+                "Block %s for execution payload envelope not yet seen and slot %s is not the current slot",
+                blockRoot, slot));
+    verify(gossipValidationHelper, never()).getHeadState();
+  }
+
+  @TestTemplate
+  void shouldIgnoreIfBlockNotSeenAndSignatureIsInvalidAgainstHeadState() {
+    givenBlockNotSeen();
+    when(gossipValidationHelper.isSignatureValidWithRespectToBuilderIndex(
+            any(), any(), any(), any()))
+        .thenReturn(false);
+    assertThatSafeFuture(validator.validate(signedEnvelope))
+        .isCompletedWithValue(blockNotSeenAndSignatureNotVerified());
+  }
+
+  @TestTemplate
+  void shouldIgnoreIfBlockNotSeenAndHeadStateIsUnavailable() {
+    givenBlockNotSeen();
+    when(gossipValidationHelper.getHeadState())
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+    assertThatSafeFuture(validator.validate(signedEnvelope))
+        .isCompletedWithValue(blockNotSeenAndSignatureNotVerified());
+  }
+
+  @TestTemplate
+  void shouldIgnoreIfBlockNotSeenAndBlockHashDoesNotMatchContent() {
+    givenBlockNotSeen();
+    when(gossipValidationHelper.computeExecutionPayloadBlockHash(envelope))
+        .thenReturn(dataStructureUtil.randomBytes32());
+    assertThatSafeFuture(validator.validate(signedEnvelope))
+        .isCompletedWithValue(
+            ignore(
+                "Block %s for execution payload envelope not yet seen and its block hash does not match its content",
+                blockRoot));
+  }
+
+  @TestTemplate
+  void shouldVerifySelfBuiltEnvelopeAgainstSlotProposerIfBlockNotSeen() {
+    givenBlockNotSeen();
+    final SignedExecutionPayloadEnvelope selfBuiltEnvelope =
+        signedEnvelope
+            .getSchema()
+            .create(
+                envelope
+                    .getSchema()
+                    .create(
+                        payload,
+                        envelope.getExecutionRequests(),
+                        BUILDER_INDEX_SELF_BUILD,
+                        blockRoot,
+                        envelope.getParentBeaconBlockRoot()),
+                signedEnvelope.getSignature());
+    when(gossipValidationHelper.isWithinParentProposerLookahead(eq(slot), any())).thenReturn(true);
+    when(spec.getBeaconProposerIndex(blockState, slot)).thenReturn(7);
+    when(gossipValidationHelper.isSignatureValidWithRespectToProposerIndex(
+            any(), eq(UInt64.valueOf(7)), any(), eq(blockState)))
+        .thenReturn(true);
+    when(spec.atSlot(slot)
+            .miscHelpers()
+            .computeSigningRoot(eq(selfBuiltEnvelope.getMessage()), any()))
+        .thenReturn(Bytes32.random());
+
+    assertThatSafeFuture(validator.validate(selfBuiltEnvelope))
+        .isCompletedWithValue(SAVE_FOR_FUTURE);
+
+    // outside the head state's proposer lookahead the proposer isn't known
+    when(gossipValidationHelper.isWithinParentProposerLookahead(eq(slot), any())).thenReturn(false);
+    assertThatSafeFuture(validator.validate(selfBuiltEnvelope))
+        .isCompletedWithValue(blockNotSeenAndSignatureNotVerified());
+    verify(gossipValidationHelper, never())
+        .isSignatureValidWithRespectToBuilderIndex(any(), any(), any(), any());
   }
 
   @TestTemplate
@@ -566,6 +650,22 @@ public class ExecutionPayloadGossipValidatorTest {
                       .getPayloadExpectedWithdrawalsSchema()
                       .createFromElements(payloadExpectedWithdrawals));
             });
+  }
+
+  /** The block is unknown, the slot is current and the head state is the block state. */
+  private void givenBlockNotSeen() {
+    final ForkInfo forkInfo = dataStructureUtil.randomForkInfo();
+    when(gossipValidationHelper.getSlotForBlockRoot(blockRoot)).thenReturn(Optional.empty());
+    when(gossipValidationHelper.isSlotCurrent(slot)).thenReturn(true);
+    when(gossipValidationHelper.getForkInfo(any())).thenReturn(Optional.of(forkInfo));
+    when(gossipValidationHelper.getHeadState())
+        .thenReturn(SafeFuture.completedFuture(Optional.of(blockState)));
+  }
+
+  private InternalValidationResult blockNotSeenAndSignatureNotVerified() {
+    return ignore(
+        "Block %s for execution payload envelope not yet seen and its signature could not be verified against the head state",
+        blockRoot);
   }
 
   private void mockBlockState(final BeaconState state) {

@@ -16,6 +16,7 @@ package tech.pegasys.teku.statetransition.execution;
 import static tech.pegasys.teku.spec.config.Constants.VALID_EXECUTION_PAYLOAD_SET_SIZE;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -26,7 +27,6 @@ import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
-import tech.pegasys.teku.infrastructure.collections.LimitedMap;
 import tech.pegasys.teku.infrastructure.collections.LimitedSet;
 import tech.pegasys.teku.infrastructure.subscribers.Subscribers;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
@@ -55,9 +55,9 @@ public class DefaultExecutionPayloadManager
 
   private static final Logger LOG = LogManager.getLogger();
 
-  // A payload is kept pending while its beacon block is still missing. Payloads from before the
-  // finalized slot are never queued, so the cache only needs to span the non-finalized window.
-  // Under healthy finality that window is ~2 epochs (2 * SLOTS_PER_EPOCH = 64 slots on mainnet)
+  // A payload is kept pending while its beacon block is still missing. Only payloads for the
+  // current slot signed by their builder are queued, and they are dropped once they are more than
+  // a slot old, so this is a bound on the payloads of a couple of slots.
   private static final int PENDING_EXECUTION_PAYLOADS_CACHE_SIZE = 64;
 
   private final Set<Bytes32> executionPayloadsSeenBeforePayloadDue =
@@ -67,9 +67,9 @@ public class DefaultExecutionPayloadManager
   // that is already being imported
   private final Map<Bytes32, Integer> executionPayloadImportsInProgress = new ConcurrentHashMap<>();
 
-  // pending pool
+  // pending pool, guarded by itself
   private final Map<BlockRootAndBuilderIndex, PendingExecutionPayload> pendingExecutionPayloads =
-      LimitedMap.createSynchronizedNatural(PENDING_EXECUTION_PAYLOADS_CACHE_SIZE);
+      new HashMap<>();
 
   private final Subscribers<FailedPayloadExecutionSubscriber> failedPayloadExecutionSubscribers =
       Subscribers.create(true);
@@ -213,17 +213,43 @@ public class DefaultExecutionPayloadManager
               Duration.ofMillis(100))
           .finishError(LOG);
     } else {
-      // since no slashing is implemented in order to prevent DoS, we keep one pending
-      // payload: the latest candidate received before payload due, or the first candidate
-      // if none arrived before payload due.
-      // Known edge: the content hash is only checked once the block is known, so a forged
-      // envelope that arrives first and is followed by the correct one after payload due stays
-      // pending. It is ignored when the block arrives and the correct envelope is recovered
-      // through the by-root fetch, one slot later.
-      pendingExecutionPayloads.merge(
-          signedExecutionPayload.getBlockRootAndBuilderIndex(),
-          new PendingExecutionPayload(signedExecutionPayload, arrivalTimestamp),
-          this::selectPendingExecutionPayload);
+      addPendingExecutionPayload(signedExecutionPayload, arrivalTimestamp);
+    }
+  }
+
+  /**
+   * A payload is only queued once its builder's signature and its block hash have been verified, so
+   * the first one for a block and builder is kept: a later one is either the same or an
+   * equivocation by the builder. When the queue is full new payloads are ignored rather than
+   * evicting queued ones, and are fetched by root later if they are needed.
+   */
+  private void addPendingExecutionPayload(
+      final SignedExecutionPayloadEnvelope signedExecutionPayload, final UInt64 arrivalTimestamp) {
+    final BlockRootAndBuilderIndex key = signedExecutionPayload.getBlockRootAndBuilderIndex();
+    // queued payloads are for the current slot, so this payload's slot tells which are stale
+    final UInt64 oldestSlotToKeep = signedExecutionPayload.getSlot().minusMinZero(1);
+    synchronized (pendingExecutionPayloads) {
+      pendingExecutionPayloads
+          .values()
+          .removeIf(pending -> pending.executionPayload().getSlot().isLessThan(oldestSlotToKeep));
+      if (pendingExecutionPayloads.containsKey(key)) {
+        return;
+      }
+      if (pendingExecutionPayloads.size() >= PENDING_EXECUTION_PAYLOADS_CACHE_SIZE) {
+        LOG.debug(
+            "Pending execution payloads queue is full, not queueing {}",
+            signedExecutionPayload::toLogString);
+        return;
+      }
+      pendingExecutionPayloads.put(
+          key, new PendingExecutionPayload(signedExecutionPayload, arrivalTimestamp));
+    }
+  }
+
+  private Optional<PendingExecutionPayload> removePendingExecutionPayload(
+      final BlockRootAndBuilderIndex key) {
+    synchronized (pendingExecutionPayloads) {
+      return Optional.ofNullable(pendingExecutionPayloads.remove(key));
     }
   }
 
@@ -365,7 +391,7 @@ public class DefaultExecutionPayloadManager
         .map(
             bid ->
                 new BlockRootAndBuilderIndex(block.getRoot(), bid.getMessage().getBuilderIndex()))
-        .map(pendingExecutionPayloads::remove)
+        .flatMap(this::removePendingExecutionPayload)
         .ifPresent(
             pendingExecutionPayload ->
                 validateAndImportExecutionPayload(
@@ -380,14 +406,6 @@ public class DefaultExecutionPayloadManager
     if (isBeforePayloadDue(signedExecutionPayload, arrivalTimestamp)) {
       executionPayloadsSeenBeforePayloadDue.add(signedExecutionPayload.getBeaconBlockRoot());
     }
-  }
-
-  private PendingExecutionPayload selectPendingExecutionPayload(
-      final PendingExecutionPayload existing, final PendingExecutionPayload candidate) {
-    if (isBeforePayloadDue(candidate.executionPayload(), candidate.arrivalTimestamp())) {
-      return candidate;
-    }
-    return existing;
   }
 
   private boolean isBeforePayloadDue(

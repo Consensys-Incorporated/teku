@@ -34,6 +34,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -324,36 +325,6 @@ class DefaultExecutionPayloadManagerTest {
   }
 
   @Test
-  public void shouldPreferPendingExecutionPayloadReceivedBeforeDeadlineOverEarlierLatePayload() {
-    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(42);
-    final SignedExecutionPayloadEnvelope lateExecutionPayload =
-        signedExecutionPayloadForBlock(block);
-    final SignedExecutionPayloadEnvelope earlyExecutionPayload =
-        signedExecutionPayloadForBlock(block);
-    givenValidationResult(lateExecutionPayload, SAVE_FOR_FUTURE);
-    givenValidationResult(earlyExecutionPayload, SAVE_FOR_FUTURE);
-
-    validateAndImportAndJoin(
-        lateExecutionPayload, payloadDueDeadlineMillis(lateExecutionPayload).plus(1));
-    validateAndImportAndJoin(earlyExecutionPayload, UInt64.ZERO);
-
-    givenValidationResult(earlyExecutionPayload, ACCEPT);
-    givenSuccessfulImport(earlyExecutionPayload);
-    executionPayloadManager.onBlockImported(block, false);
-
-    asyncRunner.executeDueActions();
-
-    verify(receivedExecutionPayloadEventsChannelPublisher)
-        .onExecutionPayloadImported(earlyExecutionPayload, false);
-    verify(forkChoice)
-        .onExecutionPayloadEnvelope(eq(earlyExecutionPayload), eq(executionLayer), any());
-    verify(forkChoice, never())
-        .onExecutionPayloadEnvelope(eq(lateExecutionPayload), eq(executionLayer), any());
-    assertThat(publishedExecutionPayload).hasValue(earlyExecutionPayload);
-    assertExecutionPayloadSeenBeforeDeadline(earlyExecutionPayload);
-  }
-
-  @Test
   public void shouldNotReplacePendingExecutionPayloadReceivedBeforeDeadlineWithLatePayload() {
     final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(42);
     final SignedExecutionPayloadEnvelope earlyExecutionPayload =
@@ -385,7 +356,7 @@ class DefaultExecutionPayloadManagerTest {
   }
 
   @Test
-  public void shouldReplacePendingExecutionPayloadReceivedBeforeDeadlineWithLaterBeforeDeadline() {
+  public void shouldKeepFirstPendingExecutionPayloadForBlockAndBuilder() {
     final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(42);
     final SignedExecutionPayloadEnvelope firstExecutionPayload =
         signedExecutionPayloadForBlock(block);
@@ -397,21 +368,78 @@ class DefaultExecutionPayloadManagerTest {
     validateAndImportAndJoin(firstExecutionPayload, UInt64.ZERO);
     validateAndImportAndJoin(secondExecutionPayload, UInt64.ONE);
 
-    givenValidationResult(firstExecutionPayload, reject("unexpected"));
-    givenValidationResult(secondExecutionPayload, ACCEPT);
-    givenSuccessfulImport(secondExecutionPayload);
+    givenValidationResult(firstExecutionPayload, ACCEPT);
+    givenSuccessfulImport(firstExecutionPayload);
     executionPayloadManager.onBlockImported(block, false);
 
     asyncRunner.executeDueActions();
 
-    verify(receivedExecutionPayloadEventsChannelPublisher)
-        .onExecutionPayloadImported(secondExecutionPayload, false);
     verify(forkChoice)
-        .onExecutionPayloadEnvelope(eq(secondExecutionPayload), eq(executionLayer), any());
-    verify(forkChoice, never())
         .onExecutionPayloadEnvelope(eq(firstExecutionPayload), eq(executionLayer), any());
-    assertThat(publishedExecutionPayload).hasValue(secondExecutionPayload);
-    assertExecutionPayloadSeenBeforeDeadline(secondExecutionPayload);
+    verify(forkChoice, never())
+        .onExecutionPayloadEnvelope(eq(secondExecutionPayload), eq(executionLayer), any());
+    assertThat(publishedExecutionPayload).hasValue(firstExecutionPayload);
+  }
+
+  @Test
+  public void shouldNotEvictPendingExecutionPayloadWhenQueueIsFull() {
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(42);
+    final SignedExecutionPayloadEnvelope executionPayload = signedExecutionPayloadForBlock(block);
+    givenValidationResult(executionPayload, SAVE_FOR_FUTURE);
+    validateAndImportAndJoin(executionPayload, UInt64.ZERO);
+
+    // payloads for other blocks fill the queue and one more is ignored
+    final List<SignedExecutionPayloadEnvelope> otherExecutionPayloads =
+        IntStream.range(0, 64)
+            .mapToObj(
+                __ -> signedExecutionPayloadForBlock(dataStructureUtil.randomSignedBeaconBlock(42)))
+            .toList();
+    otherExecutionPayloads.forEach(
+        otherExecutionPayload -> {
+          givenValidationResult(otherExecutionPayload, SAVE_FOR_FUTURE);
+          validateAndImportAndJoin(otherExecutionPayload, UInt64.ZERO);
+        });
+
+    givenValidationResult(executionPayload, ACCEPT);
+    givenSuccessfulImport(executionPayload);
+    executionPayloadManager.onBlockImported(block, false);
+    asyncRunner.executeDueActions();
+
+    verify(forkChoice).onExecutionPayloadEnvelope(eq(executionPayload), eq(executionLayer), any());
+    assertThat(publishedExecutionPayload).hasValue(executionPayload);
+  }
+
+  @Test
+  public void shouldDropPendingExecutionPayloadsMoreThanASlotOld() {
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(42);
+    final SignedExecutionPayloadEnvelope executionPayload = signedExecutionPayloadForBlock(block);
+    givenValidationResult(executionPayload, SAVE_FOR_FUTURE);
+    validateAndImportAndJoin(executionPayload, UInt64.ZERO);
+
+    final SignedBeaconBlock nextSlotBlock = dataStructureUtil.randomSignedBeaconBlock(43);
+    final SignedExecutionPayloadEnvelope nextSlotExecutionPayload =
+        signedExecutionPayloadForBlock(nextSlotBlock);
+    givenValidationResult(nextSlotExecutionPayload, SAVE_FOR_FUTURE);
+    validateAndImportAndJoin(nextSlotExecutionPayload, UInt64.ZERO);
+
+    final SignedBeaconBlock laterBlock = dataStructureUtil.randomSignedBeaconBlock(44);
+    final SignedExecutionPayloadEnvelope laterExecutionPayload =
+        signedExecutionPayloadForBlock(laterBlock);
+    givenValidationResult(laterExecutionPayload, SAVE_FOR_FUTURE);
+    validateAndImportAndJoin(laterExecutionPayload, UInt64.ZERO);
+
+    givenValidationResult(executionPayload, ACCEPT);
+    givenValidationResult(nextSlotExecutionPayload, ACCEPT);
+    givenSuccessfulImport(nextSlotExecutionPayload);
+    executionPayloadManager.onBlockImported(block, false);
+    executionPayloadManager.onBlockImported(nextSlotBlock, false);
+    asyncRunner.executeDueActions();
+
+    // the payload from slot 42 was dropped when one for slot 44 was queued, the one from 43 kept
+    verify(forkChoice, never())
+        .onExecutionPayloadEnvelope(eq(executionPayload), eq(executionLayer), any());
+    verify(forkChoice)
+        .onExecutionPayloadEnvelope(eq(nextSlotExecutionPayload), eq(executionLayer), any());
   }
 
   @Test

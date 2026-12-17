@@ -14,6 +14,7 @@
 package tech.pegasys.teku.statetransition.validation;
 
 import static tech.pegasys.teku.spec.config.Constants.VALID_EXECUTION_PAYLOAD_SET_SIZE;
+import static tech.pegasys.teku.spec.config.SpecConfigGloas.BUILDER_INDEX_SELF_BUILD;
 import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel.CONSENSUS_AND_EQUIVOCATION;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ACCEPT;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.SAVE_FOR_FUTURE;
@@ -41,6 +42,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.Transaction;
 import tech.pegasys.teku.spec.datastructures.execution.versions.capella.ExecutionPayloadCapella;
+import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
@@ -90,6 +92,9 @@ public class ExecutionPayloadGossipValidator {
     final Optional<InternalValidationResult> preBlockValidationResult =
         performPreBlockValidation(envelope);
     if (preBlockValidationResult.isPresent()) {
+      if (preBlockValidationResult.get().equals(SAVE_FOR_FUTURE)) {
+        return validateBeforeQueueing(signedExecutionPayloadEnvelope);
+      }
       return SafeFuture.completedFuture(preBlockValidationResult.get());
     }
 
@@ -350,6 +355,84 @@ public class ExecutionPayloadGossipValidator {
     }
 
     return Optional.empty();
+  }
+
+  /**
+   * The spec allows an envelope whose block hasn't been seen to be queued until the block arrives.
+   * The envelope can't be fully validated without its block, so it is only queued if it is for the
+   * current slot, its builder's signature verifies against the head state and its block hash
+   * matches its content. Otherwise it is ignored, and fetched by root later if it is needed. This
+   * stops a peer from evicting the real envelope from the queue with envelopes for made up blocks,
+   * or replacing it with a forged one.
+   */
+  private SafeFuture<InternalValidationResult> validateBeforeQueueing(
+      final SignedExecutionPayloadEnvelope signedEnvelope) {
+    final ExecutionPayloadEnvelope envelope = signedEnvelope.getMessage();
+    final UInt64 slot = envelope.getSlot();
+    if (!gossipValidationHelper.isSlotCurrent(slot)) {
+      LOG.trace(
+          "Block for execution payload envelope not yet seen (root: {}) and slot {} is not the current slot. Ignoring the execution payload envelope",
+          envelope.getBeaconBlockRoot(),
+          slot);
+      return SafeFuture.completedFuture(
+          ignore(
+              "Block %s for execution payload envelope not yet seen and slot %s is not the current slot",
+              envelope.getBeaconBlockRoot(), slot));
+    }
+    final Optional<ForkInfo> maybeForkInfo =
+        gossipValidationHelper.getForkInfo(spec.computeEpochAtSlot(slot));
+    return gossipValidationHelper
+        .getHeadState()
+        .thenApply(
+            maybeHeadState -> {
+              if (maybeHeadState.isEmpty()
+                  || maybeForkInfo.isEmpty()
+                  || !isSignatureValidAgainstHeadState(
+                      signedEnvelope, maybeHeadState.get(), maybeForkInfo.get())) {
+                LOG.trace(
+                    "Block for execution payload envelope not yet seen (root: {}) and its signature could not be verified against the head state. Ignoring the execution payload envelope",
+                    envelope.getBeaconBlockRoot());
+                return ignore(
+                    "Block %s for execution payload envelope not yet seen and its signature could not be verified against the head state",
+                    envelope.getBeaconBlockRoot());
+              }
+              if (!validateBlockHashMatchesContent(envelope).isAccept()) {
+                // the block not being seen is the first rule which applies, so it's ignored
+                return ignore(
+                    "Block %s for execution payload envelope not yet seen and its block hash does not match its content",
+                    envelope.getBeaconBlockRoot());
+              }
+              LOG.trace(
+                  "Block for execution payload envelope not yet seen (root: {}). Saving the execution payload envelope for future processing",
+                  envelope.getBeaconBlockRoot());
+              return SAVE_FOR_FUTURE;
+            });
+  }
+
+  /**
+   * The builder of a self-built envelope is the proposer of its slot, which the head state knows
+   * within the proposer lookahead. The builder registry doesn't depend on the block either.
+   */
+  private boolean isSignatureValidAgainstHeadState(
+      final SignedExecutionPayloadEnvelope signedEnvelope,
+      final BeaconState headState,
+      final ForkInfo forkInfo) {
+    final ExecutionPayloadEnvelope envelope = signedEnvelope.getMessage();
+    final Bytes signingRoot =
+        signingRootUtil.signingRootForSignExecutionPayloadEnvelope(envelope, forkInfo);
+    final UInt64 builderIndex = envelope.getBuilderIndex();
+    if (!builderIndex.equals(BUILDER_INDEX_SELF_BUILD)) {
+      return gossipValidationHelper.isSignatureValidWithRespectToBuilderIndex(
+          signingRoot, builderIndex, signedEnvelope.getSignature(), headState);
+    }
+    if (!gossipValidationHelper.isWithinParentProposerLookahead(
+        envelope.getSlot(), headState.getSlot())) {
+      return false;
+    }
+    final UInt64 proposerIndex =
+        UInt64.valueOf(spec.getBeaconProposerIndex(headState, envelope.getSlot()));
+    return gossipValidationHelper.isSignatureValidWithRespectToProposerIndex(
+        signingRoot, proposerIndex, signedEnvelope.getSignature(), headState);
   }
 
   private SafeFuture<InternalValidationResult> performWithStateValidation(
