@@ -1,4 +1,4 @@
-# PQ fast path status (2026-12-16)
+# PQ fast path status (2026-12-17)
 
 The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
@@ -27,6 +27,19 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
 - This branch at `20abf3f027`, on `origin` as `orb-devnet-0`, was tested on 2026-12-16 and is fully compliant.
 - Teku + Lodestar (`nflaig/orb-devnet-0-impl`, PR 11176 at `0f2b0bd796`, built locally), the same setup: both read the genesis to the same block, state and body roots, and their validators find their keys. Over 130 slots, with no slot missed, Teku proposed 55 blocks and Lodestar 77, each imported by the other with valid payloads; both justified epoch 3 and finalized epoch 2 on the same root (`0xf557f0ea…`). Neither holds two thirds of the stake, so finality needs the other's XMSS attestations. Lodestar's only errors came at genesis, its proposer preferences and first attestations sent before Teku subscribed to gossip. At `0f2b0bd796` Lodestar does not compile (`packages/era/src/era/reader.ts`, TS2322 at lines 87 and 122); the run cast the two return values.
+
+**Key loading on orb-devnet-0 (2026-12-16 to 17)**
+
+- On 2026-12-16 orb-devnet-0's keys moved to XMSS leaves 0:1048575 (ethereum-package `pq-orb` at `7a4b4050`). Teku built every key over a fixed 0:65535, refused the keystores and exited at startup (#12004). `79b7e5ced9` added `--xmss-leaves` and `--vrf-slots`. ethereum-package passed Teku no PQ flags then; since ethpandaops/ethereum-package#1571 (merged 2026-12-17) it passes `--xmss-leaves`, `--vrf-slots` and, when `xmss_cache_url` is set, `--xmss-cache-url`, both to validators in the beacon node and to a separate validator client.
+- Then the nodes started, but slowly. A key over 2^20 leaves takes about 21 s to build and the validator client builds 4 at a time, so the Teku nodes with 1,000 to 1,217 validators spent 1 to 3 hours loading keys after the deploy, and did no duties until every key had loaded. The cost of one key was known when `79b7e5ced9` was written. Multiplied out at the devnet's validator counts, it was 1,000 × 21 s ÷ 4 ≈ 1.5 hours, but nobody did that sum.
+- Paul Harris fixed it:
+  - #12006, `797cb1e570`, loads each key from the network's published caches (`--xmss-cache-url`, 20,488 bytes per account, one range request per 64 accounts). That takes about 25 s for 1,087 keys instead of about 1 h 50 min.
+  - #12007, `070af925c0`, keeps each VRF tree in `pq-keys/<BLS key>.vrf-cache`, which saves about a minute at each restart of a node with 1,000 validators.
+- `ethpandaops/teku:orb-devnet-0` was rebuilt on 2026-12-17 at 03:53 UTC, after both had merged. Teku exits on an option it does not know, so an image from before #12006 fails on the `--xmss-cache-url` that ethereum-package now passes.
+- For later changes:
+  - Give startup costs at the devnet's validator counts (about 1,000 a node), not per key.
+  - A flag the devnet needs does nothing until ethereum-package's Teku launchers pass it, so check them when adding one.
+  - Validators do no duties until every key has loaded.
 
 **Telemetry (2026-12-15)**
 
@@ -112,9 +125,9 @@ orb-devnet-0 asks every client for `--telemetry-events=cl,orbit,cl-attestation`,
   - Signing: blocks, attestations, PTC messages, proposer preferences and envelopes, each over the 40-byte padded signing root with the spec's domain, at a new leaf. Blocks and attestations pass Teku's slashing protection first.
   - Slashing protection stays keyed by the validator's BLS key, not by the XMSS key as plan 5.11 had it: the EIP-3076 export and the repair tool read every file name in the slashing protection directory as a BLS key, and a devnet XMSS key comes from exactly one BLS key.
   - Devnet keys (decision e): the XMSS seed is `sha256("leanxmss-seed" ‖ sk)` and the VRF seed `sha256("vrf-seed" ‖ sk)`, checked against #11702's vector. Teku's devnet keys cover XMSS leaves [0, 2^16), about 1 s to build, and VRF slots [0, 2^20), 0.25 s (`PqDerivedKeys`). A pruned key's public key and a pruned tree's root depend on the range, so the genesis Teku writes for M must use the same ranges.
-  - Loading: on a network with PQ, the validator client derives the PQ seeds of each local or interop key, loads its XMSS key from a cache under the validator data directory's `pq-keys` (rebuilt when it holds another key or range), and loads its VRF tree from a cache beside it (`<BLS key>.vrf-cache`, derived again when it holds another seed or slots). Keys added through the key manager API get no PQ keys yet.
+  - Loading: on a network with PQ, the validator client derives the PQ seeds of each local or interop key, loads its XMSS key from a cache under the validator data directory's `pq-keys` (rebuilt when it holds another key or range; on a first start, an ERC-8519 keystore's key comes from the network's published caches if `--xmss-cache-url` is set), and loads its VRF tree from a cache beside it (`<BLS key>.vrf-cache`, derived again when it holds another seed or slots). Keys added through the key manager API get no PQ keys yet.
   - Indices: validators the BLS lookup does not find are looked up by XMSS key (`getValidatorIndicesByXmssKey`), from the head state. Bug fixed: a lookup by BLS key threw on a PQ state, whose validators have no BLS key; it now finds nothing. The remote validator API does not serve the XMSS lookup.
-  - J4 is part of J3: the XMSS cache reloads and refuses another key's cache. Teku writes the devnet's genesis, so there are no devnet caches to fetch.
+  - J4: the XMSS cache reloads and refuses another key's cache. A devnet whose genesis eth-beacon-genesis writes publishes a cache of every key, which Teku loads with `--xmss-cache-url` (#12006). For a genesis Teku writes there are none to fetch.
   - Risk: two pruned keys of one seed share the one-time keys of the leaves both cover. A validator only signs once its XMSS key is found in the state, so a key built over another range never signs.
   - Tests: the spec's `test_xmss_leaf_counter` cases; a restart never reuses a leaf; a failed write gives no leaf; 200 concurrent takes are distinct; each signed message verifies with the spec's checks (the block passes the state transition). After J5: spec 2,977 tests, validator client 821, beacon validator 411, 0 failures.
 - **Validator duties (K):** `DutyPublicKeys`, `PqDutyKeys`, `AttestationProductionDuty`, `BlockProductionDuty`, `BlockContainerSignerPq`, `ExecutionPayloadDuty`, `PayloadAttestationProductionDuty`, `ProposerPreferencesPublisher`.
@@ -316,6 +329,10 @@ orb-devnet-0 asks every client for `--telemetry-events=cl,orbit,cl-attestation`,
 | `38566d512b` | U3 | Default the FOCIL config values that eth-beacon-genesis leaves out |
 | `b22ee6a064` | U3 | Remove FOCIL, which is declined for Hegota |
 | `20abf3f027` | M4 | Shorten the interop run's slots on request, and record its run without FOCIL |
+| `71bad0616a` | | Bring the plan copy up to pq-fast's and record the tested orb-devnet-0 branch |
+| `79b7e5ced9` | O1 | Take the PQ key ranges from --xmss-leaves and --vrf-slots (#12004) |
+| `797cb1e570` | J4 | Load PQ keys from the network's published caches (#12006, Paul Harris) |
+| `070af925c0` | J4 | Cache each validator's VRF tree locally (#12007, Paul Harris) |
 
 A1–A7 are cherry-picks from `zilm/pq-dc-yolo`, each without its hunks to `docs/pqdc/` and its leanVM and `pqdc/crypto` files. That branch's leanVM commits are not taken.
 
