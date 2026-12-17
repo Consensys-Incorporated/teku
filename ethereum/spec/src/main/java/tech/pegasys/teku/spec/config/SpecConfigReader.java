@@ -75,6 +75,9 @@ public class SpecConfigReader {
           "GOSSIP_MAX_SIZE_BELLATRIX",
           "MAX_CHUNK_SIZE_BELLATRIX",
           "MAX_CHUNK_SIZE",
+          // Gloas builder state lists are progressive and have no preset limit
+          "BUILDER_REGISTRY_LIMIT",
+          "BUILDER_PENDING_WITHDRAWALS_LIMIT",
           // Deprecated networking fields not used by Teku
           "RESP_TIMEOUT",
           "TTFB_TIMEOUT");

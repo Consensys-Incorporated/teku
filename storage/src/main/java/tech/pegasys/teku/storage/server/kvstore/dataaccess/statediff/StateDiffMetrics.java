@@ -87,7 +87,7 @@ class StateDiffMetrics {
         metricsSystem.createLabelledCounter(
             TekuMetricCategory.STORAGE,
             "state_diff_nodes_total",
-            "State diff DAG nodes written or deleted",
+            "State diff DAG nodes written, deleted, or created late on finalization",
             "state");
     this.snapshots =
         metricsSystem.createLabelledCounter(
@@ -161,6 +161,11 @@ class StateDiffMetrics {
       sectionBytes.labels(section.label()).inc(section.bytes());
       sectionEntries.labels(section.label()).inc(section.entries());
     }
+  }
+
+  /** For a finalized anchor whose node had to be created on finalization. */
+  void onAnchorCreatedLate() {
+    nodes.labels("anchor_created_late").inc();
   }
 
   void onWrite(final long nanos) {
@@ -240,7 +245,7 @@ class StateDiffMetrics {
   enum SnapshotReason {
     /** Requested by the caller, e.g. for an anchor. */
     FORCED("forced"),
-    /** The node is at the coarsest level, which bounds every reconstruction chain. */
+    /** The node is at the coarsest level, so the chains of its descendants stop at it. */
     PERIODIC("periodic"),
     /** The parent's state is from another milestone. */
     MILESTONE("milestone"),

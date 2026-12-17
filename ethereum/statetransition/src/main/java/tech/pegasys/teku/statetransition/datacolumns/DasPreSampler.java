@@ -30,6 +30,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
 import tech.pegasys.teku.statetransition.datacolumns.util.StringifyUtil;
+import tech.pegasys.teku.storage.client.RecentChainData;
 
 public class DasPreSampler {
 
@@ -39,16 +40,19 @@ public class DasPreSampler {
   private final DataColumnSidecarCustody custody;
   private final CustodyGroupCountManager custodyGroupCountManager;
   private final BlobKzgCommitmentsProvider blobKzgCommitmentsProvider;
+  private final RecentChainData recentChainData;
 
   public DasPreSampler(
       final DataAvailabilitySampler sampler,
       final DataColumnSidecarCustody custody,
       final CustodyGroupCountManager custodyGroupCountManager,
-      final BlobKzgCommitmentsProvider blobKzgCommitmentsProvider) {
+      final BlobKzgCommitmentsProvider blobKzgCommitmentsProvider,
+      final RecentChainData recentChainData) {
     this.sampler = sampler;
     this.custody = custody;
     this.custodyGroupCountManager = custodyGroupCountManager;
     this.blobKzgCommitmentsProvider = blobKzgCommitmentsProvider;
+    this.recentChainData = recentChainData;
   }
 
   private boolean isSamplingRequired(final SignedBeaconBlock block) {
@@ -90,22 +94,31 @@ public class DasPreSampler {
                 columnsInCustody.forEach(
                     columnId ->
                         sampler.onNewValidatedDataColumnSidecar(columnId, RemoteOrigin.CUSTODY)))
-        .always(
-            () ->
-                sampler
-                    .checkDataAvailability(block.getSlot(), block.getRoot())
-                    .finish(
-                        ignored ->
-                            LOG.debug(
-                                "DasPreSampler: success pre-sampling block {} ({})",
-                                block.getSlot(),
-                                block.getRoot()),
-                        err ->
-                            LOG.debug(
-                                "DasPreSampler: error pre-sampling block {} ({}): {}",
-                                block.getSlot(),
-                                block.getRoot(),
-                                err)));
+        .always(() -> requestSamples(block));
+  }
+
+  private void requestSamples(final SignedBeaconBlock block) {
+    if (recentChainData.getSpec().dataColumnSidecarsHaveSignedBlockHeader(block.getSlot())
+        && recentChainData
+            .getBlockProposerSigningContext(block.getRoot(), block.getProposerIndex())
+            .isEmpty()) {
+      // Keep any custody samples but defer RPC until import supplies the branch's proposer key
+      return;
+    }
+    sampler
+        .checkDataAvailability(block.getSlot(), block.getRoot())
+        .finish(
+            ignored ->
+                LOG.debug(
+                    "DasPreSampler: success pre-sampling block {} ({})",
+                    block.getSlot(),
+                    block.getRoot()),
+            err ->
+                LOG.debug(
+                    "DasPreSampler: error pre-sampling block {} ({}): {}",
+                    block.getSlot(),
+                    block.getRoot(),
+                    err));
   }
 
   private List<DataColumnSlotAndIdentifier> calculateSamplingColumnIds(

@@ -117,6 +117,51 @@ class StateDiffDaoTest {
   }
 
   @Test
+  void finalizedNodesBySlotFloorAndFirst() {
+    final UInt64 slot64 = UInt64.valueOf(64);
+    final UInt64 slot96 = UInt64.valueOf(96);
+    final Bytes32 root64 = dataStructureUtil.randomBytes32();
+    final Bytes32 root96 = dataStructureUtil.randomBytes32();
+    update(
+        dao,
+        updater -> {
+          updater.putStateDiffFinalizedNodeBySlot(slot64, root64);
+          updater.putStateDiffFinalizedNodeBySlot(slot96, root96);
+        });
+    final ColumnEntry<UInt64, Bytes32> entry64 = ColumnEntry.create(slot64, root64);
+    final ColumnEntry<UInt64, Bytes32> entry96 = ColumnEntry.create(slot96, root96);
+
+    assertThat(dao.getStateDiffFinalizedNodeAtOrBefore(UInt64.valueOf(63))).isEmpty();
+    assertThat(dao.getStateDiffFinalizedNodeAtOrBefore(slot64)).contains(entry64);
+    assertThat(dao.getStateDiffFinalizedNodeAtOrBefore(UInt64.valueOf(95))).contains(entry64);
+    assertThat(dao.getStateDiffFinalizedNodeAtOrBefore(UInt64.valueOf(200))).contains(entry96);
+    assertThat(dao.getEarliestStateDiffFinalizedNode()).contains(entry64);
+    try (final Stream<ColumnEntry<UInt64, Bytes32>> entries =
+        dao.streamStateDiffFinalizedNodesBySlot()) {
+      assertThat(entries).containsExactly(entry64, entry96);
+    }
+
+    update(dao, updater -> updater.deleteStateDiffFinalizedNodeBySlot(slot64));
+
+    assertThat(dao.getEarliestStateDiffFinalizedNode()).contains(entry96);
+    assertThat(dao.getStateDiffFinalizedNodeAtOrBefore(UInt64.valueOf(95))).isEmpty();
+  }
+
+  @Test
+  void drainingMarkerRoundTrip() {
+    assertThat(dao.isStateDiffDraining()).isFalse();
+
+    update(dao, HotUpdater::setStateDiffDraining);
+
+    assertThat(dao.isStateDiffDraining()).isTrue();
+    assertThat(db.get(schema.getVariableStateDiffDraining())).contains(Bytes.of(1));
+
+    update(dao, HotUpdater::clearStateDiffDraining);
+
+    assertThat(dao.isStateDiffDraining()).isFalse();
+  }
+
+  @Test
   void putAndGetSupernode() {
     final Bytes32 hash = dataStructureUtil.randomBytes32();
     final Bytes ssz = dataStructureUtil.randomBytes(512);
@@ -267,6 +312,9 @@ class StateDiffDaoTest {
     assertThat(v4Dao.getStateDiffNodeMeta(blockRoot)).isEmpty();
     assertThat(v4Dao.getStateDiffNodePayload(blockRoot)).isEmpty();
     assertThat(v4Dao.getStateDiffNodeRefs(blockRoot)).isEmpty();
+    assertThat(v4Dao.getStateDiffFinalizedNodeAtOrBefore(UInt64.MAX_VALUE)).isEmpty();
+    assertThat(v4Dao.getEarliestStateDiffFinalizedNode()).isEmpty();
+    assertThat(v4Dao.isStateDiffDraining()).isFalse();
     try (final Stream<?> metas = v4Dao.streamStateDiffNodeMeta()) {
       assertThat(metas).isEmpty();
     }
@@ -275,6 +323,9 @@ class StateDiffDaoTest {
     }
     try (final Stream<?> refLists = v4Dao.streamStateDiffNodeRefs()) {
       assertThat(refLists).isEmpty();
+    }
+    try (final Stream<?> slotIndex = v4Dao.streamStateDiffFinalizedNodesBySlot()) {
+      assertThat(slotIndex).isEmpty();
     }
     try (final Stream<?> counts = v4Dao.streamStateSupernodeRefCounts()) {
       assertThat(counts).isEmpty();
@@ -287,6 +338,10 @@ class StateDiffDaoTest {
         List.of(
             updater -> updater.putStateDiffNode(blockRoot, Bytes.of(1), Bytes.of(2), Bytes.EMPTY),
             updater -> updater.deleteStateDiffNode(blockRoot),
+            updater -> updater.putStateDiffFinalizedNodeBySlot(UInt64.ONE, blockRoot),
+            updater -> updater.deleteStateDiffFinalizedNodeBySlot(UInt64.ONE),
+            HotUpdater::setStateDiffDraining,
+            HotUpdater::clearStateDiffDraining,
             updater -> updater.putStateSupernode(hash, Bytes.of(1)),
             updater -> updater.setStateSupernodeRefCount(hash, UInt64.ONE),
             updater -> updater.deleteStateSupernode(hash),

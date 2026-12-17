@@ -22,6 +22,14 @@ import tech.pegasys.teku.spec.datastructures.forkchoice.VoteTracker;
 import tech.pegasys.teku.spec.datastructures.state.AnchorPoint;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 
+/**
+ * The data a store is built from.
+ *
+ * @param stateDiffStorageActive whether the store persists the state of every epoch's checkpoint
+ *     block as a state diff DAG node instead of every n-th epoch boundary state: for a loaded
+ *     database, what the database resolved from the configuration and its own mode marker; for a
+ *     chain started from an anchor, what the configuration requests
+ */
 public record OnDiskStoreData(
     UInt64 time,
     Optional<Checkpoint> anchor,
@@ -34,4 +42,5 @@ public record OnDiskStoreData(
     Map<UInt64, VoteTracker> votes,
     Optional<Bytes32> latestCanonicalBlockRoot,
     Optional<UInt64> custodyGroupCount,
-    Optional<Bytes32> fastConfirmedRoot) {}
+    Optional<Bytes32> fastConfirmedRoot,
+    boolean stateDiffStorageActive) {}

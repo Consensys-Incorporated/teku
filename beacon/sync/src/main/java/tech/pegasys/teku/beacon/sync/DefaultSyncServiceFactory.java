@@ -175,7 +175,8 @@ public class DefaultSyncServiceFactory implements SyncServiceFactory {
             fetchTaskFactory,
             executionPayloadManager,
             payloadAttestationPool,
-            pendingPayloadAttestations);
+            pendingPayloadAttestations,
+            recentChainData);
 
     final SyncStateTracker syncStateTracker = createSyncStateTracker(forwardSyncService);
     eventChannels.subscribe(SlotEventsChannel.class, syncStateTracker);

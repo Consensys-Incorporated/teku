@@ -21,8 +21,8 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 /**
  * The result of checking the stored state diff DAG: the three values of every node, supernode
  * reference counts recounted from the stored payloads, supernode content against its hash, parent
- * pointers, a reconstruction of the finalized anchor state, and the stored nodes that nothing
- * retains.
+ * pointers, the slot index, the draining marker, a reconstruction of the finalized anchor state,
+ * and the stored nodes that nothing retains.
  *
  * <p>References are recounted only from payloads that decode and belong to a node. Those held by a
  * corrupt node, a node without a payload or a leftover value without metadata are missing from the
@@ -54,11 +54,16 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
  *     reconstructed and matched its recorded state root
  * @param unretainedNodes decodable nodes outside the reconstruction chains of the seeds of the
  *     retained set: the finalized anchor, the hot roots and, on an archive database, every root the
- *     slot index names. No read serves them. A node that prune or minimal mode kept below the
- *     anchor of a switch to archive, and that no retained chain reaches, appears here. Empty when
- *     the caller defines no retained set. A warning only, not part of {@link #hasProblems()}
+ *     slot index names. Nothing needs them, but a read of a hot state by its block root still
+ *     answers from them. A node that prune or minimal mode kept below the anchor of a switch to
+ *     archive, and that no retained chain reaches, appears here. Empty when the caller defines no
+ *     retained set. A warning only, not part of {@link #hasProblems()}. {@link
+ *     Database#pruneStateDiffs} deletes such nodes
  * @param nodeValueProblems a value of a node missing, stored without the node's metadata, or a
  *     reference list that does not match its node, by root and then kind
+ * @param indexProblems entries of the slot index that name no stored node or another slot than
+ *     their node's state slot, in slot order
+ * @param draining whether the draining marker is set: {@code prune-state-diffs} did not finish
  */
 public record StateDiffVerificationReport(
     long nodeCount,
@@ -75,7 +80,9 @@ public record StateDiffVerificationReport(
     long anchorReconstructionMillis,
     Optional<String> anchorReconstructionError,
     Optional<List<Bytes32>> unretainedNodes,
-    List<NodeValueProblem> nodeValueProblems) {
+    List<NodeValueProblem> nodeValueProblems,
+    List<IndexProblem> indexProblems,
+    boolean draining) {
 
   @SuppressWarnings("MethodInputParametersMustBeFinal")
   public StateDiffVerificationReport {
@@ -87,6 +94,7 @@ public record StateDiffVerificationReport(
     corruptNodes = List.copyOf(corruptNodes);
     unretainedNodes = unretainedNodes.map(List::copyOf);
     nodeValueProblems = List.copyOf(nodeValueProblems);
+    indexProblems = List.copyOf(indexProblems);
   }
 
   /** Whether the anchor state was reconstructed and matched its recorded state root. */
@@ -106,6 +114,8 @@ public record StateDiffVerificationReport(
         || !nodesWithMissingParent.isEmpty()
         || !corruptNodes.isEmpty()
         || !nodeValueProblems.isEmpty()
+        || !indexProblems.isEmpty()
+        || draining
         || !anchorReconstructionOk();
   }
 
@@ -145,6 +155,23 @@ public record StateDiffVerificationReport(
       REFS_CHECKSUM_MISMATCH,
       /** The reference list is not the canonical list of the hashes its decodable payload holds. */
       REFS_DIFFER_FROM_PAYLOAD
+    }
+  }
+
+  /**
+   * An entry of the slot index that does not match the stored nodes.
+   *
+   * @param slot the entry's key, a state slot
+   * @param root the block root the entry names
+   * @param kind what is wrong
+   */
+  public record IndexProblem(UInt64 slot, Bytes32 root, IndexProblem.Kind kind) {
+
+    public enum Kind {
+      /** No node's metadata is stored under the root. */
+      NO_NODE,
+      /** The node's metadata decodes and records another state slot than the entry's key. */
+      SLOT_MISMATCH
     }
   }
 }

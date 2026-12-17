@@ -16,13 +16,18 @@ package tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff;
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkState;
 
+import com.google.common.collect.Sets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes;
@@ -33,6 +38,7 @@ import tech.pegasys.teku.infrastructure.statediff.TreeDiffCodec;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
+import tech.pegasys.teku.storage.server.kvstore.ColumnEntry;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag.ChainLink;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag.NodeReader;
@@ -56,6 +62,9 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffMe
  * must be closed without committing and this transaction discarded with it. That does not undo what
  * reading had already done: base cache hits and misses, reconstruction failures, and the base cache
  * entry of a stored node reconstructed as a diff base.
+ *
+ * <p>Finalization ({@link #onAnchorFinalized}) is delegated to a {@link FinalizedChainMaintenance},
+ * which reads and changes nodes only through this transaction.
  */
 public class StateDiffDagTransaction {
 
@@ -65,6 +74,7 @@ public class StateDiffDagTransaction {
   private final KvStoreCombinedDao dao;
   private final KvStoreCombinedDao.HotUpdater updater;
   private final NodeReader reader;
+  private final FinalizedChainMaintenance maintenance;
 
   /**
    * The nodes written (present) or deleted (empty) in this transaction by block root, with their
@@ -100,6 +110,7 @@ public class StateDiffDagTransaction {
 
   // Outcomes of this transaction, counted by publishAfterCommit
   private int deletedNodes;
+  private int anchorsCreatedLate;
 
   /** The supernode changes staged by {@link #flushToUpdater()}, counted after the commit. */
   private SupernodeChanges stagedSupernodeChanges = SupernodeChanges.NONE;
@@ -164,6 +175,7 @@ public class StateDiffDagTransaction {
             return loaded;
           }
         };
+    this.maintenance = new FinalizedChainMaintenance(dag, this);
   }
 
   /**
@@ -175,9 +187,13 @@ public class StateDiffDagTransaction {
    * level of its served epochs; its previous node is the first of {@code ancestorCheckpointRoots}
    * that has a node; its parent is the nearest node reached from the previous node (inclusive)
    * through parent pointers that is a snapshot or has a level at least as coarse. With {@code
-   * forceSnapshot}, at the coarsest level (a periodic snapshot, which bounds every reconstruction
-   * chain), without such a parent, or when the parent's state is from another milestone, the node
-   * is a snapshot.
+   * forceSnapshot}, at the coarsest level (a periodic snapshot), without such a parent, or when the
+   * parent's state is from another milestone, the node is a snapshot.
+   *
+   * <p>A node keeps the level of the epochs it was known to serve when it was first written. If a
+   * later block shows that it also serves empty epochs of a coarser level, the node of that level,
+   * a periodic snapshot included, is missing. Reconstruction stays correct, but chains can be
+   * longer until the next periodic snapshot.
    *
    * @param ancestorCheckpointRoots checkpoint block roots of the ancestors, nearest first
    */
@@ -248,6 +264,39 @@ public class StateDiffDagTransaction {
       final int level,
       final List<Bytes32> ancestorCheckpointRoots,
       final boolean forceSnapshot) {
+    writeNode(blockRoot, state, servedEpochs, level, ancestorCheckpointRoots, forceSnapshot, false);
+  }
+
+  /**
+   * Writes the node of {@code blockRoot} at {@code level}, unless it already exists, as {@link
+   * #writeNode(Bytes32, BeaconState, String, int, List, boolean)} does without forcing a snapshot,
+   * and writes it as a diff only on a parent whose chain loads by metadata down to its snapshot.
+   * The parent's chain is walked before its diff base is looked up, so a base served from the cache
+   * or from this transaction does not hide a broken link below it.
+   *
+   * @param servedEpochs the epochs the node serves, as {@code first..last}, for the logs only
+   * @throws StateDiffVerificationException when an earlier node's metadata cannot be decoded, a
+   *     link of the parent's chain is missing or cannot be decoded, or the diff base cannot be
+   *     reconstructed. Nothing of the attempt is in the transaction then
+   * @throws IllegalStateException when this transaction has deleted the node of {@code blockRoot}
+   */
+  void writeNodeOnLoadableChain(
+      final Bytes32 blockRoot,
+      final BeaconState state,
+      final String servedEpochs,
+      final int level,
+      final List<Bytes32> ancestorCheckpointRoots) {
+    writeNode(blockRoot, state, servedEpochs, level, ancestorCheckpointRoots, false, true);
+  }
+
+  private void writeNode(
+      final Bytes32 blockRoot,
+      final BeaconState state,
+      final String servedEpochs,
+      final int level,
+      final List<Bytes32> ancestorCheckpointRoots,
+      final boolean forceSnapshot,
+      final boolean requireLoadableParentChain) {
     checkOpen();
     // Before any work: the write could not be sent anyway
     checkState(
@@ -298,6 +347,10 @@ public class StateDiffDagTransaction {
       snapshotReason = Optional.empty();
     }
     final boolean snapshot = snapshotReason.isPresent();
+    if (!snapshot && requireLoadableParentChain) {
+      // Fails on a missing or undecodable link before anything is written
+      dag.loadChain(reader, parent.get().root());
+    }
 
     final TreeNode base =
         snapshot
@@ -351,6 +404,151 @@ public class StateDiffDagTransaction {
   }
 
   /**
+   * Moves the finalized anchor to {@code anchorRoot} and applies {@code retention}, by the rules of
+   * {@link FinalizedChainMaintenance#onAnchorFinalized}.
+   *
+   * @param anchorState written as the anchor's node when it has none
+   * @param anchorEpoch the epoch served by the anchor node when it has to be written
+   * @param finalizedAncestorRoots the anchor's ancestors finalized by this move, nearest first,
+   *     followed by the previous anchor
+   * @param retention the retention rule of the database's mode
+   * @throws DatabaseInconsistencyException when the stored nodes are too damaged to finalize on
+   */
+  public void onAnchorFinalized(
+      final Bytes32 anchorRoot,
+      final BeaconState anchorState,
+      final UInt64 anchorEpoch,
+      final List<Bytes32> finalizedAncestorRoots,
+      final FinalizedRetention retention) {
+    checkOpen();
+    maintenance.onAnchorFinalized(
+        anchorRoot, anchorState, anchorEpoch, finalizedAncestorRoots, retention);
+  }
+
+  /**
+   * Every stored node root with its encoded metadata, as this transaction would leave them. Decodes
+   * nothing.
+   */
+  Map<Bytes32, Bytes> scanNodes() {
+    final Map<Bytes32, Bytes> nodes = new LinkedHashMap<>();
+    try (final Stream<ColumnEntry<Bytes32, Bytes>> stored = dao.streamStateDiffNodeMeta()) {
+      stored.forEach(entry -> nodes.put(entry.getKey(), entry.getValue()));
+    }
+    changedNodes.forEach(
+        (blockRoot, values) ->
+            values.ifPresentOrElse(
+                written -> nodes.put(blockRoot, written.meta()), () -> nodes.remove(blockRoot)));
+    return nodes;
+  }
+
+  /**
+   * Puts the slot index entry of the node of {@code blockRoot}, under the slot of its state, never
+   * of its block. A root without metadata has no node and gets no entry.
+   *
+   * <p>Metadata that cannot be decoded stops the write. Leaving the node out of the index would not
+   * only leave its slot unserved: a read by slot takes the nearest entry at or below the slot, so
+   * reads would silently start from an older base.
+   *
+   * @return false when the root has no node
+   * @throws DatabaseInconsistencyException when the node's metadata cannot be decoded
+   */
+  public boolean indexFinalizedNode(final Bytes32 blockRoot) {
+    checkOpen();
+    final Optional<StateDiffNodeMeta> meta;
+    try {
+      meta = reader.getMeta(blockRoot);
+    } catch (final StateDiffVerificationException e) {
+      throw new DatabaseInconsistencyException(
+          "Cannot index the state diff node of finalized block "
+              + blockRoot
+              + " by slot: its metadata cannot be decoded ("
+              + e.getMessage()
+              + "), so its state slot is unknown and reads by slot would start from an older"
+              + " base. Run verify-state-diffs to inspect the database",
+          e);
+    }
+    meta.ifPresent(found -> updater.putStateDiffFinalizedNodeBySlot(found.stateSlot(), blockRoot));
+    return meta.isPresent();
+  }
+
+  /**
+   * Deletes the nodes of {@code blockRoots}, blocks deleted offline, outside a finalization, except
+   * those that a node staying in the store is reconstructed from: the anchor's node and the nodes
+   * of all other blocks stay, with their chains. A node kept for another one stays until the
+   * finalized retention or an offline drain deletes it. Then stages the supernode changes as {@link
+   * #flushToUpdater()} does.
+   *
+   * <p>A supernode whose count would reach zero is first looked for in the reference lists of the
+   * nodes that stay, so a count stored too low does not delete data they need. Only those
+   * supernodes are checked: a wrong count that stays above zero is left for {@code
+   * verify-state-diffs} to report. A node that stays and whose metadata cannot be decoded is not
+   * looked at, since its state cannot be rebuilt in any case.
+   *
+   * @param anchorRoot the root of the finalized checkpoint
+   * @throws StateDiffVerificationException when the anchor's chain cannot be loaded
+   * @throws DatabaseInconsistencyException as {@link #checkedReferences} and {@link
+   *     #flushToUpdater()} do, and when a node that stays references a supernode about to be
+   *     deleted, or has a reference list that does not check out
+   */
+  public void deleteNodesOfBlocksAndFlush(final Bytes32 anchorRoot, final Set<Bytes32> blockRoots) {
+    checkOpen();
+    final Map<Bytes32, Bytes> nodes = scanNodes();
+    final Set<Bytes32> retained =
+        dag.retainedRoots(nodes, anchorRoot, Sets.difference(nodes.keySet(), blockRoots));
+    for (final Bytes32 root : blockRoots) {
+      final Bytes encodedMeta = nodes.get(root);
+      if (encodedMeta != null && !retained.contains(root)) {
+        deleteNodeWithMeta(root, encodedMeta);
+        nodes.remove(root);
+      }
+    }
+    flushToUpdater(supernodes -> checkNotReferenced(supernodes, nodes));
+  }
+
+  /**
+   * Checks that no node of {@code remainingNodes}, given with their encoded metadata, references
+   * one of {@code supernodes}. Reads one reference list at a time, and none without supernodes.
+   */
+  private void checkNotReferenced(
+      final Set<Bytes32> supernodes, final Map<Bytes32, Bytes> remainingNodes) {
+    if (supernodes.isEmpty()) {
+      return;
+    }
+    for (final Map.Entry<Bytes32, Bytes> node : remainingNodes.entrySet()) {
+      final Bytes32 root = node.getKey();
+      final StateDiffNodeMeta meta;
+      try {
+        meta = NodeReader.decodeMeta(root, node.getValue());
+      } catch (final StateDiffVerificationException e) {
+        // Its state cannot be rebuilt in any case: it must not stop the recovery
+        continue;
+      }
+      final List<Bytes32> references;
+      try {
+        references = readReferences(root, meta);
+      } catch (final StateDiffVerificationException e) {
+        throw new DatabaseInconsistencyException(
+            "Cannot delete supernodes: whether the remaining state diff node "
+                + root
+                + " needs them is unknown, as "
+                + e.getMessage()
+                + ". Run verify-state-diffs to inspect the database",
+            e);
+      }
+      for (final Bytes32 hash : references) {
+        if (supernodes.contains(hash)) {
+          throw new DatabaseInconsistencyException(
+              "Cannot delete supernode "
+                  + hash
+                  + ": its reference count would reach zero but the remaining state diff node "
+                  + root
+                  + " still references it. Run verify-state-diffs to inspect the database");
+        }
+      }
+    }
+  }
+
+  /**
    * Deletes the node of {@code blockRoot} if it has one, that is if its metadata exists. Without
    * metadata nothing is read, released or deleted, even when a payload or a reference list is
    * stored under the root.
@@ -365,6 +563,39 @@ public class StateDiffDagTransaction {
     }
     deleteExistingNode(blockRoot);
     return true;
+  }
+
+  /**
+   * Deletes the stored node of {@code blockRoot} given its metadata {@code encodedMeta} as the
+   * caller has read it, so it is not read again.
+   *
+   * <p>The metadata must still be the stored one. A finalization passes what its own scan read; the
+   * offline drain passes what its scan read before earlier batches committed, which holds only
+   * because nothing else writes the database while it runs.
+   *
+   * @return whether a node was deleted: false when this transaction has deleted it already
+   * @throws DatabaseInconsistencyException as {@link #checkedReferences} does
+   */
+  boolean deleteNodeWithMeta(final Bytes32 blockRoot, final Bytes encodedMeta) {
+    checkOpen();
+    if (!memoizeMeta(blockRoot, encodedMeta)) {
+      return false;
+    }
+    deleteExistingNode(blockRoot);
+    return true;
+  }
+
+  /**
+   * Records {@code encodedMeta}, just read by the caller, as the committed metadata of {@code
+   * blockRoot}, unless this transaction has changed that node.
+   *
+   * @return whether the node exists as this transaction sees it
+   */
+  private boolean memoizeMeta(final Bytes32 blockRoot, final Bytes encodedMeta) {
+    if (!changedNodes.containsKey(blockRoot)) {
+      committedMeta.putIfAbsent(blockRoot, Optional.of(encodedMeta));
+    }
+    return hasNode(blockRoot);
   }
 
   /**
@@ -417,27 +648,36 @@ public class StateDiffDagTransaction {
     } catch (final StateDiffVerificationException e) {
       throw refuseDelete(blockRoot, "its metadata cannot be decoded (" + e.getMessage() + ")", e);
     }
-    final Optional<Bytes> refs = getRefs(blockRoot);
-    if (refs.isEmpty()) {
-      throw refuseDelete(blockRoot, "its reference list is missing", null);
+    try {
+      return readReferences(blockRoot, meta);
+    } catch (final StateDiffVerificationException e) {
+      throw refuseDelete(blockRoot, e.getMessage(), e);
     }
-    if (refs.get().size() % Bytes32.SIZE != 0) {
-      throw refuseDelete(
-          blockRoot,
+  }
+
+  /**
+   * The reference list of the node of {@code blockRoot}, checked against its metadata {@code meta}.
+   *
+   * @throws StateDiffVerificationException saying which check failed, when the list is missing,
+   *     malformed, not canonical, or fails the checksum of the metadata
+   */
+  private List<Bytes32> readReferences(final Bytes32 blockRoot, final StateDiffNodeMeta meta) {
+    final Bytes refs =
+        getRefs(blockRoot)
+            .orElseThrow(() -> new StateDiffVerificationException("its reference list is missing"));
+    if (refs.size() % Bytes32.SIZE != 0) {
+      throw new StateDiffVerificationException(
           "its reference list is malformed: "
-              + refs.get().size()
-              + " bytes, not a whole number of 32-byte hashes",
-          null);
+              + refs.size()
+              + " bytes, not a whole number of 32-byte hashes");
     }
-    if (StateDiffNodeRefs.checksum(refs.get()) != meta.refsChecksum()) {
-      throw refuseDelete(
-          blockRoot,
-          "its reference list fails the checksum of its metadata (checksum mismatch)",
-          null);
+    if (StateDiffNodeRefs.checksum(refs) != meta.refsChecksum()) {
+      throw new StateDiffVerificationException(
+          "its reference list fails the checksum of its metadata (checksum mismatch)");
     }
-    final List<Bytes32> hashes = StateDiffNodeRefs.hashes(refs.get());
+    final List<Bytes32> hashes = StateDiffNodeRefs.hashes(refs);
     if (!StateDiffNodeRefs.isCanonical(hashes)) {
-      throw refuseDelete(blockRoot, "its reference hashes are not strictly ascending", null);
+      throw new StateDiffVerificationException("its reference hashes are not strictly ascending");
     }
     return hashes;
   }
@@ -476,6 +716,30 @@ public class StateDiffDagTransaction {
    * @throws IllegalStateException when this transaction was flushed already
    */
   public void flushToUpdater() {
+    flushToUpdater(__ -> {});
+  }
+
+  /** During an offline drain, an undercount must not let a batch delete the anchor's data. */
+  void flushToUpdater(final Set<Bytes32> anchorSupernodes) {
+    flushToUpdater(
+        deletedSupernodes -> {
+          for (final Bytes32 hash : deletedSupernodes) {
+            if (anchorSupernodes.contains(hash)) {
+              throw new DatabaseInconsistencyException(
+                  "Cannot delete supernode "
+                      + hash
+                      + ": its reference count would reach zero but the"
+                      + " finalized anchor still needs it. Run verify-state-diffs");
+            }
+          }
+        });
+  }
+
+  /**
+   * @param deletionCheck given the supernodes whose count reaches zero before any change is staged,
+   *     throws when one of them must not be deleted
+   */
+  private void flushToUpdater(final Consumer<Set<Bytes32>> deletionCheck) {
     checkPhase(Phase.OPEN, "flush");
     // Until it succeeds the flush has failed: neither a retry nor a publication is allowed
     phase = Phase.FLUSH_FAILED;
@@ -485,7 +749,7 @@ public class StateDiffDagTransaction {
     final List<Runnable> writes = new ArrayList<>();
     final List<Integer> insertedBytes = new ArrayList<>();
     int incremented = 0;
-    int deleted = 0;
+    final Set<Bytes32> deletedSupernodes = new HashSet<>();
     for (final Map.Entry<Bytes32, Long> entry : refCountDeltas.entrySet()) {
       final Bytes32 hash = entry.getKey();
       final long delta = entry.getValue();
@@ -534,13 +798,15 @@ public class StateDiffDagTransaction {
       }
       if (newCount == 0) {
         writes.add(() -> updater.deleteStateSupernode(hash));
-        deleted++;
+        deletedSupernodes.add(hash);
       } else {
         writes.add(() -> updater.setStateSupernodeRefCount(hash, UInt64.valueOf(newCount)));
       }
     }
+    deletionCheck.accept(deletedSupernodes);
     writes.forEach(Runnable::run);
-    stagedSupernodeChanges = new SupernodeChanges(insertedBytes, incremented, deleted);
+    stagedSupernodeChanges =
+        new SupernodeChanges(insertedBytes, incremented, deletedSupernodes.size());
     phase = Phase.FLUSHED;
   }
 
@@ -566,6 +832,14 @@ public class StateDiffDagTransaction {
       metrics.onNodeDeleted();
     }
     writtenNodes.forEach(this::recordWritten);
+    for (int i = 0; i < anchorsCreatedLate; i++) {
+      metrics.onAnchorCreatedLate();
+    }
+  }
+
+  /** Counted on publication. */
+  void recordAnchorCreatedLate() {
+    anchorsCreatedLate++;
   }
 
   private void recordWritten(final Bytes32 blockRoot, final WrittenNode node) {

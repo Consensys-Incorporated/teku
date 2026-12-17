@@ -65,7 +65,9 @@ public class SpecConfigHezeTest {
                 "mainnet",
                 b ->
                     b.gloasBuilder(
-                        gb -> gb.builderRegistryLimit(gloasA.getBuilderRegistryLimit() + 4)))
+                        gb ->
+                            gb.maxBuildersPerWithdrawalsSweep(
+                                gloasA.getMaxBuildersPerWithdrawalsSweep() + 4)))
             .specConfig()
             .toVersionGloas()
             .orElseThrow();
