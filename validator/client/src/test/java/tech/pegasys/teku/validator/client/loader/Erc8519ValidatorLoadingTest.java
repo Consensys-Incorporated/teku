@@ -16,7 +16,10 @@ package tech.pegasys.teku.validator.client.loader;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
@@ -24,6 +27,7 @@ import static tech.pegasys.teku.infrastructure.async.SyncAsyncRunner.SYNC_RUNNER
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -55,7 +59,9 @@ import tech.pegasys.teku.validator.client.PqValidatorKeys;
 import tech.pegasys.teku.validator.client.Validator;
 import tech.pegasys.teku.validator.client.loader.ValidatorSource.ValidatorProvider;
 import tech.pegasys.teku.xmss.Xmss;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 import tech.pegasys.teku.xmss.XmssSecretKey;
+import tech.pegasys.teku.xmss.XmssSigningKey;
 
 /**
  * A validator from an ERC-8519 keystore, as eth2-val-tools {@code pq-keys} writes them for genesis
@@ -77,6 +83,7 @@ class Erc8519ValidatorLoadingTest {
   @TempDir Path keysDir;
   @TempDir Path cacheDir;
   @TempDir Path slashingProtectionDir;
+  @TempDir Path publishedDir;
 
   @Test
   void theToolsAccountSeedGivesItsXmssKey() {
@@ -176,6 +183,45 @@ class Erc8519ValidatorLoadingTest {
   }
 
   @Test
+  void loadsTheKeyOfTheKeystoresAccountFromThePublishedCaches() throws Exception {
+    final PqKeyRanges ranges = new PqKeyRanges(PqKeyRange.of(0, 2047), PqKeyRange.of(0, 15));
+    final List<Bytes> records = new ArrayList<>();
+    // Accounts 0 and 1 are other keys'
+    for (int account = 0; account < 2; account++) {
+      try (XmssSigningKey other =
+          PqDerivedKeys.buildXmssKey(dataStructureUtil.randomBytes32(), ranges)) {
+        records.add(other.cacheToBytes());
+      }
+    }
+    final Bytes xmssPublicKey;
+    try (XmssSigningKey key = PqDerivedKeys.buildXmssKey(seeds.xmssSeed(), ranges)) {
+      xmssPublicKey = key.getPublicKey().toBytes();
+      records.add(key.cacheToBytes());
+    }
+    final Path published = publishedDir.resolve("keys.xmss");
+    Files.write(published, Bytes.concatenate(records).toArrayUnsafe());
+    final PublishedXmssCaches caches = spy(new PublishedXmssCaches(published.toUri(), ranges));
+    writeKeystore(xmssPublicKey, "m/5326/3600/3151908/0/2");
+
+    final Validator validator =
+        loadValidator(
+            Optional.of(
+                new PqKeyFactory(
+                    spec,
+                    mock(SlashingProtector.class),
+                    new LocalXmssLeafCounters(
+                        SyncDataAccessor.create(slashingProtectionDir), slashingProtectionDir),
+                    cacheDir,
+                    SYNC_RUNNER,
+                    Optional.of(caches),
+                    ranges)));
+
+    verify(caches).load(eq(2L), any(), eq(XmssPublicKey.fromBytes(xmssPublicKey)));
+    assertThat(validator.getPqKeys().orElseThrow().xmssSigner().getPublicKey().toBytes())
+        .isEqualTo(xmssPublicKey);
+  }
+
+  @Test
   void refusesAKeystoreOffAPqNetwork() throws Exception {
     final Bytes xmssPublicKey = dataStructureUtil.randomBytes(40);
     writeKeystore(xmssPublicKey);
@@ -240,8 +286,12 @@ class Erc8519ValidatorLoadingTest {
         ranges);
   }
 
-  // As pq-keys writes them: 0x<pubkey>.json, and its password with a line ending
   private Path writeKeystore(final Bytes xmssPublicKey) throws Exception {
+    return writeKeystore(xmssPublicKey, "m/5326/3600/1/0/0");
+  }
+
+  // As pq-keys writes them: 0x<pubkey>.json, and its password with a line ending
+  private Path writeKeystore(final Bytes xmssPublicKey, final String path) throws Exception {
     final Path keystore = keysDir.resolve(xmssPublicKey.toHexString() + ".json");
     Files.writeString(
         keystore,
@@ -252,7 +302,7 @@ class Erc8519ValidatorLoadingTest {
                 64, 1, Pbkdf2PseudoRandomFunction.HMAC_SHA256, dataStructureUtil.randomBytes32()),
             dataStructureUtil.randomBytes(16),
             xmssPublicKey,
-            "m/5326/3600/1/0/0",
+            path,
             UUID.randomUUID(),
             ""),
         UTF_8);

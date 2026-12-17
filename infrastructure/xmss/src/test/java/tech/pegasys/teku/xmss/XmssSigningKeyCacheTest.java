@@ -93,6 +93,34 @@ class XmssSigningKeyCacheTest {
   }
 
   @Test
+  void cacheSizeIsTheSizeOfTheCache() {
+    final long bottomTree = XmssSigningKey.CACHE_BOTTOM_TREE_LEAVES;
+    final List<List<Long>> ranges =
+        List.of(
+            List.of(0L, 0L),
+            List.of(0L, bottomTree - 1),
+            List.of(0L, bottomTree),
+            List.of(bottomTree - 1, bottomTree),
+            List.of(5L, 3000L),
+            List.of(bottomTree, 4 * bottomTree - 1),
+            List.of(1000L, 1999L),
+            List.of(0L, 65535L),
+            List.of(0xFFFFFFFFL - 10, 0xFFFFFFFFL));
+    for (final List<Long> range : ranges) {
+      final UInt64 first = UInt64.valueOf(range.get(0));
+      final UInt64 last = UInt64.valueOf(range.get(1));
+      try (XmssSigningKey key = Xmss.loadSigningKey(SECRET_KEY, first, last)) {
+        assertThat(XmssSigningKey.cacheSize(first, last))
+            .describedAs("leaves %s:%s", first, last)
+            .isEqualTo(key.cacheToBytes().size());
+      }
+    }
+    // The 2^20 leaves of orb-devnet-0's keys, whose caches its devnet publishes (not built here)
+    assertThat(XmssSigningKey.cacheSize(UInt64.ZERO, UInt64.valueOf((1L << 20) - 1)))
+        .isEqualTo(20_488);
+  }
+
+  @Test
   void malformedCachesDoNotLoad() {
     final List<Bytes> malformed =
         List.of(

@@ -331,6 +331,50 @@ public class ValidatorOptionsTest extends AbstractBeaconNodeCommandTest {
   }
 
   @Test
+  public void xmssCacheUrl_shouldDefaultToNone() {
+    final ValidatorConfig config =
+        getTekuConfigurationFromArguments().validatorClient().getValidatorConfig();
+    assertThat(config.getPqXmssCacheUrl()).isEmpty();
+  }
+
+  private static final String PUBLISHED_CACHES =
+      "https://pq-keys.ethpandaops.io/public/v3/kurtosis/65536/04b1a557269e5e1b-3151908-validator.xmss";
+
+  @Test
+  public void xmssCacheUrl_shouldBeSetAsOtherClientsNameIt() {
+    final ValidatorConfig config =
+        getTekuConfigurationFromArguments("--xmss-cache-url", PUBLISHED_CACHES)
+            .validatorClient()
+            .getValidatorConfig();
+    assertThat(config.getPqXmssCacheUrl()).contains(URI.create(PUBLISHED_CACHES));
+  }
+
+  @Test
+  public void xmssCacheUrl_shouldBeSetAsEthereumPackageNamesItForTeku() {
+    final ValidatorConfig config =
+        getTekuConfigurationFromArguments("--Xvalidators-pq-xmss-cache-url", PUBLISHED_CACHES)
+            .validatorClient()
+            .getValidatorConfig();
+    assertThat(config.getPqXmssCacheUrl()).contains(URI.create(PUBLISHED_CACHES));
+  }
+
+  @Test
+  public void xmssCacheUrl_shouldAcceptALocalPath() {
+    final ValidatorConfig config =
+        getTekuConfigurationFromArguments("--xmss-cache-url=/keys/validator.xmss")
+            .validatorClient()
+            .getValidatorConfig();
+    assertThat(config.getPqXmssCacheUrl()).contains(URI.create("/keys/validator.xmss"));
+  }
+
+  @Test
+  public void xmssCacheUrl_shouldRejectAnInvalidUrl() {
+    final int result = beaconNodeCommand.parse(new String[] {"--xmss-cache-url=http://a b"});
+    assertThat(getCommandLineOutput()).contains("--xmss-cache-url has invalid syntax");
+    assertThat(result).isGreaterThan(0);
+  }
+
+  @Test
   public void vrfSlots_shouldRejectARangeThatEndsBeforeItStarts() {
     final int result = beaconNodeCommand.parse(new String[] {"--vrf-slots=10:9"});
     assertThat(getCommandLineOutput())

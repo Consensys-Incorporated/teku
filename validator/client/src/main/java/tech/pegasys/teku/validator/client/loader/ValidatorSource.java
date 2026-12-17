@@ -59,5 +59,14 @@ public interface ValidatorSource {
     default Optional<Bytes> getXmssPublicKey() {
       return Optional.empty();
     }
+
+    /**
+     * The ERC-8517 account of the validator's keys, which locates its key in the network's
+     * published key caches. Present for a validator loaded from an ERC-8519 keystore with a
+     * validator account path.
+     */
+    default Optional<Long> getPqAccount() {
+      return Optional.empty();
+    }
   }
 }

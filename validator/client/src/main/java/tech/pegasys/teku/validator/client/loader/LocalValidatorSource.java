@@ -41,6 +41,7 @@ import tech.pegasys.teku.bls.keystore.KeyStore;
 import tech.pegasys.teku.bls.keystore.KeyStoreLoader;
 import tech.pegasys.teku.bls.keystore.KeyStoreValidationException;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
+import tech.pegasys.teku.bls.keystore.pq.Erc8517;
 import tech.pegasys.teku.bls.keystore.pq.Erc8519Keystore;
 import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
@@ -393,6 +394,11 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
     @Override
     public Optional<Bytes> getXmssPublicKey() {
       return Optional.of(keystore.getPublicKey());
+    }
+
+    @Override
+    public Optional<Long> getPqAccount() {
+      return Erc8517.validatorAccountOfPath(keystore.getPath());
     }
 
     @Override

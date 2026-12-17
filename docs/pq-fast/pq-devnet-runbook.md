@@ -117,6 +117,13 @@ For a genesis built by eth-beacon-genesis (ethereum-package, egg), give `--valid
 
 The keystore's checksum is `sha256(dk[32:64] ‖ cipher message)`, as eth2-val-tools and Lodestar compute it.
 
+Building 2^20-leaf keys on a first start takes hours for a node of 1,000 validators (orb-devnet-0's Teku nodes took 1 to 3 hours). Give Teku the network's published key caches instead, with the hidden `--xmss-cache-url=<URL or path>` (also `--Xvalidators-pq-xmss-cache-url`), as ethereum-package's `xmss_cache_url` names them and Lighthouse and Lodestar load them:
+
+- the file holds one leanXMSS cache per account of the keys' mnemonic, in account order, each the size of a cache over `--xmss-leaves` (20,488 bytes for 2^20 leaves: 8 bytes, then 20 per bottom tree of 1,024 leaves);
+- a keystore's `path` (`m/5326/3600/<chain id>/0/<account>`) names its account, and Teku reads that record by an HTTP range request for its block of 64 accounts, which keys loading in parallel share (about 1.4 s a block from `pq-keys.ethpandaops.io`), or from a local file;
+- a record only loads for the keystore's seed and `pubkey` over `--xmss-leaves`, so the file needn't be trusted. When a record can't be read or isn't the key's, Teku builds the key instead and warns once (the rest at debug);
+- a key loaded from the file is saved to `pq-keys/<BLS key>.xmss-cache` as a built one is, so later starts don't fetch it again. Keys without an ERC-8519 keystore account are always built.
+
 FOCIL (EIP-7805) is declined for Hegotá, and Teku no longer has it: Heze has no configuration or preset of its own. Teku ignores FOCIL's keys (`INCLUSION_LIST_DUE_BPS`, `MAX_REQUEST_INCLUSION_LIST`, `MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS`, `MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST`, `INCLUSION_LIST_COMMITTEE_SIZE`, `EIP7805_FORK_*`) in a config that has them, and needs none, as eth-beacon-genesis writes none.
 
 Each XMSS signature uses a new leaf, starting one past the first leaf of the key's range, which signs the EIP-8483 proof of possession. The validator data directory holds:

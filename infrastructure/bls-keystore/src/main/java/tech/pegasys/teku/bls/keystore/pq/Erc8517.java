@@ -61,6 +61,11 @@ public final class Erc8517 {
   private static final Pattern EIP2334_SIGNING_KEY_PATH =
       Pattern.compile("m/12381/3600/(\\d+)/0/0");
 
+  // An ERC-8517 validator account path, m/5326/3600/<chain_id>/0/<account>
+  private static final Pattern VALIDATOR_ACCOUNT_PATH =
+      Pattern.compile(
+          "m/" + PQ_PURPOSE + "/" + COIN_TYPE + "/(\\d+)/" + ROLE_VALIDATOR + "/(\\d+)");
+
   private Erc8517() {}
 
   /**
@@ -155,6 +160,26 @@ public final class Erc8517 {
       return Optional.empty();
     }
     final long account = Long.parseLong(matcher.group(1));
+    return account < HARDENED_OFFSET ? Optional.of(account) : Optional.empty();
+  }
+
+  /**
+   * The account index of an ERC-8517 validator account path {@code
+   * m/5326/3600/<chain_id>/0/<account>}, as an ERC-8519 keystore names it. Empty for any other
+   * path, or a chain ID or account outside [0, 2^31).
+   */
+  public static Optional<Long> validatorAccountOfPath(final String path) {
+    if (path == null) {
+      return Optional.empty();
+    }
+    final Matcher matcher = VALIDATOR_ACCOUNT_PATH.matcher(path.trim());
+    if (!matcher.matches()
+        || matcher.group(1).length() > 10
+        || matcher.group(2).length() > 10
+        || Long.parseLong(matcher.group(1)) >= HARDENED_OFFSET) {
+      return Optional.empty();
+    }
+    final long account = Long.parseLong(matcher.group(2));
     return account < HARDENED_OFFSET ? Optional.of(account) : Optional.empty();
   }
 

@@ -15,13 +15,22 @@ package tech.pegasys.teku.validator.client.loader;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.infrastructure.async.SyncAsyncRunner.SYNC_RUNNER;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -45,8 +54,10 @@ import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.client.PqValidatorKeys;
 import tech.pegasys.teku.xmss.Vrf;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 import tech.pegasys.teku.xmss.XmssSignature;
 import tech.pegasys.teku.xmss.XmssSignatureVerifier;
+import tech.pegasys.teku.xmss.XmssSigningKey;
 
 /** A validator's PQ keys come from its BLS key, as the devnet's genesis derives them. */
 class PqKeyFactoryTest {
@@ -61,6 +72,7 @@ class PqKeyFactoryTest {
 
   @TempDir Path slashingProtectionDir;
   @TempDir Path cacheDir;
+  @TempDir Path publishedDir;
 
   @Test
   void givesKeysWhosePublicValuesGenesisRegistersAndThatSign() {
@@ -151,8 +163,106 @@ class PqKeyFactoryTest {
         .isTrue();
   }
 
+  @Test
+  void loadsTheXmssKeyFromThePublishedCachesOnItsFirstStartAndLocallyAfter() throws Exception {
+    final PublishedKeyFile published = publishKeyAt(1);
+    final PublishedXmssCaches caches =
+        spy(new PublishedXmssCaches(published.file().toUri(), PUBLISHED_RANGES));
+    final Optional<PqKeyFactory.PublishedKey> publishedKey =
+        Optional.of(new PqKeyFactory.PublishedKey(1, published.publicKey()));
+
+    final PqValidatorKeys first =
+        factory(PUBLISHED_RANGES, Optional.of(caches)).create(blsPublicKey, seeds, publishedKey);
+
+    assertThat(first.xmssSigner().getPublicKey()).isEqualTo(published.publicKey());
+    verify(caches).load(eq(1L), any(), eq(published.publicKey()));
+    // Saved locally, as a built key is
+    assertThat(Bytes.wrap(Files.readAllBytes(cacheFile())))
+        .isEqualTo(Bytes.concatenate(published.publicKey().toBytes(), published.record()));
+
+    final PqValidatorKeys second =
+        factory(PUBLISHED_RANGES, Optional.of(caches)).create(blsPublicKey, seeds, publishedKey);
+
+    assertThat(second.xmssSigner().getPublicKey()).isEqualTo(published.publicKey());
+    verify(caches, times(1)).load(anyLong(), any(), any());
+  }
+
+  @Test
+  void buildsTheXmssKeyWhenThePublishedCacheIsNotOfIt() throws Exception {
+    // The key is at account 1, but the keystore names account 0
+    final PublishedKeyFile published = publishKeyAt(1);
+    final PublishedXmssCaches caches =
+        spy(new PublishedXmssCaches(published.file().toUri(), PUBLISHED_RANGES));
+
+    final PqValidatorKeys keys =
+        factory(PUBLISHED_RANGES, Optional.of(caches))
+            .create(
+                blsPublicKey,
+                seeds,
+                Optional.of(new PqKeyFactory.PublishedKey(0, published.publicKey())));
+
+    verify(caches).load(eq(0L), any(), any());
+    assertThat(keys.xmssSigner().getPublicKey())
+        .isEqualTo(published.publicKey())
+        .isEqualTo(PqDerivedKeys.xmssPublicKey(seeds.xmssSeed(), PUBLISHED_RANGES));
+    assertThat(cacheFile()).exists();
+  }
+
+  @Test
+  void ignoresThePublishedCachesForAKeyWithoutAnAccount() throws Exception {
+    final PublishedKeyFile published = publishKeyAt(0);
+    final PublishedXmssCaches caches =
+        spy(new PublishedXmssCaches(published.file().toUri(), PUBLISHED_RANGES));
+
+    final PqValidatorKeys keys =
+        factory(PUBLISHED_RANGES, Optional.of(caches)).create(blsPublicKey, seeds);
+
+    verify(caches, never()).load(anyLong(), any(), any());
+    assertThat(keys.xmssSigner().getPublicKey()).isEqualTo(published.publicKey());
+  }
+
+  // Two bottom trees of leaves, so the keys are quick to build
+  private static final PqKeyRanges PUBLISHED_RANGES =
+      new PqKeyRanges(PqKeyRange.of(0, 2047), PqKeyRange.of(0, 1023));
+
+  private record PublishedKeyFile(Path file, XmssPublicKey publicKey, Bytes record) {}
+
+  /** A published caches file with this validator's key at {@code account}, another's before it. */
+  private PublishedKeyFile publishKeyAt(final int account) throws Exception {
+    final List<Bytes> records = new ArrayList<>();
+    for (int i = 0; i < account; i++) {
+      try (XmssSigningKey other =
+          PqDerivedKeys.buildXmssKey(dataStructureUtil.randomBytes32(), PUBLISHED_RANGES)) {
+        records.add(other.cacheToBytes());
+      }
+    }
+    final XmssPublicKey publicKey;
+    final Bytes record;
+    try (XmssSigningKey key = PqDerivedKeys.buildXmssKey(seeds.xmssSeed(), PUBLISHED_RANGES)) {
+      publicKey = key.getPublicKey();
+      record = key.cacheToBytes();
+    }
+    records.add(record);
+    final Path file = publishedDir.resolve("keys.xmss");
+    Files.write(file, Bytes.concatenate(records).toArrayUnsafe());
+    return new PublishedKeyFile(file, publicKey, record);
+  }
+
   private PqKeyFactory factory() {
     return factory(PqKeyRanges.DEFAULT);
+  }
+
+  private PqKeyFactory factory(
+      final PqKeyRanges ranges, final Optional<PublishedXmssCaches> publishedCaches) {
+    return new PqKeyFactory(
+        spec,
+        slashingProtector,
+        new LocalXmssLeafCounters(
+            SyncDataAccessor.create(slashingProtectionDir), slashingProtectionDir),
+        cacheDir,
+        SYNC_RUNNER,
+        publishedCaches,
+        ranges);
   }
 
   private PqKeyFactory factory(final PqKeyRanges ranges) {
