@@ -85,7 +85,7 @@ public class FetchExecutionPayloadTaskTest extends AbstractFetchTaskTest {
   }
 
   @Test
-  public void run_failAndRetryWithNoNewPeers() {
+  public void run_failAndRetryWithSamePeerWhenNoNewPeers() {
     final SignedExecutionPayloadEnvelope executionPayload =
         dataStructureUtil.randomSignedExecutionPayloadEnvelope(10);
     final Bytes32 beaconBlockRoot = executionPayload.getBeaconBlockRoot();
@@ -108,10 +108,10 @@ public class FetchExecutionPayloadTaskTest extends AbstractFetchTaskTest {
     final SafeFuture<FetchResult<SignedExecutionPayloadEnvelope>> result2 = task.run();
     assertThat(result).isDone();
     final FetchResult<SignedExecutionPayloadEnvelope> fetchResult2 = result2.getNow(null);
-    assertThat(fetchResult2.getPeer()).isEmpty();
+    assertThat(fetchResult2.getPeer()).hasValue(peer);
     assertThat(fetchResult2.isSuccessful()).isFalse();
-    assertThat(fetchResult2.getStatus()).isEqualTo(Status.NO_AVAILABLE_PEERS);
-    assertThat(task.getNumberOfRetries()).isEqualTo(0);
+    assertThat(fetchResult2.getStatus()).isEqualTo(Status.FETCH_FAILED);
+    assertThat(task.getNumberOfRetries()).isEqualTo(1);
   }
 
   @Test

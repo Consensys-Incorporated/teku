@@ -13,10 +13,9 @@
 
 package tech.pegasys.teku.beacon.sync.fetch;
 
-import java.util.Collections;
 import java.util.Comparator;
+import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -36,7 +35,8 @@ public abstract class AbstractFetchTask<K, T> {
       Comparator.comparingDouble(p -> Math.random());
 
   private final AtomicInteger numberOfRuns = new AtomicInteger(0);
-  private final Set<NodeId> queriedPeers = Collections.newSetFromMap(new ConcurrentHashMap<>());
+  // The last run in which each peer was asked, starting from 1
+  private final Map<NodeId, Integer> lastRunByPeer = new ConcurrentHashMap<>();
   private final AtomicBoolean cancelled = new AtomicBoolean(false);
 
   private final P2PNetwork<Eth2Peer> eth2Network;
@@ -56,18 +56,15 @@ public abstract class AbstractFetchTask<K, T> {
     cancelled.set(true);
   }
 
-  protected void trackQueriedPeer(final Eth2Peer peer) {
-    queriedPeers.add(peer.getId());
-  }
-
   protected boolean isCancelled() {
     return cancelled.get();
   }
 
   /**
-   * Uses a preferred {@link Eth2Peer} or selects a random one from the network and gets a result
-   * using the {@link #fetch(Eth2Peer)} implementation. It also tracks the number of runs and the
-   * already queried peers.
+   * Uses a preferred {@link Eth2Peer} on the first run or selects a random one from the network and
+   * gets a result using the {@link #fetch(Eth2Peer)} implementation. Peers which haven't been asked
+   * yet go first. Once all of them have been asked, they are asked again, starting from the one
+   * asked the longest ago, because a peer may have received the object since.
    */
   public SafeFuture<FetchResult<T>> run() {
     if (isCancelled()) {
@@ -81,8 +78,7 @@ public abstract class AbstractFetchTask<K, T> {
     }
     final Eth2Peer peer = maybePeer.get();
 
-    numberOfRuns.incrementAndGet();
-    trackQueriedPeer(peer);
+    lastRunByPeer.put(peer.getId(), numberOfRuns.incrementAndGet());
 
     return fetch(peer);
   }
@@ -92,19 +88,19 @@ public abstract class AbstractFetchTask<K, T> {
   abstract SafeFuture<FetchResult<T>> fetch(final Eth2Peer peer);
 
   private Optional<Eth2Peer> findPeer() {
-    return preferredPeer.filter(this::peerIsNotQueried).or(this::findRandomPeer);
+    return preferredPeer.filter(__ -> numberOfRuns.get() == 0).or(this::findRandomPeer);
   }
 
   private Optional<Eth2Peer> findRandomPeer() {
     return eth2Network
         .streamPeers()
-        .filter(this::peerIsNotQueried)
         .min(
-            Comparator.comparingInt(Eth2Peer::getOutstandingRequests)
+            Comparator.comparingInt(this::getLastRun)
+                .thenComparingInt(Eth2Peer::getOutstandingRequests)
                 .thenComparing(SHUFFLING_COMPARATOR));
   }
 
-  private boolean peerIsNotQueried(final Eth2Peer peer) {
-    return !queriedPeers.contains(peer.getId());
+  private int getLastRun(final Eth2Peer peer) {
+    return lastRunByPeer.getOrDefault(peer.getId(), 0);
   }
 }

@@ -62,7 +62,7 @@ public class FetchBlobSidecarTaskTest extends AbstractFetchTaskTest {
   }
 
   @Test
-  public void run_failAndRetryWithNoNewPeers() {
+  public void run_failAndRetryWithSamePeerWhenNoNewPeers() {
     final BlobSidecar blobSidecar = dataStructureUtil.randomBlobSidecar();
     final BlobIdentifier blobIdentifier =
         new BlobIdentifier(blobSidecar.getBlockRoot(), blobSidecar.getIndex());
@@ -84,10 +84,10 @@ public class FetchBlobSidecarTaskTest extends AbstractFetchTaskTest {
     final SafeFuture<FetchResult<BlobSidecar>> result2 = task.run();
     assertThat(result).isDone();
     final FetchResult<BlobSidecar> fetchResult2 = result2.getNow(null);
-    assertThat(fetchResult2.getPeer()).isEmpty();
+    assertThat(fetchResult2.getPeer()).hasValue(peer);
     assertThat(fetchResult2.isSuccessful()).isFalse();
-    assertThat(fetchResult2.getStatus()).isEqualTo(Status.NO_AVAILABLE_PEERS);
-    assertThat(task.getNumberOfRetries()).isEqualTo(0);
+    assertThat(fetchResult2.getStatus()).isEqualTo(Status.FETCH_FAILED);
+    assertThat(task.getNumberOfRetries()).isEqualTo(1);
   }
 
   @Test

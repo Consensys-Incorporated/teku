@@ -111,7 +111,7 @@ public class FetchBlockTaskTest extends AbstractFetchTaskTest {
   }
 
   @Test
-  public void run_failAndRetryWithNoNewPeers() {
+  public void run_failAndRetryWithSamePeerWhenNoNewPeers() {
     final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(10);
     final Bytes32 blockRoot = block.getMessage().hashTreeRoot();
     final FetchBlockTask task = new FetchBlockTask(eth2P2PNetwork, blockRoot);
@@ -132,10 +132,10 @@ public class FetchBlockTaskTest extends AbstractFetchTaskTest {
     final SafeFuture<FetchResult<SignedBeaconBlock>> result2 = task.run();
     assertThat(result).isDone();
     final FetchResult<SignedBeaconBlock> fetchResult2 = result2.getNow(null);
-    assertThat(fetchResult2.getPeer()).isEmpty();
+    assertThat(fetchResult2.getPeer()).hasValue(peer);
     assertThat(fetchResult2.isSuccessful()).isFalse();
-    assertThat(fetchResult2.getStatus()).isEqualTo(Status.NO_AVAILABLE_PEERS);
-    assertThat(task.getNumberOfRetries()).isEqualTo(0);
+    assertThat(fetchResult2.getStatus()).isEqualTo(Status.FETCH_FAILED);
+    assertThat(task.getNumberOfRetries()).isEqualTo(1);
   }
 
   @Test
@@ -253,6 +253,56 @@ public class FetchBlockTaskTest extends AbstractFetchTaskTest {
   }
 
   @Test
+  public void run_asksPeersNotAskedYetFirstThenTheOneAskedTheLongestAgo() {
+    final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
+    final FetchBlockTask task = new FetchBlockTask(eth2P2PNetwork, blockRoot);
+    final Eth2Peer peer1 = registerNewPeerWithoutBlock(1, blockRoot);
+    final Eth2Peer peer2 = registerNewPeerWithoutBlock(2, blockRoot);
+    when(peer2.getOutstandingRequests()).thenReturn(1);
+
+    assertThat(runAndGetPeer(task)).hasValue(peer1);
+    // the busier peer goes first when it hasn't been asked yet
+    assertThat(runAndGetPeer(task)).hasValue(peer2);
+    assertThat(runAndGetPeer(task)).hasValue(peer1);
+
+    // a new peer goes before the ones already asked
+    final Eth2Peer peer3 = registerNewPeerWithoutBlock(3, blockRoot);
+    when(peer3.getOutstandingRequests()).thenReturn(2);
+    assertThat(runAndGetPeer(task)).hasValue(peer3);
+
+    assertThat(runAndGetPeer(task)).hasValue(peer2);
+    assertThat(runAndGetPeer(task)).hasValue(peer1);
+    assertThat(runAndGetPeer(task)).hasValue(peer3);
+    assertThat(task.getNumberOfRetries()).isEqualTo(6);
+  }
+
+  @Test
+  public void run_fetchesFromPeerWhichReceivedTheBlockAfterItWasAsked() {
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(10);
+    final FetchBlockTask task = new FetchBlockTask(eth2P2PNetwork, block.getRoot());
+    final Eth2Peer peer = registerNewPeer(1);
+    when(peer.requestBlockByRoot(block.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(block)));
+
+    assertThat(task.run().getNow(null).getStatus()).isEqualTo(Status.FETCH_FAILED);
+    assertThat(task.run().getNow(null).getResult()).hasValue(block);
+  }
+
+  @Test
+  public void run_doesNotAskPreferredPeerAgainWhenItIsNotConnected() {
+    final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
+    final Eth2Peer preferredPeer = createNewPeer(1);
+    when(preferredPeer.requestBlockByRoot(blockRoot))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+    final FetchBlockTask task =
+        new FetchBlockTask(eth2P2PNetwork, Optional.of(preferredPeer), blockRoot);
+
+    assertThat(runAndGetPeer(task)).hasValue(preferredPeer);
+    assertThat(task.run().getNow(null).getStatus()).isEqualTo(Status.NO_AVAILABLE_PEERS);
+  }
+
+  @Test
   public void cancel() {
     final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(10);
     final Bytes32 blockRoot = block.getMessage().hashTreeRoot();
@@ -269,5 +319,16 @@ public class FetchBlockTaskTest extends AbstractFetchTaskTest {
     assertThat(fetchResult.getPeer()).isEmpty();
     assertThat(fetchResult.isSuccessful()).isFalse();
     assertThat(fetchResult.getStatus()).isEqualTo(Status.CANCELLED);
+  }
+
+  private Eth2Peer registerNewPeerWithoutBlock(final int id, final Bytes32 blockRoot) {
+    final Eth2Peer peer = registerNewPeer(id);
+    when(peer.requestBlockByRoot(blockRoot))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+    return peer;
+  }
+
+  private Optional<Eth2Peer> runAndGetPeer(final FetchBlockTask task) {
+    return task.run().getNow(null).getPeer();
   }
 }
