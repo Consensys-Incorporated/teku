@@ -17,20 +17,23 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 import com.google.common.io.Resources;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.apache.tuweni.bytes.Bytes48;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,6 +44,7 @@ import tech.pegasys.teku.ethereum.signingrecord.ValidatorSigningRecord;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.service.serviceutils.layout.DataDirLayout;
 import tech.pegasys.teku.service.serviceutils.layout.SimpleDataDirLayout;
@@ -48,9 +52,12 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.signatures.SlashingProtector;
 import tech.pegasys.teku.validator.api.InteropConfig;
+import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.api.ValidatorConfig;
 import tech.pegasys.teku.validator.api.ValidatorTimingChannel;
+import tech.pegasys.teku.validator.beaconnode.GenesisDataProvider;
 import tech.pegasys.teku.validator.client.doppelganger.DoppelgangerDetector;
+import tech.pegasys.teku.validator.client.doppelganger.DoppelgangerDetector.DetectionResult;
 import tech.pegasys.teku.validator.client.loader.PublicKeyLoader;
 import tech.pegasys.teku.validator.client.loader.SlashingProtectionLogger;
 import tech.pegasys.teku.validator.client.loader.ValidatorLoader;
@@ -65,9 +72,18 @@ class OwnedKeyManagerPendingImportTest {
 
   private final Spec spec = TestSpecFactory.createMinimalPhase0();
   private final HttpClient httpClient = mock(HttpClient.class);
-  private final DoppelgangerDetector doppelgangerDetector = mock(DoppelgangerDetector.class);
+  private final DoppelgangerDetector doppelgangerDetector =
+      spy(
+          new DoppelgangerDetector(
+              new StubAsyncRunner(),
+              mock(ValidatorApiChannel.class),
+              spec,
+              StubTimeProvider.withTimeInSeconds(0),
+              mock(GenesisDataProvider.class),
+              Duration.ofSeconds(12),
+              2));
   private final SlashingRiskAction doppelgangerDetectionAction = mock(SlashingRiskAction.class);
-  private final SafeFuture<Map<UInt64, BLSPublicKey>> detection = new SafeFuture<>();
+  private final SafeFuture<DetectionResult> detection = new SafeFuture<>();
 
   @TempDir Path tempDir;
 
@@ -109,7 +125,7 @@ class OwnedKeyManagerPendingImportTest {
     slashingProtectionPath = ValidatorClientService.getSlashingProtectionPath(dataDirLayout);
     Files.createDirectories(slashingProtectionPath);
 
-    when(doppelgangerDetector.performDoppelgangerDetection(any())).thenReturn(detection);
+    doReturn(detection).when(doppelgangerDetector).checkKeyManagerImport(any());
   }
 
   @Test
@@ -123,7 +139,7 @@ class OwnedKeyManagerPendingImportTest {
     assertThat(deleted.getData().getFirst().getStatus()).isEqualTo(DeletionStatus.DELETED);
     assertThat(deleted.getSlashingProtection()).contains(publicKey.toString());
 
-    detection.complete(Map.of());
+    detection.complete(cleared());
 
     assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isFalse();
     assertThat(keystoreFile).doesNotExist();
@@ -137,7 +153,7 @@ class OwnedKeyManagerPendingImportTest {
         keyManager.deleteValidators(List.of(publicKey), slashingProtectionPath);
     assertThat(deleted.getData().getFirst().getStatus()).isEqualTo(DeletionStatus.DELETED);
 
-    detection.complete(Map.of());
+    detection.complete(cleared());
 
     assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isFalse();
     assertThat(keystoreFile).doesNotExist();
@@ -158,9 +174,11 @@ class OwnedKeyManagerPendingImportTest {
   void shouldActivateKeyAfterDoppelgangerDetectionWhenNotDeleted() {
     importKeystore();
 
-    detection.complete(Map.of());
+    detection.complete(cleared());
 
-    assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isTrue();
+    assertThat(validatorLoader.getOwnedValidators().getValidator(publicKey))
+        .hasValueSatisfying(
+            validator -> assertThat(doppelgangerDetector.isCleared(validator)).isTrue());
     assertThat(keystoreFile).exists();
   }
 
@@ -168,9 +186,9 @@ class OwnedKeyManagerPendingImportTest {
   void shouldReportDuplicateWhenImportingKeyPendingDoppelgangerDetection() {
     assertThat(importKeystore().getImportStatus()).isEqualTo(ImportStatus.IMPORTED);
     assertThat(importKeystore().getImportStatus()).isEqualTo(ImportStatus.DUPLICATE);
-    verify(doppelgangerDetector, times(1)).performDoppelgangerDetection(any());
+    verify(doppelgangerDetector, times(1)).checkKeyManagerImport(any());
 
-    detection.complete(Map.of());
+    detection.complete(cleared());
 
     assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isTrue();
   }
@@ -182,45 +200,41 @@ class OwnedKeyManagerPendingImportTest {
     assertThat(importKeystore("wrong password").getImportStatus())
         .isEqualTo(ImportStatus.DUPLICATE);
 
-    detection.complete(Map.of());
+    detection.complete(cleared());
 
     assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isTrue();
   }
 
   @Test
   void shouldWaitForNewDetectionWhenKeyImportedAgainAfterPendingImportDeleted() {
-    final SafeFuture<Map<UInt64, BLSPublicKey>> secondDetection = new SafeFuture<>();
-    when(doppelgangerDetector.performDoppelgangerDetection(any()))
-        .thenReturn(detection)
-        .thenReturn(secondDetection);
+    final SafeFuture<DetectionResult> secondDetection = new SafeFuture<>();
+    doReturn(detection, secondDetection).when(doppelgangerDetector).checkKeyManagerImport(any());
     importKeystore();
     keyManager.deleteValidators(List.of(publicKey), slashingProtectionPath);
     assertThat(importKeystore().getImportStatus()).isEqualTo(ImportStatus.IMPORTED);
 
     // the detection for the deleted import must not activate the new import early
-    detection.complete(Map.of());
+    detection.complete(cleared());
     assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isFalse();
     assertThat(keystoreFile).doesNotExist();
 
-    secondDetection.complete(Map.of());
+    secondDetection.complete(cleared());
     assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isTrue();
   }
 
   @Test
   void shouldIgnoreDoppelgangerFromDetectionOfDeletedImportWhenKeyImportedAgain() {
-    final SafeFuture<Map<UInt64, BLSPublicKey>> secondDetection = new SafeFuture<>();
-    when(doppelgangerDetector.performDoppelgangerDetection(any()))
-        .thenReturn(detection)
-        .thenReturn(secondDetection);
+    final SafeFuture<DetectionResult> secondDetection = new SafeFuture<>();
+    doReturn(detection, secondDetection).when(doppelgangerDetector).checkKeyManagerImport(any());
     importKeystore();
     keyManager.deleteValidators(List.of(publicKey), slashingProtectionPath);
     importKeystore();
 
-    detection.complete(Map.of(UInt64.ONE, publicKey));
+    detection.complete(new DetectionResult(Set.of(), Set.of(publicKey)));
     verify(doppelgangerDetectionAction, never()).perform(anyList());
     assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isFalse();
 
-    secondDetection.complete(Map.of());
+    secondDetection.complete(cleared());
     assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isTrue();
   }
 
@@ -229,7 +243,7 @@ class OwnedKeyManagerPendingImportTest {
     importKeystore();
     keyManager.deleteValidators(List.of(publicKey), slashingProtectionPath);
 
-    detection.complete(Map.of(UInt64.ONE, publicKey));
+    detection.complete(new DetectionResult(Set.of(), Set.of(publicKey)));
 
     verify(doppelgangerDetectionAction, never()).perform(anyList());
     assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isFalse();
@@ -239,7 +253,7 @@ class OwnedKeyManagerPendingImportTest {
   void shouldPerformDoppelgangerActionAndNotActivatePendingDoppelganger() {
     importKeystore();
 
-    detection.complete(Map.of(UInt64.ONE, publicKey));
+    detection.complete(new DetectionResult(Set.of(), Set.of(publicKey)));
 
     verify(doppelgangerDetectionAction).perform(List.of(publicKey));
     assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isFalse();
@@ -257,23 +271,43 @@ class OwnedKeyManagerPendingImportTest {
                     Optional.of(doppelgangerDetector),
                     doppelgangerDetectionAction))
         .isInstanceOf(RuntimeException.class);
-    verify(doppelgangerDetector, never()).performDoppelgangerDetection(any());
+    verify(doppelgangerDetector, never()).checkKeyManagerImport(any());
 
     assertThat(importKeystore().getImportStatus()).isEqualTo(ImportStatus.IMPORTED);
-    detection.complete(Map.of());
+    detection.complete(cleared());
     assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isTrue();
   }
 
   @Test
   void shouldNotLeaveKeyPendingWhenDoppelgangerDetectionCannotBeStarted() {
-    when(doppelgangerDetector.performDoppelgangerDetection(any()))
-        .thenThrow(new IllegalStateException("oops"))
-        .thenReturn(detection);
+    doThrow(new IllegalStateException("oops"))
+        .doReturn(detection)
+        .when(doppelgangerDetector)
+        .checkKeyManagerImport(any());
     assertThatThrownBy(this::importKeystore).isInstanceOf(IllegalStateException.class);
 
     assertThat(importKeystore().getImportStatus()).isEqualTo(ImportStatus.IMPORTED);
-    detection.complete(Map.of());
+    detection.complete(cleared());
     assertThat(validatorLoader.getOwnedValidators().hasValidator(publicKey)).isTrue();
+  }
+
+  @Test
+  void shouldPersistUnresolvedImportWithoutMakingItEligibleForDuties() {
+    importKeystore();
+    detection.complete(new DetectionResult(Set.of(), Set.of()));
+
+    assertThat(keystoreFile).exists();
+    assertThat(importKeystore().getImportStatus()).isEqualTo(ImportStatus.DUPLICATE);
+    assertThat(
+            validatorLoader
+                .getOwnedValidators()
+                .filteredView(doppelgangerDetector::isCleared)
+                .getValidator(publicKey))
+        .isEmpty();
+  }
+
+  private DetectionResult cleared() {
+    return new DetectionResult(Set.of(publicKey), Set.of());
   }
 
   private PostKeyResult importKeystore() {

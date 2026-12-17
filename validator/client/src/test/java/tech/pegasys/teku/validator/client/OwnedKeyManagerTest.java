@@ -18,6 +18,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -43,8 +44,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.apache.commons.io.IOUtils;
 import org.apache.tuweni.bytes.Bytes;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tech.pegasys.infrastructure.logging.LogCaptor;
@@ -54,12 +57,12 @@ import tech.pegasys.teku.bls.BLSTestUtil;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
 import tech.pegasys.teku.data.SlashingProtectionIncrementalExporter;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
-import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.signatures.Signer;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.api.ValidatorTimingChannel;
 import tech.pegasys.teku.validator.client.doppelganger.DoppelgangerDetector;
+import tech.pegasys.teku.validator.client.doppelganger.DoppelgangerDetector.DetectionResult;
 import tech.pegasys.teku.validator.client.loader.OwnedValidators;
 import tech.pegasys.teku.validator.client.loader.ValidatorLoader;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.DeleteKeyResult;
@@ -96,6 +99,19 @@ class OwnedKeyManagerTest {
               "0x9612d7a727c9d0a22e185a1c768478dfe919cada9266988cb32359c11f2b7b27f4ae4040902382ae2910c15e2b420d07"));
 
   private final LogCaptor logCaptor = LogCaptor.forClass(OwnedKeyManager.class);
+
+  @BeforeEach
+  void setUp() {
+    when(validatorLoader.getOwnedValidators()).thenReturn(ownedValidators);
+    doAnswer(
+            invocation -> {
+              final Supplier<?> install = invocation.getArgument(3);
+              assertThat(install.get()).isNotNull();
+              return null;
+            })
+        .when(doppelgangerDetector)
+        .addImportedValidator(any(), any(), anyBoolean(), any());
+  }
 
   @Test
   void shouldReturnNotFoundIfSlashingProtectionNotFound() {
@@ -311,9 +327,6 @@ class OwnedKeyManagerTest {
     when(validatorLoader.loadLocalMutableValidator(
             eq(doppelgangerKeyStoreData), eq(doppelgangerPassword), any(), anyBoolean()))
         .thenReturn(doppelgangerImportResult);
-    when(validatorLoader.addValidator(
-            eq(doppelgangerKeyStoreData), eq(doppelgangerPassword), eq(doppelgangerPublicKey)))
-        .thenReturn(doppelgangerImportResult);
     when(validatorLoader.loadLocalMutableValidator(
             any(), eq(doppelgangerPassword), any(), eq(false)))
         .thenReturn(doppelgangerImportResult);
@@ -326,16 +339,15 @@ class OwnedKeyManagerTest {
     when(validatorLoader.loadLocalMutableValidator(
             eq(validatorKeyStoreData), eq(validatorPassword), any(), anyBoolean()))
         .thenReturn(validatorImportResult);
-    when(validatorLoader.addValidator(
-            eq(validatorKeyStoreData), eq(validatorPassword), eq(validatorPublicKey)))
+    when(validatorLoader.addValidator(validatorKeyStoreData, validatorPassword, validatorPublicKey))
         .thenReturn(validatorImportResult);
     when(validatorLoader.loadLocalMutableValidator(any(), eq(validatorPassword), any(), eq(false)))
         .thenReturn(validatorImportResult);
 
-    when(doppelgangerDetector.performDoppelgangerDetection(any()))
+    when(doppelgangerDetector.checkKeyManagerImport(any()))
         .thenReturn(
             SafeFuture.completedFuture(
-                Map.ofEntries(Map.entry(UInt64.valueOf(5), doppelgangerPublicKey))));
+                new DetectionResult(Set.of(validatorPublicKey), Set.of(doppelgangerPublicKey))));
 
     final Validator doppelganger = mock(Validator.class);
     when(doppelganger.getPublicKey()).thenReturn(doppelgangerPublicKey);
@@ -355,23 +367,20 @@ class OwnedKeyManagerTest {
         Optional.empty(),
         Optional.of(doppelgangerDetector),
         doppelgangerDetectionAction);
-    verify(validatorLoader, never()).addExternalValidator(any(), any());
-    verify(validatorLoader, never())
-        .addValidator(doppelgangerKeyStoreData, doppelgangerPassword, doppelgangerPublicKey);
-    verify(validatorLoader, times(1))
-        .addValidator(validatorKeyStoreData, validatorPassword, validatorPublicKey);
     verify(channel, times(1)).onValidatorsAdded();
     verify(doppelgangerDetector)
-        .performDoppelgangerDetection(Set.of(validatorPublicKey, doppelgangerPublicKey));
+        .checkKeyManagerImport(Set.of(validatorPublicKey, doppelgangerPublicKey));
+    verify(doppelgangerDetector)
+        .addImportedValidator(
+            eq(validatorPublicKey), eq(doppelgangerDetectionAction), eq(true), any());
     verify(doppelgangerDetectionAction).perform(List.of(doppelgangerPublicKey));
     verify(validatorLoader, times(1))
         .addValidator(validatorKeyStoreData, validatorPassword, validatorPublicKey);
-    verify(validatorLoader, never())
-        .addValidator(doppelgangerKeyStoreData, doppelgangerPassword, doppelgangerPublicKey);
+    verify(validatorLoader, never()).addValidator(any(), any(), eq(doppelgangerPublicKey));
   }
 
   @Test
-  void shouldAddLocalKeysWhenDoppelgangerDetectionException()
+  void shouldAddLocalKeysWithoutClearanceWhenDoppelgangerDetectionFails()
       throws IOException, URISyntaxException {
     final String data = getKeystore("pbkdf2TestVector.json");
     final String doppelgangerPassword = "doppelgangerPassword";
@@ -384,9 +393,9 @@ class OwnedKeyManagerTest {
     when(validatorLoader.loadLocalMutableValidator(any(), any(), any(), anyBoolean()))
         .thenReturn(doppelgangerImportResult);
     when(validatorLoader.addValidator(
-            eq(doppelgangerKeyStoreData), eq(doppelgangerPassword), eq(doppelgangerPublicKey)))
+            doppelgangerKeyStoreData, doppelgangerPassword, doppelgangerPublicKey))
         .thenReturn(doppelgangerImportResult);
-    when(doppelgangerDetector.performDoppelgangerDetection(any()))
+    when(doppelgangerDetector.checkKeyManagerImport(any()))
         .thenReturn(SafeFuture.failedFuture(new Exception("Doppelganger Detection Exception")));
 
     keyManager.importValidators(
@@ -397,16 +406,18 @@ class OwnedKeyManagerTest {
         doppelgangerDetectionAction);
 
     verify(channel).onValidatorsAdded();
-    verify(validatorLoader, times(1))
-        .addValidator(any(), eq(doppelgangerPassword), eq(doppelgangerPublicKey));
-    verify(doppelgangerDetector).performDoppelgangerDetection(Set.of(doppelgangerPublicKey));
+    verify(validatorLoader)
+        .addValidator(doppelgangerKeyStoreData, doppelgangerPassword, doppelgangerPublicKey);
+    verify(doppelgangerDetector).checkKeyManagerImport(Set.of(doppelgangerPublicKey));
+    verify(doppelgangerDetector)
+        .addImportedValidator(
+            eq(doppelgangerPublicKey), eq(doppelgangerDetectionAction), eq(false), any());
     verify(doppelgangerDetectionAction, never()).perform(anyList());
     logCaptor.assertErrorLog(
         String.format(
-            "Failed to perform doppelganger detection for public keys %s",
+            "Doppelganger detection: Could not complete the Key Manager import check or load all imported keys: %s."
+                + " Keys saved without clearance will not perform duties.",
             doppelgangerPublicKey.toAbbreviatedString()));
-    verify(validatorLoader, times(1))
-        .addValidator(doppelgangerKeyStoreData, doppelgangerPassword, doppelgangerPublicKey);
   }
 
   @Test
@@ -436,10 +447,10 @@ class OwnedKeyManagerTest {
     when(validatorLoader.addExternalValidator(any(), eq(validatorPublicKey)))
         .thenReturn(externalDoppelgangerImportResult);
 
-    when(doppelgangerDetector.performDoppelgangerDetection(any()))
+    when(doppelgangerDetector.checkKeyManagerImport(any()))
         .thenReturn(
             SafeFuture.completedFuture(
-                Map.ofEntries(Map.entry(UInt64.valueOf(5), doppelgangerPublicKey))));
+                new DetectionResult(Set.of(validatorPublicKey), Set.of(doppelgangerPublicKey))));
 
     final ExternalValidator externalDoppelganger = mock(ExternalValidator.class);
     when(externalDoppelganger.getPublicKey()).thenReturn(doppelgangerPublicKey);
@@ -457,14 +468,18 @@ class OwnedKeyManagerTest {
 
     verify(channel, times(1)).onValidatorsAdded();
     verify(doppelgangerDetector)
-        .performDoppelgangerDetection(Set.of(validatorPublicKey, doppelgangerPublicKey));
+        .checkKeyManagerImport(Set.of(validatorPublicKey, doppelgangerPublicKey));
+    verify(doppelgangerDetector)
+        .addImportedValidator(
+            eq(validatorPublicKey), eq(doppelgangerDetectionAction), eq(true), any());
     verify(doppelgangerDetectionAction).perform(List.of(doppelgangerPublicKey));
     verify(validatorLoader, never()).addExternalValidator(signerUrl, doppelgangerPublicKey);
     verify(validatorLoader, times(1)).addExternalValidator(signerUrl, validatorPublicKey);
   }
 
   @Test
-  void shouldAddExternalKeysWhenDoppelgangerDetectionException() throws MalformedURLException {
+  void shouldAddExternalKeysWithoutClearanceWhenDoppelgangerDetectionFails()
+      throws MalformedURLException {
     when(signer.getSigningServiceUrl())
         .thenReturn(Optional.of(URI.create("https://url.test").toURL()));
 
@@ -479,11 +494,10 @@ class OwnedKeyManagerTest {
     when(validatorLoader.loadExternalMutableValidator(
             eq(doppelgangerPublicKey), eq(signerUrl), eq(false)))
         .thenReturn(doppelgangerImportResult);
-
-    when(validatorLoader.addExternalValidator(any(), eq(doppelgangerPublicKey)))
+    when(validatorLoader.addExternalValidator(signerUrl, doppelgangerPublicKey))
         .thenReturn(doppelgangerImportResult);
 
-    when(doppelgangerDetector.performDoppelgangerDetection(any()))
+    when(doppelgangerDetector.checkKeyManagerImport(any()))
         .thenReturn(SafeFuture.failedFuture(new Exception("Doppelganger Detection Exception")));
 
     final ExternalValidator doppelganger = mock(ExternalValidator.class);
@@ -495,18 +509,21 @@ class OwnedKeyManagerTest {
         List.of(doppelganger), Optional.of(doppelgangerDetector), doppelgangerDetectionAction);
 
     verify(channel).onValidatorsAdded();
-    verify(doppelgangerDetector).performDoppelgangerDetection(Set.of(doppelgangerPublicKey));
+    verify(doppelgangerDetector).checkKeyManagerImport(Set.of(doppelgangerPublicKey));
+    verify(doppelgangerDetector)
+        .addImportedValidator(
+            eq(doppelgangerPublicKey), eq(doppelgangerDetectionAction), eq(false), any());
     verify(doppelgangerDetectionAction, never()).perform(anyList());
-    verify(validatorLoader, times(1)).addExternalValidator(signerUrl, doppelgangerPublicKey);
+    verify(validatorLoader).addExternalValidator(signerUrl, doppelgangerPublicKey);
     logCaptor.assertErrorLog(
         String.format(
-            "Failed to perform doppelganger detection for public keys %s",
+            "Doppelganger detection: Could not complete the Key Manager import check or load all imported keys: %s."
+                + " Keys saved without clearance will not perform duties.",
             doppelgangerPublicKey.toAbbreviatedString()));
   }
 
   @Test
-  void shouldNotLeaveKeysPendingWhenActivationFailsAfterFailedDoppelgangerDetection()
-      throws MalformedURLException {
+  void shouldNotLeaveKeysPendingWhenDoppelgangerDetectionFails() throws MalformedURLException {
     assertKeysNotLeftPendingWhenActivationFails(
         SafeFuture.failedFuture(new IllegalStateException("detection failed")));
   }
@@ -514,7 +531,9 @@ class OwnedKeyManagerTest {
   @Test
   void shouldNotLeaveKeysPendingWhenActivationFailsAfterDoppelgangerDetection()
       throws MalformedURLException {
-    assertKeysNotLeftPendingWhenActivationFails(SafeFuture.completedFuture(Map.of()));
+    assertKeysNotLeftPendingWhenActivationFails(
+        SafeFuture.completedFuture(
+            new DetectionResult(Set.of(validatorPublicKey, doppelgangerPublicKey), Set.of())));
     // the key after the one that failed is still activated, the import reported it as imported
     verify(validatorLoader)
         .addExternalValidator(
@@ -522,7 +541,7 @@ class OwnedKeyManagerTest {
   }
 
   private void assertKeysNotLeftPendingWhenActivationFails(
-      final SafeFuture<Map<UInt64, BLSPublicKey>> detection) throws MalformedURLException {
+      final SafeFuture<DetectionResult> detection) throws MalformedURLException {
     final Optional<URL> signerUrl = Optional.of(URI.create("https://url.test").toURL());
     for (final BLSPublicKey key : List.of(validatorPublicKey, doppelgangerPublicKey)) {
       when(validatorLoader.loadExternalMutableValidator(key, signerUrl, false))
@@ -533,7 +552,7 @@ class OwnedKeyManagerTest {
     }
     when(validatorLoader.addExternalValidator(signerUrl, validatorPublicKey))
         .thenThrow(new IllegalStateException("oops"));
-    when(doppelgangerDetector.performDoppelgangerDetection(any()))
+    when(doppelgangerDetector.checkKeyManagerImport(any()))
         .thenReturn(detection)
         .thenReturn(new SafeFuture<>());
 
@@ -556,7 +575,7 @@ class OwnedKeyManagerTest {
   void shouldNotActivateExternalKeyDeletedDuringDoppelgangerDetection()
       throws MalformedURLException {
     final Optional<URL> signerUrl = Optional.of(URI.create("https://url.test").toURL());
-    final SafeFuture<Map<UInt64, BLSPublicKey>> detection = new SafeFuture<>();
+    final SafeFuture<DetectionResult> detection = new SafeFuture<>();
     when(validatorLoader.getOwnedValidators()).thenReturn(ownedValidators);
     when(ownedValidators.getValidator(any())).thenReturn(Optional.empty());
     when(validatorLoader.loadExternalMutableValidator(validatorPublicKey, signerUrl, false))
@@ -564,7 +583,7 @@ class OwnedKeyManagerTest {
             new ExternalValidatorImportResult.Builder(PostKeyResult.success(), signerUrl)
                 .publicKey(Optional.of(validatorPublicKey))
                 .build());
-    when(doppelgangerDetector.performDoppelgangerDetection(any())).thenReturn(detection);
+    when(doppelgangerDetector.checkKeyManagerImport(any())).thenReturn(detection);
     final ExternalValidator externalValidator =
         new ExternalValidator(validatorPublicKey, signerUrl);
 
@@ -581,13 +600,13 @@ class OwnedKeyManagerTest {
             Optional.of(doppelgangerDetector),
             doppelgangerDetectionAction);
     assertThat(secondImport.getFirst().getImportStatus()).isEqualTo(ImportStatus.DUPLICATE);
-    verify(doppelgangerDetector, times(1)).performDoppelgangerDetection(any());
+    verify(doppelgangerDetector, times(1)).checkKeyManagerImport(any());
 
     final DeleteRemoteKeysResponse deleted =
         keyManager.deleteExternalValidators(List.of(validatorPublicKey));
     assertThat(deleted.getData().getFirst().getStatus()).isEqualTo(DeletionStatus.DELETED);
 
-    detection.complete(Map.of());
+    detection.complete(new DetectionResult(Set.of(validatorPublicKey), Set.of()));
 
     verify(validatorLoader, never()).addExternalValidator(any(), any());
   }
