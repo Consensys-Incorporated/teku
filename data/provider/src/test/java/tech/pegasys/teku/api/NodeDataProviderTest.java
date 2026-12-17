@@ -261,15 +261,15 @@ public class NodeDataProviderTest {
   }
 
   @Test
-  void areValidatorRegistrationsExpected_shouldBeFalseFromGloas() {
+  void areProposersPreparedByValidatorClients_shouldBeFalseFromGloas() {
     final Spec specMock = setUpMockedSpec();
     when(recentChainData.getCurrentEpoch()).thenReturn(Optional.of(UInt64.ONE));
 
     when(specMock.areProposerAndBuilderPreferencesRequiredAtEpoch(UInt64.ONE)).thenReturn(false);
-    assertThat(provider.areValidatorRegistrationsExpected()).isTrue();
+    assertThat(provider.areProposersPreparedByValidatorClients()).isTrue();
 
     when(specMock.areProposerAndBuilderPreferencesRequiredAtEpoch(UInt64.ONE)).thenReturn(true);
-    assertThat(provider.areValidatorRegistrationsExpected()).isFalse();
+    assertThat(provider.areProposersPreparedByValidatorClients()).isFalse();
   }
 
   private Spec setUpMockedSpec() {

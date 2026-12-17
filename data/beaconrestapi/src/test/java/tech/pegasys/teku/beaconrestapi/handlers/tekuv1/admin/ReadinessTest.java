@@ -139,9 +139,25 @@ public class ReadinessTest extends AbstractMigratedBeaconHandlerTest {
   }
 
   @Test
-  public void shouldReturnUnavailableWhenNoValidatorsAreAttached() throws Exception {
+  public void shouldReturnUnavailableWhenThereAreNoPreparedProposers() throws Exception {
     request.setOptionalQueryParameter(REQUIRE_PREPARED_PROPOSERS, "true");
 
+    when(nodeDataProvider.areProposersPreparedByValidatorClients()).thenReturn(true);
+    when(nodeDataProvider.getPreparedProposerInfo()).thenReturn(Map.of());
+    // pre-Gloas a committee subscription alone is not enough, fee recipients come from preparations
+    when(nodeDataProvider.getAttachedValidatorIndices()).thenReturn(Set.of(UInt64.ONE));
+
+    handler.handleRequest(request);
+
+    assertThat(request.getResponseCode()).isEqualTo(SC_SERVICE_UNAVAILABLE);
+    assertThat(request.getResponseBody()).isNull();
+  }
+
+  @Test
+  public void shouldReturnUnavailableWhenNoValidatorsAreAttachedFromGloas() throws Exception {
+    request.setOptionalQueryParameter(REQUIRE_PREPARED_PROPOSERS, "true");
+
+    when(nodeDataProvider.areProposersPreparedByValidatorClients()).thenReturn(false);
     when(nodeDataProvider.getAttachedValidatorIndices()).thenReturn(Set.of());
 
     handler.handleRequest(request);
@@ -151,10 +167,12 @@ public class ReadinessTest extends AbstractMigratedBeaconHandlerTest {
   }
 
   @Test
-  public void shouldReturnOkWhenValidatorsAreAttachedWithoutPreparedProposers() throws Exception {
+  public void shouldReturnOkWhenValidatorsAreAttachedWithoutPreparedProposersFromGloas()
+      throws Exception {
     request.setOptionalQueryParameter(REQUIRE_PREPARED_PROPOSERS, "true");
 
-    // e.g. from Gloas, when only validators subscribed to beacon committees are known
+    when(nodeDataProvider.areProposersPreparedByValidatorClients()).thenReturn(false);
+    when(nodeDataProvider.getPreparedProposerInfo()).thenReturn(Map.of());
     when(nodeDataProvider.getAttachedValidatorIndices()).thenReturn(Set.of(UInt64.ONE));
 
     handler.handleRequest(request);
@@ -166,7 +184,7 @@ public class ReadinessTest extends AbstractMigratedBeaconHandlerTest {
   public void shouldReturnUnavailableWhenThereAreNoValidatorRegistrations() throws Exception {
     request.setOptionalQueryParameter(REQUIRE_VALIDATOR_REGISTRATIONS, "true");
 
-    when(nodeDataProvider.areValidatorRegistrationsExpected()).thenReturn(true);
+    when(nodeDataProvider.areProposersPreparedByValidatorClients()).thenReturn(true);
     when(nodeDataProvider.getValidatorRegistrationInfo()).thenReturn(Map.of());
 
     handler.handleRequest(request);
@@ -180,7 +198,7 @@ public class ReadinessTest extends AbstractMigratedBeaconHandlerTest {
       throws Exception {
     request.setOptionalQueryParameter(REQUIRE_VALIDATOR_REGISTRATIONS, "true");
 
-    when(nodeDataProvider.areValidatorRegistrationsExpected()).thenReturn(false);
+    when(nodeDataProvider.areProposersPreparedByValidatorClients()).thenReturn(false);
     when(nodeDataProvider.getValidatorRegistrationInfo()).thenReturn(Map.of());
 
     handler.handleRequest(request);

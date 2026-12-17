@@ -427,8 +427,11 @@ public class NodeDataProvider {
     return proposersDataManager.getValidatorIndicesForCustody();
   }
 
-  /** From Gloas validator clients no longer register their validators with the beacon node. */
-  public boolean areValidatorRegistrationsExpected() {
+  /**
+   * Whether validator clients call prepare_beacon_proposer and register_validator. From Gloas they
+   * no longer do.
+   */
+  public boolean areProposersPreparedByValidatorClients() {
     return recentChainData
         .getCurrentEpoch()
         .map(epoch -> !spec.areProposerAndBuilderPreferencesRequiredAtEpoch(epoch))

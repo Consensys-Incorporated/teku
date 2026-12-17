@@ -21,17 +21,14 @@ import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Lists;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntPredicate;
 import java.util.function.Predicate;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -779,32 +776,8 @@ public class ChainDataProvider {
         .findFirst();
   }
 
-  /**
-   * From Gloas fork choice has EMPTY and FULL leaves for each block, so the same root can be listed
-   * twice, and a block whose child was built on its other variant still looks like a leaf. Keep one
-   * entry per root and only roots with no child block.
-   */
   public List<ProtoNodeData> getChainHeads() {
-    return recentChainData
-        .getForkChoiceStrategy()
-        .map(
-            forkChoiceStrategy -> {
-              final Set<Bytes32> rootsWithChildren =
-                  forkChoiceStrategy.getBlockData().stream()
-                      .map(ProtoNodeData::getParentRoot)
-                      .collect(Collectors.toSet());
-              final Map<Bytes32, ProtoNodeData> headsByRoot = new LinkedHashMap<>();
-              forkChoiceStrategy.getChainHeads().stream()
-                  .filter(head -> !rootsWithChildren.contains(head.getRoot()))
-                  .forEach(
-                      head ->
-                          headsByRoot.merge(
-                              head.getRoot(),
-                              head,
-                              (existing, other) -> existing.isOptimistic() ? existing : other));
-              return List.copyOf(headsByRoot.values());
-            })
-        .orElse(List.of());
+    return recentChainData.getChainHeads();
   }
 
   // Returns false

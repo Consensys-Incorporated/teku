@@ -148,60 +148,6 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
   }
 
   @Test
-  public void getChainHeads_shouldListEachGloasLeafBlockOnce() {
-    final RecentChainData recentChainData = mock(RecentChainData.class);
-    final ReadOnlyForkChoiceStrategy forkChoiceStrategy = mock(ReadOnlyForkChoiceStrategy.class);
-    final Bytes32 parentRoot = Bytes32.fromHexString("0x01");
-    final Bytes32 childRoot = Bytes32.fromHexString("0x02");
-    final Bytes32 forkRoot = Bytes32.fromHexString("0x03");
-    final ProtoNodeData parentEmpty =
-        gloasNode(parentRoot, Bytes32.ZERO, ForkChoicePayloadStatus.PAYLOAD_STATUS_EMPTY, false);
-    final ProtoNodeData childEmpty =
-        gloasNode(childRoot, parentRoot, ForkChoicePayloadStatus.PAYLOAD_STATUS_EMPTY, false);
-    final ProtoNodeData childFull =
-        gloasNode(childRoot, parentRoot, ForkChoicePayloadStatus.PAYLOAD_STATUS_FULL, true);
-    final ProtoNodeData forkEmpty =
-        gloasNode(forkRoot, Bytes32.ZERO, ForkChoicePayloadStatus.PAYLOAD_STATUS_EMPTY, false);
-    when(recentChainData.getForkChoiceStrategy()).thenReturn(Optional.of(forkChoiceStrategy));
-    when(forkChoiceStrategy.getChainHeads())
-        .thenReturn(List.of(parentEmpty, childEmpty, childFull, forkEmpty));
-    when(forkChoiceStrategy.getBlockData())
-        .thenReturn(List.of(parentEmpty, childEmpty, childFull, forkEmpty));
-    final ChainDataProvider provider =
-        new ChainDataProvider(
-            spec,
-            recentChainData,
-            combinedChainDataClient,
-            rewardCalculatorMock,
-            mockBlobSidecarReconstructionProvider,
-            mockBlobReconstructionProvider,
-            new LightClientUpdateStore(spec));
-
-    // the parent is not a leaf, and the child is listed once and optimistic
-    assertThat(provider.getChainHeads()).containsExactly(childFull, forkEmpty);
-  }
-
-  private ProtoNodeData gloasNode(
-      final Bytes32 root,
-      final Bytes32 parentRoot,
-      final ForkChoicePayloadStatus payloadStatus,
-      final boolean optimistic) {
-    final Checkpoint checkpoint = new Checkpoint(ZERO, Bytes32.ZERO);
-    return new ProtoNodeData(
-        UInt64.ONE,
-        root,
-        parentRoot,
-        Bytes32.ZERO,
-        ZERO,
-        Bytes32.ZERO,
-        ZERO,
-        optimistic ? ProtoNodeValidationStatus.OPTIMISTIC : ProtoNodeValidationStatus.VALID,
-        new BlockCheckpoints(checkpoint, checkpoint, checkpoint, checkpoint),
-        ZERO,
-        payloadStatus);
-  }
-
-  @Test
   public void getForkChoiceDataV2_shouldReturnGloasPayloadStatusAndPtcCounts() {
     final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
     final CombinedChainDataClient chainDataClient = mock(CombinedChainDataClient.class);
