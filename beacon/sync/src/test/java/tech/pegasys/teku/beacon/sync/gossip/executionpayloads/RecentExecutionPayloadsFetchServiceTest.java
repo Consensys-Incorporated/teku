@@ -18,11 +18,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,6 +38,8 @@ import tech.pegasys.teku.beacon.sync.forward.ForwardSync;
 import tech.pegasys.teku.beacon.sync.forward.ForwardSync.SyncSubscriber;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationData;
@@ -49,6 +53,8 @@ import tech.pegasys.teku.statetransition.payloadattestation.PayloadAttestationPo
 import tech.pegasys.teku.statetransition.util.PendingPool;
 import tech.pegasys.teku.statetransition.util.PendingPool.RequiredBlockRootDroppedSubscriber;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
+import tech.pegasys.teku.storage.client.ChainHead;
+import tech.pegasys.teku.storage.client.RecentChainData;
 
 class RecentExecutionPayloadsFetchServiceTest {
 
@@ -71,7 +77,12 @@ class RecentExecutionPayloadsFetchServiceTest {
 
   private final int maxConcurrentRequests = 2;
 
-  private final StubAsyncRunner asyncRunner = new StubAsyncRunner();
+  private final RecentChainData recentChainData = mock(RecentChainData.class);
+
+  private final StubTimeProvider timeProvider = StubTimeProvider.withTimeInMillis(0);
+  private final StubAsyncRunner asyncRunner = new StubAsyncRunner(timeProvider);
+
+  private final UInt64 currentSlot = UInt64.valueOf(10);
 
   private final List<FetchExecutionPayloadTask> tasks = new ArrayList<>();
   private final List<SafeFuture<FetchResult<SignedExecutionPayloadEnvelope>>> taskFutures =
@@ -90,8 +101,10 @@ class RecentExecutionPayloadsFetchServiceTest {
             fetchTaskFactory,
             executionPayloadManager,
             payloadAttestationPool,
-            pendingPayloadAttestationsPool);
+            pendingPayloadAttestationsPool,
+            recentChainData);
 
+    lenient().when(recentChainData.getCurrentSlot()).thenReturn(Optional.of(currentSlot));
     lenient()
         .when(fetchTaskFactory.createFetchExecutionPayloadTask(any()))
         .thenAnswer(this::createMockTask);
@@ -283,6 +296,106 @@ class RecentExecutionPayloadsFetchServiceTest {
   }
 
   @Test
+  public void retryFailedFetchWithinTheSlotForBlockFromCurrentSlot() {
+    final Bytes32 beaconBlockRoot = dataStructureUtil.randomBytes32();
+    when(recentChainData.getSlotForBlockRoot(beaconBlockRoot)).thenReturn(Optional.of(currentSlot));
+    recentExecutionPayloadsFetchService.requestRecentExecutionPayload(beaconBlockRoot);
+
+    failFetchAndRetryAfter(999);
+    verify(tasks.getFirst()).run();
+
+    timeProvider.advanceTimeByMillis(1);
+    asyncRunner.executeDueActions();
+    verify(tasks.getFirst(), times(2)).run();
+    assertTaskCounts(1, 1, 0);
+  }
+
+  @Test
+  public void backOffBeforeRetryingFailedFetchForBlockFromEarlierSlot() {
+    final Bytes32 beaconBlockRoot = dataStructureUtil.randomBytes32();
+    when(recentChainData.getSlotForBlockRoot(beaconBlockRoot))
+        .thenReturn(Optional.of(currentSlot.decrement()));
+    recentExecutionPayloadsFetchService.requestRecentExecutionPayload(beaconBlockRoot);
+
+    failFetchAndRetryAfter(1000);
+    verify(tasks.getFirst()).run();
+
+    timeProvider.advanceTimeByMillis(4000);
+    asyncRunner.executeDueActions();
+    verify(tasks.getFirst(), times(2)).run();
+  }
+
+  @Test
+  public void onPayloadDue_fetchesMissingPayloadOfHeadFromThisSlot() {
+    final Bytes32 headRoot = mockHead(currentSlot);
+
+    recentExecutionPayloadsFetchService.onPayloadDue(currentSlot);
+
+    verify(fetchTaskFactory).createFetchExecutionPayloadTask(headRoot);
+    assertTaskCounts(1, 1, 0);
+  }
+
+  @Test
+  public void onPayloadDue_ignoresHeadFromEarlierSlot() {
+    mockHead(currentSlot.decrement());
+
+    recentExecutionPayloadsFetchService.onPayloadDue(currentSlot);
+
+    assertTaskCounts(0, 0, 0);
+  }
+
+  @Test
+  public void onPayloadDue_ignoresHeadWithImportedPayload() {
+    final Bytes32 headRoot = mockHead(currentSlot);
+    when(executionPayloadManager.isExecutionPayloadImportedOrImporting(headRoot)).thenReturn(true);
+
+    recentExecutionPayloadsFetchService.onPayloadDue(currentSlot);
+
+    assertTaskCounts(0, 0, 0);
+  }
+
+  @Test
+  public void onPayloadDue_doesNotFetchWhileForwardSyncIsInProgress() {
+    mockHead(currentSlot);
+    when(forwardSync.isSyncActive()).thenReturn(true);
+
+    recentExecutionPayloadsFetchService.onPayloadDue(currentSlot);
+
+    assertTaskCounts(0, 0, 0);
+  }
+
+  @Test
+  public void onPayloadDue_givesUpOnceTheSlotIsOver() {
+    final Bytes32 headRoot = mockHead(currentSlot);
+    when(recentChainData.getSlotForBlockRoot(headRoot)).thenReturn(Optional.of(currentSlot));
+    recentExecutionPayloadsFetchService.onPayloadDue(currentSlot);
+
+    failFetchAndRetryAfter(1000);
+    assertTaskCounts(1, 1, 0);
+
+    when(recentChainData.getCurrentSlot()).thenReturn(Optional.of(currentSlot.increment()));
+    taskFutures.getFirst().complete(FetchResult.createFailed(Status.FETCH_FAILED));
+
+    assertTaskCounts(0, 0, 0);
+    assertThat(asyncRunner.hasDelayedActions()).isFalse();
+  }
+
+  @Test
+  public void onPayloadDue_keepsFetchingAfterTheSlotWhenRequestedForAnotherReason() {
+    final Bytes32 headRoot = mockHead(currentSlot);
+    when(recentChainData.getSlotForBlockRoot(headRoot)).thenReturn(Optional.of(currentSlot));
+    recentExecutionPayloadsFetchService.onPayloadDue(currentSlot);
+    // e.g. a PTC vote saying the payload is present
+    recentExecutionPayloadsFetchService.requestRecentExecutionPayload(headRoot);
+
+    when(recentChainData.getCurrentSlot()).thenReturn(Optional.of(currentSlot.increment()));
+    taskFutures.getFirst().complete(FetchResult.createFailed(Status.FETCH_FAILED));
+
+    assertTaskCounts(1, 0, 0);
+    assertThat(asyncRunner.countDelayedActions()).isEqualTo(1);
+  }
+
+  @Test
   public void handlesPeersUnavailable() {
     final Bytes32 beaconBlockRoot = dataStructureUtil.randomBytes32();
     recentExecutionPayloadsFetchService.requestRecentExecutionPayload(beaconBlockRoot);
@@ -404,6 +517,28 @@ class RecentExecutionPayloadsFetchServiceTest {
     recentExecutionPayloadsFetchService.requestRecentExecutionPayload(
         dataStructureUtil.randomBytes32());
     assertTaskCounts(0, 0, 0);
+  }
+
+  /** Fails the first task's fetch, then lets the given time pass and runs any due retries. */
+  private void failFetchAndRetryAfter(final long millis) {
+    final SafeFuture<FetchResult<SignedExecutionPayloadEnvelope>> failedFuture =
+        taskFutures.getFirst();
+    final SafeFuture<FetchResult<SignedExecutionPayloadEnvelope>> retryFuture = new SafeFuture<>();
+    when(tasks.getFirst().run()).thenReturn(retryFuture);
+    taskFutures.set(0, retryFuture);
+    failedFuture.complete(FetchResult.createFailed(Status.FETCH_FAILED));
+    assertTaskCounts(1, 0, 0);
+    timeProvider.advanceTimeByMillis(millis);
+    asyncRunner.executeDueActions();
+  }
+
+  private Bytes32 mockHead(final UInt64 slot) {
+    final Bytes32 headRoot = dataStructureUtil.randomBytes32();
+    final ChainHead head = mock(ChainHead.class);
+    when(head.getSlot()).thenReturn(slot);
+    lenient().when(head.getRoot()).thenReturn(headRoot);
+    when(recentChainData.getChainHead()).thenReturn(Optional.of(head));
+    return headRoot;
   }
 
   private SyncSubscriber captureSyncSubscriber() {

@@ -13,6 +13,8 @@
 
 package tech.pegasys.teku.beacon.sync.gossip.executionpayloads;
 
+import java.time.Duration;
+import java.util.Optional;
 import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -25,12 +27,15 @@ import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.collections.LimitedSet;
 import tech.pegasys.teku.infrastructure.subscribers.Subscribers;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationMessage;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadManager;
 import tech.pegasys.teku.statetransition.payloadattestation.PayloadAttestationPool;
 import tech.pegasys.teku.statetransition.util.PendingPool;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
+import tech.pegasys.teku.storage.client.ChainHead;
+import tech.pegasys.teku.storage.client.RecentChainData;
 
 public class RecentExecutionPayloadsFetchService
     extends AbstractFetchService<Bytes32, FetchExecutionPayloadTask, SignedExecutionPayloadEnvelope>
@@ -39,6 +44,10 @@ public class RecentExecutionPayloadsFetchService
   private static final Logger LOG = LogManager.getLogger();
 
   private static final int MAX_DEFERRED_REPLAY_REQUESTS = 1024;
+
+  // The next proposer builds on the payload of the current slot when the slot ends, so a failed
+  // fetch for it is retried with another peer within the slot rather than after the backoff
+  private static final Duration CURRENT_SLOT_RETRY_DELAY = Duration.ofSeconds(1);
 
   private final Subscribers<ExecutionPayloadSubscriber> executionPayloadSubscribers =
       Subscribers.create(true);
@@ -54,6 +63,11 @@ public class RecentExecutionPayloadsFetchService
   // that payload fails. The ones for an imported payload are never replayed and age out.
   private final Set<Bytes32> skippedExecutionPayloadRequests =
       LimitedSet.createSynchronizedLRU(MAX_DEFERRED_REPLAY_REQUESTS);
+  // Requests made only because the head had no payload at payload due. Nothing showed the payload
+  // was revealed, and a builder can withhold it, so these are dropped once their slot is over.
+  private final Set<Bytes32> payloadDueOnlyRequests =
+      LimitedSet.createSynchronizedIterable(MAX_DEFERRED_REPLAY_REQUESTS);
+  private final RecentChainData recentChainData;
 
   RecentExecutionPayloadsFetchService(
       final AsyncRunner asyncRunner,
@@ -62,13 +76,15 @@ public class RecentExecutionPayloadsFetchService
       final FetchTaskFactory fetchTaskFactory,
       final ExecutionPayloadManager executionPayloadManager,
       final PayloadAttestationPool payloadAttestationPool,
-      final PendingPool<PayloadAttestationMessage> pendingPayloadAttestationsPool) {
+      final PendingPool<PayloadAttestationMessage> pendingPayloadAttestationsPool,
+      final RecentChainData recentChainData) {
     super(asyncRunner, maxConcurrentRequests);
     this.forwardSync = forwardSync;
     this.fetchTaskFactory = fetchTaskFactory;
     this.executionPayloadManager = executionPayloadManager;
     this.payloadAttestationPool = payloadAttestationPool;
     this.pendingPayloadAttestationsPool = pendingPayloadAttestationsPool;
+    this.recentChainData = recentChainData;
   }
 
   public static RecentExecutionPayloadsFetchService create(
@@ -77,7 +93,8 @@ public class RecentExecutionPayloadsFetchService
       final FetchTaskFactory fetchTaskFactory,
       final ExecutionPayloadManager executionPayloadManager,
       final PayloadAttestationPool payloadAttestationPool,
-      final PendingPool<PayloadAttestationMessage> pendingPayloadAttestationsPool) {
+      final PendingPool<PayloadAttestationMessage> pendingPayloadAttestationsPool,
+      final RecentChainData recentChainData) {
     return new RecentExecutionPayloadsFetchService(
         asyncRunner,
         DEFAULT_MAX_CONCURRENT_BLOCKS_REQUESTS,
@@ -85,7 +102,8 @@ public class RecentExecutionPayloadsFetchService
         fetchTaskFactory,
         executionPayloadManager,
         payloadAttestationPool,
-        pendingPayloadAttestationsPool);
+        pendingPayloadAttestationsPool,
+        recentChainData);
   }
 
   @Override
@@ -120,6 +138,8 @@ public class RecentExecutionPayloadsFetchService
 
   @Override
   public void requestRecentExecutionPayload(final Bytes32 beaconBlockRoot) {
+    // something showed the payload is needed, so keep fetching it after its slot
+    payloadDueOnlyRequests.remove(beaconBlockRoot);
     if (forwardSync.isSyncActive()) {
       // Forward sync is in progress, remember the request so we can replay it once sync stops
       executionPayloadsRequestedDuringSync.add(beaconBlockRoot);
@@ -144,6 +164,31 @@ public class RecentExecutionPayloadsFetchService
   }
 
   @Override
+  public void onPayloadDue(final UInt64 slot) {
+    if (forwardSync.isSyncActive()) {
+      return;
+    }
+    recentChainData
+        .getChainHead()
+        .filter(head -> head.getSlot().equals(slot))
+        .map(ChainHead::getRoot)
+        .filter(root -> !executionPayloadManager.isExecutionPayloadImportedOrImporting(root))
+        .ifPresent(
+            root -> {
+              final FetchExecutionPayloadTask task = createTask(root);
+              if (allTasks.putIfAbsent(root, task) != null) {
+                // already requested for another reason
+                task.cancel();
+                return;
+              }
+              LOG.debug(
+                  "Execution payload for head block {} missing at payload due, fetching it", root);
+              payloadDueOnlyRequests.add(root);
+              queueTask(task);
+            });
+  }
+
+  @Override
   public void cancelRecentExecutionPayloadRequest(final Bytes32 beaconBlockRoot) {
     executionPayloadsRequestedDuringSync.remove(beaconBlockRoot);
     skippedExecutionPayloadRequests.remove(beaconBlockRoot);
@@ -160,6 +205,34 @@ public class RecentExecutionPayloadsFetchService
   public void onExecutionPayloadImported(
       final SignedExecutionPayloadEnvelope executionPayload, final boolean executionOptimistic) {
     cancelRecentExecutionPayloadRequest(executionPayload.getBeaconBlockRoot());
+  }
+
+  @Override
+  protected void queueTaskWithRetryDelay(final FetchExecutionPayloadTask task) {
+    final Bytes32 beaconBlockRoot = task.getKey();
+    if (isBlockFromCurrentSlot(beaconBlockRoot)) {
+      queueTaskWithDelay(task, CURRENT_SLOT_RETRY_DELAY);
+      return;
+    }
+    if (payloadDueOnlyRequests.remove(beaconBlockRoot)) {
+      LOG.debug(
+          "Execution payload for block {} not fetched before the end of its slot, giving up",
+          beaconBlockRoot);
+      removeTask(task);
+      return;
+    }
+    super.queueTaskWithRetryDelay(task);
+  }
+
+  @Override
+  protected void removeTask(final FetchExecutionPayloadTask task) {
+    super.removeTask(task);
+    payloadDueOnlyRequests.remove(task.getKey());
+  }
+
+  private boolean isBlockFromCurrentSlot(final Bytes32 beaconBlockRoot) {
+    final Optional<UInt64> blockSlot = recentChainData.getSlotForBlockRoot(beaconBlockRoot);
+    return blockSlot.isPresent() && blockSlot.equals(recentChainData.getCurrentSlot());
   }
 
   private void setupSubscribers() {
