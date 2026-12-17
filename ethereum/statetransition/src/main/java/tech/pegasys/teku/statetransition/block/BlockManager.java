@@ -439,7 +439,8 @@ public class BlockManager extends Service
    * <p>A descendant of an invalid block is invalid whoever signed it, but it is only marked as
    * invalid itself once its proposer signature is verified. {@link #invalidBlockRoots} is bounded,
    * and otherwise anyone could fill it with made-up descendants until the blocks that were found
-   * invalid are evicted from it.
+   * invalid are evicted from it. A validator still can, with descendants it signs: whether it is
+   * the expected proposer can't be checked, because an invalid block has no state to check it with.
    */
   private SafeFuture<Optional<BlockImportResult>> propagateInvalidity(
       final SignedBeaconBlock block, final boolean isBlockProposerAndSignatureVerified) {

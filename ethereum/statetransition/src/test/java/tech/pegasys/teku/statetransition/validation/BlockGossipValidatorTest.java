@@ -137,6 +137,52 @@ public class BlockGossipValidatorTest {
   }
 
   @TestTemplate
+  void shouldIgnoreCorrectlySignedBlocksForSlotAndProposerOfReceivedBlock() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    final SignedBeaconBlock block =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+    assertResultIsAccept(block, blockGossipValidator.validate(block, true));
+    final BeaconBlock equivocatingBlock = createBlockWithOtherStateRoot(block);
+    final SignedBeaconBlock signedEquivocatingBlock =
+        SignedBeaconBlock.create(
+            spec,
+            equivocatingBlock,
+            storageSystem
+                .chainBuilder()
+                .getSigner(block.getProposerIndex().intValue())
+                .signBlock(
+                    equivocatingBlock,
+                    storageSystem.chainBuilder().getLatestBlockAndState().getState().getForkInfo())
+                .join());
+
+    assertThat(blockGossipValidator.validate(block, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnoreAlreadySeen);
+    assertThat(blockGossipValidator.validate(signedEquivocatingBlock, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnoreEquivocationDetected);
+  }
+
+  @TestTemplate
+  void shouldRejectBadlySignedBlocksForSlotAndProposerOfReceivedBlock() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    final SignedBeaconBlock block =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+    assertResultIsAccept(block, blockGossipValidator.validate(block, true));
+    final SignedBeaconBlock badlySignedCopy =
+        SignedBeaconBlock.create(spec, block.getMessage(), BLSTestUtil.randomSignature(0));
+    final SignedBeaconBlock badlySignedEquivocatingBlock =
+        SignedBeaconBlock.create(
+            spec, createBlockWithOtherStateRoot(block), BLSTestUtil.randomSignature(0));
+
+    // ignoring them would cost nothing to the peer that made its node compute their roots
+    assertThat(blockGossipValidator.validate(badlySignedCopy, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isRejectInvalidSignature);
+    assertThat(blockGossipValidator.validate(badlySignedEquivocatingBlock, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isRejectInvalidSignature);
+  }
+
+  @TestTemplate
   void shouldReturnSavedForFutureForBlockFromFuture() {
     final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
     final SignedBeaconBlock block =
@@ -1305,6 +1351,16 @@ public class BlockGossipValidatorTest {
             .join();
 
     return SignedBeaconBlock.create(spec, modifiedUnsignedBlock, newSignature);
+  }
+
+  private BeaconBlock createBlockWithOtherStateRoot(final SignedBeaconBlock signedBlock) {
+    return new BeaconBlock(
+        spec.atSlot(signedBlock.getSlot()).getSchemaDefinitions().getBeaconBlockSchema(),
+        signedBlock.getSlot(),
+        signedBlock.getProposerIndex(),
+        signedBlock.getParentRoot(),
+        Bytes32.ZERO,
+        signedBlock.getMessage().getBody());
   }
 
   private BeaconBlock createBlockWithUnknownParent(

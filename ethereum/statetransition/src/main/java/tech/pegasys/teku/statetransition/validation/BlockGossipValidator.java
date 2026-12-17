@@ -184,7 +184,7 @@ public class BlockGossipValidator {
             performBlockEquivocationCheck(false, block));
 
     if (!intermediateValidationResult.isAccept()) {
-      return completedFuture(intermediateValidationResult);
+      return checkSignatureBeforeIgnoring(block, intermediateValidationResult);
     }
 
     /*
@@ -454,6 +454,23 @@ public class BlockGossipValidator {
       final SignedBeaconBlock block) {
     return validateProposerSignature(block)
         .thenApply(result -> result.isAccept() ? InternalValidationResult.SAVE_FOR_FUTURE : result);
+  }
+
+  /**
+   * Verifies the proposer signature of a block that is about to be ignored because a block was
+   * already received for its slot and proposer, which is only known once its root is computed.
+   * Ignoring a block costs nothing to the peer that sent it, so without this check any peer could
+   * have blocks nobody signed hashed for free, by sending them while the block of the slot is being
+   * validated.
+   *
+   * @return the rejection if the signature is invalid, or else {@code ignoreResult}
+   */
+  private SafeFuture<InternalValidationResult> checkSignatureBeforeIgnoring(
+      final SignedBeaconBlock block, final InternalValidationResult ignoreResult) {
+    return validateProposerSignature(block)
+        .thenApply(
+            signatureValidationResult ->
+                signatureValidationResult.isReject() ? signatureValidationResult : ignoreResult);
   }
 
   /**

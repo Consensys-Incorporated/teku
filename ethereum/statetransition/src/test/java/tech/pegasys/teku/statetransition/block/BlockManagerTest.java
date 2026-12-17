@@ -58,6 +58,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.AfterEach;
@@ -1001,6 +1002,39 @@ public class BlockManagerTest {
     assertThatSafeFuture(blockManager.validateAndImportBlock(block, Optional.empty()))
         .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
     assertBlockRootWasNotComputed(block);
+  }
+
+  @Test
+  void validateAndImportBlock_shouldRejectUnsignedBlockWhenBlockOfItsSlotArrivesWhileItIsHashed() {
+    blockManager = createBlockManagerWithRealGossipValidation();
+    forwardBlockImportedNotificationsTo(blockManager);
+    final UInt64 slot = incrementSlot();
+    final SignedBeaconBlock receivedBlock =
+        localChain.chainBuilder().generateBlockAtSlot(slot).getBlock();
+    // no block was received for its slot and proposer when its root starts being computed
+    final SignedBeaconBlock block =
+        spy(unsignedBlock(slot, receivedBlock.getProposerIndex(), receivedBlock.getParentRoot()));
+    final AtomicBoolean receivedBlockArrived = new AtomicBoolean();
+    doAnswer(
+            invocation -> {
+              if (receivedBlockArrived.compareAndSet(false, true)) {
+                assertThatSafeFuture(
+                        blockManager.validateAndImportBlock(receivedBlock, Optional.empty()))
+                    .isCompletedWithValueMatching(InternalValidationResult::isAccept);
+              }
+              return invocation.callRealMethod();
+            })
+        .when(block)
+        .getRoot();
+
+    final SafeFuture<InternalValidationResult> result =
+        blockManager.validateAndImportBlock(block, Optional.empty());
+
+    assertThat(receivedBlockArrived).isTrue();
+    // an ignored block would cost nothing to the peer that made this node compute its root
+    assertThatSafeFuture(result)
+        .isCompletedWithValue(InternalValidationResult.reject("Block signature is invalid"));
+    assertThat(result.join().isRejectInvalidSignature()).isTrue();
   }
 
   @Test

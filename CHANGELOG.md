@@ -13,7 +13,8 @@
 - `GET /eth/v1/config/spec` no longer returns `BUILDER_REGISTRY_LIMIT` or `BUILDER_PENDING_WITHDRAWALS_LIMIT`, which consensus-specs removed from the Gloas preset because the builder state lists are progressive. Network configurations that still set them load as before, and the values are ignored. [#11992](https://github.com/Consensys-Incorporated/teku/issues/11992)
 
 ### Bug Fixes
-- Gossiped blocks that are ignored for their slot, for coming after another block of the same slot and proposer, or for a proposer that is not a known validator are now dropped before their block root is computed, which takes a long time for a block with many small transactions.
+- Gossiped blocks that are ignored for their slot, for coming after another block of the same slot and proposer, or for a proposer that is not a known validator are now dropped before their block root is computed.
+- A gossiped block found to come after another block of the same slot and proposer only once its block root is computed is now rejected, rather than ignored, if its proposer signature is invalid.
 - A gossiped block rejected only for its proposer signature no longer drops the blob and data column sidecars tracked for its block root, which is also the root of the correctly signed block.
 - A block that descends from an invalid block is now only remembered as invalid once its proposer signature is verified. It is rejected either way.
 - The chain head is now recomputed at the start of each slot, once the previous slot's attestations apply and its proposer boost expires. Previously it was only recomputed when attestations were due or a reorging block arrived, so a node that first saw the losing block of an equivocating proposer kept it as head until then. Head events, the head API, forkchoiceUpdated calls and sync committee messages used that block. [#11979](https://github.com/Consensys-Incorporated/teku/issues/11979)
