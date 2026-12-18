@@ -16,6 +16,7 @@ package tech.pegasys.teku.statetransition.forkchoice;
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkState;
 import static tech.pegasys.teku.infrastructure.logging.P2PLogger.P2P_LOG;
+import static tech.pegasys.teku.spec.config.Constants.VALID_PAYLOAD_ATTESTATION_SET_SIZE;
 import static tech.pegasys.teku.statetransition.forkchoice.StateRootCollector.addParentStateRoots;
 
 import com.google.common.annotations.VisibleForTesting;
@@ -27,6 +28,7 @@ import java.net.ConnectException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.logging.log4j.LogManager;
@@ -42,6 +44,7 @@ import tech.pegasys.teku.infrastructure.async.ExceptionThrowingRunnable;
 import tech.pegasys.teku.infrastructure.async.ExceptionThrowingSupplier;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.eventthread.EventThread;
+import tech.pegasys.teku.infrastructure.collections.LimitedMap;
 import tech.pegasys.teku.infrastructure.exceptions.ExceptionUtil;
 import tech.pegasys.teku.infrastructure.exceptions.FatalServiceFailureException;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
@@ -131,6 +134,10 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
   private final MergeTransitionBlockValidator transitionBlockValidator;
   private final AttestationStateSelector attestationStateSelector;
   private final DeferredAttestations deferredAttestations = new DeferredAttestations();
+  private final Map<Bytes32, ValidatablePayloadAttestationMessage> deferredPayloadAttestations =
+      LimitedMap.createSynchronizedIterable(VALID_PAYLOAD_ATTESTATION_SET_SIZE);
+  private final AtomicReference<UInt64> earliestDeferredPayloadAttestationSlot =
+      new AtomicReference<>(UInt64.MAX_VALUE);
 
   private final Subscribers<OptimisticHeadSubscriber> optimisticSyncSubscribers =
       Subscribers.create(true);
@@ -534,6 +541,30 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     if (!result.isAccept()) {
       return;
     }
+    applyPayloadAttestationMessage(validatableMessage);
+  }
+
+  private void applyPayloadAttestationMessage(
+      final ValidatablePayloadAttestationMessage validatableMessage) {
+    // Gossip permits clock disparity, but only current-slot standalone votes affect fork choice.
+    // Use live time because block production may tick the store into the next slot early.
+    if (!validatableMessage.isFromBlock()) {
+      final UInt64 currentSlot =
+          spec.getCurrentSlotFromTimeMillis(
+              timeProvider.getTimeInMillis(), recentChainData.getGenesisTimeMillis());
+      final UInt64 messageSlot = validatableMessage.getData().getSlot();
+      if (messageSlot.isGreaterThan(currentSlot)) {
+        if (messageSlot.equals(currentSlot.increment())) {
+          deferredPayloadAttestations.put(
+              validatableMessage.getMessage().hashTreeRoot(), validatableMessage);
+          earliestDeferredPayloadAttestationSlot.accumulateAndGet(messageSlot, UInt64::min);
+        }
+        return;
+      }
+      if (messageSlot.isLessThan(currentSlot)) {
+        return;
+      }
+    }
     final IntSet ptcPositions =
         validatableMessage
             .getPayloadTimelinessCommitteePositions()
@@ -552,6 +583,29 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
                     validatableMessage.getData().isBlobDataAvailable()));
   }
 
+  private void applyDeferredPayloadAttestations() {
+    if (deferredPayloadAttestations.isEmpty()) {
+      return;
+    }
+    final UInt64 currentSlot =
+        spec.getCurrentSlotFromTimeMillis(
+            timeProvider.getTimeInMillis(), recentChainData.getGenesisTimeMillis());
+    if (currentSlot.isLessThan(earliestDeferredPayloadAttestationSlot.get())) {
+      return;
+    }
+    // Reset before scanning so concurrent enqueues can request another pass for this slot
+    earliestDeferredPayloadAttestationSlot.set(UInt64.MAX_VALUE);
+    deferredPayloadAttestations.forEach(
+        (root, message) -> {
+          final UInt64 messageSlot = message.getData().getSlot();
+          if (messageSlot.isGreaterThan(currentSlot)) {
+            earliestDeferredPayloadAttestationSlot.accumulateAndGet(messageSlot, UInt64::min);
+          } else if (deferredPayloadAttestations.remove(root, message)) {
+            applyPayloadAttestationMessage(message);
+          }
+        });
+  }
+
   public void subscribeToOptimisticHeadChangesAndUpdate(final OptimisticHeadSubscriber subscriber) {
     optimisticSyncSubscribers.subscribe(subscriber);
     getOptimisticSyncing().ifPresent(subscriber::onOptimisticHeadChanged);
@@ -563,6 +617,8 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     final UInt64 slotAtStartOfTick = spec.getCurrentSlot(store);
     tickProcessor.onTick(currentTimeMillis).join();
     performanceRecord.ifPresent(TickProcessingPerformance::tickProcessorComplete);
+    // Production can advance store time early; the live-slot guard skips scans until votes are due.
+    applyDeferredPayloadAttestations();
     final UInt64 currentSlot = spec.getCurrentSlot(store);
     if (currentSlot.isGreaterThan(slotAtStartOfTick)) {
       final SafeFuture<Void> deferredAttestationsFuture = applyDeferredAttestations(currentSlot);

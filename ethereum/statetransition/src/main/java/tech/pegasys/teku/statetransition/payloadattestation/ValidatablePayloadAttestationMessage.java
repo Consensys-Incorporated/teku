@@ -28,26 +28,33 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 public class ValidatablePayloadAttestationMessage {
 
   private final PayloadAttestationMessage message;
+  private final boolean fromBlock;
 
   private volatile Optional<IntSet> payloadTimelinessCommitteePositions = Optional.empty();
 
-  private ValidatablePayloadAttestationMessage(final PayloadAttestationMessage message) {
+  private ValidatablePayloadAttestationMessage(
+      final PayloadAttestationMessage message, final boolean fromBlock) {
     this.message = message;
+    this.fromBlock = fromBlock;
   }
 
   public static ValidatablePayloadAttestationMessage fromValidator(
       final PayloadAttestationMessage message) {
-    return new ValidatablePayloadAttestationMessage(message);
+    return new ValidatablePayloadAttestationMessage(message, false);
   }
 
   public static ValidatablePayloadAttestationMessage fromNetwork(
       final PayloadAttestationMessage message) {
-    return new ValidatablePayloadAttestationMessage(message);
+    return new ValidatablePayloadAttestationMessage(message, false);
   }
 
   public static ValidatablePayloadAttestationMessage fromBlock(
       final PayloadAttestationMessage message) {
-    return new ValidatablePayloadAttestationMessage(message);
+    return new ValidatablePayloadAttestationMessage(message, true);
+  }
+
+  public boolean isFromBlock() {
+    return fromBlock;
   }
 
   public PayloadAttestationMessage getMessage() {
