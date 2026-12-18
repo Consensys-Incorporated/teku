@@ -24,7 +24,7 @@ class VarIntsTest {
 
   @Test
   void roundTripsUnsignedBoundaries() {
-    final long[] values = {0L, 127L, 128L, 16383L, 16384L, Long.MAX_VALUE, -1L};
+    final long[] values = {0L, 127L, 128L, 16383L, 16384L, Long.MAX_VALUE, Long.MIN_VALUE, -1L};
     for (final long value : values) {
       final byte[] out = new byte[VarInts.MAX_VARINT_BYTES];
       final int length = VarInts.writeUnsigned(out, 0, value);
@@ -85,6 +85,24 @@ class VarIntsTest {
   void rejectsTruncatedInput() {
     assertThatThrownBy(() -> VarInts.readUnsigned(ByteBuffer.wrap(new byte[] {(byte) 0x80})))
         .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void rejectsBitsBeyondBit63() {
+    final byte[] bytes = new byte[VarInts.MAX_VARINT_BYTES];
+    Arrays.fill(bytes, (byte) 0x80);
+    bytes[bytes.length - 1] = 2;
+
+    assertThatThrownBy(() -> VarInts.readUnsigned(ByteBuffer.wrap(bytes)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Varint exceeds 64 bits");
+  }
+
+  @Test
+  void rejectsRedundantFinalZeroGroup() {
+    assertThatThrownBy(() -> VarInts.readUnsigned(ByteBuffer.wrap(new byte[] {(byte) 0x87, 0})))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Overlong varint");
   }
 
   @Test

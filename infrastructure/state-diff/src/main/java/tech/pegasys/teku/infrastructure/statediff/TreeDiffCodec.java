@@ -152,34 +152,6 @@ public final class TreeDiffCodec {
   }
 
   public static TreeDiff deserialize(final Bytes bytes) {
-    return parse(bytes, true);
-  }
-
-  /**
-   * The hashes of the supernode entries of a serialized diff, in entry order, as {@code
-   * deserialize(bytes).supernodes()} lists them. See {@link #supernodeEntries}.
-   */
-  public static List<Bytes32> supernodeHashes(final Bytes bytes) {
-    return supernodeEntries(bytes).stream().map(SupernodeEntry::hash).toList();
-  }
-
-  /**
-   * The supernode entries of a serialized diff, in entry order, as {@code
-   * deserialize(bytes).supernodes()} lists them. The diff is read as {@link #deserialize} reads it
-   * but without decompressing delta entries, so every input {@link #deserialize} rejects for its
-   * structure (version, counts, lengths, truncation, trailing bytes, a delta entry's raw length
-   * disagreeing with its zstd frame header) is rejected too; a corrupt compressed body inside a
-   * well-framed delta entry is detected by {@link #deserialize} only.
-   */
-  public static List<SupernodeEntry> supernodeEntries(final Bytes bytes) {
-    return parse(bytes, false).supernodes();
-  }
-
-  /**
-   * Reads a payload. Without {@code decompressDeltas} the delta entries are checked against their
-   * frame headers and skipped, and the result has none.
-   */
-  private static TreeDiff parse(final Bytes bytes, final boolean decompressDeltas) {
     final ByteBuffer in = openVersioned(bytes);
     final TreeDiff diff =
         new TreeDiff(
@@ -188,7 +160,7 @@ public final class TreeDiffCodec {
             readPatches(in),
             readZeroed(in),
             readCopied(in),
-            readDeltas(in, decompressDeltas));
+            readDeltas(in));
     if (in.hasRemaining()) {
       throw new IllegalArgumentException(in.remaining() + " trailing bytes after tree diff");
     }
@@ -333,8 +305,8 @@ public final class TreeDiffCodec {
 
   /**
    * The payload stored in {@code array} from {@code offset} on for {@code length} bytes, as a view
-   * that {@link #deserialize} and {@link #supernodeEntries} read in place: a payload read from a
-   * larger record is then not copied out of it. The array must not change while the view is in use.
+   * that {@link #deserialize} reads in place: a payload read from a larger record is then not
+   * copied out of it. The array must not change while the view is in use.
    */
   public static Bytes payloadView(final byte[] array, final int offset, final int length) {
     return new PayloadView(array, offset, length);
@@ -482,25 +454,20 @@ public final class TreeDiffCodec {
     return copied;
   }
 
-  /**
-   * Reads the delta section, decompressing each entry straight from the payload, or with {@code
-   * decompress} false checking each entry's frame header only and returning none.
-   */
-  private static List<DeltaEntry> readDeltas(final ByteBuffer in, final boolean decompress) {
+  /** Reads the delta section, decompressing each entry straight from the payload. */
+  private static List<DeltaEntry> readDeltas(final ByteBuffer in) {
     final int count = readCount(in);
-    final List<DeltaEntry> deltas = new ArrayList<>(decompress ? count : 0);
+    if (count == 0) {
+      return List.of();
+    }
+    final List<DeltaEntry> deltas = new ArrayList<>(count);
     // Its scratch space takes ~150 KB, so one serves every entry
-    final ZstdJavaDecompressor decompressor =
-        decompress && count > 0 ? new ZstdJavaDecompressor() : null;
+    final ZstdJavaDecompressor decompressor = new ZstdJavaDecompressor();
     for (int i = 0; i < count; i++) {
       final int fieldIndex = readInt(in);
       final int rawLength = readInt(in);
       final int compressedLength = readInt(in);
       checkCompressedFrame(in, fieldIndex, rawLength, compressedLength);
-      if (decompressor == null) {
-        in.position(in.position() + compressedLength);
-        continue;
-      }
       final byte[] raw = new byte[rawLength];
       final int decompressedLength;
       try {
