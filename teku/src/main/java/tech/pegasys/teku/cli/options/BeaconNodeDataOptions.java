@@ -268,8 +268,8 @@ public class BeaconNodeDataOptions extends ValidatorClientDataOptions {
       showDefaultValue = Visibility.ALWAYS,
       description =
           "Store hot states and the latest finalized state as a DAG of state diffs. "
-              + "Requires a V6 database (rocksdb, leveldb2 or a tree variant). Once enabled, the "
-              + "database keeps using state diffs even when this option is removed.",
+              + "Requires a V6 database (rocksdb or leveldb2). Once enabled, the database keeps "
+              + "using state diffs even when this option is removed.",
       fallbackValue = "true",
       arity = "0..1")
   private boolean stateDiffsEnabled = false;
