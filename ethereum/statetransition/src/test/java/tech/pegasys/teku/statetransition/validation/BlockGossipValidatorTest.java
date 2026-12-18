@@ -137,6 +137,52 @@ public class BlockGossipValidatorTest {
   }
 
   @TestTemplate
+  void shouldIgnoreCorrectlySignedBlocksForSlotAndProposerOfReceivedBlock() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    final SignedBeaconBlock block =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+    assertResultIsAccept(block, blockGossipValidator.validate(block, true));
+    final BeaconBlock equivocatingBlock = createBlockWithOtherStateRoot(block);
+    final SignedBeaconBlock signedEquivocatingBlock =
+        SignedBeaconBlock.create(
+            spec,
+            equivocatingBlock,
+            storageSystem
+                .chainBuilder()
+                .getSigner(block.getProposerIndex().intValue())
+                .signBlock(
+                    equivocatingBlock,
+                    storageSystem.chainBuilder().getLatestBlockAndState().getState().getForkInfo())
+                .join());
+
+    assertThat(blockGossipValidator.validate(block, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnoreAlreadySeen);
+    assertThat(blockGossipValidator.validate(signedEquivocatingBlock, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnoreEquivocationDetected);
+  }
+
+  @TestTemplate
+  void shouldRejectBadlySignedBlocksForSlotAndProposerOfReceivedBlock() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    final SignedBeaconBlock block =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+    assertResultIsAccept(block, blockGossipValidator.validate(block, true));
+    final SignedBeaconBlock badlySignedCopy =
+        SignedBeaconBlock.create(spec, block.getMessage(), BLSTestUtil.randomSignature(0));
+    final SignedBeaconBlock badlySignedEquivocatingBlock =
+        SignedBeaconBlock.create(
+            spec, createBlockWithOtherStateRoot(block), BLSTestUtil.randomSignature(0));
+
+    // ignoring them would cost nothing to the peer that made its node compute their roots
+    assertThat(blockGossipValidator.validate(badlySignedCopy, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isRejectInvalidSignature);
+    assertThat(blockGossipValidator.validate(badlySignedEquivocatingBlock, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isRejectInvalidSignature);
+  }
+
+  @TestTemplate
   void shouldReturnSavedForFutureForBlockFromFuture() {
     final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
     final SignedBeaconBlock block =
@@ -187,6 +233,182 @@ public class BlockGossipValidatorTest {
         .isCompletedWithValue(InternalValidationResult.IGNORE);
     verify(block, never()).getRoot();
     verify(block, never()).getMessage();
+  }
+
+  @TestTemplate
+  void validateBeforeComputingBlockRoot_shouldNotIgnoreValidBlock() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    final SignedBeaconBlock block =
+        trackingBlockRoot(storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock());
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+
+    assertThat(blockGossipValidator.validateBeforeComputingBlockRoot(block))
+        .isCompletedWithValue(Optional.empty());
+    assertBlockRootWasNotComputed(block);
+  }
+
+  @TestTemplate
+  void validateBeforeComputingBlockRoot_shouldIgnoreBlockAtFinalizedSlot() {
+    final UInt64 finalizedEpoch = UInt64.valueOf(2);
+    final UInt64 finalizedSlot = spec.computeStartSlotAtEpoch(finalizedEpoch);
+    storageSystem.chainUpdater().advanceChain(finalizedSlot);
+    storageSystem.chainUpdater().finalizeEpoch(finalizedEpoch);
+    final SignedBeaconBlock block =
+        trackingBlockRoot(new DataStructureUtil(spec).randomSignedBeaconBlock(finalizedSlot));
+
+    assertThat(blockGossipValidator.validateBeforeComputingBlockRoot(block))
+        .isCompletedWithValue(Optional.of(InternalValidationResult.IGNORE));
+    assertBlockRootWasNotComputed(block);
+  }
+
+  @TestTemplate
+  void validateBeforeComputingBlockRoot_shouldIgnoreBlockBeyondFutureSlotTolerance() {
+    final UInt64 farFutureSlot =
+        recentChainData
+            .getCurrentSlot()
+            .orElseThrow()
+            .plus(FutureBlockPool.FUTURE_SLOT_TOLERANCE)
+            .plus(1);
+    final SignedBeaconBlock block =
+        trackingBlockRoot(
+            storageSystem.chainBuilder().generateBlockAtSlot(farFutureSlot).getBlock());
+
+    assertThat(blockGossipValidator.validateBeforeComputingBlockRoot(block))
+        .isCompletedWithValue(Optional.of(InternalValidationResult.IGNORE));
+    assertBlockRootWasNotComputed(block);
+  }
+
+  @TestTemplate
+  void validateBeforeComputingBlockRoot_shouldIgnoreBlockForSlotAndProposerOfReceivedBlock() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    final SignedBeaconBlock receivedBlock =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+    // any other block for the same slot and proposer, whoever signed it
+    final SignedBeaconBlock block =
+        trackingBlockRoot(
+            SignedBeaconBlock.create(
+                spec,
+                new BeaconBlock(
+                    spec.atSlot(nextSlot).getSchemaDefinitions().getBeaconBlockSchema(),
+                    nextSlot,
+                    receivedBlock.getProposerIndex(),
+                    receivedBlock.getParentRoot(),
+                    Bytes32.ZERO,
+                    receivedBlock.getMessage().getBody()),
+                BLSTestUtil.randomSignature(0)));
+
+    // a block that was validated without being marked as received doesn't count
+    assertResultIsAccept(receivedBlock, blockGossipValidator.validate(receivedBlock, false));
+    assertThat(blockGossipValidator.validateBeforeComputingBlockRoot(block))
+        .isCompletedWithValue(Optional.empty());
+
+    assertThat(blockGossipValidator.validate(receivedBlock, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isAccept);
+    assertThat(blockGossipValidator.validateBeforeComputingBlockRoot(block))
+        .isCompletedWithValue(
+            Optional.of(
+                InternalValidationResult.ignore(
+                    "A block was already received for slot %s and proposer %s",
+                    nextSlot, receivedBlock.getProposerIndex())));
+    assertBlockRootWasNotComputed(block);
+  }
+
+  @TestTemplate
+  void validateBeforeComputingBlockRoot_shouldIgnoreUnknownProposerOfBlockWithParentUnavailable() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+    final UInt64 unknownProposerIndex = UInt64.valueOf(1_000_000);
+    final SignedBeaconBlock block =
+        trackingBlockRoot(
+            SignedBeaconBlock.create(
+                spec,
+                createBlockWithUnknownParent(
+                    storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock(),
+                    Optional.of(unknownProposerIndex)),
+                BLSTestUtil.randomSignature(0)));
+
+    assertThat(blockGossipValidator.validateBeforeComputingBlockRoot(block))
+        .isCompletedWithValue(
+            Optional.of(
+                InternalValidationResult.ignore(
+                    "Block proposer index %s is not a known validator", unknownProposerIndex)));
+    assertBlockRootWasNotComputed(block);
+  }
+
+  @TestTemplate
+  void validateBeforeComputingBlockRoot_shouldIgnoreUnknownProposerOfBlockFromFuture() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    final SignedBeaconBlock futureBlock =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    final UInt64 unknownProposerIndex = UInt64.valueOf(1_000_000);
+    final SignedBeaconBlock block =
+        trackingBlockRoot(
+            SignedBeaconBlock.create(
+                spec,
+                new BeaconBlock(
+                    spec.atSlot(nextSlot).getSchemaDefinitions().getBeaconBlockSchema(),
+                    nextSlot,
+                    unknownProposerIndex,
+                    futureBlock.getParentRoot(),
+                    futureBlock.getMessage().getStateRoot(),
+                    futureBlock.getMessage().getBody()),
+                BLSTestUtil.randomSignature(0)));
+
+    assertThat(blockGossipValidator.validateBeforeComputingBlockRoot(block))
+        .isCompletedWithValue(
+            Optional.of(
+                InternalValidationResult.ignore(
+                    "Block proposer index %s is not a known validator", unknownProposerIndex)));
+    assertBlockRootWasNotComputed(block);
+  }
+
+  @TestTemplate
+  void validateBeforeComputingBlockRoot_shouldNotIgnoreKnownProposerOfBlockWithParentUnavailable() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+    final SignedBeaconBlock block =
+        trackingBlockRoot(
+            SignedBeaconBlock.create(
+                spec,
+                createBlockWithUnknownParent(
+                    storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock(),
+                    Optional.empty()),
+                BLSTestUtil.randomSignature(0)));
+
+    // the signature has to be checked, which needs the root, and an invalid one is rejected
+    assertThat(blockGossipValidator.validateBeforeComputingBlockRoot(block))
+        .isCompletedWithValue(Optional.empty());
+    assertThat(validatorWithoutFinalizedValidators().validateBeforeComputingBlockRoot(block))
+        .isCompletedWithValue(Optional.empty());
+    assertBlockRootWasNotComputed(block);
+  }
+
+  @TestTemplate
+  void validateBeforeComputingBlockRoot_shouldNotIgnoreUnknownProposerOfBlockWithKnownParent() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    final SignedBeaconBlock validBlock =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+    final SignedBeaconBlock block =
+        trackingBlockRoot(
+            SignedBeaconBlock.create(
+                spec,
+                new BeaconBlock(
+                    spec.atSlot(nextSlot).getSchemaDefinitions().getBeaconBlockSchema(),
+                    nextSlot,
+                    UInt64.valueOf(1_000_000),
+                    validBlock.getParentRoot(),
+                    validBlock.getMessage().getStateRoot(),
+                    validBlock.getMessage().getBody()),
+                BLSTestUtil.randomSignature(0)));
+
+    // rejected as proposed by the wrong proposer once its parent state is looked up
+    assertThat(blockGossipValidator.validateBeforeComputingBlockRoot(block))
+        .isCompletedWithValue(Optional.empty());
+    assertBlockRootWasNotComputed(block);
+    assertThat(blockGossipValidator.validate(block, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isReject);
   }
 
   @TestTemplate
@@ -302,6 +524,42 @@ public class BlockGossipValidatorTest {
 
     assertThat(blockGossipValidator.validateProposerSignature(block))
         .isCompletedWithValue(InternalValidationResult.reject("Block signature is invalid"));
+  }
+
+  @TestTemplate
+  void shouldTellInvalidSignatureFromOtherRejections() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    final SignedBeaconBlock validBlock =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+    final SignedBeaconBlock badlySignedBlock =
+        SignedBeaconBlock.create(spec, validBlock.getMessage(), BLSTestUtil.randomSignature(0));
+    final SignedBeaconBlock badlySignedBlockWithUnknownParent =
+        SignedBeaconBlock.create(
+            spec,
+            createBlockWithUnknownParent(validBlock, Optional.empty()),
+            BLSTestUtil.randomSignature(0));
+    final SignedBeaconBlock blockWithWrongProposer =
+        SignedBeaconBlock.create(
+            spec,
+            new BeaconBlock(
+                spec.atSlot(nextSlot).getSchemaDefinitions().getBeaconBlockSchema(),
+                nextSlot,
+                validBlock.getProposerIndex().plus(1),
+                validBlock.getParentRoot(),
+                validBlock.getMessage().getStateRoot(),
+                validBlock.getMessage().getBody()),
+            BLSTestUtil.randomSignature(0));
+
+    assertThat(blockGossipValidator.validate(badlySignedBlock, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isRejectInvalidSignature);
+    assertThat(blockGossipValidator.validate(badlySignedBlockWithUnknownParent, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isRejectInvalidSignature);
+    assertThat(blockGossipValidator.validateProposerSignature(badlySignedBlock))
+        .isCompletedWithValueMatching(InternalValidationResult::isRejectInvalidSignature);
+    assertThat(blockGossipValidator.validate(blockWithWrongProposer, true))
+        .isCompletedWithValueMatching(
+            result -> result.isReject() && !result.isRejectInvalidSignature());
   }
 
   @TestTemplate
@@ -1095,6 +1353,16 @@ public class BlockGossipValidatorTest {
     return SignedBeaconBlock.create(spec, modifiedUnsignedBlock, newSignature);
   }
 
+  private BeaconBlock createBlockWithOtherStateRoot(final SignedBeaconBlock signedBlock) {
+    return new BeaconBlock(
+        spec.atSlot(signedBlock.getSlot()).getSchemaDefinitions().getBeaconBlockSchema(),
+        signedBlock.getSlot(),
+        signedBlock.getProposerIndex(),
+        signedBlock.getParentRoot(),
+        Bytes32.ZERO,
+        signedBlock.getMessage().getBody());
+  }
+
   private BeaconBlock createBlockWithUnknownParent(
       final SignedBeaconBlock signedBlock, final Optional<UInt64> maybeProposerIndex) {
     return new BeaconBlock(
@@ -1104,6 +1372,24 @@ public class BlockGossipValidatorTest {
         Bytes32.ZERO,
         signedBlock.getMessage().getStateRoot(),
         signedBlock.getMessage().getBody());
+  }
+
+  /**
+   * Returns the block as a spy, so that {@link #assertBlockRootWasNotComputed} can tell whether its
+   * root was computed.
+   */
+  private static SignedBeaconBlock trackingBlockRoot(final SignedBeaconBlock block) {
+    final BeaconBlock message = spy(block.getMessage());
+    final SignedBeaconBlock trackedBlock = spy(block);
+    doReturn(message).when(trackedBlock).getMessage();
+    return trackedBlock;
+  }
+
+  private static void assertBlockRootWasNotComputed(final SignedBeaconBlock trackedBlock) {
+    final BeaconBlock message = trackedBlock.getMessage();
+    verify(trackedBlock, never()).getRoot();
+    verify(message, never()).getRoot();
+    verify(message, never()).hashTreeRoot();
   }
 
   private void assertResultIsAccept(
