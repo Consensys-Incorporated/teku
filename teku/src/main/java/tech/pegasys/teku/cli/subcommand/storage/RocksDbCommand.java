@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import org.bouncycastle.util.Arrays;
 import org.rocksdb.RocksDBException;
@@ -93,7 +94,6 @@ public class RocksDbCommand implements Runnable {
     final String dbPath =
         DataDirLayout.createFrom(dataConfig).getBeaconDataDirectory() + "/" + folder;
     final DatabaseVersion dbVersion = beaconNodeDataOptions.parseDatabaseVersion();
-    RocksDbHelper.printTableHeader(SUB_COMMAND_LOG);
     final Eth2NetworkConfiguration networkConfiguration =
         eth2NetworkOptions.getNetworkConfiguration();
 
@@ -110,6 +110,9 @@ public class RocksDbCommand implements Runnable {
                 columnName.apply(cfHandle.getName()), maybeFilter)) {
               return;
             }
+            if (columnFamilyUsages.isEmpty()) {
+              RocksDbHelper.printTableHeader(SUB_COMMAND_LOG);
+            }
             columnFamilyUsages.add(
                 RocksDbHelper.getAndPrintUsageForColumnFamily(
                     rocksdb, cfHandle, SUB_COMMAND_LOG, columnName));
@@ -117,6 +120,10 @@ public class RocksDbCommand implements Runnable {
             throw new RuntimeException(e);
           }
         });
+    if (columnFamilyUsages.isEmpty()) {
+      displayNoColumnsMatch(maybeFilter);
+      return;
+    }
     RocksDbHelper.printTotals(SUB_COMMAND_LOG, columnFamilyUsages);
   }
 
@@ -165,21 +172,31 @@ public class RocksDbCommand implements Runnable {
         eth2NetworkOptions.getNetworkConfiguration();
     final Spec spec = networkConfiguration.getSpec();
     SUB_COMMAND_LOG.display("Column Family Stats...");
+    final Function<byte[], String> columnName =
+        findColumnNameInDatabaseColumns(folder, dbVersion, spec);
+    final AtomicBoolean anyColumnMatches = new AtomicBoolean(false);
     RocksDbHelper.forEachColumnFamily(
         dbPath,
         networkConfiguration,
         (rocksdb, cfHandle) -> {
           try {
-            RocksDbHelper.printStatsForColumnFamily(
-                rocksdb,
-                cfHandle,
-                SUB_COMMAND_LOG,
-                maybeFilter,
-                findColumnNameInDatabaseColumns(folder, dbVersion, spec));
+            if (!RocksDbHelper.matchesColumnFilter(
+                columnName.apply(cfHandle.getName()), maybeFilter)) {
+              return;
+            }
+            anyColumnMatches.set(true);
+            RocksDbHelper.printStatsForColumnFamily(rocksdb, cfHandle, SUB_COMMAND_LOG, columnName);
           } catch (final RocksDBException e) {
             throw new RuntimeException(e);
           }
         });
+    if (!anyColumnMatches.get()) {
+      displayNoColumnsMatch(maybeFilter);
+    }
+  }
+
+  private static void displayNoColumnsMatch(final Optional<String> maybeFilter) {
+    SUB_COMMAND_LOG.display("No columns match the filter \"" + maybeFilter.orElse("") + "\"");
   }
 
   private Function<byte[], String> findColumnNameInDatabaseColumns(
