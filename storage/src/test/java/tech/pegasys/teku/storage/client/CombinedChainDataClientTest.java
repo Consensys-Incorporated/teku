@@ -14,6 +14,7 @@
 package tech.pegasys.teku.storage.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -114,6 +115,31 @@ class CombinedChainDataClientTest {
     List<CommitteeAssignment> data =
         client.getCommitteesFromState(state, spec.getCurrentEpoch(state));
     assertThat(data.size()).isEqualTo(spec.getSlotsPerEpoch(state.getSlot()));
+  }
+
+  @Test
+  void getAllBlocksAtSlot_shouldNotFinalizeForkBlockWhenFinalityAdvancesDuringLookup() {
+    final UInt64 slot = spec.computeStartSlotAtEpoch(UInt64.ONE);
+    final SignedBeaconBlock canonicalBlock = dataStructureUtil.randomSignedBeaconBlock(slot);
+    final SignedBeaconBlock forkBlock = dataStructureUtil.randomSignedBeaconBlock(slot);
+    final SafeFuture<Optional<SignedBeaconBlock>> pendingForkBlock = new SafeFuture<>();
+    when(chainHead.getRoot()).thenReturn(canonicalBlock.getRoot());
+    when(forkChoiceStrategy.getAncestor(canonicalBlock.getRoot(), slot))
+        .thenReturn(Optional.of(canonicalBlock.getRoot()));
+    when(recentChainData.getAllBlockRootsAtSlot(slot))
+        .thenReturn(List.of(canonicalBlock.getRoot(), forkBlock.getRoot()));
+    when(recentChainData.retrieveSignedBlockByRoot(canonicalBlock.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(canonicalBlock)));
+    when(recentChainData.retrieveSignedBlockByRoot(forkBlock.getRoot()))
+        .thenReturn(pendingForkBlock);
+
+    final SafeFuture<List<BlockAndMetaData>> result = client.getAllBlocksAtSlot(slot, chainHead);
+    when(recentChainData.getFinalizedEpoch()).thenReturn(UInt64.ONE);
+    pendingForkBlock.complete(Optional.of(forkBlock));
+
+    assertThat(SafeFutureAssert.safeJoin(result))
+        .extracting(block -> block.getData().getRoot(), BlockAndMetaData::isFinalized)
+        .containsExactly(tuple(canonicalBlock.getRoot(), true), tuple(forkBlock.getRoot(), false));
   }
 
   @Test
