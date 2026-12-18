@@ -78,8 +78,10 @@ public class DasPreSampler {
   }
 
   private void onNewPreImportBlock(final SignedBeaconBlock block) {
+    final UInt64 slot = block.getSlot();
+    final Bytes32 blockRoot = block.getRoot();
     final Set<DataColumnSlotAndIdentifier> requiredColumnIdentifiers =
-        new HashSet<>(calculateSamplingColumnIds(block.getSlot(), block.getRoot()));
+        new HashSet<>(calculateSamplingColumnIds(slot, blockRoot));
 
     final SafeFuture<List<DataColumnSlotAndIdentifier>> columnsInCustodyFuture =
         maybeHasColumnsInCustody(requiredColumnIdentifiers);
@@ -93,18 +95,18 @@ public class DasPreSampler {
         .always(
             () ->
                 sampler
-                    .checkDataAvailability(block.getSlot(), block.getRoot())
+                    .checkDataAvailability(slot, blockRoot)
                     .finish(
                         ignored ->
                             LOG.debug(
                                 "DasPreSampler: success pre-sampling block {} ({})",
-                                block.getSlot(),
-                                block.getRoot()),
+                                slot,
+                                blockRoot),
                         err ->
                             LOG.debug(
                                 "DasPreSampler: error pre-sampling block {} ({}): {}",
-                                block.getSlot(),
-                                block.getRoot(),
+                                slot,
+                                blockRoot,
                                 err)));
   }
 

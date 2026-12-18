@@ -93,9 +93,13 @@ record DataColumnSamplingTracker(
     return true;
   }
 
+  void clearBlock() {
+    block.set(Optional.empty());
+  }
+
   void releaseBlock() {
     blockReleased.set(true);
-    block.set(Optional.empty());
+    clearBlock();
   }
 
   boolean enableBlockImportOnCompletion() {

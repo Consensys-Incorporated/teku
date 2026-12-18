@@ -17,7 +17,6 @@ import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.BEACON
 
 import com.google.common.annotations.VisibleForTesting;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -328,8 +327,7 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
         .orElse(0);
   }
 
-  private void enforceBlockByteBudget(
-      final Bytes32 admittedBlockRoot, final List<DataColumnSamplingTracker> evicted) {
+  private void enforceBlockByteBudget(final Bytes32 admittedBlockRoot) {
     long retainedBytes = getRecentlySampledBlockBytes();
     if (retainedBytes <= maxRecentlySampledBlockBytes) {
       return;
@@ -341,12 +339,9 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
             .sorted(Comparator.comparingLong(DataColumnSamplingTracker::createdAtNanos))
             .toList();
     for (final DataColumnSamplingTracker tracker : oldestFirst) {
-      final long blockBytes = getRetainedBlockBytes(tracker);
-      if (recentlySampledColumnsByRoot.remove(tracker.blockRoot(), tracker)) {
-        tracker.releaseBlock();
-        evicted.add(tracker);
-        retainedBytes -= blockBytes;
-      }
+      retainedBytes -= getRetainedBlockBytes(tracker);
+      // An active import may still be waiting on this tracker's sampling result.
+      tracker.clearBlock();
       if (retainedBytes <= maxRecentlySampledBlockBytes) {
         return;
       }
@@ -507,15 +502,12 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
       }
       final DataColumnSamplingTracker tracker =
           getOrCreateTracker(block.getSlot(), block.getRoot());
-      final List<DataColumnSamplingTracker> evicted = new ArrayList<>();
       synchronized (recentlySampledColumnsByRoot) {
         if (!isStaledTracker(block.getRoot(), tracker)) {
           tracker.setBlock(block);
-          enforceBlockByteBudget(block.getRoot(), evicted);
+          enforceBlockByteBudget(block.getRoot());
         }
       }
-      // DA waiters can synchronously retry; complete them outside the admission lock.
-      evicted.forEach(removed -> removed.completionFuture().cancel(true));
     }
   }
 
@@ -545,7 +537,7 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
     if (!recentlySampledColumnsByRoot.containsKey(block.getRoot())) {
       return;
     }
-    // A DA check can recreate a tracker after eviction, without its block.
+    // A tracker may not have a block, or may have lost it to the byte budget.
     onNewBlock(block, Optional.empty());
     final DataColumnSamplingTracker tracker = recentlySampledColumnsByRoot.get(block.getRoot());
     if (tracker == null || tracker.getBlock().isEmpty()) {
@@ -561,13 +553,21 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
             __ ->
                 tracker
                     .getBlock()
-                    .map(retainedBlock -> blockImportChannel.importBlock(retainedBlock).toVoid())
-                    .orElse(SafeFuture.COMPLETE))
+                    .map(
+                        retainedBlock -> {
+                          LOG.debug(
+                              "Re-importing block {} after DAS sampling completion",
+                              slotAndBlockRoot::toLogString);
+                          return blockImportChannel.importBlock(retainedBlock).toVoid();
+                        })
+                    .orElseGet(
+                        () -> {
+                          LOG.debug(
+                              "Skipping re-import of block {} after DAS sampling completion: block is no longer retained",
+                              slotAndBlockRoot::toLogString);
+                          return SafeFuture.COMPLETE;
+                        }))
         .finish(
-            () ->
-                LOG.debug(
-                    "Block {} re-imported after DAS sampling completion",
-                    slotAndBlockRoot::toLogString),
             error -> {
               if (!ExceptionUtil.hasCause(error, CancellationException.class)) {
                 LOG.error(
