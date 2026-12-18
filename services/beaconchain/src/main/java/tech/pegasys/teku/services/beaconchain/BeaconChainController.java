@@ -1547,7 +1547,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
             "AttesterSlashingPool",
             metricsSystem,
             beaconBlockSchemaSupplier.andThen(BeaconBlockBodySchema::getAttesterSlashingsSchema),
-            new AttesterSlashingValidator(recentChainData, spec),
+            new AttesterSlashingValidator(
+                recentChainData, spec, beaconConfig.attesterSlashingLimit()),
             // Prioritise slashings that include more validators at a time
             Comparator.<AttesterSlashing>comparingInt(
                     slashing -> slashing.getIntersectingValidatorIndices().size())
@@ -2502,14 +2503,19 @@ public class BeaconChainController extends Service implements BeaconChainControl
             recentChainData,
             forkChoice,
             weakSubjectivityValidator,
-            executionLayer);
+            executionLayer,
+            beaconConfig.attesterSlashingLimit());
   }
 
   public void initBlockManager() {
     LOG.debug("BeaconChainController.initBlockManager()");
     final FutureBlockPool futureBlocks = poolFactory.createFutureBlockPool(spec, futureItemsMetric);
     blockGossipValidator =
-        new BlockGossipValidator(spec, gossipValidationHelper, receivedBlockEventsChannelPublisher);
+        new BlockGossipValidator(
+            spec,
+            gossipValidationHelper,
+            receivedBlockEventsChannelPublisher,
+            beaconConfig.attesterSlashingLimit());
     final BlockValidator blockValidator = new BlockValidator(blockGossipValidator);
     final Optional<BlockImportMetrics> importMetrics =
         beaconConfig.getMetricsConfig().isBlockPerformanceEnabled()

@@ -23,6 +23,7 @@ import tech.pegasys.teku.services.powchain.PowchainConfiguration;
 import tech.pegasys.teku.services.zkchain.ZkChainConfiguration;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidCircuitBreakerFactory;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingLimit;
 import tech.pegasys.teku.storage.store.StoreConfig;
 import tech.pegasys.teku.validator.api.InteropConfig;
 import tech.pegasys.teku.validator.api.ValidatorConfig;
@@ -42,6 +43,7 @@ public class BeaconChainConfiguration {
   private final ExecutionLayerConfiguration executionLayerConfiguration;
   private final Spec spec;
   private final ZkChainConfiguration zkChainConfiguration;
+  private final AttesterSlashingLimit attesterSlashingLimit;
 
   private final BeaconChainControllerFactory beaconChainControllerFactory;
   private final MetricsConfig metricsConfig;
@@ -61,7 +63,8 @@ public class BeaconChainConfiguration {
       final Spec spec,
       final BeaconChainControllerFactory beaconChainControllerFactory,
       final MetricsConfig metricsConfig,
-      final ZkChainConfiguration zkChainConfiguration) {
+      final ZkChainConfiguration zkChainConfiguration,
+      final AttesterSlashingLimit attesterSlashingLimit) {
     this.eth2NetworkConfiguration = eth2NetworkConfiguration;
     this.weakSubjectivityConfig = weakSubjectivityConfig;
     this.validatorConfig = validatorConfig;
@@ -77,6 +80,11 @@ public class BeaconChainConfiguration {
     this.beaconChainControllerFactory = beaconChainControllerFactory;
     this.metricsConfig = metricsConfig;
     this.zkChainConfiguration = zkChainConfiguration;
+    this.attesterSlashingLimit = attesterSlashingLimit;
+  }
+
+  public AttesterSlashingLimit attesterSlashingLimit() {
+    return attesterSlashingLimit;
   }
 
   public Spec getSpec() {

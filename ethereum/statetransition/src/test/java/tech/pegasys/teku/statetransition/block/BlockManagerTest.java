@@ -630,6 +630,7 @@ public class BlockManagerTest {
     assertThat(blockManager.validateAndImportBlock(nextBlock, Optional.empty()))
         .isCompletedWithValueMatching(InternalValidationResult::isReject);
 
+    assertThat(invalidBlockRoots).doesNotContainKey(nextBlock.getRoot());
     assertThat(futureBlocks.size()).isZero();
     assertThat(pendingBlocks.size()).isZero();
     verify(blockEventsListenerRouter).removeAllForBlock(nextBlock.getSlotAndBlockRoot());

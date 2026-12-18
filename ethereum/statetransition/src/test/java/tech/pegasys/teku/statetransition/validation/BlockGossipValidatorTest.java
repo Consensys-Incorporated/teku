@@ -52,8 +52,10 @@ import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.Bea
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
+import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
+import tech.pegasys.teku.spec.datastructures.util.BeaconBlockBodyLists;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.generator.ChainBuilder.BlockOptions;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
@@ -100,7 +102,38 @@ public class BlockGossipValidatorTest {
                 storeTimeProvider(recentChainData),
                 recentChainData,
                 storageSystem.getMetricsSystem()),
-            receivedBlockEventsChannelPublisher);
+            receivedBlockEventsChannelPublisher,
+            AttesterSlashingLimit.ENABLED);
+  }
+
+  @TestTemplate
+  void shouldRejectOversizedSlashingUnlessBlockAlreadySeen(final SpecContext context) {
+    context.assumeGloasActive();
+    final DataStructureUtil data = context.getDataStructureUtil();
+    final AttesterSlashing slashing =
+        context
+            .getSchemaDefinitions()
+            .getAttesterSlashingSchema()
+            .create(
+                data.randomIndexedAttestation(UInt64.ZERO, ONE),
+                data.randomIndexedAttestation(ONE));
+    final BeaconBlockBody body =
+        data.randomBeaconBlockBody(
+            ONE,
+            builder ->
+                builder.attesterSlashings(
+                    BeaconBlockBodyLists.ofSpec(spec).createAttesterSlashings(slashing)));
+    final SignedBeaconBlock block = data.signedBlock(data.randomBeaconBlock(ONE, body));
+    storageSystem.chainUpdater().setCurrentSlot(ONE);
+
+    assertThat(blockGossipValidator.validate(block, true))
+        .isCompletedWithValue(
+            InternalValidationResult.reject(AttesterSlashingLimit.LIMIT_EXCEEDED));
+    verify(receivedBlockEventsChannelPublisher, never()).onBlockValidated(block);
+
+    blockGossipValidator.performBlockEquivocationCheck(true, block);
+    assertThat(blockGossipValidator.validate(block, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnoreAlreadySeen);
   }
 
   @TestTemplate

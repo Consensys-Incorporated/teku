@@ -56,6 +56,7 @@ public class BlockGossipValidator {
   private final GossipValidationHelper gossipValidationHelper;
   private final ReceivedBlockEventsChannel receivedBlockEventsChannelPublisher;
   private final SigningRootUtil signingRootUtil;
+  private final AttesterSlashingLimit attesterSlashingLimit;
   private final Map<SlotAndProposer, Bytes32> receivedValidBlockRoots =
       LimitedMap.createNonSynchronized(VALID_BLOCK_SET_SIZE);
 
@@ -63,7 +64,20 @@ public class BlockGossipValidator {
       final Spec spec,
       final GossipValidationHelper gossipValidationHelper,
       final ReceivedBlockEventsChannel receivedBlockEventsChannelPublisher) {
+    this(
+        spec,
+        gossipValidationHelper,
+        receivedBlockEventsChannelPublisher,
+        AttesterSlashingLimit.DISABLED);
+  }
+
+  public BlockGossipValidator(
+      final Spec spec,
+      final GossipValidationHelper gossipValidationHelper,
+      final ReceivedBlockEventsChannel receivedBlockEventsChannelPublisher,
+      final AttesterSlashingLimit attesterSlashingLimit) {
     this.spec = spec;
+    this.attesterSlashingLimit = attesterSlashingLimit;
     this.gossipValidationHelper = gossipValidationHelper;
     this.receivedBlockEventsChannelPublisher = receivedBlockEventsChannelPublisher;
     signingRootUtil = new SigningRootUtil(spec);
@@ -136,6 +150,10 @@ public class BlockGossipValidator {
     if (gossipValidationHelper.isBlockAvailable(block.getRoot())) {
       LOG.trace("Block is already imported.");
       return completedFuture(InternalValidationResult.IGNORE);
+    }
+
+    if (attesterSlashingLimit.exceedsLimit(spec, block)) {
+      return completedFuture(reject(AttesterSlashingLimit.LIMIT_EXCEEDED));
     }
 
     /*

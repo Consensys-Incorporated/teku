@@ -16,10 +16,35 @@ package tech.pegasys.teku.cli.options;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.cli.AbstractBeaconNodeCommandTest;
 import tech.pegasys.teku.config.TekuConfiguration;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingLimit;
 
 class BeaconNodeOptionsTest extends AbstractBeaconNodeCommandTest {
+
+  @Test
+  void attesterSlashingLimit_shouldDefaultToEnabled() {
+    assertThat(getTekuConfigurationFromArguments().beaconChain().attesterSlashingLimit())
+        .isEqualTo(AttesterSlashingLimit.ENABLED);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"--Xattester-slashing-limit-enabled", "--Xattester-slashing-limit-enabled=true"})
+  void attesterSlashingLimit_shouldEnableForBeaconChain(final String option) {
+    assertThat(getTekuConfigurationFromArguments(option).beaconChain().attesterSlashingLimit())
+        .isEqualTo(AttesterSlashingLimit.ENABLED);
+  }
+
+  @Test
+  void attesterSlashingLimit_shouldAcceptExplicitFalse() {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments("--Xattester-slashing-limit-enabled=false");
+    assertThat(config.beaconChain().attesterSlashingLimit())
+        .isEqualTo(AttesterSlashingLimit.DISABLED);
+  }
 
   @Test
   void eventChannelVirtualThreads_shouldDefaultToTrue() {

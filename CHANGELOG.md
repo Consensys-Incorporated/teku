@@ -10,6 +10,7 @@
 - `teku slashing-protection import` now rejects interchanges from another network. Set the destination network with `--network`, or with `--genesis-validators-root` (`data.genesis_validators_root` from that network's `GET /eth/v1/beacon/genesis` response) when its root can't be read from the network's genesis or initial state. Without either option, an interchange with a genesis validators root is checked against mainnet, and one without a root is imported as before. `--network` must now come after `import`: `teku --network <NETWORK> slashing-protection import` is rejected.
 
 ### Additions and Improvements
+- From Gloas, Teku rejects blocks containing an attester slashing if either indexed attestation lists more than one validator. Teku also ignores these slashings on gossip and excludes them from proposals. The limit is enabled by default. To disable it, set `--Xattester-slashing-limit-enabled=false`.
 - `GET /eth/v1/config/spec` no longer returns `BUILDER_REGISTRY_LIMIT` or `BUILDER_PENDING_WITHDRAWALS_LIMIT`, which consensus-specs removed from the Gloas preset because the builder state lists are progressive. Network configurations that still set them load as before, and the values are ignored. [#11992](https://github.com/Consensys-Incorporated/teku/issues/11992)
 
 ### Bug Fixes
