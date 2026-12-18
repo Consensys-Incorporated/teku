@@ -18,8 +18,10 @@ import static tech.pegasys.teku.infrastructure.ssz.schema.json.SszPrimitiveTypeD
 import static tech.pegasys.teku.infrastructure.ssz.schema.json.SszPrimitiveTypeDefinitions.SSZ_BYTES32_TYPE_DEFINITION;
 import static tech.pegasys.teku.infrastructure.ssz.schema.json.SszPrimitiveTypeDefinitions.SSZ_BYTES4_TYPE_DEFINITION;
 import static tech.pegasys.teku.infrastructure.ssz.schema.json.SszPrimitiveTypeDefinitions.SSZ_NONE_TYPE_DEFINITION;
+import static tech.pegasys.teku.infrastructure.ssz.schema.json.SszPrimitiveTypeDefinitions.SSZ_UINT16_TYPE_DEFINITION;
 import static tech.pegasys.teku.infrastructure.ssz.schema.json.SszPrimitiveTypeDefinitions.SSZ_UINT256_TYPE_DEFINITION;
 
+import java.nio.ByteOrder;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.units.bigints.UInt256;
@@ -32,6 +34,7 @@ import tech.pegasys.teku.infrastructure.ssz.primitive.SszByte;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes4;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszNone;
+import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt16;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt256;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.ssz.schema.impl.AbstractSszPrimitiveSchema;
@@ -178,7 +181,42 @@ public final class SszPrimitiveSchemas {
         }
       };
 
-  ;
+  public static final AbstractSszPrimitiveSchema<Integer, SszUInt16> UINT16_SCHEMA =
+      new AbstractSszPrimitiveSchema<>(16) {
+        @Override
+        public Integer createFromLeafBackingNode(final LeafDataNode node, final int internalIndex) {
+          return node.getData().slice(internalIndex * 2, 2).toInt(ByteOrder.LITTLE_ENDIAN);
+        }
+
+        @Override
+        public TreeNode updateBackingNode(
+            final TreeNode srcNode, final int internalIndex, final SszData newValue) {
+          final int value = ((SszUInt16) newValue).get();
+          final Bytes bytes = Bytes.of((byte) value, (byte) (value >>> 8));
+          return LeafNode.create(
+              updateExtending(((LeafNode) srcNode).getData(), internalIndex * 2, bytes));
+        }
+
+        @Override
+        public SszUInt16 boxed(final Integer rawValue) {
+          return SszUInt16.of(rawValue);
+        }
+
+        @Override
+        public TreeNode getDefaultTree() {
+          return LeafNode.ZERO_LEAVES[2];
+        }
+
+        @Override
+        public DeserializableTypeDefinition<SszUInt16> getJsonTypeDefinition() {
+          return SSZ_UINT16_TYPE_DEFINITION;
+        }
+
+        @Override
+        public String toString() {
+          return "UInt16";
+        }
+      };
 
   public static final AbstractSszPrimitiveSchema<UInt64, SszUInt64> UINT64_SCHEMA =
       new AbstractSszUInt64Schema<>() {

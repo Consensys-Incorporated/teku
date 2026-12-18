@@ -47,8 +47,11 @@ import tech.pegasys.teku.spec.datastructures.execution.BlobsBundle;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadContext;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadSchema;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.GetPayloadResponse;
 import tech.pegasys.teku.spec.datastructures.execution.NewPayloadRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoiceNode;
 import tech.pegasys.teku.spec.executionlayer.ExecutionPayloadStatus;
 import tech.pegasys.teku.spec.executionlayer.ForkChoiceState;
@@ -57,6 +60,7 @@ import tech.pegasys.teku.spec.executionlayer.PayloadStatus;
 import tech.pegasys.teku.spec.logic.versions.deneb.types.VersionedHash;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsFulu;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 public class GloasExecutionClientHandlerTest extends ExecutionHandlerClientTest {
@@ -95,6 +99,43 @@ public class GloasExecutionClientHandlerTest extends ExecutionHandlerClientTest 
         responseData.asInternalGetPayloadResponse(
             executionPayloadSchema, blobSchema, spec.getExecutionRequestsDataCodec(slot));
     assertThat(future).isCompletedWithValue(expectedGetPayloadResponse);
+  }
+
+  @Test
+  void engineGetPayload_shouldDecodeHezePqRegistrations() {
+    spec = TestSpecFactory.createMinimalHeze();
+    dataStructureUtil = new DataStructureUtil(spec);
+    final ExecutionClientHandler handler = getHandler();
+    final ExecutionPayloadContext context = randomContext();
+    final UInt64 slot = UInt64.ONE;
+    final ValidatorPqRegistrationRequest validatorRequest =
+        dataStructureUtil.randomValidatorPqRegistrationRequest();
+    final BuilderPqRegistrationRequest builderRequest =
+        dataStructureUtil.randomBuilderPqRegistrationRequest();
+    final GetPayloadV6Response responseData =
+        new GetPayloadV6Response(
+            ExecutionPayloadV4.fromInternalExecutionPayload(
+                dataStructureUtil.randomExecutionPayload(slot)),
+            UInt256.MAX_VALUE,
+            BlobsBundleV2.fromInternalBlobsBundle(dataStructureUtil.randomBlobsBundle()),
+            true,
+            List.of(
+                Bytes.concatenate(Bytes.of(0x05), validatorRequest.sszSerialize()),
+                Bytes.concatenate(Bytes.of(0x06), builderRequest.sszSerialize())));
+    when(executionEngineClient.getPayloadV6(context.getPayloadId()))
+        .thenReturn(SafeFuture.completedFuture(Response.fromPayloadReceivedAsJson(responseData)));
+
+    final SafeFuture<Optional<ExecutionRequests>> requests =
+        handler.engineGetPayload(context, slot).thenApply(GetPayloadResponse::getExecutionRequests);
+
+    final ExecutionRequests expectedRequests =
+        SchemaDefinitionsHeze.required(spec.atSlot(slot).getSchemaDefinitions())
+            .getExecutionRequestsSchema()
+            .createBuilder()
+            .validatorPqRegistrations(() -> List.of(validatorRequest))
+            .builderPqRegistrations(() -> List.of(builderRequest))
+            .build();
+    assertThat(requests).isCompletedWithValue(Optional.of(expectedRequests));
   }
 
   @Test

@@ -101,7 +101,10 @@ class ExecutionPayloadVerifierGloasTest {
                             Bytes.of(0x05),
                             validatorRequest.getSourceAddress().getWrappedBytes(),
                             validatorRequest.getValidatorPubkey().toBytesCompressed(),
-                            validatorRequest.getPqData()),
+                            validatorRequest.getPqData(),
+                            Bytes.of(
+                                validatorRequest.getSweepThreshold() & 0xFF,
+                                validatorRequest.getSweepThreshold() >>> 8)),
                         Bytes.concatenate(
                             Bytes.of(0x06),
                             builderRequest.getSourceAddress().getWrappedBytes(),

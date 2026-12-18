@@ -22,6 +22,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.ssz.SszMutableList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -29,6 +31,7 @@ import tech.pegasys.teku.spec.config.SpecConfigHeze;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequestSchema;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequestSchema;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
@@ -55,6 +58,8 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGloas {
 
   private static final int XMSS_PUBKEY_SIZE = BuilderPqRegistrationRequestSchema.PQ_DATA_SIZE;
+  private static final Bytes EMPTY_VALIDATOR_PQ_DATA =
+      Bytes.repeat((byte) 0, ValidatorPqRegistrationRequestSchema.PQ_DATA_SIZE);
 
   private final SchemaDefinitionsHeze schemaDefinitionsHeze;
   private final BeaconStateAccessorsGloas beaconStateAccessorsHeze;
@@ -103,8 +108,10 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
     final Map<UInt64, Integer> registrationPositionByValidator = new HashMap<>();
     for (int i = 0; i < registrations.size(); i++) {
       final ValidatorPqRegistration registration = registrations.get(i);
-      registeredXmssPubkeys.put(
-          xmssPubkey(registration.getPqData()), registration.getValidatorIndex());
+      if (registration.isSelfRegistration()) {
+        registeredXmssPubkeys.put(
+            xmssPubkey(registration.getPqData()), registration.getValidatorIndex());
+      }
       registrationPositionByValidator.put(registration.getValidatorIndex(), i);
     }
 
@@ -136,27 +143,66 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
         continue;
       }
 
-      final Bytes pqData = request.getPqData();
-      final Bytes xmssPubkey = xmssPubkey(pqData);
-      // A validator may retain its own key while replacing the opaque second half.
-      final UInt64 existingOwner = registeredXmssPubkeys.get(xmssPubkey);
-      if (existingOwner != null && !existingOwner.equals(validatorIndex)) {
-        continue;
+      final Bytes requestPqData = request.getPqData();
+      final UInt64 targetIndex;
+      final Bytes registrationPqData;
+      if (requestPqData.slice(0, Bytes32.SIZE).isZero()) {
+        final BLSPublicKey targetPubkey =
+            BLSPublicKey.fromBytesCompressed(Bytes48.wrap(requestPqData.slice(Bytes32.SIZE)));
+        final Optional<Integer> maybeTargetIndex =
+            validatorsUtil.getValidatorIndex(state, targetPubkey);
+        if (maybeTargetIndex.isEmpty()) {
+          continue;
+        }
+        targetIndex = UInt64.valueOf(maybeTargetIndex.get());
+        if (targetIndex.equals(validatorIndex) || request.getSweepThreshold() != 0) {
+          continue;
+        }
+        final Validator target = state.getValidators().get(maybeTargetIndex.get());
+        if (!predicatesHeze.isActiveValidator(
+            target, beaconStateAccessorsHeze.getCurrentEpoch(state))) {
+          continue;
+        }
+        final Integer targetPosition = registrationPositionByValidator.get(targetIndex);
+        if (targetPosition == null || !registrations.get(targetPosition).isSelfRegistration()) {
+          continue;
+        }
+        registrationPqData = EMPTY_VALIDATOR_PQ_DATA;
+      } else {
+        // A validator may retain its own key while replacing the opaque second half.
+        final UInt64 existingOwner = registeredXmssPubkeys.get(xmssPubkey(requestPqData));
+        if (existingOwner != null && !existingOwner.equals(validatorIndex)) {
+          continue;
+        }
+        targetIndex = validatorIndex;
+        registrationPqData = requestPqData;
       }
 
       final ValidatorPqRegistration newRegistration =
-          schemaDefinitionsHeze.getValidatorPqRegistrationSchema().create(validatorIndex, pqData);
+          schemaDefinitionsHeze
+              .getValidatorPqRegistrationSchema()
+              .create(
+                  validatorIndex,
+                  registrationPqData,
+                  targetIndex,
+                  request.getSweepThreshold(),
+                  state.getSlot());
       final Integer existingPosition = registrationPositionByValidator.get(validatorIndex);
       if (existingPosition != null) {
         // Overwrite an existing registration for this validator
-        registeredXmssPubkeys.remove(xmssPubkey(registrations.get(existingPosition).getPqData()));
+        final ValidatorPqRegistration previousRegistration = registrations.get(existingPosition);
+        if (previousRegistration.isSelfRegistration()) {
+          registeredXmssPubkeys.remove(xmssPubkey(previousRegistration.getPqData()));
+        }
         registrations.set(existingPosition, newRegistration);
       } else {
         // Otherwise append a new registration
         registrations.append(newRegistration);
         registrationPositionByValidator.put(validatorIndex, registrations.size() - 1);
       }
-      registeredXmssPubkeys.put(xmssPubkey, validatorIndex);
+      if (newRegistration.isSelfRegistration()) {
+        registeredXmssPubkeys.put(xmssPubkey(registrationPqData), validatorIndex);
+      }
     }
     BeaconStateCache.getTransitionCaches(state)
         .getValidatorPqRegistrationPositionCache()
@@ -212,7 +258,9 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
       }
 
       final BuilderPqRegistration newRegistration =
-          schemaDefinitionsHeze.getBuilderPqRegistrationSchema().create(builderPubkey, xmssPubkey);
+          schemaDefinitionsHeze
+              .getBuilderPqRegistrationSchema()
+              .create(builderPubkey, xmssPubkey, state.getSlot());
       final Integer existingPosition = registrationPositionByBuilder.get(builderPubkey);
       if (existingPosition != null) {
         // Overwrite an existing registration for this builder

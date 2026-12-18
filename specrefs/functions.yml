@@ -10498,7 +10498,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/execution/ExecutionRequestsProcessorHeze.java
       search: public void processBuilderPqRegistrationRequests(
   spec: |
-    <spec fn="process_builder_pq_registration_request" fork="heze" hash="f7d8f2c9">
+    <spec fn="process_builder_pq_registration_request" fork="heze" hash="12bfd5e4">
     def process_builder_pq_registration_request(
         state: BeaconState, request: BuilderPQRegistrationRequest
     ) -> None:
@@ -10525,12 +10525,14 @@
         for registration in state.builder_pq_registrations:
             if registration.builder_pubkey == request.builder_pubkey:
                 registration.pq_data = request.pq_data
+                registration.slot = state.slot
                 return
 
         state.builder_pq_registrations.append(
             BuilderPQRegistration(
                 builder_pubkey=request.builder_pubkey,
                 pq_data=request.pq_data,
+                slot=state.slot,
             )
         )
     </spec>
@@ -12496,7 +12498,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/execution/ExecutionRequestsProcessorHeze.java
       search: public void processValidatorPqRegistrationRequests(
   spec: |
-    <spec fn="process_validator_pq_registration_request" fork="heze" hash="dcaf741d">
+    <spec fn="process_validator_pq_registration_request" fork="heze" hash="bf1a1832">
     def process_validator_pq_registration_request(
         state: BeaconState, request: ValidatorPQRegistrationRequest
     ) -> None:
@@ -12518,23 +12520,63 @@
         if validator.withdrawal_credentials[12:] != request.source_address:
             return
 
-        # Verify the first 36 bytes of the PQ data are not already registered
-        for registration in state.validator_pq_registrations:
-            if registration.validator_index == validator_index:
-                continue
-            if registration.pq_data[:36] == request.pq_data[:36]:
+        # A request is a consolidation if the first 32 bytes of its PQ data are zero
+        if request.pq_data[:32] != Bytes32():
+            target_index = validator_index
+            pq_data = request.pq_data
+
+            # Verify the first 40 bytes of the PQ data are not already registered
+            for registration in state.validator_pq_registrations:
+                if registration.validator_index == validator_index:
+                    continue
+                if registration.pq_data[:40] == request.pq_data[:40]:
+                    return
+        else:
+            # The last 48 bytes of the PQ data are the public key of the target
+            target_pubkey = BLSPubkey(request.pq_data[32:])
+            if target_pubkey not in validator_pubkeys:
+                return
+            target_index = ValidatorIndex(validator_pubkeys.index(target_pubkey))
+            pq_data = Bytes80()
+
+            # Verify the target is another validator
+            if target_index == validator_index:
                 return
 
-        # Overwrite an existing registration for this validator
+            # Verify the sweep threshold is zero
+            if request.sweep_threshold != 0:
+                return
+
+            # Verify the target is active
+            target_validator = state.validators[target_index]
+            if not is_active_validator(target_validator, get_current_epoch(state)):
+                return
+
+            # Verify the target has registered for itself
+            registered_indices = [
+                registration.validator_index
+                for registration in state.validator_pq_registrations
+                if registration.target_index == registration.validator_index
+            ]
+            if target_index not in registered_indices:
+                return
+
+        # Overwrite an existing registration for the validator
         for registration in state.validator_pq_registrations:
             if registration.validator_index == validator_index:
-                registration.pq_data = request.pq_data
+                registration.pq_data = pq_data
+                registration.target_index = target_index
+                registration.sweep_threshold = request.sweep_threshold
+                registration.slot = state.slot
                 return
 
         state.validator_pq_registrations.append(
             ValidatorPQRegistration(
                 validator_index=validator_index,
-                pq_data=request.pq_data,
+                pq_data=pq_data,
+                target_index=target_index,
+                sweep_threshold=request.sweep_threshold,
+                slot=state.slot,
             )
         )
     </spec>

@@ -19,30 +19,37 @@ import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.bytes.Bytes20;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
-import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema3;
+import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema4;
+import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt16;
+import tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchemas;
 import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszByteVectorSchema;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKeySchema;
 
 public class ValidatorPqRegistrationRequestSchema
-    extends ContainerSchema3<
-        ValidatorPqRegistrationRequest, SszByteVector, SszPublicKey, SszByteVector> {
+    extends ContainerSchema4<
+        ValidatorPqRegistrationRequest, SszByteVector, SszPublicKey, SszByteVector, SszUInt16> {
 
-  public static final int PQ_DATA_SIZE = 72;
+  public static final int PQ_DATA_SIZE = 80;
 
   public ValidatorPqRegistrationRequestSchema() {
     super(
         "ValidatorPQRegistrationRequest",
         namedSchema("source_address", SszByteVectorSchema.create(Bytes20.SIZE)),
         namedSchema("validator_pubkey", SszPublicKeySchema.INSTANCE),
-        namedSchema("pq_data", SszByteVectorSchema.create(PQ_DATA_SIZE)));
+        namedSchema("pq_data", SszByteVectorSchema.create(PQ_DATA_SIZE)),
+        namedSchema("sweep_threshold", SszPrimitiveSchemas.UINT16_SCHEMA));
   }
 
   public ValidatorPqRegistrationRequest create(
-      final Bytes20 sourceAddress, final BLSPublicKey validatorPubkey, final Bytes pqData) {
+      final Bytes20 sourceAddress,
+      final BLSPublicKey validatorPubkey,
+      final Bytes pqData,
+      final int sweepThreshold) {
     checkArgument(pqData.size() == PQ_DATA_SIZE, "pq_data must be %s bytes", PQ_DATA_SIZE);
-    return new ValidatorPqRegistrationRequest(this, sourceAddress, validatorPubkey, pqData);
+    return new ValidatorPqRegistrationRequest(
+        this, sourceAddress, validatorPubkey, pqData, sweepThreshold);
   }
 
   @Override

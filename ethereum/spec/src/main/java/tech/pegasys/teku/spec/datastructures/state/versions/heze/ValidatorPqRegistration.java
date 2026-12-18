@@ -15,17 +15,30 @@ package tech.pegasys.teku.spec.datastructures.state.versions.heze;
 
 import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
-import tech.pegasys.teku.infrastructure.ssz.containers.Container2;
+import tech.pegasys.teku.infrastructure.ssz.containers.Container5;
+import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt16;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
 public class ValidatorPqRegistration
-    extends Container2<ValidatorPqRegistration, SszUInt64, SszByteVector> {
+    extends Container5<
+        ValidatorPqRegistration, SszUInt64, SszByteVector, SszUInt64, SszUInt16, SszUInt64> {
 
   ValidatorPqRegistration(
-      final ValidatorPqRegistrationSchema schema, final UInt64 validatorIndex, final Bytes pqData) {
-    super(schema, SszUInt64.of(validatorIndex), SszByteVector.fromBytes(pqData));
+      final ValidatorPqRegistrationSchema schema,
+      final UInt64 validatorIndex,
+      final Bytes pqData,
+      final UInt64 targetIndex,
+      final int sweepThreshold,
+      final UInt64 slot) {
+    super(
+        schema,
+        SszUInt64.of(validatorIndex),
+        SszByteVector.fromBytes(pqData),
+        SszUInt64.of(targetIndex),
+        SszUInt16.of(sweepThreshold),
+        SszUInt64.of(slot));
   }
 
   ValidatorPqRegistration(final ValidatorPqRegistrationSchema type, final TreeNode backingNode) {
@@ -36,9 +49,25 @@ public class ValidatorPqRegistration
     return getField0().get();
   }
 
-  /** 72 bytes: a 36-byte XMSS public key followed by 36 bytes of VRF data. */
+  /** A 40-byte XMSS public key and 40 bytes of VRF data, or all zeros for a consolidation. */
   public Bytes getPqData() {
     return getField1().getBytes();
+  }
+
+  public UInt64 getTargetIndex() {
+    return getField2().get();
+  }
+
+  public int getSweepThreshold() {
+    return getField3().get();
+  }
+
+  public UInt64 getSlot() {
+    return getField4().get();
+  }
+
+  public boolean isSelfRegistration() {
+    return getTargetIndex().equals(getValidatorIndex());
   }
 
   @Override

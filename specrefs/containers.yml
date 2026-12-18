@@ -1192,10 +1192,11 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/state/versions/heze/BuilderPqRegistration.java
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/state/versions/heze/BuilderPqRegistrationSchema.java
   spec: |
-    <spec container="BuilderPQRegistration" fork="heze" hash="5e6dcea5">
+    <spec container="BuilderPQRegistration" fork="heze" hash="1fb66f74">
     class BuilderPQRegistration(Container):
         builder_pubkey: BLSPubkey
-        pq_data: Bytes36
+        pq_data: Bytes40
+        slot: Slot
     </spec>
 
 - name: BuilderPQRegistrationRequest#heze
@@ -1203,11 +1204,11 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/heze/BuilderPqRegistrationRequest.java
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/heze/BuilderPqRegistrationRequestSchema.java
   spec: |
-    <spec container="BuilderPQRegistrationRequest" fork="heze" hash="e765e96e">
+    <spec container="BuilderPQRegistrationRequest" fork="heze" hash="6443bc08">
     class BuilderPQRegistrationRequest(Container):
         source_address: ExecutionAddress
         builder_pubkey: BLSPubkey
-        pq_data: Bytes36
+        pq_data: Bytes40
     </spec>
 
 - name: BuilderPQRegistrationRequests#heze
@@ -3377,10 +3378,13 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/state/versions/heze/ValidatorPqRegistration.java
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/state/versions/heze/ValidatorPqRegistrationSchema.java
   spec: |
-    <spec container="ValidatorPQRegistration" fork="heze" hash="ff611239">
+    <spec container="ValidatorPQRegistration" fork="heze" hash="a71799cb">
     class ValidatorPQRegistration(Container):
         validator_index: ValidatorIndex
-        pq_data: Bytes72
+        pq_data: Bytes80
+        target_index: ValidatorIndex
+        sweep_threshold: Uint16
+        slot: Slot
     </spec>
 
 - name: ValidatorPQRegistrationRequest#heze
@@ -3388,11 +3392,12 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/heze/ValidatorPqRegistrationRequest.java
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/heze/ValidatorPqRegistrationRequestSchema.java
   spec: |
-    <spec container="ValidatorPQRegistrationRequest" fork="heze" hash="7413dc6a">
+    <spec container="ValidatorPQRegistrationRequest" fork="heze" hash="ccc39efc">
     class ValidatorPQRegistrationRequest(Container):
         source_address: ExecutionAddress
         validator_pubkey: BLSPubkey
-        pq_data: Bytes72
+        pq_data: Bytes80
+        sweep_threshold: Uint16
     </spec>
 
 - name: ValidatorPQRegistrationRequests#heze
