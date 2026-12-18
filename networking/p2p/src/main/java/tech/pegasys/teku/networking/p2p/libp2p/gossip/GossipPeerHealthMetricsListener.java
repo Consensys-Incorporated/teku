@@ -41,7 +41,7 @@ public class GossipPeerHealthMetricsListener implements GossipRouterEventListene
         metricsSystem.createCounter(
             TekuMetricCategory.LIBP2P,
             "gossipsub_router_misbehaviour_events_total",
-            "Number of gossip router misbehaviour penalties applied to peers");
+            "Number of gossip router misbehaviour events reported for peers");
     slowPeerEvents =
         metricsSystem.createCounter(
             TekuMetricCategory.LIBP2P,
