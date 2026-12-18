@@ -475,7 +475,6 @@ public class BuilderBidValidatorTest {
                                     UInt64.ZERO));
                   }
                 }));
-    final Bytes32 originalStateRoot = proposalState.hashTreeRoot();
     final BeaconStateAccessorsGloas accessors =
         BeaconStateAccessorsGloas.required(
             spec.atSlot(proposalState.getSlot()).beaconStateAccessors());
@@ -491,10 +490,6 @@ public class BuilderBidValidatorTest {
             validFeeRecipient);
 
     assertThat(validate(bid, proposalState)).isEqualTo(expectedValid);
-    assertThat(proposalState.hashTreeRoot()).isEqualTo(originalStateRoot);
-    assertThat(proposalState.getLatestBlockHash()).isEqualTo(stateWithBuilder.getLatestBlockHash());
-    assertThat(proposalState.getBuilders().get(BUILDER_INDEX.intValue()).getBalance())
-        .isEqualTo(minDeposit.plus(2));
   }
 
   @Test

@@ -342,7 +342,7 @@ public class BuilderBidValidator {
         || !beaconStateAccessors.canBuilderCoverBid(
             state, bid.getBuilderIndex(), bid.getValue().plus(evictedParentPayment))) {
       LOG.warn(
-          "Bid from {} (builder {}) rejected: builder cannot cover bid value {} with {} reserved for the evicted parent payment",
+          "Bid from {} (builder {}) rejected: builder cannot cover bid value {} (evicted parent payment reserved: {})",
           builderEntry.getUrl(),
           bid.getBuilderIndex(),
           bid.getValue(),
