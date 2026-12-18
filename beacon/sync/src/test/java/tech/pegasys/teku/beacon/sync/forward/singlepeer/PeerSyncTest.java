@@ -23,6 +23,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.beacon.sync.forward.singlepeer.PeerSync.MAX_THROTTLED_REQUESTS;
+import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 
 import java.util.ArrayList;
@@ -44,6 +45,7 @@ import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.peers.PeerStatus;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.BlocksByRangeResponseInvalidResponseException;
+import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException;
 import tech.pegasys.teku.networking.eth2.rpc.core.RpcException.DecompressFailedException;
 import tech.pegasys.teku.networking.p2p.peer.DisconnectReason;
 import tech.pegasys.teku.networking.p2p.rpc.RpcResponseListener;
@@ -672,26 +674,170 @@ public class PeerSyncTest extends AbstractSyncTest {
         .requestExecutionPayloadEnvelopesByRange(
             eq(gloasSecondSlot), eq(gloasPeerSlotsAhead), any());
 
-    final Map<UInt64, SignedExecutionPayloadEnvelope> executionPayloadsBySlot =
-        completeRequestWithExecutionPayloadsAtSlots(
-            executionPayloadsRequestFuture, gloasSecondSlot, gloasPeerSlotsAhead);
+    final List<SignedBeaconBlock> blocks =
+        randomBlocksAtSlots(gloasSecondSlot, gloasPeerSlotsAhead);
+    final List<SignedExecutionPayloadEnvelope> executionPayloads =
+        blocks.stream()
+            .map(dataStructureUtil::randomSignedExecutionPayloadEnvelopeForBlock)
+            .toList();
+    completeRequestWithExecutionPayloads(executionPayloadsRequestFuture, executionPayloads);
 
     verify(peer)
         .requestExecutionPayloadEnvelopesByRange(
             eq(gloasSecondSlot), eq(gloasPeerSlotsAhead), any());
 
-    completeRequestWithBlocksAtSlots(blocksRequestFuture, gloasSecondSlot, gloasPeerSlotsAhead);
+    completeRequestWithBlocks(blocksRequestFuture, blocks);
 
     // verify importing of execution payload
-    executionPayloadsBySlot
-        .values()
-        .forEach(
-            executionPayload ->
-                verify(executionPayloadManager).importExecutionPayload(executionPayload, false));
+    executionPayloads.forEach(
+        executionPayload ->
+            verify(executionPayloadManager).importExecutionPayload(executionPayload, false));
 
     // Check that the sync is done and the peer was not disconnected.
     assertThat(syncFuture).isCompleted();
     verify(peer, never()).disconnectCleanly(any());
+  }
+
+  @Test
+  void sync_stopSyncIfPeerSendsExecutionPayloadForAnotherBlockAtTheSameSlot() {
+    when(recentChainData.getFinalizedEpoch()).thenReturn(GLOAS_FORK_EPOCH);
+    final UInt64 gloasSecondSlot = gloasFirstSlot.plus(1);
+    // the peer has finalized the block's slot, so its chain cannot have changed there
+    withGloasPeerHeadSlot();
+
+    final SafeFuture<Void> blocksRequestFuture = new SafeFuture<>();
+    final SafeFuture<Void> executionPayloadsRequestFuture = new SafeFuture<>();
+    when(peer.requestBlocksByRange(any(), any(), any())).thenReturn(blocksRequestFuture);
+    when(peer.requestExecutionPayloadEnvelopesByRange(any(), any(), any()))
+        .thenReturn(executionPayloadsRequestFuture);
+
+    final SafeFuture<PeerSyncResult> syncFuture = peerSync.sync(peer);
+    assertThat(syncFuture).isNotDone();
+
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(gloasSecondSlot);
+    // the envelope at the block's slot is for another block
+    final SignedExecutionPayloadEnvelope executionPayloadForAnotherBlock =
+        dataStructureUtil.randomSignedExecutionPayloadEnvelope(gloasSecondSlot.longValue());
+    completeRequestWithExecutionPayloads(
+        executionPayloadsRequestFuture, List.of(executionPayloadForAnotherBlock));
+
+    verify(peer).requestBlocksByRange(any(), any(), blockResponseListenerArgumentCaptor.capture());
+    final SafeFuture<?> blockResponse =
+        blockResponseListenerArgumentCaptor.getValue().onResponse(block);
+    assertThatSafeFuture(blockResponse)
+        .isCompletedExceptionallyWith(
+            ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException.class)
+        .hasMessageContaining(
+            ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException.InvalidResponseType
+                .ENVELOPE_NOT_FOR_BLOCK_AT_SLOT
+                .describe());
+    blockResponse.propagateExceptionTo(blocksRequestFuture);
+
+    assertThat(syncFuture).isCompletedWithValue(PeerSyncResult.INVALID_RESPONSE);
+    verify(peer).disconnectCleanly(any());
+    verify(blockImporter, never()).importBlock(any());
+    verify(executionPayloadManager, never()).importExecutionPayload(any(), anyBoolean());
+  }
+
+  @Test
+  void sync_doNotDisconnectIfPeerSendsExecutionPayloadForAnotherBlockAtANonFinalizedSlot() {
+    when(recentChainData.getFinalizedEpoch()).thenReturn(GLOAS_FORK_EPOCH);
+    final UInt64 gloasSecondSlot = gloasFirstSlot.plus(1);
+    // the peer has not finalized the block's slot, so its head may have changed between serving
+    // the envelopes and the blocks
+    withPeerHeadSlot(gloasPeerHeadSlot, GLOAS_FORK_EPOCH, PEER_HEAD_BLOCK_ROOT);
+
+    final SafeFuture<Void> blocksRequestFuture = new SafeFuture<>();
+    final SafeFuture<Void> executionPayloadsRequestFuture = new SafeFuture<>();
+    when(peer.requestBlocksByRange(any(), any(), any())).thenReturn(blocksRequestFuture);
+    when(peer.requestExecutionPayloadEnvelopesByRange(any(), any(), any()))
+        .thenReturn(executionPayloadsRequestFuture);
+
+    final SafeFuture<PeerSyncResult> syncFuture = peerSync.sync(peer);
+    assertThat(syncFuture).isNotDone();
+
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(gloasSecondSlot);
+    final SignedExecutionPayloadEnvelope executionPayloadForAnotherBlock =
+        dataStructureUtil.randomSignedExecutionPayloadEnvelope(gloasSecondSlot.longValue());
+    completeRequestWithExecutionPayloads(
+        executionPayloadsRequestFuture, List.of(executionPayloadForAnotherBlock));
+
+    verify(peer).requestBlocksByRange(any(), any(), blockResponseListenerArgumentCaptor.capture());
+    final SafeFuture<?> blockResponse =
+        blockResponseListenerArgumentCaptor.getValue().onResponse(block);
+    assertThatSafeFuture(blockResponse)
+        .isCompletedExceptionallyWith(InconsistentExecutionPayloadException.class);
+    blockResponse.propagateExceptionTo(blocksRequestFuture);
+
+    assertThat(syncFuture).isCompletedWithValue(PeerSyncResult.INCONSISTENT_RESPONSE);
+    verify(peer, never()).disconnectCleanly(any());
+    verify(blockImporter, never()).importBlock(any());
+    verify(executionPayloadManager, never()).importExecutionPayload(any(), anyBoolean());
+  }
+
+  @Test
+  void sync_stopSyncIfPeerSendsExecutionPayloadForTheBlockAtAnotherSlot() {
+    when(recentChainData.getFinalizedEpoch()).thenReturn(GLOAS_FORK_EPOCH);
+    final UInt64 gloasSecondSlot = gloasFirstSlot.plus(1);
+    withGloasPeerHeadSlot();
+
+    final SafeFuture<Void> blocksRequestFuture = new SafeFuture<>();
+    final SafeFuture<Void> executionPayloadsRequestFuture = new SafeFuture<>();
+    when(peer.requestBlocksByRange(any(), any(), any())).thenReturn(blocksRequestFuture);
+    when(peer.requestExecutionPayloadEnvelopesByRange(any(), any(), any()))
+        .thenReturn(executionPayloadsRequestFuture);
+
+    final SafeFuture<PeerSyncResult> syncFuture = peerSync.sync(peer);
+    assertThat(syncFuture).isNotDone();
+
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(gloasSecondSlot);
+    // the envelope for the block claims the next slot, where no block is returned, so there is no
+    // envelope at the block's slot
+    final SignedExecutionPayloadEnvelope executionPayloadAtAnotherSlot =
+        dataStructureUtil.randomSignedExecutionPayloadEnvelope(
+            gloasSecondSlot.plus(1), block.getRoot());
+    completeRequestWithExecutionPayloads(
+        executionPayloadsRequestFuture, List.of(executionPayloadAtAnotherSlot));
+
+    verify(peer).requestBlocksByRange(any(), any(), blockResponseListenerArgumentCaptor.capture());
+    final SafeFuture<?> blockResponse =
+        blockResponseListenerArgumentCaptor.getValue().onResponse(block);
+    assertThatSafeFuture(blockResponse)
+        .isCompletedExceptionallyWith(
+            ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException.class)
+        .hasMessageContaining(
+            ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException.InvalidResponseType
+                .ENVELOPE_SLOT_DOES_NOT_MATCH_BLOCK_SLOT
+                .describe());
+    blockResponse.propagateExceptionTo(blocksRequestFuture);
+
+    assertThat(syncFuture).isCompletedWithValue(PeerSyncResult.INVALID_RESPONSE);
+    verify(peer).disconnectCleanly(any());
+    verify(blockImporter, never()).importBlock(any());
+    verify(executionPayloadManager, never()).importExecutionPayload(any(), anyBoolean());
+  }
+
+  @Test
+  void sync_stopSyncIfPeerSendsExecutionPayloadEnvelopesInWrongOrder() {
+    when(recentChainData.getFinalizedEpoch()).thenReturn(GLOAS_FORK_EPOCH);
+    withGloasPeerHeadSlot();
+
+    final SafeFuture<Void> executionPayloadsRequestFuture = new SafeFuture<>();
+    when(peer.requestBlocksByRange(any(), any(), any())).thenReturn(new SafeFuture<>());
+    when(peer.requestExecutionPayloadEnvelopesByRange(any(), any(), any()))
+        .thenReturn(executionPayloadsRequestFuture);
+
+    final SafeFuture<PeerSyncResult> syncFuture = peerSync.sync(peer);
+    assertThat(syncFuture).isNotDone();
+
+    executionPayloadsRequestFuture.completeExceptionally(
+        new ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException(
+            peer,
+            ExecutionPayloadEnvelopesByRangeResponseInvalidResponseException.InvalidResponseType
+                .ENVELOPE_SLOT_NOT_GREATER_THAN_PREVIOUS_ENVELOPE_SLOT));
+
+    assertThat(syncFuture).isCompletedWithValue(PeerSyncResult.INVALID_RESPONSE);
+    verify(peer).disconnectCleanly(any());
   }
 
   private void verifyBlobSidecarsAddedToPool(

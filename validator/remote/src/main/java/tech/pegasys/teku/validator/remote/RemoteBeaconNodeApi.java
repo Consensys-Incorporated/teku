@@ -28,6 +28,7 @@ import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.timed.RepeatingTaskScheduler;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
+import tech.pegasys.teku.infrastructure.http.ResponseSizeLimitInterceptor;
 import tech.pegasys.teku.infrastructure.http.UrlSanitizer;
 import tech.pegasys.teku.infrastructure.logging.ValidatorLogger;
 import tech.pegasys.teku.infrastructure.version.VersionProvider;
@@ -48,6 +49,7 @@ import tech.pegasys.teku.validator.remote.eventsource.EventStreamSizeLimitInterc
 public class RemoteBeaconNodeApi implements BeaconNodeApi {
 
   private static final Logger LOG = LogManager.getLogger();
+  private static final String BEACON_NODE_API_NAME = "Beacon Node API";
 
   private static final String USER_AGENT_HEADER_VALUE =
       VersionProvider.CLIENT_IDENTITY + "/" + VersionProvider.IMPLEMENTATION_VERSION;
@@ -256,8 +258,8 @@ public class RemoteBeaconNodeApi implements BeaconNodeApi {
     // call timeout must be disabled for event streams, we use read timeout instead
     final OkHttpClient.Builder builder =
         client.newBuilder().callTimeout(Duration.ZERO).readTimeout(EVENT_STREAM_READ_TIMEOUT);
-    builder.interceptors().removeIf(RestResponseSizeLimitInterceptor.class::isInstance);
-    builder.networkInterceptors().removeIf(RestResponseSizeLimitInterceptor.class::isInstance);
+    builder.interceptors().removeIf(ResponseSizeLimitInterceptor.class::isInstance);
+    builder.networkInterceptors().removeIf(ResponseSizeLimitInterceptor.class::isInstance);
     if (maxEventSizeMegabytes != 0) {
       builder.addInterceptor(new EventStreamSizeLimitInterceptor(maxEventSizeMegabytes));
     }
@@ -283,10 +285,8 @@ public class RemoteBeaconNodeApi implements BeaconNodeApi {
       final OkHttpClient.Builder httpClientBuilder, final int maxResponseSizeMegabytes) {
     checkArgument(maxResponseSizeMegabytes >= 0, "Maximum response size must be non-negative");
     if (maxResponseSizeMegabytes > 0) {
-      httpClientBuilder.addInterceptor(
-          new RestResponseSizeLimitInterceptor(maxResponseSizeMegabytes));
-      httpClientBuilder.addNetworkInterceptor(
-          new RestResponseSizeLimitInterceptor(maxResponseSizeMegabytes));
+      ResponseSizeLimitInterceptor.addTo(
+          httpClientBuilder, maxResponseSizeMegabytes, BEACON_NODE_API_NAME);
       LOG.debug(
           "Beacon Node REST API response size limit set to {} MB (encoded and decoded)",
           maxResponseSizeMegabytes);

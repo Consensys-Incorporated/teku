@@ -23,6 +23,7 @@ import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.HEADER_CONSENSUS_VERSION;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.IntNode;
 import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
@@ -156,7 +157,7 @@ public class PostProposerPreferencesIntegrationTest
     }
 
     assertThat(body.get("message").asText()).isEqualTo(PARTIAL_PUBLISH_FAILURE_MESSAGE);
-    assertThat(body.get("failures").get(0).get("index").asText()).isEqualTo("0");
+    assertThat(body.get("failures").get(0).get("index")).isEqualTo(IntNode.valueOf(0));
     assertThat(body.get("failures").get(0).get("message").asText()).isEqualTo(rejectionDescription);
   }
 }

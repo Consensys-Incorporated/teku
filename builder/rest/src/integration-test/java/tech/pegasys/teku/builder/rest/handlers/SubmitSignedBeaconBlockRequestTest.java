@@ -42,7 +42,8 @@ class SubmitSignedBeaconBlockRequestTest extends AbstractBuilderRequestTestBase 
 
   @BeforeEach
   void setupRequest() {
-    request = new SubmitSignedBeaconBlockRequest(spec, mockWebServer.url("/"), okHttpClient);
+    request =
+        new SubmitSignedBeaconBlockRequest(spec, mockWebServer.url("/"), okHttpClient, asyncRunner);
     signedBeaconBlock = dataStructureUtil.randomSignedBeaconBlock();
   }
 

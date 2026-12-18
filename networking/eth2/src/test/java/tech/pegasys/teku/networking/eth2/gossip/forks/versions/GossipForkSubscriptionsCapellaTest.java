@@ -16,6 +16,7 @@ package tech.pegasys.teku.networking.eth2.gossip.forks.versions;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -69,6 +70,7 @@ class GossipForkSubscriptionsCapellaTest {
     return new GossipForkSubscriptionsCapella(
         fork,
         spec,
+        storeTimeProvider(recentChainData),
         new StubAsyncRunner(),
         new StubMetricsSystem(),
         discoveryNetwork,

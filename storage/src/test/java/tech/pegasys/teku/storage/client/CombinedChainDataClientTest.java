@@ -220,7 +220,7 @@ class CombinedChainDataClientTest {
         AnchorPoint.fromInitialState(spec, spec.processSlots(block.getState(), checkpointSlot));
     final UpdatableStore anchorStore =
         StoreBuilder.create()
-            .onDiskStoreData(StoreBuilder.forkChoiceStoreBuilder(spec, anchor, UInt64.ZERO))
+            .onDiskStoreData(StoreBuilder.forkChoiceStoreBuilder(spec, anchor, UInt64.ZERO, false))
             .asyncRunner(SyncAsyncRunner.SYNC_RUNNER)
             .metricsSystem(new StubMetricsSystem())
             .specProvider(spec)
@@ -277,6 +277,43 @@ class CombinedChainDataClientTest {
     final Optional<BlobSidecar> incorrectResult =
         SafeFutureAssert.safeJoin(client.getBlobSidecarByKey(incorrectKey));
     assertThat(incorrectResult).isEmpty();
+  }
+
+  @Test
+  void getBlobSidecars_shouldReturnSidecarsInIndexOrderWhateverOrderIndicesAreRequestedIn() {
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlockWithCommitments(3);
+    final List<BlobSidecar> sidecars = dataStructureUtil.randomBlobSidecarsForBlock(block);
+    final List<UInt64> indices = List.of(UInt64.valueOf(2), UInt64.ZERO);
+
+    when(recentChainData.getBlobSidecars(block.getSlotAndBlockRoot()))
+        .thenReturn(Optional.of(sidecars));
+    assertThat(
+            SafeFutureAssert.safeJoin(client.getBlobSidecars(block.getSlotAndBlockRoot(), indices)))
+        .containsExactly(sidecars.get(0), sidecars.get(2));
+
+    // not in memory: read from the database
+    when(recentChainData.getBlobSidecars(block.getSlotAndBlockRoot())).thenReturn(Optional.empty());
+    when(historicalChainData.getBlobSidecarKeys(block.getSlotAndBlockRoot()))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                sidecars.stream()
+                    .map(
+                        blobSidecar ->
+                            new SlotAndBlockRootAndBlobIndex(
+                                blobSidecar.getSlot(),
+                                blobSidecar.getBlockRoot(),
+                                blobSidecar.getIndex()))
+                    .toList()));
+    when(historicalChainData.getBlobSidecar(any()))
+        .thenAnswer(
+            args -> {
+              final SlotAndBlockRootAndBlobIndex key = args.getArgument(0);
+              return SafeFuture.completedFuture(
+                  Optional.of(sidecars.get(key.getBlobIndex().intValue())));
+            });
+    assertThat(
+            SafeFutureAssert.safeJoin(client.getBlobSidecars(block.getSlotAndBlockRoot(), indices)))
+        .containsExactly(sidecars.get(0), sidecars.get(2));
   }
 
   @Test
