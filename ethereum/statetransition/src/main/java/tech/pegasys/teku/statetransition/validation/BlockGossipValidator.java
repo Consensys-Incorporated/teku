@@ -56,6 +56,7 @@ public class BlockGossipValidator {
   private final GossipValidationHelper gossipValidationHelper;
   private final ReceivedBlockEventsChannel receivedBlockEventsChannelPublisher;
   private final SigningRootUtil signingRootUtil;
+  private final AttesterSlashingRejection attesterSlashingRejection;
   private final Map<SlotAndProposer, Bytes32> receivedValidBlockRoots =
       LimitedMap.createNonSynchronized(VALID_BLOCK_SET_SIZE);
 
@@ -63,7 +64,20 @@ public class BlockGossipValidator {
       final Spec spec,
       final GossipValidationHelper gossipValidationHelper,
       final ReceivedBlockEventsChannel receivedBlockEventsChannelPublisher) {
+    this(
+        spec,
+        gossipValidationHelper,
+        receivedBlockEventsChannelPublisher,
+        AttesterSlashingRejection.DISABLED);
+  }
+
+  public BlockGossipValidator(
+      final Spec spec,
+      final GossipValidationHelper gossipValidationHelper,
+      final ReceivedBlockEventsChannel receivedBlockEventsChannelPublisher,
+      final AttesterSlashingRejection attesterSlashingRejection) {
     this.spec = spec;
+    this.attesterSlashingRejection = attesterSlashingRejection;
     this.gossipValidationHelper = gossipValidationHelper;
     this.receivedBlockEventsChannelPublisher = receivedBlockEventsChannelPublisher;
     signingRootUtil = new SigningRootUtil(spec);
@@ -136,6 +150,13 @@ public class BlockGossipValidator {
     if (gossipValidationHelper.isBlockAvailable(block.getRoot())) {
       LOG.trace("Block is already imported.");
       return completedFuture(InternalValidationResult.IGNORE);
+    }
+
+    /*
+     * [REJECT] The block contains no attester slashing, from Gloas until Izar (EIP-8560)
+     */
+    if (attesterSlashingRejection.rejectsBlock(spec, block)) {
+      return completedFuture(reject(AttesterSlashingRejection.BLOCK_REJECTED));
     }
 
     /*
