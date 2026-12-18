@@ -107,10 +107,9 @@ class DebugDbCommandTest {
             Nodes:                       5
             Supernodes:                  3
             Reference count mismatches:  1
-              Note: 3 roots listed below as corrupt, without payload, or a payload or ref list \
-            without metadata hold references that are not recounted:
-              each count they hold appears here with the stored count above the recount, and a \
-            supernode only they held as unreferenced.
+              Note: references held by undecodable nodes, nodes without payload and values left \
+            without metadata are not recounted.
+              This may explain stored counts above the recount and unreferenced supernodes.
               %s: referenced by 0 nodes, stored count 1
             Missing supernodes:          0
             Unreferenced supernodes:     0
@@ -157,7 +156,7 @@ class DebugDbCommandTest {
   }
 
   @Test
-  void countsEachRootHoldingUnrecountedReferencesOnce() {
+  void printsTheNoteUnderCountMismatchesWhenANodeIsCorrupt() {
     final StateDiffVerificationReport report =
         report(
             List.of(new RefCountMismatch(root(0x51), 0, Optional.of(UInt64.ONE))),
@@ -165,21 +164,22 @@ class DebugDbCommandTest {
             List.of(),
             List.of(new CorruptNode(root(1), "undecodable metadata")),
             Optional.of(List.of()),
-            List.of(
-                new NodeValueProblem(root(1), NodeValueProblem.Kind.NO_PAYLOAD),
-                new NodeValueProblem(root(2), NodeValueProblem.Kind.PAYLOAD_WITHOUT_METADATA),
-                new NodeValueProblem(root(2), NodeValueProblem.Kind.REFS_WITHOUT_METADATA)),
+            List.of(),
             List.of(),
             false);
 
     assertThat(print(report))
         .contains(
-            "  Note: 2 roots listed below as corrupt, without payload, or a payload or ref list"
-                + " without metadata hold references that are not recounted:\n");
+            """
+            Reference count mismatches:  1
+              Note: references held by undecodable nodes, nodes without payload and values left \
+            without metadata are not recounted.
+              This may explain stored counts above the recount and unreferenced supernodes.
+            """);
   }
 
   @Test
-  void printsNoNoteUnderCountMismatchesWithoutRootsHoldingUnrecountedReferences() {
+  void printsNoNoteUnderCountMismatchesAlone() {
     final StateDiffVerificationReport report =
         report(
             List.of(new RefCountMismatch(root(0x51), 2, Optional.of(UInt64.ONE))),
@@ -187,11 +187,68 @@ class DebugDbCommandTest {
             List.of(),
             List.of(),
             Optional.of(List.of()),
-            List.of(new NodeValueProblem(root(5), NodeValueProblem.Kind.REFS_CHECKSUM_MISMATCH)),
+            List.of(),
             List.of(),
             false);
 
     assertThat(print(report)).doesNotContain("Note:");
+  }
+
+  @Test
+  void printsNoNoteWithoutCountMismatches() {
+    final StateDiffVerificationReport report =
+        report(
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(new CorruptNode(root(1), "undecodable metadata")),
+            Optional.of(List.of()),
+            List.of(new NodeValueProblem(root(1), NodeValueProblem.Kind.NO_PAYLOAD)),
+            List.of(),
+            false);
+
+    assertThat(print(report)).doesNotContain("Note:");
+  }
+
+  @Test
+  void printsAFailedAnchorReconstruction() {
+    final StateDiffVerificationReport report =
+        report(
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(),
+            Optional.of(List.of()),
+            List.of(),
+            List.of(),
+            false,
+            Optional.of("Missing parent node " + root(0x20)));
+    assertThat(report.hasProblems()).isTrue();
+
+    assertThat(print(report))
+        .contains(
+            "Anchor reconstruction:       FAILED after 7 ms: Missing parent node %s\n"
+                .formatted(root(0x20)))
+        .endsWith("Problems found.\n");
+  }
+
+  @Test
+  void findsNoProblemsWhenOnlyUnretainedNodesAreReported() {
+    final StateDiffVerificationReport report =
+        report(
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(),
+            Optional.of(List.of(root(0x50), root(0x51))),
+            List.of(),
+            List.of(),
+            false);
+    assertThat(report.hasProblems()).isFalse();
+
+    assertThat(print(report))
+        .contains("Unretained nodes (warning):  2\n  %s\n  %s\n".formatted(root(0x50), root(0x51)))
+        .endsWith("No problems found.\n");
   }
 
   @Test
@@ -254,6 +311,28 @@ class DebugDbCommandTest {
       final List<NodeValueProblem> nodeValueProblems,
       final List<IndexProblem> indexProblems,
       final boolean draining) {
+    return report(
+        refCountMismatches,
+        unreferencedSupernodes,
+        nodesWithMissingParent,
+        corruptNodes,
+        unretainedNodes,
+        nodeValueProblems,
+        indexProblems,
+        draining,
+        Optional.empty());
+  }
+
+  private static StateDiffVerificationReport report(
+      final List<RefCountMismatch> refCountMismatches,
+      final List<Bytes32> unreferencedSupernodes,
+      final List<Bytes32> nodesWithMissingParent,
+      final List<CorruptNode> corruptNodes,
+      final Optional<List<Bytes32>> unretainedNodes,
+      final List<NodeValueProblem> nodeValueProblems,
+      final List<IndexProblem> indexProblems,
+      final boolean draining,
+      final Optional<String> anchorReconstructionError) {
     return new StateDiffVerificationReport(
         5,
         3,
@@ -267,7 +346,7 @@ class DebugDbCommandTest {
         Optional.of(ANCHOR),
         2,
         7,
-        Optional.empty(),
+        anchorReconstructionError,
         unretainedNodes,
         nodeValueProblems,
         indexProblems,

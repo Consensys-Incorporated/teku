@@ -19,7 +19,6 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
@@ -65,10 +64,10 @@ import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.spec.datastructures.util.SlotAndBlockRootAndBlobIndex;
+import tech.pegasys.teku.storage.server.BeaconDatabaseFiles;
 import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.DatabaseStorageException;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
-import tech.pegasys.teku.storage.server.StateDiffVerificationReport.CorruptNode;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport.IndexProblem;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport.NodeValueProblem;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
@@ -416,8 +415,9 @@ public class DebugDbCommand implements Runnable {
               + " references, check that supernode content hashes to its key, check parent"
               + " pointers and the slot index, look for the draining marker an interrupted"
               + " prune-state-diffs leaves, and reconstruct the finalized state. Exits with 1 when"
-              + " a problem is found. Also warns about stored nodes that nothing retains, which is"
-              + " not counted as a problem.",
+              + " a problem is found or the data path holds no database that can be opened, and"
+              + " with 2 when the database does not use state diff storage. Also warns about stored"
+              + " nodes that nothing retains, which is not counted as a problem.",
       mixinStandardHelpOptions = true,
       showDefaultValues = true,
       abbreviateSynopsis = true,
@@ -431,6 +431,13 @@ public class DebugDbCommand implements Runnable {
       @Mixin final BeaconNodeDataOptions beaconNodeDataOptions,
       @Mixin final Eth2NetworkOptions eth2NetworkOptions)
       throws Exception {
+    final Path beaconDataDirectory =
+        DataDirLayout.createFrom(beaconNodeDataOptions.getDataConfig()).getBeaconDataDirectory();
+    if (!BeaconDatabaseFiles.databaseExists(beaconDataDirectory)) {
+      // Opening it would create one
+      System.err.println("No database found in " + beaconDataDirectory);
+      return 1;
+    }
     final Database database;
     try {
       database = createDatabase(beaconNodeDataOptions, eth2NetworkOptions);
@@ -453,29 +460,20 @@ public class DebugDbCommand implements Runnable {
   /** The most entries of one list of the verification report that are printed. */
   private static final int LISTED_ENTRIES = 10;
 
-  /** The kinds of node value problem whose root holds references the recount does not see. */
-  private static final Set<NodeValueProblem.Kind> UNRECOUNTED_KINDS =
-      EnumSet.of(
-          NodeValueProblem.Kind.NO_PAYLOAD,
-          NodeValueProblem.Kind.PAYLOAD_WITHOUT_METADATA,
-          NodeValueProblem.Kind.REFS_WITHOUT_METADATA);
-
   @VisibleForTesting
   static void printStateDiffVerificationReport(
       final StateDiffVerificationReport report, final PrintStream out) {
     out.printf("Nodes:                       %d%n", report.nodeCount());
     out.printf("Supernodes:                  %d%n", report.supernodeCount());
     out.printf("Reference count mismatches:  %d%n", report.refCountMismatches().size());
-    final long unrecountedRoots = countRootsHoldingUnrecountedReferences(report);
-    if (!report.refCountMismatches().isEmpty() && unrecountedRoots > 0) {
+    if (!report.refCountMismatches().isEmpty()
+        && (!report.corruptNodes().isEmpty() || !report.nodeValueProblems().isEmpty())) {
       // One lost payload leaves a mismatch for every supernode it references
-      out.printf(
-          "  Note: %d %s listed below as corrupt, without payload, or a payload or ref list without"
-              + " metadata hold references that are not recounted:%n",
-          unrecountedRoots, unrecountedRoots == 1 ? "root" : "roots");
       out.println(
-          "  each count they hold appears here with the stored count above the recount, and a"
-              + " supernode only they held as unreferenced.");
+          "  Note: references held by undecodable nodes, nodes without payload and values left"
+              + " without metadata are not recounted.");
+      out.println(
+          "  This may explain stored counts above the recount and unreferenced supernodes.");
     }
     printListed(
         out,
@@ -537,21 +535,6 @@ public class DebugDbCommand implements Runnable {
       out.println("Draining marker:             absent");
     }
     out.println(report.hasProblems() ? "Problems found." : "No problems found.");
-  }
-
-  /**
-   * The roots, counted once each, of the corrupt nodes and of the node values whose references the
-   * recount does not see.
-   */
-  private static long countRootsHoldingUnrecountedReferences(
-      final StateDiffVerificationReport report) {
-    return Stream.concat(
-            report.corruptNodes().stream().map(CorruptNode::root),
-            report.nodeValueProblems().stream()
-                .filter(problem -> UNRECOUNTED_KINDS.contains(problem.kind()))
-                .map(NodeValueProblem::root))
-        .distinct()
-        .count();
   }
 
   private static String nodeValueProblemLabel(final NodeValueProblem.Kind kind) {
