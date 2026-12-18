@@ -26,6 +26,7 @@ import tech.pegasys.teku.infrastructure.ssz.SszData;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.ssz.tree.LeafDataNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.LeafNode;
+import tech.pegasys.teku.infrastructure.ssz.tree.SszHashProfile;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
@@ -78,9 +79,10 @@ public abstract class AbstractSszUInt64Schema<T extends SszUInt64>
   @Override
   public TreeNode updatePackedNode(
       final TreeNode srcNode, final List<PackedNodeUpdate<UInt64, T>> updates) {
-    if (updates.size() == 4) {
-      final byte[] data = new byte[32];
-      for (int i = 0; i < 4; i++) {
+    final int elementsPerChunk = SszHashProfile.elementsPerChunk(64);
+    if (updates.size() == elementsPerChunk) {
+      final byte[] data = new byte[elementsPerChunk * 8];
+      for (int i = 0; i < elementsPerChunk; i++) {
         final long longValue = updates.get(i).getNewValue().longValue();
         final int off = i * 8;
         data[off + 0] = (byte) longValue;

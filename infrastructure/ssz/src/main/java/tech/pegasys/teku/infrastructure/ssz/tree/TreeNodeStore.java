@@ -14,7 +14,7 @@
 package tech.pegasys.teku.infrastructure.ssz.tree;
 
 import java.util.Collection;
-import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes;
 
 public interface TreeNodeStore {
 
@@ -27,7 +27,7 @@ public interface TreeNodeStore {
    * @return true if the branch node and all its descendants can be skipped, false to iterate into
    *     the descendants
    */
-  boolean canSkipBranch(Bytes32 root, long gIndex);
+  boolean canSkipBranch(Bytes root, long gIndex);
 
   /**
    * Store an intermediate branch node. Multiple levels of branch nodes may be skipped to optimise
@@ -43,7 +43,7 @@ public interface TreeNodeStore {
    *     node to the children
    * @param children the non-empty children at the specified depth from the branch node.
    */
-  void storeBranchNode(Bytes32 root, long gIndex, int depth, Bytes32[] children);
+  void storeBranchNode(Bytes root, long gIndex, int depth, Bytes[] children);
 
   /**
    * Store a leaf node.
@@ -53,7 +53,7 @@ public interface TreeNodeStore {
    */
   void storeLeafNode(TreeNode node, long gIndex);
 
-  Collection<? extends Bytes32> getStoredBranchRoots();
+  Collection<? extends Bytes> getStoredBranchRoots();
 
   int getStoredBranchNodeCount();
 

@@ -21,7 +21,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes;
 
 /**
  * Utility for constructing and navigating progressive merkle trees as defined in EIP-7916.
@@ -274,7 +274,7 @@ public class ProgressiveTreeUtil {
   /** Callback to load a single level's balanced subtree within the progressive spine. */
   @FunctionalInterface
   public interface LevelLoader {
-    TreeNode loadLevel(Bytes32 levelHash, long levelGIndex, int chunksInLevel, int depth);
+    TreeNode loadLevel(Bytes levelHash, long levelGIndex, int chunksInLevel, int depth);
   }
 
   /** Supplies the default (all-zero) balanced subtree for a level that does not exist yet. */
@@ -333,7 +333,7 @@ public class ProgressiveTreeUtil {
           currentSpine.hashTreeRoot(),
           currentSpineGIndex,
           1,
-          new Bytes32[] {levelSubtree.hashTreeRoot(), nextSpine.hashTreeRoot()});
+          new Bytes[] {levelSubtree.hashTreeRoot(), nextSpine.hashTreeRoot()});
 
       currentSpine = nextSpine;
       currentSpineGIndex = nextSpineGIndex;
@@ -353,7 +353,7 @@ public class ProgressiveTreeUtil {
    */
   public static TreeNode loadProgressiveSpine(
       final TreeNodeSource nodeSource,
-      final Bytes32 dataHash,
+      final Bytes dataHash,
       final long dataRootGIndex,
       final int totalChunks,
       final LevelLoader levelLoader) {
@@ -368,7 +368,7 @@ public class ProgressiveTreeUtil {
 
   private static TreeNode loadSpineLevelRecursive(
       final TreeNodeSource nodeSource,
-      final Bytes32 spineHash,
+      final Bytes spineHash,
       final long spineGIndex,
       final int level,
       final int maxLevel,
@@ -383,8 +383,8 @@ public class ProgressiveTreeUtil {
     checkState(spineInfo.getDepth() == 1, "Spine node must have depth 1");
     checkState(spineInfo.getChildren().length == 2, "Spine node must have 2 children");
 
-    final Bytes32 levelSubtreeHash = spineInfo.getChildren()[0];
-    final Bytes32 nextSpineHash = spineInfo.getChildren()[1];
+    final Bytes levelSubtreeHash = spineInfo.getChildren()[0];
+    final Bytes nextSpineHash = spineInfo.getChildren()[1];
 
     final long levelGIndex = GIndexUtil.gIdxLeftGIndex(spineGIndex);
     final long nextSpineGIndex = GIndexUtil.gIdxRightGIndex(spineGIndex);

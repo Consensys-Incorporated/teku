@@ -40,6 +40,7 @@ import tech.pegasys.teku.infrastructure.ssz.schema.json.SszPrimitiveTypeDefiniti
 import tech.pegasys.teku.infrastructure.ssz.sos.SszDeserializeException;
 import tech.pegasys.teku.infrastructure.ssz.tree.LeafDataNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.LeafNode;
+import tech.pegasys.teku.infrastructure.ssz.tree.SszHashProfile;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
@@ -193,7 +194,9 @@ public final class SszPrimitiveSchemas {
         @Override
         public UInt256 createFromLeafBackingNode(final LeafDataNode node, final int internalIndex) {
           // reverse() is due to LE -> BE conversion
-          return UInt256.fromBytes(node.getData().reverse());
+          final Bytes data = node.getData();
+          return UInt256.fromBytes(
+              (data.size() > Bytes32.SIZE ? data.slice(0, Bytes32.SIZE) : data).reverse());
         }
 
         @Override
@@ -235,7 +238,9 @@ public final class SszPrimitiveSchemas {
         public TreeNode updateBackingNode(
             final TreeNode srcNode, final int internalIndex, final SszData newValue) {
           checkArgument(
-              internalIndex >= 0 && internalIndex < 8, "Invalid internal index: %s", internalIndex);
+              internalIndex >= 0 && internalIndex < SszHashProfile.elementsPerChunk(32),
+              "Invalid internal index: %s",
+              internalIndex);
           Bytes bytes = ((SszBytes4) newValue).get().getWrappedBytes();
           Bytes curVal = ((LeafNode) srcNode).getData();
           Bytes newBytes = updateExtending(curVal, internalIndex * 4, bytes);
@@ -267,7 +272,10 @@ public final class SszPrimitiveSchemas {
       new AbstractSszPrimitiveSchema<>(256) {
         @Override
         public Bytes32 createFromLeafBackingNode(final LeafDataNode node, final int internalIndex) {
-          return node.hashTreeRoot();
+          final Bytes data = node.getData();
+          return data.size() >= Bytes32.SIZE
+              ? Bytes32.wrap(data.slice(0, Bytes32.SIZE))
+              : Bytes32.rightPad(data);
         }
 
         @Override

@@ -30,7 +30,6 @@ import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableArrayTypeDefinition;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
@@ -51,6 +50,7 @@ import tech.pegasys.teku.infrastructure.ssz.tree.BranchNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.GIndexUtil;
 import tech.pegasys.teku.infrastructure.ssz.tree.LeafNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.ProgressiveTreeUtil;
+import tech.pegasys.teku.infrastructure.ssz.tree.SszHashProfile;
 import tech.pegasys.teku.infrastructure.ssz.tree.SszNodeTemplate;
 import tech.pegasys.teku.infrastructure.ssz.tree.SszPackedProgressiveByteListsNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.SszSuperNode;
@@ -161,7 +161,7 @@ public abstract class AbstractSszProgressiveListSchema<
 
   private static int computeElementsPerChunk(final SszSchema<?> schema) {
     if (schema.isPrimitive()) {
-      return 256 / ((SszPrimitiveSchema<?, ?>) schema).getBitsSize();
+      return SszHashProfile.elementsPerChunk(((SszPrimitiveSchema<?, ?>) schema).getBitsSize());
     }
     return 1;
   }
@@ -407,7 +407,10 @@ public abstract class AbstractSszProgressiveListSchema<
       final int elementsCount = (int) (bytesSize * 8L / elementBitSize);
       checkDeserializedLength(elementsCount);
       return createPackedProgressiveListTree(
-          reader.read(bytesSize), primitiveElementSchema::createNodeFromSszBytes, elementsCount);
+          reader.read(bytesSize),
+          primitiveElementSchema::createNodeFromSszBytes,
+          SszHashProfile.bytesPerChunk(elementBitSize),
+          elementsCount);
     } else {
       // Fixed-size composite elements: one per chunk
       final int elementsCount = bytesSize / elementSchema.getSszFixedPartSize();
@@ -507,13 +510,13 @@ public abstract class AbstractSszProgressiveListSchema<
         node.hashTreeRoot(),
         rootGIndex,
         1,
-        new Bytes32[] {dataTree.hashTreeRoot(), lengthNode.hashTreeRoot()});
+        new Bytes[] {dataTree.hashTreeRoot(), lengthNode.hashTreeRoot()});
   }
 
   @Override
   public TreeNode loadBackingNodes(
-      final TreeNodeSource nodeSource, final Bytes32 rootHash, final long rootGIndex) {
-    if (TreeUtil.ZERO_TREES_BY_ROOT.containsKey(rootHash) || rootHash.equals(Bytes32.ZERO)) {
+      final TreeNodeSource nodeSource, final Bytes rootHash, final long rootGIndex) {
+    if (TreeUtil.ZERO_TREES_BY_ROOT.containsKey(rootHash) || rootHash.isZero()) {
       return getDefaultTree();
     }
 
@@ -522,8 +525,8 @@ public abstract class AbstractSszProgressiveListSchema<
         branchData.getChildren().length == 2, "List root node must have exactly two children");
     checkState(branchData.getDepth() == 1, "List root node must have depth of 1");
 
-    final Bytes32 dataHash = branchData.getChildren()[0];
-    final Bytes32 lengthHash = branchData.getChildren()[1];
+    final Bytes dataHash = branchData.getChildren()[0];
+    final Bytes lengthHash = branchData.getChildren()[1];
     final int length =
         nodeSource
             .loadLeafNode(lengthHash, GIndexUtil.gIdxRightGIndex(rootGIndex))
@@ -634,7 +637,7 @@ public abstract class AbstractSszProgressiveListSchema<
 
   private TreeNode loadProgressiveDataTree(
       final TreeNodeSource nodeSource,
-      final Bytes32 dataHash,
+      final Bytes dataHash,
       final long dataRootGIndex,
       final int totalChunks,
       final int length) {
@@ -673,7 +676,7 @@ public abstract class AbstractSszProgressiveListSchema<
 
   private TreeNode loadLevelSubtree(
       final TreeNodeSource nodeSource,
-      final Bytes32 levelHash,
+      final Bytes levelHash,
       final long levelGIndex,
       final int chunksInLevel,
       final int depth,
@@ -725,7 +728,7 @@ public abstract class AbstractSszProgressiveListSchema<
 
   private TreeNode loadChunkNode(
       final TreeNodeSource nodeSource,
-      final Bytes32 chunkHash,
+      final Bytes chunkHash,
       final long chunkGIndex,
       final long lastChunkGIndex,
       final int lastChunkBytes) {
@@ -733,7 +736,9 @@ public abstract class AbstractSszProgressiveListSchema<
     // primitives is its own hash, and a non-default composite can hash to the root of a zero tree.
     if (elementSchema.isPrimitive()) {
       final int chunkBytes =
-          chunkGIndex == lastChunkGIndex ? lastChunkBytes : LeafNode.MAX_BYTE_SIZE;
+          chunkGIndex == lastChunkGIndex
+              ? lastChunkBytes
+              : SszHashProfile.bytesPerChunk(getSszElementBitSize());
       if (chunkHash.isZero()) {
         // A zero hash can only be all-zero data, so there is nothing to load
         return LeafNode.ZERO_LEAVES[chunkBytes];
@@ -852,7 +857,7 @@ public abstract class AbstractSszProgressiveListSchema<
     if (elementSchema.isPrimitive()) {
       // Pack primitive values into 32-byte chunks
       final int bitsPerElement = ((SszPrimitiveSchema<?, ?>) elementSchema).getBitsSize();
-      final int elemPerChunk = 256 / bitsPerElement;
+      final int elemPerChunk = SszHashProfile.elementsPerChunk(bitsPerElement);
       final int bytesPerElement = bitsPerElement / 8;
       final List<TreeNode> chunks = new ArrayList<>();
       for (int i = 0; i < elements.size(); i += elemPerChunk) {

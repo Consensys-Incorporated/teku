@@ -32,7 +32,6 @@ import java.util.Collection;
 import java.util.List;
 import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -329,15 +328,15 @@ class StoringUtilTest {
     return children;
   }
 
-  private Bytes32[] roots(final Collection<TreeNode> nodes) {
+  private Bytes[] roots(final Collection<TreeNode> nodes) {
     return roots(nodes.stream());
   }
 
-  private Bytes32[] roots(final TreeNode... nodes) {
+  private Bytes[] roots(final TreeNode... nodes) {
     return roots(Stream.of(nodes));
   }
 
-  private Bytes32[] roots(final Stream<TreeNode> nodes) {
-    return nodes.map(TreeNode::hashTreeRoot).toArray(Bytes32[]::new);
+  private Bytes[] roots(final Stream<TreeNode> nodes) {
+    return nodes.map(TreeNode::hashTreeRoot).toArray(Bytes[]::new);
   }
 }
