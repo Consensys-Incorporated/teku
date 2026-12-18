@@ -15,59 +15,51 @@ package tech.pegasys.teku.cli.subcommand.debug;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.io.ByteArrayOutputStream;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
 import org.hyperledger.besu.metrics.noop.NoOpMetricsSystem;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tech.pegasys.teku.cli.AbstractBeaconNodeCommandTest;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networks.Eth2NetworkConfiguration;
 import tech.pegasys.teku.service.serviceutils.layout.DataConfig;
 import tech.pegasys.teku.spec.networks.Eth2Network;
+import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
 import tech.pegasys.teku.storage.server.VersionedDatabaseFactory;
 
 /** The offline state diff commands, run through the command line as an operator runs them. */
 class StateDiffCommandsCliTest extends AbstractBeaconNodeCommandTest {
-  private final PrintStream originalStdErr = System.err;
-  private final ByteArrayOutputStream stdErr = new ByteArrayOutputStream();
-
   @TempDir private Path dataPath;
-
-  @BeforeEach
-  void setUp() {
-    System.setErr(new PrintStream(stdErr, true, StandardCharsets.UTF_8));
-  }
-
-  @AfterEach
-  void tearDown() {
-    System.setErr(originalStdErr);
-  }
 
   @Test
   void verifyStateDiffsShouldLeaveADataPathWithoutADatabaseUntouched() {
     assertThat(verifyStateDiffs()).isEqualTo(1);
 
-    assertThat(stdErr.toString(StandardCharsets.UTF_8))
+    assertThat(getCommandLineOutput())
         .contains("No database found in " + dataPath.resolve("beacon"));
     assertThat(dataPath).isEmptyDirectory();
   }
 
   @Test
   void verifyStateDiffsShouldRefuseADatabaseWithoutStateDiffStorage() throws Exception {
-    createDatabase();
+    createDatabase(false);
 
     assertThat(verifyStateDiffs()).isEqualTo(2);
 
-    assertThat(stdErr.toString(StandardCharsets.UTF_8))
-        .contains("The database does not use state diff storage.");
+    assertThat(getCommandLineOutput()).contains("The database does not use state diff storage.");
+  }
+
+  @Test
+  void verifyStateDiffsShouldReconstructTheStoredAnchor() throws Exception {
+    createDatabase(true);
+
+    assertThat(verifyStateDiffs()).isZero();
+    assertThat(getCommandLineOutput())
+        .contains("Anchor reconstruction:       OK", "No problems found.");
   }
 
   @Test
@@ -79,7 +71,7 @@ class StateDiffCommandsCliTest extends AbstractBeaconNodeCommandTest {
 
     assertThat(verifyStateDiffs()).isEqualTo(1);
 
-    assertThat(stdErr.toString(StandardCharsets.UTF_8))
+    assertThat(getCommandLineOutput())
         .contains("Cannot open the database: Unrecognized database version: 99");
   }
 
@@ -100,8 +92,7 @@ class StateDiffCommandsCliTest extends AbstractBeaconNodeCommandTest {
         });
   }
 
-  /** Creates a database as a node without state diff storage does. */
-  private void createDatabase() throws Exception {
+  private void createDatabase(final boolean stateDiffsEnabled) throws Exception {
     final Eth2NetworkConfiguration networkConfiguration =
         Eth2NetworkConfiguration.builder(Eth2Network.MINIMAL).build();
     final VersionedDatabaseFactory databaseFactory =
@@ -111,11 +102,14 @@ class StateDiffCommandsCliTest extends AbstractBeaconNodeCommandTest {
             StorageConfiguration.builder()
                 .eth1DepositContract(networkConfiguration.getEth1DepositContractAddress())
                 .specProvider(networkConfiguration.getSpec())
+                .stateDiffsEnabled(stateDiffsEnabled)
                 .dataConfig(DataConfig.builder().dataBasePath(dataPath).build())
                 .build(),
             Optional.empty());
-    try (Database database = databaseFactory.createDatabase()) {
-      assertThat(database.isStateDiffStorageActive()).isFalse();
+    try (final Database database = databaseFactory.createDatabase()) {
+      database.storeInitialAnchor(
+          new DataStructureUtil(networkConfiguration.getSpec()).randomAnchorPoint(UInt64.ONE));
+      assertThat(database.isStateDiffStorageActive()).isEqualTo(stateDiffsEnabled);
     }
   }
 }
