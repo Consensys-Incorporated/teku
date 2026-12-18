@@ -461,9 +461,8 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
               }
 
               if (isCleanupDue) {
-                // Outdated
+                tracker.releaseBlock();
                 if (!tracker.completionFuture().isDone()) {
-                  tracker.releaseBlock();
                   // make sure the future releases any pending waiters
                   tracker
                       .completionFuture()
@@ -474,12 +473,8 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
                   // RecentChainData contains block, but we are here - shouldn't happen
                   return true;
                 }
-                // cleanup only if fully sampled
-                if (tracker.fullySampled().get()) {
-                  tracker.releaseBlock();
-                  return true;
-                }
-                return false;
+                // Keep tracking remaining columns after early completion.
+                return tracker.fullySampled().get();
               }
               return false;
             });
@@ -516,6 +511,8 @@ public class DasSamplerBasicImpl implements DasSamplerBasic, SlotEventsChannel {
     if (spec.atSlot(block.getSlot())
         .getForkChoiceUtil()
         .isDataAvailabilityCheckDeferredToExecutionPayloadEnvelope()) {
+      Optional.ofNullable(recentlySampledColumnsByRoot.get(block.getRoot()))
+          .ifPresent(DataColumnSamplingTracker::releaseBlock);
       return;
     }
     removeAllForBlock(block.getSlotAndBlockRoot());

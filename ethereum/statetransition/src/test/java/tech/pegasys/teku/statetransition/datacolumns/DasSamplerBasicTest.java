@@ -688,26 +688,40 @@ public class DasSamplerBasicTest {
   }
 
   @Test
-  void onBlockImported_shouldRetainTrackerWhenDataAvailabilityDeferredToExecutionPayload() {
+  void onBlockImported_shouldReleaseBlockButRetainTrackerForExecutionPayload() {
     final DasSamplerBasicImpl gloasSampler = createGloasSampler();
     final SignedBeaconBlock blockWithBlobs =
-        dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1);
+        gloasDataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1);
+    final Bytes32 blockRoot = blockWithBlobs.getRoot();
     when(rpcFetchDelayProvider.calculate(blockWithBlobs.getSlot())).thenReturn(Duration.ZERO);
+    when(retriever.retrieve(any())).thenAnswer(__ -> new SafeFuture<DataColumnSidecar>());
+    final UpdatableStore store = mock(UpdatableStore.class);
+    when(recentChainData.getStore()).thenReturn(store);
+    when(store.getExecutionPayloadIfAvailable(blockRoot)).thenReturn(Optional.empty());
 
     gloasSampler.onNewBlock(blockWithBlobs, Optional.of(RemoteOrigin.GOSSIP));
+    final DataColumnSamplingTracker tracker =
+        gloasSampler.getRecentlySampledColumnsByRoot().get(blockRoot);
+    assertThat(tracker.getBlock()).contains(blockWithBlobs);
 
-    assertThat(gloasSampler.getRecentlySampledColumnsByRoot())
-        .containsKey(blockWithBlobs.getRoot());
-
+    when(recentChainData.containsBlock(blockRoot)).thenReturn(true);
     gloasSampler.onBlockImported(blockWithBlobs);
 
-    assertThat(gloasSampler.getRecentlySampledColumnsByRoot())
-        .containsKey(blockWithBlobs.getRoot());
+    assertThat(gloasSampler.getBlock(blockRoot)).isEmpty();
+    final SafeFuture<List<UInt64>> payloadAvailability =
+        gloasSampler.checkDataAvailability(blockWithBlobs.getSlot(), blockRoot);
+    assertThat(payloadAvailability).isSameAs(tracker.completionFuture()).isNotDone();
+    SAMPLING_INDICES.forEach(
+        index ->
+            gloasSampler.onNewValidatedDataColumnSidecar(
+                new DataColumnSlotAndIdentifier(blockWithBlobs.getSlot(), blockRoot, index),
+                RemoteOrigin.GOSSIP));
+    assertThat(payloadAvailability.getImmediately())
+        .containsExactlyInAnyOrderElementsOf(SAMPLING_INDICES);
 
     gloasSampler.onExecutionPayloadImported(blockWithBlobs.getSlotAndBlockRoot());
 
-    assertThat(gloasSampler.getRecentlySampledColumnsByRoot())
-        .doesNotContainKey(blockWithBlobs.getRoot());
+    assertThat(gloasSampler.getRecentlySampledColumnsByRoot()).doesNotContainKey(blockRoot);
   }
 
   @Test
@@ -767,6 +781,7 @@ public class DasSamplerBasicTest {
     assertThat(gloasSampler.getRecentlySampledColumnsByRoot())
         .containsExactly(entry(anchorRoot, anchorTracker));
     assertThat(anchorTrackerFuture).isNotDone();
+    verify(anchorTracker, never()).releaseBlock();
     assertThat(otherTrackerFuture).isCompletedExceptionally();
 
     // the anchor envelope import removes the tracker, as for any other imported payload
@@ -1333,6 +1348,45 @@ public class DasSamplerBasicTest {
 
     assertThat(sampler.getRecentlySampledColumnsByRoot()).doesNotContainKey(block.getRoot());
     assertThat(tracker.getBlock()).isEmpty();
+  }
+
+  @Test
+  void onSlot_shouldReleaseFinalizedBlockButKeepSamplingAfterEarlyCompletion() {
+    final int earlyCompletionCount =
+        SpecConfigFulu.required(SPEC.getGenesisSpecConfig()).getNumberOfColumns() / 2;
+    final Set<UInt64> samplingIndices =
+        IntStream.rangeClosed(0, earlyCompletionCount)
+            .mapToObj(UInt64::valueOf)
+            .collect(Collectors.toUnmodifiableSet());
+    when(custodyGroupCountManager.getSamplingColumnIndices()).thenReturn(samplingIndices);
+    final SignedBeaconBlock block =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 1);
+    sampler.onNewBlock(block, Optional.of(RemoteOrigin.RPC));
+    final DataColumnSamplingTracker tracker =
+        sampler.getRecentlySampledColumnsByRoot().get(block.getRoot());
+    final UInt64 lastColumn = UInt64.valueOf(earlyCompletionCount);
+    for (int i = 0; i < earlyCompletionCount; i++) {
+      sampler.onNewValidatedDataColumnSidecar(
+          new DataColumnSlotAndIdentifier(block.getSlot(), block.getRoot(), UInt64.valueOf(i)),
+          RemoteOrigin.GOSSIP);
+    }
+    assertThat(tracker.completionFuture()).isCompleted();
+    assertThat(tracker.missingColumns()).containsExactly(lastColumn);
+    assertThat(tracker.getBlock()).contains(block);
+    when(recentChainData.getFinalizedEpoch()).thenReturn(UInt64.ONE);
+    final UInt64 currentSlot = SPEC.computeStartSlotAtEpoch(UInt64.valueOf(2));
+
+    sampler.onSlot(currentSlot);
+
+    assertThat(tracker.getBlock()).isEmpty();
+    assertThat(sampler.getRecentlySampledColumnsByRoot().get(block.getRoot())).isSameAs(tracker);
+    assertThat(tracker.setBlock(block)).isFalse();
+    sampler.onNewValidatedDataColumnSidecar(
+        new DataColumnSlotAndIdentifier(block.getSlot(), block.getRoot(), lastColumn),
+        RemoteOrigin.GOSSIP);
+    assertThat(tracker.fullySampled()).isTrue();
+    sampler.onSlot(currentSlot.increment());
+    assertThat(sampler.getRecentlySampledColumnsByRoot()).doesNotContainKey(block.getRoot());
   }
 
   @Test
