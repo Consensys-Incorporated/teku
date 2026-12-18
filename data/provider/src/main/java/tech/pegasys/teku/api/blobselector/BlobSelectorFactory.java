@@ -16,19 +16,18 @@ package tech.pegasys.teku.api.blobselector;
 import static tech.pegasys.teku.spec.config.SpecConfig.GENESIS_SLOT;
 
 import com.google.common.annotations.VisibleForTesting;
-import java.util.Collection;
-import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import org.apache.commons.lang3.tuple.Pair;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.api.AbstractSelectorFactory;
+import tech.pegasys.teku.api.exceptions.BlobsNotAvailableException;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
-import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.kzg.KZGCommitment;
 import tech.pegasys.teku.spec.Spec;
@@ -125,7 +124,7 @@ public class BlobSelectorFactory extends AbstractSelectorFactory<BlobSelector> {
     if (maybeSignedBlock.isEmpty() || maybeChainHead.isEmpty()) {
       return SafeFuture.completedFuture(Optional.empty());
     }
-    final Collection<SlotAndBlockRootAndBlobIndex> identifiers =
+    final List<SlotAndBlockRootAndBlobIndex> identifiers =
         toBlobIdentifiers(versionedHashes, maybeSignedBlock);
     final ChainHead chainHead = maybeChainHead.get();
     final BeaconBlock block = maybeSignedBlock.get().getMessage();
@@ -139,21 +138,20 @@ public class BlobSelectorFactory extends AbstractSelectorFactory<BlobSelector> {
           addMetaData(
               Optional.of(List.of()), block.getSlot(), isOptimistic, isCanonical, isFinalized));
     } else {
+      // Each blob once, however often it was requested: the node returns it once, and the blobs
+      // returned are counted against these. In block order, so that the first blob found to be
+      // missing is the first one in the block.
+      final List<UInt64> blobIndices =
+          identifiers.stream()
+              .map(SlotAndBlockRootAndBlobIndex::getBlobIndex)
+              .distinct()
+              .sorted()
+              .toList();
       final SafeFuture<List<Blob>> blobsFuture;
       if (spec.atSlot(block.getSlot()).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.FULU)) {
-        blobsFuture =
-            blobReconstructionProvider.reconstructBlobs(
-                block.getSlotAndBlockRoot(),
-                identifiers.stream().map(SlotAndBlockRootAndBlobIndex::getBlobIndex).toList(),
-                isCanonical);
+        blobsFuture = reconstructBlobs(block, blobIndices, isCanonical);
       } else {
-        blobsFuture =
-            client
-                .getBlobSidecars(
-                    block.getSlotAndBlockRoot(),
-                    identifiers.stream().map(SlotAndBlockRootAndBlobIndex::getBlobIndex).toList())
-                .thenApply(
-                    blobSidecars -> blobSidecars.stream().map(BlobSidecar::getBlob).toList());
+        blobsFuture = getBlobsFromBlobSidecars(block, blobIndices);
       }
       return blobsFuture.thenApply(
           blobs ->
@@ -165,46 +163,59 @@ public class BlobSelectorFactory extends AbstractSelectorFactory<BlobSelector> {
   @VisibleForTesting
   Map<Bytes32, SlotAndBlockRootAndBlobIndex> blockToVersionedHashBlobs(
       final Optional<SignedBeaconBlock> block) {
-    if (block.isEmpty()
-        || spec.atSlot(block.get().getSlot()).getMilestone().isLessThan(SpecMilestone.DENEB)) {
-      return Collections.emptyMap();
-    }
-
-    final SszList<SszKZGCommitment> blobKzgCommitments =
-        BeaconBlockBodyDeneb.required(block.get().getMessage().getBody()).getBlobKzgCommitments();
+    final List<SszKZGCommitment> blobKzgCommitments = getBlobKzgCommitments(block);
     return IntStream.range(0, blobKzgCommitments.size())
-        .mapToObj(index -> Pair.of(index, blobKzgCommitments.get(index)))
+        .boxed()
         .collect(
-            Collectors.toConcurrentMap(
-                commitmentPair ->
-                    commitmentToVersionedHash.apply(commitmentPair.getValue().getKZGCommitment()),
-                commitmentPair ->
-                    new SlotAndBlockRootAndBlobIndex(
-                        block.get().getSlot(),
-                        block.get().getRoot(),
-                        UInt64.valueOf(commitmentPair.getKey())),
-                // we often have duplicates in testnets
-                (existing, replacement) -> replacement));
+            Collectors.toMap(
+                index ->
+                    commitmentToVersionedHash.apply(
+                        blobKzgCommitments.get(index).getKZGCommitment()),
+                index -> toBlobIdentifier(block.orElseThrow(), index),
+                // A block may repeat a commitment (common on testnets). Keep its first occurrence:
+                // blobs are ordered by the first occurrence of their commitment in the block.
+                (first, repeated) -> first));
   }
 
+  /**
+   * Returns the identifiers of the blobs to serve, in block order. Without versioned hashes this is
+   * every blob in the block, repeated commitments included. Otherwise it is one blob per requested
+   * versioned hash found in the block, at the first occurrence of its commitment, however many
+   * times the hash is requested.
+   */
   @VisibleForTesting
-  Collection<SlotAndBlockRootAndBlobIndex> toBlobIdentifiers(
+  List<SlotAndBlockRootAndBlobIndex> toBlobIdentifiers(
       final List<Bytes32> versionedHashes, final Optional<SignedBeaconBlock> block) {
+    if (versionedHashes.isEmpty()) {
+      return IntStream.range(0, getBlobKzgCommitments(block).size())
+          .mapToObj(index -> toBlobIdentifier(block.orElseThrow(), index))
+          .toList();
+    }
+
     final Map<Bytes32, SlotAndBlockRootAndBlobIndex> blockToVersionedHashBlobs =
         blockToVersionedHashBlobs(block);
-    if (blockToVersionedHashBlobs.isEmpty()) {
-      return Collections.emptyList();
-    }
-
-    if (versionedHashes.isEmpty()) {
-      return blockToVersionedHashBlobs.values();
-    }
-
     return versionedHashes.stream()
-        .map(key -> Optional.ofNullable(blockToVersionedHashBlobs.get(key)))
-        .filter(Optional::isPresent)
-        .map(Optional::get)
-        .collect(Collectors.toList());
+        .map(blockToVersionedHashBlobs::get)
+        .filter(Objects::nonNull)
+        .distinct()
+        .sorted(Comparator.comparing(SlotAndBlockRootAndBlobIndex::getBlobIndex))
+        .toList();
+  }
+
+  private List<SszKZGCommitment> getBlobKzgCommitments(final Optional<SignedBeaconBlock> block) {
+    if (block.isEmpty()
+        || spec.atSlot(block.get().getSlot()).getMilestone().isLessThan(SpecMilestone.DENEB)) {
+      return List.of();
+    }
+    return BeaconBlockBodyDeneb.required(block.get().getMessage().getBody())
+        .getBlobKzgCommitments()
+        .asList();
+  }
+
+  private static SlotAndBlockRootAndBlobIndex toBlobIdentifier(
+      final SignedBeaconBlock block, final int index) {
+    return new SlotAndBlockRootAndBlobIndex(
+        block.getSlot(), block.getRoot(), UInt64.valueOf(index));
   }
 
   private Optional<BlobsAndMetaData> addMetaData(
@@ -221,5 +232,57 @@ public class BlobSelectorFactory extends AbstractSelectorFactory<BlobSelector> {
                 executionOptimistic,
                 canonical,
                 finalized));
+  }
+
+  private SafeFuture<List<Blob>> getBlobsFromBlobSidecars(
+      final BeaconBlock block, final List<UInt64> blobIndices) {
+    return client
+        .getBlobSidecars(block.getSlotAndBlockRoot(), blobIndices)
+        .thenApply(
+            blobSidecars -> {
+              if (blobSidecars.size() < blobIndices.size()) {
+                final List<UInt64> storedIndices =
+                    blobSidecars.stream().map(BlobSidecar::getIndex).toList();
+                throw blobsNotAvailable(
+                    block,
+                    blobIndices.stream()
+                        .filter(blobIndex -> !storedIndices.contains(blobIndex))
+                        .findFirst()
+                        .orElseThrow());
+              }
+              return blobSidecars.stream().map(BlobSidecar::getBlob).toList();
+            });
+  }
+
+  private SafeFuture<List<Blob>> reconstructBlobs(
+      final BeaconBlock block, final List<UInt64> blobIndices, final boolean isCanonical) {
+    return blobReconstructionProvider
+        .reconstructBlobs(block.getSlotAndBlockRoot(), blobIndices, isCanonical)
+        .thenPeek(
+            blobs -> {
+              if (blobs.size() < blobIndices.size()) {
+                // Reconstruction yields either every blob or none. Should it ever yield only some,
+                // they are the first ones in index order, so the first one missing follows them.
+                throw blobsNotAvailable(block, blobIndices.get(blobs.size()));
+              }
+            });
+  }
+
+  /**
+   * A list with fewer blobs than requested must not be served: blobs carry no index and are matched
+   * to their commitments by position, so the client could not tell which ones are missing.
+   */
+  private BlobsNotAvailableException blobsNotAvailable(
+      final BeaconBlock block, final UInt64 firstMissingBlobIndex) {
+    final Bytes32 firstMissingVersionedHash =
+        commitmentToVersionedHash.apply(
+            BeaconBlockBodyDeneb.required(block.getBody())
+                .getBlobKzgCommitments()
+                .get(firstMissingBlobIndex.intValue())
+                .getKZGCommitment());
+    return new BlobsNotAvailableException(
+        String.format(
+            "Blobs not available for block %s, first missing versioned hash: %s",
+            block.getRoot().toHexString(), firstMissingVersionedHash.toHexString()));
   }
 }

@@ -20,8 +20,10 @@ import static tech.pegasys.teku.storage.server.StateStorageMode.PRUNE;
 import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.STORAGE_MODE_FILENAME;
 
 import java.io.File;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Optional;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -80,6 +82,7 @@ public class StorageConfiguration {
   private final boolean rocksdbBlobDbEnabled;
   private final boolean prunedSlotCompactionEnabled;
   private final Duration pruningWarnTimeout;
+  private final StateDiffDagConfig stateDiffDagConfig;
 
   private StorageConfiguration(
       final Eth1Address eth1DepositContract,
@@ -103,7 +106,8 @@ public class StorageConfiguration {
       final boolean forceClearDb,
       final boolean rocksdbBlobDbEnabled,
       final boolean prunedSlotCompactionEnabled,
-      final Duration pruningWarnTimeout) {
+      final Duration pruningWarnTimeout,
+      final StateDiffDagConfig stateDiffDagConfig) {
     this.eth1DepositContract = eth1DepositContract;
     this.dataStorageMode = dataStorageMode;
     this.dataStorageFrequency = dataStorageFrequency;
@@ -126,6 +130,7 @@ public class StorageConfiguration {
     this.rocksdbBlobDbEnabled = rocksdbBlobDbEnabled;
     this.prunedSlotCompactionEnabled = prunedSlotCompactionEnabled;
     this.pruningWarnTimeout = pruningWarnTimeout;
+    this.stateDiffDagConfig = stateDiffDagConfig;
   }
 
   public static Builder builder() {
@@ -220,6 +225,10 @@ public class StorageConfiguration {
     return pruningWarnTimeout;
   }
 
+  public StateDiffDagConfig getStateDiffDagConfig() {
+    return stateDiffDagConfig;
+  }
+
   public static final class Builder {
     private static final Logger LOG = LogManager.getLogger();
     private Eth1Address eth1DepositContract;
@@ -245,6 +254,7 @@ public class StorageConfiguration {
     private boolean rocksdbBlobDbEnabled = DEFAULT_ROCKSDB_BLOB_DB_ENABLED;
     private boolean prunedSlotCompactionEnabled = DEFAULT_PRUNED_SLOT_COMPACTION_ENABLED;
     private Duration pruningWarnTimeout = DEFAULT_PRUNING_WARN_TIMEOUT;
+    private boolean stateDiffsEnabled = false;
 
     private Builder() {}
 
@@ -418,6 +428,11 @@ public class StorageConfiguration {
       return this;
     }
 
+    public Builder stateDiffsEnabled(final boolean stateDiffsEnabled) {
+      this.stateDiffsEnabled = stateDiffsEnabled;
+      return this;
+    }
+
     public StorageConfiguration build() {
       determineDataStorageMode();
       validateStatePruningConfiguration();
@@ -443,13 +458,39 @@ public class StorageConfiguration {
           forceClearDb,
           rocksdbBlobDbEnabled,
           prunedSlotCompactionEnabled,
-          pruningWarnTimeout);
+          pruningWarnTimeout,
+          createStateDiffDagConfig());
+    }
+
+    /**
+     * The retained slots are part of the DAG configuration even when the flag is off: a database
+     * carrying the state diff marker uses the DAG whatever the flag says.
+     */
+    private StateDiffDagConfig createStateDiffDagConfig() {
+      if (stateDiffsEnabled && dataStorageFrequency != DEFAULT_STORAGE_FREQUENCY) {
+        LOG.warn(
+            "--data-storage-archive-frequency ({}) is ignored when state diff storage is enabled",
+            dataStorageFrequency);
+      }
+      return new StateDiffDagConfig(stateDiffsEnabled, retainedSlots);
     }
 
     private void determineDataStorageMode() {
       if (dataConfig != null) {
         final DataDirLayout dataDirLayout = DataDirLayout.createFrom(dataConfig);
         final Path beaconDataDirectory = dataDirLayout.getBeaconDataDirectory();
+
+        if (forceClearDb) {
+          // The existing database is deleted before it is opened, so its recorded storage mode
+          // must not carry over: pick the mode as for a new node.
+          final StateStorageMode newMode =
+              determineStorageDefault(false, Optional.empty(), dataStorageMode);
+          if (dataStorageMode == NOT_SET) {
+            warnIfStoredStorageModeDropped(beaconDataDirectory, newMode);
+          }
+          this.dataStorageMode = newMode;
+          return;
+        }
 
         Optional<StateStorageMode> storageModeFromStoredFile;
         try {
@@ -466,12 +507,40 @@ public class StorageConfiguration {
 
         this.dataStorageMode =
             determineStorageDefault(
-                beaconDataDirectory.toFile().exists(), storageModeFromStoredFile, dataStorageMode);
+                BeaconDatabaseFiles.databaseExists(beaconDataDirectory),
+                storageModeFromStoredFile,
+                dataStorageMode);
       } else {
         if (dataStorageMode.equals(NOT_SET)) {
           dataStorageMode = PRUNE;
         }
       }
+    }
+
+    private void warnIfStoredStorageModeDropped(
+        final Path beaconDataDirectory, final StateStorageMode newMode) {
+      final Optional<StateStorageMode> storedMode;
+      try {
+        storedMode =
+            DatabaseStorageModeFileHelper.readStateStorageMode(
+                beaconDataDirectory.resolve(STORAGE_MODE_FILENAME));
+      } catch (final DatabaseStorageException | UncheckedIOException e) {
+        // Only a hint: the file is deleted with the database, even when it is invalid or
+        // unreadable, so failing to read it must not stop the database being cleared
+        return;
+      }
+      storedMode
+          .filter(mode -> mode != newMode)
+          .ifPresent(
+              mode ->
+                  LOG.warn(
+                      "--force-clear-db creates the new database with data storage mode {} instead"
+                          + " of {}, the mode of the database it deletes. Set"
+                          + " --data-storage-mode={} to keep {}.",
+                      newMode.name().toLowerCase(Locale.ROOT),
+                      mode.name().toLowerCase(Locale.ROOT),
+                      mode.name().toLowerCase(Locale.ROOT),
+                      mode.name().toLowerCase(Locale.ROOT)));
     }
 
     private void validateStatePruningConfiguration() {

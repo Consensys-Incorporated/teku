@@ -301,9 +301,7 @@ public class LevelDbInstance implements KvStoreAccessor {
   @MustBeClosed
   private Stream<ColumnEntry<byte[], byte[]>> streamRaw(
       final KvStoreColumn<?, ?> column, final byte[] fromBytes, final byte[] toBytes) {
-    assertOpen();
-    final CustomDBIterator iterator = createIterator();
-    iterator.seek(fromBytes);
+    final CustomDBIterator iterator = createIteratorAt(fromBytes);
     return new LevelDbIterator<>(this, iterator, column, toBytes)
         .toStream()
         .onClose(() -> closeIterator(iterator));
@@ -312,9 +310,7 @@ public class LevelDbInstance implements KvStoreAccessor {
   @MustBeClosed
   private Stream<byte[]> streamKeysRaw(
       final KvStoreColumn<?, ?> column, final byte[] fromBytes, final byte[] toBytes) {
-    assertOpen();
-    final CustomDBIterator iterator = createIterator();
-    iterator.seek(fromBytes);
+    final CustomDBIterator iterator = createIteratorAt(fromBytes);
     return new LevelDbKeyIterator<>(this, iterator, column, toBytes)
         .toStream()
         .onClose(() -> closeIterator(iterator));
@@ -396,7 +392,6 @@ public class LevelDbInstance implements KvStoreAccessor {
   }
 
   private synchronized <T> T withIterator(final Function<DBIterator, T> action) {
-    assertOpen();
     final DBIterator iterator = createIterator();
     try {
       return action.apply(iterator);
@@ -425,7 +420,17 @@ public class LevelDbInstance implements KvStoreAccessor {
     }
   }
 
-  private CustomDBIterator createIterator() {
+  // Seeks under the lock so that close() cannot close the iterator in the middle of the seek
+  private synchronized CustomDBIterator createIteratorAt(final byte[] key) {
+    final CustomDBIterator iterator = createIterator();
+    iterator.seek(key);
+    return iterator;
+  }
+
+  // Checks the instance is open under the lock: close() marks it closed before it collects the open
+  // iterators under the same lock, so an iterator registered here is closed before the database is
+  private synchronized CustomDBIterator createIterator() {
+    assertOpen();
     final CustomDBIterator iterator =
         (CustomDBIterator) db.iterator(new ReadOptions().fillCache(false));
     openIterators.add(iterator);

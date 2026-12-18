@@ -204,16 +204,16 @@ public class BeaconStateAccessorsGloas extends BeaconStateAccessorsFulu {
     final Bytes32 seed =
         Hash.sha256(
             Bytes.concatenate(getSeed(state, epoch, Domain.PTC_ATTESTER), uint64ToBytes(slot)));
-    final IntList indices = new IntArrayList();
-    // Concatenate all committees for this slot in order
-    UInt64.range(UInt64.ZERO, getCommitteeCountPerSlot(state, epoch))
-        .forEach(
-            i -> {
-              // no validation (state within range) because we compute_ptc during epoch processing
-              // before we have set the next slot, but after we have reset the randao
-              final IntList committee = getBeaconCommitteeNoValidation(state, slot, i);
-              indices.addAll(committee);
-            });
+    // The committees of a slot are adjacent slices of the epoch shuffle. Taking their
+    // union cancels committeesPerSlot from both endpoints, including for uneven divisions.
+    final int slotsPerEpoch = configGloas.getSlotsPerEpoch();
+    final IntList indices =
+        miscHelpers.computeCommittee(
+            state,
+            getActiveValidatorIndices(state, epoch),
+            getSeed(state, epoch, Domain.BEACON_ATTESTER),
+            slot.mod(slotsPerEpoch).intValue(),
+            slotsPerEpoch);
     return miscHelpersGloas
         .computeBalanceWeightedSelection(
             state, indices, seed, configGloas.getPayloadTimelinessCommitteeSize(), false)

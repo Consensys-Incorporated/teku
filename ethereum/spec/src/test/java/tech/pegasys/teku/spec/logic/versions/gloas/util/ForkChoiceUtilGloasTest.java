@@ -824,6 +824,6 @@ class ForkChoiceUtilGloasTest {
     when(strategy.getParentBeaconBlockNode(headNode)).thenReturn(Optional.of(parentNode));
     when(strategy.shouldBuildOnFull(store, proposalSlot, parentNode)).thenReturn(shouldBuildOnFull);
 
-    return forkChoiceUtil.getProposerHead(context, headNode, proposalSlot);
+    return forkChoiceUtil.getProposerHead(context, headNode, proposalSlot, store.getTimeInMillis());
   }
 }

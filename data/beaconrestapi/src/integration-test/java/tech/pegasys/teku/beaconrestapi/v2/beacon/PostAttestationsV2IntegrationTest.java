@@ -20,6 +20,7 @@ import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.HEADER_CONSENSUS_VERSION;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.IntNode;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -103,12 +104,12 @@ public class PostAttestationsV2IntegrationTest extends AbstractDataBackedRestAPI
     assertThat(resultAsJsonNode.get("message").asText())
         .isEqualTo("Some items failed to publish, refer to errors for details");
     assertThat(resultAsJsonNode.get("failures").size()).isEqualTo(2);
-    assertThat(resultAsJsonNode.get("failures").get(0).get("index").asText())
-        .isEqualTo(firstSubmitDataError.index().toString());
+    assertThat(resultAsJsonNode.get("failures").get(0).get("index"))
+        .isEqualTo(IntNode.valueOf(firstSubmitDataError.index().intValue()));
     assertThat(resultAsJsonNode.get("failures").get(0).get("message").asText())
         .isEqualTo(firstSubmitDataError.message());
-    assertThat(resultAsJsonNode.get("failures").get(1).get("index").asText())
-        .isEqualTo(secondSubmitDataError.index().toString());
+    assertThat(resultAsJsonNode.get("failures").get(1).get("index"))
+        .isEqualTo(IntNode.valueOf(secondSubmitDataError.index().intValue()));
     assertThat(resultAsJsonNode.get("failures").get(1).get("message").asText())
         .isEqualTo(secondSubmitDataError.message());
   }

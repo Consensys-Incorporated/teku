@@ -14,6 +14,7 @@
 package tech.pegasys.teku.services.beaconchain;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doNothing;
@@ -22,12 +23,28 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import io.libp2p.core.crypto.KeyKt;
+import io.libp2p.core.crypto.KeyType;
+import io.libp2p.core.crypto.PrivKey;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.units.bigints.UInt256;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.events.ChannelExceptionHandler;
+import tech.pegasys.teku.infrastructure.events.EventChannels;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
+import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.networking.eth2.P2PConfig;
+import tech.pegasys.teku.networking.p2p.discovery.discv5.DiscV5Service;
+import tech.pegasys.teku.networking.p2p.libp2p.LibP2PPrivateKeyLoader;
 import tech.pegasys.teku.networks.Eth2NetworkConfiguration;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -35,10 +52,13 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarArchiveReconstructor;
+import tech.pegasys.teku.statetransition.forkchoice.ProposersDataManager;
 import tech.pegasys.teku.statetransition.lightclient.LightClientServerService;
 import tech.pegasys.teku.storage.client.ChainHead;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
 import tech.pegasys.teku.storage.client.RecentChainData;
+import tech.pegasys.teku.storage.store.KeyValueStore;
+import tech.pegasys.teku.storage.store.MemKeyValueStore;
 import tech.pegasys.teku.storage.store.UpdatableStore;
 import tech.pegasys.teku.validator.coordinator.performance.PerformanceTracker;
 
@@ -189,6 +209,80 @@ class BeaconChainControllerTest {
     assertThat(controller.loadLightClientUpdates()).isCompleted();
     verify(lightClientServerService).onNewFinalizedCheckpoint(finalizedCheckpoint, false);
     verify(lightClientServerService).onBlockImported(headBlock, true);
+  }
+
+  @Test
+  void initCustodyWiring_shouldWorkWhenP2pIsDisabled() {
+    final Spec spec = TestSpecFactory.createMinimalFulu();
+    final BeaconChainController controller = createController(spec);
+    final StubMetricsSystem metricsSystem = new StubMetricsSystem();
+    final BeaconChainConfiguration beaconConfig = mock(BeaconChainConfiguration.class);
+    when(beaconConfig.p2pConfig())
+        .thenReturn(
+            P2PConfig.builder().specProvider(spec).network(b -> b.isEnabled(false)).build());
+    final CombinedChainDataClient combinedChainDataClient = mock(CombinedChainDataClient.class);
+    when(combinedChainDataClient.getCustodyGroupCount()).thenReturn(Optional.empty());
+    controller.beaconConfig = beaconConfig;
+    controller.combinedChainDataClient = combinedChainDataClient;
+    final MemKeyValueStore<String, Bytes> keyValueStore = new MemKeyValueStore<>();
+    controller.keyValueStore = keyValueStore;
+    controller.metricsSystem = metricsSystem;
+    controller.eventChannels =
+        EventChannels.createSyncChannels(ChannelExceptionHandler.THROWING_HANDLER, metricsSystem);
+    controller.proposersDataManager = mock(ProposersDataManager.class);
+
+    controller.initP2PNetwork();
+    controller.initCustodyGroupCountManager();
+    controller.initDataColumnSidecarSubnetBackboneSubscriber();
+
+    // The node id is the one discovery would use for the node's p2p private key
+    final PrivKey privateKey = new LibP2PPrivateKeyLoader(keyValueStore, Optional.empty()).get();
+    final UInt256 expectedNodeId =
+        UInt256.fromBytes(DiscV5Service.computeNodeId(Bytes.wrap(privateKey.raw())));
+    assertThat(controller.nodeId).isEqualTo(expectedNodeId);
+    assertThat(controller.custodyGroupCountManager.getCustodyColumnIndices()).isNotEmpty();
+  }
+
+  @Test
+  void initP2PNetwork_shouldNotLoadP2pPrivateKeyWhenP2pIsDisabledBeforeFulu() {
+    final Spec spec = TestSpecFactory.createMinimalDeneb();
+    final BeaconChainController controller = createController(spec);
+    final BeaconChainConfiguration beaconConfig = mock(BeaconChainConfiguration.class);
+    when(beaconConfig.p2pConfig())
+        .thenReturn(
+            P2PConfig.builder().specProvider(spec).network(b -> b.isEnabled(false)).build());
+    @SuppressWarnings("unchecked")
+    final KeyValueStore<String, Bytes> keyValueStore = mock(KeyValueStore.class);
+    controller.beaconConfig = beaconConfig;
+    controller.keyValueStore = keyValueStore;
+
+    controller.initP2PNetwork();
+
+    verifyNoInteractions(keyValueStore);
+  }
+
+  @Test
+  void initP2PNetwork_shouldRejectEcdsaP2pPrivateKeyWhenP2pIsDisabledOnFulu(
+      @TempDir final Path tempDir) throws IOException {
+    final Spec spec = TestSpecFactory.createMinimalFulu();
+    final BeaconChainController controller = createController(spec);
+    final PrivKey ecdsaKey = KeyKt.generateKeyPair(KeyType.ECDSA).component1();
+    final Path keyFile = tempDir.resolve("ecdsa.key");
+    Files.writeString(keyFile, Bytes.wrap(ecdsaKey.raw()).toHexString());
+    final BeaconChainConfiguration beaconConfig = mock(BeaconChainConfiguration.class);
+    when(beaconConfig.p2pConfig())
+        .thenReturn(
+            P2PConfig.builder()
+                .specProvider(spec)
+                .network(b -> b.isEnabled(false).privateKeyFileEcdsa(keyFile.toString()))
+                .build());
+    controller.beaconConfig = beaconConfig;
+    controller.keyValueStore = new MemKeyValueStore<>();
+
+    assertThatThrownBy(controller::initP2PNetwork)
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining("secp256k1")
+        .hasMessageContaining("ECDSA");
   }
 
   private Spec createFuluSpecWithRetentionPeriod(

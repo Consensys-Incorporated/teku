@@ -20,6 +20,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ONE;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ZERO;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.HashSet;
 import java.util.Optional;
@@ -365,7 +366,12 @@ public class GloasAttestationValidatorTest extends ElectraAttestationValidatorTe
   private AttestationValidator validatorWithPayloadNotSeen(
       final Bytes32 blockRoot, final AsyncBLSSignatureVerifier signatureVerifier) {
     final GossipValidationHelper gossipValidationHelper =
-        spy(new GossipValidationHelper(spec, recentChainData, new StubMetricsSystem()));
+        spy(
+            new GossipValidationHelper(
+                spec,
+                storeTimeProvider(recentChainData),
+                recentChainData,
+                new StubMetricsSystem()));
     doReturn(Optional.empty())
         .when(gossipValidationHelper)
         .getRecentlyImportedExecutionPayload(blockRoot);
@@ -391,7 +397,12 @@ public class GloasAttestationValidatorTest extends ElectraAttestationValidatorTe
   private GossipValidationHelper mockGossipValidationForFullPayloadRule(
       final Attestation attestation, final Bytes32 blockRoot) {
     final GossipValidationHelper gossipValidationHelper =
-        spy(new GossipValidationHelper(spec, recentChainData, new StubMetricsSystem()));
+        spy(
+            new GossipValidationHelper(
+                spec,
+                storeTimeProvider(recentChainData),
+                recentChainData,
+                new StubMetricsSystem()));
     doReturn(Optional.of(ZERO)).when(gossipValidationHelper).getSlotForBlockRoot(blockRoot);
     doReturn(ZERO).when(gossipValidationHelper).getGenesisTime();
     doReturn(spec.computeTimeMillisAtSlot(attestation.getData().getSlot(), ZERO))

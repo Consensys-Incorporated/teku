@@ -14,6 +14,7 @@
 package tech.pegasys.teku.cli.subcommand.debug;
 
 import java.io.IOException;
+import java.io.PrintWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -33,6 +34,7 @@ import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Help.Visibility;
 import picocli.CommandLine.Mixin;
+import picocli.CommandLine.Model.CommandSpec;
 import picocli.CommandLine.Option;
 import tech.pegasys.teku.cli.converter.PicoCliVersionProvider;
 import tech.pegasys.teku.cli.options.BeaconNodeDataOptions;
@@ -60,8 +62,10 @@ import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.spec.datastructures.util.SlotAndBlockRootAndBlobIndex;
+import tech.pegasys.teku.storage.server.BeaconDatabaseFiles;
 import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.DatabaseStorageException;
+import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
 import tech.pegasys.teku.storage.server.VersionedDatabaseFactory;
 import tech.pegasys.teku.storage.store.StoreBuilder;
@@ -80,6 +84,8 @@ import tech.pegasys.teku.storage.store.UpdatableStore;
     footerHeading = "%n",
     footer = "Teku is licensed under the Apache License 2.0")
 public class DebugDbCommand implements Runnable {
+  @CommandLine.Spec private CommandSpec commandSpec;
+
   @Override
   public void run() {
     CommandLine.usage(this, System.out);
@@ -397,6 +403,54 @@ public class DebugDbCommand implements Runnable {
               });
     }
     return 0;
+  }
+
+  @Command(
+      name = "verify-state-diffs",
+      description = {
+        "Verify state diff storage while the node is stopped. Check node values, supernode hashes"
+            + " and reference counts, parent pointers, the slot index and the draining marker an"
+            + " interrupted prune-state-diffs leaves. Reconstruct the finalized state.",
+        "Exit codes: 0 if verification succeeds, 1 if a check fails or the database cannot be opened,"
+            + " 2 if the database does not use state diffs. Unretained nodes only trigger a warning."
+      },
+      mixinStandardHelpOptions = true,
+      showDefaultValues = true,
+      abbreviateSynopsis = true,
+      versionProvider = PicoCliVersionProvider.class,
+      synopsisHeading = "%n",
+      descriptionHeading = "%nDescription:%n%n",
+      optionListHeading = "%nOptions:%n",
+      footerHeading = "%n",
+      footer = "Teku is licensed under the Apache License 2.0")
+  public int verifyStateDiffs(
+      @Mixin final BeaconNodeDataOptions beaconNodeDataOptions,
+      @Mixin final Eth2NetworkOptions eth2NetworkOptions)
+      throws Exception {
+    final PrintWriter err = commandSpec.commandLine().getErr();
+    final Path beaconDataDirectory =
+        DataDirLayout.createFrom(beaconNodeDataOptions.getDataConfig()).getBeaconDataDirectory();
+    if (!BeaconDatabaseFiles.databaseExists(beaconDataDirectory)) {
+      // Opening it would create one
+      err.println("No database found in " + beaconDataDirectory);
+      return 1;
+    }
+    final Database database;
+    try {
+      database = createDatabase(beaconNodeDataOptions, eth2NetworkOptions);
+    } catch (final DatabaseStorageException e) {
+      err.println("Cannot open the database: " + e.getMessage());
+      return 1;
+    }
+    try (database) {
+      if (!database.isStateDiffStorageActive()) {
+        err.println("The database does not use state diff storage.");
+        return 2;
+      }
+      final StateDiffVerificationReport report = database.verifyStateDiffs();
+      new StateDiffReportPrinter(commandSpec.commandLine().getOut()).print(report);
+      return report.hasProblems() ? 1 : 0;
+    }
   }
 
   @Command(
