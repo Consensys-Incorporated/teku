@@ -119,6 +119,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.util.AttestationProcessingResult;
 import tech.pegasys.teku.spec.datastructures.util.AttestationProcessingResult.Status;
+import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannelStub;
 import tech.pegasys.teku.spec.executionlayer.ExecutionPayloadStatus;
 import tech.pegasys.teku.spec.executionlayer.ForkChoiceState;
@@ -138,7 +139,13 @@ import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.logic.common.util.ForkChoiceUtil.BlockTimeliness;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
+import tech.pegasys.teku.statetransition.block.BlockImportChannel;
+import tech.pegasys.teku.statetransition.datacolumns.CustodyGroupCountManager;
+import tech.pegasys.teku.statetransition.datacolumns.DasSamplerBasicImpl;
 import tech.pegasys.teku.statetransition.datacolumns.DataAvailabilitySampler;
+import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarCustody;
+import tech.pegasys.teku.statetransition.datacolumns.retriever.DataColumnSidecarRetriever;
 import tech.pegasys.teku.statetransition.execution.ReceivedExecutionPayloadEventsChannel;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoice.OptimisticHeadSubscriber;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoiceUpdatedResultSubscriber.ForkChoiceUpdatedResultNotification;
@@ -146,6 +153,7 @@ import tech.pegasys.teku.statetransition.forkchoice.fastconfirmation.FastConfirm
 import tech.pegasys.teku.statetransition.forkchoice.fastconfirmation.FastConfirmationTracker;
 import tech.pegasys.teku.statetransition.payloadattestation.ValidatablePayloadAttestationMessage;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
+import tech.pegasys.teku.statetransition.util.RPCFetchDelayProvider;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator.BroadcastValidationResult;
 import tech.pegasys.teku.storage.api.LateBlockReorgPreparationHandler;
@@ -600,6 +608,63 @@ class ForkChoiceTest {
         .checkDataAvailability(blockAndState.getSlot(), blockAndState.getRoot());
     verify(dataAvailabilitySampler).flush();
     verify(blockBroadcastValidator, never()).onConsensusValidationSucceeded();
+  }
+
+  @Test
+  void onBlock_shouldCompleteImportAfterSamplerEvictsItsBlock() {
+    setupWithSpec(TestSpecFactory.createMinimalFulu());
+    final SignedBlockAndState blockAndState =
+        chainBuilder.generateBlockAtSlot(
+            ONE,
+            BlockOptions.create().setKzgCommitments(dataStructureUtil.randomBlobKzgCommitments(1)));
+    final SignedBeaconBlock block = blockAndState.getBlock();
+    final SignedBeaconBlock nextSampledBlock =
+        dataStructureUtil.signedBlock(
+            dataStructureUtil.randomBeaconBlock(block.getSlot(), block.getMessage().getBody()));
+    final int blockBytes = block.getSchema().getSszSize(block.getBackingNode());
+    // The byte budget is four times the configured payload size. Only one block fits.
+    final Spec samplerSpec =
+        TestSpecFactory.createMinimalFulu(builder -> builder.maxPayloadSize((blockBytes + 3) / 4));
+    final CustodyGroupCountManager custodyGroupCountManager = mock(CustodyGroupCountManager.class);
+    when(custodyGroupCountManager.getSamplingColumnIndices()).thenReturn(Set.of(ZERO));
+    final DataColumnSlotAndIdentifier column =
+        new DataColumnSlotAndIdentifier(block.getSlot(), block.getRoot(), ZERO);
+    final DataColumnSidecarRetriever retriever = mock(DataColumnSidecarRetriever.class);
+    when(retriever.retrieve(column)).thenReturn(new SafeFuture<>());
+    final DasSamplerBasicImpl sampler =
+        new DasSamplerBasicImpl(
+            samplerSpec,
+            new StubAsyncRunner(),
+            () -> recentChainData.getCurrentSlot().orElseThrow(),
+            RPCFetchDelayProvider.NO_DELAY,
+            mock(DataColumnSidecarCustody.class),
+            retriever,
+            custodyGroupCountManager,
+            recentChainData,
+            false,
+            new StubMetricsSystem(),
+            64,
+            mock(BlockImportChannel.class));
+    spec.reinitializeForTesting(
+        ignored -> blobSidecarsAvailabilityChecker,
+        candidate ->
+            new DataColumnSidecarAvailabilityChecker(sampler, spec, recentChainData, candidate),
+        KZG.DISABLED);
+
+    sampler.onNewBlock(block, Optional.of(RemoteOrigin.GOSSIP));
+    final SafeFuture<BlockImportResult> importResult = importBlockNoResultCheck(blockAndState);
+    verify(retriever).retrieve(column);
+    assertThat(importResult).isNotDone();
+
+    sampler.onNewBlock(nextSampledBlock, Optional.of(RemoteOrigin.GOSSIP));
+
+    assertThat(sampler.getBlock(block.getRoot())).isEmpty();
+    assertThat(sampler.getBlock(nextSampledBlock.getRoot())).contains(nextSampledBlock);
+    assertThat(importResult).isNotDone();
+    sampler.onNewValidatedDataColumnSidecar(column, RemoteOrigin.GOSSIP);
+
+    assertBlockImportedSuccessfully(importResult, false);
+    assertThat(recentChainData.containsBlock(block.getRoot())).isTrue();
   }
 
   @Test
