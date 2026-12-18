@@ -108,6 +108,12 @@ public class StubBatchFactory extends BatchFactory implements Iterable<Batch> {
         .isTrue();
   }
 
+  public void assertNotMarkedContested(final Batch batch) {
+    assertThat(batchSupports.get(batch).markedContested)
+        .withFailMessage("Expected batch %s to not have been marked contested but was", batch)
+        .isFalse();
+  }
+
   @Override
   public Batch createBatch(final TargetChain chain, final UInt64 start, final UInt64 count) {
     final BatchSupport support =

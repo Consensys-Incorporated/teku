@@ -45,7 +45,10 @@ import tech.pegasys.teku.storage.client.RecentChainData;
 /** Manages the sync process to reach a finalized chain. */
 public class BatchSync implements Sync {
   private static final Logger LOG = LogManager.getLogger();
-  private static final Duration PAUSE_ON_SERVICE_OFFLINE_OR_DAS_CHECK = Duration.ofSeconds(5);
+  private static final Duration PAUSE_BEFORE_RETRYING_IMPORT = Duration.ofSeconds(5);
+  // How many times an anchored batch can be left out of a contested set before it is contested
+  // too.
+  static final int MAX_EXONERATIONS = 3;
 
   private final EventThread eventThread;
   private final AsyncRunner asyncRunner;
@@ -211,8 +214,26 @@ public class BatchSync implements Sync {
       return;
     }
 
+    checkBatchLinksToPrevious(batch);
+
+    activeBatches
+        .nextNonEmptyBatch(batch)
+        .ifPresentOrElse(
+            followingBatch -> {
+              if (batch.isEmpty()) {
+                checkBatchLinksToPrevious(followingBatch);
+              } else {
+                checkBatchesFormChain(batch, followingBatch);
+              }
+            },
+            () -> checkAgainstTargetHead(batch));
+
     syncPreImportBlockChannel.onNewPreImportBlocks(List.copyOf(batch.getBlocks()));
 
+    progressSync();
+  }
+
+  private void checkBatchLinksToPrevious(final Batch batch) {
     activeBatches
         .previousNonEmptyBatch(batch)
         .ifPresentOrElse(
@@ -224,14 +245,6 @@ public class BatchSync implements Sync {
                   .getFirstBlock()
                   .ifPresent(firstBlock -> checkBatchMatchesStartingPoint(batch, firstBlock));
             });
-
-    activeBatches
-        .nextNonEmptyBatch(batch)
-        .ifPresentOrElse(
-            followingBatch -> checkBatchesFormChain(batch, followingBatch),
-            () -> checkAgainstTargetHead(batch));
-
-    progressSync();
   }
 
   private void checkAgainstTargetHead(final Batch batch) {
@@ -371,15 +384,27 @@ public class BatchSync implements Sync {
     }
 
     // firstBatch can only be exonerated if its last received block reaches the end of its
-    // assigned range and its first block is already confirmed as connecting back to our trusted
-    // chain. A batch is marked complete as soon as a follow-up request comes back empty, which
-    // can happen before its last block reaches getLastSlot(); in that case it may still be hiding
-    // the linking block in the unclaimed remainder of its range. Likewise, without a confirmed
-    // first block, firstBatch's own blocks could belong to a fork that never actually connects to
-    // our chain, in which case excluding it from the contested set would mean it is never
-    // retried. Only a batch verified on both ends can be excluded to avoid penalising its peer.
+    // assigned range and it is anchored: every link from the front of the active batches to its
+    // first block is confirmed on both sides. A batch is marked complete as soon as a follow-up
+    // request comes back empty, which can happen before its last block reaches getLastSlot(); in
+    // that case it may still be hiding the linking block in the unclaimed remainder of its range.
+    // Confirming its first block alone is not enough either: that only proves it links to its
+    // neighbour, so batches on a fork that never connects to our chain could confirm each other,
+    // and excluding one from the contested set would mean it is never retried. Only a batch
+    // verified on both ends can be excluded to avoid penalising its peer. Even then, an anchored
+    // batch may hold real blocks from a branch other than the target chain, so it is only
+    // excluded MAX_EXONERATIONS times before it is contested along with secondBatch. While it is
+    // being imported it can't be contested anyway, so that doesn't count towards the limit.
+    final boolean exonerateFirstBatch =
+        !isCurrentlyImportingBatch(firstBatch)
+            && batchFullyCoversItsRange(firstBatch)
+            && activeBatches.isAnchored(firstBatch)
+            && firstBatch.getExonerationCount() < MAX_EXONERATIONS;
+    if (exonerateFirstBatch) {
+      firstBatch.markExonerated();
+    }
     final NavigableSet<Batch> contestedBatches =
-        batchFullyCoversItsRange(firstBatch) && firstBatch.isFirstBlockConfirmed()
+        exonerateFirstBatch
             ? activeBatches.batchesBetweenExclusiveStart(firstBatch, secondBatch)
             : activeBatches.batchesBetweenInclusive(firstBatch, secondBatch);
     LOG.debug(
@@ -444,15 +469,18 @@ public class BatchSync implements Sync {
     emptyBatch.markLastBlockConfirmed();
   }
 
+  /** The batch being imported is left out: its import result decides whether it was valid. */
   private void markBatchesAsContested(final NavigableSet<Batch> contestedBatches) {
-    contestedBatches.forEach(Batch::markAsContested);
+    contestedBatches.stream()
+        .filter(batch -> !isCurrentlyImportingBatch(batch))
+        .forEach(Batch::markAsContested);
   }
 
   /**
    * Handles an import which completed exceptionally, for example because it failed unexpectedly.
-   * The batch didn't import, so it is handled as any other failed import - importing state has to
-   * be released either way, otherwise the sync would wait forever for an import that already
-   * finished.
+   * The batch didn't import, so importing state has to be released, otherwise the sync would wait
+   * forever for an import that already finished. An exception may be a local bug, so it does not
+   * prove the peer sent bad data.
    */
   private void onImportFailed(final Batch importedBatch, final Throwable error) {
     eventThread.checkOnEventThread();
@@ -462,7 +490,7 @@ public class BatchSync implements Sync {
     }
     // an import should never fail exceptionally, so make it visible rather than only retrying
     LOG.warn("Import of batch {} failed unexpectedly", importedBatch, error);
-    onImportComplete(BatchImportResult.IMPORT_FAILED, importedBatch);
+    onImportComplete(BatchImportResult.IMPORT_ERRORED, importedBatch);
   }
 
   private void onImportComplete(
@@ -485,14 +513,39 @@ public class BatchSync implements Sync {
       return;
     }
 
-    if (result.isFailure()) {
-      // Mark all batches that form a chain with this one as invalid
+    if (result.isFailure() || result == BatchImportResult.IMPORT_ERRORED) {
+      // The imported batch failed, so its peer is penalised. The peers of the batches chained after
+      // it only served blocks that linked to what we had, so those batches are discarded with at
+      // most a small penalty. If the import errored locally, no peer is at fault, so every chained
+      // batch, the imported one included, is discarded without a penalty. Leaving the followers
+      // confirmed would let them import ahead of the re-downloaded batch and fail on an unknown
+      // parent.
+      // An empty batch built on nothing, so its peer is never at fault, but it was only confirmed
+      // empty by the batches around it, so it has to be re-downloaded too.
       for (Batch batch : activeBatches.batchesAfterInclusive(importedBatch)) {
         if (!batch.isFirstBlockConfirmed()) {
           break;
         }
-        LOG.debug("Marking batch {} as invalid because it extends from an invalid block", batch);
-        batch.markAsInvalid();
+        if (result == BatchImportResult.IMPORT_ERRORED || batch.isEmpty()) {
+          LOG.debug(
+              "Discarding batch {} without penalty because the import result ({}) does not implicate its peer",
+              batch,
+              result);
+          batch.discardWithoutPenalty();
+        } else if (batch.equals(importedBatch)) {
+          LOG.debug("Marking batch {} as invalid because it failed to import", batch);
+          batch.markAsInvalid();
+        } else {
+          LOG.debug(
+              "Marking batch {} as contested because it extends from a batch that failed to import",
+              batch);
+          batch.markAsContested();
+        }
+      }
+      if (result == BatchImportResult.IMPORT_ERRORED) {
+        // No peer is penalised, so nothing else slows down retrying if the local error persists
+        progressSyncAfterPause();
+        return;
       }
     } else if (result == BatchImportResult.EXECUTION_CLIENT_OFFLINE
         || result == BatchImportResult.DATA_NOT_AVAILABLE) {
@@ -502,18 +555,8 @@ public class BatchSync implements Sync {
             importedBatch.getFirstSlot(),
             importedBatch.getLastSlot(),
             result);
-        asyncRunner
-            .runAfterDelay(
-                () ->
-                    eventThread.execute(
-                        () -> {
-                          scheduledProgressSync = false;
-                          progressSync();
-                        }),
-                PAUSE_ON_SERVICE_OFFLINE_OR_DAS_CHECK)
-            .finishStackTrace();
-        scheduledProgressSync = true;
       }
+      progressSyncAfterPause();
       return;
     } else {
       // Everything prior to this batch must already exist on our chain so we can drop them all
@@ -525,6 +568,23 @@ public class BatchSync implements Sync {
       LOG.trace("Marking sync to {} as complete", targetChain);
       syncResult.complete(SyncResult.COMPLETE);
     }
+  }
+
+  private void progressSyncAfterPause() {
+    if (scheduledProgressSync) {
+      return;
+    }
+    asyncRunner
+        .runAfterDelay(
+            () ->
+                eventThread.execute(
+                    () -> {
+                      scheduledProgressSync = false;
+                      progressSync();
+                    }),
+            PAUSE_BEFORE_RETRYING_IMPORT)
+        .finishStackTrace();
+    scheduledProgressSync = true;
   }
 
   private Boolean isCurrentlyImportingBatch(final Batch importedBatch) {
