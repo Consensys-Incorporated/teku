@@ -29,6 +29,7 @@ import tech.pegasys.teku.infrastructure.ssz.primitive.SszByte;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes4;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszNone;
+import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt16;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt256;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszCollectionSchema;
@@ -88,6 +89,8 @@ public class RandomSszDataGenerator {
         return (Stream<T>) Stream.generate(byteSupplier);
       } else if (schema.equals(SszPrimitiveSchemas.UINT8_SCHEMA)) {
         return (Stream<T>) Stream.generate(() -> SszByte.asUInt8(random.nextInt(256)));
+      } else if (schema.equals(SszPrimitiveSchemas.UINT16_SCHEMA)) {
+        return (Stream<T>) Stream.generate(() -> SszUInt16.of(random.nextInt(1 << 16)));
       } else if (schema.equals(SszPrimitiveSchemas.BOOLEAN_SCHEMA)) {
         return (Stream<T>) Stream.generate(booleanSupplier);
       } else if (schema.equals(SszPrimitiveSchemas.UINT64_SCHEMA)) {
