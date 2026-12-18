@@ -8,9 +8,11 @@
 
 ### Breaking Changes
 - `teku slashing-protection import` now rejects interchanges from another network. Set the destination network with `--network`, or with `--genesis-validators-root` (`data.genesis_validators_root` from that network's `GET /eth/v1/beacon/genesis` response) when its root can't be read from the network's genesis or initial state. Without either option, an interchange with a genesis validators root is checked against mainnet, and one without a root is imported as before. `--network` must now come after `import`: `teku --network <NETWORK> slashing-protection import` is rejected.
+- The `libp2p_gossip_gossipsub_slow_peer_events_total` and `libp2p_gossip_gossipsub_router_misbehaviour_events_total` metrics are no longer exported. Use `libp2p_gossipsub_slow_peer_events_total` and `libp2p_gossipsub_router_misbehaviour_events_total` instead, which need the `libp2p` metrics category, even when `libp2p_gossip` is enabled. [#12028](https://github.com/Consensys-Incorporated/teku/issues/12028)
 
 ### Additions and Improvements
 - `GET /eth/v1/config/spec` no longer returns `BUILDER_REGISTRY_LIMIT` or `BUILDER_PENDING_WITHDRAWALS_LIMIT`, which consensus-specs removed from the Gloas preset because the builder state lists are progressive. Network configurations that still set them load as before, and the values are ignored. [#11992](https://github.com/Consensys-Incorporated/teku/issues/11992)
+- The `gossipsub_slow_peer_events_total` and `gossipsub_router_misbehaviour_events_total` metrics are now in the default `libp2p` metrics category and are exported as `libp2p_gossipsub_slow_peer_events_total` and `libp2p_gossipsub_router_misbehaviour_events_total`. Previously they were only exported with the experimental `libp2p_gossip` category enabled. [#12028](https://github.com/Consensys-Incorporated/teku/issues/12028)
 
 ### Bug Fixes
 - The chain head is now recomputed at the start of each slot, once the previous slot's attestations apply and its proposer boost expires. Previously it was only recomputed when attestations were due or a reorging block arrived, so a node that first saw the losing block of an equivocating proposer kept it as head until then. Head events, the head API, forkchoiceUpdated calls and sync committee messages used that block. [#11979](https://github.com/Consensys-Incorporated/teku/issues/11979)
