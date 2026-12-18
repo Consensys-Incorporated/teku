@@ -33,8 +33,10 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 import org.apache.commons.io.IOUtils;
 import org.assertj.core.api.AssertionsForInterfaceTypes;
 import org.junit.jupiter.api.Test;
@@ -82,12 +84,25 @@ public class SpecConfigLoaderTest {
   }
 
   @Test
+  public void shouldScheduleGloasOnMainnet() {
+    final SpecConfig config = SpecConfigLoader.loadConfig("mainnet").specConfig();
+
+    assertThat(config.getGloasForkEpoch()).isEqualTo(UInt64.valueOf(505600));
+    AssertionsForInterfaceTypes.assertThat(SpecConfigGloas.required(config).getGasLimitSchedule())
+        .containsExactly(
+            new GasLimitScheduleEntry(UInt64.valueOf(505600), UInt64.valueOf(200_000_000)));
+  }
+
+  @Test
   public void shouldLoadConfigWithoutGasLimitSchedule(@TempDir final Path tempDir)
       throws Exception {
-    // a config predating EIP-8261 must still load: the field is optional
+    // a config predating EIP-8261 must still load: the field is optional. Strict loading stops the
+    // missing field being defaulted from the builtin mainnet config, which now schedules a gas
+    // limit
     final Path configFile = writeMainnetConfigWithout(tempDir, "GAS_LIMIT_SCHEDULE:");
 
-    final SpecConfig config = SpecConfigLoader.loadConfigStrict(configFile.toString()).specConfig();
+    final SpecConfig config =
+        SpecConfigLoader.loadConfig(configFile.toString(), true, __ -> {}).specConfig();
 
     AssertionsForInterfaceTypes.assertThat(SpecConfigGloas.required(config).getGasLimitSchedule())
         .isEmpty();
@@ -123,7 +138,8 @@ public class SpecConfigLoaderTest {
 
   @Test
   public void shouldLoadConfigWithGasLimitSchedule(@TempDir final Path tempDir) throws Exception {
-    final Path configFile = writeMainnetConfigWithout(tempDir, "GLOAS_FORK_EPOCH:");
+    final Path configFile =
+        writeMainnetConfigWithout(tempDir, "GLOAS_FORK_EPOCH:", "GAS_LIMIT_SCHEDULE:");
     try (final FileWriter writer =
         new FileWriter(configFile.toFile(), StandardCharsets.UTF_8, true)) {
       writer.write(
@@ -150,12 +166,14 @@ public class SpecConfigLoaderTest {
   @Test
   public void shouldNotVerifyGasLimitScheduleWhenGloasIsNotScheduled(@TempDir final Path tempDir)
       throws Exception {
-    final Path configFile = writeMainnetConfigWithout(tempDir, "GAS_LIMIT_SCHEDULE:");
+    final Path configFile =
+        writeMainnetConfigWithout(tempDir, "GLOAS_FORK_EPOCH:", "GAS_LIMIT_SCHEDULE:");
     try (final FileWriter writer =
         new FileWriter(configFile.toFile(), StandardCharsets.UTF_8, true)) {
       writer.write(
           """
 
+          GLOAS_FORK_EPOCH: 18446744073709551615
           GAS_LIMIT_SCHEDULE:
             - EPOCH: 500000
               GAS_LIMIT: 60000000
@@ -169,14 +187,27 @@ public class SpecConfigLoaderTest {
         .hasSize(1);
   }
 
-  /** Copies the bundled mainnet config, dropping the (single line) entry starting with the key. */
-  private Path writeMainnetConfigWithout(final Path tempDir, final String key) throws IOException {
+  /**
+   * Copies the bundled mainnet config, dropping each entry starting with one of the keys, together
+   * with its indented continuation lines (such as the items of a list).
+   */
+  private Path writeMainnetConfigWithout(final Path tempDir, final String... keys)
+      throws IOException {
     final Path configFile = tempDir.resolve("config.yaml");
     try (final InputStream inputStream = getMainnetConfigAsStream()) {
       final String config = IOUtils.toString(inputStream, StandardCharsets.UTF_8);
-      Files.writeString(
-          configFile,
-          config.lines().filter(line -> !line.startsWith(key)).collect(Collectors.joining("\n")));
+      final List<String> kept = new ArrayList<>();
+      boolean dropping = false;
+      for (final String line : config.lines().toList()) {
+        if (dropping && line.startsWith(" ")) {
+          continue;
+        }
+        dropping = Arrays.stream(keys).anyMatch(line::startsWith);
+        if (!dropping) {
+          kept.add(line);
+        }
+      }
+      Files.writeString(configFile, String.join("\n", kept));
     }
     return configFile;
   }

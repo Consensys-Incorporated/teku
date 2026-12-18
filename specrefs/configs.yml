@@ -348,8 +348,12 @@
     - file: ethereum/spec/src/main/resources/tech/pegasys/teku/spec/config/configs/mainnet.yaml
       search: "GAS_LIMIT_SCHEDULE:"
   spec: |
-    <spec config_var="GAS_LIMIT_SCHEDULE" fork="gloas" hash="28e945d9">
+    <spec config_var="GAS_LIMIT_SCHEDULE" fork="gloas" hash="e1d67070">
     GAS_LIMIT_SCHEDULE: tuple[frozendict[str, Any], ...] = (
+        frozendict({
+            "EPOCH": 505600,
+            "GAS_LIMIT": 200000000,
+        }),
     )
     </spec>
 
@@ -376,8 +380,8 @@
     - file: ethereum/spec/src/main/resources/tech/pegasys/teku/spec/config/configs/mainnet.yaml
       search: "GLOAS_FORK_EPOCH:"
   spec: |
-    <spec config_var="GLOAS_FORK_EPOCH" fork="gloas" hash="c25152cf">
-    GLOAS_FORK_EPOCH: Epoch = 18446744073709551615
+    <spec config_var="GLOAS_FORK_EPOCH" fork="gloas" hash="42006b7e">
+    GLOAS_FORK_EPOCH: Epoch = 505600
     </spec>
 
 - name: GLOAS_FORK_VERSION#gloas
