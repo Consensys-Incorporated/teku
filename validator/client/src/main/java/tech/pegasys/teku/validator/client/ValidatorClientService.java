@@ -113,7 +113,6 @@ public class ValidatorClientService extends Service {
   private final Optional<SlashingRiskAction> maybeValidatorSlashedAction;
   private Optional<RestApi> maybeValidatorRestApi = Optional.empty();
   private final Optional<BeaconProposerPreparer> beaconProposerPreparer;
-  private final Optional<ValidatorRegistrator> validatorRegistrator;
 
   private final Optional<ProposerConfigManager> proposerConfigManager;
   private final SafeFuture<Void> initializationComplete = new SafeFuture<>();
@@ -128,7 +127,6 @@ public class ValidatorClientService extends Service {
       final ValidatorStatusProvider validatorStatusProvider,
       final Optional<ProposerConfigManager> proposerConfigManager,
       final Optional<BeaconProposerPreparer> beaconProposerPreparer,
-      final Optional<ValidatorRegistrator> validatorRegistrator,
       final Spec spec,
       final MetricsSystem metricsSystem,
       final SlashingRiskAction doppelgangerDetectionAction,
@@ -141,7 +139,6 @@ public class ValidatorClientService extends Service {
     this.validatorStatusProvider = validatorStatusProvider;
     this.proposerConfigManager = proposerConfigManager;
     this.beaconProposerPreparer = beaconProposerPreparer;
-    this.validatorRegistrator = validatorRegistrator;
     this.spec = spec;
     this.metricsSystem = metricsSystem;
     this.doppelgangerDetectionAction = doppelgangerDetectionAction;
@@ -198,8 +195,7 @@ public class ValidatorClientService extends Service {
     validatorStatusProvider.subscribeValidatorStatusesUpdates(
         eventChannels.getPublisher(ValidatorTimingChannel.class)::onUpdatedValidatorStatuses);
     final Optional<ProposerConfigManager> proposerConfigManager;
-    Optional<BeaconProposerPreparer> beaconProposerPreparer = Optional.empty();
-    Optional<ValidatorRegistrator> maybeValidatorRegistrator = Optional.empty();
+    final Optional<BeaconProposerPreparer> beaconProposerPreparer;
     if (config.getSpec().isMilestoneSupported(SpecMilestone.BELLATRIX)) {
 
       final ProposerConfigProvider proposerConfigProvider =
@@ -228,19 +224,9 @@ public class ValidatorClientService extends Service {
                   Optional.empty(),
                   proposerConfigManager.get(),
                   config.getSpec()));
-      final ValidatorRegistrator validatorRegistrator =
-          new ValidatorRegistrator(
-              config.getSpec(),
-              validatorLoader.getOwnedValidators(),
-              proposerConfigManager.get(),
-              new SignedValidatorRegistrationFactory(
-                  proposerConfigManager.get(), services.getTimeProvider()),
-              validatorApiChannel,
-              validatorConfig.getBuilderRegistrationSendingBatchSize(),
-              asyncRunner);
-      maybeValidatorRegistrator = Optional.of(validatorRegistrator);
     } else {
       proposerConfigManager = Optional.empty();
+      beaconProposerPreparer = Optional.empty();
     }
 
     final ValidatorClientService validatorClientService =
@@ -252,7 +238,6 @@ public class ValidatorClientService extends Service {
             validatorStatusProvider,
             proposerConfigManager,
             beaconProposerPreparer,
-            maybeValidatorRegistrator,
             config.getSpec(),
             metricsSystem,
             doppelgangerDetectionAction,
@@ -603,7 +588,16 @@ public class ValidatorClientService extends Service {
             preparer.initialize(Optional.of(validatorIndexProvider));
             validatorTimingChannels.add(preparer);
           });
-      validatorRegistrator.ifPresent(validatorTimingChannels::add);
+      final ProposerConfigManager registrationConfig = proposerConfigManager.orElseThrow();
+      validatorTimingChannels.add(
+          new ValidatorRegistrator(
+              spec,
+              dutyEligibleValidators,
+              registrationConfig,
+              new SignedValidatorRegistrationFactory(registrationConfig, timeProvider),
+              validatorApiChannel,
+              config.getValidatorConfig().getBuilderRegistrationSendingBatchSize(),
+              asyncRunner));
     }
 
     if (spec.isMilestoneSupported(SpecMilestone.GLOAS)) {

@@ -15,6 +15,7 @@ package tech.pegasys.teku.validator.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -30,9 +31,11 @@ import static tech.pegasys.teku.spec.schemas.ApiSchemas.SIGNED_VALIDATOR_REGISTR
 import static tech.pegasys.teku.spec.schemas.ApiSchemas.VALIDATOR_REGISTRATION_SCHEMA;
 
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestTemplate;
@@ -395,6 +398,35 @@ class ValidatorRegistratorTest {
     runRegistrationFlowForSlotWithSubscription(ZERO);
 
     verifyNoInteractions(validatorApiChannel, signer, signedValidatorRegistrationFactory);
+  }
+
+  @TestTemplate
+  void registersOnlyValidatorsInTheLiveClearedView() {
+    final OwnedValidators loadedValidators = new OwnedValidators();
+    loadedValidators.addValidator(validator1);
+    loadedValidators.addValidator(validator2);
+    loadedValidators.addValidator(validator3);
+    final Set<Validator> clearedValidators = new HashSet<>();
+    validatorRegistrator =
+        new ValidatorRegistrator(
+            specContext.getSpec(),
+            loadedValidators.filteredView(clearedValidators::contains),
+            proposerConfigPropertiesProvider,
+            signedValidatorRegistrationFactory,
+            validatorApiChannel,
+            BATCH_SIZE,
+            stubAsyncRunner);
+
+    runRegistrationFlowWithSubscription(0);
+    verifyNoInteractions(signedValidatorRegistrationFactory, validatorApiChannel);
+
+    clearedValidators.add(validator1);
+    runRegistrationFlowWithSubscription(1);
+
+    verify(signedValidatorRegistrationFactory)
+        .createSignedValidatorRegistration(eq(validator1), any(), any());
+    verifyNoMoreInteractions(signedValidatorRegistrationFactory);
+    verifyRegistrations(captureRegistrationCalls(1).getFirst(), List.of(validator1));
   }
 
   @TestTemplate
