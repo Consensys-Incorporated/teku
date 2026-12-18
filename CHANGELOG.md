@@ -11,7 +11,6 @@
 - The `libp2p_gossip_gossipsub_slow_peer_events_total` and `libp2p_gossip_gossipsub_router_misbehaviour_events_total` metrics are no longer exported. Use `libp2p_gossipsub_slow_peer_events_total` and `libp2p_gossipsub_router_misbehaviour_events_total` instead, which need the `libp2p` metrics category, even when `libp2p_gossip` is enabled. [#12028](https://github.com/Consensys-Incorporated/teku/issues/12028)
 
 ### Additions and Improvements
-- 💅 Added mainnet configuration for the Gloas fork (Glamsterdam) 🚀 due at epoch 505600, January 26, 2027, 02:40:23pm UTC. The gas limit is scheduled to rise to 200M at the same epoch.
 - `GET /eth/v1/config/spec` no longer returns `BUILDER_REGISTRY_LIMIT` or `BUILDER_PENDING_WITHDRAWALS_LIMIT`, which consensus-specs removed from the Gloas preset because the builder state lists are progressive. Network configurations that still set them load as before, and the values are ignored. [#11992](https://github.com/Consensys-Incorporated/teku/issues/11992)
 - The `gossipsub_slow_peer_events_total` and `gossipsub_router_misbehaviour_events_total` metrics are now in the default `libp2p` metrics category and are exported as `libp2p_gossipsub_slow_peer_events_total` and `libp2p_gossipsub_router_misbehaviour_events_total`. Previously they were only exported with the experimental `libp2p_gossip` category enabled. [#12028](https://github.com/Consensys-Incorporated/teku/issues/12028)
 

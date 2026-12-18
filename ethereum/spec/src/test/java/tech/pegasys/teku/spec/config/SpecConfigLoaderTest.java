@@ -33,10 +33,8 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import org.apache.commons.io.IOUtils;
 import org.assertj.core.api.AssertionsForInterfaceTypes;
 import org.junit.jupiter.api.Test;
@@ -82,10 +80,8 @@ public class SpecConfigLoaderTest {
   @Test
   public void shouldLoadConfigWithoutGasLimitSchedule(@TempDir final Path tempDir)
       throws Exception {
-    // a config predating EIP-8261 must still load: the field is optional. CONFIG_NAME is dropped
-    // too, or the missing schedule would default to the builtin mainnet one
-    final Path configFile =
-        writeMainnetConfigWithout(tempDir, "CONFIG_NAME:", "GAS_LIMIT_SCHEDULE:");
+    // a config predating EIP-8261 must still load: the field is optional
+    final Path configFile = writeMainnetConfigWithout(tempDir, "GAS_LIMIT_SCHEDULE:");
 
     final SpecConfig config = SpecConfigLoader.loadConfigStrict(configFile.toString()).specConfig();
 
@@ -95,8 +91,7 @@ public class SpecConfigLoaderTest {
 
   @Test
   public void shouldLoadConfigWithGasLimitSchedule(@TempDir final Path tempDir) throws Exception {
-    final Path configFile =
-        writeMainnetConfigWithout(tempDir, "GLOAS_FORK_EPOCH:", "GAS_LIMIT_SCHEDULE:");
+    final Path configFile = writeMainnetConfigWithout(tempDir, "GLOAS_FORK_EPOCH:");
     try (final FileWriter writer =
         new FileWriter(configFile.toFile(), StandardCharsets.UTF_8, true)) {
       writer.write(
@@ -123,14 +118,12 @@ public class SpecConfigLoaderTest {
   @Test
   public void shouldNotVerifyGasLimitScheduleWhenGloasIsNotScheduled(@TempDir final Path tempDir)
       throws Exception {
-    final Path configFile =
-        writeMainnetConfigWithout(tempDir, "GLOAS_FORK_EPOCH:", "GAS_LIMIT_SCHEDULE:");
+    final Path configFile = writeMainnetConfigWithout(tempDir, "GAS_LIMIT_SCHEDULE:");
     try (final FileWriter writer =
         new FileWriter(configFile.toFile(), StandardCharsets.UTF_8, true)) {
       writer.write(
           """
 
-          GLOAS_FORK_EPOCH: 18446744073709551615
           GAS_LIMIT_SCHEDULE:
             - EPOCH: 500000
               GAS_LIMIT: 60000000
@@ -144,26 +137,14 @@ public class SpecConfigLoaderTest {
         .hasSize(1);
   }
 
-  /**
-   * Copies the bundled mainnet config, dropping the entries starting with the keys, including the
-   * indented lines of list entries such as {@code GAS_LIMIT_SCHEDULE}.
-   */
-  private Path writeMainnetConfigWithout(final Path tempDir, final String... keys)
-      throws IOException {
+  /** Copies the bundled mainnet config, dropping the (single line) entry starting with the key. */
+  private Path writeMainnetConfigWithout(final Path tempDir, final String key) throws IOException {
     final Path configFile = tempDir.resolve("config.yaml");
     try (final InputStream inputStream = getMainnetConfigAsStream()) {
       final String config = IOUtils.toString(inputStream, StandardCharsets.UTF_8);
-      final List<String> lines = new ArrayList<>();
-      boolean dropping = false;
-      for (final String line : config.lines().toList()) {
-        if (Arrays.stream(keys).anyMatch(line::startsWith)) {
-          dropping = true;
-        } else if (!dropping || !line.startsWith(" ")) {
-          dropping = false;
-          lines.add(line);
-        }
-      }
-      Files.writeString(configFile, String.join("\n", lines));
+      Files.writeString(
+          configFile,
+          config.lines().filter(line -> !line.startsWith(key)).collect(Collectors.joining("\n")));
     }
     return configFile;
   }
