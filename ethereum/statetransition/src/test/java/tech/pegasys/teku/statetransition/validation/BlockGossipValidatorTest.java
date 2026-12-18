@@ -115,6 +115,44 @@ public class BlockGossipValidatorTest {
   }
 
   @TestTemplate
+  void shouldRejectBlockWithAttesterSlashingFromGloas(final SpecContext specContext) {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    // Gossip validation does not run the state transition, so any attester slashing will do
+    final SignedBeaconBlock block =
+        storageSystem
+            .chainBuilder()
+            .generateBlockAtSlot(
+                nextSlot,
+                BlockOptions.create()
+                    .setSkipStateTransition(true)
+                    .addAttesterSlashing(
+                        specContext.getDataStructureUtil().randomAttesterSlashingAtSlot(nextSlot)))
+            .getBlock();
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+    final BlockGossipValidator rejectingValidator =
+        new BlockGossipValidator(
+            spec,
+            new GossipValidationHelper(
+                spec,
+                storeTimeProvider(recentChainData),
+                recentChainData,
+                storageSystem.getMetricsSystem()),
+            receivedBlockEventsChannelPublisher,
+            AttesterSlashingRejection.ENABLED);
+
+    if (specContext.getSpecMilestone().isGreaterThanOrEqualTo(SpecMilestone.GLOAS)) {
+      assertThat(rejectingValidator.validate(block, true))
+          .isCompletedWithValue(
+              InternalValidationResult.reject(AttesterSlashingRejection.BLOCK_REJECTED));
+      verify(receivedBlockEventsChannelPublisher, never()).onBlockValidated(block);
+      // Accepted with the rule disabled
+      assertResultIsAccept(block, blockGossipValidator.validate(block, true));
+    } else {
+      assertResultIsAccept(block, rejectingValidator.validate(block, true));
+    }
+  }
+
+  @TestTemplate
   void shouldIgnoreAlreadyImportedBlock() {
     final SignedBeaconBlock block = storageSystem.chainUpdater().advanceChain().getBlock();
 

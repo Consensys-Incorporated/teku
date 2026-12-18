@@ -15,6 +15,7 @@ package tech.pegasys.teku.statetransition.block;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -51,9 +52,11 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.StateAndBlockSummary;
 import tech.pegasys.teku.spec.datastructures.interop.MockStartValidatorKeyPairFactory;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
+import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.SignedBlsToExecutionChange;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.CheckpointState;
+import tech.pegasys.teku.spec.datastructures.util.BeaconBlockBodyLists;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannel;
 import tech.pegasys.teku.spec.generator.AttestationGenerator;
 import tech.pegasys.teku.spec.generator.BlsToExecutionChangeGenerator;
@@ -62,10 +65,12 @@ import tech.pegasys.teku.spec.generator.ChainBuilder.BlockOptions;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult.FailureReason;
 import tech.pegasys.teku.spec.signatures.Signer;
+import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoice;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoiceNotifier;
 import tech.pegasys.teku.statetransition.forkchoice.MergeTransitionBlockValidator;
 import tech.pegasys.teku.statetransition.forkchoice.NoopForkChoiceNotifier;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.storage.client.ChainUpdater;
 import tech.pegasys.teku.storage.client.MemoryOnlyRecentChainData;
 import tech.pegasys.teku.storage.client.RecentChainData;
@@ -135,6 +140,55 @@ public class BlockImporterTest {
     otherChainUpdater.initializeGenesis(false);
     localChainUpdater.initializeGenesis(false);
     when(weakSubjectivityValidator.isBlockValid(any(), any())).thenReturn(true);
+  }
+
+  @Test
+  void importBlock_shouldRejectBlockWithAttesterSlashingFromFirstGloasSlot() {
+    final Spec transitionSpec = TestSpecFactory.createMinimalWithGloasForkEpoch(UInt64.ONE);
+    final UInt64 firstGloasSlot = transitionSpec.computeStartSlotAtEpoch(UInt64.ONE);
+    final UInt64 lastFuluSlot = firstGloasSlot.decrement();
+    final DataStructureUtil transitionDataStructureUtil = new DataStructureUtil(transitionSpec);
+    final BlockImporter importer =
+        new BlockImporter(
+            asyncRunner,
+            transitionSpec,
+            receivedBlockEventsChannelPublisher,
+            recentChainData,
+            forkChoice,
+            weakSubjectivityValidator,
+            ExecutionLayerChannel.NOOP,
+            AttesterSlashingRejection.ENABLED);
+    // Applies by block slot, not by current slot, so later sync of pre-Gloas blocks still works
+    localChainUpdater.setCurrentSlot(firstGloasSlot.plus(10));
+    // Stops a block that passes the rule at the next check
+    when(weakSubjectivityValidator.isBlockValid(any(), any())).thenReturn(false);
+
+    assertImportFailed(
+        safeJoin(
+            importer.importBlock(
+                blockWithAttesterSlashing(transitionDataStructureUtil, lastFuluSlot))),
+        FailureReason.FAILED_WEAK_SUBJECTIVITY_CHECKS);
+
+    final SignedBeaconBlock gloasBlock =
+        blockWithAttesterSlashing(transitionDataStructureUtil, firstGloasSlot);
+    final BlockImportResult result = safeJoin(importer.importBlock(gloasBlock));
+    assertImportFailed(result, FailureReason.FAILED_STATE_TRANSITION);
+    assertThat(result.getFailureCause())
+        .hasValueSatisfying(
+            cause -> assertThat(cause).hasMessage(AttesterSlashingRejection.BLOCK_REJECTED));
+    verify(weakSubjectivityValidator, never()).isBlockValid(eq(gloasBlock), any());
+  }
+
+  private SignedBeaconBlock blockWithAttesterSlashing(
+      final DataStructureUtil dataStructureUtil, final UInt64 slot) {
+    final SszList<AttesterSlashing> slashings =
+        BeaconBlockBodyLists.ofSpecAtSlot(dataStructureUtil.getSpec(), slot)
+            .createAttesterSlashings(dataStructureUtil.randomAttesterSlashingAtSlot(slot));
+    return dataStructureUtil.signedBlock(
+        dataStructureUtil.randomBeaconBlock(
+            slot,
+            dataStructureUtil.randomBeaconBlockBody(
+                slot, builder -> builder.attesterSlashings(slashings))));
   }
 
   @Test
