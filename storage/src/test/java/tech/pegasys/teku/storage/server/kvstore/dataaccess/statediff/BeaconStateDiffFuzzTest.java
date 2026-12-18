@@ -42,6 +42,7 @@ import tech.pegasys.teku.infrastructure.statediff.SupernodeSource;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiff;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiff.DeltaEntry;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiff.SupernodeEntry;
+import tech.pegasys.teku.infrastructure.statediff.TreeDiffApplier;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiffCodec;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -161,20 +162,25 @@ class BeaconStateDiffFuzzTest {
       encodedDiffs.add(TestTreeDiffs.serialize(diff(states.get(i - 1), states.get(i))));
     }
 
+    final TreeDiffApplier.ChainApplication chain =
+        support.applierFor(first.getSlot()).startChain(schema.getDefaultTree(), supernodeSource);
     TreeNode current = schema.getDefaultTree();
     for (int i = 0; i < CHAIN_LENGTH; i++) {
       final BeaconState expected = states.get(i);
+      final TreeDiff decoded = TreeDiffCodec.deserialize(encodedDiffs.get(i));
+      chain.apply(decoded);
       current =
           TestTreeDiffs.apply(
-              support.applierFor(expected.getSlot()),
-              current,
-              TreeDiffCodec.deserialize(encodedDiffs.get(i)),
-              supernodeSource);
+              support.applierFor(expected.getSlot()), current, decoded, supernodeSource);
       assertThat(current.hashTreeRoot())
           .as("Chain state %d: hash tree root", i)
           .isEqualTo(expected.hashTreeRoot());
       assertSameState(current, expected, "Chain state " + i);
     }
+
+    final TreeNode folded = chain.finish();
+    assertThat(folded.hashTreeRoot()).isEqualTo(states.getLast().hashTreeRoot());
+    assertSameState(folded, states.getLast(), "Folded chain");
   }
 
   @TestTemplate
