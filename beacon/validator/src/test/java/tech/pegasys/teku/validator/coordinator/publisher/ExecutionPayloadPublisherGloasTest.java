@@ -16,6 +16,7 @@ package tech.pegasys.teku.validator.coordinator.publisher;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -64,7 +65,8 @@ class ExecutionPayloadPublisherGloasTest {
           executionPayloadGossipChannel,
           dataColumnSidecarGossipChannel,
           executionPayloadManager,
-          recentChainData);
+          recentChainData,
+          true);
 
   final SignedExecutionPayloadEnvelope signedExecutionPayload =
       dataStructureUtil.randomSignedExecutionPayloadEnvelope(42);
@@ -288,6 +290,72 @@ class ExecutionPayloadPublisherGloasTest {
         .isCompletedWithValue(
             PublishSignedExecutionPayloadResult.notImported(
                 signedExecutionPayload.getBeaconBlockRoot(), "FAILED_EXECUTION"));
+
+    verify(executionPayloadGossipChannel).publishExecutionPayload(signedExecutionPayload);
+    verify(dataColumnSidecarGossipChannel)
+        .publishDataColumnSidecars(dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
+  }
+
+  @Test
+  public void
+      publishSignedExecutionPayload_shouldGossipSidecarsOnlyOnceExecutionPayloadIsGossiped() {
+    final SafeFuture<Void> executionPayloadGossip = new SafeFuture<>();
+    when(executionPayloadGossipChannel.publishExecutionPayload(signedExecutionPayload))
+        .thenReturn(executionPayloadGossip);
+
+    SafeFutureAssert.assertThatSafeFuture(
+            executionPayloadPublisher.publishSignedExecutionPayload(signedExecutionPayload))
+        .isCompletedWithValue(
+            PublishSignedExecutionPayloadResult.success(
+                signedExecutionPayload.getBeaconBlockRoot()));
+
+    verify(executionPayloadGossipChannel).publishExecutionPayload(signedExecutionPayload);
+    verify(dataColumnSidecarGossipChannel, never()).publishDataColumnSidecars(any(), any());
+
+    executionPayloadGossip.complete(null);
+
+    verify(dataColumnSidecarGossipChannel)
+        .publishDataColumnSidecars(dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
+  }
+
+  @Test
+  public void publishSignedExecutionPayload_shouldGossipSidecarsWhenExecutionPayloadGossipFails() {
+    final SafeFuture<Void> executionPayloadGossip = new SafeFuture<>();
+    when(executionPayloadGossipChannel.publishExecutionPayload(signedExecutionPayload))
+        .thenReturn(executionPayloadGossip);
+
+    SafeFutureAssert.assertThatSafeFuture(
+            executionPayloadPublisher.publishSignedExecutionPayload(signedExecutionPayload))
+        .isCompletedWithValue(
+            PublishSignedExecutionPayloadResult.success(
+                signedExecutionPayload.getBeaconBlockRoot()));
+    verify(dataColumnSidecarGossipChannel, never()).publishDataColumnSidecars(any(), any());
+
+    executionPayloadGossip.completeExceptionally(new RuntimeException("no peers"));
+
+    verify(dataColumnSidecarGossipChannel)
+        .publishDataColumnSidecars(dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
+  }
+
+  @Test
+  public void
+      publishSignedExecutionPayload_shouldGossipSidecarsWithExecutionPayloadWhenNotDelayed() {
+    final ExecutionPayloadPublisherGloas publisher =
+        new ExecutionPayloadPublisherGloas(
+            executionPayloadFactory,
+            executionPayloadGossipChannel,
+            dataColumnSidecarGossipChannel,
+            executionPayloadManager,
+            recentChainData,
+            false);
+    when(executionPayloadGossipChannel.publishExecutionPayload(signedExecutionPayload))
+        .thenReturn(new SafeFuture<>());
+
+    SafeFutureAssert.assertThatSafeFuture(
+            publisher.publishSignedExecutionPayload(signedExecutionPayload))
+        .isCompletedWithValue(
+            PublishSignedExecutionPayloadResult.success(
+                signedExecutionPayload.getBeaconBlockRoot()));
 
     verify(executionPayloadGossipChannel).publishExecutionPayload(signedExecutionPayload);
     verify(dataColumnSidecarGossipChannel)

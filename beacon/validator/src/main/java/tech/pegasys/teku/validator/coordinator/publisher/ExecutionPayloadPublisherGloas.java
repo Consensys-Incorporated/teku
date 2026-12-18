@@ -43,18 +43,22 @@ public class ExecutionPayloadPublisherGloas implements ExecutionPayloadPublisher
   private final DataColumnSidecarGossipChannel dataColumnSidecarGossipChannel;
   private final ExecutionPayloadManager executionPayloadManager;
   private final RecentChainData recentChainData;
+  private final boolean gossipDataColumnSidecarsAfterExecutionPayload;
 
   public ExecutionPayloadPublisherGloas(
       final ExecutionPayloadFactory executionPayloadFactory,
       final ExecutionPayloadGossipChannel executionPayloadGossipChannel,
       final DataColumnSidecarGossipChannel dataColumnSidecarGossipChannel,
       final ExecutionPayloadManager executionPayloadManager,
-      final RecentChainData recentChainData) {
+      final RecentChainData recentChainData,
+      final boolean gossipDataColumnSidecarsAfterExecutionPayload) {
     this.executionPayloadFactory = executionPayloadFactory;
     this.executionPayloadGossipChannel = executionPayloadGossipChannel;
     this.dataColumnSidecarGossipChannel = dataColumnSidecarGossipChannel;
     this.executionPayloadManager = executionPayloadManager;
     this.recentChainData = recentChainData;
+    this.gossipDataColumnSidecarsAfterExecutionPayload =
+        gossipDataColumnSidecarsAfterExecutionPayload;
   }
 
   @Override
@@ -212,11 +216,26 @@ public class ExecutionPayloadPublisherGloas implements ExecutionPayloadPublisher
     }
   }
 
+  /**
+   * As with the blobs and the block before Gloas, the data column sidecars are by default gossiped
+   * only once the envelope has gone out to at least one peer. Published together with it, the
+   * columns fill the same peers' send queues and, on a link with little upload bandwidth, hold the
+   * envelope back by seconds.
+   */
   private void publishExecutionPayloadAndDataColumnSidecars(
       final SignedExecutionPayloadEnvelope signedExecutionPayload,
       final List<DataColumnSidecar> dataColumnSidecars) {
-    executionPayloadGossipChannel.publishExecutionPayload(signedExecutionPayload).finishError(LOG);
-    dataColumnSidecarGossipChannel.publishDataColumnSidecars(
-        dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
+    final SafeFuture<Void> executionPayloadGossip =
+        executionPayloadGossipChannel.publishExecutionPayload(signedExecutionPayload);
+    final Runnable publishDataColumnSidecars =
+        () ->
+            dataColumnSidecarGossipChannel.publishDataColumnSidecars(
+                dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
+    if (gossipDataColumnSidecarsAfterExecutionPayload) {
+      executionPayloadGossip.alwaysRun(publishDataColumnSidecars).finishError(LOG);
+    } else {
+      executionPayloadGossip.finishError(LOG);
+      publishDataColumnSidecars.run();
+    }
   }
 }
