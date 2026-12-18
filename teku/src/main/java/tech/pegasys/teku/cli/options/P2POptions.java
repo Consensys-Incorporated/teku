@@ -503,7 +503,7 @@ public class P2POptions {
       showDefaultValue = Visibility.ALWAYS,
       description =
           "Enables experimental behaviour in which blobs are gossiped after the block has been gossiped to at least "
-              + "one peer.",
+              + "one peer. From Gloas, data column sidecars are gossiped after the execution payload envelope.",
       hidden = true,
       arity = "0..1",
       fallbackValue = "true")

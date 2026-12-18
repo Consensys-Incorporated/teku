@@ -2028,7 +2028,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
               executionPayloadGossipChannel,
               dataColumnSidecarGossipChannel,
               executionPayloadManager,
-              recentChainData);
+              recentChainData,
+              beaconConfig.p2pConfig().isGossipBlobsAfterBlockEnabled());
     } else {
       executionPayloadFactory = ExecutionPayloadFactory.NOOP;
       executionPayloadPublisher = ExecutionPayloadPublisher.NOOP;
