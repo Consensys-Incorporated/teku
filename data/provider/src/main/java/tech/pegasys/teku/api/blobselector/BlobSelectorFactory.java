@@ -128,11 +128,20 @@ public class BlobSelectorFactory extends AbstractSelectorFactory<BlobSelector> {
         toBlobIdentifiers(versionedHashes, maybeSignedBlock);
     final ChainHead chainHead = maybeChainHead.get();
     final BeaconBlock block = maybeSignedBlock.get().getMessage();
-    final boolean isCanonical =
-        client.isCanonicalBlock(block.getSlot(), block.getRoot(), chainHead.getRoot());
+    return client
+        .isCanonicalBlock(block.getSlot(), block.getRoot(), chainHead.getRoot())
+        .thenCompose(
+            isCanonical -> fetchBlobsFromBlock(block, identifiers, chainHead, isCanonical));
+  }
+
+  private SafeFuture<Optional<BlobsAndMetaData>> fetchBlobsFromBlock(
+      final BeaconBlock block,
+      final List<SlotAndBlockRootAndBlobIndex> identifiers,
+      final ChainHead chainHead,
+      final boolean isCanonical) {
     final boolean isOptimistic =
         chainHead.isOptimistic() || client.isOptimisticBlock(block.getRoot());
-    final boolean isFinalized = client.isFinalized(block.getSlot());
+    final boolean isFinalized = isCanonical && client.isFinalized(block.getSlot());
     if (identifiers.isEmpty()) {
       return SafeFuture.completedFuture(
           addMetaData(

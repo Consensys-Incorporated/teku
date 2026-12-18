@@ -894,12 +894,20 @@ public class CombinedChainDataClient {
     return getBlocksByRoots(recentChainData.getAllBlockRootsAtSlot(slot), chainHead);
   }
 
-  public boolean isCanonicalBlock(
+  /**
+   * Returns whether the block is on the chain identified by <code>chainHeadRoot</code>. A finalized
+   * slot is not enough to be canonical, because non-canonical blocks may be stored for it.
+   */
+  public SafeFuture<Boolean> isCanonicalBlock(
       final UInt64 slot, final Bytes32 blockRoot, final Bytes32 chainHeadRoot) {
-    if (isFinalized(slot)) {
-      return true;
+    if (isCanonicalBlockCalculated(slot, blockRoot, chainHeadRoot)) {
+      return SafeFuture.completedFuture(true);
     }
-    return isCanonicalBlockCalculated(slot, blockRoot, chainHeadRoot);
+    if (!isFinalized(slot)) {
+      return SafeFuture.completedFuture(false);
+    }
+    // Fork choice doesn't track older finalized blocks, but storage indexes the canonical ones
+    return getFinalizedSlotByBlockRoot(blockRoot).thenApply(Optional::isPresent);
   }
 
   public boolean isOptimisticBlock(final Bytes32 blockRoot) {

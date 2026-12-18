@@ -70,7 +70,10 @@ import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.logic.common.util.BlockRewardCalculatorUtil;
 import tech.pegasys.teku.statetransition.lightclient.LightClientUpdateStore;
 import tech.pegasys.teku.storage.client.ChainDataUnavailableException;
+import tech.pegasys.teku.storage.client.ChainUpdater;
 import tech.pegasys.teku.storage.client.RecentChainData;
+import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
+import tech.pegasys.teku.storage.storageSystem.StorageSystem;
 
 public class ChainDataProviderTestPhase0 extends AbstractChainDataProviderTest {
 
@@ -265,6 +268,45 @@ public class ChainDataProviderTestPhase0 extends AbstractChainDataProviderTest {
     BlockHeadersResponse results =
         safeJoin(provider.getBlockHeaders(Optional.empty(), Optional.of(slot)));
     assertThat(results.getData().get(0).getData().getSlot()).isEqualTo(slot);
+  }
+
+  @Test
+  void getBlockAndMetaData_shouldNotBeCanonicalForNonCanonicalBlockAtFinalizedSlot() {
+    final StorageSystem storageWithForks =
+        InMemoryStorageSystemBuilder.create()
+            .specProvider(spec)
+            .storeNonCanonicalBlocks(true)
+            .build();
+    final ChainUpdater chainUpdater = storageWithForks.chainUpdater();
+    chainUpdater.initializeGenesis();
+    final UInt64 slot = UInt64.valueOf(2);
+    final SignedBlockAndState forkBlock =
+        storageWithForks.chainBuilder().fork().generateBlockAtSlot(slot);
+    chainUpdater.advanceChain(ONE);
+    final SignedBlockAndState canonicalBlock = chainUpdater.advanceChain(slot);
+    chainUpdater.saveBlock(forkBlock);
+    chainUpdater.updateBestBlock(chainUpdater.advanceChain(spec.computeStartSlotAtEpoch(ONE)));
+    chainUpdater.finalizeEpoch(ONE);
+    final ChainDataProvider provider =
+        new ChainDataProvider(
+            spec,
+            storageWithForks.recentChainData(),
+            storageWithForks.combinedChainDataClient(),
+            rewardCalculatorMock,
+            mockBlobSidecarReconstructionProvider,
+            mockBlobReconstructionProvider,
+            new LightClientUpdateStore(spec));
+
+    final BlockAndMetaData canonicalResult =
+        safeJoin(provider.getBlockAndMetaData(canonicalBlock.getRoot().toHexString()))
+            .orElseThrow();
+    assertThat(canonicalResult.isCanonical()).isTrue();
+    assertThat(canonicalResult.isFinalized()).isTrue();
+
+    final BlockAndMetaData forkResult =
+        safeJoin(provider.getBlockAndMetaData(forkBlock.getRoot().toHexString())).orElseThrow();
+    assertThat(forkResult.isCanonical()).isFalse();
+    assertThat(forkResult.isFinalized()).isFalse();
   }
 
   @Test
