@@ -26,11 +26,13 @@ import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThat
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import org.apache.logging.log4j.Level;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.metrics.noop.NoOpMetricsSystem;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestTemplate;
+import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.eventthread.InlineEventThread;
@@ -159,6 +161,27 @@ class ProposersDataManagerTest {
 
     assertThat(manager.getPreparedProposerInfo()).isEmpty();
     assertThat(manager.getValidatorIndicesForCustody()).containsExactly(UInt64.valueOf(5));
+  }
+
+  @TestTemplate
+  void onSlot_shouldOnlyWarnAboutExpiredPreparedProposersBeforeGloas() {
+    prepareProposers();
+    final int slotsPerEpoch = spec.getSlotsPerEpoch(UInt64.ONE);
+    final UInt64 cleanupSlot = UInt64.valueOf(slotsPerEpoch * 4L + slotsPerEpoch / 2 - 1);
+
+    try (final LogCaptor logCaptor = LogCaptor.forLoggerName("teku-validator-log", Level.WARN)) {
+      manager.onSlot(cleanupSlot);
+
+      assertThat(manager.getPreparedProposerInfo()).isEmpty();
+      final boolean warned =
+          logCaptor.getWarnLogs().stream()
+              .anyMatch(log -> log.contains("prepared beacon proposer(s) expired"));
+      // from Gloas validator clients no longer prepare proposers, so expiry is expected
+      assertThat(warned)
+          .isEqualTo(
+              !spec.areProposerAndBuilderPreferencesRequiredAtEpoch(
+                  spec.computeEpochAtSlot(cleanupSlot)));
+    }
   }
 
   @TestTemplate

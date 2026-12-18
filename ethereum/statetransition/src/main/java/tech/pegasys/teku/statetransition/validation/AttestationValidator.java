@@ -192,6 +192,18 @@ public class AttestationValidator {
       }
     }
 
+    // [REJECT] The number of aggregation bits matches the committee size. No committee is larger
+    // than MAX_VALIDATORS_PER_COMMITTEE, so a longer bitlist is invalid against any state and is
+    // rejected here, without state, like the epoch/target mismatch above. Otherwise, as the SSZ
+    // limit of the type covers every committee of the slot, it could be deferred (e.g. for an
+    // unknown block) and kept in memory without its size ever being checked.
+    if (hasMoreAggregationBitsThanMaxCommitteeSize(spec, attestation)) {
+      return SafeFuture.completedFuture(
+          InternalValidationResultWithState.reject(
+              "Aggregation bits size %s is greater than MAX_VALIDATORS_PER_COMMITTEE",
+              attestation.getAggregationBits().size()));
+    }
+
     final AttestationUtil attestationUtil = spec.atSlot(data.getSlot()).getAttestationUtil();
     final AttestationValidationResult attestationIndexValidationResult =
         attestationUtil.validateCommitteeIndexValue(attestation.getData().getIndex());
@@ -400,6 +412,20 @@ public class AttestationValidator {
     return validatorIndex.isLessThanOrEqualTo(Integer.MAX_VALUE)
         ? OptionalInt.of(validatorIndex.intValue())
         : OptionalInt.empty();
+  }
+
+  /**
+   * An attestation with more aggregation bits than MAX_VALIDATORS_PER_COMMITTEE can't match the
+   * size of its committee, whatever the state. Only attestations with committee bits can have that
+   * many: from Electra on, the SSZ limit of aggregation_bits covers every committee of the slot.
+   */
+  private static boolean hasMoreAggregationBitsThanMaxCommitteeSize(
+      final Spec spec, final Attestation attestation) {
+    return !attestation.isSingleAttestation()
+        && attestation.getAggregationBits().size()
+            > spec.atSlot(attestation.getData().getSlot())
+                .getConfig()
+                .getMaxValidatorsPerCommittee();
   }
 
   private boolean isCommitteeIndexOutOfRange(

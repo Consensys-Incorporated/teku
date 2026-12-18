@@ -15,6 +15,9 @@ package tech.pegasys.teku.storage.server;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static tech.pegasys.teku.storage.server.StateStorageMode.ARCHIVE;
+import static tech.pegasys.teku.storage.server.StateStorageMode.MINIMAL;
 import static tech.pegasys.teku.storage.server.StateStorageMode.PRUNE;
 
 import java.io.File;
@@ -167,6 +170,91 @@ public class VersionedDatabaseFactoryTest {
   }
 
   @Test
+  public void rejectsStateDiffsOnV5() {
+    assumeTrue(DatabaseVersion.tryLoadRocksdbLibrary());
+    final DatabaseFactory dbFactory = stateDiffsFactory(DatabaseVersion.V5);
+
+    assertThatThrownBy(dbFactory::createDatabase)
+        .isInstanceOf(DatabaseStorageException.class)
+        .hasMessageContaining("State diff storage requires a V6 database");
+    assertThat(dataDir.resolve(VersionedDatabaseFactory.DB_VERSION_FILENAME)).doesNotExist();
+  }
+
+  @Test
+  public void allowsStateDiffsOnV6() throws Exception {
+    assumeTrue(DatabaseVersion.tryLoadRocksdbLibrary());
+    createAndCloseDatabase(stateDiffsFactory(DatabaseVersion.V6));
+    assertDbVersionSaved(dataDir, DatabaseVersion.V6);
+  }
+
+  @Test
+  public void refusedArchiveOpenKeepsPreviousStorageMode() throws Exception {
+    assumeTrue(DatabaseVersion.tryLoadRocksdbLibrary());
+    createAndCloseDatabase(stateDiffsFactory(DatabaseVersion.V6, PRUNE));
+    assertThatThrownBy(() -> stateDiffsFactory(DatabaseVersion.V6, ARCHIVE).createDatabase())
+        .isInstanceOf(DatabaseStorageException.class)
+        .hasMessageContaining("Archive state diff storage is not supported");
+    assertStorageModeSaved(dataDir, PRUNE);
+  }
+
+  @Test
+  public void createDatabase_successfulOpenInAnotherModeRecordsIt() throws Exception {
+    assumeTrue(DatabaseVersion.tryLoadRocksdbLibrary());
+    createAndCloseDatabase(stateDiffsFactory(DatabaseVersion.V6, PRUNE));
+    assertStorageModeSaved(dataDir, PRUNE);
+
+    createAndCloseDatabase(stateDiffsFactory(DatabaseVersion.V6, MINIMAL));
+
+    assertStorageModeSaved(dataDir, MINIMAL);
+  }
+
+  @Test
+  public void createDatabase_failedStorageModeWriteClosesDatabase() throws Exception {
+    assumeTrue(DatabaseVersion.tryLoadRocksdbLibrary());
+    createAndCloseDatabase(stateDiffsFactory(DatabaseVersion.V6, PRUNE));
+    // A directory in place of the temporary file makes the write of the mode fail
+    final Path blockedTmpFile =
+        Files.createDirectory(
+            dataDir.resolve(VersionedDatabaseFactory.STORAGE_MODE_FILENAME + ".tmp"));
+
+    assertThatThrownBy(() -> stateDiffsFactory(DatabaseVersion.V6, MINIMAL).createDatabase())
+        .isInstanceOf(DatabaseStorageException.class)
+        .hasMessageContaining("Failed to write database storage mode");
+    assertStorageModeSaved(dataDir, PRUNE);
+
+    // Opening again in the same process fails if the first attempt still holds the RocksDB lock
+    Files.delete(blockedTmpFile);
+    createAndCloseDatabase(stateDiffsFactory(DatabaseVersion.V6, MINIMAL));
+    assertStorageModeSaved(dataDir, MINIMAL);
+  }
+
+  @Test
+  public void createDatabase_failedFirstOpenRecordsRequestedStorageMode() throws Exception {
+    // A network file of another network fails the open before any store is opened
+    Files.writeString(
+        dataDir.resolve(VersionedDatabaseFactory.NETWORK_FILENAME),
+        "fork_version: \"0xdeadbeef\"\n");
+    final DatabaseFactory dbFactory =
+        new VersionedDatabaseFactory(
+            new StubMetricsSystem(),
+            dataDir,
+            StorageConfiguration.builder()
+                .specProvider(spec)
+                .eth1DepositContract(eth1Address)
+                .dataStorageMode(MINIMAL)
+                .build(),
+            Optional.empty());
+
+    assertThatThrownBy(dbFactory::createDatabase)
+        .isInstanceOf(DatabaseStorageException.class)
+        .hasMessageContaining("fork version");
+
+    // Without the file, the next start without --data-storage-mode would take the directory for a
+    // prune one
+    assertStorageModeSaved(dataDir, MINIMAL);
+  }
+
+  @Test
   public void createDatabase_freshDbWithBlobDbEnabled_persistsEnabledMode() throws Exception {
     createAndCloseDatabase(blobDbFactory(true));
     assertBlobDbModeSaved(dataDir, true);
@@ -251,6 +339,25 @@ public class VersionedDatabaseFactoryTest {
 
   private VersionedDatabaseFactory blobDbFactory(final boolean blobDbEnabled) {
     return blobDbFactory(blobDbEnabled, DatabaseVersion.DEFAULT_VERSION);
+  }
+
+  private VersionedDatabaseFactory stateDiffsFactory(final DatabaseVersion createDbVersion) {
+    return stateDiffsFactory(createDbVersion, DATA_STORAGE_MODE);
+  }
+
+  private VersionedDatabaseFactory stateDiffsFactory(
+      final DatabaseVersion createDbVersion, final StateStorageMode storageMode) {
+    return new VersionedDatabaseFactory(
+        new StubMetricsSystem(),
+        dataDir,
+        StorageConfiguration.builder()
+            .specProvider(spec)
+            .eth1DepositContract(eth1Address)
+            .dataStorageMode(storageMode)
+            .dataStorageCreateDbVersion(createDbVersion)
+            .stateDiffsEnabled(true)
+            .build(),
+        Optional.empty());
   }
 
   private VersionedDatabaseFactory blobDbFactory(
