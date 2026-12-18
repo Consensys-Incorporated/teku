@@ -13,7 +13,8 @@
 
 package tech.pegasys.teku.validator.client.doppelganger;
 
-import static tech.pegasys.teku.infrastructure.logging.StatusLogger.STATUS_LOG;
+import static com.google.common.base.Preconditions.checkState;
+import static tech.pegasys.teku.validator.client.doppelganger.DoppelgangerStatusLogger.DOPPELGANGER_LOG;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -23,367 +24,492 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
-import org.apache.commons.lang3.tuple.Pair;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import tech.pegasys.teku.api.migrated.ValidatorLivenessAtEpoch;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.Cancellable;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.exceptions.ExceptionUtil;
-import tech.pegasys.teku.infrastructure.logging.StatusLogger;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.datastructures.genesis.GenesisData;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.beaconnode.GenesisDataProvider;
 import tech.pegasys.teku.validator.client.NodeDataUnavailableException;
+import tech.pegasys.teku.validator.client.Validator;
+import tech.pegasys.teku.validator.client.loader.OwnedValidators;
+import tech.pegasys.teku.validator.client.slashingriskactions.SlashingRiskAction;
 
 public class DoppelgangerDetector {
 
-  private static final Logger LOG = LogManager.getLogger();
-  private final StatusLogger statusLog;
-  private final Duration checkDelay;
-  private final int maxEpochs;
   private final AsyncRunner asyncRunner;
   private final ValidatorApiChannel validatorApiChannel;
   private final Spec spec;
   private final TimeProvider timeProvider;
   private final GenesisDataProvider genesisDataProvider;
+  private final Duration pollDelay;
+  private final int observationWindowEpochs;
+  private final Map<Validator, ValidatorCheck> validatorChecks = new ConcurrentHashMap<>();
+  private final Set<BLSPublicKey> importsBeingRegistered = ConcurrentHashMap.newKeySet();
 
-  public DoppelgangerDetector(
-      final AsyncRunner asyncRunner,
-      final ValidatorApiChannel validatorApiChannel,
-      final Spec spec,
-      final TimeProvider timeProvider,
-      final GenesisDataProvider genesisDataProvider,
-      final Duration checkDelay,
-      final int maxEpochs) {
-    this(
-        STATUS_LOG,
-        asyncRunner,
-        validatorApiChannel,
-        spec,
-        timeProvider,
-        genesisDataProvider,
-        checkDelay,
-        maxEpochs);
+  private enum CheckStatus {
+    PENDING,
+    CLEARED,
+    DETECTED
   }
 
+  private record ValidatorCheck(CheckStatus status, Optional<SlashingRiskAction> importAction) {
+    ValidatorCheck withStatus(final CheckStatus status) {
+      return new ValidatorCheck(status, importAction);
+    }
+  }
+
+  private record InactivityObservation(
+      UInt64 validatorIndex, UInt64 firstObservedEpoch, UInt64 lastObservedEpoch) {
+    boolean canContinueAt(final UInt64 validatorIndex, final UInt64 epoch) {
+      return this.validatorIndex.equals(validatorIndex)
+          && epoch.isGreaterThanOrEqualTo(lastObservedEpoch)
+          && epoch.minus(lastObservedEpoch).isLessThanOrEqualTo(UInt64.ONE);
+    }
+  }
+
+  private record EpochLiveness(
+      Set<UInt64> reportedIndices, Set<UInt64> liveIndices, Optional<String> unavailableReason) {}
+
+  private record LivenessPollResult(
+      UInt64 currentEpoch,
+      Map<BLSPublicKey, UInt64> inactiveIndicesByKey,
+      Set<BLSPublicKey> recentlyActiveKeys,
+      Optional<String> unavailableReason) {
+    static LivenessPollResult unavailable(final String reason) {
+      return new LivenessPollResult(UInt64.ZERO, Map.of(), Set.of(), Optional.of(reason));
+    }
+  }
+
+  private static final ValidatorCheck UNCHECKED =
+      new ValidatorCheck(CheckStatus.PENDING, Optional.empty());
+
   public DoppelgangerDetector(
-      final StatusLogger statusLog,
       final AsyncRunner asyncRunner,
       final ValidatorApiChannel validatorApiChannel,
       final Spec spec,
       final TimeProvider timeProvider,
       final GenesisDataProvider genesisDataProvider,
-      final Duration checkDelay,
-      final int maxEpochs) {
-    this.statusLog = statusLog;
+      final Duration pollDelay,
+      final int observationWindowEpochs) {
     this.asyncRunner = asyncRunner;
     this.validatorApiChannel = validatorApiChannel;
     this.spec = spec;
     this.timeProvider = timeProvider;
     this.genesisDataProvider = genesisDataProvider;
-    this.checkDelay = checkDelay;
-    this.maxEpochs = maxEpochs;
+    this.pollDelay = pollDelay;
+    this.observationWindowEpochs = observationWindowEpochs;
   }
 
-  public SafeFuture<Map<UInt64, BLSPublicKey>> performDoppelgangerDetection(
-      final Set<BLSPublicKey> pubKeys) {
-    if (pubKeys.isEmpty()) {
-      LOG.info("Skipping doppelganger detection: No public keys provided to check");
-      return SafeFuture.completedFuture(new HashMap<>());
+  public record DetectionResult(Set<BLSPublicKey> clearedKeys, Set<BLSPublicKey> detectedKeys) {
+    public DetectionResult(
+        final Set<BLSPublicKey> clearedKeys, final Set<BLSPublicKey> detectedKeys) {
+      this.clearedKeys = Set.copyOf(clearedKeys);
+      this.detectedKeys = Set.copyOf(detectedKeys);
     }
-    final DoppelgangerDetectionTask doppelgangerDetectionTask =
-        new DoppelgangerDetectionTask(pubKeys);
-    return doppelgangerDetectionTask.performDoppelgangerDetectionTask();
   }
 
-  private class DoppelgangerDetectionTask {
+  public boolean isCleared(final Validator validator) {
+    return getValidatorCheck(validator).status() == CheckStatus.CLEARED;
+  }
 
-    private volatile Cancellable doppelgangerDetectionTask;
-    private final SafeFuture<Map<UInt64, BLSPublicKey>> doppelgangerCheckFinished =
-        new SafeFuture<>();
-    private final Set<BLSPublicKey> pubKeys;
-    private Optional<UInt64> epochAtStart = Optional.empty();
-    private final Map<UInt64, BLSPublicKey> detectedDoppelgangers = new HashMap<>();
-    private boolean wasUnavailable;
+  public int getPendingValidatorCount(final OwnedValidators validators) {
+    return Math.toIntExact(
+        validators.getValidators().stream().filter(this::isPendingDetection).count());
+  }
 
-    private DoppelgangerDetectionTask(final Set<BLSPublicKey> pubKeys) {
-      this.pubKeys = pubKeys;
+  public void addImportedValidator(
+      final BLSPublicKey publicKey,
+      final SlashingRiskAction importAction,
+      final boolean clearedForDuties,
+      final Supplier<Optional<Validator>> addValidator) {
+    checkState(importsBeingRegistered.add(publicKey), "Validator import already being registered");
+    try {
+      addValidator
+          .get()
+          .ifPresent(
+              validator ->
+                  validatorChecks.put(
+                      validator,
+                      new ValidatorCheck(
+                          clearedForDuties ? CheckStatus.CLEARED : CheckStatus.PENDING,
+                          Optional.of(importAction))));
+    } finally {
+      importsBeingRegistered.remove(publicKey);
     }
+  }
 
-    private synchronized SafeFuture<Map<UInt64, BLSPublicKey>> performDoppelgangerDetectionTask() {
-      statusLog.doppelgangerDetectionStart(
-          mapToAbbreviatedKeys(pubKeys).collect(Collectors.toSet()));
-      doppelgangerDetectionTask =
+  /**
+   * Starts background checks for validators loaded at startup and for Keymanager imports added
+   * without clearance.
+   */
+  public Cancellable watchLoadedValidators(
+      final OwnedValidators validators,
+      final Predicate<BLSPublicKey> hasKnownIndex,
+      final SlashingRiskAction defaultDuplicateAction,
+      final Runnable onValidatorsCleared) {
+    return new DoppelgangerDetectionTask(
+        validators, hasKnownIndex, defaultDuplicateAction, onValidatorsCleared);
+  }
+
+  private class DoppelgangerDetectionTask implements Cancellable {
+    private final OwnedValidators validators;
+    private final Predicate<BLSPublicKey> hasKnownIndex;
+    private final SlashingRiskAction defaultSlashingRiskAction;
+    private final Runnable onValidatorsCleared;
+    private final Map<Validator, InactivityObservation> inactivityObservations = new HashMap<>();
+    private final DoppelgangerStatusLogger.CheckStatusReporter statusLog = DOPPELGANGER_LOG.watch();
+    private final Cancellable pendingValidatorCheckTask;
+
+    DoppelgangerDetectionTask(
+        final OwnedValidators validators,
+        final Predicate<BLSPublicKey> hasKnownIndex,
+        final SlashingRiskAction defaultSlashingRiskAction,
+        final Runnable onValidatorsCleared) {
+      this.validators = validators;
+      this.hasKnownIndex = hasKnownIndex;
+      this.defaultSlashingRiskAction = defaultSlashingRiskAction;
+      this.onValidatorsCleared = onValidatorsCleared;
+      this.pendingValidatorCheckTask =
           asyncRunner.runWithFixedDelay(
-              this::performDoppelgangerCheck,
-              checkDelay,
-              checkDelay,
-              throwable ->
-                  LOG.error(
-                      "Error while checking validators doppelgangers for keys {}. The check could not be performed correctly.",
-                      mapToAbbreviatedKeys(pubKeys).collect(Collectors.joining(", ")),
-                      throwable));
-      return doppelgangerCheckFinished;
+              this::checkPendingValidators, pollDelay, pollDelay, DOPPELGANGER_LOG::pollFailed);
     }
 
-    private SafeFuture<Void> performDoppelgangerCheck() {
-      return getCurrentEpoch()
-          .exceptionallyCompose(
-              throwable ->
-                  unavailable(
-                      "Unable to get genesis time to calculate the current epoch: "
-                          + extractErrorMessage(throwable)))
-          .thenCompose(
-              currentEpoch -> checkRequiredEpochs(currentEpoch).thenApply(ignored -> currentEpoch))
-          .handleComposed(
-              (currentEpoch, throwable) ->
-                  throwable == null
-                      ? handleSuccessfulCheck(currentEpoch)
-                      : handleUnavailableCheck(extractErrorMessage(throwable)));
+    @Override
+    public void cancel() {
+      pendingValidatorCheckTask.cancel();
     }
 
-    private SafeFuture<UInt64> getCurrentEpoch() {
-      return genesisDataProvider
-          .getGenesisTime()
-          .orTimeout(asyncRunner, checkDelay)
-          .thenApply(
-              genesisTime ->
-                  spec.computeEpochAtSlot(
-                      spec.getCurrentSlot(timeProvider.getTimeInSeconds(), genesisTime)));
+    @Override
+    public boolean isCancelled() {
+      return pendingValidatorCheckTask.isCancelled();
     }
 
-    private SafeFuture<Void> checkRequiredEpochs(final UInt64 currentEpoch) {
-      if (epochAtStart.isEmpty()) {
-        epochAtStart = Optional.of(currentEpoch);
-        return checkPreviousAndCurrentEpochs(currentEpoch);
+    private SafeFuture<Void> checkPendingValidators() {
+      validatorChecks.keySet().removeIf(validator -> !isCurrentRegistration(validators, validator));
+      final Map<BLSPublicKey, Validator> pendingValidatorsByKey = new HashMap<>();
+      final Set<BLSPublicKey> keysWithKnownIndices = new HashSet<>();
+      int clearedValidatorCount = 0;
+      for (final Validator validator : validators.getValidators()) {
+        final BLSPublicKey publicKey = validator.getPublicKey();
+        final boolean registrationInProgress = importsBeingRegistered.contains(publicKey);
+        final CheckStatus status = getValidatorCheck(validator).status();
+        if (status == CheckStatus.CLEARED) {
+          clearedValidatorCount++;
+        } else if (!registrationInProgress && status == CheckStatus.PENDING) {
+          pendingValidatorsByKey.put(publicKey, validator);
+          if (hasKnownIndex.test(publicKey)) {
+            keysWithKnownIndices.add(publicKey);
+          }
+        }
       }
-      if (!maxEpochsReached(currentEpoch)) {
-        return checkDoppelgangersAtEpoch(currentEpoch);
-      }
-      return checkPreviousAndCurrentEpochs(currentEpoch);
+      inactivityObservations
+          .keySet()
+          .removeIf(
+              validator ->
+                  !keysWithKnownIndices.contains(validator.getPublicKey())
+                      || !validator.equals(pendingValidatorsByKey.get(validator.getPublicKey())));
+      statusLog.reportPendingValidators(
+          clearedValidatorCount, pendingValidatorsByKey.keySet(), keysWithKnownIndices);
+      return keysWithKnownIndices.isEmpty()
+          ? SafeFuture.COMPLETE
+          : pollValidatorLiveness(keysWithKnownIndices)
+              .thenAccept(
+                  pollResult ->
+                      applyLivenessResult(
+                          pendingValidatorsByKey, keysWithKnownIndices, pollResult));
     }
 
-    private SafeFuture<Void> checkPreviousAndCurrentEpochs(final UInt64 currentEpoch) {
-      if (currentEpoch.isZero()) {
-        return checkDoppelgangersAtEpoch(currentEpoch);
-      }
-      return checkDoppelgangersAtEpoch(currentEpoch.minus(UInt64.ONE))
-          .thenCompose(
-              ignored ->
-                  allKeysAreActive()
-                      ? SafeFuture.COMPLETE
-                      : checkDoppelgangersAtEpoch(currentEpoch));
-    }
-
-    private SafeFuture<Void> handleSuccessfulCheck(final UInt64 currentEpoch) {
-      markAvailable();
-      if (!allKeysAreActive() && !maxEpochsReached(currentEpoch)) {
-        return SafeFuture.COMPLETE;
-      }
-      statusLog.doppelgangerDetectionEnd(
-          mapToAbbreviatedKeys(pubKeys).collect(Collectors.toSet()),
-          detectedDoppelgangers.entrySet().stream()
-              .collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().toString())));
-      return completeDoppelgangerDetection();
-    }
-
-    private SafeFuture<Void> handleUnavailableCheck(final String reason) {
-      markUnavailable(reason);
-      return SafeFuture.COMPLETE;
-    }
-
-    private void markAvailable() {
-      if (wasUnavailable) {
-        statusLog.doppelgangerDetectionResumed(
-            mapToAbbreviatedKeys(pubKeys).collect(Collectors.toSet()));
-      }
-      wasUnavailable = false;
-    }
-
-    private void markUnavailable(final String reason) {
-      if (!wasUnavailable) {
-        statusLog.doppelgangerDetectionUnavailable(
-            mapToAbbreviatedKeys(pubKeys).collect(Collectors.toSet()), reason);
-      }
-      epochAtStart = Optional.empty();
-      wasUnavailable = true;
-    }
-
-    private synchronized SafeFuture<Void> completeDoppelgangerDetection() {
-      if (!doppelgangerCheckFinished.complete(detectedDoppelgangers)) {
-        throw new IllegalStateException("Doppelganger detection is already stopped");
-      }
-      return cancelScheduledTask();
-    }
-
-    private SafeFuture<Void> cancelScheduledTask() {
-      return SafeFuture.fromRunnable(
-          () -> Optional.ofNullable(doppelgangerDetectionTask).ifPresent(Cancellable::cancel));
-    }
-
-    private SafeFuture<Void> checkDoppelgangersAtEpoch(final UInt64 epoch) {
-      final Set<BLSPublicKey> inactivePubKeys =
-          pubKeys.stream()
-              .filter(pubKey -> !detectedDoppelgangers.containsValue(pubKey))
-              .collect(Collectors.toSet());
-      statusLog.doppelgangerCheck(
-          epoch, mapToAbbreviatedKeys(inactivePubKeys).collect(Collectors.toSet()));
-
-      return validatorApiChannel
-          .getValidatorIndices(inactivePubKeys)
-          .orTimeout(asyncRunner, checkDelay)
-          .exceptionallyCompose(
-              throwable ->
-                  unavailable("Unable to get validator indices: " + extractErrorMessage(throwable)))
-          .thenCompose(
-              maybeValidatorIndices ->
-                  maybeValidatorIndices
-                      .map(
-                          validatorIndices ->
-                              checkValidatorsLivenessAtEpoch(
-                                  epoch,
-                                  inactivePubKeys,
-                                  validatorIndices.entrySet().stream()
-                                      .collect(
-                                          Collectors.toMap(
-                                              Map.Entry::getKey,
-                                              entry -> UInt64.valueOf(entry.getValue())))))
-                      .orElseGet(
-                          () -> unavailable("Beacon node returned no validator index data")));
-    }
-
-    private SafeFuture<Void> checkValidatorsLivenessAtEpoch(
-        final UInt64 epoch,
-        final Set<BLSPublicKey> pubKeys,
-        final Map<BLSPublicKey, UInt64> validatorIndicesByPubKey) {
-      if (validatorIndicesByPubKey.isEmpty()) {
-        LOG.info(
-            "Skipping validators doppelgangers check for public keys {}. No associated indices found. Public keys are inactive",
-            mapToAbbreviatedKeys(pubKeys).collect(Collectors.joining(", ")));
-        return SafeFuture.COMPLETE;
-      }
-
-      logMissingIndices(pubKeys, validatorIndicesByPubKey);
-      return validatorApiChannel
-          .getValidatorsLiveness(new ArrayList<>(validatorIndicesByPubKey.values()), epoch)
-          .orTimeout(asyncRunner, checkDelay)
-          .exceptionallyCompose(
-              throwable ->
-                  unavailable(
-                      "Unable to get validator liveness: " + extractErrorMessage(throwable)))
-          .thenApply(
-              maybeValidatorLiveness -> {
-                final List<ValidatorLivenessAtEpoch> validatorLiveness =
-                    maybeValidatorLiveness.orElseThrow(
-                        () ->
-                            new NodeDataUnavailableException(
-                                "Beacon node returned no validator liveness data"));
-                checkValidatorDoppelgangers(validatorLiveness, validatorIndicesByPubKey);
-                final Set<UInt64> missingValidatorIndices =
-                    new HashSet<>(validatorIndicesByPubKey.values());
-                validatorLiveness.forEach(
-                    liveness -> missingValidatorIndices.remove(liveness.index()));
-                if (!missingValidatorIndices.isEmpty()) {
-                  throw new NodeDataUnavailableException(
-                      "Beacon node liveness response omitted validator indices "
-                          + missingValidatorIndices);
-                }
-                return null;
-              });
-    }
-
-    private <T> SafeFuture<T> unavailable(final String reason) {
-      return SafeFuture.failedFuture(new NodeDataUnavailableException(reason));
-    }
-
-    private boolean maxEpochsReached(final UInt64 epoch) {
-      return epochAtStart
-          .map(startEpoch -> epoch.minus(startEpoch).isGreaterThanOrEqualTo(maxEpochs))
-          .orElse(false);
-    }
-
-    private boolean allKeysAreActive() {
-      return detectedDoppelgangers.values().containsAll(pubKeys);
-    }
-
-    private void logMissingIndices(
-        final Set<BLSPublicKey> pubKeys, final Map<BLSPublicKey, UInt64> validatorIndicesByPubKey) {
-      final Set<BLSPublicKey> publicKeysWithoutIndices =
-          pubKeys.stream()
-              .filter(publicKey -> !validatorIndicesByPubKey.containsKey(publicKey))
-              .collect(Collectors.toSet());
-
-      if (!publicKeysWithoutIndices.isEmpty()) {
-        LOG.info(
-            "Skipping doppelganger check for public keys {}. No associated indices found. Public keys are inactive",
-            publicKeysWithoutIndices.stream()
-                .map(BLSPublicKey::toAbbreviatedString)
-                .collect(Collectors.joining(", ")));
-      }
-    }
-
-    private void checkValidatorDoppelgangers(
-        final List<ValidatorLivenessAtEpoch> validatorLiveness,
-        final Map<BLSPublicKey, UInt64> validatorsIndicesByPubKey) {
-      final List<Pair<BLSPublicKey, ValidatorLivenessAtEpoch>> doppelgangers =
-          filterLiveValidators(validatorLiveness, validatorsIndicesByPubKey);
-      if (doppelgangers.isEmpty()) {
+    private void applyLivenessResult(
+        final Map<BLSPublicKey, Validator> pendingValidatorsByKey,
+        final Set<BLSPublicKey> polledKeys,
+        final LivenessPollResult pollResult) {
+      if (isCancelled()) {
         return;
       }
-      LOG.fatal("Validator doppelganger detected...");
-      statusLog.validatorsDoppelgangersDetected(
-          mapLivenessAtEpochToIndicesByPubKeyStrings(doppelgangers));
-      doppelgangers.forEach(
-          doppelganger ->
-              detectedDoppelgangers.putIfAbsent(
-                  doppelganger.getRight().index(), doppelganger.getLeft()));
+      statusLog.reportBeaconNodeDataAvailability(pollResult.unavailableReason());
+      final Map<SlashingRiskAction, List<BLSPublicKey>> duplicateKeysByAction = new HashMap<>();
+      for (final BLSPublicKey publicKey : pollResult.recentlyActiveKeys()) {
+        final Validator validator = pendingValidatorsByKey.get(publicKey);
+        if (isCurrentRegistration(validators, validator) && isPendingDetection(validator)) {
+          final ValidatorCheck check = getValidatorCheck(validator);
+          validatorChecks.put(validator, check.withStatus(CheckStatus.DETECTED));
+          inactivityObservations.remove(validator);
+          duplicateKeysByAction
+              .computeIfAbsent(
+                  check.importAction().orElse(defaultSlashingRiskAction), __ -> new ArrayList<>())
+              .add(publicKey);
+        }
+      }
+      final List<BLSPublicKey> defaultDuplicateKeys =
+          duplicateKeysByAction.remove(defaultSlashingRiskAction);
+      try {
+        duplicateKeysByAction.forEach(SlashingRiskAction::perform);
+      } finally {
+        if (defaultDuplicateKeys != null) {
+          defaultSlashingRiskAction.perform(defaultDuplicateKeys);
+        }
+      }
+
+      final Set<BLSPublicKey> clearedKeys = new HashSet<>();
+      for (final BLSPublicKey publicKey : polledKeys) {
+        final Validator validator = pendingValidatorsByKey.get(publicKey);
+        if (isCurrentRegistration(validators, validator)
+            && isPendingDetection(validator)
+            && recordInactivityAndCheckWindow(
+                inactivityObservations,
+                validator,
+                pollResult.inactiveIndicesByKey().get(publicKey),
+                pollResult.currentEpoch())) {
+          validatorChecks.put(
+              validator, getValidatorCheck(validator).withStatus(CheckStatus.CLEARED));
+          inactivityObservations.remove(validator);
+          clearedKeys.add(publicKey);
+        }
+      }
+      if (!clearedKeys.isEmpty()) {
+        DOPPELGANGER_LOG.cleared(clearedKeys);
+        onValidatorsCleared.run();
+      }
+    }
+  }
+
+  /** Checks one batch of Key Manager keys before they are added to the loaded validator set. */
+  public SafeFuture<DetectionResult> checkKeyManagerImport(final Set<BLSPublicKey> importedKeys) {
+    if (importedKeys.isEmpty()) {
+      return SafeFuture.completedFuture(new DetectionResult(Set.of(), Set.of()));
+    }
+    return new KeyManagerImportDetectionTask(importedKeys).start();
+  }
+
+  private class KeyManagerImportDetectionTask {
+    private final Set<BLSPublicKey> importedKeys;
+    private final SafeFuture<DetectionResult> result = new SafeFuture<>();
+    private final Map<BLSPublicKey, InactivityObservation> inactivityObservations = new HashMap<>();
+    private final Set<BLSPublicKey> detectedKeys = new HashSet<>();
+    private final DoppelgangerStatusLogger.CheckStatusReporter statusLog =
+        DOPPELGANGER_LOG.importCheck();
+    private Optional<UInt64> importWindowStartEpoch = Optional.empty();
+    private Cancellable importedKeyCheckTask;
+
+    KeyManagerImportDetectionTask(final Set<BLSPublicKey> importedKeys) {
+      this.importedKeys = Set.copyOf(importedKeys);
     }
 
-    private Map<UInt64, String> mapLivenessAtEpochToIndicesByPubKeyStrings(
-        final List<Pair<BLSPublicKey, ValidatorLivenessAtEpoch>> doppelgangers) {
-      return doppelgangers.stream()
-          .collect(
-              Collectors.toMap(
-                  entry -> entry.getRight().index(), entry -> entry.getLeft().toString()));
+    SafeFuture<DetectionResult> start() {
+      DOPPELGANGER_LOG.importStarted(importedKeys);
+      importedKeyCheckTask =
+          asyncRunner.runWithFixedDelay(
+              this::checkImportedKeys, pollDelay, pollDelay, this::failImportCheck);
+      return result;
     }
 
-    private Stream<String> mapToAbbreviatedKeys(final Set<BLSPublicKey> pubKeys) {
-      return pubKeys.stream().map(BLSPublicKey::toAbbreviatedString);
+    private void failImportCheck(final Throwable error) {
+      importedKeyCheckTask.cancel();
+      result.completeExceptionally(error);
     }
 
-    private List<Pair<BLSPublicKey, ValidatorLivenessAtEpoch>> filterLiveValidators(
-        final List<ValidatorLivenessAtEpoch> validatorLiveness,
-        final Map<BLSPublicKey, UInt64> validatorPubKeysByIndices) {
-      return validatorLiveness.stream()
-          .filter(
-              validatorLivenessAtEpoch ->
-                  validatorPubKeysByIndices.containsValue(validatorLivenessAtEpoch.index())
-                      && validatorLivenessAtEpoch.isLive())
-          .map(
-              validatorLivenessAtEpoch ->
-                  Pair.of(
-                      validatorPubKeysByIndices.entrySet().stream()
-                          .filter(
-                              entry -> entry.getValue().equals(validatorLivenessAtEpoch.index()))
-                          .findFirst()
-                          .orElseThrow()
-                          .getKey(),
-                      validatorLivenessAtEpoch))
-          .toList();
+    private SafeFuture<Void> checkImportedKeys() {
+      final Set<BLSPublicKey> remainingKeys = new HashSet<>(importedKeys);
+      remainingKeys.removeAll(detectedKeys);
+      return pollValidatorLiveness(remainingKeys)
+          .thenAccept(
+              pollResult -> {
+                statusLog.reportBeaconNodeDataAvailability(pollResult.unavailableReason());
+                detectedKeys.addAll(pollResult.recentlyActiveKeys());
+                remainingKeys.removeAll(detectedKeys);
+                if (pollResult.unavailableReason().isPresent()) {
+                  importWindowStartEpoch = Optional.empty();
+                } else if (importWindowStartEpoch.isEmpty()
+                    || pollResult.currentEpoch().isLessThan(importWindowStartEpoch.orElseThrow())) {
+                  importWindowStartEpoch = Optional.of(pollResult.currentEpoch());
+                }
+                final Set<BLSPublicKey> clearedKeys =
+                    remainingKeys.stream()
+                        .filter(
+                            publicKey ->
+                                recordInactivityAndCheckWindow(
+                                    inactivityObservations,
+                                    publicKey,
+                                    pollResult.inactiveIndicesByKey().get(publicKey),
+                                    pollResult.currentEpoch()))
+                        .collect(Collectors.toSet());
+                if (remainingKeys.isEmpty()
+                    || importWindowStartEpoch
+                        .filter(
+                            startEpoch ->
+                                pollResult
+                                    .currentEpoch()
+                                    .minus(startEpoch)
+                                    .isGreaterThanOrEqualTo(observationWindowEpochs))
+                        .isPresent()) {
+                  final Set<BLSPublicKey> pendingKeys = new HashSet<>(remainingKeys);
+                  pendingKeys.removeAll(clearedKeys);
+                  DOPPELGANGER_LOG.importFinished(clearedKeys, pendingKeys, detectedKeys);
+                  importedKeyCheckTask.cancel();
+                  result.complete(new DetectionResult(clearedKeys, detectedKeys));
+                }
+              });
     }
+  }
 
-    private String extractErrorMessage(final Throwable throwable) {
-      return ExceptionUtil.hasCause(throwable, TimeoutException.class)
-          ? "Request timeout"
-          : ExceptionUtil.getRootCauseMessage(throwable);
+  private <K> boolean recordInactivityAndCheckWindow(
+      final Map<K, InactivityObservation> inactivityObservations,
+      final K observationKey,
+      final UInt64 inactiveValidatorIndex,
+      final UInt64 currentEpoch) {
+    if (inactiveValidatorIndex == null) {
+      inactivityObservations.remove(observationKey);
+      return false;
     }
+    final InactivityObservation previousObservation = inactivityObservations.get(observationKey);
+    final UInt64 firstObservedEpoch =
+        previousObservation != null
+                && previousObservation.canContinueAt(inactiveValidatorIndex, currentEpoch)
+            ? previousObservation.firstObservedEpoch()
+            : currentEpoch;
+    inactivityObservations.put(
+        observationKey,
+        new InactivityObservation(inactiveValidatorIndex, firstObservedEpoch, currentEpoch));
+    return currentEpoch.minus(firstObservedEpoch).isGreaterThanOrEqualTo(observationWindowEpochs);
+  }
+
+  private SafeFuture<LivenessPollResult> pollValidatorLiveness(final Set<BLSPublicKey> publicKeys) {
+    return SafeFuture.of(() -> genesisDataProvider.getGenesisData().getNow(null))
+        .thenCompose(
+            (final GenesisData genesis) -> {
+              if (genesis == null) {
+                return SafeFuture.completedFuture(
+                    LivenessPollResult.unavailable("Waiting for beacon node genesis data"));
+              }
+              final UInt64 currentEpoch =
+                  spec.computeEpochAtSlot(
+                      spec.getCurrentSlot(
+                          timeProvider.getTimeInSeconds(), genesis.getGenesisTime()));
+              return SafeFuture.of(() -> validatorApiChannel.getValidatorIndices(publicKeys))
+                  .orTimeout(asyncRunner, pollDelay)
+                  .thenCompose(
+                      maybeIndicesByKey ->
+                          checkCurrentAndPreviousEpochLiveness(
+                              currentEpoch,
+                              maybeIndicesByKey
+                                  .orElseThrow(
+                                      () ->
+                                          new NodeDataUnavailableException(
+                                              "Beacon node returned no validator index data"))
+                                  .entrySet()
+                                  .stream()
+                                  .filter(entry -> publicKeys.contains(entry.getKey()))
+                                  .collect(
+                                      Collectors.toMap(
+                                          Map.Entry::getKey,
+                                          entry -> UInt64.valueOf(entry.getValue())))));
+            })
+        .exceptionally(error -> LivenessPollResult.unavailable(errorMessage(error)));
+  }
+
+  private SafeFuture<LivenessPollResult> checkCurrentAndPreviousEpochLiveness(
+      final UInt64 currentEpoch, final Map<BLSPublicKey, UInt64> validatorIndicesByKey) {
+    DOPPELGANGER_LOG.polling(currentEpoch, validatorIndicesByKey.size());
+    if (validatorIndicesByKey.isEmpty()) {
+      return SafeFuture.completedFuture(
+          new LivenessPollResult(currentEpoch, Map.of(), Set.of(), Optional.empty()));
+    }
+    final Set<UInt64> requestedValidatorIndices = Set.copyOf(validatorIndicesByKey.values());
+    final SafeFuture<EpochLiveness> currentEpochRequest =
+        fetchEpochLiveness(currentEpoch, requestedValidatorIndices);
+    final SafeFuture<EpochLiveness> previousEpochRequest =
+        currentEpoch.isZero()
+            ? currentEpochRequest
+            : fetchEpochLiveness(currentEpoch.minus(UInt64.ONE), requestedValidatorIndices);
+    return currentEpochRequest.thenCombine(
+        previousEpochRequest,
+        (currentLiveness, previousLiveness) -> {
+          final Map<BLSPublicKey, UInt64> inactiveIndicesByKey = new HashMap<>();
+          final Set<BLSPublicKey> recentlyActiveKeys = new HashSet<>();
+          validatorIndicesByKey.forEach(
+              (publicKey, validatorIndex) -> {
+                if (currentLiveness.liveIndices().contains(validatorIndex)
+                    || previousLiveness.liveIndices().contains(validatorIndex)) {
+                  recentlyActiveKeys.add(publicKey);
+                } else if (currentLiveness.reportedIndices().contains(validatorIndex)
+                    && previousLiveness.reportedIndices().contains(validatorIndex)) {
+                  inactiveIndicesByKey.put(publicKey, validatorIndex);
+                }
+              });
+          return new LivenessPollResult(
+              currentEpoch,
+              inactiveIndicesByKey,
+              recentlyActiveKeys,
+              currentLiveness.unavailableReason().or(previousLiveness::unavailableReason));
+        });
+  }
+
+  private SafeFuture<EpochLiveness> fetchEpochLiveness(
+      final UInt64 epoch, final Set<UInt64> requestedValidatorIndices) {
+    return validatorApiChannel
+        .getValidatorsLiveness(List.copyOf(requestedValidatorIndices), epoch)
+        .orTimeout(asyncRunner, pollDelay)
+        .thenApply(
+            livenessResponse -> {
+              final Set<UInt64> reportedIndices = new HashSet<>();
+              final Set<UInt64> liveIndices = new HashSet<>();
+              for (final ValidatorLivenessAtEpoch entry : livenessResponse.orElseGet(List::of)) {
+                if (requestedValidatorIndices.contains(entry.index())) {
+                  reportedIndices.add(entry.index());
+                  if (entry.isLive()) {
+                    liveIndices.add(entry.index());
+                  }
+                }
+              }
+              return new EpochLiveness(
+                  reportedIndices,
+                  liveIndices,
+                  reportedIndices.isEmpty()
+                      ? Optional.of(
+                          "Beacon node returned no liveness for the requested validators at epoch "
+                              + epoch)
+                      : Optional.empty());
+            })
+        .exceptionally(
+            error ->
+                new EpochLiveness(
+                    Set.of(),
+                    Set.of(),
+                    Optional.of(
+                        "Unable to get validator liveness at epoch "
+                            + epoch
+                            + ": "
+                            + errorMessage(error))));
+  }
+
+  private String errorMessage(final Throwable error) {
+    return ExceptionUtil.hasCause(error, TimeoutException.class)
+        ? "Request timed out"
+        : ExceptionUtil.getRootCauseMessage(error);
+  }
+
+  private boolean isPendingDetection(final Validator validator) {
+    return getValidatorCheck(validator).status() == CheckStatus.PENDING;
+  }
+
+  private ValidatorCheck getValidatorCheck(final Validator validator) {
+    return validatorChecks.getOrDefault(validator, UNCHECKED);
+  }
+
+  private boolean isCurrentRegistration(
+      final OwnedValidators validators, final Validator validator) {
+    return validators.getValidator(validator.getPublicKey()).filter(validator::equals).isPresent();
   }
 }

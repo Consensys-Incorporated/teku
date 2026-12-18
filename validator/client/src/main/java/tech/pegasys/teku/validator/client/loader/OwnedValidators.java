@@ -14,14 +14,17 @@
 package tech.pegasys.teku.validator.client.loader;
 
 import static com.google.common.base.Preconditions.checkState;
+import static java.util.Collections.unmodifiableMap;
 import static java.util.Collections.unmodifiableSet;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.Maps;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.validator.client.Validator;
 
@@ -34,6 +37,15 @@ public class OwnedValidators {
 
   public OwnedValidators(final Map<BLSPublicKey, Validator> validators) {
     this.validators = new ConcurrentHashMap<>(validators);
+  }
+
+  private OwnedValidators(
+      final Map<BLSPublicKey, Validator> validators, final Predicate<Validator> predicate) {
+    this.validators = unmodifiableMap(Maps.filterValues(validators, predicate::test));
+  }
+
+  public OwnedValidators filteredView(final Predicate<Validator> predicate) {
+    return new OwnedValidators(validators, predicate);
   }
 
   public void addValidator(final Validator validator) {

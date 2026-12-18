@@ -19,10 +19,7 @@ import java.math.BigInteger;
 import java.net.URL;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
-import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.time.DateFormatUtils;
 import org.apache.commons.lang3.time.DurationFormatUtils;
 import org.apache.logging.log4j.Level;
@@ -37,13 +34,15 @@ public class StatusLogger {
   public static final StatusLogger STATUS_LOG =
       new StatusLogger(LoggingConfigurator.STATUS_LOGGER_NAME);
 
-  private static final int VALIDATOR_KEY_LIMIT = 20;
-
   @SuppressWarnings("PrivateStaticFinalLoggers")
   final Logger log;
 
   private StatusLogger(final String name) {
     this.log = LogManager.getLogger(name);
+  }
+
+  public Logger getLogger() {
+    return log;
   }
 
   public void onStartup(final String version) {
@@ -177,70 +176,6 @@ public class StatusLogger {
     } else {
       log.info("Loaded {} Validators: {}", validators::size, () -> String.join(", ", validators));
     }
-  }
-
-  public void doppelgangerDetectionStart(final Set<String> publicKeys) {
-    log.info("Starting doppelganger detection for public keys: {}", String.join(", ", publicKeys));
-  }
-
-  public void doppelgangerDetectionUnavailable(final Set<String> publicKeys, final String reason) {
-    log.error(
-        "Doppelganger detection is temporarily unavailable for public keys {}. "
-            + "Duties for these public keys remain disabled while Teku retries. "
-            + "Reason: {}",
-        String.join(", ", publicKeys),
-        reason);
-  }
-
-  public void doppelgangerDetectionResumed(final Set<String> publicKeys) {
-    log.info(
-        "Beacon node is available. Resuming doppelganger detection for public keys {}.",
-        String.join(", ", publicKeys));
-  }
-
-  public void doppelgangerDetectionEnd(
-      final Set<String> publicKeys, final Map<UInt64, String> doppelgangersInfo) {
-    log.info(
-        "Doppelganger detection check finished. Stopping doppelganger detection for public keys {}.",
-        String.join(", ", publicKeys));
-    if (doppelgangersInfo.isEmpty()) {
-      log.info("No validators doppelganger detected.");
-    } else {
-      validatorsDoppelgangersDetected(doppelgangersInfo);
-    }
-  }
-
-  public void doppelgangerCheck(final UInt64 epoch, final Set<String> publicKeys) {
-    log.info(
-        "Performing doppelganger check at epoch {} for public keys {} ",
-        epoch,
-        formatValidatorKeys(publicKeys));
-  }
-
-  public void validatorsDoppelgangersDetected(final Map<UInt64, String> doppelgangersInfo) {
-    String doppelgangersLogInfo =
-        doppelgangersInfo.entrySet().stream()
-            .map(
-                doppelgangerInfo ->
-                    StringUtils.isBlank(doppelgangerInfo.getValue())
-                        ? String.format("Index: %s", doppelgangerInfo.getKey())
-                        : String.format(
-                            "Index: %s, Public key: %s",
-                            doppelgangerInfo.getKey(), doppelgangerInfo.getValue()))
-            .collect(Collectors.joining("\n", "\n", "\n"));
-    log.fatal(
-        "Detected {} validators doppelganger: {}", doppelgangersInfo.size(), doppelgangersLogInfo);
-  }
-
-  public void doppelgangerDetectionAlert(final Set<String> doppelgangerPublicKeys) {
-    log.error(
-        "Detected {} active validators doppelganger. The following keys have been ignored: {}",
-        doppelgangerPublicKeys.size(),
-        String.join(", ", doppelgangerPublicKeys));
-  }
-
-  public void exitOnDoppelgangerDetected(final String keys) {
-    log.fatal("Validator doppelganger detected. Public keys: {}. Shutting down...", keys);
   }
 
   public void exitOnNoValidatorKeys() {
@@ -529,13 +464,5 @@ public class StatusLogger {
       final Level level, final String msg, final ColorConsolePrinter.Color color) {
     final boolean useColor = level.compareTo(Level.INFO) < 0;
     log.log(level, useColor ? print(msg, color) : msg);
-  }
-
-  private String formatValidatorKeys(final Set<String> keys) {
-    if (keys.isEmpty()) {
-      return "";
-    }
-    final String suffix = keys.size() > VALIDATOR_KEY_LIMIT ? "… (" + keys.size() + " total)" : "";
-    return keys.stream().limit(VALIDATOR_KEY_LIMIT).collect(Collectors.joining(", ", "", suffix));
   }
 }

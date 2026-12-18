@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
@@ -34,10 +35,10 @@ import tech.pegasys.teku.bls.keystore.KeyStoreValidationException;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
 import tech.pegasys.teku.data.SlashingProtectionImporter;
 import tech.pegasys.teku.data.SlashingProtectionIncrementalExporter;
-import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.signatures.Signer;
 import tech.pegasys.teku.validator.api.ValidatorTimingChannel;
 import tech.pegasys.teku.validator.client.doppelganger.DoppelgangerDetector;
+import tech.pegasys.teku.validator.client.doppelganger.DoppelgangerDetector.DetectionResult;
 import tech.pegasys.teku.validator.client.loader.ValidatorLoader;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.DeleteKeyResult;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.DeleteKeysResponse;
@@ -261,6 +262,7 @@ public class OwnedKeyManager implements KeyManager {
     boolean reloadRequired;
 
     if (maybeDoppelgangerDetector.isPresent()) {
+      final DoppelgangerDetector doppelgangerDetector = maybeDoppelgangerDetector.get();
       try {
         reloadRequired =
             importValidators(
@@ -271,16 +273,24 @@ public class OwnedKeyManager implements KeyManager {
                 importRequest,
                 false);
         if (reloadRequired) {
-          maybeDoppelgangerDetector
-              .get()
-              .performDoppelgangerDetection(filterImportedPubKeys(importResults))
+          doppelgangerDetector
+              .checkKeyManagerImport(filterImportedPubKeys(importResults))
               .thenAccept(
                   doppelgangers ->
                       handleValidatorsDoppelgangers(
-                          doppelgangerDetectionAction, importResults, importRequest, doppelgangers))
+                          doppelgangerDetector,
+                          doppelgangerDetectionAction,
+                          importResults,
+                          importRequest,
+                          doppelgangers))
               .exceptionally(
                   throwable -> {
-                    handleFailedLocalDoppelgangerCheck(importResults, importRequest, throwable);
+                    handleFailedLocalDoppelgangerCheck(
+                        doppelgangerDetector,
+                        doppelgangerDetectionAction,
+                        importResults,
+                        importRequest,
+                        throwable);
                     return null;
                   })
               .finishError(LOG);
@@ -302,27 +312,39 @@ public class OwnedKeyManager implements KeyManager {
   }
 
   private synchronized void handleValidatorsDoppelgangers(
+      final DoppelgangerDetector detector,
       final SlashingRiskAction doppelgangerDetectionAction,
       final List<LocalValidatorImportResult> importResults,
       final Object importRequest,
-      final Map<UInt64, BLSPublicKey> doppelgangers) {
+      final DetectionResult detection) {
     final List<BLSPublicKey> doppelgangerList =
-        takePendingDoppelgangers(pendingLocalImports, importResults, importRequest, doppelgangers);
+        takePendingDoppelgangers(
+            pendingLocalImports, importResults, importRequest, detection.detectedKeys());
     if (!doppelgangerList.isEmpty()) {
       doppelgangerDetectionAction.perform(doppelgangerList);
     }
     // if this throws, the failed detection handler deals with the keys that are still pending
-    importEligibleLocalValidators(importResults, importRequest, doppelgangerList);
+    importEligibleLocalValidators(
+        importResults,
+        importRequest,
+        doppelgangerList,
+        importRegistration(detector, doppelgangerDetectionAction, detection.clearedKeys()));
     validatorTimingChannel.onValidatorsAdded();
   }
 
   private synchronized void handleFailedLocalDoppelgangerCheck(
+      final DoppelgangerDetector doppelgangerDetector,
+      final SlashingRiskAction slashingRiskAction,
       final List<LocalValidatorImportResult> importResults,
       final Object importRequest,
       final Throwable throwable) {
     logFailedDoppelgangerCheck(filterImportedPubKeys(importResults), throwable);
     try {
-      loadLocalValidators(importResults, importRequest);
+      importEligibleLocalValidators(
+          importResults,
+          importRequest,
+          List.of(),
+          importRegistration(doppelgangerDetector, slashingRiskAction, Set.of()));
     } finally {
       // this is the last chance to activate keys from this request, so if a key failed to load
       // don't leave the ones after it pending forever
@@ -334,25 +356,11 @@ public class OwnedKeyManager implements KeyManager {
   private void logFailedDoppelgangerCheck(
       final Set<BLSPublicKey> importResults, final Throwable throwable) {
     LOG.error(
-        "Failed to perform doppelganger detection for public keys {}",
+        "Doppelganger detection: Could not complete the Key Manager import check or load all imported keys: {}. Keys saved without clearance will not perform duties.",
         importResults.stream()
             .map(BLSPublicKey::toAbbreviatedString)
             .collect(Collectors.joining(", ")),
         throwable);
-  }
-
-  private void loadLocalValidators(
-      final List<LocalValidatorImportResult> importResults, final Object importRequest) {
-    importResults.stream()
-        .filter(
-            validatorImportResult ->
-                validatorImportResult
-                        .getPostKeyResult()
-                        .getImportStatus()
-                        .equals(ImportStatus.IMPORTED)
-                    && validatorImportResult.getKeyStoreData().isPresent()
-                    && validatorImportResult.getPublicKey().isPresent())
-        .forEach(importResult -> importEligibleValidator(importResult, importRequest));
   }
 
   private void reportValidatorImport(
@@ -434,13 +442,13 @@ public class OwnedKeyManager implements KeyManager {
       final Map<BLSPublicKey, Object> pendingImports,
       final List<? extends ValidatorImportResult> importResults,
       final Object importRequest,
-      final Map<UInt64, BLSPublicKey> doppelgangers) {
+      final Set<BLSPublicKey> detectedKeys) {
     return importResults.stream()
         .filter(
             importResult ->
                 isImported(importResult)
                     && importResult.getPublicKey().isPresent()
-                    && doppelgangers.containsValue(importResult.getPublicKey().get()))
+                    && detectedKeys.contains(importResult.getPublicKey().get()))
         .filter(importResult -> takePending(pendingImports, importResult, importRequest))
         .map(importResult -> importResult.getPublicKey().get())
         .toList();
@@ -475,28 +483,8 @@ public class OwnedKeyManager implements KeyManager {
   private Set<BLSPublicKey> filterImportedPubKeys(
       final List<? extends ValidatorImportResult> validatorImportResults) {
     return validatorImportResults.stream()
-        .filter(
-            validatorImportResult ->
-                validatorImportResult
-                        .getPostKeyResult()
-                        .getImportStatus()
-                        .equals(ImportStatus.IMPORTED)
-                    && validatorImportResult.getPublicKey().isPresent())
-        .map(validatorImportResult -> validatorImportResult.getPublicKey().get())
-        .collect(Collectors.toSet());
-  }
-
-  private Set<BLSPublicKey> filterExternallyImportedPubKeys(
-      final List<ExternalValidatorImportResult> externalValidatorImportResults) {
-    return externalValidatorImportResults.stream()
-        .filter(
-            externalValidatorImportResult ->
-                externalValidatorImportResult.getPublicKey().isPresent()
-                    && externalValidatorImportResult
-                        .getPostKeyResult()
-                        .getImportStatus()
-                        .equals(ImportStatus.IMPORTED))
-        .map(externalValidatorImportResult -> externalValidatorImportResult.getPublicKey().get())
+        .filter(this::isImported)
+        .flatMap(importResult -> importResult.getPublicKey().stream())
         .collect(Collectors.toSet());
   }
 
@@ -510,6 +498,7 @@ public class OwnedKeyManager implements KeyManager {
     boolean reloadRequired = false;
 
     if (maybeDoppelgangerDetector.isPresent()) {
+      final DoppelgangerDetector doppelgangerDetector = maybeDoppelgangerDetector.orElseThrow();
       for (ExternalValidator externalValidator : validators) {
         if (isPendingImport(externalValidator.getPublicKey())) {
           importResults.add(
@@ -538,16 +527,24 @@ public class OwnedKeyManager implements KeyManager {
       }
       if (reloadRequired) {
         try {
-          maybeDoppelgangerDetector
-              .get()
-              .performDoppelgangerDetection(filterExternallyImportedPubKeys(importResults))
+          doppelgangerDetector
+              .checkKeyManagerImport(filterImportedPubKeys(importResults))
               .thenAccept(
                   doppelgangers ->
                       handleExternalValidatorDoppelgangers(
-                          doppelgangerDetectionAction, importResults, importRequest, doppelgangers))
+                          doppelgangerDetector,
+                          doppelgangerDetectionAction,
+                          importResults,
+                          importRequest,
+                          doppelgangers))
               .exceptionally(
                   throwable -> {
-                    handleFailedExternalDoppelgangerCheck(importResults, importRequest, throwable);
+                    handleFailedExternalDoppelgangerCheck(
+                        doppelgangerDetector,
+                        doppelgangerDetectionAction,
+                        importResults,
+                        importRequest,
+                        throwable);
                     return null;
                   })
               .finishStackTrace();
@@ -584,28 +581,36 @@ public class OwnedKeyManager implements KeyManager {
   }
 
   private synchronized void handleExternalValidatorDoppelgangers(
+      final DoppelgangerDetector detector,
       final SlashingRiskAction doppelgangerDetectionAction,
       final List<ExternalValidatorImportResult> importResults,
       final Object importRequest,
-      final Map<UInt64, BLSPublicKey> doppelgangers) {
+      final DetectionResult detection) {
     final List<BLSPublicKey> doppelgangerList =
         takePendingDoppelgangers(
-            pendingExternalImports, importResults, importRequest, doppelgangers);
+            pendingExternalImports, importResults, importRequest, detection.detectedKeys());
     if (!doppelgangerList.isEmpty()) {
       doppelgangerDetectionAction.perform(doppelgangerList);
     }
     // if this throws, the failed detection handler deals with the keys that are still pending
-    importEligibleExternalValidators(importResults, importRequest, doppelgangerList);
+    importEligibleExternalValidators(
+        importResults,
+        importRequest,
+        doppelgangerList,
+        importRegistration(detector, doppelgangerDetectionAction, detection.clearedKeys()));
     validatorTimingChannel.onValidatorsAdded();
   }
 
   private synchronized void handleFailedExternalDoppelgangerCheck(
+      final DoppelgangerDetector detector,
+      final SlashingRiskAction action,
       final List<ExternalValidatorImportResult> importResults,
       final Object importRequest,
       final Throwable throwable) {
     logFailedDoppelgangerCheck(filterImportedPubKeys(importResults), throwable);
     try {
-      loadExternalValidators(importResults, importRequest);
+      importEligibleExternalValidators(
+          importResults, importRequest, List.of(), importRegistration(detector, action, Set.of()));
     } finally {
       // this is the last chance to activate keys from this request, so if a key failed to load
       // don't leave the ones after it pending forever
@@ -617,75 +622,75 @@ public class OwnedKeyManager implements KeyManager {
   private void importEligibleLocalValidators(
       final List<LocalValidatorImportResult> importResults,
       final Object importRequest,
-      final List<BLSPublicKey> doppelgangerList) {
+      final List<BLSPublicKey> doppelgangerList,
+      final BiConsumer<BLSPublicKey, Supplier<ValidatorImportResult>> register) {
     importResults.stream()
-        .filter(
-            validatorImportResult ->
-                isValidatorNotDoppelganger(doppelgangerList, validatorImportResult))
-        .forEach(importResult -> importEligibleValidator(importResult, importRequest));
+        .filter(importResult -> importResult.getKeyStoreData().isPresent())
+        .filter(importResult -> isEligibleImport(importResult, doppelgangerList))
+        .forEach(importResult -> importEligibleValidator(importResult, importRequest, register));
   }
 
   private void importEligibleValidator(
-      final LocalValidatorImportResult validatorImportResult, final Object importRequest) {
+      final LocalValidatorImportResult validatorImportResult,
+      final Object importRequest,
+      final BiConsumer<BLSPublicKey, Supplier<ValidatorImportResult>> register) {
     // only activate keys still pending, a delete request may have cancelled the import
     if (!takePending(pendingLocalImports, validatorImportResult, importRequest)) {
       return;
     }
-    final ValidatorImportResult importResult =
-        validatorLoader.addValidator(
-            validatorImportResult.getKeyStoreData().get(),
-            validatorImportResult.getPassword(),
-            validatorImportResult.getPublicKey().get());
-    reportValidatorImport(importResult, validatorImportResult.getPublicKey());
+    final BLSPublicKey key = validatorImportResult.getPublicKey().orElseThrow();
+    register.accept(
+        key,
+        () ->
+            validatorLoader.addValidator(
+                validatorImportResult.getKeyStoreData().orElseThrow(),
+                validatorImportResult.getPassword(),
+                key));
   }
 
-  private boolean isValidatorNotDoppelganger(
-      final List<BLSPublicKey> doppelgangerList,
-      final LocalValidatorImportResult validatorImportResult) {
-    return validatorImportResult.getKeyStoreData().isPresent()
-        && !doppelgangerList.contains(validatorImportResult.getPublicKey().get())
-        && validatorImportResult.getPostKeyResult().getImportStatus().equals(ImportStatus.IMPORTED)
-        && validatorImportResult.getPublicKey().isPresent();
+  private boolean isEligibleImport(
+      final ValidatorImportResult importResult, final List<BLSPublicKey> doppelgangerList) {
+    return isImported(importResult)
+        && importResult.getPublicKey().filter(key -> !doppelgangerList.contains(key)).isPresent();
   }
 
   private void importEligibleExternalValidators(
       final List<ExternalValidatorImportResult> importResults,
       final Object importRequest,
-      final List<BLSPublicKey> doppelgangerList) {
+      final List<BLSPublicKey> doppelgangerList,
+      final BiConsumer<BLSPublicKey, Supplier<ValidatorImportResult>> register) {
     importResults.stream()
-        .filter(
-            validatorImportResult ->
-                validatorImportResult.getPublicKey().isPresent()
-                    && !doppelgangerList.contains(validatorImportResult.getPublicKey().get())
-                    && validatorImportResult
-                        .getPostKeyResult()
-                        .getImportStatus()
-                        .equals(ImportStatus.IMPORTED))
-        .forEach(importResult -> importEligibleExternalValidator(importResult, importRequest));
-  }
-
-  private void loadExternalValidators(
-      final List<ExternalValidatorImportResult> importResults, final Object importRequest) {
-    importResults.stream()
-        .filter(
-            validatorImportResult ->
-                validatorImportResult
-                        .getPostKeyResult()
-                        .getImportStatus()
-                        .equals(ImportStatus.IMPORTED)
-                    && validatorImportResult.getPublicKey().isPresent())
-        .forEach(importResult -> importEligibleExternalValidator(importResult, importRequest));
+        .filter(importResult -> isEligibleImport(importResult, doppelgangerList))
+        .forEach(
+            importResult -> importEligibleExternalValidator(importResult, importRequest, register));
   }
 
   private void importEligibleExternalValidator(
-      final ExternalValidatorImportResult validatorImportResult, final Object importRequest) {
+      final ExternalValidatorImportResult validatorImportResult,
+      final Object importRequest,
+      final BiConsumer<BLSPublicKey, Supplier<ValidatorImportResult>> register) {
     // only activate keys still pending, a delete request may have cancelled the import
     if (!takePending(pendingExternalImports, validatorImportResult, importRequest)) {
       return;
     }
-    final ValidatorImportResult importResult =
-        validatorLoader.addExternalValidator(
-            validatorImportResult.getSignerUrl(), validatorImportResult.getPublicKey().get());
-    reportValidatorImport(importResult, validatorImportResult.getPublicKey());
+    final BLSPublicKey key = validatorImportResult.getPublicKey().orElseThrow();
+    register.accept(
+        key, () -> validatorLoader.addExternalValidator(validatorImportResult.getSignerUrl(), key));
+  }
+
+  private BiConsumer<BLSPublicKey, Supplier<ValidatorImportResult>> importRegistration(
+      final DoppelgangerDetector detector,
+      final SlashingRiskAction action,
+      final Set<BLSPublicKey> cleared) {
+    return (key, addValidator) ->
+        detector.addImportedValidator(
+            key,
+            action,
+            cleared.contains(key),
+            () -> {
+              final ValidatorImportResult result = addValidator.get();
+              reportValidatorImport(result, Optional.of(key));
+              return isImported(result) ? getValidatorByPublicKey(key) : Optional.empty();
+            });
   }
 }

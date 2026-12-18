@@ -34,6 +34,7 @@ import org.hyperledger.besu.plugin.services.metrics.Counter;
 import org.hyperledger.besu.plugin.services.metrics.LabelledMetric;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
+import tech.pegasys.teku.infrastructure.async.Cancellable;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
 import tech.pegasys.teku.infrastructure.exceptions.ExceptionUtil;
@@ -94,7 +95,7 @@ public class ValidatorClientService extends Service {
 
   private static final Logger LOG = LogManager.getLogger();
   private static final Duration DOPPELGANGER_DETECTOR_CHECK_DELAY = Duration.ofSeconds(12);
-  private static final int DOPPELGANGER_DETECTOR_MAX_EPOCHS = 2;
+  private static final int DOPPELGANGER_DETECTOR_OBSERVATION_EPOCHS = 2;
   private static final int MIN_SIZE_TO_SCHEDULE_ATTESTATION_DUTIES_IN_BATCHES = 1000;
   private final EventChannels eventChannels;
   private final ValidatorLoader validatorLoader;
@@ -106,12 +107,12 @@ public class ValidatorClientService extends Service {
   private final ValidatorStatusProvider validatorStatusProvider;
   private ValidatorIndexProvider validatorIndexProvider;
   private Optional<DoppelgangerDetector> maybeDoppelgangerDetector = Optional.empty();
+  private Optional<Cancellable> doppelgangerWatch = Optional.empty();
   private final SlashingRiskAction doppelgangerDetectionAction;
 
   private final Optional<SlashingRiskAction> maybeValidatorSlashedAction;
   private Optional<RestApi> maybeValidatorRestApi = Optional.empty();
   private final Optional<BeaconProposerPreparer> beaconProposerPreparer;
-  private final Optional<ValidatorRegistrator> validatorRegistrator;
 
   private final Optional<ProposerConfigManager> proposerConfigManager;
   private final SafeFuture<Void> initializationComplete = new SafeFuture<>();
@@ -126,7 +127,6 @@ public class ValidatorClientService extends Service {
       final ValidatorStatusProvider validatorStatusProvider,
       final Optional<ProposerConfigManager> proposerConfigManager,
       final Optional<BeaconProposerPreparer> beaconProposerPreparer,
-      final Optional<ValidatorRegistrator> validatorRegistrator,
       final Spec spec,
       final MetricsSystem metricsSystem,
       final SlashingRiskAction doppelgangerDetectionAction,
@@ -139,7 +139,6 @@ public class ValidatorClientService extends Service {
     this.validatorStatusProvider = validatorStatusProvider;
     this.proposerConfigManager = proposerConfigManager;
     this.beaconProposerPreparer = beaconProposerPreparer;
-    this.validatorRegistrator = validatorRegistrator;
     this.spec = spec;
     this.metricsSystem = metricsSystem;
     this.doppelgangerDetectionAction = doppelgangerDetectionAction;
@@ -196,8 +195,7 @@ public class ValidatorClientService extends Service {
     validatorStatusProvider.subscribeValidatorStatusesUpdates(
         eventChannels.getPublisher(ValidatorTimingChannel.class)::onUpdatedValidatorStatuses);
     final Optional<ProposerConfigManager> proposerConfigManager;
-    Optional<BeaconProposerPreparer> beaconProposerPreparer = Optional.empty();
-    Optional<ValidatorRegistrator> maybeValidatorRegistrator = Optional.empty();
+    final Optional<BeaconProposerPreparer> beaconProposerPreparer;
     if (config.getSpec().isMilestoneSupported(SpecMilestone.BELLATRIX)) {
 
       final ProposerConfigProvider proposerConfigProvider =
@@ -226,19 +224,9 @@ public class ValidatorClientService extends Service {
                   Optional.empty(),
                   proposerConfigManager.get(),
                   config.getSpec()));
-      final ValidatorRegistrator validatorRegistrator =
-          new ValidatorRegistrator(
-              config.getSpec(),
-              validatorLoader.getOwnedValidators(),
-              proposerConfigManager.get(),
-              new SignedValidatorRegistrationFactory(
-                  proposerConfigManager.get(), services.getTimeProvider()),
-              validatorApiChannel,
-              validatorConfig.getBuilderRegistrationSendingBatchSize(),
-              asyncRunner);
-      maybeValidatorRegistrator = Optional.of(validatorRegistrator);
     } else {
       proposerConfigManager = Optional.empty();
+      beaconProposerPreparer = Optional.empty();
     }
 
     final ValidatorClientService validatorClientService =
@@ -250,7 +238,6 @@ public class ValidatorClientService extends Service {
             validatorStatusProvider,
             proposerConfigManager,
             beaconProposerPreparer,
-            maybeValidatorRegistrator,
             config.getSpec(),
             metricsSystem,
             doppelgangerDetectionAction,
@@ -350,7 +337,7 @@ public class ValidatorClientService extends Service {
             timeProvider,
             genesisDataProvider,
             DOPPELGANGER_DETECTOR_CHECK_DELAY,
-            DOPPELGANGER_DETECTOR_MAX_EPOCHS);
+            DOPPELGANGER_DETECTOR_OBSERVATION_EPOCHS);
     maybeDoppelgangerDetector = Optional.of(doppelgangerDetector);
   }
 
@@ -455,10 +442,10 @@ public class ValidatorClientService extends Service {
   private void initializeValidators(
       final ValidatorApiChannel validatorApiChannel, final AsyncRunner asyncRunner) {
     validatorLoader.loadValidators();
-    final OwnedValidators validators = validatorLoader.getOwnedValidators();
+    final OwnedValidators loadedValidators = validatorLoader.getOwnedValidators();
     this.validatorIndexProvider =
         new ValidatorIndexProvider(
-            validators,
+            loadedValidators,
             validatorApiChannel,
             asyncRunner,
             eventChannels.getPublisher(ValidatorTimingChannel.class));
@@ -469,7 +456,18 @@ public class ValidatorClientService extends Service {
       final ValidatorApiChannel validatorApiChannel,
       final AsyncRunner asyncRunner) {
     validatorTimingChannels.add(validatorStatusProvider);
-    final OwnedValidators validators = validatorLoader.getOwnedValidators();
+    final OwnedValidators loadedValidators = validatorLoader.getOwnedValidators();
+    final OwnedValidators dutyEligibleValidators =
+        maybeDoppelgangerDetector
+            .map(detector -> loadedValidators.filteredView(detector::isCleared))
+            .orElse(loadedValidators);
+    maybeDoppelgangerDetector.ifPresent(
+        detector ->
+            metricsSystem.createIntegerGauge(
+                TekuMetricCategory.VALIDATOR,
+                "doppelganger_pending_validator_count",
+                "Number of loaded validators waiting to clear doppelganger detection",
+                () -> detector.getPendingValidatorCount(loadedValidators)));
     final BlockContainerSigner blockContainerSigner = new MilestoneBasedBlockContainerSigner(spec);
     final ValidatorDutyMetrics validatorDutyMetrics = ValidatorDutyMetrics.create(metricsSystem);
     final BuilderConfigProvider builderConfigProvider;
@@ -513,7 +511,7 @@ public class ValidatorClientService extends Service {
             spec,
             forkProvider,
             scheduledAttestationDutiesFactory,
-            validators,
+            dutyEligibleValidators,
             beaconCommitteeSubscriptions,
             validatorApiChannel,
             dvtSelectionsEndpointEnabled);
@@ -522,7 +520,7 @@ public class ValidatorClientService extends Service {
             spec,
             forkProvider,
             scheduledAttestationDutiesFactory,
-            validators,
+            dutyEligibleValidators,
             beaconCommitteeSubscriptions,
             asyncRunner);
     validatorTimingChannels.add(attestationDutyBatchSchedulingStrategy);
@@ -534,7 +532,7 @@ public class ValidatorClientService extends Service {
             asyncRunner,
             timeProvider,
             new AttestationDutyLoader(
-                validators,
+                dutyEligibleValidators,
                 validatorIndexProvider,
                 validatorApiChannel,
                 new AttestationDutySchedulingStrategySelector(
@@ -553,7 +551,7 @@ public class ValidatorClientService extends Service {
                         blockDutyFactory,
                         dependentRoot,
                         validatorDutyMetrics::performDutyWithMetrics),
-                validators,
+                dutyEligibleValidators,
                 validatorIndexProvider,
                 eventChannels.getPublisher(ValidatorTimingChannel.class)));
     validatorTimingChannels.add(new BlockDutyScheduler(metricsSystem, blockDutyLoader, spec));
@@ -569,7 +567,7 @@ public class ValidatorClientService extends Service {
               asyncRunner,
               timeProvider,
               new SyncCommitteeDutyLoader(
-                  validators,
+                  dutyEligibleValidators,
                   validatorIndexProvider,
                   spec,
                   validatorApiChannel,
@@ -590,7 +588,16 @@ public class ValidatorClientService extends Service {
             preparer.initialize(Optional.of(validatorIndexProvider));
             validatorTimingChannels.add(preparer);
           });
-      validatorRegistrator.ifPresent(validatorTimingChannels::add);
+      final ProposerConfigManager registrationConfig = proposerConfigManager.orElseThrow();
+      validatorTimingChannels.add(
+          new ValidatorRegistrator(
+              spec,
+              dutyEligibleValidators,
+              registrationConfig,
+              new SignedValidatorRegistrationFactory(registrationConfig, timeProvider),
+              validatorApiChannel,
+              config.getValidatorConfig().getBuilderRegistrationSendingBatchSize(),
+              asyncRunner));
     }
 
     if (spec.isMilestoneSupported(SpecMilestone.GLOAS)) {
@@ -612,13 +619,13 @@ public class ValidatorClientService extends Service {
                           payloadAttestationDutyFactory,
                           dependentRoot,
                           validatorDutyMetrics::performDutyWithMetrics),
-                  validators,
+                  dutyEligibleValidators,
                   validatorIndexProvider));
       validatorTimingChannels.add(
           new PayloadTimelinessCommitteeDutyScheduler(metricsSystem, payloadDutyLoader, spec));
       final ProposerPreferencesPublisher proposerPreferencesPublisher =
           new ProposerPreferencesPublisher(
-              validators,
+              dutyEligibleValidators,
               spec,
               validatorApiChannel,
               proposerConfigManager.orElseThrow(),
@@ -626,7 +633,7 @@ public class ValidatorClientService extends Service {
       validatorTimingChannels.add(proposerPreferencesPublisher);
       final BuilderPreferencesPublisher builderPreferencesPublisher =
           new BuilderPreferencesPublisher(
-              validators,
+              dutyEligibleValidators,
               spec,
               validatorApiChannel,
               proposerConfigManager.orElseThrow(),
@@ -634,10 +641,10 @@ public class ValidatorClientService extends Service {
       validatorTimingChannels.add(builderPreferencesPublisher);
     }
 
-    final ValidatorStatusLogger validatorStatusLogger = new ValidatorStatusLogger(validators);
+    final ValidatorStatusLogger validatorStatusLogger = new ValidatorStatusLogger(loadedValidators);
     validatorTimingChannels.add(validatorStatusLogger);
 
-    addValidatorCountMetric(metricsSystem, validators);
+    addValidatorCountMetric(metricsSystem, loadedValidators);
   }
 
   public static Path getSlashingProtectionPath(final DataDirLayout dataDirLayout) {
@@ -661,12 +668,12 @@ public class ValidatorClientService extends Service {
   }
 
   private static void addValidatorCountMetric(
-      final MetricsSystem metricsSystem, final OwnedValidators validators) {
+      final MetricsSystem metricsSystem, final OwnedValidators loadedValidators) {
     metricsSystem.createIntegerGauge(
         TekuMetricCategory.VALIDATOR,
         "local_validator_count",
-        "Current number of validators running in this validator client",
-        validators::getValidatorCount);
+        "Number of validators loaded in this validator client",
+        loadedValidators::getValidatorCount);
   }
 
   private static void addVersionMetric(final MetricsSystem metricsSystem) {
@@ -693,23 +700,6 @@ public class ValidatorClientService extends Service {
               maybeValidatorRestApi.ifPresent(restApi -> restApi.start().finishError(LOG));
               SystemSignalListener.registerReloadConfigListener(validatorLoader::loadValidators);
               validatorIndexProvider.lookupValidators();
-              return maybeDoppelgangerDetector
-                  .map(
-                      doppelgangerDetector ->
-                          doppelgangerDetector
-                              .performDoppelgangerDetection(
-                                  validatorLoader.getOwnedValidators().getPublicKeys())
-                              .thenAccept(
-                                  doppelgangerDetected -> {
-                                    if (!doppelgangerDetected.isEmpty()) {
-                                      doppelgangerDetectionAction.perform(
-                                          new ArrayList<>(doppelgangerDetected.values()));
-                                    }
-                                  }))
-                  .orElse(SafeFuture.COMPLETE);
-            })
-        .thenCompose(
-            __ -> {
               final ValidatorTimingActions validatorTimingActions =
                   new ValidatorTimingActions(
                       validatorIndexProvider,
@@ -718,6 +708,15 @@ public class ValidatorClientService extends Service {
                       metricsSystem,
                       maybeValidatorSlashedAction);
               eventChannels.subscribe(ValidatorTimingChannel.class, validatorTimingActions);
+              doppelgangerWatch =
+                  maybeDoppelgangerDetector.map(
+                      detector ->
+                          detector.watchLoadedValidators(
+                              validatorLoader.getOwnedValidators(),
+                              validatorIndexProvider::containsPublicKey,
+                              doppelgangerDetectionAction,
+                              eventChannels.getPublisher(ValidatorTimingChannel.class)
+                                  ::onValidatorsAdded));
               validatorStatusProvider.start().finishError(LOG);
               return beaconNodeApi.subscribeToEvents();
             });
@@ -725,6 +724,7 @@ public class ValidatorClientService extends Service {
 
   @Override
   protected SafeFuture<?> doStop() {
+    doppelgangerWatch.ifPresent(Cancellable::cancel);
     return SafeFuture.allOf(
         SafeFuture.fromRunnable(
             () -> maybeValidatorRestApi.ifPresent(restApi -> restApi.stop().finishError(LOG))),
