@@ -26,6 +26,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -69,6 +70,35 @@ public class RocksDbInstanceFactory {
       final Collection<KvStoreVariable<?>> variables,
       final Collection<Bytes> deletedVariables)
       throws DatabaseStorageException {
+    return create(
+        metricsSystem,
+        metricCategory,
+        configuration,
+        columns,
+        deletedColumns,
+        variables,
+        deletedVariables,
+        Set.of());
+  }
+
+  /**
+   * Opens a RocksDB instance.
+   *
+   * @param columnsWithoutBlobGarbageCollection static-data columns whose values are never deleted
+   *     or overwritten. When BlobDB is enabled they keep their values in blob files but skip blob
+   *     garbage collection, which would otherwise copy live values out of the oldest blob files at
+   *     every compaction that reaches them, without ever freeing any space.
+   */
+  public static KvStoreAccessor create(
+      final MetricsSystem metricsSystem,
+      final MetricCategory metricCategory,
+      final KvStoreConfiguration configuration,
+      final Collection<KvStoreColumn<?, ?>> columns,
+      final Collection<Bytes> deletedColumns,
+      final Collection<KvStoreVariable<?>> variables,
+      final Collection<Bytes> deletedVariables,
+      final Set<KvStoreColumn<?, ?>> columnsWithoutBlobGarbageCollection)
+      throws DatabaseStorageException {
     // Track resources that need to be closed
     checkArgument(
         Stream.concat(columns.stream().map(KvStoreColumn::getId), deletedColumns.stream())
@@ -98,7 +128,12 @@ public class RocksDbInstanceFactory {
 
     final ColumnFamilyDescriptors columnFamilyDescriptors =
         createColumnFamilyDescriptors(
-            configuration, columns, deletedColumns, columnFamilyOptions, resources);
+            configuration,
+            columns,
+            deletedColumns,
+            columnsWithoutBlobGarbageCollection,
+            columnFamilyOptions,
+            resources);
     final List<ColumnFamilyDescriptor> columnDescriptors =
         getExistingColumnIds(configuration).stream()
             .map(
@@ -201,6 +236,7 @@ public class RocksDbInstanceFactory {
       final KvStoreConfiguration configuration,
       final Collection<KvStoreColumn<?, ?>> columns,
       final Collection<Bytes> deletedColumns,
+      final Set<KvStoreColumn<?, ?>> columnsWithoutBlobGarbageCollection,
       final ColumnFamilyOptions columnFamilyOptions,
       final List<AutoCloseable> resources) {
 
@@ -214,16 +250,24 @@ public class RocksDbInstanceFactory {
           .setBlobCompressionType(CompressionType.LZ4_COMPRESSION)
           .setEnableBlobGarbageCollection(true);
     }
+    final ColumnFamilyOptions columnFamilyOptionsWithoutBlobGc =
+        new ColumnFamilyOptions(columnFamilyOptionsWithBlobDb)
+            .setEnableBlobGarbageCollection(false);
+    resources.add(columnFamilyOptionsWithoutBlobGc);
 
     final Map<Bytes, ColumnFamilyDescriptor> descriptorsById = new HashMap<>();
     final Map<KvStoreColumn<?, ?>, ColumnFamilyDescriptor> descriptorsByColumn = new HashMap<>();
     for (KvStoreColumn<?, ?> column : columns) {
+      final ColumnFamilyOptions options;
+      if (!column.containsStaticData()) {
+        options = columnFamilyOptions;
+      } else if (columnsWithoutBlobGarbageCollection.contains(column)) {
+        options = columnFamilyOptionsWithoutBlobGc;
+      } else {
+        options = columnFamilyOptionsWithBlobDb;
+      }
       final ColumnFamilyDescriptor descriptor =
-          new ColumnFamilyDescriptor(
-              column.getId().toArrayUnsafe(),
-              configuration.blobDbEnabled() && column.containsStaticData()
-                  ? columnFamilyOptionsWithBlobDb
-                  : columnFamilyOptions);
+          new ColumnFamilyDescriptor(column.getId().toArrayUnsafe(), options);
       descriptorsById.put(column.getId(), descriptor);
       descriptorsByColumn.put(column, descriptor);
     }
