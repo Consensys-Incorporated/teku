@@ -24,6 +24,8 @@ that were fixed on master after slipping past review.
   `infrastructure:*` signatures (Web3Signer depends on them).
 - A refactor that silently drops a check, fallback, eviction, metric or call.
 - A new behaviour or bug fix with no test, or a test that would still pass without the change.
+- A build or CI supply-chain risk: a mutable dependency version, an unpinned GitHub Action, or a
+  change that could publish unsigned artifacts.
 
 Everything else is **Nit** at most. Report at most **5 nits** per review, and none on a re-review
 unless the new commits introduced them.
@@ -33,19 +35,25 @@ findings never block; suggest a follow-up issue instead.
 
 ## Do not report
 
-- Anything CI already enforces. Errorprone runs with `-Werror` and the Consensys checks, so
-  missing `final` on parameters and fields, missing braces, wildcard imports, fully qualified
-  names and unused code already fail the build. Spotless handles formatting and license headers,
+- Anything CI already enforces. Errorprone runs with `-Werror` and the Consensys checks on main,
+  test, integration-test and testFixtures sources, so missing `final` on parameters and fields,
+  missing braces, wildcard imports, fully qualified names and unused code already fail the build
+  there (not in `src/jmh`, where errorprone is disabled). Spotless handles formatting and license headers,
   codespell handles typos, `scripts/testcheck.sh` handles test locations, and CodeQL runs
   separately.
-- Lines the PR did not change, including code that arrived through a merge of master.
+- Problems on unchanged lines that are unrelated to the change, including code that arrived
+  through a merge of master. Unchanged lines that the change breaks or newly exposes (for example
+  callers of a shared method whose behaviour changed) are in scope.
 - Sites marked `TODO`, `TODO-GLOAS` (or another `TODO-<FORK>`) with a linked issue, and work the
   PR description defers to a follow-up or a later PR in a stacked series. Read the description
   and the linked roadmap issue before flagging something a later step finishes.
-- Defensive `null` checks. Teku code is non-null by default; `Optional` marks absence.
-- Overflow or size limits at values no real network can reach (for example 2^31-bit bitlists or
-  config values in the hundreds of millions), and edge cases that only happen at genesis/slot 0
-  when nobody proposes slot 0.
+- Requests for extra `null` guards on Teku's own values. Teku code is non-null by default;
+  `Optional` marks absence. Missing handling of nulls that JDK, RocksDB or other library APIs are
+  documented to return is still in scope.
+- Overflow or size limits at values that only come from local config or protocol constants and
+  that no real network uses (for example config values in the hundreds of millions), and edge
+  cases that only happen at genesis/slot 0 when nobody proposes slot 0. This never covers values
+  a peer or API caller controls: a peer can send any value on purpose.
 - Micro-optimisations without a measurement, or that make the code harder to read. Maintainers
   pick readability unless there is a JMH/JFR number or a mainnet-scale estimate.
 - Restructuring code away from the shape of the spec. Mirroring the spec's helper structure and
@@ -103,7 +111,10 @@ Every finding states why it matters (what breaks, for whom), not only what to ch
   async work. Use `ConcurrentHashMap.compute` and friends.
 - Reordering checks must not change outcomes. Cheap checks (subnet, committee, slot window, rate
   limit) run before expensive ones (state regeneration, DB reads, BLS).
-- Time checks use the store clock (`store.getTimeInMillis()`), not `TimeProvider`.
+- Gossip and slot-window validation checks use the store clock (`store.getTimeInMillis()`), not
+  `TimeProvider`. Proposer timeliness and reorg checks (`isProposingOnTime`, `getProposerHead`,
+  `shouldOverrideForkChoiceUpdate`) take live wall-clock time on purpose, because the store can
+  still be in the head slot after the live proposal deadline.
 - Keep the `/* [REJECT] ... */` / `[IGNORE]` spec text above each validation check.
 - When a changed spec function has an entry in `specrefs/`, its `sources` must still point at the
   implementation.
@@ -283,4 +294,5 @@ These areas had the most fix commits after review. Read changes here with extra 
 `ValidatorApiHandler`, `P2POptions` and slashing protection.
 
 For changes only under `.github/`, `scripts/`, `specrefs/`, docs, and test fixtures, report only
-near-certain Important findings.
+near-certain Important findings. Build and CI supply-chain risks are Important, so they are still
+reported there.
