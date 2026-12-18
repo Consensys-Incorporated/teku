@@ -17,7 +17,8 @@ import static com.google.common.base.Preconditions.checkArgument;
 
 import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
-import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema2;
+import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema5;
+import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt16;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchemas;
 import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszByteVectorSchema;
@@ -26,7 +27,8 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequestSchema;
 
 public class ValidatorPqRegistrationSchema
-    extends ContainerSchema2<ValidatorPqRegistration, SszUInt64, SszByteVector> {
+    extends ContainerSchema5<
+        ValidatorPqRegistration, SszUInt64, SszByteVector, SszUInt64, SszUInt16, SszUInt64> {
 
   public ValidatorPqRegistrationSchema() {
     super(
@@ -34,15 +36,24 @@ public class ValidatorPqRegistrationSchema
         namedSchema("validator_index", SszPrimitiveSchemas.UINT64_SCHEMA),
         namedSchema(
             "pq_data",
-            SszByteVectorSchema.create(ValidatorPqRegistrationRequestSchema.PQ_DATA_SIZE)));
+            SszByteVectorSchema.create(ValidatorPqRegistrationRequestSchema.PQ_DATA_SIZE)),
+        namedSchema("target_index", SszPrimitiveSchemas.UINT64_SCHEMA),
+        namedSchema("sweep_threshold", SszPrimitiveSchemas.UINT16_SCHEMA),
+        namedSchema("slot", SszPrimitiveSchemas.UINT64_SCHEMA));
   }
 
-  public ValidatorPqRegistration create(final UInt64 validatorIndex, final Bytes pqData) {
+  public ValidatorPqRegistration create(
+      final UInt64 validatorIndex,
+      final Bytes pqData,
+      final UInt64 targetIndex,
+      final int sweepThreshold,
+      final UInt64 slot) {
     checkArgument(
         pqData.size() == ValidatorPqRegistrationRequestSchema.PQ_DATA_SIZE,
         "pq_data must be %s bytes",
         ValidatorPqRegistrationRequestSchema.PQ_DATA_SIZE);
-    return new ValidatorPqRegistration(this, validatorIndex, pqData);
+    return new ValidatorPqRegistration(
+        this, validatorIndex, pqData, targetIndex, sweepThreshold, slot);
   }
 
   @Override

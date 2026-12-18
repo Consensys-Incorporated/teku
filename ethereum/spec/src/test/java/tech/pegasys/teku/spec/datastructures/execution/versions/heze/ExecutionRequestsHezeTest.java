@@ -49,18 +49,19 @@ class ExecutionRequestsHezeTest {
           .create(
               new Bytes20(Bytes.repeat((byte) 0x11, 20)),
               dataStructureUtil.randomPublicKey(),
-              Bytes.repeat((byte) 0x22, 72));
+              Bytes.repeat((byte) 0x22, 80),
+              0xFEDC);
   private final BuilderPqRegistrationRequest builderRequest =
       schemaDefinitions
           .getBuilderPqRegistrationRequestSchema()
           .create(
               new Bytes20(Bytes.repeat((byte) 0x33, 20)),
               dataStructureUtil.randomPublicKey(),
-              Bytes.repeat((byte) 0x44, 36));
+              Bytes.repeat((byte) 0x44, 40));
 
   @Test
-  void validatorMaterialMustBeExactly72Bytes() {
-    for (final int size : List.of(64, 71, 73)) {
+  void validatorMaterialMustBeExactly80Bytes() {
+    for (final int size : List.of(72, 79, 81)) {
       assertThatThrownBy(
               () ->
                   schemaDefinitions
@@ -68,14 +69,15 @@ class ExecutionRequestsHezeTest {
                       .create(
                           dataStructureUtil.randomEth1Address(),
                           dataStructureUtil.randomPublicKey(),
-                          Bytes.repeat((byte) 1, size)))
+                          Bytes.repeat((byte) 1, size),
+                          0))
           .isInstanceOf(IllegalArgumentException.class);
     }
   }
 
   @Test
-  void builderMaterialMustBeExactly36Bytes() {
-    for (final int size : List.of(32, 35, 37)) {
+  void builderMaterialMustBeExactly40Bytes() {
+    for (final int size : List.of(36, 39, 41)) {
       assertThatThrownBy(
               () ->
                   schemaDefinitions
@@ -140,9 +142,10 @@ class ExecutionRequestsHezeTest {
 
   @Test
   void requestSszSizesMatchPredeployRecords() {
-    // Validator predeploy returns 140-byte records, builder predeploy 104-byte records.
-    assertThat(validatorRequest.sszSerialize().size()).isEqualTo(140);
-    assertThat(builderRequest.sszSerialize().size()).isEqualTo(104);
+    final Bytes serializedValidatorRequest = validatorRequest.sszSerialize();
+    assertThat(serializedValidatorRequest.size()).isEqualTo(150);
+    assertThat(serializedValidatorRequest.slice(148)).isEqualTo(Bytes.of(0xDC, 0xFE));
+    assertThat(builderRequest.sszSerialize().size()).isEqualTo(108);
   }
 
   @Test

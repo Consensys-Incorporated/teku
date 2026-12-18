@@ -109,7 +109,8 @@ class ExecutionPayloadBlockHashCalculatorTest {
                             .create(
                                 data.randomEth1Address(),
                                 data.randomPublicKey(),
-                                data.randomBytes(72))))
+                                data.randomBytes(80),
+                                0)))
             .build();
     final ExecutionRequests builderRequests =
         schemaDefinitions
@@ -123,7 +124,7 @@ class ExecutionPayloadBlockHashCalculatorTest {
                             .create(
                                 data.randomEth1Address(),
                                 data.randomPublicKey(),
-                                data.randomBytes(36))))
+                                data.randomBytes(40))))
             .build();
     final ExecutionPayload payload = createExecutionPayload(Bytes32.ZERO, Bytes32.ZERO);
     final Bytes32 originalHash =

@@ -235,7 +235,7 @@ class BeaconStateMutatorsHezeTest {
     final BuilderPqRegistration lastRegistration =
         schemaDefinitions
             .getBuilderPqRegistrationSchema()
-            .create(dataStructureUtil.randomPublicKey(), repeat(0x66, 36));
+            .create(dataStructureUtil.randomPublicKey(), repeat(0x66, 40), state.getSlot());
     update(
         s ->
             MutableBeaconStateHeze.required(s)
@@ -378,7 +378,7 @@ class BeaconStateMutatorsHezeTest {
             0,
             schemaDefinitions
                 .getBuilderPqRegistrationSchema()
-                .create(pubkey, Bytes.wrap(new byte[36])));
+                .create(pubkey, Bytes.wrap(new byte[40]), mutable.getSlot()));
 
     assertThat(caches.getBuilderPqRegistrationPositionCache().getPosition(mutable, pubkey))
         .isEmpty();
@@ -468,13 +468,14 @@ class BeaconStateMutatorsHezeTest {
   private ValidatorPqRegistration validatorRegistration(final int index, final int pqByte) {
     return schemaDefinitions
         .getValidatorPqRegistrationSchema()
-        .create(UInt64.valueOf(index), repeat(pqByte, 72));
+        .create(
+            UInt64.valueOf(index), repeat(pqByte, 80), UInt64.valueOf(index), 0, state.getSlot());
   }
 
   private BuilderPqRegistration builderRegistration(final int index, final int pqByte) {
     return schemaDefinitions
         .getBuilderPqRegistrationSchema()
-        .create(state.getBuilders().get(index).getPublicKey(), repeat(pqByte, 36));
+        .create(state.getBuilders().get(index).getPublicKey(), repeat(pqByte, 40), state.getSlot());
   }
 
   private static Bytes repeat(final int value, final int length) {

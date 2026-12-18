@@ -29,7 +29,7 @@ public class BuilderPqRegistrationRequestSchema
     extends ContainerSchema3<
         BuilderPqRegistrationRequest, SszByteVector, SszPublicKey, SszByteVector> {
 
-  public static final int PQ_DATA_SIZE = 36;
+  public static final int PQ_DATA_SIZE = 40;
 
   public BuilderPqRegistrationRequestSchema() {
     super(

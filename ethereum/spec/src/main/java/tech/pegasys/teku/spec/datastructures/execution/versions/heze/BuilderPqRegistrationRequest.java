@@ -21,7 +21,7 @@ import tech.pegasys.teku.infrastructure.ssz.containers.Container3;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 
-// https://eips.ethereum.org/EIPS/eip-8483 (builder variant: 36-byte XMSS public key)
+// https://eips.ethereum.org/EIPS/eip-8483
 public class BuilderPqRegistrationRequest
     extends Container3<BuilderPqRegistrationRequest, SszByteVector, SszPublicKey, SszByteVector> {
 
@@ -53,7 +53,7 @@ public class BuilderPqRegistrationRequest
     return getField1().getBLSPublicKey();
   }
 
-  /** The builder's 36-byte XMSS public key. */
+  /** The builder's 40-byte XMSS public key. */
   public Bytes getPqData() {
     return getField2().getBytes();
   }

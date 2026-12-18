@@ -168,11 +168,15 @@ class PqRegistrationPositionCacheTest {
             .getValidatorPqRegistrationSchema()
             .create(
                 UInt64.valueOf(7),
-                schemas.getValidatorPqRegistrationSchema().getDefault().getPqData());
+                schemas.getValidatorPqRegistrationSchema().getDefault().getPqData(),
+                UInt64.valueOf(7),
+                0,
+                UInt64.ZERO);
     final ValidatorPqRegistration secondValidator =
         schemas
             .getValidatorPqRegistrationSchema()
-            .create(UInt64.valueOf(3), firstValidator.getPqData());
+            .create(
+                UInt64.valueOf(3), firstValidator.getPqData(), UInt64.valueOf(3), 0, UInt64.ZERO);
     final BeaconStateHeze validatorState =
         BeaconStateHeze.required(
             empty.updated(
@@ -196,11 +200,11 @@ class PqRegistrationPositionCacheTest {
     final BuilderPqRegistration firstBuilder =
         schemas
             .getBuilderPqRegistrationSchema()
-            .create(dataStructureUtil.randomPublicKey(), Bytes.repeat((byte) 0, 36));
+            .create(dataStructureUtil.randomPublicKey(), Bytes.repeat((byte) 0, 40), UInt64.ZERO);
     final BuilderPqRegistration secondBuilder =
         schemas
             .getBuilderPqRegistrationSchema()
-            .create(dataStructureUtil.randomPublicKey(), Bytes.repeat((byte) 0, 36));
+            .create(dataStructureUtil.randomPublicKey(), Bytes.repeat((byte) 0, 40), UInt64.ZERO);
     final BeaconStateHeze builderState =
         BeaconStateHeze.required(
             empty.updated(
