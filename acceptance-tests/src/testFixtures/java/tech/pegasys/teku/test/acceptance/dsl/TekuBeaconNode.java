@@ -815,16 +815,17 @@ public class TekuBeaconNode extends TekuNode {
     return jsonNode.get("data");
   }
 
+  /** Empty when the block at the slot has no blobs, or the node does not have all of them. */
   public Optional<List<Blob>> getBlobsAtSlot(final UInt64 slot) throws IOException {
-    final Bytes result =
-        httpClient.getAsBytes(
+    final Optional<Bytes> maybeResult =
+        httpClient.getOptionalAsBytes(
             getRestApiUrl(),
             "/eth/v1/beacon/blobs/" + slot,
             Map.of("Accept", "application/octet-stream"));
-    if (result.isEmpty()) {
+    if (maybeResult.isEmpty() || maybeResult.get().isEmpty()) {
       return Optional.empty();
     } else {
-      return Optional.of(spec.deserializeBlobsInBlock(result, slot).asList());
+      return Optional.of(spec.deserializeBlobsInBlock(maybeResult.get(), slot).asList());
     }
   }
 

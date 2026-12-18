@@ -20,17 +20,10 @@ import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.datatypes.Address;
-import org.hyperledger.besu.datatypes.BlobGas;
 import org.hyperledger.besu.datatypes.GWei;
 import org.hyperledger.besu.datatypes.Hash;
-import org.hyperledger.besu.datatypes.LogsBloomFilter;
-import org.hyperledger.besu.datatypes.Wei;
-import org.hyperledger.besu.ethereum.core.BlockHeader;
-import org.hyperledger.besu.ethereum.core.BlockHeaderBuilder;
-import org.hyperledger.besu.ethereum.core.Difficulty;
 import org.hyperledger.besu.ethereum.core.Util;
 import org.hyperledger.besu.ethereum.mainnet.BodyValidation;
-import org.hyperledger.besu.ethereum.mainnet.MainnetBlockHeaderFunctions;
 import org.hyperledger.besu.ethereum.rlp.BytesValueRLPOutput;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
@@ -38,6 +31,9 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.capella.Withdraw
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionPayloadGloas;
 
 public class ExecutionPayloadBlockHashCalculator {
+
+  private static final UInt64 DIFFICULTY = UInt64.ZERO;
+  private static final Bytes NONCE = Bytes.wrap(new byte[8]);
 
   public static Bytes32 computeGloasBlockHash(
       final ExecutionPayloadEnvelope executionPayloadEnvelope,
@@ -49,44 +45,55 @@ public class ExecutionPayloadBlockHashCalculator {
         executionRequestsDataCodec);
   }
 
-  /** The envelope's builder index and beacon block root are not part of the block hash */
+  /**
+   * The envelope's builder index and beacon block root are not part of the block hash.
+   *
+   * <p>The header is RLP-encoded here field by field, as the spec does, and not through Besu's
+   * {@code BlockHeaderBuilder}, which does not accept a block number, gas limit or gas used of 2^63
+   * or more.
+   */
   public static Bytes32 computeGloasBlockHash(
       final ExecutionPayload executionPayload,
       final ExecutionRequests executionRequests,
       final Bytes32 parentBeaconBlockRoot,
       final ExecutionRequestsDataCodec executionRequestsDataCodec) {
     final ExecutionPayloadGloas payload = ExecutionPayloadGloas.required(executionPayload);
-    final BlockHeader blockHeader =
-        BlockHeaderBuilder.create()
-            .parentHash(Hash.wrap(payload.getParentHash()))
-            .ommersHash(Hash.EMPTY_LIST_HASH)
-            .coinbase(Address.wrap(payload.getFeeRecipient().getWrappedBytes()))
-            .stateRoot(Hash.wrap(payload.getStateRoot()))
-            .transactionsRoot(computeTransactionsRoot(payload))
-            .receiptsRoot(Hash.wrap(payload.getReceiptsRoot()))
-            .logsBloom(new LogsBloomFilter(payload.getLogsBloom()))
-            .difficulty(Difficulty.ZERO)
-            .number(toLong(payload.getBlockNumber()))
-            .gasLimit(toLong(payload.getGasLimit()))
-            .gasUsed(toLong(payload.getGasUsed()))
-            .timestamp(toLong(payload.getTimestamp()))
-            .extraData(payload.getExtraData())
-            .baseFee(Wei.of(payload.getBaseFeePerGas().toBigInteger()))
-            .prevRandao(payload.getPrevRandao())
-            .nonce(0L)
-            .withdrawalsRoot(computeWithdrawalsRoot(payload))
-            .blobGasUsed(toLong(payload.getBlobGasUsed()))
-            .excessBlobGas(BlobGas.of(payload.getExcessBlobGas().bigIntegerValue()))
-            .parentBeaconBlockRoot(parentBeaconBlockRoot)
-            .requestsHash(computeRequestsHash(executionRequestsDataCodec.encode(executionRequests)))
-            .balHash(BodyValidation.balHash(payload.getBlockAccessList().getBytes()))
-            .slotNumber(toLong(payload.getSlotNumber()))
-            .blockHeaderFunctions(new MainnetBlockHeaderFunctions())
-            .buildBlockHeader();
+    final BytesValueRLPOutput header = new BytesValueRLPOutput();
+    header.startList();
+    header.writeBytes(payload.getParentHash());
+    header.writeBytes(Hash.EMPTY_LIST_HASH.getBytes());
+    header.writeBytes(payload.getFeeRecipient().getWrappedBytes());
+    header.writeBytes(payload.getStateRoot());
+    header.writeBytes(computeTransactionsRoot(payload).getBytes());
+    header.writeBytes(payload.getReceiptsRoot());
+    header.writeBytes(payload.getLogsBloom());
+    writeScalar(header, DIFFICULTY);
+    writeScalar(header, payload.getBlockNumber());
+    writeScalar(header, payload.getGasLimit());
+    writeScalar(header, payload.getGasUsed());
+    writeScalar(header, payload.getTimestamp());
+    header.writeBytes(payload.getExtraData());
+    header.writeBytes(payload.getPrevRandao());
+    header.writeBytes(NONCE);
+    header.writeUInt256Scalar(payload.getBaseFeePerGas());
+    header.writeBytes(computeWithdrawalsRoot(payload).getBytes());
+    writeScalar(header, payload.getBlobGasUsed());
+    writeScalar(header, payload.getExcessBlobGas());
+    header.writeBytes(parentBeaconBlockRoot);
+    header.writeBytes(
+        computeRequestsHash(executionRequestsDataCodec.encode(executionRequests)).getBytes());
+    header.writeBytes(BodyValidation.balHash(payload.getBlockAccessList().getBytes()).getBytes());
+    writeScalar(header, payload.getSlotNumber());
+    header.endList();
+    return keccak256(header.encoded());
+  }
 
-    final BytesValueRLPOutput rlpOutput = new BytesValueRLPOutput();
-    blockHeader.writeTo(rlpOutput);
-    return keccak256(rlpOutput.encoded());
+  /**
+   * A uint64 as an RLP scalar: big-endian, unsigned, without leading zeros. {@code writeLongScalar}
+   * keeps all 64 bits of a long whose high bit is set.
+   */
+  private static void writeScalar(final BytesValueRLPOutput rlpOutput, final UInt64 value) {
+    rlpOutput.writeLongScalar(value.longValue());
   }
 
   private static Hash computeTransactionsRoot(final ExecutionPayloadGloas executionPayloadGloas) {
@@ -119,9 +126,5 @@ public class ExecutionPayloadBlockHashCalculator {
             .map(request -> sha256(request))
             .toArray(Bytes[]::new);
     return Hash.wrap(sha256(Bytes.concatenate(requestHashes)));
-  }
-
-  private static long toLong(final UInt64 value) {
-    return value.longValue();
   }
 }

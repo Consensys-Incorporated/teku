@@ -13,6 +13,8 @@
 
 package tech.pegasys.teku.reference.phase0.forkchoice;
 
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
+
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -117,7 +119,8 @@ public class StubDataColumnSidecarManager implements AvailabilityCheckerFactory<
                 DataColumnSidecarGossipValidator.create(
                     spec,
                     new ConcurrentHashMap<>(),
-                    new GossipValidationHelper(spec, recentChainData, metricsSystem),
+                    new GossipValidationHelper(
+                        spec, storeTimeProvider(recentChainData), recentChainData, metricsSystem),
                     new BlobKzgCommitmentsProvider(spec, combinedChainDataClient, 128),
                     metricsSystem,
                     recentChainData.getStore());

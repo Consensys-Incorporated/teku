@@ -17,6 +17,7 @@ import static org.mockito.Mockito.mock;
 import static tech.pegasys.teku.infrastructure.events.TestExceptionHandler.TEST_EXCEPTION_HANDLER;
 import static tech.pegasys.teku.infrastructure.logging.EventLogger.EVENT_LOG;
 import static tech.pegasys.teku.networks.Eth2NetworkConfiguration.DEFAULT_MAX_QUEUE_PENDING_ATTESTATIONS;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,7 @@ import tech.pegasys.teku.beacon.sync.forward.singlepeer.SinglePeerSyncService;
 import tech.pegasys.teku.beacon.sync.forward.singlepeer.SyncManager;
 import tech.pegasys.teku.beacon.sync.gossip.blocks.RecentBlocksFetchService;
 import tech.pegasys.teku.bls.BLSKeyPair;
+import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.ethereum.events.SlotEventsChannel;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -42,7 +44,6 @@ import tech.pegasys.teku.infrastructure.collections.LimitedMap;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
 import tech.pegasys.teku.infrastructure.metrics.SettableLabelledGauge;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
-import tech.pegasys.teku.infrastructure.time.SystemTimeProvider;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.Eth2P2PNetwork;
@@ -59,6 +60,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestat
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannelStub;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
+import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.statetransition.blobs.BlobSidecarManager;
 import tech.pegasys.teku.statetransition.blobs.BlockBlobSidecarsTrackersPool;
 import tech.pegasys.teku.statetransition.blobs.BlockEventsListenerRouter;
@@ -134,10 +136,13 @@ public class SyncingNodeManager {
 
     final MetricsSystem metricsSystem = new StubMetricsSystem();
     final PoolFactory poolFactory = new PoolFactory(metricsSystem);
+    // setSlot drives the simulation clock for import, gossip validation and the network prefilter.
+    final TimeProvider timeProvider = storeTimeProvider(recentChainData);
 
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
+            timeProvider,
             new InlineEventThread(),
             recentChainData,
             new NoopForkChoiceNotifier(),
@@ -150,11 +155,10 @@ public class SyncingNodeManager {
     final BlockGossipValidator blockGossipValidator =
         new BlockGossipValidator(
             spec,
-            new GossipValidationHelper(spec, recentChainData, metricsSystem),
+            new GossipValidationHelper(spec, timeProvider, recentChainData, metricsSystem),
             receivedBlockEventsChannelPublisher);
     final BlockValidator blockValidator = new BlockValidator(blockGossipValidator);
 
-    final TimeProvider timeProvider = new SystemTimeProvider();
     final PendingBlockPool pendingBlockPool = poolFactory.createPendingBlockPool(spec);
     final PendingPool<SignedBeaconBlock> pendingBlocks =
         pendingBlockPool.getBlocksWaitingForParent();
@@ -212,6 +216,7 @@ public class SyncingNodeManager {
         networkFactory
             .builder()
             .spec(spec)
+            .timeProvider(timeProvider)
             .eventChannels(eventChannels)
             .recentChainData(recentChainData)
             .gossipedBlockProcessor(blockManager::validateAndImportBlock);
@@ -247,7 +252,11 @@ public class SyncingNodeManager {
             BlockBlobSidecarsTrackersPool.NOOP,
             DasSamplerBasic.NOOP,
             syncService,
-            fetchBlockTaskFactory);
+            fetchBlockTaskFactory,
+            spec,
+            recentChainData,
+            new SigningRootUtil(spec),
+            BLSSignatureVerifier.SIMPLE);
     recentBlocksFetcher.subscribeBlockFetched(blockManager::importBlock);
     eventChannels.subscribe(ReceivedBlockEventsChannel.class, recentBlocksFetcher);
 

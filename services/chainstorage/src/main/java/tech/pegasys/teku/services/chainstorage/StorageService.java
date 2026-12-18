@@ -255,7 +255,7 @@ public class StorageService extends Service implements StorageServiceFacade {
                       serviceConfig.createAsyncRunner(
                           "storage_query", STORAGE_QUERY_CHANNEL_PARALLELISM),
                       new RetryingStorageUpdateChannel(
-                          chainStorage, serviceConfig.getTimeProvider()),
+                          chainStorage, serviceConfig.getTimeProvider(), this::isRunning),
                       chainStorage));
 
               eventChannels

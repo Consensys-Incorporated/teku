@@ -19,6 +19,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.BeforeEach;
@@ -69,6 +70,7 @@ public class BlockGossipManagerTest {
         new BlockGossipManager(
             storageSystem.recentChainData(),
             spec,
+            storeTimeProvider(storageSystem.recentChainData()),
             new StubMetricsSystem(),
             asyncRunner,
             gossipNetwork,

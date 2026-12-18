@@ -179,12 +179,15 @@ public class RestApiConstants {
   public static final String REQUIRE_PREPARED_PROPOSERS_DESCRIPTION =
       "Returns "
           + SC_SERVICE_UNAVAILABLE
-          + " status code if set to true and no proposers have been prepared";
+          + " status code if set to true and no proposers have been prepared. From Gloas, if no"
+          + " validator is attached, as shown by prepared proposers or beacon committee"
+          + " subscriptions";
   public static final String REQUIRE_VALIDATOR_REGISTRATIONS = "require_validator_registrations";
   public static final String REQUIRE_VALIDATOR_REGISTRATIONS_DESCRIPTION =
       "Returns "
           + SC_SERVICE_UNAVAILABLE
-          + " status code if set to true and no validators have been registered with the builder";
+          + " status code if set to true and no validators have been registered with the builder."
+          + " Always met from Gloas, as validators are no longer registered";
   public static final String SKIP_RANDAO_VERIFICATION_PARAM_DESCRIPTION =
       "Skip verification of the `randao_reveal` value. Ignored in the Teku implementation.";
 
