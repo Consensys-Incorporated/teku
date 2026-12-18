@@ -564,7 +564,7 @@ public class HistoricalBatchFetcher {
       if (previousBid.isEmpty() || currentBid.isEmpty()) {
         continue;
       }
-      assertPreviousEnvelopePresentIfDelivered(previousBlock, previousBid.get(), currentBid.get());
+      checkPreviousEnvelopeAgainstNextBid(previousBlock, previousBid.get(), currentBid.get());
     }
     // Check the last block in the batch against the batch's successor (if available), so it is not
     // skipped by the pairwise loop above
@@ -576,8 +576,7 @@ public class HistoricalBatchFetcher {
           if (lastBid.isEmpty() || successorBid.isEmpty()) {
             return;
           }
-          assertPreviousEnvelopePresentIfDelivered(
-              lastBlockInBatch, lastBid.get(), successorBid.get());
+          checkPreviousEnvelopeAgainstNextBid(lastBlockInBatch, lastBid.get(), successorBid.get());
         });
   }
 
@@ -589,7 +588,13 @@ public class HistoricalBatchFetcher {
         .map(body -> body.getSignedExecutionPayloadBid().getMessage());
   }
 
-  private void assertPreviousEnvelopePresentIfDelivered(
+  /**
+   * The next block's bid shows whether the previous block's payload was delivered. A delivered
+   * envelope must be present. An envelope that was not delivered fails {@code
+   * verify_backfilled_execution_payload_envelope}, so it is dropped rather than stored. A peer can
+   * legitimately return one when the block is requested by root.
+   */
+  private void checkPreviousEnvelopeAgainstNextBid(
       final SignedBeaconBlock previousBlock,
       final ExecutionPayloadBid previousBid,
       final ExecutionPayloadBid currentBid) {
@@ -599,6 +604,12 @@ public class HistoricalBatchFetcher {
     }
     if (!currentBid.getParentBlockHash().equals(previousBid.getBlockHash())) {
       // Execution chain did not advance, so previous block's payload was not delivered
+      if (blindedExecutionPayloadsByBlockRootToImport.remove(previousBlock.getRoot()) != null) {
+        LOG.debug(
+            "Dropping execution payload envelope for block root {} at slot {} as the next block did not build on it",
+            previousBlock.getRoot(),
+            previousBlock.getSlot());
+      }
       return;
     }
     if (blindedExecutionPayloadsByBlockRootToImport.containsKey(previousBlock.getRoot())) {
@@ -629,6 +640,11 @@ public class HistoricalBatchFetcher {
                             block.getRoot(), block.getSlot())))
             .getSignedExecutionPayloadBid()
             .getMessage();
+    requireEqual(
+        "parent beacon block root",
+        envelope.getParentBeaconBlockRoot(),
+        block.getParentRoot(),
+        blockRoot);
     final ExecutionPayloadHeader payloadHeader = envelope.getPayloadHeader();
     requireEqual("builder index", envelope.getBuilderIndex(), bid.getBuilderIndex(), blockRoot);
     requireEqual(
