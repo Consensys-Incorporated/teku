@@ -342,10 +342,12 @@ public class HistoricalBatchFetcherGloasTest {
 
   @TestTemplate
   public void run_dropsEnvelopeOfLastBlockWhenSuccessorBuiltOnEmptyParent() {
+    // built on a fork, so the peer serving this chain does not return the successor's envelope
+    final ChainBuilder successorChain = chainBuilder.fork();
     final UInt64 successorSlot = UInt64.valueOf(21);
-    chainBuilder.generateBlockAtSlot(
-        successorSlot, chainBuilder.createBlockOptionsBuildingOnEmptyParent(successorSlot));
-    final SignedBeaconBlock successor = chainBuilder.getBlockAtSlot(successorSlot);
+    successorChain.generateBlockAtSlot(
+        successorSlot, successorChain.createBlockOptionsBuildingOnEmptyParent(successorSlot));
+    final SignedBeaconBlock successor = successorChain.getBlockAtSlot(successorSlot);
     // the envelope of the last block is still served, but the chain did not build on it
     assertThat(expectedBlindedPayloads).containsKey(lastBlockInBatch.getRoot());
     fetcher =
