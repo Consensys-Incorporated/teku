@@ -27,6 +27,7 @@ import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import tech.pegasys.teku.infrastructure.ssz.impl.SszContainerImpl;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
@@ -102,6 +103,118 @@ class TreeDiffApplierEntryPositionTest {
     assertThat(applied.get(belowField).hashTreeRoot()).isEqualTo(ZERO_ROOT);
     assertThat(applied.get(SyntheticState.fieldGIndex(SyntheticState.A)).hashTreeRoot())
         .isEqualTo(Bytes32.ZERO);
+  }
+
+  @Test
+  void swapsTwoFieldsUsingBothOriginalValues() {
+    final long current = fieldGIndex();
+    final long previous = SyntheticState.fieldGIndex(SyntheticState.PREV);
+    final TreeDiff swap =
+        new TreeDiff(
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(new CopiedEntry(current, previous), new CopiedEntry(previous, current)),
+            List.of());
+
+    final TreeNode result = TestTreeDiffs.apply(applier, BASE, swap, hashes -> Map.of());
+
+    assertThat(result.get(current)).isSameAs(BASE.get(previous));
+    assertThat(result.get(previous)).isSameAs(BASE.get(current));
+  }
+
+  @Test
+  void copiesFromASubtreeZeroedByTheSameDiff() {
+    final long current = GIndexUtil.gIdxLeftGIndex(fieldGIndex());
+    final long previous =
+        GIndexUtil.gIdxLeftGIndex(SyntheticState.fieldGIndex(SyntheticState.PREV));
+    final Bytes32 empty =
+        SyntheticState.FLAGS_SCHEMA
+            .getDefaultTree()
+            .get(GIndexUtil.LEFT_CHILD_G_INDEX)
+            .hashTreeRoot();
+    final TreeDiff diff =
+        new TreeDiff(
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(new ZeroedEntry(current, empty)),
+            List.of(new CopiedEntry(previous, current)),
+            List.of());
+
+    final TreeNode result = TestTreeDiffs.apply(applier, BASE, diff, hashes -> Map.of());
+
+    assertThat(result.get(current).hashTreeRoot()).isEqualTo(empty);
+    assertThat(result.get(previous)).isSameAs(BASE.get(current));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"12, 12", "12, 24", "24, 12", "12, 51", "51, 12"})
+  void rejectsOverlappingDestinationsAcrossSections(final long zeroed, final long leaf) {
+    // 24 is the left child of 12 (same left-aligned key); 51 is its rightmost grandchild.
+    final TreeDiff diff =
+        new TreeDiff(
+            List.of(new LeafEntry(leaf, Bytes32.ZERO)),
+            List.of(),
+            List.of(),
+            List.of(new ZeroedEntry(zeroed, ZERO_ROOT)),
+            List.of(),
+            List.of());
+
+    assertThatThrownBy(() -> TestTreeDiffs.apply(applier, BASE, diff, hashes -> Map.of()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Overlapping updates");
+  }
+
+  @Test
+  void appliesDisjointUpdatesAtDifferentDepthsOverALeaf() {
+    final long field = SyntheticState.fieldGIndex(SyntheticState.B);
+    final long left = GIndexUtil.gIdxLeftGIndex(field);
+    final long right = GIndexUtil.gIdxRightGIndex(field);
+    final TreeDiff diff =
+        new TreeDiff(
+            List.of(
+                new LeafEntry(right, Bytes.of(3)),
+                new LeafEntry(GIndexUtil.gIdxRightGIndex(left), Bytes.of(2)),
+                new LeafEntry(GIndexUtil.gIdxLeftGIndex(left), Bytes.of(1))),
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of());
+
+    final TreeNode result = TestTreeDiffs.apply(applier, BASE, diff, hashes -> Map.of());
+
+    assertThat(leafData(result.get(GIndexUtil.gIdxLeftGIndex(left)))).isEqualTo(Bytes.of(1));
+    assertThat(leafData(result.get(GIndexUtil.gIdxRightGIndex(left)))).isEqualTo(Bytes.of(2));
+    assertThat(leafData(result.get(right))).isEqualTo(Bytes.of(3));
+    assertThat(result.get(GIndexUtil.RIGHT_CHILD_G_INDEX))
+        .isSameAs(BASE.get(GIndexUtil.RIGHT_CHILD_G_INDEX));
+  }
+
+  @Test
+  void distinguishesAdjacentDestinationsAtDepth62() {
+    final SszContainerSchema<SszContainerImpl> schema =
+        SszContainerSchema.create(
+            List.of(SszPrimitiveSchemas.UINT64_SCHEMA), SszContainerImpl::new);
+    final TreeDiff diff =
+        new TreeDiff(
+            List.of(
+                new LeafEntry(Long.MAX_VALUE, Bytes.of(2)),
+                new LeafEntry(Long.MAX_VALUE - 1, Bytes.of(1))),
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of());
+
+    final TreeNode result =
+        TestTreeDiffs.apply(
+            new TreeDiffApplier(schema), schema.getDefaultTree(), diff, hashes -> Map.of());
+
+    assertThat(leafData(result.get(Long.MAX_VALUE - 1))).isEqualTo(Bytes.of(1));
+    assertThat(leafData(result.get(Long.MAX_VALUE))).isEqualTo(Bytes.of(2));
   }
 
   @Test
