@@ -66,45 +66,45 @@ class TreeDiffCodecTest {
   }
 
   @Test
-  void supernodeHashesMatchesFullDecode() {
+  void ordersSupernodesByFieldThenGIndexAndPreservesRepeatedHashes() {
     final Bytes32 hashC = Bytes32.repeat((byte) 0xcc);
     final TreeDiff diff =
         new TreeDiff(
-            List.of(
-                new LeafEntry(5, Bytes.wrap(sequentialBytes(40))), new LeafEntry(9, Bytes.of(1))),
+            List.of(),
             List.of(
                 new SupernodeEntry(4, 40, 2, HASH_B),
                 new SupernodeEntry(3, 9, 2, HASH_A),
                 new SupernodeEntry(3, 7, 2, hashC),
                 new SupernodeEntry(4, 41, 2, HASH_B)),
-            List.of(
-                patch(4, 42, 2, 4, 5, IntList.of(0, 1, 2, 3)), patch(3, 8, 2, 3, 5, IntList.of(2))),
-            List.of(new ZeroedEntry(13, HASH_B), new ZeroedEntry(15, HASH_A)),
-            List.of(new CopiedEntry(13, 5)),
-            List.of(
-                new DeltaEntry(12, Bytes.wrap(sequentialBytes(70))),
-                new DeltaEntry(14, Bytes.EMPTY)));
-    final Bytes serialized = TestTreeDiffs.serialize(diff);
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of());
 
-    assertThat(TreeDiffCodec.supernodeHashes(serialized))
-        .isEqualTo(
-            TreeDiffCodec.deserialize(serialized).supernodes().stream()
-                .map(SupernodeEntry::hash)
-                .toList())
+    assertThat(TreeDiffCodec.deserialize(TestTreeDiffs.serialize(diff)).supernodes())
+        .extracting(SupernodeEntry::hash)
         .containsExactly(hashC, HASH_A, HASH_B, HASH_B);
-    assertThat(TreeDiffCodec.supernodeEntries(serialized))
-        .isEqualTo(TreeDiffCodec.deserialize(serialized).supernodes());
-    assertThat(TreeDiffCodec.supernodeHashes(TestTreeDiffs.serialize(TestTreeDiffs.EMPTY)))
-        .isEmpty();
-    // Rejects what a full decode rejects, in any section
-    for (int length = 0; length < serialized.size(); length++) {
-      final Bytes truncated = serialized.slice(0, length);
-      assertThatThrownBy(() -> TreeDiffCodec.supernodeHashes(truncated))
-          .isInstanceOf(IllegalArgumentException.class);
-    }
-    assertThatThrownBy(
-            () -> TreeDiffCodec.supernodeHashes(Bytes.concatenate(serialized, Bytes.of(0))))
-        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void rejectsCorruptLeafLengthThatConsumesAZeroDataByte() {
+    final TreeDiff diff =
+        new TreeDiff(
+            List.of(new LeafEntry(5, Bytes.ofUnsignedLong(0))),
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of());
+    final MutableBytes corrupted = TestTreeDiffs.serialize(diff).mutableCopy();
+    // After version, count and gIndex, 87 00 would read as length 7, leaving seven zero
+    // bytes with the same padded root as the original eight.
+    assertThat(corrupted.get(3)).isEqualTo((byte) 8);
+    corrupted.set(3, (byte) 0x87);
+
+    assertThatThrownBy(() -> TreeDiffCodec.deserialize(corrupted))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Overlong varint");
   }
 
   @Test
@@ -130,7 +130,7 @@ class TreeDiffCodecTest {
             diff.patches().get(1),
             diff.patches().get(3));
     assertThat(TestTreeDiffs.entryCount(deserialized)).isEqualTo(4);
-    assertThat(TreeDiffCodec.supernodeEntries(TestTreeDiffs.serialize(diff))).isEmpty();
+    assertThat(deserialized.supernodes()).isEmpty();
   }
 
   @Test
@@ -195,9 +195,6 @@ class TreeDiffCodecTest {
       serialized.set(0, (byte) version);
 
       assertThatThrownBy(() -> TreeDiffCodec.deserialize(serialized))
-          .isInstanceOf(IllegalArgumentException.class)
-          .hasMessage("Unknown tree diff version " + version);
-      assertThatThrownBy(() -> TreeDiffCodec.supernodeEntries(serialized))
           .isInstanceOf(IllegalArgumentException.class)
           .hasMessage("Unknown tree diff version " + version);
     }
@@ -272,7 +269,6 @@ class TreeDiffCodecTest {
 
     assertThat(view).isEqualTo(serialized);
     assertThat(TreeDiffCodec.deserialize(view)).isEqualTo(sampleDiff());
-    assertThat(TreeDiffCodec.supernodeEntries(view)).isEqualTo(sampleDiff().supernodes());
     // Read in place: the leaf data, after the version, the leaf count, the gIndex and the length,
     // is a view of the record
     final TreeDiff read = TreeDiffCodec.deserialize(view);
@@ -300,9 +296,6 @@ class TreeDiffCodecTest {
     for (int length = 0; length < serialized.size(); length++) {
       final Bytes truncated = serialized.slice(0, length);
       assertThatThrownBy(() -> TreeDiffCodec.deserialize(truncated))
-          .describedAs("truncated to %s of %s bytes", length, serialized.size())
-          .isInstanceOf(IllegalArgumentException.class);
-      assertThatThrownBy(() -> TreeDiffCodec.supernodeEntries(truncated))
           .describedAs("truncated to %s of %s bytes", length, serialized.size())
           .isInstanceOf(IllegalArgumentException.class);
     }
@@ -360,9 +353,6 @@ class TreeDiffCodecTest {
     corrupted.set(rawLengthOffset, (byte) 101);
 
     assertThatThrownBy(() -> TreeDiffCodec.deserialize(corrupted))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("101");
-    assertThatThrownBy(() -> TreeDiffCodec.supernodeEntries(corrupted))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("101");
   }
@@ -482,9 +472,6 @@ class TreeDiffCodecTest {
       assertThatThrownBy(() -> TreeDiffCodec.deserialize(serialized))
           .isInstanceOf(IllegalArgumentException.class)
           .hasMessage("gIndex delta 18446744073709551615 after gIndex 5 overflows");
-      assertThatThrownBy(() -> TreeDiffCodec.supernodeEntries(serialized))
-          .isInstanceOf(IllegalArgumentException.class)
-          .hasMessage("gIndex delta 18446744073709551615 after gIndex 5 overflows");
     }
   }
 
@@ -537,9 +524,6 @@ class TreeDiffCodecTest {
         final Bytes serialized = TestTreeDiffs.serialize(diff);
 
         assertThatThrownBy(() -> TreeDiffCodec.deserialize(serialized))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessage("Invalid gIndex " + gIndex);
-        assertThatThrownBy(() -> TreeDiffCodec.supernodeEntries(serialized))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessage("Invalid gIndex " + gIndex);
       }

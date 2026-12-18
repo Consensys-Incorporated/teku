@@ -41,7 +41,7 @@ import tech.pegasys.teku.infrastructure.ssz.tree.TreeUtil;
  * a spine of balanced level subtrees. Both are read and built at chunk level, without boxing an
  * element. Any other {@link SszUInt64ListSchema} implementation is rejected.
  */
-public final class PackedUInt64Lists {
+final class PackedUInt64Lists {
 
   private static final int ELEMENT_BYTES = Long.BYTES;
   private static final int ELEMENTS_PER_CHUNK = LeafNode.MAX_BYTE_SIZE / ELEMENT_BYTES;
