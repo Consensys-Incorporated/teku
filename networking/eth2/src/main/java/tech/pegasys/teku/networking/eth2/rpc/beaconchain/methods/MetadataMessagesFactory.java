@@ -18,19 +18,33 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.PingMessage;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.metadata.MetadataMessage;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.metadata.MetadataMessageSchema;
 import tech.pegasys.teku.statetransition.CustodyGroupCountChannel;
+import tech.pegasys.teku.storage.store.KeyValueStore;
 
 public class MetadataMessagesFactory implements CustodyGroupCountChannel {
   private static final Logger LOG = LogManager.getLogger();
+  private static final String SEQ_NUMBER_STORE_KEY = "local-metadata-seqno";
 
-  private final AtomicLong seqNumberGenerator = new AtomicLong(0L);
+  private final KeyValueStore<String, Bytes> kvStore;
+  private final AtomicLong seqNumberGenerator;
   private Iterable<Integer> attestationSubnetIds = Collections.emptyList();
   private Iterable<Integer> syncCommitteeSubnetIds = Collections.emptyList();
   private Optional<UInt64> custodyGroupCount = Optional.empty();
+
+  public MetadataMessagesFactory(final KeyValueStore<String, Bytes> kvStore) {
+    this.kvStore = kvStore;
+    // The metadata restored after a restart is not known yet, so always bump the stored value to
+    // never go backwards from what peers saw before the restart
+    final long initialSeqNumber =
+        kvStore.get(SEQ_NUMBER_STORE_KEY).map(Bytes::toLong).orElse(0L) + 1;
+    this.seqNumberGenerator = new AtomicLong(initialSeqNumber);
+    persistSeqNumber(initialSeqNumber);
+  }
 
   public synchronized void updateAttestationSubnetIds(
       final Iterable<Integer> attestationSubnetIds) {
@@ -57,7 +71,11 @@ public class MetadataMessagesFactory implements CustodyGroupCountChannel {
   }
 
   private void handleUpdate() {
-    seqNumberGenerator.incrementAndGet();
+    persistSeqNumber(seqNumberGenerator.incrementAndGet());
+  }
+
+  private void persistSeqNumber(final long seqNumber) {
+    kvStore.put(SEQ_NUMBER_STORE_KEY, Bytes.ofUnsignedLong(seqNumber));
   }
 
   public synchronized MetadataMessage createMetadataMessage(final MetadataMessageSchema<?> schema) {
