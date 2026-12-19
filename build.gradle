@@ -319,6 +319,12 @@ allprojects {
 	}
 
 	repositories {
+		// DO NOT MERGE: jvm-libp2p built from libp2p/jvm-libp2p#584 (217775ea) for a Hoodi test.
+		maven {
+			name = 'jvmLibp2pPr584'
+			url = rootProject.file('libs/maven')
+			content { includeVersion('io.libp2p', 'jvm-libp2p', 'pr584-217775ea') }
+		}
 		mavenLocal()
 		// Google's read-only mirror of Maven Central, tried first so that CI does not depend on
 		// Central's per-IP rate limit. Our test shards resolve dependencies from dozens of runners
