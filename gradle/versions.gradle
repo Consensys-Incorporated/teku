@@ -1,20 +1,16 @@
 dependencyManagement {
 	imports {
-		mavenBom 'io.netty:netty-bom:4.2.21.Final'
-		// Remove these pins when Javalin uses Jetty 12.1.11 or later.
-		// Jetty 12.1.11 fixes https://github.com/jetty/jetty.project/issues/15226.
-		mavenBom 'org.eclipse.jetty:jetty-bom:12.1.11'
-		mavenBom 'org.eclipse.jetty.ee10:jetty-ee10-bom:12.1.11'
+		mavenBom 'io.netty:netty-bom:4.2.22.Final'
 	}
 	dependencies {
-		dependency 'com.fasterxml.jackson.core:jackson-databind:2.23.0'
-		dependencySet(group: 'com.fasterxml.jackson.dataformat', version: '2.23.0') {
+		dependency 'com.fasterxml.jackson.core:jackson-databind:2.23.1'
+		dependencySet(group: 'com.fasterxml.jackson.dataformat', version: '2.23.1') {
 			entry 'jackson-dataformat-yaml'
 			entry 'jackson-dataformat-toml'
 		}
-		dependency 'com.fasterxml.jackson.module:jackson-module-blackbird:2.23.0'
+		dependency 'com.fasterxml.jackson.module:jackson-module-blackbird:2.23.1'
 
-		dependencySet(group: 'com.google.errorprone', version: '2.53.0') {
+		dependencySet(group: 'com.google.errorprone', version: '2.54.0') {
 			entry 'error_prone_annotations'
 			entry 'error_prone_check_api'
 			entry 'error_prone_core'
@@ -47,13 +43,13 @@ dependencyManagement {
 		}
 
 		dependency 'io.libp2p:jvm-libp2p:1.4.1-RELEASE'
-		dependency 'tech.pegasys:jblst:0.3.18'
+		dependency 'tech.pegasys:jblst:0.3.19'
 		dependency 'io.consensys.protocols:jc-kzg-4844:2.1.8'
 		dependency 'io.github.crate-crypto:java-eth-kzg:0.10.0'
 
 		dependency 'org.hdrhistogram:HdrHistogram:2.2.2'
 
-		dependency 'org.jetbrains.kotlin:kotlin-stdlib:2.4.21'
+		dependency 'org.jetbrains.kotlin:kotlin-stdlib:2.5.0'
 
 		dependency 'org.mock-server:mockserver-junit-jupiter:5.15.0'
 
@@ -94,7 +90,7 @@ dependencyManagement {
 
 		dependency 'org.assertj:assertj-core:3.27.7'
 
-		dependency 'org.awaitility:awaitility:4.4.0'
+		dependency 'org.awaitility:awaitility:4.4.1'
 
 		dependencySet(group: 'org.bouncycastle', version: '1.87') {
 			entry 'bcpkix-jdk18on'
@@ -125,15 +121,15 @@ dependencyManagement {
 		dependency 'org.fusesource.leveldbjni:leveldbjni:1.8'
 		dependency 'tech.pegasys:leveldb-native:0.3.2'
 
-		dependencySet(group: "org.web3j", version: "6.1.0") {
+		dependencySet(group: "org.web3j", version: "6.2.0") {
 			entry 'core'
 		}
 
-		dependency 'io.airlift:aircompressor-v3:3.16'
+		dependency 'io.airlift:aircompressor-v3:3.17'
 
 		dependency 'io.prometheus:prometheus-metrics-bom:1.5.1'
 
-		dependencySet(group: 'org.hyperledger.besu.internal', version: '26.11.3') {
+		dependencySet(group: 'org.hyperledger.besu.internal', version: '26.12.0') {
 			entry 'besu-metrics-core'
 			entry 'besu-ethereum-core'
 			entry 'besu-config'
@@ -145,16 +141,11 @@ dependencyManagement {
 			entry 'opentelemetry-sdk-logs'
 			entry 'opentelemetry-exporter-otlp'
 		}
-		dependencySet(group: 'org.hyperledger.besu', version: '26.11.3') {
+		dependencySet(group: 'org.hyperledger.besu', version: '26.12.0') {
 			entry 'besu-datatypes'
 			entry 'besu-evm'
 			entry 'besu-plugin-api'
 		}
-		// Only pulled in by Besu, whose released BOM still manages a vulnerable version
-		// (CVE-2026-108106, CVE-2026-93451, GHSA-6gp7-6wmv-gxqw, GHSA-c73m-r934-8qvg).
-		// Remove this pin when updating to a Besu release that includes
-		// https://github.com/hyperledger/besu/pull/12083.
-		dependency 'org.xerial.snappy:snappy-java:1.1.10.12'
 
 		dependencySet(group: 'org.testcontainers', version: '1.21.4') {
 			entry "testcontainers"
