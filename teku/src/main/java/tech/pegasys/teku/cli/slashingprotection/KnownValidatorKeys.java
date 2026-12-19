@@ -197,7 +197,7 @@ public record KnownValidatorKeys(
       keystorePasswordPairs = new KeyStoreFilesLocator(validatorKeys, File.pathSeparator).parse();
     } catch (final Exception e) {
       uncheckedSources.add("--validator-keys: " + e.getMessage());
-      return List.of();
+      return new ArrayList<>();
     }
     final List<BLSPublicKey> keys = new ArrayList<>();
     keystorePasswordPairs.stream()
