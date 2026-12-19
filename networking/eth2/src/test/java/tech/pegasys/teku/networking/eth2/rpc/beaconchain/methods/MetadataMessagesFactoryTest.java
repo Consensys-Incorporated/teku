@@ -29,11 +29,13 @@ class MetadataMessagesFactoryTest {
   private final KeyValueStore<String, Bytes> kvStore = new MemKeyValueStore<>();
 
   @Test
-  void shouldStartFromOneWithEmptyStore() {
-    final MetadataMessagesFactory factory = new MetadataMessagesFactory(kvStore);
+  void shouldStartFromZeroAndIncreaseOnEachStart() {
+    for (long expected = 0; expected < 3; expected++) {
+      final MetadataMessagesFactory factory = new MetadataMessagesFactory(kvStore);
 
-    assertThat(factory.createPingMessage().getSeqNumber()).isEqualTo(UInt64.ONE);
-    assertThat(storedSeqNumber()).isEqualTo(UInt64.ONE);
+      assertThat(factory.createPingMessage().getSeqNumber()).isEqualTo(UInt64.valueOf(expected));
+      assertThat(storedSeqNumber()).isEqualTo(UInt64.valueOf(expected));
+    }
   }
 
   @Test
@@ -41,14 +43,14 @@ class MetadataMessagesFactoryTest {
     final MetadataMessagesFactory factory = new MetadataMessagesFactory(kvStore);
 
     factory.updateAttestationSubnetIds(List.of(1, 2));
-    assertThat(storedSeqNumber()).isEqualTo(UInt64.valueOf(2));
+    assertThat(storedSeqNumber()).isEqualTo(UInt64.ONE);
 
     factory.updateSyncCommitteeSubnetIds(List.of(0));
-    assertThat(storedSeqNumber()).isEqualTo(UInt64.valueOf(3));
+    assertThat(storedSeqNumber()).isEqualTo(UInt64.valueOf(2));
 
     factory.updateCustodyGroupCount(UInt64.valueOf(4));
-    assertThat(storedSeqNumber()).isEqualTo(UInt64.valueOf(4));
-    assertThat(factory.createPingMessage().getSeqNumber()).isEqualTo(UInt64.valueOf(4));
+    assertThat(storedSeqNumber()).isEqualTo(UInt64.valueOf(3));
+    assertThat(factory.createPingMessage().getSeqNumber()).isEqualTo(UInt64.valueOf(3));
   }
 
   @Test
@@ -63,17 +65,6 @@ class MetadataMessagesFactoryTest {
 
     assertThat(afterRestart.createPingMessage().getSeqNumber())
         .isGreaterThan(seqNumberBeforeRestart);
-  }
-
-  @Test
-  void shouldIncreaseSeqNumberAfterRestartWithoutUpdates() {
-    final UInt64 firstSeqNumber =
-        new MetadataMessagesFactory(kvStore).createPingMessage().getSeqNumber();
-
-    final UInt64 secondSeqNumber =
-        new MetadataMessagesFactory(kvStore).createPingMessage().getSeqNumber();
-
-    assertThat(secondSeqNumber).isGreaterThan(firstSeqNumber);
   }
 
   private UInt64 storedSeqNumber() {

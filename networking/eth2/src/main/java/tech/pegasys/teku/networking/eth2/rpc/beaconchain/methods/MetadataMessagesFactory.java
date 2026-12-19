@@ -41,7 +41,7 @@ public class MetadataMessagesFactory implements CustodyGroupCountChannel {
     // The metadata restored after a restart is not known yet, so always bump the stored value to
     // never go backwards from what peers saw before the restart
     final long initialSeqNumber =
-        kvStore.get(SEQ_NUMBER_STORE_KEY).map(Bytes::toLong).orElse(0L) + 1;
+        kvStore.get(SEQ_NUMBER_STORE_KEY).map(stored -> stored.toLong() + 1).orElse(0L);
     this.seqNumberGenerator = new AtomicLong(initialSeqNumber);
     persistSeqNumber(initialSeqNumber);
   }
