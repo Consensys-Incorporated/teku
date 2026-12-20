@@ -272,7 +272,7 @@ class ForkChoiceNotifierTest {
 
     storageSystem.chainUpdater().setCurrentSlot(blockSlot);
 
-    when(recentChainData.shouldOverrideForkChoiceUpdate(any(), any())).thenReturn(false);
+    when(recentChainData.shouldOverrideForkChoiceUpdate(any(), any(), any())).thenReturn(false);
 
     notifyForkChoiceUpdated(forkChoiceState, Optional.of(blockSlot));
   }
@@ -296,7 +296,9 @@ class ForkChoiceNotifierTest {
         notification -> forkChoiceUpdatedResultNotification = notification);
 
     when(recentChainData.shouldOverrideForkChoiceUpdate(
-            forkChoiceState.headBlock().blockRoot(), forkChoiceState.headBlockSlot()))
+            forkChoiceState.headBlock().blockRoot(),
+            forkChoiceState.headBlockSlot(),
+            timeProvider.getTimeInMillis()))
         .thenReturn(true);
 
     notifyForkChoiceUpdated(
@@ -304,7 +306,9 @@ class ForkChoiceNotifierTest {
 
     verify(recentChainData)
         .shouldOverrideForkChoiceUpdate(
-            forkChoiceState.headBlock().blockRoot(), forkChoiceState.headBlockSlot());
+            forkChoiceState.headBlock().blockRoot(),
+            forkChoiceState.headBlockSlot(),
+            timeProvider.getTimeInMillis());
     verifyNoInteractions(executionLayerChannel);
   }
 
@@ -330,7 +334,7 @@ class ForkChoiceNotifierTest {
 
     notifyForkChoiceUpdated(forkChoiceState);
 
-    verify(recentChainData, never()).shouldOverrideForkChoiceUpdate(any(), any());
+    verify(recentChainData, never()).shouldOverrideForkChoiceUpdate(any(), any(), any());
     verify(executionLayerChannel).engineForkChoiceUpdated(forkChoiceState, Optional.empty());
   }
 

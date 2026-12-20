@@ -47,6 +47,7 @@ import static tech.pegasys.teku.statetransition.block.BlockImportPerformance.TRA
 import static tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator.BroadcastValidationResult.SUCCESS;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.ValidationResultSubCode.IGNORE_ALREADY_SEEN;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.ValidationResultSubCode.IGNORE_EQUIVOCATION_DETECTED;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -211,6 +212,7 @@ public class BlockManagerTest {
     this.forkChoice =
         new ForkChoice(
             spec,
+            storeTimeProvider(localRecentChainData),
             new InlineEventThread(),
             localRecentChainData,
             forkChoiceNotifier,
@@ -385,6 +387,21 @@ public class BlockManagerTest {
     assertThat(pendingBlocks.size()).isEqualTo(1);
     assertThat(futureBlocks.size()).isEqualTo(0);
     assertThat(pendingBlocks.contains(nextNextBlock)).isTrue();
+  }
+
+  @Test
+  void importBlock_shouldRejectFarFutureBlockBeforeDispatchingListeners() {
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(currentSlot.plus(3));
+    final BlockManager.PreImportBlockListener preImportListener =
+        mock(BlockManager.PreImportBlockListener.class);
+    blockManager.subscribePreImportBlocks(preImportListener);
+
+    assertImportBlockWithResult(block, BlockImportResult.FAILED_BLOCK_IS_FROM_FUTURE);
+
+    verifyNoInteractions(blockEventsListenerRouter, preImportListener);
+    assertThat(pendingBlocks.size()).isZero();
+    assertThat(futureBlocks.size()).isZero();
+    assertThat(invalidBlockRoots).isEmpty();
   }
 
   @Nested
@@ -781,7 +798,8 @@ public class BlockManagerTest {
 
     assertThatSafeFuture(blockManager.validateAndImportBlock(futureBlock, Optional.empty()))
         .isCompletedWithValue(InternalValidationResult.SAVE_FOR_FUTURE);
-    Waiter.waitFor(() -> assertThat(futureBlocksResultCount("dropped")).isEqualTo(1));
+    verify(blockEventsListenerRouter, never()).onNewBlock(eq(futureBlock), any());
+    assertThat(futureBlocksResultCount("dropped")).isZero();
     assertThat(futureBlocks.size()).isZero();
     assertThat(futureBlocks.contains(futureBlock)).isFalse();
 

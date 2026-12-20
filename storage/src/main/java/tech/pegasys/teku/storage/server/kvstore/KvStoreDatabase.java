@@ -51,6 +51,7 @@ import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.ethereum.pow.api.DepositTreeSnapshot;
 import tech.pegasys.teku.ethereum.pow.api.DepositsFromBlockEvent;
 import tech.pegasys.teku.ethereum.pow.api.MinGenesisTimeBlockEvent;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.ssz.sos.SszDeserializeException;
 import tech.pegasys.teku.infrastructure.time.SystemTimeProvider;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
@@ -93,7 +94,14 @@ import tech.pegasys.teku.storage.api.WeakSubjectivityState;
 import tech.pegasys.teku.storage.api.WeakSubjectivityUpdate;
 import tech.pegasys.teku.storage.archive.BlobSidecarsArchiver;
 import tech.pegasys.teku.storage.server.Database;
+import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
+import tech.pegasys.teku.storage.server.DatabaseStorageException;
+import tech.pegasys.teku.storage.server.StateDiffDagConfig;
+import tech.pegasys.teku.storage.server.StateDiffPruneReport;
+import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
 import tech.pegasys.teku.storage.server.StateStorageMode;
+import tech.pegasys.teku.storage.server.kvstore.HotStateStorage.HotStateUpdate;
+import tech.pegasys.teku.storage.server.kvstore.HotStateStorage.InitialAnchorStorage;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.CombinedKvStoreDao;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.KvStoreCombinedDao.CombinedUpdater;
@@ -106,6 +114,8 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.V4FinalizedStateSnaps
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.V4FinalizedStateStorageLogic;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.V4FinalizedStateTreeStorageLogic;
 import tech.pegasys.teku.storage.server.kvstore.dataaccess.V4HotKvStoreDao;
+import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffDag;
+import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffVerificationException;
 import tech.pegasys.teku.storage.server.kvstore.schema.SchemaCombined;
 import tech.pegasys.teku.storage.server.kvstore.schema.SchemaCombinedSnapshotState;
 import tech.pegasys.teku.storage.server.kvstore.schema.SchemaCombinedTreeState;
@@ -130,6 +140,12 @@ public class KvStoreDatabase implements Database {
   private final StateStorageMode stateStorageMode;
   private final Map<SlotKeyedColumn, PrunedSlotRangeCompactor> prunedSlotRangeCompactors;
 
+  /**
+   * How hot states and the finalized checkpoint block state are stored; replaced once at most, when
+   * state diff storage is activated.
+   */
+  private volatile HotStateStorage hotStateStorage;
+
   enum DataColumnSidecarType {
     CANONICAL("canonical"),
     NON_CANONICAL("non-canonical");
@@ -145,6 +161,7 @@ public class KvStoreDatabase implements Database {
     }
   }
 
+  /** A database without state diff storage, unless it carries the state diff mode marker. */
   KvStoreDatabase(
       final KvStoreCombinedDao dao,
       final StateStorageMode stateStorageMode,
@@ -152,11 +169,31 @@ public class KvStoreDatabase implements Database {
       final Spec spec,
       final MetricsSystem metricsSystem,
       final boolean prunedSlotCompactionEnabled) {
+    this(
+        dao,
+        stateStorageMode,
+        storeNonCanonicalBlocks,
+        spec,
+        StateDiffDagConfig.disabled(),
+        metricsSystem,
+        prunedSlotCompactionEnabled);
+  }
+
+  KvStoreDatabase(
+      final KvStoreCombinedDao dao,
+      final StateStorageMode stateStorageMode,
+      final boolean storeNonCanonicalBlocks,
+      final Spec spec,
+      final StateDiffDagConfig stateDiffDagConfig,
+      final MetricsSystem metricsSystem,
+      final boolean prunedSlotCompactionEnabled) {
     this.dao = dao;
     checkNotNull(spec);
     this.stateStorageMode = stateStorageMode;
     this.storeNonCanonicalBlocks = storeNonCanonicalBlocks;
     this.spec = spec;
+    this.hotStateStorage =
+        resolveHotStateStorage(dao, stateStorageMode, spec, stateDiffDagConfig, metricsSystem);
     this.prunedSlotRangeCompactors = new EnumMap<>(SlotKeyedColumn.class);
     if (!prunedSlotCompactionEnabled) {
       // Pruning then leaves its tombstones to background compaction
@@ -178,6 +215,54 @@ public class KvStoreDatabase implements Database {
     }
   }
 
+  /**
+   * Resolves the hot state storage once, when the database is opened: state diff storage when the
+   * database carries the state diff mode marker, whatever the configuration (the mode is sticky);
+   * otherwise full state storage, which switches to state diff storage when the configuration
+   * requests it.
+   *
+   * <p>Checked in this order, by the node and by the offline tools alike: the format marker; with
+   * state diff storage, a limited number of retained finalized states in a mode that stores them;
+   * then a database holding the finalized states of archive mode, by its slot index, opened in a
+   * mode that does not keep them. The draining marker is checked at a node start only, by {@link
+   * HotStateStorage#prepareForNodeStart}, so that {@code prune-state-diffs} can open the database
+   * it left half pruned.
+   *
+   * @throws DatabaseStorageException unrecoverable, when the marker is one of another build, whose
+   *     state diff nodes this build cannot read, or when the slot index is not empty and the mode
+   *     is prune or minimal
+   * @throws InvalidConfigurationException when finalized states are to be stored with state diffs
+   *     and a limited number of them is configured
+   */
+  private static HotStateStorage resolveHotStateStorage(
+      final KvStoreCombinedDao dao,
+      final StateStorageMode stateStorageMode,
+      final Spec spec,
+      final StateDiffDagConfig stateDiffDagConfig,
+      final MetricsSystem metricsSystem) {
+    final Optional<Bytes> marker = dao.getStateDiffMode();
+    marker.ifPresent(StateDiffHotStateStorage::checkStateDiffMode);
+    final boolean marked = marker.isPresent();
+    if (!stateDiffDagConfig.enabled() && !marked) {
+      return new FullHotStateStorage(dao, Optional.empty());
+    }
+    StateDiffHotStateStorage.checkRetainedSlots(
+        stateStorageMode, stateDiffDagConfig.retainedSlots());
+    StateDiffHotStateStorage.checkStorageMode(
+        stateStorageMode, dao.getEarliestStateDiffFinalizedNode().map(ColumnEntry::getKey));
+    if (!stateDiffDagConfig.enabled()) {
+      LOG.info(
+          "The database uses state diff storage, which remains in use although "
+              + "--Xdata-storage-state-diffs is not enabled");
+    }
+    final StateDiffHotStateStorage stateDiffStorage =
+        new StateDiffHotStateStorage(
+            dao,
+            new StateDiffDag(spec, StateDiffDag.DEFAULT_LEVELS, metricsSystem),
+            stateStorageMode.storesFinalizedStates());
+    return marked ? stateDiffStorage : new FullHotStateStorage(dao, Optional.of(stateDiffStorage));
+  }
+
   public static Database createV4(
       final MetricsSystem metricsSystem,
       final KvStoreAccessor hotDb,
@@ -192,19 +277,24 @@ public class KvStoreDatabase implements Database {
     final V4FinalizedStateSnapshotStorageLogic<SchemaFinalizedSnapshotStateAdapter>
         finalizedStateStorageLogic =
             new V4FinalizedStateSnapshotStorageLogic<>(stateStorageFrequency);
-    final V4HotKvStoreDao hotDao = new V4HotKvStoreDao(hotDb, schemaHot);
-    final KvStoreCombinedDaoAdapter dao =
-        new KvStoreCombinedDaoAdapter(
-            hotDao,
-            new V4FinalizedKvStoreDao(
-                metricsSystem, finalizedDb, schemaFinalized, finalizedStateStorageLogic));
-    return new KvStoreDatabase(
-        dao,
-        stateStorageMode,
-        storeNonCanonicalBlocks,
-        spec,
-        metricsSystem,
-        prunedSlotCompactionEnabled);
+    return closingOnFailure(
+        () -> {
+          final V4HotKvStoreDao hotDao = new V4HotKvStoreDao(hotDb, schemaHot);
+          final KvStoreCombinedDaoAdapter dao =
+              new KvStoreCombinedDaoAdapter(
+                  hotDao,
+                  new V4FinalizedKvStoreDao(
+                      metricsSystem, finalizedDb, schemaFinalized, finalizedStateStorageLogic));
+          return new KvStoreDatabase(
+              dao,
+              stateStorageMode,
+              storeNonCanonicalBlocks,
+              spec,
+              metricsSystem,
+              prunedSlotCompactionEnabled);
+        },
+        hotDb,
+        finalizedDb);
   }
 
   public static Database createWithStateSnapshots(
@@ -214,6 +304,7 @@ public class KvStoreDatabase implements Database {
       final long stateStorageFrequency,
       final boolean storeNonCanonicalBlocks,
       final Spec spec,
+      final StateDiffDagConfig stateDiffDagConfig,
       final MetricsSystem metricsSystem,
       final boolean prunedSlotCompactionEnabled) {
     final V4FinalizedStateSnapshotStorageLogic<SchemaCombinedSnapshotState>
@@ -226,6 +317,7 @@ public class KvStoreDatabase implements Database {
         storeNonCanonicalBlocks,
         spec,
         finalizedStateStorageLogic,
+        stateDiffDagConfig,
         metricsSystem,
         prunedSlotCompactionEnabled);
   }
@@ -238,6 +330,7 @@ public class KvStoreDatabase implements Database {
       final boolean storeNonCanonicalBlocks,
       final int maxKnownNodeCacheSize,
       final Spec spec,
+      final StateDiffDagConfig stateDiffDagConfig,
       final boolean prunedSlotCompactionEnabled) {
     final V4FinalizedStateTreeStorageLogic finalizedStateStorageLogic =
         new V4FinalizedStateTreeStorageLogic(metricsSystem, spec, maxKnownNodeCacheSize);
@@ -248,6 +341,7 @@ public class KvStoreDatabase implements Database {
         storeNonCanonicalBlocks,
         spec,
         finalizedStateStorageLogic,
+        stateDiffDagConfig,
         metricsSystem,
         prunedSlotCompactionEnabled);
   }
@@ -259,17 +353,41 @@ public class KvStoreDatabase implements Database {
       final boolean storeNonCanonicalBlocks,
       final Spec spec,
       final V4FinalizedStateStorageLogic<S> finalizedStateStorageLogic,
+      final StateDiffDagConfig stateDiffDagConfig,
       final MetricsSystem metricsSystem,
       final boolean prunedSlotCompactionEnabled) {
-    final CombinedKvStoreDao<S> dao =
-        new CombinedKvStoreDao<>(db, schema, finalizedStateStorageLogic, metricsSystem);
-    return new KvStoreDatabase(
-        dao,
-        stateStorageMode,
-        storeNonCanonicalBlocks,
-        spec,
-        metricsSystem,
-        prunedSlotCompactionEnabled);
+    return closingOnFailure(
+        () ->
+            new KvStoreDatabase(
+                new CombinedKvStoreDao<>(db, schema, finalizedStateStorageLogic, metricsSystem),
+                stateStorageMode,
+                storeNonCanonicalBlocks,
+                spec,
+                stateDiffDagConfig,
+                metricsSystem,
+                prunedSlotCompactionEnabled),
+        db);
+  }
+
+  /**
+   * Builds the database over the opened {@code accessors} with {@code constructor}, closing them
+   * when it throws, as when the database is refused at open: otherwise their handles stay open, and
+   * a RocksDB directory stays locked for the rest of the process.
+   */
+  private static KvStoreDatabase closingOnFailure(
+      final Supplier<KvStoreDatabase> constructor, final KvStoreAccessor... accessors) {
+    try {
+      return constructor.get();
+    } catch (final RuntimeException e) {
+      for (final KvStoreAccessor accessor : accessors) {
+        try {
+          accessor.close();
+        } catch (final Exception closeFailure) {
+          e.addSuppressed(closeFailure);
+        }
+      }
+      throw e;
+    }
   }
 
   @MustBeClosed
@@ -547,9 +665,15 @@ public class KvStoreDatabase implements Database {
 
   @Override
   public void deleteHotBlocks(final Set<Bytes32> blockRootsToDelete) {
+    if (blockRootsToDelete.isEmpty()) {
+      return;
+    }
     try (final HotUpdater updater = hotUpdater()) {
       blockRootsToDelete.forEach(updater::deleteHotBlock);
+      final Runnable publishDeletedStates =
+          hotStateStorage.deleteHotStates(updater, blockRootsToDelete);
       updater.commit();
+      publishDeletedStates.run();
     }
   }
 
@@ -773,7 +897,9 @@ public class KvStoreDatabase implements Database {
       updater.setJustifiedCheckpoint(anchorCheckpoint);
       updater.setBestJustifiedCheckpoint(anchorCheckpoint);
       updater.setFinalizedCheckpoint(anchorCheckpoint);
-      updater.setLatestFinalizedState(anchorState);
+      final InitialAnchorStorage initialAnchorStorage =
+          hotStateStorage.storeInitialAnchor(updater, anchorCheckpoint, anchorState);
+      final HotStateStorage nextHotStateStorage = initialAnchorStorage.storage();
 
       // We need to store the anchor block in both hot and cold storage so that on restart
       // we're guaranteed to have at least one block / state to load into RecentChainData.
@@ -783,7 +909,7 @@ public class KvStoreDatabase implements Database {
             storeAnchorStateAndBlock(updater, anchorState, block);
           });
 
-      putFinalizedState(updater, anchorRoot, anchorState);
+      putFinalizedState(updater, nextHotStateStorage, anchorRoot, anchorState);
       if (initialAnchor.isGenesis()
           && spec.atSlot(initialAnchor.getSlot())
               .getMilestone()
@@ -793,6 +919,8 @@ public class KvStoreDatabase implements Database {
       }
 
       updater.commit();
+      hotStateStorage = nextHotStateStorage;
+      initialAnchorStorage.publishAfterCommit();
     }
   }
 
@@ -806,12 +934,30 @@ public class KvStoreDatabase implements Database {
     return dao.getSlotAndBlockRootForFinalizedStateRoot(stateRoot);
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * @throws DatabaseInconsistencyException when the update finds the stored data inconsistent. Its
+   *     message is the one of the check that failed, naming the root or hash, followed by what the
+   *     operator does next for this database's storage mode; the failure of the check is its cause.
+   *     The hot transaction, which moves the finalized checkpoint, is not committed; on an archive
+   *     database the batches of finalized data written before it may be
+   */
   @Override
   public UpdateResult update(final StorageUpdate event) {
     if (event.isEmpty()) {
       return UpdateResult.EMPTY;
     }
-    return doUpdate(event);
+    try {
+      return doUpdate(event);
+    } catch (final DatabaseInconsistencyException e) {
+      throw new DatabaseInconsistencyException(
+          e.getMessage()
+              + ". Storage stops accepting updates and the node exits; the finalized checkpoint"
+              + " stored in the database does not advance. "
+              + StateDiffHotStateStorage.recoveryAdvice(stateStorageMode.storesFinalizedStates()),
+          e);
+    }
   }
 
   public void ingestDatabase(
@@ -873,8 +1019,9 @@ public class KvStoreDatabase implements Database {
 
   private void handleAddFinalizedStateRoot(
       final BeaconState state, final FinalizedUpdater updater) {
+    // The finalized states stored in full, the reconstructed ones included, whatever serves them
     final Optional<BeaconState> maybeLastState =
-        getLatestAvailableFinalizedState(state.getSlot().minusMinZero(ONE));
+        dao.getLatestAvailableFinalizedState(state.getSlot().minusMinZero(ONE));
     maybeLastState.ifPresentOrElse(
         lastState -> {
           final StateRootRecorder recorder =
@@ -892,6 +1039,26 @@ public class KvStoreDatabase implements Database {
     return createMemoryStore(() -> Instant.now().getEpochSecond());
   }
 
+  @Override
+  public boolean isStateDiffStorageActive() {
+    return hotStateStorage.isStateDiffStorage();
+  }
+
+  @Override
+  public StateDiffVerificationReport verifyStateDiffs() {
+    return hotStateStorage.verify();
+  }
+
+  @Override
+  public StateDiffPruneReport pruneStateDiffs(final Consumer<StateDiffPruneReport> progress) {
+    return hotStateStorage.pruneNodes(this::hotUpdater, progress);
+  }
+
+  /** The state of the finalized checkpoint block. */
+  private Optional<BeaconState> getLatestFinalizedState() {
+    return hotStateStorage.getLatestFinalizedState();
+  }
+
   @VisibleForTesting
   Optional<OnDiskStoreData> createMemoryStore(final Supplier<Long> timeSupplier) {
     Optional<UInt64> maybeGenesisTime = dao.getGenesisTime();
@@ -900,11 +1067,16 @@ public class KvStoreDatabase implements Database {
       return Optional.empty();
     }
     final UInt64 genesisTime = maybeGenesisTime.get();
+    // Switches to state diff storage, if requested and not done yet; refuses a half pruned state
+    // diff database; starts the history of an archive database at its anchor
+    hotStateStorage
+        .prepareForNodeStart(this::hotUpdater)
+        .ifPresent(activated -> hotStateStorage = activated);
     final Optional<Checkpoint> maybeAnchor = dao.getAnchor();
     final Checkpoint justifiedCheckpoint = dao.getJustifiedCheckpoint().orElseThrow();
     final Checkpoint finalizedCheckpoint = dao.getFinalizedCheckpoint().orElseThrow();
     final Checkpoint bestJustifiedCheckpoint = dao.getBestJustifiedCheckpoint().orElseThrow();
-    final BeaconState finalizedState = dao.getLatestFinalizedState().orElseThrow();
+    final BeaconState finalizedState = hotStateStorage.loadLatestFinalizedState().orElseThrow();
     final Optional<Bytes32> latestCanonicalBlockRoot = dao.getLatestCanonicalBlockRoot();
     final Optional<UInt64> custodyGroupCount = dao.getCustodyGroupCount();
     final Optional<Bytes32> fastConfirmedRoot = dao.getFastConfirmedRoot();
@@ -958,7 +1130,8 @@ public class KvStoreDatabase implements Database {
             votes,
             latestCanonicalBlockRoot,
             custodyGroupCount,
-            fastConfirmedRoot));
+            fastConfirmedRoot,
+            hotStateStorage.isStateDiffStorage()));
   }
 
   private void enrichFinalizedGloasBlockMetadata(
@@ -1059,7 +1232,7 @@ public class KvStoreDatabase implements Database {
 
   @Override
   public Optional<BeaconState> getLatestAvailableFinalizedState(final UInt64 maxSlot) {
-    return dao.getLatestAvailableFinalizedState(maxSlot);
+    return hotStateStorage.getLatestAvailableFinalizedState(maxSlot);
   }
 
   @Override
@@ -1070,7 +1243,7 @@ public class KvStoreDatabase implements Database {
 
   @Override
   public Optional<BeaconState> getHotState(final Bytes32 root) {
-    return dao.getHotState(root);
+    return hotStateStorage.getHotState(root);
   }
 
   @Override
@@ -1992,7 +2165,11 @@ public class KvStoreDatabase implements Database {
     LOG.trace("Applying hot updates");
     final long latestFinalizedStateUpdateStartTime;
     final long latestFinalizedStateUpdateEndTime;
+    final long hotStatesUpdateStartTime;
+    final long hotStatesUpdateEndTime;
+    final HotStateUpdate hotStateUpdate;
     try (final HotUpdater updater = hotUpdater()) {
+      hotStateUpdate = hotStateStorage.startUpdate(update);
       // Store new hot data
       update.getGenesisTime().ifPresent(updater::setGenesisTime);
       update
@@ -2012,11 +2189,13 @@ public class KvStoreDatabase implements Database {
       update.getJustifiedCheckpoint().ifPresent(updater::setJustifiedCheckpoint);
       update.getBestJustifiedCheckpoint().ifPresent(updater::setBestJustifiedCheckpoint);
       latestFinalizedStateUpdateStartTime = System.currentTimeMillis();
-      update.getLatestFinalizedState().ifPresent(updater::setLatestFinalizedState);
+      hotStateUpdate.writeLatestFinalizedState(updater);
       latestFinalizedStateUpdateEndTime = System.currentTimeMillis();
 
       updateHotBlocks(updater, update.getHotBlocks(), update.getDeletedHotBlocks().keySet());
-      updater.addHotStates(update.getHotStates());
+      hotStatesUpdateStartTime = System.currentTimeMillis();
+      hotStateUpdate.writeHotStates(updater);
+      hotStatesUpdateEndTime = System.currentTimeMillis();
 
       if (update.getStateRoots().size() > 0) {
         updater.addHotStateRoots(update.getStateRoots());
@@ -2026,6 +2205,7 @@ public class KvStoreDatabase implements Database {
 
       LOG.trace("Committing hot db changes");
       updater.commit();
+      hotStateUpdate.publishAfterCommit();
     }
 
     long endTime = System.currentTimeMillis();
@@ -2033,10 +2213,12 @@ public class KvStoreDatabase implements Database {
         "KvStoreDatabase::doUpdate",
         () ->
             String.format(
-                "Finalized data updated time: %d ms - Hot data updated time: %d ms of which latest finalized state updated time: %d ms",
-                finalizedDataUpdatedTime - startTime,
-                endTime - finalizedDataUpdatedTime,
-                latestFinalizedStateUpdateEndTime - latestFinalizedStateUpdateStartTime),
+                    "Finalized data updated time: %d ms - Hot data updated time: %d ms of which latest finalized state updated time: %d ms",
+                    finalizedDataUpdatedTime - startTime,
+                    endTime - finalizedDataUpdatedTime,
+                    latestFinalizedStateUpdateEndTime - latestFinalizedStateUpdateStartTime)
+                + hotStateUpdate.describeHotStatesWriteTime(
+                    hotStatesUpdateEndTime - hotStatesUpdateStartTime),
         startTime,
         endTime);
     LOG.trace("Update complete");
@@ -2250,15 +2432,23 @@ public class KvStoreDatabase implements Database {
         while (i < finalizedRoots.size() && (i - start) < TX_BATCH_SIZE) {
           final Bytes32 blockRoot = finalizedRoots.get(i);
 
-          addFinalizedBlock(blockRoot, finalizedBlocks, updater, initialBlockRoot);
+          final Optional<UInt64> maybeBlockSlot =
+              addFinalizedBlock(blockRoot, finalizedBlocks, updater, initialBlockRoot);
           updateExecutionPayloadEnvelopeOfFinalizedBlock(
               blockRoot, blindedExecutionPayloads, orphanedExecutionPayloadRoots, updater);
 
+          // A storage that holds the finalized states needs a state here only to index state
+          // roots, and reading one back can be costly (a state diff reconstruction): the newly
+          // finalized state and one per stretch of its state roots vector are enough
+          final boolean readStoredState =
+              !hotStateStorage.holdsFinalizedStates()
+                  || i == finalizedRoots.size() - 1
+                  || maybeBlockSlot.map(recorder::isStateDue).orElse(true);
           Optional.ofNullable(finalizedStates.get(blockRoot))
-              .or(() -> getHotState(blockRoot))
+              .or(() -> readStoredState ? readStoredFinalizedState(blockRoot) : Optional.empty())
               .ifPresent(
                   state -> {
-                    updater.addFinalizedState(blockRoot, state);
+                    hotStateStorage.addFinalizedState(updater, blockRoot, state);
                     recorder.acceptNextState(state);
                   });
 
@@ -2270,6 +2460,33 @@ public class KvStoreDatabase implements Database {
           STATUS_LOG.recordedFinalizedBlocks(i, finalizedRoots.size());
         }
       }
+    }
+  }
+
+  /**
+   * The stored state of the finalized block {@code blockRoot}, or empty when none is stored: read
+   * to index state roots and, on legacy archive storage, to be written as the block's finalized
+   * state.
+   *
+   * <p>On state diff storage the read raises only for the finalized anchor, the block whose state
+   * the database must always be able to rebuild, and only once the failure was seen under a
+   * finalized checkpoint that did not move. That is a confirmed inconsistency of the stored data,
+   * so the update stops rather than being retried.
+   *
+   * @throws DatabaseInconsistencyException naming the block, the failed read as its cause, and
+   *     {@code verify-state-diffs}, when state diff storage cannot rebuild the stored state
+   */
+  private Optional<BeaconState> readStoredFinalizedState(final Bytes32 blockRoot) {
+    try {
+      return getHotState(blockRoot);
+    } catch (final StateDiffVerificationException e) {
+      throw new DatabaseInconsistencyException(
+          "Cannot finalize: the stored state of the finalized block "
+              + blockRoot
+              + " cannot be rebuilt from state diff storage ("
+              + e.getMessage()
+              + "). Run verify-state-diffs to inspect the database",
+          e);
     }
   }
 
@@ -2302,7 +2519,7 @@ public class KvStoreDatabase implements Database {
     }
   }
 
-  private void addFinalizedBlock(
+  private Optional<UInt64> addFinalizedBlock(
       final Bytes32 blockRoot,
       final Map<Bytes32, SignedBeaconBlock> finalizedBlocks,
       final FinalizedUpdater updater,
@@ -2310,20 +2527,22 @@ public class KvStoreDatabase implements Database {
     final SignedBeaconBlock block = finalizedBlocks.get(blockRoot);
     if (block != null) {
       addFinalizedBlock(block, updater);
-      return;
+      return Optional.of(block.getSlot());
     }
 
     final Optional<Bytes> rawBlock = dao.getHotBlockAsSsz(blockRoot);
     if (rawBlock.isPresent()) {
       final UInt64 slot = BeaconBlockInvariants.extractSignedBlockContainerSlot(rawBlock.get());
       updater.addFinalizedBlockRaw(slot, blockRoot, rawBlock.get());
-      return;
+      return Optional.of(slot);
     }
 
     // If block is missing and doesn't match the initial anchor, throw
     if (initialBlockRoot.filter(r -> r.equals(blockRoot)).isEmpty()) {
       throw new IllegalStateException("Missing finalized block");
     }
+
+    return Optional.empty();
   }
 
   /**
@@ -2350,7 +2569,7 @@ public class KvStoreDatabase implements Database {
     if (finalizedCheckpoint.isEmpty()
         || !spec.isExecutionPayloadEnvelopeAvailableAtSlot(
             finalizedCheckpoint.get().getEpochStartSlot(spec))) {
-      return Set.of();
+      return new HashSet<>();
     }
     final Function<Bytes32, Optional<SignedBeaconBlock>> getBlock =
         root ->
@@ -2435,15 +2654,22 @@ public class KvStoreDatabase implements Database {
 
   private BeaconBlockSummary getLatestFinalizedBlockSummary() {
     final Optional<BeaconBlockSummary> finalizedBlock =
-        dao.getLatestFinalizedState().map(BeaconBlockHeader::fromState);
+        getLatestFinalizedState().map(BeaconBlockHeader::fromState);
     return finalizedBlock.orElseThrow(
         () -> new IllegalStateException("Unable to reconstruct latest finalized block summary"));
   }
 
+  /**
+   * Writes the finalized state of {@code blockRoot} in archive mode as {@code storage} stores
+   * finalized states, and indexes its root.
+   */
   private void putFinalizedState(
-      final FinalizedUpdater updater, final Bytes32 blockRoot, final BeaconState state) {
+      final FinalizedUpdater updater,
+      final HotStateStorage storage,
+      final Bytes32 blockRoot,
+      final BeaconState state) {
     if (stateStorageMode.storesFinalizedStates()) {
-      updater.addFinalizedState(blockRoot, state);
+      storage.addFinalizedState(updater, blockRoot, state);
       updater.addFinalizedStateRoot(state.hashTreeRoot(), state.getSlot());
     }
   }

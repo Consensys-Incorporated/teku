@@ -79,6 +79,7 @@ import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.async.eventthread.InlineEventThread;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
+import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.kzg.KZG;
 import tech.pegasys.teku.spec.Spec;
@@ -91,6 +92,7 @@ import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.blocks.MinimalBeaconBlockSummary;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodyGloas;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodySchemaGloas;
@@ -117,6 +119,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.util.AttestationProcessingResult;
 import tech.pegasys.teku.spec.datastructures.util.AttestationProcessingResult.Status;
+import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannelStub;
 import tech.pegasys.teku.spec.executionlayer.ExecutionPayloadStatus;
 import tech.pegasys.teku.spec.executionlayer.ForkChoiceState;
@@ -136,7 +139,13 @@ import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.logic.common.util.ForkChoiceUtil.BlockTimeliness;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
+import tech.pegasys.teku.statetransition.block.BlockImportChannel;
+import tech.pegasys.teku.statetransition.datacolumns.CustodyGroupCountManager;
+import tech.pegasys.teku.statetransition.datacolumns.DasSamplerBasicImpl;
 import tech.pegasys.teku.statetransition.datacolumns.DataAvailabilitySampler;
+import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarCustody;
+import tech.pegasys.teku.statetransition.datacolumns.retriever.DataColumnSidecarRetriever;
 import tech.pegasys.teku.statetransition.execution.ReceivedExecutionPayloadEventsChannel;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoice.OptimisticHeadSubscriber;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoiceUpdatedResultSubscriber.ForkChoiceUpdatedResultNotification;
@@ -144,6 +153,7 @@ import tech.pegasys.teku.statetransition.forkchoice.fastconfirmation.FastConfirm
 import tech.pegasys.teku.statetransition.forkchoice.fastconfirmation.FastConfirmationTracker;
 import tech.pegasys.teku.statetransition.payloadattestation.ValidatablePayloadAttestationMessage;
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
+import tech.pegasys.teku.statetransition.util.RPCFetchDelayProvider;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator.BroadcastValidationResult;
 import tech.pegasys.teku.storage.api.LateBlockReorgPreparationHandler;
@@ -151,6 +161,7 @@ import tech.pegasys.teku.storage.api.TrackingChainHeadChannel.ReorgEvent;
 import tech.pegasys.teku.storage.client.ChainHead;
 import tech.pegasys.teku.storage.client.ChainUpdater;
 import tech.pegasys.teku.storage.client.RecentChainData;
+import tech.pegasys.teku.storage.client.RecentChainData.BlockProposerSigningContext;
 import tech.pegasys.teku.storage.protoarray.ForkChoiceStrategy;
 import tech.pegasys.teku.storage.server.StateStorageMode;
 import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
@@ -185,6 +196,7 @@ class ForkChoiceTest {
   private final DebugDataDumper debugDataDumper = mock(DebugDataDumper.class);
 
   private final InlineEventThread eventThread = new InlineEventThread();
+  private final TimeProvider timeProvider = mock(TimeProvider.class);
 
   private ForkChoice forkChoice;
 
@@ -225,10 +237,14 @@ class ForkChoiceTest {
     this.chainBuilder = storageSystem.chainBuilder();
     this.genesis = chainBuilder.generateGenesis();
     this.recentChainData = storageSystem.recentChainData();
+    doAnswer(__ -> recentChainData.getStore().getTimeInMillis())
+        .when(timeProvider)
+        .getTimeInMillis();
     this.executionLayer = new ExecutionLayerChannelStub(spec, false);
     this.forkChoice =
         new ForkChoice(
             spec,
+            timeProvider,
             eventThread,
             recentChainData,
             forkChoiceNotifier,
@@ -316,6 +332,62 @@ class ForkChoiceTest {
   }
 
   @Test
+  void onTick_shouldStillRunForkChoiceAtAttestationDueWhenFastConfirmationEnabled() {
+    final StubAsyncRunner fastConfirmationAsyncRunner = new StubAsyncRunner();
+    recreateForkChoice(
+        FastConfirmationTracker.create(
+            spec,
+            Optional.of(fastConfirmationAsyncRunner),
+            FastConfirmationEventChannel.NOOP,
+            metricsSystem,
+            StubTimeProvider.withTimeInMillis(0)),
+        LateBlockReorgPreparationHandler.NOOP);
+    // Two competing blocks for slot 1, neither with any votes yet.
+    final ChainBuilder forkChain = chainBuilder.fork();
+    final SignedBlockAndState block = chainBuilder.generateBlockAtSlot(ONE);
+    final SignedBlockAndState forkBlock =
+        forkChain.generateBlockAtSlot(
+            ONE,
+            BlockOptions.create()
+                .setEth1Data(new Eth1Data(Bytes32.ZERO, UInt64.valueOf(6), Bytes32.ZERO)));
+    importBlock(block);
+    importBlock(forkBlock);
+    clearInvocations(forkChoiceNotifier);
+    final UInt64 lastProcessHeadSlot = forkChoice.getLastProcessHeadSlot();
+    final UInt64 slot = UInt64.valueOf(2);
+
+    tickToSlot(slot);
+    fastConfirmationAsyncRunner.executeQueuedActions();
+
+    // The slot-start fast confirmation work updated the head and sent its fcU...
+    final Bytes32 slotStartHead = recentChainData.getBestBlockRoot().orElseThrow();
+    assertThat(forkChoice.getFastConfirmationStore().orElseThrow().currentSlotHead())
+        .isEqualTo(slotStartHead);
+    verify(forkChoiceNotifier).onForkChoiceUpdated(any(), eq(Optional.empty()));
+    // ...without marking the slot's fork choice as done, so attestation due runs it again.
+    assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(lastProcessHeadSlot);
+
+    // A vote for the other block arrives after the slot-start work. It applies immediately, but
+    // the head only moves when fork choice next runs.
+    final boolean blockIsHead = slotStartHead.equals(block.getRoot());
+    final ChainBuilder votedChain = blockIsHead ? forkChain : chainBuilder;
+    final SignedBlockAndState votedBlock = blockIsHead ? forkBlock : block;
+    final Attestation attestation =
+        votedChain.streamValidAttestationsWithTargetBlock(votedBlock).findFirst().orElseThrow();
+    assertThat(forkChoice.onAttestation(ValidatableAttestation.from(spec, attestation)))
+        .isCompletedWithValue(AttestationProcessingResult.SUCCESSFUL);
+    assertThat(recentChainData.getBestBlockRoot()).contains(slotStartHead);
+
+    assertThat(new ForkChoiceRatchet(forkChoice).ensureForkChoiceCompleteForSlot(slot))
+        .isCompleted();
+
+    // Fork choice at attestation due picks up the vote and switches the head.
+    assertThat(recentChainData.getBestBlockRoot()).contains(votedBlock.getRoot());
+    assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(slot);
+    verify(forkChoiceNotifier, times(2)).onForkChoiceUpdated(any(), eq(Optional.empty()));
+  }
+
+  @Test
   void processHead_shouldSendForkChoiceUpdatedWhenFastConfirmationDisabled() {
     // Default forkChoice uses FastConfirmationTracker.NOOP (FCR disabled). processHead must still
     // send the fcU itself, exactly as before the FCR fcU-ordering change.
@@ -357,16 +429,70 @@ class ForkChoiceTest {
   }
 
   @Test
-  void onTick_shouldNotSendForkChoiceUpdatedWhenFastConfirmationDisabled() {
-    // With FCR disabled, the slot tick does not process the head or send an fcU (master behaviour);
-    // the FCR path — which sends the fcU after on_fast_confirmation — is only taken when enabled.
+  void onTick_shouldNotNotifyAtSlotStartWhenHeadUnchanged() {
+    clearInvocations(forkChoiceNotifier);
+    final UInt64 lastProcessHeadSlot = forkChoice.getLastProcessHeadSlot();
     final UInt64 nextSlot = recentChainData.getCurrentSlot().orElseThrow().plus(ONE);
 
+    tickToSlot(nextSlot);
+
+    // The head is still genesis, so the slot-start run sends no fcU: that would make the notifier
+    // prepare payload attributes for the next slot on an unchanged head.
+    verifyNoInteractions(forkChoiceNotifier);
+    // The slot-start run must not count as the slot's fork choice, so it still runs again when
+    // attestations are due.
+    assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(lastProcessHeadSlot);
+  }
+
+  @Test
+  void onTick_shouldNotProcessHeadWithinSlot() {
+    final UInt64 currentSlot = recentChainData.getCurrentSlot().orElseThrow();
+
     forkChoice.onTick(
-        spec.computeTimeMillisAtSlot(nextSlot, recentChainData.getGenesisTimeMillis()),
+        spec.computeTimeMillisAtSlot(currentSlot, recentChainData.getGenesisTimeMillis())
+            .plus(1000),
         Optional.empty());
 
     verify(forkChoiceNotifier, never()).onForkChoiceUpdated(any(), any());
+  }
+
+  @Test
+  void onTick_shouldSwitchHeadAtSlotStartWhenBoostedBlockLosesOnVotes() {
+    // Two blocks for slot 1: the first one imported is timely and gets the proposer boost, while
+    // the other gets a vote during slot 1 that is deferred until the start of slot 2.
+    final ChainBuilder forkChain = chainBuilder.fork();
+    final SignedBlockAndState boostedBlock = chainBuilder.generateBlockAtSlot(ONE);
+    final SignedBlockAndState votedBlock =
+        forkChain.generateBlockAtSlot(
+            ONE,
+            BlockOptions.create()
+                .setEth1Data(new Eth1Data(Bytes32.ZERO, UInt64.valueOf(6), Bytes32.ZERO)));
+
+    importBlock(boostedBlock);
+    importBlock(votedBlock);
+    assertThat(recentChainData.getStore().getProposerBoostRoot()).contains(boostedBlock.getRoot());
+
+    // Fork choice when attestations are due in slot 1 follows the proposer boost
+    processHead(ONE);
+    assertThat(recentChainData.getBestBlockRoot()).contains(boostedBlock.getRoot());
+
+    final Attestation attestation =
+        forkChain.streamValidAttestationsWithTargetBlock(votedBlock).findFirst().orElseThrow();
+    assertThat(forkChoice.onAttestation(ValidatableAttestation.from(spec, attestation)))
+        .isCompletedWithValue(AttestationProcessingResult.DEFER_FOR_FORK_CHOICE);
+    assertThat(recentChainData.getBestBlockRoot()).contains(boostedBlock.getRoot());
+
+    // At the start of slot 2 the boost expires and the deferred vote applies, so the head switches
+    // without waiting for attestation due or for the next block.
+    clearInvocations(forkChoiceNotifier);
+    tickToSlot(UInt64.valueOf(2));
+
+    assertThat(recentChainData.getStore().getProposerBoostRoot()).isEmpty();
+    assertThat(recentChainData.getBestBlockRoot()).contains(votedBlock.getRoot());
+    assertThat(forkChoice.getLastProcessHeadSlot()).isEqualTo(ONE);
+    // The head changed, so exactly one fcU is sent for it.
+    verify(forkChoiceNotifier).onForkChoiceUpdated(any(), eq(Optional.empty()));
+    verifyNoMoreInteractions(forkChoiceNotifier);
   }
 
   @Test
@@ -412,6 +538,46 @@ class ForkChoiceTest {
   }
 
   @Test
+  void onBlock_shouldProvideBranchProposerKeyBeforeCheckingDataAvailability() {
+    setupWithSpec(TestSpecFactory.createMinimalFulu());
+    final SignedBlockAndState blockAndState = chainBuilder.generateBlockAtSlot(ONE);
+    final SignedBeaconBlock block = blockAndState.getBlock();
+    final UInt64 proposerIndex = block.getProposerIndex();
+    final BeaconState finalizedState =
+        recentChainData.getLatestFinalized().orElseThrow().getState();
+    final BlockProposerSigningContext expectedContext =
+        new BlockProposerSigningContext(
+            spec.getValidatorPubKey(blockAndState.getState(), proposerIndex).orElseThrow(),
+            blockAndState.getState().getGenesisValidatorsRoot());
+    doReturn(Optional.empty()).when(spec).getValidatorPubKey(finalizedState, proposerIndex);
+    assertThat(recentChainData.getBlockProposerSigningContext(block.getRoot(), proposerIndex))
+        .isEmpty();
+
+    final DataAvailabilitySampler dataAvailabilitySampler = mock(DataAvailabilitySampler.class);
+    when(dataAvailabilitySampler.checkSamplingEligibility(any(), anyBoolean()))
+        .thenReturn(DataAvailabilitySampler.SamplingEligibilityStatus.REQUIRED);
+    when(dataAvailabilitySampler.checkDataAvailability(block.getSlot(), block.getRoot()))
+        .thenAnswer(
+            __ -> {
+              assertThat(
+                      recentChainData.getBlockProposerSigningContext(
+                          block.getRoot(), proposerIndex))
+                  .contains(expectedContext);
+              return SafeFuture.completedFuture(List.of());
+            });
+    spec.reinitializeForTesting(
+        ignored -> blobSidecarsAvailabilityChecker,
+        candidate ->
+            new DataColumnSidecarAvailabilityChecker(
+                dataAvailabilitySampler, spec, recentChainData, candidate),
+        KZG.DISABLED);
+
+    importBlock(blockAndState);
+
+    verify(dataAvailabilitySampler).checkDataAvailability(block.getSlot(), block.getRoot());
+  }
+
+  @Test
   void onBlock_shouldFailWhenDataColumnAvailabilityNeverCompletes() throws Exception {
     setupWithSpec(TestSpecFactory.createMinimalFulu());
     final DataAvailabilitySampler dataAvailabilitySampler = mock(DataAvailabilitySampler.class);
@@ -442,6 +608,63 @@ class ForkChoiceTest {
         .checkDataAvailability(blockAndState.getSlot(), blockAndState.getRoot());
     verify(dataAvailabilitySampler).flush();
     verify(blockBroadcastValidator, never()).onConsensusValidationSucceeded();
+  }
+
+  @Test
+  void onBlock_shouldCompleteImportAfterSamplerEvictsItsBlock() {
+    setupWithSpec(TestSpecFactory.createMinimalFulu());
+    final SignedBlockAndState blockAndState =
+        chainBuilder.generateBlockAtSlot(
+            ONE,
+            BlockOptions.create().setKzgCommitments(dataStructureUtil.randomBlobKzgCommitments(1)));
+    final SignedBeaconBlock block = blockAndState.getBlock();
+    final SignedBeaconBlock nextSampledBlock =
+        dataStructureUtil.signedBlock(
+            dataStructureUtil.randomBeaconBlock(block.getSlot(), block.getMessage().getBody()));
+    final int blockBytes = block.getSchema().getSszSize(block.getBackingNode());
+    // The byte budget is four times the configured payload size. Only one block fits.
+    final Spec samplerSpec =
+        TestSpecFactory.createMinimalFulu(builder -> builder.maxPayloadSize((blockBytes + 3) / 4));
+    final CustodyGroupCountManager custodyGroupCountManager = mock(CustodyGroupCountManager.class);
+    when(custodyGroupCountManager.getSamplingColumnIndices()).thenReturn(Set.of(ZERO));
+    final DataColumnSlotAndIdentifier column =
+        new DataColumnSlotAndIdentifier(block.getSlot(), block.getRoot(), ZERO);
+    final DataColumnSidecarRetriever retriever = mock(DataColumnSidecarRetriever.class);
+    when(retriever.retrieve(column)).thenReturn(new SafeFuture<>());
+    final DasSamplerBasicImpl sampler =
+        new DasSamplerBasicImpl(
+            samplerSpec,
+            new StubAsyncRunner(),
+            () -> recentChainData.getCurrentSlot().orElseThrow(),
+            RPCFetchDelayProvider.NO_DELAY,
+            mock(DataColumnSidecarCustody.class),
+            retriever,
+            custodyGroupCountManager,
+            recentChainData,
+            false,
+            new StubMetricsSystem(),
+            64,
+            mock(BlockImportChannel.class));
+    spec.reinitializeForTesting(
+        ignored -> blobSidecarsAvailabilityChecker,
+        candidate ->
+            new DataColumnSidecarAvailabilityChecker(sampler, spec, recentChainData, candidate),
+        KZG.DISABLED);
+
+    sampler.onNewBlock(block, Optional.of(RemoteOrigin.GOSSIP));
+    final SafeFuture<BlockImportResult> importResult = importBlockNoResultCheck(blockAndState);
+    verify(retriever).retrieve(column);
+    assertThat(importResult).isNotDone();
+
+    sampler.onNewBlock(nextSampledBlock, Optional.of(RemoteOrigin.GOSSIP));
+
+    assertThat(sampler.getBlock(block.getRoot())).isEmpty();
+    assertThat(sampler.getBlock(nextSampledBlock.getRoot())).contains(nextSampledBlock);
+    assertThat(importResult).isNotDone();
+    sampler.onNewValidatedDataColumnSidecar(column, RemoteOrigin.GOSSIP);
+
+    assertBlockImportedSuccessfully(importResult, false);
+    assertThat(recentChainData.containsBlock(block.getRoot())).isTrue();
   }
 
   @Test
@@ -612,6 +835,7 @@ class ForkChoiceTest {
     forkChoice =
         new ForkChoice(
             spec,
+            timeProvider,
             eventThread,
             recentChainData,
             forkChoiceNotifier,
@@ -1209,6 +1433,96 @@ class ForkChoiceTest {
     }
 
     @TestTemplate
+    void onBlock_shouldBeTimelyJustBeforeLiveDeadlineWithoutTick() {
+      assertTimelinessAtLiveDeadline(-1, true);
+    }
+
+    @TestTemplate
+    void onBlock_shouldBeLateAtLiveDeadlineWithoutTick() {
+      assertTimelinessAtLiveDeadline(0, false);
+    }
+
+    @TestTemplate
+    void onBlock_shouldBeLateAfterLiveDeadlineWithoutTick() {
+      assertTimelinessAtLiveDeadline(1, false);
+    }
+
+    private void assertTimelinessAtLiveDeadline(
+        final int offsetMillis, final boolean expectedTimely) {
+      final SignedBlockAndState block = chainBuilder.generateNextBlock();
+      final UInt64 slotStartTime =
+          spec.computeTimeMillisAtSlot(block.getSlot(), recentChainData.getGenesisTimeMillis());
+      final int deadline =
+          spec.atSlot(block.getSlot()).getForkChoiceUtil().getAttestationDueMillis();
+      final UInt64 storeTime = slotStartTime.plus(deadline - 250);
+      storageSystem.chainUpdater().setTimeMillis(storeTime);
+      final StubTimeProvider liveClock =
+          StubTimeProvider.withTimeInMillis(slotStartTime.plus(deadline + offsetMillis));
+      when(timeProvider.getTimeInMillis()).thenAnswer(__ -> liveClock.getTimeInMillis());
+
+      assertBlockImportedSuccessfully(
+          forkChoice.onBlock(
+              block.getBlock(), Optional.empty(), blockBroadcastValidator, executionLayer),
+          false);
+
+      assertThat(recentChainData.getBlockTimeliness(block.getRoot()))
+          .contains(
+              new BlockTimeliness(
+                  expectedTimely,
+                  spec.atSlot(block.getSlot()).getMilestone() == SpecMilestone.GLOAS));
+      assertThat(recentChainData.getStore().getProposerBoostRoot())
+          .isEqualTo(expectedTimely ? Optional.of(block.getRoot()) : Optional.empty());
+      assertThat(recentChainData.getStore().getTimeInMillis()).isEqualTo(storeTime);
+    }
+
+    @TestTemplate
+    void onBlock_shouldNotBoostWhenLiveClockAdvancesToNextSlotWithoutTick() {
+      final SignedBlockAndState block = chainBuilder.generateNextBlock();
+      storageSystem.chainUpdater().setCurrentSlot(block.getSlot());
+      final UInt64 storeTime = recentChainData.getStore().getTimeInMillis();
+      final StubTimeProvider liveClock = StubTimeProvider.withTimeInMillis(storeTime);
+      when(timeProvider.getTimeInMillis()).thenAnswer(__ -> liveClock.getTimeInMillis());
+      final SafeFuture<BroadcastValidationResult> validationResult = new SafeFuture<>();
+      when(blockBroadcastValidator.getResult()).thenReturn(validationResult);
+
+      final SafeFuture<BlockImportResult> importResult =
+          forkChoice.onBlock(
+              block.getBlock(), Optional.empty(), blockBroadcastValidator, executionLayer);
+      assertThatSafeFuture(importResult).isNotDone();
+
+      liveClock.advanceTimeByMillis(spec.getSlotDurationMillis(block.getSlot()));
+      validationResult.complete(BroadcastValidationResult.SUCCESS);
+
+      assertBlockImportedSuccessfully(importResult, false);
+      assertThat(recentChainData.getBlockTimeliness(block.getRoot()))
+          .contains(
+              new BlockTimeliness(
+                  spec.atSlot(block.getSlot()).getMilestone() == SpecMilestone.FULU, false));
+      assertThat(recentChainData.getStore().getProposerBoostRoot()).isEmpty();
+      assertThat(recentChainData.getStore().getTimeInMillis()).isEqualTo(storeTime);
+    }
+
+    @TestTemplate
+    void onBlock_shouldBoostEarlyBlockWhenStoreAlreadyAdvanced() {
+      final SignedBlockAndState block = chainBuilder.generateNextBlock();
+      storageSystem.chainUpdater().setCurrentSlot(block.getSlot());
+      final UInt64 storeTime = recentChainData.getStore().getTimeInMillis();
+      when(timeProvider.getTimeInMillis()).thenReturn(storeTime.minus(1));
+
+      assertBlockImportedSuccessfully(
+          forkChoice.onBlock(
+              block.getBlock(), Optional.empty(), blockBroadcastValidator, executionLayer),
+          false);
+
+      assertThat(recentChainData.getBlockTimeliness(block.getRoot()))
+          .contains(
+              new BlockTimeliness(
+                  true, spec.atSlot(block.getSlot()).getMilestone() == SpecMilestone.GLOAS));
+      assertThat(recentChainData.getStore().getProposerBoostRoot()).contains(block.getRoot());
+      assertThat(recentChainData.getStore().getTimeInMillis()).isEqualTo(storeTime);
+    }
+
+    @TestTemplate
     void onBlock_shouldNotBoostBlockWhenValidationCompletesInLaterSlot() {
       final SignedBlockAndState block = chainBuilder.generateNextBlock();
       storageSystem.chainUpdater().setCurrentSlot(block.getSlot());
@@ -1241,6 +1555,9 @@ class ForkChoiceTest {
     setupWithSpec(TestSpecFactory.createMinimalGloas());
     final SignedBlockAndState block = chainBuilder.generateNextBlock();
     storageSystem.chainUpdater().setCurrentSlot(block.getSlot());
+    final UInt64 storeTime = recentChainData.getStore().getTimeInMillis();
+    final StubTimeProvider liveClock = StubTimeProvider.withTimeInMillis(storeTime);
+    when(timeProvider.getTimeInMillis()).thenAnswer(__ -> liveClock.getTimeInMillis());
     final SafeFuture<BroadcastValidationResult> validationResult = new SafeFuture<>();
     when(blockBroadcastValidator.getResult()).thenReturn(validationResult);
 
@@ -1249,17 +1566,124 @@ class ForkChoiceTest {
             block.getBlock(), Optional.empty(), blockBroadcastValidator, executionLayer);
     assertThatSafeFuture(importResult).isNotDone();
 
-    storageSystem
-        .chainUpdater()
-        .setTimeMillis(
-            spec.computeTimeMillisAtSlot(block.getSlot(), recentChainData.getGenesisTimeMillis())
-                .plus(spec.atSlot(block.getSlot()).getForkChoiceUtil().getAttestationDueMillis()));
+    liveClock.advanceTimeByMillis(
+        spec.atSlot(block.getSlot()).getForkChoiceUtil().getAttestationDueMillis());
     validationResult.complete(BroadcastValidationResult.SUCCESS);
 
     assertBlockImportedSuccessfully(importResult, false);
     assertThat(recentChainData.getBlockTimeliness(block.getRoot()))
         .contains(new BlockTimeliness(false, true));
     assertThat(recentChainData.getStore().getProposerBoostRoot()).isEmpty();
+    assertThat(recentChainData.getStore().getTimeInMillis()).isEqualTo(storeTime);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {-1, 0, 1})
+  void onBlock_shouldUseLiveClockForPtcTimelinessWithoutTick(final int offsetMillis) {
+    setupWithSpec(TestSpecFactory.createMinimalGloas());
+    final SignedBlockAndState block = chainBuilder.generateNextBlock();
+    final UInt64 slotStartTime =
+        spec.computeTimeMillisAtSlot(block.getSlot(), recentChainData.getGenesisTimeMillis());
+    final int deadline =
+        spec.atSlot(block.getSlot())
+            .getForkChoiceUtil()
+            .getPayloadAttestationDueMillis()
+            .orElseThrow();
+    final UInt64 storeTime = slotStartTime.plus(deadline - 250);
+    storageSystem.chainUpdater().setTimeMillis(storeTime);
+    when(timeProvider.getTimeInMillis()).thenReturn(slotStartTime.plus(deadline + offsetMillis));
+
+    assertBlockImportedSuccessfully(
+        forkChoice.onBlock(
+            block.getBlock(), Optional.empty(), blockBroadcastValidator, executionLayer),
+        false);
+
+    assertThat(recentChainData.getBlockTimeliness(block.getRoot()))
+        .contains(new BlockTimeliness(false, offsetMillis < 0));
+    assertThat(recentChainData.getStore().getProposerBoostRoot()).isEmpty();
+    assertThat(recentChainData.getStore().getTimeInMillis()).isEqualTo(storeTime);
+  }
+
+  @Test
+  void onBlock_shouldRecordFuluTimelinessWhenDataAvailabilityCompletesWithoutTick() {
+    setupWithSpec(TestSpecFactory.createMinimalFulu());
+    final SafeFuture<DataAndValidationResult<UInt64>> availabilityResult = new SafeFuture<>();
+    spec.reinitializeForTesting(
+        block -> blobSidecarsAvailabilityChecker,
+        block ->
+            new AvailabilityChecker<>() {
+              @Override
+              public boolean initiateDataAvailabilityCheck() {
+                return true;
+              }
+
+              @Override
+              public SafeFuture<DataAndValidationResult<UInt64>> getAvailabilityCheckResult() {
+                return availabilityResult;
+              }
+            },
+        KZG.DISABLED);
+    final SignedBlockAndState block = chainBuilder.generateNextBlock();
+    storageSystem.chainUpdater().setCurrentSlot(block.getSlot());
+    final UInt64 storeTime = recentChainData.getStore().getTimeInMillis();
+    final StubTimeProvider liveClock = StubTimeProvider.withTimeInMillis(storeTime);
+    when(timeProvider.getTimeInMillis()).thenAnswer(__ -> liveClock.getTimeInMillis());
+
+    final SafeFuture<BlockImportResult> importResult =
+        forkChoice.onBlock(
+            block.getBlock(), Optional.empty(), blockBroadcastValidator, executionLayer);
+    assertThatSafeFuture(importResult).isNotDone();
+    assertThat(recentChainData.getBlockTimeliness(block.getRoot())).isEmpty();
+
+    liveClock.advanceTimeByMillis(
+        spec.atSlot(block.getSlot()).getForkChoiceUtil().getAttestationDueMillis());
+    availabilityResult.complete(DataAndValidationResult.validResult(List.of()));
+
+    assertBlockImportedSuccessfully(importResult, false);
+    assertThat(recentChainData.getBlockTimeliness(block.getRoot()))
+        .contains(new BlockTimeliness(false, false));
+    assertThat(recentChainData.getStore().getProposerBoostRoot()).isEmpty();
+    assertThat(recentChainData.getStore().getTimeInMillis()).isEqualTo(storeTime);
+  }
+
+  @Test
+  void onBlock_shouldKeepEarlyFuluDataAvailabilityTimelyWhenImportCompletesAfterDeadline() {
+    assertEarlyFuluDataAvailabilityTimeliness(false);
+  }
+
+  @Test
+  void onBlock_shouldNotBoostEarlyFuluDataAvailabilityWhenImportCompletesInNextLiveSlot() {
+    assertEarlyFuluDataAvailabilityTimeliness(true);
+  }
+
+  private void assertEarlyFuluDataAvailabilityTimeliness(final boolean importInNextSlot) {
+    setupWithSpec(TestSpecFactory.createMinimalFulu());
+    final SignedBlockAndState block = chainBuilder.generateNextBlock();
+    storageSystem.chainUpdater().setCurrentSlot(block.getSlot());
+    final UInt64 storeTime = recentChainData.getStore().getTimeInMillis();
+    final StubTimeProvider liveClock = StubTimeProvider.withTimeInMillis(storeTime.minus(1));
+    when(timeProvider.getTimeInMillis()).thenAnswer(__ -> liveClock.getTimeInMillis());
+    final SafeFuture<BroadcastValidationResult> validationResult = new SafeFuture<>();
+    when(blockBroadcastValidator.getResult()).thenReturn(validationResult);
+
+    final SafeFuture<BlockImportResult> importResult =
+        forkChoice.onBlock(
+            block.getBlock(), Optional.empty(), blockBroadcastValidator, executionLayer);
+    assertThatSafeFuture(importResult).isNotDone();
+
+    final int importOffset =
+        importInNextSlot
+            ? spec.getSlotDurationMillis(block.getSlot())
+            : spec.atSlot(block.getSlot()).getForkChoiceUtil().getAttestationDueMillis() + 1;
+    liveClock.advanceTimeByMillis(importOffset + 1);
+    validationResult.complete(BroadcastValidationResult.SUCCESS);
+
+    assertBlockImportedSuccessfully(importResult, false);
+    assertThat(recentChainData.getBlockTimeliness(block.getRoot()))
+        .contains(new BlockTimeliness(true, false));
+    assertThat(recentChainData.getStore().getProposerBoostRoot())
+        .isEqualTo(importInNextSlot ? Optional.empty() : Optional.of(block.getRoot()));
+    assertThat(recentChainData.getStore().getTimeInMillis()).isEqualTo(storeTime);
   }
 
   @Test
@@ -1377,6 +1801,7 @@ class ForkChoiceTest {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
+            timeProvider,
             eventThread,
             recentChainData,
             forkChoiceNotifier,
@@ -1422,6 +1847,7 @@ class ForkChoiceTest {
     final ForkChoice forkChoice =
         new ForkChoice(
             spec,
+            timeProvider,
             eventThread,
             recentChainData,
             forkChoiceNotifier,
@@ -1605,12 +2031,18 @@ class ForkChoiceTest {
     }
   }
 
-  @Test
-  void prepareForBlockProduction_shouldRejectPastSlot() {
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2})
+  void prepareForBlockProduction_shouldRejectPastSlot(final int liveSlot) {
     final UInt64 currentSlot = UInt64.valueOf(2);
     storageSystem.chainUpdater().setCurrentSlot(currentSlot);
+    final UInt64 liveTimeMillis =
+        spec.computeTimeMillisAtSlot(
+            UInt64.valueOf(liveSlot), recentChainData.getGenesisTimeMillis());
+    when(timeProvider.getTimeInMillis()).thenReturn(liveTimeMillis);
     final ChainHead originalHead = recentChainData.getChainHead().orElseThrow();
     final BlockProductionPerformance performance = mock(BlockProductionPerformance.class);
+    clearInvocations(spec);
 
     assertThatSafeFuture(forkChoice.prepareForBlockProduction(ONE, performance))
         .isCompletedExceptionallyWith(IllegalArgumentException.class)
@@ -1619,6 +2051,59 @@ class ForkChoiceTest {
     assertThat(recentChainData.getCurrentSlot()).contains(currentSlot);
     assertThat(recentChainData.getChainHead()).contains(originalHead);
     verifyNoInteractions(forkChoiceNotifier, performance);
+    verify(spec, never()).onTick(any(), any());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1})
+  void prepareForBlockProduction_shouldRejectPastSlotWhenStoreHasNotTicked(final int offsetMillis) {
+    storageSystem.chainUpdater().setCurrentSlot(ONE);
+    final UInt64 originalStoreTime = recentChainData.getStore().getTimeInMillis();
+    final UInt64 nextSlotStartTimeMillis =
+        spec.computeTimeMillisAtSlot(UInt64.valueOf(2), recentChainData.getGenesisTimeMillis());
+    when(timeProvider.getTimeInMillis()).thenReturn(nextSlotStartTimeMillis.plus(offsetMillis));
+    final ChainHead originalHead = recentChainData.getChainHead().orElseThrow();
+    final BlockProductionPerformance performance = mock(BlockProductionPerformance.class);
+    clearInvocations(spec);
+
+    assertThatSafeFuture(forkChoice.prepareForBlockProduction(ONE, performance))
+        .isCompletedExceptionallyWith(IllegalArgumentException.class)
+        .hasMessageContaining("Cannot prepare block production for past slot 1");
+
+    assertThat(recentChainData.getStore().getTimeInMillis()).isEqualTo(originalStoreTime);
+    assertThat(recentChainData.getChainHead()).contains(originalHead);
+    verifyNoInteractions(forkChoiceNotifier, performance);
+    verify(spec, never()).onTick(any(), any());
+  }
+
+  @Test
+  void prepareForBlockProduction_shouldAllowCurrentSlotUntilNextSlotStarts() {
+    storageSystem.chainUpdater().setCurrentSlot(ONE);
+    final UInt64 nextSlotStartTimeMillis =
+        spec.computeTimeMillisAtSlot(UInt64.valueOf(2), recentChainData.getGenesisTimeMillis());
+    when(timeProvider.getTimeInMillis()).thenReturn(nextSlotStartTimeMillis.minus(1));
+
+    assertThat(forkChoice.prepareForBlockProduction(ONE, BlockProductionPerformance.NOOP))
+        .isCompleted();
+
+    assertThat(recentChainData.getCurrentSlot()).contains(ONE);
+    verify(forkChoiceNotifier).onForkChoiceUpdated(any(), eq(Optional.of(ONE)));
+  }
+
+  @Test
+  void prepareForBlockProduction_shouldUseLiveTimeWhenStoreIsOutsideTolerance() {
+    final UInt64 slotStartTimeMillis =
+        spec.computeTimeMillisAtSlot(ONE, recentChainData.getGenesisTimeMillis());
+    storageSystem
+        .chainUpdater()
+        .setTimeMillis(slotStartTimeMillis.minus(BLOCK_CREATION_TOLERANCE_MS + 100));
+    when(timeProvider.getTimeInMillis())
+        .thenReturn(slotStartTimeMillis.minus(BLOCK_CREATION_TOLERANCE_MS));
+
+    assertThat(forkChoice.prepareForBlockProduction(ONE, BlockProductionPerformance.NOOP))
+        .isCompleted();
+    assertThat(recentChainData.getCurrentSlot()).contains(ONE);
+    verify(forkChoiceNotifier).onForkChoiceUpdated(any(), eq(Optional.of(ONE)));
   }
 
   @Test
@@ -1687,7 +2172,9 @@ class ForkChoiceTest {
     assertThat(proposerHeadNode.blockRoot()).isEqualTo(proposerHead.getRoot());
 
     final RecentChainData recentChainDataSpy = spy(recentChainData);
-    doReturn(proposerHeadNode).when(recentChainDataSpy).getProposerHead(any(), eq(proposalSlot));
+    doReturn(proposerHeadNode)
+        .when(recentChainDataSpy)
+        .getProposerHead(any(), eq(proposalSlot), any());
     recentChainData = recentChainDataSpy;
 
     final LateBlockReorgPreparationHandler lateBlockReorgPreparationHandler =
@@ -2902,6 +3389,146 @@ class ForkChoiceTest {
         .contains(false);
   }
 
+  /**
+   * Blocks dropped from fork choice because the execution layer invalidated the payload they build
+   * on must still lose their hot rows at finalization, or the restart has rows without a parent.
+   */
+  @Test
+  void onForkChoiceUpdatedResult_gloasShouldPruneBlocksBuiltOnInvalidatedPayloadAtFinalization() {
+    setupWithSpec(
+        TestSpecFactory.createMinimalGloas(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+
+    final SignedBlockAndState grandparent = chainBuilder.generateBlockAtSlot(ONE);
+    importBlock(grandparent);
+    importPayload(grandparent);
+    final ChainBuilder canonicalChain = chainBuilder.fork();
+
+    // The execution layer is syncing: the parent's payload is imported optimistically and blocks
+    // building on FULL(parent) are imported before the verdict. The last one sits above the slot
+    // finalized below, so it is only pruned because its parent is.
+    final SignedBlockAndState parent = chainBuilder.generateBlockAtSlot(2);
+    importBlock(parent);
+    final SignedExecutionPayloadEnvelope parentPayload = importPayloadOptimistically(parent);
+    final SignedBlockAndState child1 = chainBuilder.fork().generateBlockAtSlot(3);
+    final SignedBlockAndState child2 = chainBuilder.fork().generateBlockAtSlot(4);
+    final SignedBlockAndState child3 = chainBuilder.fork().generateBlockAtSlot(20);
+    for (final SignedBlockAndState child : List.of(child1, child2, child3)) {
+      assertThat(getExecutionPayloadBidParentBlockHash(child))
+          .isEqualTo(parentPayload.getMessage().getPayload().getBlockHash());
+      importBlock(child);
+    }
+
+    // The execution layer catches up and answers INVALID for the parent's payload
+    invalidateExecutionPayload(parent, parentPayload);
+    assertThat(recentChainData.containsBlock(parent.getRoot())).isTrue();
+    assertThat(recentChainData.containsBlock(child1.getRoot())).isFalse();
+    assertThat(recentChainData.containsBlock(child2.getRoot())).isFalse();
+    assertThat(recentChainData.containsBlock(child3.getRoot())).isFalse();
+
+    // The canonical chain never included the parent, and finality moves past it
+    saveCanonicalBlocks(storageSystem, canonicalChain, 5, 25);
+    finalizeCheckpoint(storageSystem, canonicalChain.getCurrentCheckpointForEpoch(2));
+    assertThat(recentChainData.getFinalizedEpoch()).isEqualTo(UInt64.valueOf(2));
+    assertThat(canonicalChain.getCurrentCheckpointForEpoch(2).getEpochStartSlot(spec))
+        .isLessThan(child3.getSlot());
+
+    assertThat(storageSystem.database().getHotBlock(parent.getRoot())).isEmpty();
+    assertThat(storageSystem.database().getHotBlock(child1.getRoot())).isEmpty();
+    assertThat(storageSystem.database().getHotBlock(child2.getRoot())).isEmpty();
+    assertThat(storageSystem.database().getHotBlock(child3.getRoot())).isEmpty();
+
+    storageSystem.restarted();
+  }
+
+  /**
+   * Blocks pruned at one finalization stay in the protoarray until it is compacted. The next
+   * finalization must not prune them again: they are no longer finalized in that update, so their
+   * finalized payload envelope would be deleted as non-canonical.
+   */
+  @Test
+  void finalization_shouldKeepFinalizedPayloadEnvelopeWhenFinalizingAgainBeforeCompaction() {
+    setupWithSpec(
+        TestSpecFactory.createMinimalGloas(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+    recentChainData.getUpdatableForkChoiceStrategy().orElseThrow().setPruneThreshold(10_000);
+
+    saveCanonicalBlocks(storageSystem, chainBuilder, 1, 33);
+    final SignedBlockAndState finalizedFirst = chainBuilder.getBlockAndStateAtSlot(10);
+    finalizeCheckpoint(storageSystem, chainBuilder.getCurrentCheckpointForEpoch(2));
+    assertThat(storageSystem.database().getHotBlock(finalizedFirst.getRoot())).isEmpty();
+    assertThat(
+            storageSystem.database().getBlindedExecutionPayloadEnvelope(finalizedFirst.getRoot()))
+        .isPresent();
+
+    finalizeCheckpoint(storageSystem, chainBuilder.getCurrentCheckpointForEpoch(3));
+    assertThat(recentChainData.getFinalizedEpoch()).isEqualTo(UInt64.valueOf(3));
+
+    assertThat(
+            storageSystem.database().getBlindedExecutionPayloadEnvelope(finalizedFirst.getRoot()))
+        .isPresent();
+  }
+
+  /**
+   * A database written before finalization pruned such blocks can already hold hot rows whose
+   * parent row is gone. The node must still start, and finalization must prune them afterwards.
+   */
+  @Test
+  void restart_gloasShouldRebuildAndPruneHotBlocksWhoseParentIsNotInTheDatabase() {
+    setupWithSpec(
+        TestSpecFactory.createMinimalGloas(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP)));
+
+    final SignedBlockAndState grandparent = chainBuilder.generateBlockAtSlot(ONE);
+    importBlock(grandparent);
+    importPayload(grandparent);
+    final ChainBuilder canonicalChain = chainBuilder.fork();
+
+    final SignedBlockAndState parent = chainBuilder.generateBlockAtSlot(2);
+    importBlock(parent);
+    importPayload(parent);
+    final SignedBlockAndState child1 = chainBuilder.fork().generateBlockAtSlot(3);
+    final SignedBlockAndState child2 = chainBuilder.fork().generateBlockAtSlot(4);
+    importBlock(child1);
+    importBlock(child2);
+    saveCanonicalBlocks(storageSystem, canonicalChain, 5, 10);
+
+    // As left behind by finalization before it pruned these blocks: the parent's row is gone, its
+    // children's rows are not
+    storageSystem.database().deleteHotBlocks(Set.of(parent.getRoot()));
+
+    final StorageSystem restarted = storageSystem.restarted();
+    assertThat(restarted.recentChainData().containsBlock(child1.getRoot())).isTrue();
+    assertThat(restarted.recentChainData().containsBlock(child2.getRoot())).isTrue();
+
+    saveCanonicalBlocks(restarted, canonicalChain, 11, 25);
+    finalizeCheckpoint(restarted, canonicalChain.getCurrentCheckpointForEpoch(2));
+
+    assertThat(restarted.database().getHotBlock(child1.getRoot())).isEmpty();
+    assertThat(restarted.database().getHotBlock(child2.getRoot())).isEmpty();
+    restarted.restarted();
+  }
+
+  private void finalizeCheckpoint(final StorageSystem storage, final Checkpoint checkpoint) {
+    final StoreTransaction tx = storage.recentChainData().startStoreTransaction();
+    tx.setFinalizedCheckpoint(checkpoint, false);
+    assertThat(tx.commit()).isCompleted();
+  }
+
+  private void saveCanonicalBlocks(
+      final StorageSystem storage,
+      final ChainBuilder canonicalChain,
+      final long fromSlot,
+      final long toSlot) {
+    for (long slot = fromSlot; slot <= toSlot; slot++) {
+      final SignedBlockAndState block = canonicalChain.generateBlockAtSlot(slot);
+      storage.chainUpdater().saveBlock(block);
+      storage
+          .chainUpdater()
+          .saveExecutionPayload(canonicalChain.getExecutionPayload(block.getRoot()).orElseThrow());
+    }
+  }
+
   private PayloadStatus invalidWithLatestValidPayloadOf(final SignedBlockAndState block) {
     final Bytes32 latestValidHash =
         chainBuilder
@@ -3032,6 +3659,7 @@ class ForkChoiceTest {
       final RecentChainData recentChainData, final InlineEventThread forkChoiceThread) {
     return new ForkChoice(
         spec,
+        timeProvider,
         forkChoiceThread,
         recentChainData,
         forkChoiceNotifier,
@@ -3251,6 +3879,7 @@ class ForkChoiceTest {
     forkChoice =
         new ForkChoice(
             spec,
+            timeProvider,
             eventThread,
             recentChainData,
             forkChoiceNotifier,

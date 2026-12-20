@@ -70,7 +70,7 @@ public class Eth2PeerFactory {
     this.peerRequestLimit = peerRequestLimit;
     this.discoveryNodeIdExtractor = discoveryNodeIdExtractor;
     this.dataColumnSidecarSignatureValidator =
-        new DataColumnSidecarSignatureValidator(spec, chainDataClient);
+        new DataColumnSidecarSignatureValidator(spec, chainDataClient.getRecentChainData());
   }
 
   public Eth2Peer create(final Peer peer, final BeaconChainMethods rpcMethods) {

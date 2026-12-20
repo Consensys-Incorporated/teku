@@ -28,6 +28,7 @@ import tech.pegasys.teku.beacon.sync.gossip.blocks.RecentBlocksFetcher;
 import tech.pegasys.teku.beacon.sync.gossip.executionpayloads.ExecutionPayloadSubscriber;
 import tech.pegasys.teku.beacon.sync.gossip.executionpayloads.RecentExecutionPayloadsFetcher;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.BlobIdentifier;
@@ -138,6 +139,9 @@ public class NoopSyncService
   public void requestRecentExecutionPayload(final Bytes32 beaconBlockRoot) {
     // No-op
   }
+
+  @Override
+  public void onPayloadDue(final UInt64 slot) {}
 
   @Override
   public void cancelRecentExecutionPayloadRequest(final Bytes32 beaconBlockRoot) {

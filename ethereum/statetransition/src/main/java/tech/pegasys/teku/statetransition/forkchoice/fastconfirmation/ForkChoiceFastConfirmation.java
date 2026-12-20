@@ -15,7 +15,6 @@ package tech.pegasys.teku.statetransition.forkchoice.fastconfirmation;
 
 import java.time.Duration;
 import java.util.Optional;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -85,7 +84,12 @@ public final class ForkChoiceFastConfirmation extends Service {
    * confirmation runner via {@link FastConfirmationTracker#onSlot}. Once the confirmed root has
    * been updated, {@code sendForkChoiceUpdated} sends the slot's fcU so its {@code safe_block_hash}
    * reflects this slot's confirmed root; {@code processHead} deliberately does not send it (see
-   * {@code ForkChoice#processHeadWithoutForkChoiceUpdate}), so exactly one fcU is sent per slot.
+   * {@code ForkChoice#processHeadWithoutForkChoiceUpdate}), so the slot-start work sends exactly
+   * one fcU.
+   *
+   * <p>{@code processHead} does not mark the slot's fork choice as done, so fork choice still runs
+   * again at attestation due (and sends its own fcU) to pick up votes and blocks that arrive after
+   * the slot starts.
    *
    * <p>Successive slots are chained so {@code onSlot} is invoked in slot order: a slot's pipeline
    * only starts once the previous slot's has fully resolved. In steady state this adds no delay
@@ -105,7 +109,7 @@ public final class ForkChoiceFastConfirmation extends Service {
   public void processForSlot(
       final UInt64 currentSlot,
       final SafeFuture<Void> deferredAttestationsFuture,
-      final Function<UInt64, SafeFuture<Optional<ChainHead>>> processHead,
+      final Supplier<SafeFuture<Optional<ChainHead>>> processHead,
       final Supplier<SafeFuture<Void>> sendForkChoiceUpdated) {
     if (!isRunning()) {
       return;
@@ -113,7 +117,7 @@ public final class ForkChoiceFastConfirmation extends Service {
     final SafeFuture<Void> segment =
         slotChain
             .thenCompose(__ -> deferredAttestationsFuture)
-            .thenCompose(__ -> processHead.apply(currentSlot))
+            .thenCompose(__ -> processHead.get())
             .thenCompose(
                 maybeHead ->
                     maybeHead
