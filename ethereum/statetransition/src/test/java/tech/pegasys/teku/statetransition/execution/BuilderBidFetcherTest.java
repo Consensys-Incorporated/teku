@@ -20,7 +20,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-import static tech.pegasys.teku.spec.config.Constants.BUILDER_PROPOSAL_DELAY_TOLERANCE;
+import static tech.pegasys.teku.spec.config.Constants.BUILDER_PROPOSAL_DELAY_TOLERANCE_GLOAS;
 import static tech.pegasys.teku.spec.schemas.ApiSchemas.BUILDER_CONFIG_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.ApiSchemas.BUILDER_ENTRY_SCHEMA;
 
@@ -153,7 +153,8 @@ public class BuilderBidFetcherTest {
           .anySatisfy(
               log ->
                   assertThat(log)
-                      .contains("within " + BUILDER_PROPOSAL_DELAY_TOLERANCE.toMillis() + " ms"));
+                      .contains(
+                          "within " + BUILDER_PROPOSAL_DELAY_TOLERANCE_GLOAS.toMillis() + " ms"));
     }
   }
 
