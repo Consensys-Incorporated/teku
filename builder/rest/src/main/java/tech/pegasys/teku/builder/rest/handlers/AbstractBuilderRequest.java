@@ -87,6 +87,16 @@ public abstract class AbstractBuilderRequest {
     return enqueueCall(builder.build(), responseHandler, maybeTimeout);
   }
 
+  protected <T> SafeFuture<Optional<T>> get(
+      final BuilderApiMethod apiMethod,
+      final Map<String, String> urlParams,
+      final ResponseHandler<T> responseHandler) {
+    return enqueueCall(
+        new Request.Builder().url(buildUrl(apiMethod, urlParams)).get().build(),
+        responseHandler,
+        Optional.empty());
+  }
+
   protected <T> SafeFuture<Optional<T>> postOctetStream(
       final BuilderApiMethod apiMethod,
       final Map<String, String> urlParams,
