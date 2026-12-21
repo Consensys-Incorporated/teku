@@ -194,6 +194,7 @@ import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarArchiveRec
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarArchiveReconstructorImpl;
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarCustodyImpl;
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarELManager;
+import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarImportChannel;
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarManager;
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarManagerImpl;
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarRecoveringCustody;
@@ -1394,31 +1395,26 @@ public class BeaconChainController extends Service implements BeaconChainControl
         dataAvailabilitySampler::onNewValidatedDataColumnSidecar);
 
     // *******************************************
-    // ********* Sidecar Publisher source ********
+    // ********* Local proposal source ***********
     // *******************************************
-    // (possible origins: LOCAL_EL, LOCAL_PROPOSAL, RECOVERED)
+    // (imported apart from gossip, so a publisher can hold the gossip back)
 
     eventChannels.subscribe(
-        DataColumnSidecarGossipChannel.class,
-        (sidecar, origin) -> {
-          if (origin != RemoteOrigin.LOCAL_PROPOSAL) {
-            // we explicitly subscribe to dataColumnSidecarELManager (LOCAL_EL)
-            // and dataColumnSidecarRecoveringCustody (RECOVERED),
-            // so let's distribute only for the LOCAL_PROPOSAL case.
-            return;
-          }
+        DataColumnSidecarImportChannel.class,
+        (sidecars, origin) ->
+            sidecars.forEach(
+                sidecar -> {
+                  // sampler
+                  dataAvailabilitySampler.onNewValidatedDataColumnSidecar(sidecar, origin);
 
-          // sampler
-          dataAvailabilitySampler.onNewValidatedDataColumnSidecar(sidecar, origin);
+                  // retriever
+                  dataColumnSidecarRetriever.onNewValidatedSidecar(sidecar, origin);
 
-          // retriever
-          dataColumnSidecarRetriever.onNewValidatedSidecar(sidecar, origin);
-
-          // custody
-          dataColumnSidecarRecoveringCustody
-              .onNewValidatedDataColumnSidecar(sidecar, origin)
-              .finishError(LOG);
-        });
+                  // custody
+                  dataColumnSidecarRecoveringCustody
+                      .onNewValidatedDataColumnSidecar(sidecar, origin)
+                      .finishError(LOG);
+                }));
   }
 
   protected void initMergeMonitors() {
@@ -1972,11 +1968,15 @@ public class BeaconChainController extends Service implements BeaconChainControl
       blobSidecarGossipChannel = BlobSidecarGossipChannel.NOOP;
     }
     final DataColumnSidecarGossipChannel dataColumnSidecarGossipChannel;
+    final DataColumnSidecarImportChannel dataColumnSidecarImportChannel;
     if (spec.isMilestoneSupported(SpecMilestone.FULU)) {
       dataColumnSidecarGossipChannel =
           eventChannels.getPublisher(DataColumnSidecarGossipChannel.class, beaconAsyncRunner);
+      dataColumnSidecarImportChannel =
+          eventChannels.getPublisher(DataColumnSidecarImportChannel.class, beaconAsyncRunner);
     } else {
       dataColumnSidecarGossipChannel = DataColumnSidecarGossipChannel.NOOP;
+      dataColumnSidecarImportChannel = DataColumnSidecarImportChannel.NOOP;
     }
 
     final Optional<BlockProductionMetrics> blockProductionMetrics =
@@ -2008,6 +2008,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
             blockBlobSidecarsTrackersPool,
             blobSidecarGossipChannel,
             dataColumnSidecarGossipChannel,
+            dataColumnSidecarImportChannel,
             dutyMetrics,
             custodyGroupCountManager,
             beaconConfig.p2pConfig().getDasPublishWithholdColumnsEverySlots(),
@@ -2024,9 +2025,13 @@ public class BeaconChainController extends Service implements BeaconChainControl
           new ExecutionPayloadFactoryGloas(spec, executionLayerBlockProductionManager);
       executionPayloadPublisher =
           new ExecutionPayloadPublisherGloas(
+              spec,
+              beaconAsyncRunner,
+              timeProvider,
               executionPayloadFactory,
               executionPayloadGossipChannel,
               dataColumnSidecarGossipChannel,
+              dataColumnSidecarImportChannel,
               executionPayloadManager,
               recentChainData,
               beaconConfig.p2pConfig().isGossipBlobsAfterBlockEnabled());

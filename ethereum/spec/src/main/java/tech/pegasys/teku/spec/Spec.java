@@ -634,6 +634,12 @@ public class Spec {
     return atSlot(slot).miscHelpers().computeTimeMillisAtSlot(genesisTimeMillis, slot);
   }
 
+  /** The time at {@code timeInSlotMillis} into the slot, such as one of its due times. */
+  public UInt64 computeTimeMillisInSlot(
+      final UInt64 slot, final UInt64 genesisTimeMillis, final int timeInSlotMillis) {
+    return computeTimeMillisAtSlot(slot, genesisTimeMillis).plus(timeInSlotMillis);
+  }
+
   public boolean isTimeReached(final UInt64 currentTimeMillis, final UInt64 earliestTimeMillis) {
     return currentTimeMillis.isGreaterThanOrEqualTo(earliestTimeMillis);
   }
@@ -645,7 +651,7 @@ public class Spec {
       final int timeInSlotMillisExclusive) {
     return !isTimeReached(
         currentTimeMillis,
-        computeTimeMillisAtSlot(slot, genesisTimeMillis).plus(timeInSlotMillisExclusive));
+        computeTimeMillisInSlot(slot, genesisTimeMillis, timeInSlotMillisExclusive));
   }
 
   public Bytes computeSigningRoot(final BeaconBlock block, final Bytes32 domain) {

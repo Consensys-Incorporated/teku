@@ -13,20 +13,26 @@
 
 package tech.pegasys.teku.validator.coordinator.publisher;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.exceptions.ExceptionUtil;
+import tech.pegasys.teku.infrastructure.time.TimeProvider;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.DataColumnSidecarGossipChannel;
 import tech.pegasys.teku.networking.eth2.gossip.ExecutionPayloadGossipChannel;
+import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelopeContents;
 import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
+import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarImportChannel;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadManager;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.storage.client.RecentChainData;
@@ -38,23 +44,35 @@ public class ExecutionPayloadPublisherGloas implements ExecutionPayloadPublisher
 
   private static final Logger LOG = LogManager.getLogger();
 
+  private final Spec spec;
+  private final AsyncRunner asyncRunner;
+  private final TimeProvider timeProvider;
   private final ExecutionPayloadFactory executionPayloadFactory;
   private final ExecutionPayloadGossipChannel executionPayloadGossipChannel;
   private final DataColumnSidecarGossipChannel dataColumnSidecarGossipChannel;
+  private final DataColumnSidecarImportChannel dataColumnSidecarImportChannel;
   private final ExecutionPayloadManager executionPayloadManager;
   private final RecentChainData recentChainData;
   private final boolean gossipDataColumnSidecarsAfterExecutionPayload;
 
   public ExecutionPayloadPublisherGloas(
+      final Spec spec,
+      final AsyncRunner asyncRunner,
+      final TimeProvider timeProvider,
       final ExecutionPayloadFactory executionPayloadFactory,
       final ExecutionPayloadGossipChannel executionPayloadGossipChannel,
       final DataColumnSidecarGossipChannel dataColumnSidecarGossipChannel,
+      final DataColumnSidecarImportChannel dataColumnSidecarImportChannel,
       final ExecutionPayloadManager executionPayloadManager,
       final RecentChainData recentChainData,
       final boolean gossipDataColumnSidecarsAfterExecutionPayload) {
+    this.spec = spec;
+    this.asyncRunner = asyncRunner;
+    this.timeProvider = timeProvider;
     this.executionPayloadFactory = executionPayloadFactory;
     this.executionPayloadGossipChannel = executionPayloadGossipChannel;
     this.dataColumnSidecarGossipChannel = dataColumnSidecarGossipChannel;
+    this.dataColumnSidecarImportChannel = dataColumnSidecarImportChannel;
     this.executionPayloadManager = executionPayloadManager;
     this.recentChainData = recentChainData;
     this.gossipDataColumnSidecarsAfterExecutionPayload =
@@ -217,25 +235,48 @@ public class ExecutionPayloadPublisherGloas implements ExecutionPayloadPublisher
   }
 
   /**
-   * As with the blobs and the block before Gloas, the data column sidecars are by default gossiped
-   * only once the envelope has gone out to at least one peer. Published together with it, the
-   * columns fill the same peers' send queues and, on a link with little upload bandwidth, hold the
-   * envelope back by seconds.
+   * The data column sidecars are imported straight away, as the import of the execution payload
+   * waits for them to be available. Their gossip, as with the blobs and the block before Gloas, by
+   * default starts only once the envelope has gone out to at least one peer. Published together
+   * with it, the columns fill the same peers' send queues and, on a link with little upload
+   * bandwidth, hold the envelope back by seconds.
+   *
+   * <p>The columns wait no later than the payload due time of the slot: the envelope is timely only
+   * if it is seen before then, so holding them back any longer protects nothing. The envelope's own
+   * gossip is left to complete on its own.
    */
   private void publishExecutionPayloadAndDataColumnSidecars(
       final SignedExecutionPayloadEnvelope signedExecutionPayload,
       final List<DataColumnSidecar> dataColumnSidecars) {
     final SafeFuture<Void> executionPayloadGossip =
         executionPayloadGossipChannel.publishExecutionPayload(signedExecutionPayload);
-    final Runnable publishDataColumnSidecars =
+    executionPayloadGossip.finishError(LOG);
+    dataColumnSidecarImportChannel.importDataColumnSidecars(
+        dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
+    final Runnable gossipDataColumnSidecars =
         () ->
             dataColumnSidecarGossipChannel.publishDataColumnSidecars(
                 dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
     if (gossipDataColumnSidecarsAfterExecutionPayload) {
-      executionPayloadGossip.alwaysRun(publishDataColumnSidecars).finishError(LOG);
+      SafeFuture.anyOf(executionPayloadGossip, payloadDue(signedExecutionPayload.getSlot()))
+          .always(gossipDataColumnSidecars);
     } else {
-      executionPayloadGossip.finishError(LOG);
-      publishDataColumnSidecars.run();
+      gossipDataColumnSidecars.run();
     }
+  }
+
+  /** Completes at the payload due time of the slot, or straight away when it has passed. */
+  private SafeFuture<Void> payloadDue(final UInt64 slot) {
+    // a slot before Gloas has no payload due time to wait for
+    return spec.getPayloadDueMillis(slot)
+        .map(
+            payloadDueMillis ->
+                spec.computeTimeMillisInSlot(
+                        slot, recentChainData.getGenesisTimeMillis(), payloadDueMillis)
+                    .minusMinZero(timeProvider.getTimeInMillis()))
+        .filter(delayMillis -> !delayMillis.isZero())
+        .map(
+            delayMillis -> asyncRunner.getDelayedFuture(Duration.ofMillis(delayMillis.longValue())))
+        .orElse(SafeFuture.COMPLETE);
   }
 }
