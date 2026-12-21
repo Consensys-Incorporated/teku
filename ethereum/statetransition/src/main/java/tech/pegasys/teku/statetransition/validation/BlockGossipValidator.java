@@ -63,17 +63,6 @@ public class BlockGossipValidator {
   public BlockGossipValidator(
       final Spec spec,
       final GossipValidationHelper gossipValidationHelper,
-      final ReceivedBlockEventsChannel receivedBlockEventsChannelPublisher) {
-    this(
-        spec,
-        gossipValidationHelper,
-        receivedBlockEventsChannelPublisher,
-        AttesterSlashingRejection.DISABLED);
-  }
-
-  public BlockGossipValidator(
-      final Spec spec,
-      final GossipValidationHelper gossipValidationHelper,
       final ReceivedBlockEventsChannel receivedBlockEventsChannelPublisher,
       final AttesterSlashingRejection attesterSlashingRejection) {
     this.spec = spec;

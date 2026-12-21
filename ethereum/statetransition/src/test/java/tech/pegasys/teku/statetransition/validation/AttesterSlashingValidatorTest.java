@@ -54,7 +54,8 @@ public class AttesterSlashingValidatorTest {
         .thenReturn(Optional.of(SafeFuture.completedFuture(bestState)));
     when(recentChainData.getCurrentSpec()).thenReturn(spec.getGenesisSpec());
     when(mockSpec.getGenesisSpecConfig()).thenReturn(spec.getGenesisSpecConfig());
-    attesterSlashingValidator = new AttesterSlashingValidator(recentChainData, mockSpec);
+    attesterSlashingValidator =
+        new AttesterSlashingValidator(recentChainData, mockSpec, AttesterSlashingRejection.ENABLED);
   }
 
   @Test
@@ -167,7 +168,7 @@ public class AttesterSlashingValidatorTest {
     final DataStructureUtil electraDataStructureUtil = new DataStructureUtil(electraSpec);
     when(mockSpec.getGenesisSpecConfig()).thenReturn(electraSpec.getGenesisSpecConfig());
     final AttesterSlashingValidator validator =
-        new AttesterSlashingValidator(recentChainData, mockSpec);
+        new AttesterSlashingValidator(recentChainData, mockSpec, AttesterSlashingRejection.ENABLED);
 
     // More attesters than the default size of a seen validator index set
     final UInt64[] attestingIndices =

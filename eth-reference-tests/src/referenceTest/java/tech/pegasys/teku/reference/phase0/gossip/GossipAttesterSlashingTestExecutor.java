@@ -28,6 +28,7 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.AttesterSlashingValidator;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
@@ -44,7 +45,11 @@ public class GossipAttesterSlashingTestExecutor implements TestExecutor {
         GossipTestContext.loadBlocks(testDefinition, spec, metaData.getBlocks());
     final GossipTestContext ctx = GossipTestContext.create(spec, state, blocks);
     final AttesterSlashingValidator validator =
-        new AttesterSlashingValidator(ctx.recentChainData, spec);
+        new AttesterSlashingValidator(
+            ctx.recentChainData,
+            spec,
+            // consensus-specs test vectors do not implement EIP-8560
+            AttesterSlashingRejection.DISABLED);
 
     for (final GossipAttesterSlashingMetaData.Message message : metaData.getMessages()) {
       final AttesterSlashing slashing =

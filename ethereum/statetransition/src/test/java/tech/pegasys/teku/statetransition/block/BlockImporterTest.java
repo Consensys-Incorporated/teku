@@ -117,14 +117,7 @@ public class BlockImporterTest {
       new ChainUpdater(otherStorage, otherChainBuilder, spec);
 
   private final BlockImporter blockImporter =
-      new BlockImporter(
-          asyncRunner,
-          spec,
-          receivedBlockEventsChannelPublisher,
-          recentChainData,
-          forkChoice,
-          weakSubjectivityValidator,
-          ExecutionLayerChannel.NOOP);
+      createBlockImporter(spec, recentChainData, forkChoice, weakSubjectivityValidator);
 
   @BeforeEach
   public void setup() {
@@ -149,15 +142,7 @@ public class BlockImporterTest {
     final UInt64 lastFuluSlot = firstGloasSlot.decrement();
     final DataStructureUtil transitionDataStructureUtil = new DataStructureUtil(transitionSpec);
     final BlockImporter importer =
-        new BlockImporter(
-            asyncRunner,
-            transitionSpec,
-            receivedBlockEventsChannelPublisher,
-            recentChainData,
-            forkChoice,
-            weakSubjectivityValidator,
-            ExecutionLayerChannel.NOOP,
-            AttesterSlashingRejection.ENABLED);
+        createBlockImporter(transitionSpec, recentChainData, forkChoice, weakSubjectivityValidator);
     // Applies by block slot, not by current slot, so later sync of pre-Gloas blocks still works
     localChainUpdater.setCurrentSlot(firstGloasSlot.plus(10));
     // Stops a block that passes the rule at the next check
@@ -377,14 +362,7 @@ public class BlockImporterTest {
     final WeakSubjectivityValidator weakSubjectivityValidator =
         WeakSubjectivityValidator.lenient(wsConfig);
     final BlockImporter blockImporter =
-        new BlockImporter(
-            asyncRunner,
-            spec,
-            receivedBlockEventsChannelPublisher,
-            recentChainData,
-            forkChoice,
-            weakSubjectivityValidator,
-            ExecutionLayerChannel.NOOP);
+        createBlockImporter(spec, recentChainData, forkChoice, weakSubjectivityValidator);
 
     final BlockImportResult result = blockImporter.importBlock(otherBlock.getBlock()).get();
     assertImportFailed(result, FailureReason.FAILED_WEAK_SUBJECTIVITY_CHECKS);
@@ -411,14 +389,7 @@ public class BlockImporterTest {
     final WeakSubjectivityValidator weakSubjectivityValidator =
         WeakSubjectivityValidator.lenient(wsConfig);
     final BlockImporter blockImporter =
-        new BlockImporter(
-            asyncRunner,
-            spec,
-            receivedBlockEventsChannelPublisher,
-            recentChainData,
-            forkChoice,
-            weakSubjectivityValidator,
-            ExecutionLayerChannel.NOOP);
+        createBlockImporter(spec, recentChainData, forkChoice, weakSubjectivityValidator);
 
     // Import wsBlock
     final BlockImportResult result = blockImporter.importBlock(wsBlock.getBlock()).get();
@@ -432,24 +403,7 @@ public class BlockImporterTest {
   public void importBlock_runWSPChecks() throws Exception {
     final StorageSystem storageSystem = InMemoryStorageSystemBuilder.buildDefault();
     final SignedBlockAndState genesis = storageSystem.chainUpdater().initializeGenesis();
-    final ForkChoice forkChoice =
-        new ForkChoice(
-            spec,
-            storeTimeProvider(storageSystem.recentChainData()),
-            new InlineEventThread(),
-            storageSystem.recentChainData(),
-            forkChoiceNotifier,
-            transitionBlockValidator,
-            storageSystem.getMetricsSystem());
-    final BlockImporter blockImporter =
-        new BlockImporter(
-            asyncRunner,
-            spec,
-            receivedBlockEventsChannelPublisher,
-            storageSystem.recentChainData(),
-            forkChoice,
-            weakSubjectivityValidator,
-            ExecutionLayerChannel.NOOP);
+    final BlockImporter blockImporter = createBlockImporter(spec, storageSystem);
 
     // The current slot is far ahead of the block being imported
     final UInt64 wsPeriod = UInt64.valueOf(10);
@@ -478,24 +432,7 @@ public class BlockImporterTest {
   public void importBlock_nonFinalizingChain_runWSPChecks() throws Exception {
     final StorageSystem storageSystem = InMemoryStorageSystemBuilder.buildDefault();
     final SignedBlockAndState genesis = storageSystem.chainUpdater().initializeGenesis();
-    final ForkChoice forkChoice =
-        new ForkChoice(
-            spec,
-            storeTimeProvider(storageSystem.recentChainData()),
-            new InlineEventThread(),
-            storageSystem.recentChainData(),
-            forkChoiceNotifier,
-            transitionBlockValidator,
-            storageSystem.getMetricsSystem());
-    final BlockImporter blockImporter =
-        new BlockImporter(
-            asyncRunner,
-            spec,
-            receivedBlockEventsChannelPublisher,
-            storageSystem.recentChainData(),
-            forkChoice,
-            weakSubjectivityValidator,
-            ExecutionLayerChannel.NOOP);
+    final BlockImporter blockImporter = createBlockImporter(spec, storageSystem);
 
     // Set current time to be several WSP's ahead of finalized checkpoint
     final UInt64 wsPeriod = UInt64.valueOf(10);
@@ -532,24 +469,7 @@ public class BlockImporterTest {
   public void importBlock_nonFinalizingChain_skipWSPChecks() throws Exception {
     final StorageSystem storageSystem = InMemoryStorageSystemBuilder.buildDefault();
     storageSystem.chainUpdater().initializeGenesis();
-    final ForkChoice forkChoice =
-        new ForkChoice(
-            spec,
-            storeTimeProvider(storageSystem.recentChainData()),
-            new InlineEventThread(),
-            storageSystem.recentChainData(),
-            forkChoiceNotifier,
-            transitionBlockValidator,
-            storageSystem.getMetricsSystem());
-    final BlockImporter blockImporter =
-        new BlockImporter(
-            asyncRunner,
-            spec,
-            receivedBlockEventsChannelPublisher,
-            storageSystem.recentChainData(),
-            forkChoice,
-            weakSubjectivityValidator,
-            ExecutionLayerChannel.NOOP);
+    final BlockImporter blockImporter = createBlockImporter(spec, storageSystem);
 
     // Set current time to be several WSP's ahead of finalized checkpoint
     final UInt64 wsPeriod = UInt64.valueOf(10);
@@ -578,24 +498,7 @@ public class BlockImporterTest {
   @Test
   public void getLatestCheckpointState_initialCall() {
     final StorageSystem storageSystem = InMemoryStorageSystemBuilder.buildDefault();
-    final ForkChoice forkChoice =
-        new ForkChoice(
-            spec,
-            storeTimeProvider(storageSystem.recentChainData()),
-            new InlineEventThread(),
-            storageSystem.recentChainData(),
-            forkChoiceNotifier,
-            transitionBlockValidator,
-            storageSystem.getMetricsSystem());
-    final BlockImporter blockImporter =
-        new BlockImporter(
-            asyncRunner,
-            spec,
-            receivedBlockEventsChannelPublisher,
-            storageSystem.recentChainData(),
-            forkChoice,
-            weakSubjectivityValidator,
-            ExecutionLayerChannel.NOOP);
+    final BlockImporter blockImporter = createBlockImporter(spec, storageSystem);
 
     final SignedBlockAndState genesis = storageSystem.chainUpdater().initializeGenesis();
 
@@ -612,24 +515,7 @@ public class BlockImporterTest {
   @Test
   public void getLatestCheckpointState_shouldPullUpdatedFinalizedCheckpoint() {
     final StorageSystem storageSystem = InMemoryStorageSystemBuilder.buildDefault();
-    final ForkChoice forkChoice =
-        new ForkChoice(
-            spec,
-            storeTimeProvider(storageSystem.recentChainData()),
-            new InlineEventThread(),
-            storageSystem.recentChainData(),
-            forkChoiceNotifier,
-            transitionBlockValidator,
-            storageSystem.getMetricsSystem());
-    final BlockImporter blockImporter =
-        new BlockImporter(
-            asyncRunner,
-            spec,
-            receivedBlockEventsChannelPublisher,
-            storageSystem.recentChainData(),
-            forkChoice,
-            weakSubjectivityValidator,
-            ExecutionLayerChannel.NOOP);
+    final BlockImporter blockImporter = createBlockImporter(spec, storageSystem);
 
     final SignedBlockAndState genesis = storageSystem.chainUpdater().initializeGenesis();
 
@@ -667,25 +553,7 @@ public class BlockImporterTest {
             .build();
     storageSystem.chainUpdater().initializeGenesis();
 
-    final ForkChoice forkChoice =
-        new ForkChoice(
-            spec,
-            storeTimeProvider(storageSystem.recentChainData()),
-            new InlineEventThread(),
-            storageSystem.recentChainData(),
-            forkChoiceNotifier,
-            transitionBlockValidator,
-            storageSystem.getMetricsSystem());
-
-    final BlockImporter blockImporter =
-        new BlockImporter(
-            asyncRunner,
-            spec,
-            receivedBlockEventsChannelPublisher,
-            storageSystem.recentChainData(),
-            forkChoice,
-            weakSubjectivityValidator,
-            ExecutionLayerChannel.NOOP);
+    final BlockImporter blockImporter = createBlockImporter(spec, storageSystem);
 
     final VerifiedBlockOperationsListener<SignedBlsToExecutionChange> operationsListener =
         mock(VerifiedBlockOperationsListener.class);
@@ -731,6 +599,38 @@ public class BlockImporterTest {
         ArgumentCaptor.forClass(SszList.class);
     verify(operationsListener).onOperationsFromBlock(argumentCaptor.capture());
     assertThat(argumentCaptor.getValue()).hasSize(1).contains(signedBlsToExecutionChange);
+  }
+
+  /** An importer over the storage system's chain, with its own fork choice. */
+  private BlockImporter createBlockImporter(final Spec spec, final StorageSystem storageSystem) {
+    final RecentChainData storageRecentChainData = storageSystem.recentChainData();
+    final ForkChoice storageForkChoice =
+        new ForkChoice(
+            spec,
+            storeTimeProvider(storageRecentChainData),
+            new InlineEventThread(),
+            storageRecentChainData,
+            forkChoiceNotifier,
+            transitionBlockValidator,
+            storageSystem.getMetricsSystem());
+    return createBlockImporter(
+        spec, storageRecentChainData, storageForkChoice, weakSubjectivityValidator);
+  }
+
+  private BlockImporter createBlockImporter(
+      final Spec spec,
+      final RecentChainData recentChainData,
+      final ForkChoice forkChoice,
+      final WeakSubjectivityValidator weakSubjectivityValidator) {
+    return new BlockImporter(
+        asyncRunner,
+        spec,
+        receivedBlockEventsChannelPublisher,
+        recentChainData,
+        forkChoice,
+        weakSubjectivityValidator,
+        ExecutionLayerChannel.NOOP,
+        AttesterSlashingRejection.ENABLED);
   }
 
   private void assertSuccessfulResult(final BlockImportResult result) {

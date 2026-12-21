@@ -38,10 +38,6 @@ public class AttesterSlashingValidator implements OperationValidator<AttesterSla
   private final Spec spec;
   private final AttesterSlashingRejection attesterSlashingRejection;
 
-  public AttesterSlashingValidator(final RecentChainData recentChainData, final Spec spec) {
-    this(recentChainData, spec, AttesterSlashingRejection.DISABLED);
-  }
-
   public AttesterSlashingValidator(
       final RecentChainData recentChainData,
       final Spec spec,

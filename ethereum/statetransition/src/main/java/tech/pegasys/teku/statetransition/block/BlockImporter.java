@@ -82,25 +82,6 @@ public class BlockImporter {
       final RecentChainData recentChainData,
       final ForkChoice forkChoice,
       final WeakSubjectivityValidator weakSubjectivityValidator,
-      final ExecutionLayerChannel executionLayer) {
-    this(
-        asyncRunner,
-        spec,
-        receivedBlockEventsChannelPublisher,
-        recentChainData,
-        forkChoice,
-        weakSubjectivityValidator,
-        executionLayer,
-        AttesterSlashingRejection.DISABLED);
-  }
-
-  public BlockImporter(
-      final AsyncRunner asyncRunner,
-      final Spec spec,
-      final ReceivedBlockEventsChannel receivedBlockEventsChannelPublisher,
-      final RecentChainData recentChainData,
-      final ForkChoice forkChoice,
-      final WeakSubjectivityValidator weakSubjectivityValidator,
       final ExecutionLayerChannel executionLayer,
       final AttesterSlashingRejection attesterSlashingRejection) {
     this.asyncRunner = asyncRunner;
