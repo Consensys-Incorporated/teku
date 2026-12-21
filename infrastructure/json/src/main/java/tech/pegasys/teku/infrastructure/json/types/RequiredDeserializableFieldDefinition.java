@@ -24,8 +24,6 @@ class RequiredDeserializableFieldDefinition<TObject, TBuilder, TField>
     implements DeserializableFieldDefinition<TObject, TBuilder> {
 
   private final BiConsumer<TBuilder, TField> setter;
-  // Same instance as the superclass type, so it's covered by the inherited equals/hashCode.
-  private final DeserializableTypeDefinition<TField> deserializableType;
 
   RequiredDeserializableFieldDefinition(
       final String name,
@@ -34,17 +32,23 @@ class RequiredDeserializableFieldDefinition<TObject, TBuilder, TField>
       final DeserializableTypeDefinition<TField> type) {
     super(name, getter, type);
     this.setter = setter;
-    this.deserializableType = type;
   }
 
   @Override
   public void readField(final TBuilder target, final JsonParser parser) throws IOException {
-    final TField value = deserializableType.deserialize(parser);
+    final TField value = deserializableType().deserialize(parser);
     setter.accept(target, value);
   }
 
   @Override
   public Optional<RequiredDeserializableFieldDefinition<TObject, TBuilder, ?>> toRequired() {
     return Optional.of(this);
+  }
+
+  // Reads the superclass type rather than keeping a second reference, so the inherited
+  // equals/hashCode always cover it. Safe because the constructor only accepts this type.
+  @SuppressWarnings("unchecked")
+  private DeserializableTypeDefinition<TField> deserializableType() {
+    return (DeserializableTypeDefinition<TField>) type;
   }
 }

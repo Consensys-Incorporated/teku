@@ -36,9 +36,6 @@ class DeserializableObjectTypeDefinition<TObject, TBuilder>
     extends SerializableObjectTypeDefinition<TObject>
     implements DeserializableTypeDefinition<TObject> {
   private static final Logger LOG = LogManager.getLogger();
-  // Same map instance as the superclass fields, so it's covered by the inherited equals/hashCode.
-  // Comparing it again doubles the cost at every nested object level.
-  private final Map<String, DeserializableFieldDefinition<TObject, TBuilder>> deserializableFields;
   private final Supplier<TBuilder> initializer;
   private final Function<TBuilder, TObject> finisher;
 
@@ -52,7 +49,6 @@ class DeserializableObjectTypeDefinition<TObject, TBuilder>
     super(name, title, description, fields);
     this.initializer = initializer;
     this.finisher = finisher;
-    this.deserializableFields = fields;
   }
 
   @Override
@@ -70,7 +66,7 @@ class DeserializableObjectTypeDefinition<TObject, TBuilder>
       String fieldName = p.currentName();
       p.nextToken();
       final DeserializableFieldDefinition<TObject, TBuilder> fieldDefinition =
-          deserializableFields.get(fieldName);
+          deserializableFields().get(fieldName);
       if (fieldDefinition != null) {
         fieldDefinition.readField(builder, p);
         presentFields.add(fieldName);
@@ -81,14 +77,14 @@ class DeserializableObjectTypeDefinition<TObject, TBuilder>
     }
 
     final Stream<String> missingFields =
-        deserializableFields.keySet().stream().filter(key -> !presentFields.contains(key));
+        deserializableFields().keySet().stream().filter(key -> !presentFields.contains(key));
 
     final List<String> missingRequiredFields = new ArrayList<>();
 
     missingFields.forEach(
         field -> {
           final DeserializableFieldDefinition<TObject, TBuilder> fieldDefinition =
-              deserializableFields.get(field);
+              deserializableFields().get(field);
           if (fieldDefinition.isRequired()) {
             missingRequiredFields.add(field);
           } else {
@@ -113,13 +109,20 @@ class DeserializableObjectTypeDefinition<TObject, TBuilder>
         Optional.of(description),
         initializer,
         finisher,
-        deserializableFields);
+        deserializableFields());
   }
 
   @Override
   public Collection<OpenApiTypeDefinition> getReferencedTypeDefinitions() {
-    return deserializableFields.values().stream()
+    return deserializableFields().values().stream()
         .flatMap(field -> field.getReferencedTypeDefinitions().stream())
         .collect(toSet());
+  }
+
+  // Reads the superclass fields rather than keeping a second reference, so the inherited
+  // equals/hashCode always cover them. Safe because the constructor only accepts these.
+  @SuppressWarnings("unchecked")
+  private Map<String, DeserializableFieldDefinition<TObject, TBuilder>> deserializableFields() {
+    return (Map<String, DeserializableFieldDefinition<TObject, TBuilder>>) fields;
   }
 }
