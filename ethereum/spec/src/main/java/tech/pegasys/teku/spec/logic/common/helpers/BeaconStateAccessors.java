@@ -130,6 +130,7 @@ public abstract class BeaconStateAccessors {
             });
   }
 
+  /** Not a spec function. Returns the last epoch {@code state} gives active validators for. */
   public UInt64 getMaxLookaheadEpoch(final BeaconState state) {
     return getMaxLookaheadEpoch(getCurrentEpoch(state));
   }

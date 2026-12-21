@@ -1355,7 +1355,7 @@ O1 runs before M, right after J3 (3.7). The others are deferred.
 **O2 · Key generation command.** Port #11675, writing ERC-8519 keystores.
 **O3 · Remote validator client and REST validator endpoints for PQ.**
 **O4 · Fast confirmation with PQ's changes** (4.6), with the `fast_confirmation` vectors.
-**O5 · Checkpoint sync and weak subjectivity** (`compute_weak_subjectivity_period` on the core, with exit churn weighted 2/3 and core entry churn 1/3 at `eda0e51e`).
+**O5 · Checkpoint sync and weak subjectivity** (`compute_weak_subjectivity_period` on the core, with exit churn weighted 2/3 and core entry churn 1/3 at `eda0e51e`). Done on `pq-fast-yolo` on 2026-12-21 for orb-devnet-0 (issue #12058): `WeakSubjectivityCalculatorPq`, M1's two refusals removed, a checkpoint-synced third node in `PqTwoNodesTest`.
 **O6 · External builders**: XMSS-signed bids from the Builder API.
 **O7 · Benchmarks**: XMSS verification per block, gossip load, key and tree build times.
 **O8 · Telemetry.** orb-devnet-0 asks for `--telemetry-events=cl,orbit,cl-attestation` (3.7). `pq-fast-yolo` ported `cl`, `cl-ptc` and `cl-attestation` from `pq-devnet-2` (`771df6b629`, 5,749 lines), fixed their client revision and subnet snapshots (`815f388b45`), and added `orbit` (`1a6fa96f47`, 2,754). It checked them live against pq-measurement-spec's schemas and `validate_orbit`. Each must be split to rule 1's size.

@@ -93,6 +93,16 @@ class BeaconStateAccessorsPqTest {
   }
 
   @Test
+  void maxLookaheadEpochIsTheLastEpochWhoseAttestingSetTheStateHolds() {
+    // The state is in epoch 3 and holds the attesting sets of epochs 2 to 4
+    assertThat(accessors.getMaxLookaheadEpoch(state)).isEqualTo(UInt64.valueOf(4));
+    assertThat(list(accessors.getActiveValidatorIndices(state, UInt64.valueOf(4)))).isNotEmpty();
+    assertThatThrownBy(() -> accessors.getActiveValidatorIndices(state, UInt64.valueOf(5)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("holds no attesting set for epoch 5");
+  }
+
+  @Test
   void activeValidatorsAreTheAttestingSet() {
     assertThat(list(accessors.getActiveValidatorIndices(state, UInt64.valueOf(2))))
         .containsExactly(

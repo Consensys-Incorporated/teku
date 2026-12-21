@@ -19,6 +19,7 @@ import static tech.pegasys.teku.infrastructure.time.SystemTimeProvider.SYSTEM_TI
 
 import java.util.List;
 import java.util.Optional;
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.bytes.Bytes8;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -26,8 +27,14 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadBlockHashCalculator;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadBody;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadBody.EncodedWithdrawal;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadContext;
 import tech.pegasys.teku.spec.datastructures.execution.GetPayloadResponse;
+import tech.pegasys.teku.spec.datastructures.execution.NewPayloadRequest;
+import tech.pegasys.teku.spec.datastructures.execution.Transaction;
+import tech.pegasys.teku.spec.datastructures.execution.versions.capella.Withdrawal;
+import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionPayloadGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
@@ -73,5 +80,29 @@ class ExecutionLayerChannelStubTest {
             ExecutionPayloadBlockHashCalculator.computeGloasBlockHash(
                 envelope, spec.getExecutionRequestsDataCodec(slot)))
         .isEqualTo(getPayloadResponse.getExecutionPayload().getBlockHash());
+  }
+
+  @Test
+  void engineGetPayloadBodiesByHash_shouldReturnTheBodiesOfPayloadsPassedToNewPayload() {
+    final ExecutionPayloadGloas payload =
+        ExecutionPayloadGloas.required(dataStructureUtil.randomExecutionPayload());
+    final Bytes32 unknownHash = dataStructureUtil.randomBytes32();
+    safeJoin(executionLayer.engineNewPayload(new NewPayloadRequest(payload), UInt64.ONE));
+
+    final List<ExecutionPayloadBody> bodies =
+        safeJoin(
+            executionLayer.engineGetPayloadBodiesByHash(
+                List.of(payload.getBlockHash(), unknownHash)));
+
+    // One entry per hash, null for a payload the stub has not seen, as an execution client answers
+    assertThat(bodies).hasSize(2);
+    assertThat(bodies.get(1)).isNull();
+    final ExecutionPayloadBody body = bodies.get(0);
+    assertThat(body.transactions())
+        .isEqualTo(payload.getTransactions().stream().map(Transaction::getBytes).toList());
+    assertThat(body.withdrawals())
+        .extracting(EncodedWithdrawal::index)
+        .isEqualTo(payload.getWithdrawals().stream().map(Withdrawal::getIndex).toList());
+    assertThat(body.blockAccessList()).isEqualTo(payload.getBlockAccessList().getBytes());
   }
 }

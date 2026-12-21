@@ -371,10 +371,6 @@ public class TekuConfiguration {
                 + pqForkEpoch
                 + ". The upgrade to PQ is not supported yet");
       }
-      if (eth2NetworkConfiguration.getNetworkBoostrapConfig().isUsingCheckpointSync()) {
-        throw new InvalidConfigurationException(
-            "Checkpoint sync is not supported on a network with PQ: start from the genesis state");
-      }
       if (eth2NetworkConfiguration.isFastConfirmationEnabled()) {
         throw new InvalidConfigurationException(
             "Fast confirmation is not supported on a network with PQ");

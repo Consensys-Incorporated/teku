@@ -525,18 +525,17 @@ class Eth2NetworkOptionsTest extends AbstractBeaconNodeCommandTest {
   }
 
   @Test
-  void shouldRefuseCheckpointSyncOnPq() {
-    assertThatThrownBy(
-            () ->
-                getTekuConfigurationFromArguments(
-                    "--Xnetwork-pq-fork-epoch",
-                    "0",
-                    "--checkpoint-sync-url",
-                    "http://foo:9000",
-                    "--ee-endpoint",
-                    "someEndpoint"))
-        .isInstanceOf(AssertionError.class)
-        .hasMessageContaining("Checkpoint sync is not supported on a network with PQ");
+  void shouldAcceptCheckpointSyncOnPq() {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments(
+            "--Xnetwork-pq-fork-epoch",
+            "0",
+            "--checkpoint-sync-url",
+            "http://foo:9000",
+            "--ee-endpoint",
+            "someEndpoint");
+    assertThat(config.eth2NetworkConfiguration().getNetworkBoostrapConfig().getInitialState())
+        .contains("http://foo:9000/eth/v2/debug/beacon/states/finalized");
   }
 
   @Test

@@ -92,6 +92,15 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
     return attestingSet;
   }
 
+  /**
+   * The last epoch whose active validators the state gives: the next. The state holds the attesting
+   * sets of the previous, current and next epochs only, not those up to MAX_SEED_LOOKAHEAD.
+   */
+  @Override
+  public UInt64 getMaxLookaheadEpoch(final BeaconState state) {
+    return getCurrentEpoch(state).plus(1);
+  }
+
   /** The orbit of {@code epoch}'s attesting set, as a set of validator indices. */
   public IntSet getOrbitIndices(final BeaconState state, final UInt64 epoch) {
     return new IntOpenHashSet(toIntStream(getAttestingSet(state, epoch).getOrbit()).toArray());

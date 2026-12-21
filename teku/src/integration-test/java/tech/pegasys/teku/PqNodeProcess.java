@@ -18,20 +18,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import tech.pegasys.teku.spec.config.SpecConfig;
 
 /**
  * A PQ interop node on the minimal preset, run as a process of its own: a node cannot start twice
@@ -41,6 +45,14 @@ import java.util.stream.Stream;
 class PqNodeProcess {
 
   static final int VALIDATOR_COUNT = 64;
+  static final int SLOTS_PER_EPOCH = 8;
+  // A third of minimal's 6 s: the first finality, of epoch 2 at the start of epoch 4, comes about a
+  // minute after genesis
+  static final int SLOT_DURATION_MS = 2000;
+  // Big enough for a test's signatures and slots, small enough that a node builds all its keys and
+  // VRF trees in under a second, where the network's defaults take about 1.25 s per validator
+  private static final String XMSS_LEAVES = "0:1023";
+  private static final String VRF_SLOTS = "0:4095";
   private static final String LEAF_COUNTER_SUFFIX = ".xmss-leaf-counter";
   private static final HttpClient HTTP_CLIENT = HttpClient.newHttpClient();
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
@@ -62,13 +74,16 @@ class PqNodeProcess {
     final List<String> nodeArgs = new ArrayList<>();
     nodeArgs.addAll(
         List.of(
-            "--network=minimal",
+            "--network=" + writeNetworkConfig(dataPath),
             "--Xnetwork-pq-fork-epoch=0",
             "--Xinterop-enabled=true",
             "--Xinterop-genesis-time=" + genesisTime,
             "--Xinterop-number-of-validators=" + VALIDATOR_COUNT,
             "--Xinterop-owned-validator-start-index=" + ownedStartIndex,
             "--Xinterop-owned-validator-count=" + ownedCount,
+            // The interop genesis registers the keys built over these ranges
+            "--xmss-leaves=" + XMSS_LEAVES,
+            "--vrf-slots=" + VRF_SLOTS,
             // No blobs: the stub's blob proofs would make every block late
             "--ee-endpoint=unsafe-test-stub:blobs=0",
             "--p2p-enabled=true",
@@ -116,15 +131,34 @@ class PqNodeProcess {
     process = null;
   }
 
+  /** The base URL of this node's Beacon API, for another node to checkpoint sync from. */
+  String restApiUrl() {
+    return "http://127.0.0.1:" + restApiPort;
+  }
+
   JsonNode getData(final String path) throws IOException, InterruptedException {
+    final Optional<JsonNode> data = getDataIfFound(path);
+    assertThat(data).describedAs("GET %s", path).isPresent();
+    return data.orElseThrow();
+  }
+
+  /** The response's {@code data}, or empty when the node answers 404. */
+  Optional<JsonNode> getDataIfFound(final String path) throws IOException, InterruptedException {
     final HttpResponse<String> response =
         HTTP_CLIENT.send(
-            HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + restApiPort + path))
+            HttpRequest.newBuilder(URI.create(restApiUrl() + path))
                 .timeout(Duration.ofSeconds(10))
                 .build(),
             HttpResponse.BodyHandlers.ofString());
+    if (response.statusCode() == 404) {
+      return Optional.empty();
+    }
     assertThat(response.statusCode()).describedAs("GET %s", path).isEqualTo(200);
-    return OBJECT_MAPPER.readTree(response.body()).get("data");
+    return Optional.of(OBJECT_MAPPER.readTree(response.body()).get("data"));
+  }
+
+  String log(final String logName) throws IOException {
+    return Files.readString(dataPath.resolve(logName));
   }
 
   /** The epoch of the head state's {@code finalized} or {@code current_justified} checkpoint. */
@@ -166,6 +200,19 @@ class PqNodeProcess {
     } catch (final IOException e) {
       throw new IllegalStateException(e);
     }
+  }
+
+  /** Teku's minimal config with {@link #SLOT_DURATION_MS}, which no option sets. */
+  private static Path writeNetworkConfig(final Path dataPath) throws IOException {
+    final String minimal;
+    try (InputStream config = SpecConfig.class.getResourceAsStream("configs/minimal.yaml")) {
+      minimal = new String(config.readAllBytes(), StandardCharsets.UTF_8);
+    }
+    final String network =
+        minimal.replaceFirst("(?m)^SLOT_DURATION_MS: .*$", "SLOT_DURATION_MS: " + SLOT_DURATION_MS);
+    assertThat(network).isNotEqualTo(minimal);
+    Files.createDirectories(dataPath);
+    return Files.writeString(dataPath.resolve("network.yaml"), network);
   }
 
   private static int freePort() throws IOException {

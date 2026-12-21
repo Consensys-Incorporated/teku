@@ -62,6 +62,7 @@ import tech.pegasys.teku.spec.datastructures.execution.ClientVersion;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadBlockHashCalculator;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadBody;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadBody.EncodedWithdrawal;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadContext;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadHeader;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadResult;
@@ -70,6 +71,7 @@ import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsSchema;
 import tech.pegasys.teku.spec.datastructures.execution.GetPayloadResponse;
 import tech.pegasys.teku.spec.datastructures.execution.NewPayloadRequest;
 import tech.pegasys.teku.spec.datastructures.execution.PowBlock;
+import tech.pegasys.teku.spec.datastructures.execution.Transaction;
 import tech.pegasys.teku.spec.datastructures.execution.versions.deneb.BlobsBundleDeneb;
 import tech.pegasys.teku.spec.datastructures.execution.versions.fulu.BlobsBundleFulu;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -95,11 +97,16 @@ public class ExecutionLayerChannelStub implements ExecutionLayerChannel {
   // A realistic gas limit, high enough for the synthetic transactions to pass the Gloas gossip rule
   // bounding the transaction count by the gas limit (MIN_TRANSACTION_GAS per transaction)
   private static final UInt64 GAS_LIMIT = UInt64.valueOf(30_000_000);
+  // A day of 12-second slots: bodies a peer can still ask for while it backfills
+  private static final int PAYLOAD_BODIES_CACHE_SIZE = 7200;
 
   private final TimeProvider timeProvider;
   private final Map<Bytes32, PowBlock> knownBlocks = new ConcurrentHashMap<>();
   private final Map<Bytes32, PayloadStatus> knownPosBlocks = new ConcurrentHashMap<>();
   private final LRUCache<Bytes8, HeadAndAttributes> payloadIdToHeadAndAttrsCache;
+  // The bodies of the payloads passed to newPayload, for engine_getPayloadBodiesByHash
+  private final LRUCache<Bytes32, ExecutionPayloadBody> payloadBodies =
+      LRUCache.create(PAYLOAD_BODIES_CACHE_SIZE);
   private final AtomicLong payloadIdCounter = new AtomicLong(0);
   private final Set<Bytes32> requestedPowBlocks = new HashSet<>();
   private final Spec spec;
@@ -394,6 +401,8 @@ public class ExecutionLayerChannelStub implements ExecutionLayerChannel {
     final PayloadStatus returnedStatus =
         Optional.ofNullable(knownPosBlocks.get(executionPayload.getBlockHash()))
             .orElse(payloadStatus);
+    payloadBodies.invalidateWithNewValue(
+        executionPayload.getBlockHash(), toPayloadBody(executionPayload));
     LOG.debug(
         "newPayload: executionPayload blockHash: {}  versionedHashes: {} parentBeaconBlockRoot: {} -> {}",
         executionPayload.getBlockHash(),
@@ -423,10 +432,35 @@ public class ExecutionLayerChannelStub implements ExecutionLayerChannel {
     return SafeFuture.completedFuture(Collections.emptyList());
   }
 
+  /** One body per hash, as an execution client answers: null for a payload it does not have. */
   @Override
   public SafeFuture<List<ExecutionPayloadBody>> engineGetPayloadBodiesByHash(
       final List<Bytes32> blockHashes) {
-    return SafeFuture.completedFuture(Collections.emptyList());
+    return SafeFuture.completedFuture(
+        blockHashes.stream().map(hash -> payloadBodies.getCached(hash).orElse(null)).toList());
+  }
+
+  private static ExecutionPayloadBody toPayloadBody(final ExecutionPayload executionPayload) {
+    return new ExecutionPayloadBody(
+        executionPayload.getTransactions().stream().map(Transaction::getBytes).toList(),
+        executionPayload
+            .getOptionalWithdrawals()
+            .map(
+                withdrawals ->
+                    withdrawals.stream()
+                        .map(
+                            withdrawal ->
+                                new EncodedWithdrawal(
+                                    withdrawal.getIndex(),
+                                    withdrawal.getValidatorIndex(),
+                                    withdrawal.getAddress(),
+                                    withdrawal.getAmount()))
+                        .toList())
+            .orElse(null),
+        executionPayload
+            .toVersionGloas()
+            .map(payload -> payload.getBlockAccessList().getBytes())
+            .orElse(null));
   }
 
   @Override

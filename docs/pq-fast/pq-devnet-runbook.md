@@ -16,7 +16,6 @@ Version 1 starts PQ at genesis: every fork epoch, `PQ_FORK_EPOCH` included, is 0
 A node refuses to start when its network has PQ and any of these holds (M1):
 
 - `PQ_FORK_EPOCH` is not 0;
-- checkpoint sync, or an initial state other than the genesis state;
 - fast confirmation;
 - a validator client in another process: the beacon node and validator client must run together (`teku`, not `teku vc`);
 - external signers (K4).
@@ -64,6 +63,15 @@ Give each node half the validators and point the second at the first. Neither no
 A's peer id is in its log ("Listening for connections on: …/p2p/<id>") and at `/eth/v1/node/identity`. Both nodes must have the same genesis time. `PqTwoNodesTest` does this.
 
 Two nodes cannot start in one JVM: each registers the JVM metrics in Prometheus's global registry. Run each as a process of its own.
+
+## Checkpoint sync
+
+A PQ node starts from a finalized state as on any network, since 2026-12-21 (O5, issue #12058): `--checkpoint-sync-url=<a beacon node's API or checkpointz>`, or `--initial-state=<file or URL>`. Before that it refused both and synced from genesis.
+
+- It checks the state against PQ's weak subjectivity period, which counts the core's stake, and backfills the blocks before it, checking each one's XMSS signature.
+- `PqTwoNodesTest`, once its two nodes finalize, starts a third from node A's finalized state through A's Beacon API (`--checkpoint-sync-url=http://127.0.0.1:<A's REST port>`).
+
+To resync a node, delete `<data-path>/beacon` only. `<data-path>/validator` holds the leaf counters and slashing protection, and a key whose counter is gone signs again from the start of its range, at leaves it has already used ("Keys and leaves" below).
 
 ## A network from a written genesis
 

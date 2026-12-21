@@ -41,7 +41,6 @@ import tech.pegasys.teku.spec.logic.versions.gloas.operations.validation.Attesta
 import tech.pegasys.teku.spec.logic.versions.gloas.util.DataColumnSidecarUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.ProposerPreferencesUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.ValidatorsUtilGloas;
-import tech.pegasys.teku.spec.logic.versions.gloas.weaksubjectivity.WeakSubjectivityCalculatorGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.withdrawals.WithdrawalsHelpersGloas;
 import tech.pegasys.teku.spec.logic.versions.pq.block.BlockProcessorPq;
 import tech.pegasys.teku.spec.logic.versions.pq.execution.ExecutionPayloadVerifierPq;
@@ -57,6 +56,7 @@ import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.ValidatorS
 import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
 import tech.pegasys.teku.spec.logic.versions.pq.util.BeaconStateUtilPq;
 import tech.pegasys.teku.spec.logic.versions.pq.util.ForkChoiceUtilPq;
+import tech.pegasys.teku.spec.logic.versions.pq.weaksubjectivity.WeakSubjectivityCalculatorPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 
 /**
@@ -78,7 +78,7 @@ public class SpecLogicPq extends AbstractSpecLogic {
       final BeaconStateAccessorsPq beaconStateAccessors,
       final BeaconStateMutatorsPq beaconStateMutators,
       final OperationSignatureVerifier operationSignatureVerifier,
-      final WeakSubjectivityCalculatorGloas weakSubjectivityCalculator,
+      final WeakSubjectivityCalculatorPq weakSubjectivityCalculator,
       final ValidatorsUtil validatorsUtil,
       final BeaconStateUtil beaconStateUtil,
       final AttestationUtilPq attestationUtil,
@@ -141,8 +141,8 @@ public class SpecLogicPq extends AbstractSpecLogic {
         new OperationSignatureVerifierPq(config, miscHelpers, beaconStateAccessors, predicates);
 
     // Weak subjectivity
-    final WeakSubjectivityCalculatorGloas weakSubjectivityCalculator =
-        new WeakSubjectivityCalculatorGloas(config, beaconStateAccessors, miscHelpers);
+    final WeakSubjectivityCalculatorPq weakSubjectivityCalculator =
+        new WeakSubjectivityCalculatorPq(config, beaconStateAccessors, miscHelpers);
 
     // Util
     final ValidatorsUtilGloas validatorsUtil =
