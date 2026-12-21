@@ -21,6 +21,11 @@ public enum ValidationResultCode {
 
   public enum ValidationResultSubCode {
     IGNORE_EQUIVOCATION_DETECTED,
-    IGNORE_ALREADY_SEEN
+    IGNORE_ALREADY_SEEN,
+    /**
+     * Only the signature is invalid. What was signed may still be valid, because its root doesn't
+     * commit to the signature.
+     */
+    REJECT_INVALID_SIGNATURE
   }
 }

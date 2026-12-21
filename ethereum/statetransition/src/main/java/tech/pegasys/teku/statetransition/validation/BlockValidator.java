@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.statetransition.validation;
 
+import java.util.Optional;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
@@ -27,6 +28,12 @@ public class BlockValidator {
 
   public SafeFuture<InternalValidationResult> validateGossip(final SignedBeaconBlock block) {
     return blockGossipValidator.validate(block, true);
+  }
+
+  /** See {@link BlockGossipValidator#validateBeforeComputingBlockRoot(SignedBeaconBlock)} */
+  public SafeFuture<Optional<InternalValidationResult>> validateGossipBeforeComputingBlockRoot(
+      final SignedBeaconBlock block) {
+    return blockGossipValidator.validateBeforeComputingBlockRoot(block);
   }
 
   /** See {@link BlockGossipValidator#validateProposerSignature(SignedBeaconBlock)} */
