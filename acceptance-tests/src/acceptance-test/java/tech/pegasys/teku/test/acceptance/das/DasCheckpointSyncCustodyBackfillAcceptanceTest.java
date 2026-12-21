@@ -127,7 +127,7 @@ public class DasCheckpointSyncCustodyBackfillAcceptanceTest extends AcceptanceTe
       } else {
         return 0;
       }
-    } catch (IOException e) {
+    } catch (final IOException e) {
       throw new RuntimeException(e);
     }
   }
