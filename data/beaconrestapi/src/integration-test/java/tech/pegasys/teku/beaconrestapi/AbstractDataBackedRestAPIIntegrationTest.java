@@ -129,9 +129,9 @@ public abstract class AbstractDataBackedRestAPIIntegrationTest {
 
   private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
   private static final MediaType SSZ = MediaType.parse("application/octet-stream");
-  private static final BeaconRestApiConfig CONFIG = createConfig(false);
   // Building the OpenAPI docs takes seconds per REST API start for later milestones, so only
   // tests that check the docs enable them
+  private static final BeaconRestApiConfig CONFIG = createConfig(false);
   private static final BeaconRestApiConfig CONFIG_WITH_DOCS = createConfig(true);
 
   protected ActiveValidatorChannel activeValidatorChannel;
