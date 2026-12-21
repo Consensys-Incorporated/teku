@@ -29,6 +29,6 @@ public class GetStatusRequest extends AbstractBuilderRequest {
   }
 
   public SafeFuture<Void> submit() {
-    return get(GET_STATUS, Map.of(), ResponseHandler.voidHandler()).thenApply(_ -> null);
+    return get(GET_STATUS, Map.of(), ResponseHandler.voidHandler()).toVoid();
   }
 }

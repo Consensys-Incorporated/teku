@@ -84,11 +84,11 @@ final class BuilderWarmupScheduler implements BuilderWarmupChannel {
                 return clientProvider
                     .getClient(key.url())
                     .status()
-                    .handle((_, _) -> (Void) null)
+                    .exceptionally(__ -> null)
                     .alwaysRun(() -> scheduled.remove(key));
               },
               Duration.ofMillis(delayMillis))
-          .finish(_ -> scheduled.remove(key));
+          .finish(__ -> scheduled.remove(key));
     } catch (final Throwable throwable) {
       scheduled.remove(key);
     }

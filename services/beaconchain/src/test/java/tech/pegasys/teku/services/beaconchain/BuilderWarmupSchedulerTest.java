@@ -41,16 +41,16 @@ class BuilderWarmupSchedulerTest {
   private final StubAsyncRunner asyncRunner = new StubAsyncRunner(timeProvider);
   private final StakedBuilderClientProvider clientProvider =
       mock(StakedBuilderClientProvider.class);
-  private final StakedBuilderClient clientA = mock(StakedBuilderClient.class);
-  private final StakedBuilderClient clientB = mock(StakedBuilderClient.class);
+  private final StakedBuilderClient builderAClient = mock(StakedBuilderClient.class);
+  private final StakedBuilderClient builderBClient = mock(StakedBuilderClient.class);
   private BuilderWarmupScheduler scheduler;
 
   @BeforeEach
   void setUp() {
-    when(clientProvider.getClient(BUILDER_A)).thenReturn(clientA);
-    when(clientProvider.getClient(BUILDER_B)).thenReturn(clientB);
-    when(clientA.status()).thenReturn(SafeFuture.COMPLETE);
-    when(clientB.status()).thenReturn(SafeFuture.COMPLETE);
+    when(clientProvider.getClient(BUILDER_A)).thenReturn(builderAClient);
+    when(clientProvider.getClient(BUILDER_B)).thenReturn(builderBClient);
+    when(builderAClient.status()).thenReturn(SafeFuture.COMPLETE);
+    when(builderBClient.status()).thenReturn(SafeFuture.COMPLETE);
     scheduler =
         new BuilderWarmupScheduler(spec, asyncRunner, timeProvider, clientProvider, GENESIS_TIME);
   }
@@ -63,11 +63,11 @@ class BuilderWarmupSchedulerTest {
     scheduler.onBuilderWarmup(slot, List.of(BUILDER_A));
     timeProvider.advanceTimeByMillis(warmupTime - timeProvider.getTimeInMillis().longValue() - 1);
     asyncRunner.executeDueActions();
-    verifyNoInteractions(clientA);
+    verifyNoInteractions(builderAClient);
 
     timeProvider.advanceTimeByMillis(1);
     asyncRunner.executeDueActions();
-    verify(clientA).status();
+    verify(builderAClient).status();
   }
 
   @Test
@@ -77,8 +77,8 @@ class BuilderWarmupSchedulerTest {
     scheduler.onBuilderWarmup(slot, List.of(BUILDER_A, BUILDER_B));
 
     advanceToWarmup(slot);
-    verify(clientA).status();
-    verify(clientB).status();
+    verify(builderAClient).status();
+    verify(builderBClient).status();
   }
 
   @Test
@@ -87,10 +87,10 @@ class BuilderWarmupSchedulerTest {
     scheduler.onBuilderWarmup(UInt64.valueOf(2), List.of(BUILDER_A));
 
     advanceToWarmup(UInt64.ONE);
-    verify(clientA).status();
+    verify(builderAClient).status();
     timeProvider.advanceTimeBySeconds(12);
     asyncRunner.executeDueActions();
-    verify(clientA, times(2)).status();
+    verify(builderAClient, times(2)).status();
   }
 
   @Test
@@ -100,8 +100,8 @@ class BuilderWarmupSchedulerTest {
     scheduler.onBuilderWarmup(slot, List.of(BUILDER_A, BUILDER_B));
 
     advanceToWarmup(slot);
-    verify(clientA).status();
-    verify(clientB).status();
+    verify(builderAClient).status();
+    verify(builderBClient).status();
   }
 
   @Test
@@ -113,11 +113,12 @@ class BuilderWarmupSchedulerTest {
 
   @Test
   void failedWarmupIsIgnored() {
-    when(clientA.status()).thenReturn(SafeFuture.failedFuture(new RuntimeException("offline")));
+    when(builderAClient.status())
+        .thenReturn(SafeFuture.failedFuture(new RuntimeException("offline")));
     scheduler.onBuilderWarmup(UInt64.ONE, List.of(BUILDER_A));
 
     advanceToWarmup(UInt64.ONE);
-    verify(clientA).status();
+    verify(builderAClient).status();
   }
 
   @Test
@@ -127,7 +128,7 @@ class BuilderWarmupSchedulerTest {
     scheduler.onBuilderWarmup(UInt64.ONE, List.of(BUILDER_A));
     asyncRunner.executeDueActionsRepeatedly();
 
-    verifyNoInteractions(clientA);
+    verifyNoInteractions(builderAClient);
   }
 
   @Test
@@ -136,7 +137,7 @@ class BuilderWarmupSchedulerTest {
     scheduler.stop();
     advanceToWarmup(UInt64.ONE);
 
-    verifyNoInteractions(clientA);
+    verifyNoInteractions(builderAClient);
   }
 
   private long warmupTime(final UInt64 slot) {
