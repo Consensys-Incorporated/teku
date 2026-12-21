@@ -15,7 +15,6 @@ package tech.pegasys.teku.infrastructure.json.types;
 
 import com.fasterxml.jackson.core.JsonParser;
 import java.io.IOException;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
@@ -25,6 +24,7 @@ class RequiredDeserializableFieldDefinition<TObject, TBuilder, TField>
     implements DeserializableFieldDefinition<TObject, TBuilder> {
 
   private final BiConsumer<TBuilder, TField> setter;
+  // Same instance as the superclass type, so it's covered by the inherited equals/hashCode.
   private final DeserializableTypeDefinition<TField> deserializableType;
 
   RequiredDeserializableFieldDefinition(
@@ -46,26 +46,5 @@ class RequiredDeserializableFieldDefinition<TObject, TBuilder, TField>
   @Override
   public Optional<RequiredDeserializableFieldDefinition<TObject, TBuilder, ?>> toRequired() {
     return Optional.of(this);
-  }
-
-  @Override
-  public boolean equals(final Object o) {
-    if (this == o) {
-      return true;
-    }
-    if (o == null || getClass() != o.getClass()) {
-      return false;
-    }
-    if (!super.equals(o)) {
-      return false;
-    }
-    final RequiredDeserializableFieldDefinition<?, ?, ?> that =
-        (RequiredDeserializableFieldDefinition<?, ?, ?>) o;
-    return Objects.equals(deserializableType, that.deserializableType);
-  }
-
-  @Override
-  public int hashCode() {
-    return Objects.hash(super.hashCode(), deserializableType);
   }
 }
