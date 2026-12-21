@@ -56,6 +56,7 @@ import tech.pegasys.teku.statetransition.datacolumns.log.rpc.DasReqRespLogger;
 import tech.pegasys.teku.statetransition.lightclient.LightClientUpdateStore;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
 import tech.pegasys.teku.storage.client.RecentChainData;
+import tech.pegasys.teku.storage.store.MemKeyValueStore;
 
 public class BeaconChainMethodsTest {
 
@@ -79,7 +80,8 @@ public class BeaconChainMethodsTest {
   final MetricsSystem metricsSystem = new NoOpMetricsSystem();
   final StatusMessageFactory statusMessageFactory =
       new StatusMessageFactory(spec, combinedChainDataClient, metricsSystem);
-  final MetadataMessagesFactory metadataMessagesFactory = new MetadataMessagesFactory();
+  final MetadataMessagesFactory metadataMessagesFactory =
+      new MetadataMessagesFactory(new MemKeyValueStore<>());
 
   @BeforeEach
   public void setUp() {
