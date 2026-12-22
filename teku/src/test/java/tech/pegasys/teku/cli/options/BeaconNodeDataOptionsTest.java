@@ -28,6 +28,7 @@ import tech.pegasys.teku.config.TekuConfiguration;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.storage.server.DatabaseVersion;
+import tech.pegasys.teku.storage.server.StateDiffDagConfig;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
 
 public class BeaconNodeDataOptionsTest extends AbstractBeaconNodeCommandTest {
@@ -290,5 +291,59 @@ public class BeaconNodeDataOptionsTest extends AbstractBeaconNodeCommandTest {
   void forceClearDb_shouldUseFallbackValue() {
     final TekuConfiguration tekuConfig = getTekuConfigurationFromArguments("--force-clear-db");
     assertThat(tekuConfig.storageConfiguration().isForceClearDb()).isEqualTo(true);
+  }
+
+  @Test
+  void stateDiffsDefaultOff() {
+    final TekuConfiguration tekuConfig = getTekuConfigurationFromArguments();
+    assertThat(tekuConfig.storageConfiguration().getStateDiffDagConfig().enabled()).isFalse();
+    assertThat(tekuConfig.beaconChain().storeConfig().isStateDiffsEnabled()).isFalse();
+  }
+
+  @Test
+  void stateDiffsFlagEnables() {
+    final TekuConfiguration tekuConfig =
+        getTekuConfigurationFromArguments("--Xdata-storage-state-diffs");
+    assertThat(tekuConfig.storageConfiguration().getStateDiffDagConfig())
+        .isEqualTo(new StateDiffDagConfig(true, 0));
+    assertThat(tekuConfig.beaconChain().storeConfig().isStateDiffsEnabled()).isTrue();
+  }
+
+  @Test
+  void stateDiffsSetInTheStorageConfigurationAloneEnableTheStore() {
+    final TekuConfiguration tekuConfig =
+        createConfigBuilder()
+            .storageConfiguration(b -> b.dataStorageMode(MINIMAL).stateDiffsEnabled(true))
+            .build();
+    assertThat(tekuConfig.beaconChain().storeConfig().isStateDiffsEnabled()).isTrue();
+  }
+
+  @Test
+  void stateDiffsInArchiveModeAreRefused() {
+    final String message =
+        "State diff storage is not supported in ARCHIVE data storage mode yet: use PRUNE or"
+            + " MINIMAL, or remove --Xdata-storage-state-diffs";
+    assertThatThrownBy(
+            () ->
+                createConfigBuilder()
+                    .storageConfiguration(b -> b.dataStorageMode(ARCHIVE).stateDiffsEnabled(true))
+                    .build())
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessage(message);
+    // The command line reports the refusal instead of starting the node
+    assertThatThrownBy(
+            () ->
+                getTekuConfigurationFromArguments(
+                    "--data-storage-mode=archive", "--Xdata-storage-state-diffs=true"))
+        .isInstanceOf(AssertionError.class)
+        .hasMessageContaining(message);
+  }
+
+  @Test
+  void stateDiffsFlagAcceptsFalse() {
+    final TekuConfiguration tekuConfig =
+        getTekuConfigurationFromArguments("--Xdata-storage-state-diffs=false");
+    assertThat(tekuConfig.storageConfiguration().getStateDiffDagConfig().enabled()).isFalse();
+    assertThat(tekuConfig.beaconChain().storeConfig().isStateDiffsEnabled()).isFalse();
   }
 }
