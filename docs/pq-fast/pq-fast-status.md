@@ -46,6 +46,7 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
     - `c6ce3c6f2f`: after the upgrade the validator client asks again for the duties of the epoch before Izar, and the beacon node read them from an Izar state, failing on every retry.
     - `dd48c43078`: the light client server threw on the first checkpoint finalized in Izar.
   - A second run at `dd48c43078` goes the same way, with the same proposals and finality. Lodestar's sync committee messages now reach Teku, and Teku's only error is the attestation performance gap below.
+  - A third run, with Lodestar at `05b63d2` (its Izar upgrade-epoch duty fixes), goes the same way for 80 slots, to epoch 8 finalized: in Izar, Teku proposed 14 and Lodestar 19, none missed. The errors are the second run's.
   - Seen, not Teku's: Lodestar's mock engine returns no withdrawals (`mock.ts`). With execution credentials, which registrations need, balances above 32 ETH are swept from slot 4, and Lodestar refuses its own envelopes (`WITHDRAWALS_MISMATCH`): its blocks build on empty payloads.
 - Execution layer and keys (2026-12-22), not yet run together:
   - The orb-devnet-1 page names no execution client ("Bogota … branch TBD"). hegota-devnet-1 is that Bogota: `sys-asm@38c6ece0`, leanXMSS 0.25 and 80-byte `pq_data`, with `ethpandaops/{geth,nethermind,besu,reth,ethrex,nimbus-eth1}:hegota-devnet-1` images.
