@@ -91,10 +91,13 @@ import tech.pegasys.teku.spec.executionlayer.ExecutionPayloadStatus;
 import tech.pegasys.teku.spec.executionlayer.ForkChoiceState;
 import tech.pegasys.teku.spec.executionlayer.PayloadStatus;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
+import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult.FailureReason;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayloadImportResult;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.logic.common.util.AttestationUtil;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.statetransition.block.BlockImporter;
+import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
 import tech.pegasys.teku.statetransition.datacolumns.CurrentSlotProvider;
 import tech.pegasys.teku.statetransition.datacolumns.DasCustodyStand;
 import tech.pegasys.teku.statetransition.datacolumns.DasSamplerBasicImpl;
@@ -111,7 +114,7 @@ import tech.pegasys.teku.statetransition.payloadattestation.ValidatablePayloadAt
 import tech.pegasys.teku.statetransition.util.DebugDataDumper;
 import tech.pegasys.teku.statetransition.util.RPCFetchDelayProvider;
 import tech.pegasys.teku.statetransition.validation.AttestationValidator;
-import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.storage.api.LateBlockReorgPreparationHandler;
@@ -121,6 +124,7 @@ import tech.pegasys.teku.storage.protoarray.ForkChoiceStrategy;
 import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
 import tech.pegasys.teku.storage.storageSystem.StorageSystem;
 import tech.pegasys.teku.storage.store.UpdatableStore;
+import tech.pegasys.teku.weaksubjectivity.WeakSubjectivityFactory;
 
 public class ForkChoiceTestExecutor implements TestExecutor {
   private static final Logger LOG = LogManager.getLogger();
@@ -299,6 +303,23 @@ public class ForkChoiceTestExecutor implements TestExecutor {
             storageSystem.getMetricsSystem(),
             signatureVerifier);
     final ExecutionLayerChannelStub executionLayer = new ExecutionLayerChannelStub(spec, false);
+    final BlockImporter blockImporter =
+        new BlockImporter(
+            SyncAsyncRunner.SYNC_RUNNER,
+            spec,
+            new ReceivedBlockEventsChannel() {
+              @Override
+              public void onBlockValidated(final SignedBeaconBlock block) {}
+
+              @Override
+              public void onBlockImported(
+                  final SignedBeaconBlock block, final boolean executionOptimistic) {}
+            },
+            recentChainData,
+            forkChoice,
+            WeakSubjectivityFactory.lenientValidator(),
+            executionLayer,
+            AttesterSlashingRejection.ENABLED);
     final Map<Bytes32, BlockImportResult> invalidBlockRoots = new HashMap<>();
     final Set<Bytes32> blockRootsWithInvalidExecutionPayload = new HashSet<>();
     final GossipValidationHelper gossipValidationHelper =
@@ -326,6 +347,7 @@ public class ForkChoiceTestExecutor implements TestExecutor {
           blobSidecarManager,
           dataColumnSidecarManager,
           forkChoice,
+          blockImporter,
           fastConfirmationTracker,
           forkChoiceStateProvider,
           anchorInfo,
@@ -380,6 +402,7 @@ public class ForkChoiceTestExecutor implements TestExecutor {
       final StubBlobSidecarManager blobSidecarManager,
       final StubDataColumnSidecarManager dataColumnSidecarManager,
       final ForkChoice forkChoice,
+      final BlockImporter blockImporter,
       final FastConfirmationTracker fastConfirmationTracker,
       final ForkChoiceStateProvider forkChoiceStateProvider,
       final AnchorInfo anchorInfo,
@@ -412,9 +435,8 @@ public class ForkChoiceTestExecutor implements TestExecutor {
             recentChainData,
             blobSidecarManager,
             dataColumnSidecarManager,
-            forkChoice,
+            blockImporter,
             step,
-            executionLayer,
             invalidBlockRoots);
 
       } else if (step.containsKey("attestation")) {
@@ -655,9 +677,8 @@ public class ForkChoiceTestExecutor implements TestExecutor {
       final RecentChainData recentChainData,
       final StubBlobSidecarManager blobSidecarManager,
       final StubDataColumnSidecarManager dataColumnSidecarManager,
-      final ForkChoice forkChoice,
+      final BlockImporter blockImporter,
       final Map<String, Object> step,
-      final ExecutionLayerChannelStub executionLayer,
       final Map<Bytes32, BlockImportResult> invalidBlockRoots) {
     final String blockName = get(step, "block");
     final boolean valid = !step.containsKey("valid") || (boolean) step.get("valid");
@@ -713,10 +734,11 @@ public class ForkChoiceTestExecutor implements TestExecutor {
         block.getRoot(),
         block.getSlot(),
         block.getParentRoot());
-    final SafeFuture<BlockImportResult> result =
-        forkChoice.onBlock(block, Optional.empty(), BlockBroadcastValidator.NOOP, executionLayer);
+    final SafeFuture<BlockImportResult> result = blockImporter.importBlock(block);
     assertThat(result).isCompleted();
     final BlockImportResult importResult = safeJoin(result);
+    // BlockImporter reports exceptions as a failed import
+    assertThat(importResult.getFailureReason()).isNotEqualTo(FailureReason.INTERNAL_ERROR);
     if (!importResult.isSuccessful()) {
       invalidBlockRoots.put(block.getRoot(), importResult);
     }

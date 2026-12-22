@@ -255,8 +255,7 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
               public void onBlockImported(
                   final SignedBeaconBlock block, final boolean executionOptimistic) {}
             },
-            // consensus-specs test vectors do not implement EIP-8560
-            AttesterSlashingRejection.DISABLED);
+            AttesterSlashingRejection.ENABLED);
 
     // acceptedPreferences tracks proposer preferences that have been accepted by the validator,
     // so the bid validator can look them up to check bid compatibility.

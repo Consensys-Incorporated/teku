@@ -1689,11 +1689,12 @@
 - name: Eth1Block#phase0
   sources: []
   spec: |
-    <spec container="Eth1Block" fork="phase0" hash="587ddda8">
+    <spec container="Eth1Block" fork="phase0" hash="73a478ff">
     class Eth1Block(Container):
         timestamp: Uint64
         deposit_root: Root
         deposit_count: Uint64
+        # All other eth1 block fields
     </spec>
 
 - name: Eth1Data#phase0
