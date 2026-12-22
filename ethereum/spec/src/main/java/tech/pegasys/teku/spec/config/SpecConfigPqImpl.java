@@ -35,8 +35,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   private final int maxBuilderPreregistrationRequestsPerPayload;
   private final int preregistrationsLimit;
   private final int preregistrationExpiryEpochs;
-  private final int maxValidatorPqRegistrationRequestsPerPayload;
-  private final int maxBuilderPqRegistrationRequestsPerPayload;
   private final int unregisteredValidatorWithdrawabilityDelay;
   private final int coreSize;
   private final int orbitSize;
@@ -60,8 +58,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
       final int maxBuilderPreregistrationRequestsPerPayload,
       final int preregistrationsLimit,
       final int preregistrationExpiryEpochs,
-      final int maxValidatorPqRegistrationRequestsPerPayload,
-      final int maxBuilderPqRegistrationRequestsPerPayload,
       final int unregisteredValidatorWithdrawabilityDelay,
       final int coreSize,
       final int orbitSize,
@@ -84,9 +80,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
     this.maxBuilderPreregistrationRequestsPerPayload = maxBuilderPreregistrationRequestsPerPayload;
     this.preregistrationsLimit = preregistrationsLimit;
     this.preregistrationExpiryEpochs = preregistrationExpiryEpochs;
-    this.maxValidatorPqRegistrationRequestsPerPayload =
-        maxValidatorPqRegistrationRequestsPerPayload;
-    this.maxBuilderPqRegistrationRequestsPerPayload = maxBuilderPqRegistrationRequestsPerPayload;
     this.unregisteredValidatorWithdrawabilityDelay = unregisteredValidatorWithdrawabilityDelay;
     this.coreSize = coreSize;
     this.orbitSize = orbitSize;
@@ -175,16 +168,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   }
 
   @Override
-  public int getMaxValidatorPqRegistrationRequestsPerPayload() {
-    return maxValidatorPqRegistrationRequestsPerPayload;
-  }
-
-  @Override
-  public int getMaxBuilderPqRegistrationRequestsPerPayload() {
-    return maxBuilderPqRegistrationRequestsPerPayload;
-  }
-
-  @Override
   public int getUnregisteredValidatorWithdrawabilityDelay() {
     return unregisteredValidatorWithdrawabilityDelay;
   }
@@ -240,10 +223,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
             == that.maxBuilderPreregistrationRequestsPerPayload
         && preregistrationsLimit == that.preregistrationsLimit
         && preregistrationExpiryEpochs == that.preregistrationExpiryEpochs
-        && maxValidatorPqRegistrationRequestsPerPayload
-            == that.maxValidatorPqRegistrationRequestsPerPayload
-        && maxBuilderPqRegistrationRequestsPerPayload
-            == that.maxBuilderPqRegistrationRequestsPerPayload
         && unregisteredValidatorWithdrawabilityDelay
             == that.unregisteredValidatorWithdrawabilityDelay
         && coreSize == that.coreSize
@@ -271,8 +250,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         maxBuilderPreregistrationRequestsPerPayload,
         preregistrationsLimit,
         preregistrationExpiryEpochs,
-        maxValidatorPqRegistrationRequestsPerPayload,
-        maxBuilderPqRegistrationRequestsPerPayload,
         unregisteredValidatorWithdrawabilityDelay,
         coreSize,
         orbitSize,

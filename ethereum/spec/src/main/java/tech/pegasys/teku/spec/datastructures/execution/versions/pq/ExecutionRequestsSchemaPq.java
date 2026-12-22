@@ -27,8 +27,10 @@ import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.Execut
 import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.WITHDRAWALS;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.BUILDER_DEPOSIT_REQUESTS_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.BUILDER_EXIT_REQUESTS_SCHEMA;
+import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.BUILDER_PQ_REGISTRATION_REQUESTS_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.CONSOLIDATION_REQUESTS_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.DEPOSIT_REQUESTS_SCHEMA;
+import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.VALIDATOR_PQ_REGISTRATION_REQUESTS_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.WITHDRAWAL_REQUESTS_SCHEMA;
 
 import java.util.ArrayList;
@@ -52,6 +54,8 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositR
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
 
 /**
@@ -126,14 +130,12 @@ public class ExecutionRequestsSchemaPq
                 schemaRegistry.get(BUILDER_EXIT_REQUESTS_SCHEMA)),
         namedSchema(
             VALIDATOR_PQ_REGISTRATIONS,
-            SszProgressiveListSchema.create(
-                ValidatorPqRegistrationRequest.SSZ_SCHEMA,
-                specConfig.getMaxValidatorPqRegistrationRequestsPerPayload())),
+            (SszListSchema<ValidatorPqRegistrationRequest, SszList<ValidatorPqRegistrationRequest>>)
+                schemaRegistry.get(VALIDATOR_PQ_REGISTRATION_REQUESTS_SCHEMA)),
         namedSchema(
             BUILDER_PQ_REGISTRATIONS,
-            SszProgressiveListSchema.create(
-                BuilderPqRegistrationRequest.SSZ_SCHEMA,
-                specConfig.getMaxBuilderPqRegistrationRequestsPerPayload())),
+            (SszListSchema<BuilderPqRegistrationRequest, SszList<BuilderPqRegistrationRequest>>)
+                schemaRegistry.get(BUILDER_PQ_REGISTRATION_REQUESTS_SCHEMA)),
         namedSchema(
             VALIDATOR_PREREGISTRATIONS,
             SszProgressiveListSchema.create(
@@ -262,17 +264,20 @@ public class ExecutionRequestsSchemaPq
   }
 
   @SuppressWarnings("unchecked")
+  @Override
   public SszListSchema<BuilderDepositRequest, ?> getBuilderDepositRequestsSchema() {
     return (SszListSchema<BuilderDepositRequest, ?>)
         getChildSchema(getFieldIndex(BUILDER_DEPOSITS));
   }
 
   @SuppressWarnings("unchecked")
+  @Override
   public SszListSchema<BuilderExitRequest, ?> getBuilderExitRequestsSchema() {
     return (SszListSchema<BuilderExitRequest, ?>) getChildSchema(getFieldIndex(BUILDER_EXITS));
   }
 
   @SuppressWarnings("unchecked")
+  @Override
   public SszListSchema<ValidatorPqRegistrationRequest, ?>
       getValidatorPqRegistrationRequestsSchema() {
     return (SszListSchema<ValidatorPqRegistrationRequest, ?>)
@@ -280,6 +285,7 @@ public class ExecutionRequestsSchemaPq
   }
 
   @SuppressWarnings("unchecked")
+  @Override
   public SszListSchema<BuilderPqRegistrationRequest, ?> getBuilderPqRegistrationRequestsSchema() {
     return (SszListSchema<BuilderPqRegistrationRequest, ?>)
         getChildSchema(getFieldIndex(BUILDER_PQ_REGISTRATIONS));

@@ -19,6 +19,8 @@
       "oneOf" : [ {
         "$ref" : "#/components/schemas/SignedExecutionPayloadEnvelope"
       }, {
+        "$ref" : "#/components/schemas/SignedExecutionPayloadEnvelopeHeze"
+      }, {
         "$ref" : "#/components/schemas/SignedExecutionPayloadEnvelopeIzar"
       } ]
     }

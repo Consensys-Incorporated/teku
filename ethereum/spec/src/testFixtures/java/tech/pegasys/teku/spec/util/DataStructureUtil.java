@@ -199,6 +199,8 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.fulu.BlobsBundle
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionPayloadGloas;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoiceNode;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus;
 import tech.pegasys.teku.spec.datastructures.forkchoice.VoteTracker;
@@ -286,6 +288,7 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsDeneb;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsFulu;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.xmss.Vrf;
 import tech.pegasys.teku.xmss.XmssConstants;
 import tech.pegasys.teku.xmss.XmssPublicKey;
@@ -3634,7 +3637,24 @@ public final class DataStructureUtil {
         .withdrawals(randomWithdrawalRequests())
         .consolidations(randomConsolidationRequests())
         .builderDeposits(this::randomBuilderDepositRequests)
-        .builderExits(this::randomBuilderExitRequests);
+        .builderExits(this::randomBuilderExitRequests)
+        .validatorPqRegistrations(() -> List.of(randomValidatorPqRegistrationRequest()))
+        .builderPqRegistrations(() -> List.of(randomBuilderPqRegistrationRequest()));
+  }
+
+  public ValidatorPqRegistrationRequest randomValidatorPqRegistrationRequest() {
+    return SchemaDefinitionsHeze.required(
+            spec.forMilestone(SpecMilestone.HEZE).getSchemaDefinitions())
+        .getValidatorPqRegistrationRequestSchema()
+        .create(
+            randomEth1Address(), randomPublicKey(), randomBytes(80), randomPositiveInt(1 << 16));
+  }
+
+  public BuilderPqRegistrationRequest randomBuilderPqRegistrationRequest() {
+    return SchemaDefinitionsHeze.required(
+            spec.forMilestone(SpecMilestone.HEZE).getSchemaDefinitions())
+        .getBuilderPqRegistrationRequestSchema()
+        .create(randomEth1Address(), randomPublicKey(), randomBytes(40));
   }
 
   public ExecutionRequests randomExecutionRequests(final UInt64 slot) {

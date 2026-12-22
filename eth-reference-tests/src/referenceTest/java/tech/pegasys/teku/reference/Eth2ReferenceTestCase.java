@@ -121,6 +121,8 @@ public abstract class Eth2ReferenceTestCase {
           .putAll(NetworkingTests.NETWORKING_TEST_TYPES)
           .build();
 
+  private static final ImmutableMap<String, TestExecutor> HEZE_TEST_TYPES = GLOAS_TEST_TYPES;
+
   protected void runReferenceTest(final TestDefinition testDefinition) throws Throwable {
     if (PqVectors.isPq(testDefinition)) {
       PqVectors.checkRunnable(testDefinition);
@@ -140,6 +142,7 @@ public abstract class Eth2ReferenceTestCase {
           case TestFork.ELECTRA -> ELECTRA_TEST_TYPES.get(testDefinition.getTestType());
           case TestFork.FULU -> FULU_TEST_TYPES.get(testDefinition.getTestType());
           case TestFork.GLOAS -> GLOAS_TEST_TYPES.get(testDefinition.getTestType());
+          case TestFork.HEZE -> HEZE_TEST_TYPES.get(testDefinition.getTestType());
           case TestFork.PQ -> PqVectors.TEST_TYPES.get(testDefinition.getTestType());
           default -> null;
         };

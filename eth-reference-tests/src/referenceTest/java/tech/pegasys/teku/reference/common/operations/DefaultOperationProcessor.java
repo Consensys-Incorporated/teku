@@ -35,6 +35,8 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositR
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
@@ -260,5 +262,17 @@ public class DefaultOperationProcessor implements OperationProcessor {
           "Preregistration and voluntary exit requests are PQ's");
     }
     return processor;
+  }
+
+  @Override
+  public void processValidatorPqRegistrationRequest(
+      final MutableBeaconState state, final ValidatorPqRegistrationRequest request) {
+    executionRequestsProcessor().processValidatorPqRegistrationRequests(state, List.of(request));
+  }
+
+  @Override
+  public void processBuilderPqRegistrationRequest(
+      final MutableBeaconState state, final BuilderPqRegistrationRequest request) {
+    executionRequestsProcessor().processBuilderPqRegistrationRequests(state, List.of(request));
   }
 }

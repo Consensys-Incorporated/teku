@@ -23,6 +23,8 @@
     },
     "sweep_threshold" : {
       "type" : "string",
+      "description" : "unsigned 16 bit integer",
+      "example" : "1",
       "format" : "uint16"
     }
   }

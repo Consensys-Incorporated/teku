@@ -25,6 +25,9 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsDataCodec;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
@@ -92,6 +95,8 @@ class ExecutionRequestsPqTest {
 
   private final Spec spec = TestSpecFactory.createMinimalPq();
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
+  private final SchemaDefinitionsHeze hezeSchemas =
+      SchemaDefinitionsHeze.required(spec.forMilestone(SpecMilestone.IZAR).getSchemaDefinitions());
   private final ExecutionRequestsSchemaPq schema =
       new ExecutionRequestsSchemaPq(
           spec.forMilestone(SpecMilestone.IZAR).getSchemaDefinitions().getSchemaRegistry(),
@@ -226,18 +231,24 @@ class ExecutionRequestsPqTest {
         .builderDeposits(() -> List.of(dataStructureUtil.randomBuilderDepositRequest()))
         .builderExits(() -> List.of(dataStructureUtil.randomBuilderExitRequest()))
         .validatorPqRegistrations(
-            List.of(
-                new ValidatorPqRegistrationRequest(
-                    dataStructureUtil.randomBytes20(),
-                    dataStructureUtil.randomPublicKey(),
-                    Bytes.repeat((byte) 0x22, 80),
-                    64)))
+            () ->
+                List.of(
+                    hezeSchemas
+                        .getValidatorPqRegistrationRequestSchema()
+                        .create(
+                            dataStructureUtil.randomBytes20(),
+                            dataStructureUtil.randomPublicKey(),
+                            Bytes.repeat((byte) 0x22, 80),
+                            64)))
         .builderPqRegistrations(
-            List.of(
-                new BuilderPqRegistrationRequest(
-                    dataStructureUtil.randomBytes20(),
-                    dataStructureUtil.randomPublicKey(),
-                    Bytes.repeat((byte) 0x33, 40))))
+            () ->
+                List.of(
+                    hezeSchemas
+                        .getBuilderPqRegistrationRequestSchema()
+                        .create(
+                            dataStructureUtil.randomBytes20(),
+                            dataStructureUtil.randomPublicKey(),
+                            Bytes.repeat((byte) 0x33, 40))))
         .validatorPreregistrations(
             List.of(
                 new ValidatorPreregistrationRequest(

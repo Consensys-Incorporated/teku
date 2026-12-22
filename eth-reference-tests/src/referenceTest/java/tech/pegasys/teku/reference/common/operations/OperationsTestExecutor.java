@@ -51,7 +51,8 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositR
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
-import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsSchemaGloas;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
@@ -71,6 +72,7 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsCapella;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.statetransition.attestation.PooledAttestation;
 import tech.pegasys.teku.statetransition.attestation.PooledAttestationWithData;
@@ -111,7 +113,9 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
     RANDAO,
     VALIDATOR_PREREGISTRATION_REQUEST,
     BUILDER_PREREGISTRATION_REQUEST,
-    VOLUNTARY_EXIT_REQUEST;
+    VOLUNTARY_EXIT_REQUEST,
+    VALIDATOR_PQ_REGISTRATION_REQUEST,
+    BUILDER_PQ_REGISTRATION_REQUEST;
   }
 
   /** PQ's process_randao, which checks the VRF proof in the block body. */
@@ -209,6 +213,16 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
               "operations/builder_exit_request",
               new OperationsTestExecutor<>(
                   "builder_exit_request.ssz_snappy", Operation.BUILDER_EXIT_REQUEST))
+          .put(
+              "operations/validator_pq_registration_request",
+              new OperationsTestExecutor<>(
+                  "validator_pq_registration_request.ssz_snappy",
+                  Operation.VALIDATOR_PQ_REGISTRATION_REQUEST))
+          .put(
+              "operations/builder_pq_registration_request",
+              new OperationsTestExecutor<>(
+                  "builder_pq_registration_request.ssz_snappy",
+                  Operation.BUILDER_PQ_REGISTRATION_REQUEST))
           .build();
 
   private final String dataFileName;
@@ -480,6 +494,24 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
                 schemaDefinitions(testDefinition).getBeaconBlockBodySchema());
         processor.processRandao(state, body);
       }
+      case VALIDATOR_PQ_REGISTRATION_REQUEST -> {
+        final ValidatorPqRegistrationRequest request =
+            loadSsz(
+                testDefinition,
+                dataFileName,
+                SchemaDefinitionsHeze.required(schemaDefinitions(testDefinition))
+                    .getValidatorPqRegistrationRequestSchema());
+        processor.processValidatorPqRegistrationRequest(state, request);
+      }
+      case BUILDER_PQ_REGISTRATION_REQUEST -> {
+        final BuilderPqRegistrationRequest request =
+            loadSsz(
+                testDefinition,
+                dataFileName,
+                SchemaDefinitionsHeze.required(schemaDefinitions(testDefinition))
+                    .getBuilderPqRegistrationRequestSchema());
+        processor.processBuilderPqRegistrationRequest(state, request);
+      }
       default ->
           throw new UnsupportedOperationException(
               "Operation " + operation + " not implemented in OperationTestExecutor");
@@ -564,18 +596,10 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
       final TestDefinition testDefinition,
       final MutableBeaconState state,
       final OperationProcessor processor) {
-    final SchemaDefinitions schemaDefinitions = schemaDefinitions(testDefinition);
     final SszListSchema<BuilderDepositRequest, ?> builderDepositRequestsSchema =
-        schemaDefinitions
-            .toVersionPq()
-            .<SszListSchema<BuilderDepositRequest, ?>>map(
-                pq -> pq.getExecutionRequestsSchemaPq().getBuilderDepositRequestsSchema())
-            .orElseGet(
-                () ->
-                    ExecutionRequestsSchemaGloas.required(
-                            SchemaDefinitionsGloas.required(schemaDefinitions)
-                                .getExecutionRequestsSchema())
-                        .getBuilderDepositRequestsSchema());
+        SchemaDefinitionsGloas.required(schemaDefinitions(testDefinition))
+            .getExecutionRequestsSchema()
+            .getBuilderDepositRequestsSchema();
     final SszList<BuilderDepositRequest> builderDepositRequests =
         loadSsz(testDefinition, dataFileName, builderDepositRequestsSchema);
     processor.processBuilderDepositRequest(state, builderDepositRequests.asList());
@@ -585,18 +609,10 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
       final TestDefinition testDefinition,
       final MutableBeaconState state,
       final OperationProcessor processor) {
-    final SchemaDefinitions schemaDefinitions = schemaDefinitions(testDefinition);
     final SszListSchema<BuilderExitRequest, ?> builderExitRequestsSchema =
-        schemaDefinitions
-            .toVersionPq()
-            .<SszListSchema<BuilderExitRequest, ?>>map(
-                pq -> pq.getExecutionRequestsSchemaPq().getBuilderExitRequestsSchema())
-            .orElseGet(
-                () ->
-                    ExecutionRequestsSchemaGloas.required(
-                            SchemaDefinitionsGloas.required(schemaDefinitions)
-                                .getExecutionRequestsSchema())
-                        .getBuilderExitRequestsSchema());
+        SchemaDefinitionsGloas.required(schemaDefinitions(testDefinition))
+            .getExecutionRequestsSchema()
+            .getBuilderExitRequestsSchema();
     final SszList<BuilderExitRequest> builderExitRequests =
         loadSsz(testDefinition, dataFileName, builderExitRequestsSchema);
     processor.processBuilderExitRequest(state, builderExitRequests.asList());
@@ -698,7 +714,9 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
           RANDAO,
           VALIDATOR_PREREGISTRATION_REQUEST,
           BUILDER_PREREGISTRATION_REQUEST,
-          VOLUNTARY_EXIT_REQUEST -> {}
+          VOLUNTARY_EXIT_REQUEST,
+          VALIDATOR_PQ_REGISTRATION_REQUEST,
+          BUILDER_PQ_REGISTRATION_REQUEST -> {}
     }
   }
 

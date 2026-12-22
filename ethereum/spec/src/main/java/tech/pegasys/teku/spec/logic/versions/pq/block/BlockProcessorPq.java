@@ -34,7 +34,6 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.altair.SyncAggregate;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.BeaconBlockBodyPq;
-import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsDataCodec;
@@ -43,6 +42,7 @@ import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestationLight;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
 import tech.pegasys.teku.spec.logic.common.helpers.BeaconStateMutators.ValidatorExitContext;
 import tech.pegasys.teku.spec.logic.common.operations.validation.OperationValidator;
@@ -121,30 +121,23 @@ public class BlockProcessorPq extends BlockProcessorGloas {
   // process_parent_execution_payload: the bid of a FULL parent from before the upgrade commits to
   // Heze's ExecutionRequests, which have no preregistrations, voluntary exits or sweep thresholds
   @Override
-  protected void verifyParentExecutionRequestsCommitment(
-      final MutableBeaconStateGloas state, final ExecutionRequests requests)
+  protected Bytes32 computeParentExecutionRequestsRoot(
+      final BeaconStateGloas state, final ExecutionRequests requests)
       throws BlockProcessingException {
     final ExecutionRequestsPq requestsPq = ExecutionRequestsPq.required(requests);
-    final ExecutionPayloadBid parentBid = state.getLatestExecutionPayloadBid();
-    final Bytes32 requestsRoot;
     if (miscHelpers
-        .computeEpochAtSlot(parentBid.getSlot())
-        .isLessThan(specConfigPq.getIzarForkEpoch())) {
-      if (!requestsPq.getValidatorPreregistrations().isEmpty()
-          || !requestsPq.getBuilderPreregistrations().isEmpty()
-          || !requestsPq.getVoluntaryExits().isEmpty()
-          || !requestsPq.getSweepThresholds().isEmpty()) {
-        throw new BlockProcessingException(
-            "The payload of a parent from before the Izar upgrade has no preregistration, voluntary exit or sweep threshold requests");
-      }
-      requestsRoot = requestsPq.getSchema().computePreForkRoot(requestsPq);
-    } else {
-      requestsRoot = requestsPq.hashTreeRoot();
+        .computeEpochAtSlot(state.getLatestExecutionPayloadBid().getSlot())
+        .isGreaterThanOrEqualTo(specConfigPq.getIzarForkEpoch())) {
+      return requestsPq.hashTreeRoot();
     }
-    if (!requestsRoot.equals(parentBid.getExecutionRequestsRoot())) {
+    if (!requestsPq.getValidatorPreregistrations().isEmpty()
+        || !requestsPq.getBuilderPreregistrations().isEmpty()
+        || !requestsPq.getVoluntaryExits().isEmpty()
+        || !requestsPq.getSweepThresholds().isEmpty()) {
       throw new BlockProcessingException(
-          "The execution requests root in the latest committed bid does not match the parent execution requests in the block");
+          "The payload of a parent from before the Izar upgrade has no preregistration, voluntary exit or sweep threshold requests");
     }
+    return requestsPq.getSchema().computePreForkRoot(requestsPq);
   }
 
   // apply_parent_execution_payload: PQ registrations are no longer processed, and preregistrations,

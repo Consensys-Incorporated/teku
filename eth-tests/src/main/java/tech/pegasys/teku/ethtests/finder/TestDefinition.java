@@ -94,6 +94,7 @@ public class TestDefinition {
       case TestFork.ELECTRA -> SpecMilestone.ELECTRA;
       case TestFork.FULU -> SpecMilestone.FULU;
       case TestFork.GLOAS -> SpecMilestone.GLOAS;
+      case TestFork.HEZE -> SpecMilestone.HEZE;
       case TestFork.PQ -> SpecMilestone.IZAR;
       default -> throw new IllegalArgumentException("Unknown fork: " + fork);
     };

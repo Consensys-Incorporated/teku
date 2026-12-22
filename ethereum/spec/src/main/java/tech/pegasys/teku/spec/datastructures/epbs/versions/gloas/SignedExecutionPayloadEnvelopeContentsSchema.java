@@ -45,7 +45,7 @@ public class SignedExecutionPayloadEnvelopeContentsSchema
     this(specConfig, schemaRegistry, "SignedExecutionPayloadEnvelopeContents");
   }
 
-  /** For a fork whose signed envelope differs from Gloas' (PQ): takes the container name. */
+  /** Later milestones (e.g. Heze) use a milestone-specific name as the embedded types differ. */
   public SignedExecutionPayloadEnvelopeContentsSchema(
       final SpecConfigFulu specConfig,
       final SchemaRegistry schemaRegistry,

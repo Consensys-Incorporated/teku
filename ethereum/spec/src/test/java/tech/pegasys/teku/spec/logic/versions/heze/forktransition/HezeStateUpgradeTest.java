@@ -48,6 +48,8 @@ class HezeStateUpgradeTest {
 
     assertThat(postState.getLatestExecutionPayloadBid())
         .isEqualTo(preState.getLatestExecutionPayloadBid());
+    assertThat(BeaconStateHeze.required(postState).getValidatorPqRegistrations()).isEmpty();
+    assertThat(BeaconStateHeze.required(postState).getBuilderPqRegistrations()).isEmpty();
   }
 
   /**

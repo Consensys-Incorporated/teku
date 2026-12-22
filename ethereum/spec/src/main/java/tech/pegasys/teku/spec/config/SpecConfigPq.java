@@ -61,11 +61,6 @@ public interface SpecConfigPq extends SpecConfigHeze, NetworkingSpecConfigPq {
 
   int getPreregistrationExpiryEpochs();
 
-  // The spec's Heze preset, kept in PQ's execution requests
-  int getMaxValidatorPqRegistrationRequestsPerPayload();
-
-  int getMaxBuilderPqRegistrationRequestsPerPayload();
-
   // Config
   int getUnregisteredValidatorWithdrawabilityDelay();
 

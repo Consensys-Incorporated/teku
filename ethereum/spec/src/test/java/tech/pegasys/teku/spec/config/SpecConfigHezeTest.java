@@ -17,8 +17,27 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;
 
-/** Heze has no values of its own, so two Heze configs are equal when their Gloas configs are. */
 public class SpecConfigHezeTest {
+  @Test
+  void pqLimitsLoadAndCanBeOverridden() {
+    final SpecConfigHeze defaults =
+        SpecConfigLoader.loadConfig("mainnet").specConfig().toVersionHeze().orElseThrow();
+    assertThat(defaults.getMaxValidatorPqRegistrationRequestsPerPayload()).isEqualTo(1024);
+    assertThat(defaults.getMaxBuilderPqRegistrationRequestsPerPayload()).isEqualTo(1024);
+    final SpecConfigHeze custom =
+        SpecConfigLoader.loadConfig(
+                "minimal",
+                b ->
+                    b.hezeBuilder(
+                        h ->
+                            h.maxValidatorPqRegistrationRequestsPerPayload(12)
+                                .maxBuilderPqRegistrationRequestsPerPayload(34)))
+            .specConfig()
+            .toVersionHeze()
+            .orElseThrow();
+    assertThat(custom.getMaxValidatorPqRegistrationRequestsPerPayload()).isEqualTo(12);
+    assertThat(custom.getMaxBuilderPqRegistrationRequestsPerPayload()).isEqualTo(34);
+  }
 
   @Test
   public void equals_mainnet() {
@@ -33,12 +52,13 @@ public class SpecConfigHezeTest {
 
   @Test
   public void equals_sameGloasConfig() {
-    final SpecConfigGloas gloas =
+    final SpecConfigGloas specConfigGloas =
         SpecConfigLoader.loadConfig("mainnet").specConfig().toVersionGloas().orElseThrow();
+    final SpecConfigHeze configA = new SpecConfigHezeImpl(specConfigGloas, 1024, 1024);
+    final SpecConfigHeze configB = new SpecConfigHezeImpl(specConfigGloas, 1024, 1024);
 
-    assertThat(new SpecConfigHezeImpl(gloas)).isEqualTo(new SpecConfigHezeImpl(gloas));
-    assertThat(new SpecConfigHezeImpl(gloas).hashCode())
-        .isEqualTo(new SpecConfigHezeImpl(gloas).hashCode());
+    assertThat(configA).isEqualTo(configB);
+    assertThat(configA.hashCode()).isEqualTo(configB.hashCode());
   }
 
   @Test
@@ -50,13 +70,15 @@ public class SpecConfigHezeTest {
                 "mainnet",
                 b ->
                     b.gloasBuilder(
-                        gb -> gb.builderRegistryLimit(gloasA.getBuilderRegistryLimit() + 4)))
+                        gb ->
+                            gb.maxBuildersPerWithdrawalsSweep(
+                                gloasA.getMaxBuildersPerWithdrawalsSweep() + 4)))
             .specConfig()
             .toVersionGloas()
             .orElseThrow();
 
-    final SpecConfigHeze configA = new SpecConfigHezeImpl(gloasA);
-    final SpecConfigHeze configB = new SpecConfigHezeImpl(gloasB);
+    final SpecConfigHeze configA = new SpecConfigHezeImpl(gloasA, 1024, 1024);
+    final SpecConfigHeze configB = new SpecConfigHezeImpl(gloasB, 1024, 1024);
 
     assertThat(configA).isNotEqualTo(configB);
     assertThat(configA.hashCode()).isNotEqualTo(configB.hashCode());

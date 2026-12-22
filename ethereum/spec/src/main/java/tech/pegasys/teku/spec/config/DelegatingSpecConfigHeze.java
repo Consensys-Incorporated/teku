@@ -16,9 +16,21 @@ package tech.pegasys.teku.spec.config;
 import java.util.Optional;
 
 public class DelegatingSpecConfigHeze extends DelegatingSpecConfigGloas implements SpecConfigHeze {
+  private final SpecConfigHeze delegate;
 
   public DelegatingSpecConfigHeze(final SpecConfigHeze specConfig) {
     super(specConfig);
+    this.delegate = specConfig;
+  }
+
+  @Override
+  public int getMaxValidatorPqRegistrationRequestsPerPayload() {
+    return delegate.getMaxValidatorPqRegistrationRequestsPerPayload();
+  }
+
+  @Override
+  public int getMaxBuilderPqRegistrationRequestsPerPayload() {
+    return delegate.getMaxBuilderPqRegistrationRequestsPerPayload();
   }
 
   @Override

@@ -22,7 +22,6 @@ import static tech.pegasys.teku.statetransition.validation.InternalValidationRes
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.saveForFuture;
 
 import com.google.errorprone.annotations.FormatMethod;
-import java.util.List;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
@@ -37,8 +36,6 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
-import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsGloas;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsPq;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
@@ -290,14 +287,7 @@ public class ExecutionPayloadBidValidator {
    */
   public static boolean exitsBuilder(
       final ExecutionRequests parentExecutionRequests, final Builder builder) {
-    // PQ's requests add lists to Gloas's, so they are not ExecutionRequestsGloas
-    final List<BuilderExitRequest> builderExits =
-        parentExecutionRequests
-            .toVersionPq()
-            .map(ExecutionRequestsPq::getBuilderExits)
-            .orElseGet(
-                () -> ExecutionRequestsGloas.required(parentExecutionRequests).getBuilderExits());
-    return builderExits.stream()
+    return parentExecutionRequests.getBuilderExits().stream()
         .anyMatch(
             request ->
                 isExitRequestForBuilder(request, builder)

@@ -54,11 +54,9 @@ import tech.pegasys.teku.reference.fulu.networking.NetworkingTests;
 import tech.pegasys.teku.reference.phase0.forkchoice.ForkChoiceTestExecutor;
 import tech.pegasys.teku.reference.phase0.ssz_static.SszTestExecutor;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.SetSweepThresholdRequest;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
@@ -67,6 +65,7 @@ import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistr
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 
 /**
@@ -178,14 +177,20 @@ public class PqVectors {
                   schemas -> executionRequests(schemas).getVoluntaryExitRequestsSchema()))
           .put(
               "ssz_static/ValidatorPQRegistrationRequest",
-              new SszTestExecutor<>(schemas -> ValidatorPqRegistrationRequest.SSZ_SCHEMA))
+              new SszTestExecutor<>(
+                  schemas ->
+                      SchemaDefinitionsHeze.required(schemas)
+                          .getValidatorPqRegistrationRequestSchema()))
           .put(
               "ssz_static/ValidatorPQRegistrationRequests",
               new SszTestExecutor<>(
                   schemas -> executionRequests(schemas).getValidatorPqRegistrationRequestsSchema()))
           .put(
               "ssz_static/BuilderPQRegistrationRequest",
-              new SszTestExecutor<>(schemas -> BuilderPqRegistrationRequest.SSZ_SCHEMA))
+              new SszTestExecutor<>(
+                  schemas ->
+                      SchemaDefinitionsHeze.required(schemas)
+                          .getBuilderPqRegistrationRequestSchema()))
           .put(
               "ssz_static/BuilderPQRegistrationRequests",
               new SszTestExecutor<>(

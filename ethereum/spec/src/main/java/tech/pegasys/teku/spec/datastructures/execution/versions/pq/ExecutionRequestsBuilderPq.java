@@ -21,6 +21,8 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositR
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 
 public class ExecutionRequestsBuilderPq implements ExecutionRequestsBuilder {
 
@@ -75,15 +77,17 @@ public class ExecutionRequestsBuilderPq implements ExecutionRequestsBuilder {
     return this;
   }
 
+  @Override
   public ExecutionRequestsBuilderPq validatorPqRegistrations(
-      final List<ValidatorPqRegistrationRequest> validatorPqRegistrations) {
-    this.validatorPqRegistrations = validatorPqRegistrations;
+      final Supplier<List<ValidatorPqRegistrationRequest>> validatorPqRegistrations) {
+    this.validatorPqRegistrations = validatorPqRegistrations.get();
     return this;
   }
 
+  @Override
   public ExecutionRequestsBuilderPq builderPqRegistrations(
-      final List<BuilderPqRegistrationRequest> builderPqRegistrations) {
-    this.builderPqRegistrations = builderPqRegistrations;
+      final Supplier<List<BuilderPqRegistrationRequest>> builderPqRegistrations) {
+    this.builderPqRegistrations = builderPqRegistrations.get();
     return this;
   }
 

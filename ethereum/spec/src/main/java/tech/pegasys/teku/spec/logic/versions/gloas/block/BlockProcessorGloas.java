@@ -20,6 +20,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.cache.IndexedAttestationCache;
@@ -35,7 +36,6 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadSummary;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsDataCodec;
-import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsGloas;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.operations.IndexedPayloadAttestationLight;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -151,19 +151,20 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
     }
 
     // Parent was FULL -- verify the bid commitment and apply the payload
-    verifyParentExecutionRequestsCommitment(stateGloas, requests);
+    if (!computeParentExecutionRequestsRoot(stateGloas, requests)
+        .equals(stateGloas.getLatestExecutionPayloadBid().getExecutionRequestsRoot())) {
+      throw new BlockProcessingException(
+          "The execution requests root in the latest committed bid does not match the parent execution requests in the block");
+    }
     safelyProcess(
         () -> applyParentExecutionPayload(stateGloas, requests, validatorExitContextSupplier));
   }
 
-  /** Checks that the requests of a FULL parent match the root its bid committed to. */
-  protected void verifyParentExecutionRequestsCommitment(
-      final MutableBeaconStateGloas state, final ExecutionRequests requests)
+  /** The root that the bid of a FULL parent committed to its execution requests under. */
+  protected Bytes32 computeParentExecutionRequestsRoot(
+      final BeaconStateGloas state, final ExecutionRequests requests)
       throws BlockProcessingException {
-    if (!miscHelpersGloas.isExecutionRequestsRootMatchingLatestBid(state, requests)) {
-      throw new BlockProcessingException(
-          "The execution requests root in the latest committed bid does not match the parent execution requests in the block");
-    }
+    return requests.hashTreeRoot();
   }
 
   // apply_parent_execution_payload
@@ -215,7 +216,6 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
       final MutableBeaconStateGloas state,
       final ExecutionRequests requests,
       final Supplier<ValidatorExitContext> validatorExitContextSupplier) {
-    final ExecutionRequestsGloas requestsGloas = ExecutionRequestsGloas.required(requests);
     final long startTimeMillis = System.currentTimeMillis();
     LOG.debug("Starting processing {} deposit requests", requests.getDeposits().size());
     executionRequestsProcessorGloas.processDepositRequests(state, requests.getDeposits());
@@ -230,9 +230,12 @@ public class BlockProcessorGloas extends BlockProcessorFulu {
     executionRequestsProcessorGloas.processConsolidationRequests(
         state, requests.getConsolidations());
     executionRequestsProcessorGloas.processBuilderDepositRequests(
-        state, requestsGloas.getBuilderDeposits());
-    executionRequestsProcessorGloas.processBuilderExitRequests(
-        state, requestsGloas.getBuilderExits());
+        state, requests.getBuilderDeposits());
+    executionRequestsProcessorGloas.processBuilderExitRequests(state, requests.getBuilderExits());
+    executionRequestsProcessorGloas.processValidatorPqRegistrationRequests(
+        state, requests.getValidatorPqRegistrations());
+    executionRequestsProcessorGloas.processBuilderPqRegistrationRequests(
+        state, requests.getBuilderPqRegistrations());
   }
 
   // process_withdrawals with only state as a parameter

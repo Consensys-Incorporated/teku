@@ -44,7 +44,7 @@ public class BlindedExecutionPayloadEnvelopeSchema
     this(schemaRegistry, "BlindedExecutionPayloadEnvelope");
   }
 
-  /** For a fork whose execution requests differ from Gloas' (PQ): takes the container name. */
+  /** Later milestones (e.g. Heze) use a milestone-specific name as the embedded types differ. */
   public BlindedExecutionPayloadEnvelopeSchema(
       final SchemaRegistry schemaRegistry, final String containerName) {
     super(

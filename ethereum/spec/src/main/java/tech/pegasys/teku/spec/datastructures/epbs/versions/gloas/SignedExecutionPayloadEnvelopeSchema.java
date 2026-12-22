@@ -33,7 +33,13 @@ public class SignedExecutionPayloadEnvelopeSchema
         SignedExecutionPayloadEnvelope, ExecutionPayloadEnvelope, SszByteVector> {
 
   public SignedExecutionPayloadEnvelopeSchema(final SchemaRegistry schemaRegistry) {
-    this(schemaRegistry, "SignedExecutionPayloadEnvelope", SszSignatureSchema.INSTANCE);
+    this(schemaRegistry, "SignedExecutionPayloadEnvelope");
+  }
+
+  /** Later milestones (e.g. Heze) use a milestone-specific name as the embedded types differ. */
+  public SignedExecutionPayloadEnvelopeSchema(
+      final SchemaRegistry schemaRegistry, final String containerName) {
+    this(schemaRegistry, containerName, SszSignatureSchema.INSTANCE);
   }
 
   /** For a fork whose signatures are leanXMSS (PQ): takes the signature schema. */

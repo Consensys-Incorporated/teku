@@ -26,6 +26,8 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositR
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 
 public class ExecutionRequestsPq
     extends Container11<
@@ -104,18 +106,22 @@ public class ExecutionRequestsPq
     return getField2().asList();
   }
 
+  @Override
   public List<BuilderDepositRequest> getBuilderDeposits() {
     return getField3().asList();
   }
 
+  @Override
   public List<BuilderExitRequest> getBuilderExits() {
     return getField4().asList();
   }
 
+  @Override
   public List<ValidatorPqRegistrationRequest> getValidatorPqRegistrations() {
     return getField5().asList();
   }
 
+  @Override
   public List<BuilderPqRegistrationRequest> getBuilderPqRegistrations() {
     return getField6().asList();
   }

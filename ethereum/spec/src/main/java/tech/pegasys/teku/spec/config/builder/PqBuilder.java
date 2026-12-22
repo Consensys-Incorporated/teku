@@ -44,8 +44,6 @@ public class PqBuilder extends BaseForkBuilder
   private Integer maxBuilderPreregistrationRequestsPerPayload;
   private Integer preregistrationsLimit;
   private Integer preregistrationExpiryEpochs;
-  private Integer maxValidatorPqRegistrationRequestsPerPayload;
-  private Integer maxBuilderPqRegistrationRequestsPerPayload;
   private Integer unregisteredValidatorWithdrawabilityDelay;
   private Integer coreSize;
   private Integer orbitSize;
@@ -78,8 +76,6 @@ public class PqBuilder extends BaseForkBuilder
             maxBuilderPreregistrationRequestsPerPayload,
             preregistrationsLimit,
             preregistrationExpiryEpochs,
-            maxValidatorPqRegistrationRequestsPerPayload,
-            maxBuilderPqRegistrationRequestsPerPayload,
             unregisteredValidatorWithdrawabilityDelay,
             coreSize,
             orbitSize,
@@ -186,21 +182,6 @@ public class PqBuilder extends BaseForkBuilder
     return this;
   }
 
-  public PqBuilder maxValidatorPqRegistrationRequestsPerPayload(
-      final Integer maxValidatorPqRegistrationRequestsPerPayload) {
-    checkNotNull(maxValidatorPqRegistrationRequestsPerPayload);
-    this.maxValidatorPqRegistrationRequestsPerPayload =
-        maxValidatorPqRegistrationRequestsPerPayload;
-    return this;
-  }
-
-  public PqBuilder maxBuilderPqRegistrationRequestsPerPayload(
-      final Integer maxBuilderPqRegistrationRequestsPerPayload) {
-    checkNotNull(maxBuilderPqRegistrationRequestsPerPayload);
-    this.maxBuilderPqRegistrationRequestsPerPayload = maxBuilderPqRegistrationRequestsPerPayload;
-    return this;
-  }
-
   public PqBuilder unregisteredValidatorWithdrawabilityDelay(
       final Integer unregisteredValidatorWithdrawabilityDelay) {
     checkNotNull(unregisteredValidatorWithdrawabilityDelay);
@@ -273,11 +254,6 @@ public class PqBuilder extends BaseForkBuilder
         "maxBuilderPreregistrationRequestsPerPayload", maxBuilderPreregistrationRequestsPerPayload);
     constants.put("preregistrationsLimit", preregistrationsLimit);
     constants.put("preregistrationExpiryEpochs", preregistrationExpiryEpochs);
-    constants.put(
-        "maxValidatorPqRegistrationRequestsPerPayload",
-        maxValidatorPqRegistrationRequestsPerPayload);
-    constants.put(
-        "maxBuilderPqRegistrationRequestsPerPayload", maxBuilderPqRegistrationRequestsPerPayload);
     constants.put(
         "unregisteredValidatorWithdrawabilityDelay", unregisteredValidatorWithdrawabilityDelay);
     constants.put("coreSize", coreSize);
