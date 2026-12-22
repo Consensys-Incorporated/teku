@@ -33,9 +33,11 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.SpecConfigAltair;
 import tech.pegasys.teku.spec.logic.common.util.SyncCommitteeUtil;
+import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.client.SyncCommitteeScheduler.EarlySubscribeRandomSource;
 import tech.pegasys.teku.validator.client.duties.synccommittee.SyncCommitteeScheduledDuties;
@@ -94,6 +96,25 @@ class SyncCommitteeSchedulerTest {
     pqScheduler.onContributionCreationDue(UInt64.ONE);
 
     verifyNoInteractions(dutyLoader);
+  }
+
+  @Test
+  void shouldLoadAPeriodReachingIzarAtTheEpochBeforeIt() {
+    final UInt64 izarForkEpoch = UInt64.valueOf(3);
+    final SyncCommitteeScheduler transitionScheduler =
+        new SyncCommitteeScheduler(
+            new StubMetricsSystem(),
+            TestSpecFactory.create(
+                SpecMilestone.IZAR,
+                Eth2Network.MINIMAL,
+                builder -> builder.izarForkEpoch(izarForkEpoch)),
+            dutyLoader,
+            earlySubscribeRandomSource);
+
+    transitionScheduler.onSlot(UInt64.ONE);
+
+    verify(dutyLoader).loadDutiesForEpoch(izarForkEpoch.decrement());
+    verify(dutyLoader).loadDutiesForEpoch(any());
   }
 
   @Test

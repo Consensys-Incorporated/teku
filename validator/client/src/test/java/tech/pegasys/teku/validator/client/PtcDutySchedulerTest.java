@@ -32,6 +32,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.validator.client.duties.SlotBasedScheduledDuties;
 
 class PtcDutySchedulerTest {
@@ -152,6 +153,35 @@ class PtcDutySchedulerTest {
                 CURRENT_DUTY_DEPENDENT_ROOT,
                 gloasForkEpoch.decrement(),
                 gloasForkEpoch))
+        .isEqualTo(HEAD_BLOCK_ROOT);
+  }
+
+  @Test
+  void shouldExpectNextEpochDependentRootForIzarForkEpochDuties() {
+    final UInt64 izarForkEpoch = UInt64.valueOf(3);
+    final PayloadTimelinessCommitteeDutyScheduler transitionDutyScheduler =
+        createDutyScheduler(
+            TestSpecFactory.create(
+                SpecMilestone.IZAR,
+                Eth2Network.MINIMAL,
+                builder -> builder.izarForkEpoch(izarForkEpoch)));
+
+    assertThat(
+            transitionDutyScheduler.getExpectedDependentRoot(
+                HEAD_BLOCK_ROOT,
+                PREVIOUS_DUTY_DEPENDENT_ROOT,
+                CURRENT_DUTY_DEPENDENT_ROOT,
+                izarForkEpoch,
+                izarForkEpoch))
+        .isEqualTo(CURRENT_DUTY_DEPENDENT_ROOT);
+    // before the fork: the head processed through upgrade_to_izar
+    assertThat(
+            transitionDutyScheduler.getExpectedDependentRoot(
+                HEAD_BLOCK_ROOT,
+                PREVIOUS_DUTY_DEPENDENT_ROOT,
+                CURRENT_DUTY_DEPENDENT_ROOT,
+                izarForkEpoch.decrement(),
+                izarForkEpoch))
         .isEqualTo(HEAD_BLOCK_ROOT);
   }
 

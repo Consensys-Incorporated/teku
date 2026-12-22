@@ -46,8 +46,10 @@ import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
+import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.validator.client.duties.BeaconCommitteeSubscriptions;
 import tech.pegasys.teku.validator.client.duties.Duty;
 import tech.pegasys.teku.validator.client.duties.DutyResult;
@@ -741,6 +743,40 @@ public class AttestationDutySchedulerTest extends AbstractDutySchedulerTest {
             ONE);
 
     assertThat(result).isEqualTo(currentDutyDependentRoot);
+  }
+
+  @Test
+  void shouldExpectNextEpochDependentRootForIzarForkEpochDuties() {
+    final UInt64 izarForkEpoch = UInt64.valueOf(3);
+    final AttestationDutyScheduler transitionDutyScheduler =
+        new AttestationDutyScheduler(
+            metricsSystem,
+            mock(DutyLoader.class),
+            TestSpecFactory.create(
+                SpecMilestone.IZAR,
+                Eth2Network.MINIMAL,
+                builder -> builder.izarForkEpoch(izarForkEpoch)));
+    final Bytes32 headBlockRoot = Bytes32.fromHexString("0x3333");
+    final Bytes32 previousDutyDependentRoot = Bytes32.fromHexString("0x1111");
+    final Bytes32 currentDutyDependentRoot = Bytes32.fromHexString("0x2222");
+
+    // upgrade_to_izar draws the attesters of its epoch again
+    assertThat(
+            transitionDutyScheduler.getExpectedDependentRoot(
+                headBlockRoot,
+                previousDutyDependentRoot,
+                currentDutyDependentRoot,
+                izarForkEpoch,
+                izarForkEpoch))
+        .isEqualTo(currentDutyDependentRoot);
+    assertThat(
+            transitionDutyScheduler.getExpectedDependentRoot(
+                headBlockRoot,
+                previousDutyDependentRoot,
+                currentDutyDependentRoot,
+                izarForkEpoch.decrement(),
+                izarForkEpoch))
+        .isEqualTo(headBlockRoot);
   }
 
   @Test

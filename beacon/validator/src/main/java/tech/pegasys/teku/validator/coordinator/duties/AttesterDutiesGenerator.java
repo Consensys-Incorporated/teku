@@ -23,6 +23,7 @@ import tech.pegasys.teku.ethereum.json.types.validator.AttesterDuties;
 import tech.pegasys.teku.ethereum.json.types.validator.AttesterDuty;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.state.CommitteeAssignment;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.common.helpers.BeaconStateAccessors;
@@ -39,8 +40,10 @@ public class AttesterDutiesGenerator {
       final UInt64 epoch,
       final IntCollection validatorIndices,
       final boolean isChainHeadOptimistic) {
+    // The attesters of the Izar fork epoch can change until its first slot
     final Bytes32 dependentRoot =
         epoch.isGreaterThan(spec.getCurrentEpoch(state))
+                || spec.isMilestoneActivationEpoch(SpecMilestone.IZAR, epoch)
             ? spec.atEpoch(epoch).getBeaconStateUtil().getCurrentDutyDependentRoot(state)
             : spec.atEpoch(epoch).getBeaconStateUtil().getPreviousDutyDependentRoot(state);
     final List<AttesterDuty> duties = createAttesterDuties(state, epoch, validatorIndices);

@@ -340,8 +340,12 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
                   epoch.minus(combinedChainDataClient.getCurrentEpoch()).toString())));
     }
     // what state can we use? If the current or next epoch, we can use the best state,
-    // which would guarantee no state regeneration
-    final UInt64 slot = spec.getEarliestQueryableSlotForBeaconCommitteeInTargetEpoch(epoch);
+    // which would guarantee no state regeneration. upgrade_to_izar draws the attesters of its
+    // epoch again, so they come from the upgraded state.
+    final UInt64 slot =
+        spec.isMilestoneActivationEpoch(SpecMilestone.IZAR, epoch)
+            ? spec.computeStartSlotAtEpoch(epoch)
+            : spec.getEarliestQueryableSlotForBeaconCommitteeInTargetEpoch(epoch);
 
     LOG.trace("Retrieving attestation duties from epoch {} using state at slot {}", epoch, slot);
     return combinedChainDataClient
@@ -447,8 +451,11 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
           epoch);
       return SafeFuture.completedFuture(Optional.empty());
     }
+    // upgrade_to_izar draws the PTC of its epoch again
+    final boolean isFromUpgradedState =
+        isGloasForkEpoch || spec.isMilestoneActivationEpoch(SpecMilestone.IZAR, epoch);
     final UInt64 slot =
-        spec.computeStartSlotAtEpoch(isGloasForkEpoch ? epoch : epoch.minusMinZero(1));
+        spec.computeStartSlotAtEpoch(isFromUpgradedState ? epoch : epoch.minusMinZero(1));
     LOG.trace(
         "Retrieving Payload Timeliness Committee duties from epoch {} using state at slot {}",
         epoch,
@@ -478,10 +485,12 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
   private PayloadTimelinessCommitteeDuties getPtcDutiesFromIndicesAndState(
       final BeaconState state, final UInt64 epoch, final IntCollection validatorIndices) {
     // get_block_root_at_slot(state, compute_start_slot_at_epoch(epoch - 1) - 1), except for the
-    // Gloas fork epoch, where the duties can change until compute_start_slot_at_epoch(epoch) - 1
+    // Gloas and Izar fork epochs, where the duties can change until
+    // compute_start_slot_at_epoch(epoch) - 1
     final Bytes32 dependentRoot =
         epoch.isGreaterThan(spec.getCurrentEpoch(state))
                 || spec.isMilestoneActivationEpoch(SpecMilestone.GLOAS, epoch)
+                || spec.isMilestoneActivationEpoch(SpecMilestone.IZAR, epoch)
             ? spec.atEpoch(epoch).getBeaconStateUtil().getCurrentDutyDependentRoot(state)
             : spec.atEpoch(epoch).getBeaconStateUtil().getPreviousDutyDependentRoot(state);
     final List<PtcDuty> duties = new ArrayList<>();

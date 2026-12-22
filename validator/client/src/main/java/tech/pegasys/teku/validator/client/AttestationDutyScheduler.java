@@ -25,6 +25,7 @@ import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.validator.client.duties.SlotBasedScheduledDuties;
 
 public class AttestationDutyScheduler extends AbstractDutyScheduler {
@@ -75,10 +76,16 @@ public class AttestationDutyScheduler extends AbstractDutyScheduler {
         "Attempting to calculate dependent root for duty epoch %s that is before the updated head epoch %s",
         dutyEpoch,
         headEpoch);
-    if (headEpoch.equals(dutyEpoch)) {
+    // upgrade_to_izar draws the attesters of its epoch again, so they depend on the chain one
+    // epoch later than those of other epochs
+    final UInt64 dependentEpoch =
+        spec.isMilestoneActivationEpoch(SpecMilestone.IZAR, dutyEpoch)
+            ? dutyEpoch.increment()
+            : dutyEpoch;
+    if (headEpoch.equals(dependentEpoch)) {
       LOG.debug("headEpoch {} - returning previousDutyDependentRoot", () -> headEpoch);
       return previousDutyDependentRoot;
-    } else if (headEpoch.increment().equals(dutyEpoch)) {
+    } else if (headEpoch.increment().equals(dependentEpoch)) {
       LOG.debug("dutyEpoch (next epoch) {} - returning currentDutyDependentRoot", () -> dutyEpoch);
       return currentDutyDependentRoot;
     } else {

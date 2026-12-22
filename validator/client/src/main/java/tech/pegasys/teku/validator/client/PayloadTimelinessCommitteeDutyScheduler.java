@@ -73,9 +73,14 @@ public class PayloadTimelinessCommitteeDutyScheduler extends AbstractDutySchedul
         "Attempting to calculate dependent root for duty epoch %s that is before the updated head epoch %s",
         dutyEpoch,
         headEpoch);
-    // The PTC of the Gloas fork epoch is computed at the fork from effective balances updated at
-    // the end of the previous epoch, so it depends on the chain one epoch later than other epochs
-    final UInt64 dependentEpoch = isGloasForkEpoch(dutyEpoch) ? dutyEpoch.increment() : dutyEpoch;
+    // The PTC of the Gloas and Izar fork epochs is computed at the fork from effective balances
+    // updated at the end of the previous epoch, so it depends on the chain one epoch later than
+    // other epochs
+    final UInt64 dependentEpoch =
+        isGloasForkEpoch(dutyEpoch)
+                || spec.isMilestoneActivationEpoch(SpecMilestone.IZAR, dutyEpoch)
+            ? dutyEpoch.increment()
+            : dutyEpoch;
     if (headEpoch.equals(dependentEpoch)) {
       LOG.debug("headEpoch {} - returning previousDutyDependentRoot", () -> headEpoch);
       return previousDutyDependentRoot;

@@ -36,7 +36,6 @@ import tech.pegasys.teku.spec.logic.versions.bellatrix.helpers.BellatrixTransiti
 import tech.pegasys.teku.spec.logic.versions.capella.operations.validation.OperationValidatorCapella;
 import tech.pegasys.teku.spec.logic.versions.electra.operations.validation.VoluntaryExitValidatorElectra;
 import tech.pegasys.teku.spec.logic.versions.fulu.util.BlindBlockUtilFulu;
-import tech.pegasys.teku.spec.logic.versions.fulu.util.BlockProposalUtilFulu;
 import tech.pegasys.teku.spec.logic.versions.gloas.operations.validation.AttestationDataValidatorGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.DataColumnSidecarUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.ProposerPreferencesUtilGloas;
@@ -55,6 +54,7 @@ import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.EpochProce
 import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.ValidatorStatusFactoryPq;
 import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
 import tech.pegasys.teku.spec.logic.versions.pq.util.BeaconStateUtilPq;
+import tech.pegasys.teku.spec.logic.versions.pq.util.BlockProposalUtilPq;
 import tech.pegasys.teku.spec.logic.versions.pq.util.ForkChoiceUtilPq;
 import tech.pegasys.teku.spec.logic.versions.pq.weaksubjectivity.WeakSubjectivityCalculatorPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
@@ -225,7 +225,7 @@ public class SpecLogicPq extends AbstractSpecLogic {
             withdrawalsHelpers,
             blockProcessor);
     final BlockProposalUtil blockProposalUtil =
-        new BlockProposalUtilFulu(schemaDefinitions, blockProcessor, config.getFuluForkEpoch());
+        new BlockProposalUtilPq(schemaDefinitions, blockProcessor, config.getIzarForkEpoch());
 
     final BlindBlockUtilFulu blindBlockUtil = new BlindBlockUtilFulu(schemaDefinitions);
 

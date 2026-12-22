@@ -21,6 +21,7 @@ import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.constants.NetworkConstants;
 import tech.pegasys.teku.spec.logic.common.util.SyncCommitteeUtil;
 import tech.pegasys.teku.validator.api.ValidatorTimingChannel;
@@ -201,16 +202,24 @@ public class SyncCommitteeScheduler implements ValidatorTimingChannel {
     }
 
     public void calculateDuties() {
-
+      // Izar has no sync committees
+      if (spec.atEpoch(periodStartEpoch).getSyncCommitteeUtil().isEmpty()) {
+        return;
+      }
       // Always use the last epoch in the period since it's the most likely to still be in-memory
       // This also handles the case where the fork slot is within the sync committee period by
-      // ensuring that we request an epoch after the fork slot has occurred.
+      // ensuring that we request an epoch after the fork slot has occurred. A period that reaches
+      // Izar uses the last epoch before it.
+      final UInt64 lastEpoch = nextPeriodStartEpoch.minusMinZero(1);
+      final UInt64 dutiesEpoch =
+          spec.atEpoch(lastEpoch).getSyncCommitteeUtil().isPresent()
+              ? lastEpoch
+              : spec.getForkSchedule().getFork(SpecMilestone.IZAR).getEpoch().minusMinZero(1);
       duties =
           duties.or(
               () ->
                   Optional.of(
-                      PendingDuties.calculateDuties(
-                          metricsSystem, dutyLoader, nextPeriodStartEpoch.minusMinZero(1))));
+                      PendingDuties.calculateDuties(metricsSystem, dutyLoader, dutiesEpoch)));
     }
 
     public void requestSubnetSubscription() {

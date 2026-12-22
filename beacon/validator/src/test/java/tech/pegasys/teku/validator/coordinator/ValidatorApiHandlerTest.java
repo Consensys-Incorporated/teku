@@ -138,6 +138,7 @@ import tech.pegasys.teku.spec.datastructures.state.CheckpointState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
 import tech.pegasys.teku.spec.logic.common.util.SyncCommitteeUtil;
+import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.attestation.AggregatingAttestationPool;
@@ -1998,6 +1999,64 @@ class ValidatorApiHandlerTest {
   }
 
   @Test
+  public void
+      getAttestationDuties_shouldUseUpgradedStateAndForkEpochDependentRootForIzarForkEpoch() {
+    setUp(createSpecWithIzarForkEpoch(EPOCH));
+    final BeaconState state = createIzarState(epochStartSlot);
+    when(chainDataClient.getStateAtSlotExact(epochStartSlot))
+        .thenReturn(completedFuture(Optional.of(state)));
+    when(chainDataClient.getCurrentEpoch()).thenReturn(PREVIOUS_EPOCH);
+
+    final AttesterDuties duties =
+        assertCompletedSuccessfully(validatorApiHandler.getAttestationDuties(EPOCH, IntList.of()))
+            .orElseThrow();
+
+    // get_block_root_at_slot(state, compute_start_slot_at_epoch(epoch) - 1)
+    assertThat(duties.getDependentRoot())
+        .isEqualTo(spec.getBlockRootAtSlot(state, epochStartSlot.minus(1)));
+    verify(chainDataClient, never()).getStateAtSlotExact(previousEpochStartSlot);
+  }
+
+  @Test
+  public void getProposerDuties_shouldUseUpgradedStateAndForkEpochDependentRootForIzarForkEpoch() {
+    setUp(createSpecWithIzarForkEpoch(EPOCH));
+    final BeaconState state = createIzarState(epochStartSlot);
+    when(chainDataClient.getStateAtSlotExact(epochStartSlot))
+        .thenReturn(completedFuture(Optional.of(state)));
+    when(chainDataClient.getCurrentEpoch()).thenReturn(PREVIOUS_EPOCH);
+    when(chainDataClient.getBestBlockRoot())
+        .thenReturn(Optional.of(dataStructureUtil.randomBytes32()));
+
+    final ProposerDuties duties =
+        assertCompletedSuccessfully(validatorApiHandler.getProposerDuties(EPOCH, true))
+            .orElseThrow();
+
+    assertThat(duties.getDependentRoot())
+        .isEqualTo(spec.getBlockRootAtSlot(state, epochStartSlot.minus(1)));
+    verify(chainDataClient, never()).getStateAtSlotExact(previousEpochStartSlot);
+  }
+
+  @Test
+  public void getPtcDuties_shouldUseUpgradedStateForIzarForkEpochBeforeTheFork() {
+    setUp(createSpecWithIzarForkEpoch(EPOCH));
+    final BeaconState state =
+        new DataStructureUtil(TestSpecFactory.createMinimalPq())
+            .randomBeaconStateWithActiveValidatorsAndInitialisedPtcWindow(32, epochStartSlot);
+    when(chainDataClient.getStateAtSlotExact(epochStartSlot))
+        .thenReturn(completedFuture(Optional.of(state)));
+    when(chainDataClient.getCurrentEpoch()).thenReturn(PREVIOUS_EPOCH);
+
+    final PayloadTimelinessCommitteeDuties duties =
+        assertCompletedSuccessfully(
+                validatorApiHandler.getPayloadTimelinessCommitteeDuties(EPOCH, IntList.of()))
+            .orElseThrow();
+
+    assertThat(duties.dependentRoot())
+        .isEqualTo(spec.getBlockRootAtSlot(state, epochStartSlot.minus(1)));
+    verify(chainDataClient, never()).getStateAtSlotExact(previousEpochStartSlot);
+  }
+
+  @Test
   public void getPtcDuties_shouldUsePreviousEpochStateAndDependentRootAfterGloasForkEpoch() {
     setUp(TestSpecFactory.createMinimalWithGloasForkEpoch(PREVIOUS_EPOCH));
     final BeaconState state = createGloasStateWithInitialisedPtcWindow(previousEpochStartSlot);
@@ -2186,6 +2245,17 @@ class ValidatorApiHandlerTest {
 
   private BeaconState createStateWithActiveValidatorsAndInitialisedPtcWindow(final UInt64 slot) {
     return dataStructureUtil.randomBeaconStateWithActiveValidatorsAndInitialisedPtcWindow(32, slot);
+  }
+
+  private static Spec createSpecWithIzarForkEpoch(final UInt64 izarForkEpoch) {
+    return TestSpecFactory.create(
+        SpecMilestone.IZAR, Eth2Network.MINIMAL, builder -> builder.izarForkEpoch(izarForkEpoch));
+  }
+
+  private BeaconState createIzarState(final UInt64 slot) {
+    // random states use the genesis milestone, which is pre-Izar when Izar forks later
+    return new DataStructureUtil(TestSpecFactory.createMinimalPq())
+        .randomBeaconStateWithActiveValidators(32, slot);
   }
 
   private BeaconState createGloasStateWithInitialisedPtcWindow(final UInt64 slot) {
