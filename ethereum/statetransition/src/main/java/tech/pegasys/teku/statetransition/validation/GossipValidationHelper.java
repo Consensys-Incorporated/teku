@@ -28,6 +28,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
@@ -390,6 +391,30 @@ public class GossipValidationHelper {
         .getBestState()
         .map(headState -> headState.thenApply(Optional::of))
         .orElseGet(() -> SafeFuture.completedFuture(Optional.empty()));
+  }
+
+  /**
+   * get_head_state (Izar p2p-interface.md): while the head is from before the upgrade, its state
+   * holds BLS keys, so Izar messages are validated against it processed through upgrade_to_izar.
+   */
+  public SafeFuture<Optional<BeaconState>> getIzarHeadState() {
+    final Optional<ChainHead> maybeChainHead = recentChainData.getChainHead();
+    if (maybeChainHead.isEmpty()) {
+      return SafeFuture.completedFuture(Optional.empty());
+    }
+    final ChainHead chainHead = maybeChainHead.get();
+    return chainHead
+        .getState()
+        .thenCompose(
+            headState -> {
+              if (headState.toVersionPq().isPresent()) {
+                return SafeFuture.completedFuture(Optional.of(headState));
+              }
+              final UInt64 izarForkEpoch =
+                  spec.getForkSchedule().getFork(SpecMilestone.IZAR).getEpoch();
+              return recentChainData.retrieveCheckpointState(
+                  new Checkpoint(izarForkEpoch, chainHead.getRoot()));
+            });
   }
 
   /** Returns the fork info for an epoch from the fork schedule, independent of any state. */

@@ -39,10 +39,12 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.logging.ValidatorLogger;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
+import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.spec.signatures.Signer;
 import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
@@ -261,6 +263,24 @@ public class ProposerPreferencesPublisherTest {
     assertThat(published.getMessage().getValidatorIndex()).isEqualTo(UInt64.valueOf(42));
     assertThat(published.getXmssSignature()).isEqualTo(xmssSignature);
     verify(signer, never()).signProposerPreferences(any(), any());
+  }
+
+  @Test
+  void shouldNotPublishForTheIzarUpgradeEpoch() {
+    final UInt64 izarEpoch = UInt64.valueOf(2);
+    final Spec transitionSpec =
+        TestSpecFactory.create(
+            SpecMilestone.IZAR, Eth2Network.MINIMAL, builder -> builder.izarForkEpoch(izarEpoch));
+    setUp(transitionSpec, new DataStructureUtil(transitionSpec));
+
+    publisher.onProposerDutiesLoaded(
+        izarEpoch,
+        new ProposerDuties(
+            dataStructureUtil.randomBytes32(),
+            List.of(new ProposerDuty(publicKey, 42, spec.computeStartSlotAtEpoch(izarEpoch))),
+            false));
+
+    verify(validatorApiChannel, never()).sendSignedProposerPreferences(anyList());
   }
 
   @Test

@@ -27,6 +27,7 @@ import tech.pegasys.teku.ethereum.json.types.validator.ProposerDuty;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
@@ -58,6 +59,10 @@ public class ProposerPreferencesPublisher extends AbstractPreferencesPublisher {
       final UInt64 epoch,
       final List<ProposerDuty> ownedProposerDuties,
       final Bytes32 dependentRoot) {
+    // Izar validator.md: none for the upgrade epoch, whose proposers are known only at its start
+    if (!epoch.isZero() && spec.isMilestoneActivationEpoch(SpecMilestone.IZAR, epoch)) {
+      return SafeFuture.COMPLETE;
+    }
     final int minSeedLookahead = spec.getGenesisSpec().getConfig().getMinSeedLookahead();
     checkArgument(
         minSeedLookahead == 1,

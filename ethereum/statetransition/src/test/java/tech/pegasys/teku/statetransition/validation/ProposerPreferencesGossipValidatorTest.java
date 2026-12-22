@@ -242,6 +242,23 @@ public class ProposerPreferencesGossipValidatorTest {
   }
 
   @TestTemplate
+  void shouldIgnore_whenProposalEpochIsTheIzarUpgradeEpoch() {
+    final Spec izarSpec = mock(Spec.class);
+    final UInt64 proposalEpoch = spec.computeEpochAtSlot(proposalSlot);
+    when(izarSpec.computeEpochAtSlot(proposalSlot)).thenReturn(proposalEpoch);
+    when(izarSpec.areProposerAndBuilderPreferencesRequiredAtEpoch(proposalEpoch)).thenReturn(true);
+    when(izarSpec.isMilestoneActivationEpoch(SpecMilestone.IZAR, proposalEpoch)).thenReturn(true);
+
+    final ProposerPreferencesGossipValidator izarValidator =
+        new ProposerPreferencesGossipValidator(izarSpec, gossipValidationHelper, recentChainData);
+
+    assertThatSafeFuture(izarValidator.validate(signedProposerPreferences))
+        .isCompletedWithValue(
+            ignorePreferences(signedProposerPreferences, "proposal epoch is the upgrade epoch"));
+    verify(gossipValidationHelper, never()).getStateAtBlockRoot(any());
+  }
+
+  @TestTemplate
   void shouldIgnore_whenDependentRootIsNotAPossibleDependentBlock() {
     when(gossipValidationHelper.isPossibleDependentRoot(dependentRoot, lookaheadEpochStartSlot))
         .thenReturn(false);

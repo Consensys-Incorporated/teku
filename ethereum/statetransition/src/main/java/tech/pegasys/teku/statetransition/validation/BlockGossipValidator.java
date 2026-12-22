@@ -446,7 +446,8 @@ public class BlockGossipValidator {
 
   /**
    * PQ: as the BLS check, with the proposer's XMSS key. The latest finalized state may predate the
-   * PQ upgrade and have no XMSS keys, so the head state is the fallback.
+   * PQ upgrade and have no XMSS keys, so the head state, processed through the upgrade if it
+   * predates it, is the fallback.
    */
   private SafeFuture<InternalValidationResult> validateXmssProposerSignature(
       final SignedBeaconBlock block, final ForkInfo forkInfo) {
@@ -457,7 +458,7 @@ public class BlockGossipValidator {
       return completedFuture(checkXmssProposerSignature(block, finalizedState, forkInfo));
     }
     return gossipValidationHelper
-        .getHeadState()
+        .getIzarHeadState()
         .thenApply(
             maybeHeadState ->
                 maybeHeadState

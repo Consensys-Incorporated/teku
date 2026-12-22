@@ -31,6 +31,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.collections.LimitedSet;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
@@ -87,6 +88,15 @@ public class ProposerPreferencesGossipValidator {
      */
     if (!spec.areProposerAndBuilderPreferencesRequiredAtEpoch(proposalEpoch)) {
       return completedFuture(ignorePreferences(proposerPreferences, "proposal epoch is pre-gloas"));
+    }
+
+    /*
+     * [IGNORE] The proposal epoch is not the upgrade epoch
+     */
+    if (!proposalEpoch.isZero()
+        && spec.isMilestoneActivationEpoch(SpecMilestone.IZAR, proposalEpoch)) {
+      return completedFuture(
+          ignorePreferences(proposerPreferences, "proposal epoch is the upgrade epoch"));
     }
 
     /*
