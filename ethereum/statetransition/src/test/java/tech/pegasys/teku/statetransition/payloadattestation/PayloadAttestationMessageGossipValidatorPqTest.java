@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationData;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationMessage;
@@ -34,6 +35,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.signatures.SigningRootUtil;
+import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.spec.util.pq.PqTestGenesis;
 import tech.pegasys.teku.spec.util.pq.PqTestKeys;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
@@ -77,6 +79,30 @@ class PayloadAttestationMessageGossipValidatorPqTest {
   void rejectsAMessageSignedWithAnotherKey() {
     assertThatSafeFuture(validator.validate(message(ptcMember, ptcMember + 1)))
         .isCompletedWithValueMatching(InternalValidationResult::isReject);
+  }
+
+  @Test
+  void rejectsAnXmssSignedMessageForASlotBeforeIzar() {
+    final Spec upgradeSpec = TestSpecFactory.createMinimalWithIzarForkEpoch(UInt64.ONE);
+    final GossipValidationHelper upgradeHelper = mock(GossipValidationHelper.class);
+    final PayloadAttestationMessageGossipValidator upgradeValidator =
+        new PayloadAttestationMessageGossipValidator(
+            upgradeSpec, upgradeHelper, blsSignatureVerifier, new HashMap<>());
+    final SchemaDefinitionsGloas izarSchemas =
+        SchemaDefinitionsGloas.required(
+            upgradeSpec.forMilestone(SpecMilestone.IZAR).getSchemaDefinitions());
+    final PayloadAttestationMessage message =
+        izarSchemas
+            .getPayloadAttestationMessageSchema()
+            .create(
+                UInt64.ZERO,
+                izarSchemas.getPayloadAttestationDataSchema().create(blockRoot, SLOT, true, true),
+                new DataStructureUtil(upgradeSpec).randomXmssSignature());
+
+    assertThatSafeFuture(
+            upgradeValidator.validate(ValidatablePayloadAttestationMessage.fromNetwork(message)))
+        .isCompletedWithValueMatching(InternalValidationResult::isReject);
+    verifyNoInteractions(upgradeHelper, blsSignatureVerifier);
   }
 
   private ValidatablePayloadAttestationMessage message(

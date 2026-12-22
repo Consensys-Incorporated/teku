@@ -26,6 +26,7 @@ import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
@@ -180,6 +181,15 @@ public class AttestationValidator {
           InternalValidationResultWithState.reject(
               "Attestation slot %s is not from target epoch %s",
               data.getSlot(), data.getTarget().getEpoch()));
+    }
+
+    // [IGNORE] An Izar attestation is for the upgrade epoch or later
+    if (attestation.isSingleAttestation()
+        && attestation.toSingleAttestationRequired().isXmssSigned()
+        && spec.atEpoch(targetEpoch).getMilestone().isLessThan(SpecMilestone.IZAR)) {
+      return completedFuture(
+          InternalValidationResultWithState.ignore(
+              "Attestation epoch %s is before the Izar upgrade", targetEpoch));
     }
 
     if (attestation.requiresCommitteeBits()) {

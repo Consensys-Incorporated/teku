@@ -34,6 +34,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.collections.LimitedSet;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationData;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationMessage;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -82,6 +83,18 @@ public class PayloadAttestationMessageGossipValidator {
           rejectPayloadAttestation(
               payloadAttestationMessage,
               "Payload attestation's slot %s is before the Gloas fork",
+              data.getSlot()));
+    }
+
+    /*
+     * [REJECT] The payload attestation's slot is at or after the Izar fork
+     */
+    if (payloadAttestationMessage.isXmssSigned()
+        && spec.atSlot(data.getSlot()).getMilestone().isLessThan(SpecMilestone.IZAR)) {
+      return completedFuture(
+          rejectPayloadAttestation(
+              payloadAttestationMessage,
+              "Payload attestation's slot %s is before the Izar fork",
               data.getSlot()));
     }
 
