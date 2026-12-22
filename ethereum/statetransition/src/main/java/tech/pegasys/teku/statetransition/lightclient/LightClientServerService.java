@@ -36,7 +36,6 @@ import tech.pegasys.teku.infrastructure.ssz.collections.SszBytes32Vector;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
-import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.config.SpecConfigAltair;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.altair.SyncAggregate;
@@ -162,7 +161,8 @@ public class LightClientServerService
   public void onBlockImported(final SignedBeaconBlock block, final boolean isExecutionOptimistic) {
     final UInt64 slot = block.getSlot();
 
-    if (spec.atSlot(slot).getMilestone().isLessThan(SpecMilestone.ALTAIR)) {
+    // No sync committees before Altair or from Izar
+    if (spec.atSlot(slot).getSyncCommitteeUtil().isEmpty()) {
       return;
     }
 
@@ -203,7 +203,8 @@ public class LightClientServerService
   public void onNewFinalizedCheckpoint(
       final Checkpoint checkpoint, final boolean fromOptimisticBlock) {
     final UInt64 finalizedSlot = checkpoint.getEpochStartSlot(spec);
-    if (spec.atSlot(finalizedSlot).getMilestone().isLessThan(SpecMilestone.ALTAIR)) {
+    // No sync committees before Altair or from Izar
+    if (spec.atSlot(finalizedSlot).getSyncCommitteeUtil().isEmpty()) {
       return;
     }
 
