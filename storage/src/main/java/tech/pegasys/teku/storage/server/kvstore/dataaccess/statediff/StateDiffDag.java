@@ -481,8 +481,8 @@ public class StateDiffDag {
    * <ol>
    *   <li>Before anything is written, rebuilds the anchor's state from its snapshot up, whatever
    *       the base cache holds, and checks its state root.
-   *   <li>Computes the retained set as a finalization in prune mode does ({@link #retainedRoots})
-   *       and puts the draining marker.
+   *   <li>Computes the retained set as a finalization in prune mode does ({@link #retainedRoots}),
+   *       checks the delete rule for every node outside it, and puts the draining marker.
    *   <li>Deletes every node outside the retained set, {@value #DELETION_BATCH_NODES} nodes per
    *       transaction.
    *   <li>Deletes every entry of the slot index, {@value #INDEX_DELETION_BATCH_ENTRIES} entries per
@@ -498,10 +498,11 @@ public class StateDiffDag {
    * @param progress told the totals so far after each committed batch of node or index deletions
    * @throws StateDiffVerificationException when the anchor has no node or its state cannot be
    *     rebuilt; nothing is written in that case
-   * @throws DatabaseInconsistencyException when a node fails the delete rule or a batch would
-   *     delete a supernode needed to reconstruct the finalized anchor: that batch is not committed,
-   *     the batches before it stay committed and the draining marker stays set. A run against the
-   *     same damage stops at the same node
+   * @throws DatabaseInconsistencyException when a node to delete fails the delete rule: this run
+   *     writes nothing, and the draining marker is set only if an earlier run left it. Also when a
+   *     batch finds a damaged supernode count or would delete a supernode needed to reconstruct the
+   *     finalized anchor: that batch is not committed, the batches before it stay committed and the
+   *     draining marker stays set. A run against the same damage stops at the same place
    */
   public StateDiffPruneReport drain(
       final KvStoreCombinedDao dao,
@@ -519,19 +520,22 @@ public class StateDiffDag {
     rebuildAnchorFromSnapshot(new CommittedNodeReader(dao, source), anchorRoot);
 
     final Map<Bytes32, Bytes> nodes;
-    final Set<Bytes32> retained;
+    final List<Map.Entry<Bytes32, Bytes>> deletable;
     try (final KvStoreCombinedDao.HotUpdater updater = hotUpdaters.hotUpdater()) {
       final StateDiffDagTransaction transaction = begin(dao, updater);
       nodes = transaction.scanNodes();
-      retained = retainedRoots(nodes, anchorRoot, hotRoots);
+      final Set<Bytes32> retained = retainedRoots(nodes, anchorRoot, hotRoots);
+      deletable =
+          nodes.entrySet().stream().filter(node -> !retained.contains(node.getKey())).toList();
+      // Before the marker: a damaged node found after it would leave a database that no node starts
+      // on and that no other run can finish
+      deletable.forEach(node -> transaction.checkDeletable(node.getKey(), node.getValue()));
       updater.setStateDiffDraining();
       transaction.flushToUpdater();
       updater.commit();
       transaction.publishAfterCommit();
     }
 
-    final List<Map.Entry<Bytes32, Bytes>> deletable =
-        nodes.entrySet().stream().filter(node -> !retained.contains(node.getKey())).toList();
     long deletedNodes = 0;
     for (final List<Map.Entry<Bytes32, Bytes>> batch :
         Lists.partition(deletable, DELETION_BATCH_NODES)) {

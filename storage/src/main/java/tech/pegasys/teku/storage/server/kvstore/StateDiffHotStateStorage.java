@@ -741,11 +741,12 @@ class StateDiffHotStateStorage implements HotStateStorage {
    *
    * @throws DatabaseStorageException unrecoverable, naming {@code verify-state-diffs}, when the
    *     anchor's state cannot be rebuilt; nothing is written in that case
-   * @throws DatabaseInconsistencyException when a node to delete fails the delete rule, after the
-   *     draining marker was committed: its batch commits nothing, the batches before it stay
-   *     committed and the marker stays set. The message is the failed check's, naming the node,
-   *     followed by how many nodes this run deleted, that a run again stops at the same node, and
-   *     what the operator does next; the failed check is its cause
+   * @throws DatabaseInconsistencyException when the stored nodes or supernode counts are found
+   *     damaged. A node to delete that fails the delete rule is found before anything is written.
+   *     Damaged counts are found by the batch that changes them, which commits nothing, while the
+   *     batches before it stay committed and the draining marker stays set. The message is the
+   *     failed check's, followed by what this run wrote and what the operator does next; the failed
+   *     check is its cause
    */
   @Override
   public StateDiffPruneReport pruneNodes(
@@ -774,21 +775,37 @@ class StateDiffHotStateStorage implements HotStateStorage {
               + " --data-path=<data path> --network=<network>` to inspect.",
           e);
     } catch (final DatabaseInconsistencyException e) {
+      // The marker is the first write of a run: without it, this run and every one before it wrote
+      // nothing
       throw new DatabaseInconsistencyException(
-          drainStoppedMessage(e.getMessage(), deletedNodes.get()), e);
+          dao.isStateDiffDraining()
+              ? drainStoppedMessage(e.getMessage(), deletedNodes.get())
+              : drainRefusedMessage(e.getMessage()),
+          e);
     }
   }
 
+  /** The message of a drain refused by {@code failure} before the draining marker was set. */
+  private String drainRefusedMessage(final String failure) {
+    return failure
+        + ". Nothing was written"
+        + (storesFinalizedStates
+            ? ": a node still starts on this database with --data-storage-mode=archive."
+            : ".")
+        + " Running prune-state-diffs again stops at the same node. "
+        + recoveryAdvice(storesFinalizedStates);
+  }
+
   /**
-   * The message of a drain stopped by a node that fails the delete rule, {@code failure}, after the
-   * batches this run committed before it deleted {@code deletedNodes} nodes.
+   * The message of a drain stopped by {@code failure} with the draining marker set, by this run or
+   * an earlier one, after the batches this run committed deleted {@code deletedNodes} nodes.
    */
   private String drainStoppedMessage(final String failure, final long deletedNodes) {
     return failure
         + ". prune-state-diffs stopped after deleting "
         + (deletedNodes == 1 ? "1 node" : deletedNodes + " nodes")
         + " in this run. The draining marker stays set, so no node starts on this database, and"
-        + " running the command again stops at the same node."
+        + " running the command again stops at the same place."
         + (storesFinalizedStates
             ? " The archive may be partly drained: the finalized states of the nodes that this or"
                 + " an earlier run deleted are gone."

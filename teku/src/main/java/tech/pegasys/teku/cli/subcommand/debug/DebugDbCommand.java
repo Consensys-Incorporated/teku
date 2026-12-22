@@ -479,15 +479,17 @@ public class DebugDbCommand implements Runnable {
               + " of the finalized anchor and of the hot blocks, deletes every other node with the"
               + " supernodes only they referenced, and empties the slot index: the finalized"
               + " states served in archive mode before the finalized checkpoint are gone"
-              + " afterwards. It first rebuilds the finalized state and writes nothing when that"
-              + " fails. While it runs the database carries a draining marker: after an"
+              + " afterwards. It first rebuilds the finalized state and checks every node to"
+              + " delete, and writes nothing when either fails. While it runs the database carries"
+              + " a draining marker: after an"
               + " interruption no node starts, in any mode, until this command has been run again"
               + " to its end. It then verifies the storage as verify-state-diffs does. On a prune"
               + " or minimal database it deletes the nodes no chain keeps. The database is opened"
               + " in the storage mode it records. Exits with 1 when the database cannot be opened,"
-              + " the finalized state cannot be rebuilt, a node to delete is found damaged, which"
-              + " leaves the marker set and is not repaired by running again, or the storage then"
-              + " has a problem, and with 2 when the database does not use state diff storage.",
+              + " the finalized state cannot be rebuilt, a node to delete is damaged, a supernode"
+              + " reference count is found damaged, which leaves the marker set and is not repaired"
+              + " by running again, or the storage then has a problem, and with 2 when the"
+              + " database does not use state diff storage.",
       mixinStandardHelpOptions = true,
       showDefaultValues = true,
       abbreviateSynopsis = true,
@@ -552,8 +554,8 @@ public class DebugDbCommand implements Runnable {
                       "Nodes read: %d, nodes deleted: %d, index entries deleted: %d%n",
                       progress.nodes(), progress.deletedNodes(), progress.deletedIndexEntries()));
     } catch (final DatabaseInconsistencyException e) {
-      // A node failed the delete rule: the message says what was deleted before, that a run again
-      // stops at the same node, and what to do instead
+      // The storage is damaged: the message says what this run wrote, that a run again stops at the
+      // same place, and what to do instead
       err.println(e.getMessage());
       return 1;
     } catch (final DatabaseStorageException e) {

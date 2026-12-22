@@ -26,6 +26,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
+import com.google.common.collect.Iterables;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -226,11 +227,8 @@ class StateDiffDagFinalizationTest extends AbstractStateDiffDagTest {
         .hasMessageContaining("its metadata cannot be decoded")
         .hasMessageContaining("verify-state-diffs");
 
-    if (path == DeletePath.DRAIN) {
-      // The transaction that put the marker committed before the failing batch
-      assertThat(dao.isStateDiffDraining()).isTrue();
-      updateDao(HotUpdater::clearStateDiffDraining);
-    }
+    // The drain finds it before it puts the marker
+    assertThat(dao.isStateDiffDraining()).isFalse();
     assertThat(storeContent(db)).isEqualTo(before);
     assertThat(nodeCount("deleted")).isZero();
   }
@@ -1382,14 +1380,15 @@ class StateDiffDagFinalizationTest extends AbstractStateDiffDagTest {
 
     // The anchor is rebuilt from its snapshot: each metadata and payload of its chain is read
     // once. Every other metadata comes from the one stream of the scan, and a deleted node's
-    // references from its intact list, its payload unread
+    // references from its intact list, read by the check before the marker and by the deletion, its
+    // payload unread
     assertThat(valueReads(db, schema.getColumnStateDiffNodePayloads()))
         .containsExactlyInAnyOrderElementsOf(anchorChain);
     assertThat(valueReads(db, schema.getColumnStateDiffNodeMeta()))
         .containsExactlyInAnyOrderElementsOf(anchorChain);
     assertThat(streams(db, schema.getColumnStateDiffNodeMeta())).isEqualTo(1);
     assertThat(valueReads(db, schema.getColumnStateDiffNodeRefs()))
-        .containsExactlyInAnyOrderElementsOf(deleted);
+        .containsExactlyInAnyOrderElementsOf(Iterables.concat(deleted, deleted));
     assertThat(storedNodeRoots()).isEqualTo(retained);
     assertThat(indexEntries()).isEmpty();
     assertThat(dao.isStateDiffDraining()).isFalse();
@@ -1715,21 +1714,22 @@ class StateDiffDagFinalizationTest extends AbstractStateDiffDagTest {
   }
 
   @Test
-  void drainStopsAtANodeFailingTheDeleteRuleKeepingTheEarlierBatchesAndTheMarker() {
+  void drainStopsAtADamagedSupernodeCountKeepingTheEarlierBatchesAndTheMarker() {
     buildChain(1);
     final BeaconState first = withValidators(states.get(0), 600, UInt64::valueOf);
     final BeaconState second =
         withValidators(states.get(0), 600, i -> UInt64.valueOf(i < 256 ? i : i + 1));
+    final BeaconState third = withValidators(states.get(0), 600, i -> UInt64.valueOf(i + 7));
     final Bytes32 anchor = dataStructureUtil.randomBytes32();
     // The lowest and the highest key: first and last in the scan order, with more than a batch of
     // deletable nodes between them, so in the first and in the second batch
-    final Bytes32 decodable = Bytes32.fromHexString("0x" + "00".repeat(31) + "01");
-    final Bytes32 undecodable = Bytes32.fromHexString("0x" + "ff".repeat(32));
+    final Bytes32 sound = Bytes32.fromHexString("0x" + "00".repeat(31) + "01");
+    final Bytes32 miscounted = Bytes32.fromHexString("0x" + "ff".repeat(32));
     update(
         tx -> {
           tx.writeNode(anchor, second, epoch(0), epoch(0), List.of(), true);
-          tx.writeNode(decodable, first, epoch(0), epoch(0), List.of(), true);
-          tx.writeNode(undecodable, second, epoch(0), epoch(0), List.of(), true);
+          tx.writeNode(sound, first, epoch(0), epoch(0), List.of(), true);
+          tx.writeNode(miscounted, third, epoch(0), epoch(0), List.of(), true);
           for (int i = 0; i < StateDiffDag.DELETION_BATCH_NODES + 6; i++) {
             tx.writeNode(
                 dataStructureUtil.randomBytes32(),
@@ -1740,16 +1740,20 @@ class StateDiffDagFinalizationTest extends AbstractStateDiffDagTest {
                 true);
           }
         });
-    final Set<Bytes32> decodableOnly = new HashSet<>(supernodeHashes(decodable));
-    decodableOnly.removeAll(supernodeHashes(undecodable));
-    assertThat(decodableOnly).isNotEmpty();
-    corruptMeta(undecodable);
+    final Set<Bytes32> soundOnly = new HashSet<>(supernodeHashes(sound));
+    soundOnly.removeAll(supernodeHashes(anchor));
+    soundOnly.removeAll(supernodeHashes(miscounted));
+    assertThat(soundOnly).isNotEmpty();
+    // A supernode that only the last node references, so no earlier batch changes its count
+    final Bytes32 damaged = supernodeHashes(miscounted).iterator().next();
+    assertThat(dao.getStateSupernodeRefCount(damaged)).contains(UInt64.ONE);
+    updateDao(updater -> updater.setStateSupernodeRefCount(damaged, UInt64.ZERO));
     final List<Bytes32> scanOrder;
     try (final Stream<ColumnEntry<Bytes32, Bytes>> nodes = dao.streamStateDiffNodeMeta()) {
       scanOrder = nodes.map(ColumnEntry::getKey).filter(root -> !root.equals(anchor)).toList();
     }
-    assertThat(scanOrder.getFirst()).isEqualTo(decodable);
-    assertThat(scanOrder.getLast()).isEqualTo(undecodable);
+    assertThat(scanOrder.getFirst()).isEqualTo(sound);
+    assertThat(scanOrder.getLast()).isEqualTo(miscounted);
     assertThat(scanOrder)
         .hasSizeGreaterThan(StateDiffDag.DELETION_BATCH_NODES + 1)
         .hasSizeLessThanOrEqualTo(2 * StateDiffDag.DELETION_BATCH_NODES);
@@ -1757,9 +1761,7 @@ class StateDiffDagFinalizationTest extends AbstractStateDiffDagTest {
 
     assertThatThrownBy(() -> dag.drain(dao, dao::hotUpdater, anchor, Set.of(), progress::add))
         .isInstanceOf(DatabaseInconsistencyException.class)
-        .hasMessageContaining(undecodable.toHexString())
-        .hasMessageContaining("its metadata cannot be decoded")
-        .hasMessageContaining("verify-state-diffs");
+        .hasMessageContaining(damaged.toHexString());
 
     // The first batch is committed, the second rolled back whole, and the marker stays set
     assertThat(progress)
@@ -1775,18 +1777,63 @@ class StateDiffDagFinalizationTest extends AbstractStateDiffDagTest {
     assertThat(dao.isStateDiffDraining()).isTrue();
     // The supernodes the first batch released for good are gone; every count equals the number
     // of stored reference lists naming it
-    for (final Bytes32 hash : decodableOnly) {
+    for (final Bytes32 hash : soundOnly) {
       assertThat(dao.getStateSupernodeRefCount(hash)).isEmpty();
       assertThat(dao.getStateSupernode(hash)).isEmpty();
     }
-    assertCountsMatchTheStoredLists();
 
-    // Run again against the same damage, it stops at the same node and changes nothing
+    // Run again against the same damage, it stops at the same place and changes nothing
     final StoreContent stopped = storeContent(db);
     assertThatThrownBy(() -> dag.drain(dao, dao::hotUpdater, anchor, Set.of(), __ -> {}))
         .isInstanceOf(DatabaseInconsistencyException.class)
-        .hasMessageContaining(undecodable.toHexString());
+        .hasMessageContaining(damaged.toHexString());
     assertThat(storeContent(db)).isEqualTo(stopped);
+
+    // Beside the damaged count, every count equals the number of stored lists naming it
+    updateDao(updater -> updater.setStateSupernodeRefCount(damaged, UInt64.ONE));
+    assertCountsMatchTheStoredLists();
+  }
+
+  /** The damaged node is the last to delete, more than a batch after the first. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void drainWritesNothingWhenANodeToDeleteFailsTheDeleteRule(final boolean lostReferenceList) {
+    buildChain(1);
+    final Bytes32 anchor = dataStructureUtil.randomBytes32();
+    final Bytes32 damaged = Bytes32.fromHexString("0x" + "ff".repeat(32));
+    update(
+        tx -> {
+          tx.writeNode(anchor, states.get(0), epoch(0), epoch(0), List.of(), true);
+          tx.writeNode(damaged, states.get(0), epoch(0), epoch(0), List.of(), true);
+          for (int i = 0; i < StateDiffDag.DELETION_BATCH_NODES + 6; i++) {
+            tx.writeNode(
+                dataStructureUtil.randomBytes32(),
+                states.get(0),
+                epoch(0),
+                epoch(0),
+                List.of(),
+                true);
+          }
+          tx.indexFinalizedNode(anchor);
+        });
+    if (lostReferenceList) {
+      deleteRaw(schema.getColumnStateDiffNodeRefs(), damaged);
+    } else {
+      corruptMeta(damaged);
+    }
+    final StoreContent before = storeContent(db);
+    final List<StateDiffPruneReport> progress = new ArrayList<>();
+
+    assertThatThrownBy(() -> dag.drain(dao, dao::hotUpdater, anchor, Set.of(), progress::add))
+        .isInstanceOf(DatabaseInconsistencyException.class)
+        .hasMessageContaining(damaged.toHexString())
+        .hasMessageContaining(
+            lostReferenceList ? "its reference list is missing" : "its metadata cannot be decoded")
+        .hasMessageContaining("verify-state-diffs");
+
+    assertThat(progress).isEmpty();
+    assertThat(storeContent(db)).isEqualTo(before);
+    assertThat(dao.isStateDiffDraining()).isFalse();
   }
 
   /**

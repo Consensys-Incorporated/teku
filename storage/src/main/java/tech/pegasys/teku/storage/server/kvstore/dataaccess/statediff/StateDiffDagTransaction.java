@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -586,6 +587,18 @@ public class StateDiffDagTransaction {
   }
 
   /**
+   * Checks the delete rule for the stored node of {@code blockRoot}, given its metadata {@code
+   * encodedMeta} as the caller has read it, without deleting it. Keeps nothing of what it reads, so
+   * any number of nodes can be checked in one transaction.
+   *
+   * @throws DatabaseInconsistencyException as {@link #checkedReferences} does
+   */
+  void checkDeletable(final Bytes32 blockRoot, final Bytes encodedMeta) {
+    checkOpen();
+    checkedReferences(blockRoot, () -> NodeReader.decodeMeta(blockRoot, encodedMeta));
+  }
+
+  /**
    * Records {@code encodedMeta}, just read by the caller, as the committed metadata of {@code
    * blockRoot}, unless this transaction has changed that node.
    *
@@ -637,14 +650,22 @@ public class StateDiffDagTransaction {
    *     list is missing, malformed, or fails the checksum of the metadata
    */
   private List<Bytes32> checkedReferences(final Bytes32 blockRoot) {
+    return checkedReferences(
+        blockRoot,
+        () ->
+            reader
+                .getMeta(blockRoot)
+                .orElseThrow(
+                    () ->
+                        new IllegalStateException(
+                            "No state diff node " + blockRoot + " to delete")));
+  }
+
+  private List<Bytes32> checkedReferences(
+      final Bytes32 blockRoot, final Supplier<StateDiffNodeMeta> metaReader) {
     final StateDiffNodeMeta meta;
     try {
-      meta =
-          reader
-              .getMeta(blockRoot)
-              .orElseThrow(
-                  () ->
-                      new IllegalStateException("No state diff node " + blockRoot + " to delete"));
+      meta = metaReader.get();
     } catch (final StateDiffVerificationException e) {
       throw refuseDelete(blockRoot, "its metadata cannot be decoded (" + e.getMessage() + ")", e);
     }

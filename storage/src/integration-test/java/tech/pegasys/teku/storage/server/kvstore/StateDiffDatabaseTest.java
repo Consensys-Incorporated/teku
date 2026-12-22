@@ -1646,7 +1646,7 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
   }
 
   @TestTemplate
-  public void stateDiffs_pruneStateDiffsStopsAtAnUndecodableNodeAfterCommittingABatch(
+  public void stateDiffs_pruneStateDiffsWritesNothingWhenANodeToDeleteIsUndecodable(
       final DatabaseContext context) throws IOException {
     initialize(context, StateStorageMode.ARCHIVE);
     // One block per epoch, on its start slot: 100 nodes with few blocks
@@ -1663,53 +1663,76 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     StateDiffStorageFaults.makeMetadataUndecodable(database, undecodable);
     final String failure =
         "Cannot delete state diff node " + undecodable + ": its metadata cannot be decoded";
+    final Set<Bytes32> nodes = storedStateDiffNodeRoots();
+    final List<Map.Entry<UInt64, Bytes32>> index = indexEntries();
 
     openOffline(StateStorageMode.ARCHIVE);
     assertThatThrownBy(() -> database.pruneStateDiffs(__ -> {}))
         .isInstanceOf(DatabaseInconsistencyException.class)
         .hasMessageContaining(failure)
         .hasMessageContaining(
-            "prune-state-diffs stopped after deleting 64 nodes in this run. The draining marker"
-                + " stays set, so no node starts on this database, and running the command again"
-                + " stops at the same node.")
-        .hasMessageContaining(
-            "The archive may be partly drained: the finalized states of the nodes that this or an"
-                + " earlier run deleted are gone.")
+            "Nothing was written: a node still starts on this database with"
+                + " --data-storage-mode=archive. Running prune-state-diffs again stops at the same"
+                + " node.")
         .hasMessageContaining("teku debug-tools db verify-state-diffs")
         .hasMessageContaining("a backup restores its history")
+        .hasMessageNotContaining("draining marker")
         .cause()
         .isInstanceOf(DatabaseInconsistencyException.class)
         .hasMessageStartingWith(failure);
 
-    // The first batch stays deleted, the rest stays, and the marker stays set
-    final Set<Bytes32> remaining = new HashSet<>(retained);
-    remaining.addAll(deletable.subList(64, deletable.size()));
-    assertThat(storedStateDiffNodeRoots()).isEqualTo(remaining);
-    assertThat(dao().isStateDiffDraining()).isTrue();
-    assertThat(database.verifyStateDiffs().corruptNodes())
-        .extracting(CorruptNode::root)
-        .containsExactly(undecodable);
-    // A node start is refused: in archive mode by the marker; in prune and minimal mode first by
-    // the slot index, which the run did not reach. Both say that running the command again does
-    // not help when it stops at a node
-    assertThat(assertNodeStartRefused(StateStorageMode.ARCHIVE))
-        .hasMessage(StateDiffHotStateStorage.DRAINING_MESSAGE)
-        .hasMessageEndingWith(StateDiffHotStateStorage.PRUNE_STOPPED_AT_A_NODE_NOTE);
+    assertThat(storedStateDiffNodeRoots()).isEqualTo(nodes);
+    assertThat(indexEntries()).isEqualTo(index).isNotEmpty();
+    assertThat(dao().isStateDiffDraining()).isFalse();
+    // Prune and minimal mode are still refused by the slot index, and archive mode still starts
     for (final StateStorageMode mode : List.of(StateStorageMode.PRUNE, StateStorageMode.MINIMAL)) {
       assertThat(assertNodeStartRefused(mode))
           .hasMessageContaining("(from slot 0)")
-          .hasMessageContaining("debug-tools db prune-state-diffs")
           .hasMessageEndingWith(StateDiffHotStateStorage.PRUNE_STOPPED_AT_A_NODE_NOTE);
     }
+    restartStorage(StateStorageMode.ARCHIVE);
+    assertThat(storedStateDiffNodeRoots()).isEqualTo(nodes);
+  }
 
-    // Run again, it stops at the same node, deleting nothing
+  @TestTemplate
+  public void stateDiffs_rerunOfAnInterruptedPruneStopsAtANodeDamagedSince(
+      final DatabaseContext context) throws IOException {
+    initialize(context, StateStorageMode.ARCHIVE);
+    for (int epoch = 1; epoch <= 100; epoch++) {
+      chainBuilder.generateBlockAtSlot(spec.computeStartSlotAtEpoch(UInt64.valueOf(epoch)));
+    }
+    chainBuilder.streamBlocksAndStates(1).forEach(block -> addBlocks(block));
+    finalizeCheckpointOfEpoch(98);
+    openOffline(StateStorageMode.ARCHIVE);
+    assertThatThrownBy(
+            () ->
+                database.pruneStateDiffs(
+                    __ -> {
+                      throw new IllegalStateException("interrupted");
+                    }))
+        .hasMessage("interrupted");
+    final Bytes32 undecodable =
+        StateDiffStorageFaults.unretainedNodesInScanOrder(database).getLast();
+    StateDiffStorageFaults.makeMetadataUndecodable(database, undecodable);
+    final Set<Bytes32> remaining = storedStateDiffNodeRoots();
+
     openOffline(StateStorageMode.ARCHIVE);
     assertThatThrownBy(() -> database.pruneStateDiffs(__ -> {}))
         .isInstanceOf(DatabaseInconsistencyException.class)
-        .hasMessageContaining(failure)
-        .hasMessageContaining("prune-state-diffs stopped after deleting 0 nodes in this run");
+        .hasMessageContaining("Cannot delete state diff node " + undecodable)
+        .hasMessageContaining(
+            "prune-state-diffs stopped after deleting 0 nodes in this run. The draining marker"
+                + " stays set, so no node starts on this database, and running the command again"
+                + " stops at the same place.")
+        .hasMessageContaining(
+            "The archive may be partly drained: the finalized states of the nodes that this or an"
+                + " earlier run deleted are gone.");
+
     assertThat(storedStateDiffNodeRoots()).isEqualTo(remaining);
     assertThat(dao().isStateDiffDraining()).isTrue();
+    assertThat(assertNodeStartRefused(StateStorageMode.ARCHIVE))
+        .hasMessage(StateDiffHotStateStorage.DRAINING_MESSAGE)
+        .hasMessageEndingWith(StateDiffHotStateStorage.PRUNE_STOPPED_AT_A_NODE_NOTE);
   }
 
   @TestTemplate

@@ -14,7 +14,6 @@
 package tech.pegasys.teku.cli.subcommand.debug;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -211,20 +210,21 @@ class DebugDbCommandTest {
 
   /**
    * The command on a real archive database with a node to delete whose metadata cannot be decoded,
-   * met in its second batch of deletions: it exits with 1 and a diagnostic rather than a stack
-   * trace, the first batch stays deleted, the draining marker stays set and a node start is
-   * refused.
+   * which would be met in its second batch of deletions: it exits with 1 and a diagnostic rather
+   * than a stack trace before writing anything, and an archive node still starts.
    */
   @Test
-  void pruneStateDiffsStopsWithADiagnosticAtANodeItCannotDelete() throws Exception {
+  void pruneStateDiffsWritesNothingWhenItCannotDeleteANode() throws Exception {
     final Spec spec = TestSpecFactory.createMinimalPhase0();
     final StorageSystem archive = archiveWithOneBlockPerEpoch(spec, 100, 98);
     final Bytes32 undecodable;
+    final List<Bytes32> nodes;
     try (final Database database = archive.reopenedOffline(StateStorageMode.ARCHIVE)) {
       final List<Bytes32> deletable = StateDiffStorageFaults.unretainedNodesInScanOrder(database);
       assertThat(deletable).hasSizeGreaterThan(64);
       undecodable = deletable.get(64);
       StateDiffStorageFaults.makeMetadataUndecodable(database, undecodable);
+      nodes = StateDiffStorageFaults.storedNodeRoots(database);
     }
 
     final PruneRun run;
@@ -233,20 +233,14 @@ class DebugDbCommandTest {
     }
 
     assertThat(run.exitCode()).isEqualTo(1);
-    assertThat(run.out())
-        .startsWith("Rebuilding the finalized state before anything is deleted\n")
-        .contains("nodes deleted: 64,")
-        .doesNotContain("nodes deleted: 65");
+    assertThat(run.out()).isEqualTo("Rebuilding the finalized state before anything is deleted\n");
     assertThat(run.err())
         .startsWith(
             "Cannot delete state diff node " + undecodable + ": its metadata cannot be decoded")
         .contains(
-            "prune-state-diffs stopped after deleting 64 nodes in this run. The draining marker"
-                + " stays set, so no node starts on this database, and running the command again"
-                + " stops at the same node.")
-        .contains(
-            "The archive may be partly drained: the finalized states of the nodes that this or an"
-                + " earlier run deleted are gone.")
+            "Nothing was written: a node still starts on this database with"
+                + " --data-storage-mode=archive. Running prune-state-diffs again stops at the same"
+                + " node.")
         .contains(
             "The database is kept as it is for inspection, not wiped: inspect it with `teku"
                 + " debug-tools db verify-state-diffs")
@@ -259,16 +253,12 @@ class DebugDbCommandTest {
         .hasLineCount(1);
 
     try (final Database database = archive.reopenedOffline(StateStorageMode.ARCHIVE)) {
-      assertThat(StateDiffStorageFaults.isDraining(database)).isTrue();
-      assertThat(StateDiffStorageFaults.storedNodeRoots(database)).contains(undecodable);
+      assertThat(StateDiffStorageFaults.isDraining(database)).isFalse();
+      assertThat(StateDiffStorageFaults.storedNodeRoots(database)).isEqualTo(nodes);
     }
-    // The refused start says the command was interrupted, and that running it again does not help
-    // when it stops at a node
-    assertThatThrownBy(() -> archive.restarted(StateStorageMode.ARCHIVE))
-        .hasStackTraceContaining("interrupted prune-state-diffs")
-        .hasStackTraceContaining(
-            "If the command stops at a node it cannot delete, running it again does not help: its"
-                + " message says what to do instead.");
+    try (final StorageSystem restarted = archive.restarted(StateStorageMode.ARCHIVE)) {
+      assertThat(restarted.database().isStateDiffStorageActive()).isTrue();
+    }
   }
 
   /**
