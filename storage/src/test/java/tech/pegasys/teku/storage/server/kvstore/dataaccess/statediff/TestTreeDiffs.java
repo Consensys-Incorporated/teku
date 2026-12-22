@@ -20,6 +20,7 @@ import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.statediff.SupernodeSource;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiff;
+import tech.pegasys.teku.infrastructure.statediff.TreeDiff.SupernodeEntry;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiffApplier;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiffCodec;
 
@@ -35,7 +36,10 @@ final class TestTreeDiffs {
 
   /** The canonical reference list of the supernode hashes {@code payload} references. */
   static Bytes refsOfPayload(final Bytes payload) {
-    return StateDiffNodeRefs.canonical(TreeDiffCodec.supernodeHashes(payload));
+    return StateDiffNodeRefs.canonical(
+        TreeDiffCodec.deserialize(payload).supernodes().stream()
+            .map(SupernodeEntry::hash)
+            .toList());
   }
 
   /** A source over {@code store}, read when the supernodes are loaded. */

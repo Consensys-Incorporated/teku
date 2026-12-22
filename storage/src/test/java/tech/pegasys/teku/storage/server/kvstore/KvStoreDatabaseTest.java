@@ -1330,9 +1330,10 @@ class KvStoreDatabaseTest {
     fixture.open(STATE_DIFFS_ENABLED).storeInitialAnchor(fixture.genesis);
     final Bytes32 anchorRoot = fixture.genesis.getRoot();
     final Bytes32 hash =
-        TreeDiffCodec.supernodeHashes(
-                fixture.dao().getStateDiffNodePayload(anchorRoot).orElseThrow())
-            .getFirst();
+        TreeDiffCodec.deserialize(fixture.dao().getStateDiffNodePayload(anchorRoot).orElseThrow())
+            .supernodes()
+            .getFirst()
+            .hash();
     try (final HotUpdater updater = fixture.dao().hotUpdater()) {
       updater.deleteStateSupernode(hash);
       updater.commit();

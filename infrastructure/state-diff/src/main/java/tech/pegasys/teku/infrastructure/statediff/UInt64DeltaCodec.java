@@ -24,7 +24,7 @@ import org.apache.tuweni.bytes.Bytes;
  * <p>Layout: {@code varint(baseCount) varint(targetCount) signed(target[i] - base[i])...
  * unsigned(target[j])...}. There is no format byte: the enclosing payload is versioned.
  */
-public final class UInt64DeltaCodec {
+final class UInt64DeltaCodec {
 
   private UInt64DeltaCodec() {}
 
