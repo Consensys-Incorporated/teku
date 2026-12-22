@@ -1358,7 +1358,7 @@ orb-devnet-1 starts at Gloas, upgrades to Heze at epoch 1 and to Izar (PQ with o
 **V5 · `upgrade_to_izar`.** Done, `cd5cef6e39`: U5 per PR 6044, with `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`. It removes the genesis-only refusal.
 **V6 · Through the upgrade.** Done, `fda10f2a20` to `f2f8c27dc8` (seven commits): U6–U10, with the validator client's BLS and ERC-8519 keystores loaded as separate validators. The gaps left are in the status page.
 **V7 · A fast Gloas → Heze → Izar integration test.** Done, `867f726cb8`: `PqUpgradeNodeTest`, about 2 minutes 15 seconds.
-**V8 · Interop.** Done on 2026-12-22, locally without Kurtosis: Teku and Lodestar's `ethpandaops/lodestar:orb-devnet-1` finalize together through both upgrades, each with a mock execution layer (status page). It found `0a5f8fc801`, `c6ce3c6f2f` and `dd48c43078`. A Kurtosis run waits for an orb-devnet-1 execution client.
+**V8 · Interop.** Done on 2026-12-22, locally without Kurtosis: Teku and Lodestar's `ethpandaops/lodestar:orb-devnet-1` finalize together through both upgrades, each with a mock execution layer (status page). It found `0a5f8fc801`, `c6ce3c6f2f` and `dd48c43078`. A run with an execution client takes the `hegota-devnet-1` images, which are orb-devnet-1's Bogota (status page).
 **V9 · The Heze and Izar vectors at the pin.** Done on 2026-12-22 after V7: all pass (status page).
 
 ### Phase O. Deferred
