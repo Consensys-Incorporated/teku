@@ -14,6 +14,7 @@
 package tech.pegasys.teku.cli.options;
 
 import static tech.pegasys.teku.config.BeaconNodeConfig.DEFAULT_EVENT_CHANNEL_VIRTUAL_THREADS_ENABLED;
+import static tech.pegasys.teku.config.BeaconNodeConfig.DEFAULT_REJECT_ATTESTER_SLASHINGS_ENABLED;
 
 import picocli.CommandLine.Help.Visibility;
 import picocli.CommandLine.Option;
@@ -31,7 +32,21 @@ public class BeaconNodeOptions {
       arity = "0..1")
   private boolean eventChannelVirtualThreadsEnabled = DEFAULT_EVENT_CHANNEL_VIRTUAL_THREADS_ENABLED;
 
+  @Option(
+      names = {"--Xreject-attester-slashings-enabled"},
+      description =
+          "From Gloas, reject blocks that contain an attester slashing and ignore attester slashings received outside blocks (EIP-8560)",
+      paramLabel = "<BOOLEAN>",
+      showDefaultValue = Visibility.ALWAYS,
+      hidden = true,
+      fallbackValue = "true",
+      arity = "0..1")
+  private boolean rejectAttesterSlashingsEnabled = DEFAULT_REJECT_ATTESTER_SLASHINGS_ENABLED;
+
   public void configure(final TekuConfiguration.Builder builder) {
-    builder.beaconNode(b -> b.eventChannelVirtualThreadsEnabled(eventChannelVirtualThreadsEnabled));
+    builder.beaconNode(
+        b ->
+            b.eventChannelVirtualThreadsEnabled(eventChannelVirtualThreadsEnabled)
+                .rejectAttesterSlashingsEnabled(rejectAttesterSlashingsEnabled));
   }
 }
