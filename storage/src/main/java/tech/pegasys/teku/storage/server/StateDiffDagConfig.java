@@ -31,6 +31,11 @@ public record StateDiffDagConfig(boolean enabled, long retainedSlots) {
       "Cannot keep a limited number of finalized states with state diff storage: remove"
           + " --Xdata-storage-archive-finalized-states-retained";
 
+  /** The refusal of the reconstruction of historic states with state diff storage. */
+  public static final String RECONSTRUCT_HISTORIC_STATES_MESSAGE =
+      "Cannot reconstruct historic states with state diff storage: the integration is not"
+          + " available yet";
+
   public StateDiffDagConfig(final boolean enabled, final long retainedSlots) {
     checkArgument(retainedSlots >= 0, "Retained slots must not be negative: %s", retainedSlots);
     this.enabled = enabled;

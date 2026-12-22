@@ -35,6 +35,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ArgumentsSource;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -393,6 +394,48 @@ public class VersionedDatabaseFactoryTest {
 
   private VersionedDatabaseFactory blobDbFactory(final boolean blobDbEnabled) {
     return blobDbFactory(blobDbEnabled, DatabaseVersion.DEFAULT_VERSION);
+  }
+
+  @Test
+  public void createDatabase_refusedHistoricStateReconstructionKeepsPreviousStorageMode()
+      throws Exception {
+    assumeTrue(DatabaseVersion.tryLoadRocksdbLibrary());
+    try (final Database db = stateDiffsFactory(DatabaseVersion.V6, MINIMAL).createDatabase()) {
+      db.storeInitialAnchor(
+          AnchorPoint.fromGenesisState(
+              spec, ChainBuilder.create(spec).generateGenesis().getState()));
+    }
+    assertStorageModeSaved(dataDir, MINIMAL);
+
+    // Without the option, only the marker of the opened database tells that it uses state diffs
+    assertThatThrownBy(() -> reconstructingArchiveFactory().createDatabase())
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessage(StateDiffDagConfig.RECONSTRUCT_HISTORIC_STATES_MESSAGE);
+
+    // The previous mode stays recorded, and the refused open released the database
+    assertStorageModeSaved(dataDir, MINIMAL);
+    createAndCloseDatabase(stateDiffsFactory(DatabaseVersion.V6, MINIMAL));
+  }
+
+  @Test
+  public void createDatabase_historicStateReconstructionOpensALegacyArchive() throws Exception {
+    assumeTrue(DatabaseVersion.tryLoadRocksdbLibrary());
+    createAndCloseDatabase(reconstructingArchiveFactory());
+    assertStorageModeSaved(dataDir, ARCHIVE);
+  }
+
+  private VersionedDatabaseFactory reconstructingArchiveFactory() {
+    return new VersionedDatabaseFactory(
+        new StubMetricsSystem(),
+        dataDir,
+        StorageConfiguration.builder()
+            .specProvider(spec)
+            .eth1DepositContract(eth1Address)
+            .dataStorageMode(ARCHIVE)
+            .dataStorageCreateDbVersion(DatabaseVersion.V6)
+            .build(),
+        Optional.empty(),
+        true);
   }
 
   private VersionedDatabaseFactory stateDiffsFactory(final DatabaseVersion createDbVersion) {

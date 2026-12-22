@@ -25,6 +25,8 @@ import static org.mockito.Mockito.when;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import org.hyperledger.besu.metrics.noop.NoOpMetricsSystem;
@@ -34,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedConstruction;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -102,41 +105,39 @@ class StorageServiceTest {
             serviceConfig, storageConfiguration, false, false, Optional.empty(), false);
   }
 
-  @Test
-  void shouldRefuseToReconstructHistoricStatesOnAStateDiffDatabaseByItsMarker() {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void shouldOpenTheDatabaseWithTheHistoricStateReconstructionSetting(final boolean reconstruct) {
     when(storageConfiguration.getDataStorageMode()).thenReturn(StateStorageMode.ARCHIVE);
     final Database database = mock(Database.class);
-    when(database.isStateDiffStorageActive()).thenReturn(true);
+    final List<Object> settings = new ArrayList<>();
     try (final MockedConstruction<VersionedDatabaseFactory> construction =
         mockConstruction(
             VersionedDatabaseFactory.class,
-            (factory, context) -> when(factory.createDatabase()).thenReturn(database))) {
-      final SafeFuture<?> future = storageServiceReconstructingHistoricStates().doStart();
-
-      assertThat(future)
-          .failsWithin(Duration.ZERO)
-          .withThrowableOfType(ExecutionException.class)
-          .havingCause()
-          .isInstanceOf(InvalidConfigurationException.class)
-          .withMessage(
-              "Cannot reconstruct historic states with state diff storage: the integration is"
-                  + " not available yet");
+            (factory, context) -> {
+              settings.add(context.arguments().getLast());
+              when(factory.createDatabase()).thenReturn(database);
+            })) {
+      final StorageService service =
+          reconstruct ? storageServiceReconstructingHistoricStates() : storageService;
+      assertThat(service.doStart()).isCompleted();
       assertThat(construction.constructed()).hasSize(1);
     }
+    // The database refuses the reconstruction with state diff storage when it is opened
+    assertThat(settings).containsExactly(reconstruct);
   }
 
   @Test
-  void shouldNotRefuseAStateDiffDatabaseWithoutReconstructingHistoricStates() {
+  void shouldFailToStartWhenTheDatabaseRefusesTheHistoricStateReconstruction() {
     when(storageConfiguration.getDataStorageMode()).thenReturn(StateStorageMode.ARCHIVE);
-    final Database database = mock(Database.class);
-    when(database.isStateDiffStorageActive()).thenReturn(true);
-    try (final MockedConstruction<VersionedDatabaseFactory> construction =
-        mockConstruction(
-            VersionedDatabaseFactory.class,
-            (factory, context) -> when(factory.createDatabase()).thenReturn(database))) {
-      assertThat(storageService.doStart()).isCompleted();
-      assertThat(construction.constructed()).hasSize(1);
-    }
+    when(storageConfiguration.getStateDiffDagConfig()).thenReturn(new StateDiffDagConfig(true, 0));
+
+    assertThat(storageServiceReconstructingHistoricStates().doStart())
+        .failsWithin(Duration.ZERO)
+        .withThrowableOfType(ExecutionException.class)
+        .havingCause()
+        .isInstanceOf(InvalidConfigurationException.class)
+        .withMessage(StateDiffDagConfig.RECONSTRUCT_HISTORIC_STATES_MESSAGE);
   }
 
   @Test
