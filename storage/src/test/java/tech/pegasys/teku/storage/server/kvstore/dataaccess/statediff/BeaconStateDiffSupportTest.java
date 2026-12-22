@@ -24,10 +24,15 @@ import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
+import tech.pegasys.teku.infrastructure.ssz.schema.SszSuperNodeLayout;
+import tech.pegasys.teku.infrastructure.ssz.tree.BranchNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.SszSuperNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
+import tech.pegasys.teku.infrastructure.statediff.SupernodeSource;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiff;
+import tech.pegasys.teku.infrastructure.statediff.TreeDiffApplier;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiffCodec;
+import tech.pegasys.teku.infrastructure.statediff.TreeDiffer;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -56,6 +61,53 @@ class BeaconStateDiffSupportTest {
     final BeaconStateDiffSupport support = new BeaconStateDiffSupport(specContext.getSpec());
 
     assertThatCode(() -> support.differFor(UInt64.ZERO)).doesNotThrowAnyException();
+  }
+
+  @Test
+  void appliesValidatorAppendFromRebuiltGloasStateToItsSszBase() {
+    final Spec spec = TestSpecFactory.createMinimal(SpecMilestone.GLOAS);
+    final DataStructureUtil data = new DataStructureUtil(spec);
+    final BeaconStateDiffSupport support = new BeaconStateDiffSupport(spec);
+    final BeaconStateSchema<?, ?> schema = support.schemaFor(UInt64.ZERO);
+    // Fill the first of four supernodes on level 5. The next append uses its empty sibling.
+    final SszSuperNodeLayout layout =
+        schema.getValidatorsSchema().getSuperNodeLayout().orElseThrow();
+    final int depth = layout.superNodeDepth(5);
+    final int count = layout.groupStart(5) + (1 << depth);
+    final BeaconState base = schema.sszDeserialize(data.randomBeaconState(count).sszSerialize());
+    final Map<Bytes32, Bytes> supernodes = new HashMap<>();
+    final TreeDiffer differ = support.differFor(base.getSlot());
+    final TreeDiffApplier applier = support.applierFor(base.getSlot());
+    final SupernodeSource source = TestTreeDiffs.source(supernodes);
+    final TreeDiff snapshot =
+        differ.diff(schema.getDefaultTree(), base.getBackingNode(), supernodes::put);
+    final BeaconState rebuilt =
+        schema.createFromBackingNode(
+            TestTreeDiffs.apply(applier, schema.getDefaultTree(), snapshot, source));
+    final long padding = schema.getValidatorsSchema().getChildGeneralizedIndex(count) >>> depth;
+    assertThat(base.getValidators().getBackingNode().get(padding)).isInstanceOf(SszSuperNode.class);
+    assertThat(rebuilt.getValidators().getBackingNode().get(padding))
+        .isInstanceOf(BranchNode.class);
+    assertThat(rebuilt.hashTreeRoot()).isEqualTo(base.hashTreeRoot());
+
+    final BeaconState target =
+        rebuilt.updated(
+            state ->
+                spec.atSlot(state.getSlot())
+                    .beaconStateMutators()
+                    .addValidatorToRegistry(
+                        state,
+                        data.randomPublicKey(),
+                        Bytes32.ZERO,
+                        UInt64.valueOf(32_000_000_000L)));
+    final TreeDiff append =
+        differ.diff(rebuilt.getBackingNode(), target.getBackingNode(), supernodes::put);
+    // A cached SSZ base can still have packed padding where the snapshot restored a zero tree.
+    final TreeNode result = TestTreeDiffs.apply(applier, base.getBackingNode(), append, source);
+
+    assertThat(result.hashTreeRoot()).isEqualTo(target.hashTreeRoot());
+    assertThat(schema.createFromBackingNode(result).sszSerialize())
+        .isEqualTo(target.sszSerialize());
   }
 
   /**
