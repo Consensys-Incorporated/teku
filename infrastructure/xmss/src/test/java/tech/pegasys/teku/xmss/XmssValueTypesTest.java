@@ -37,8 +37,8 @@ class XmssValueTypesTest {
 
   @Test
   void leanPqShouldBeTheSpecsRelease() {
-    // py-lean-pq 0.24.0b1, the spec's pin, reports protocol version 9; 0.23 reported 6
-    assertThat(LeanPq.protocolVersion()).isEqualTo(9);
+    // leanVM bindings-v0.25.0 reports protocol version 12; 0.24.0b1 reported 9
+    assertThat(LeanPq.protocolVersion()).isEqualTo(12);
   }
 
   @Test
@@ -53,7 +53,7 @@ class XmssValueTypesTest {
     final Bytes body = Bytes.random(XmssConstants.SIGNATURE_SIZE - XmssConstants.LEAF_INDEX_SIZE);
     final XmssSignature signature =
         XmssSignature.fromBytes(Bytes.concatenate(Bytes.fromHexString("0x01020304"), body));
-    assertThat(signature.getLeafIndex()).isEqualTo(UInt64.valueOf(0x04030201L));
+    assertThat(signature.getLeafIndex()).isEqualTo(UInt64.valueOf(0x01020304L));
   }
 
   @Test
@@ -145,8 +145,8 @@ class XmssValueTypesTest {
 
   @Test
   void signatureShouldHaveValueSemantics() {
-    final XmssSignature signature = signatureAtLeaf("0x05000000");
-    assertValueSemantics(signature, signatureAtLeaf("0x05000000"), signatureAtLeaf("0x06000000"));
+    final XmssSignature signature = signatureAtLeaf("0x00000005");
+    assertValueSemantics(signature, signatureAtLeaf("0x00000005"), signatureAtLeaf("0x00000006"));
     assertThat(signature.toString()).contains("leafIndex=5");
   }
 

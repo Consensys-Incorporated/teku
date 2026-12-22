@@ -87,7 +87,8 @@ class Erc8519ValidatorLoadingTest {
 
   @Test
   void theToolsAccountSeedGivesItsXmssKey() {
-    // eth2-val-tools' erc8519_test.go: the key of its account seed over the leaves 0:15
+    // eth2-val-tools' erc8519_test.go: the key of its account seed over the leaves 0:15, in
+    // leanVM 0.25's layout, P || root (0.24 put the root first)
     final PqValidatorSeeds toolSeeds =
         Erc8517.validatorSeeds(
             Bytes32.fromHexString(
@@ -99,7 +100,7 @@ class Erc8519ValidatorLoadingTest {
                 .toBytes())
         .isEqualTo(
             Bytes.fromHexString(
-                "a7bf79c61f70c4fa58f1ada34499a949a72a7b582800e8e0ff40c6fe75454b44d343a50f126e1d06"));
+                "2800e8e0ff40c6fe75454b44d343a50f126e1d06a7bf79c61f70c4fa58f1ada34499a949a72a7b58"));
   }
 
   @Test

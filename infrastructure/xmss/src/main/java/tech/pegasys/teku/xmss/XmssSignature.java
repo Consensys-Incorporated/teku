@@ -60,11 +60,11 @@ public final class XmssSignature {
     return new XmssSignature(Bytes.wrap(signature));
   }
 
-  /** The leaf index this signature was made at, from its first four bytes. */
+  /** The leaf index this signature was made at: its first four bytes, big-endian. */
   public UInt64 getLeafIndex() {
     return UInt64.fromLongBits(
         Integer.toUnsignedLong(
-            bytes.slice(0, XmssConstants.LEAF_INDEX_SIZE).toInt(ByteOrder.LITTLE_ENDIAN)));
+            bytes.slice(0, XmssConstants.LEAF_INDEX_SIZE).toInt(ByteOrder.BIG_ENDIAN)));
   }
 
   public boolean isEmpty() {
