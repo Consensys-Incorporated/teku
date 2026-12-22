@@ -144,8 +144,7 @@ public class GossipExecutionPayloadEnvelopeTestExecutor implements TestExecutor 
               public void onBlockImported(
                   final SignedBeaconBlock block, final boolean executionOptimistic) {}
             },
-            // consensus-specs test vectors do not implement EIP-8560
-            AttesterSlashingRejection.DISABLED);
+            AttesterSlashingRejection.ENABLED);
     final ExecutionPayloadGossipValidator validator =
         new ExecutionPayloadGossipValidator(
             spec, gossipValidationHelper, blockGossipValidator, invalidBlockRoots);

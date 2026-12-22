@@ -21,7 +21,9 @@ import static tech.pegasys.teku.reference.TestDataUtils.loadYaml;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
+import java.util.Optional;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.reference.BlsSetting;
 import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.spec.Spec;
@@ -48,10 +50,10 @@ public class GossipAttesterSlashingTestExecutor implements TestExecutor {
         new AttesterSlashingValidator(
             ctx.recentChainData,
             spec,
-            // consensus-specs test vectors do not implement EIP-8560
-            AttesterSlashingRejection.DISABLED);
+            AttesterSlashingRejection.ENABLED);
 
     for (final GossipAttesterSlashingMetaData.Message message : metaData.getMessages()) {
+      ctx.forkChoice.onTick(UInt64.valueOf(message.getCurrentTimeMs()), Optional.empty());
       final AttesterSlashing slashing =
           loadSsz(
               testDefinition,
@@ -93,6 +95,10 @@ public class GossipAttesterSlashingTestExecutor implements TestExecutor {
 
     private static class Message {
 
+      // Only present from Gloas
+      @JsonProperty(value = "current_time_ms")
+      private long currentTimeMs;
+
       @JsonProperty(value = "message", required = true)
       private String message;
 
@@ -101,6 +107,10 @@ public class GossipAttesterSlashingTestExecutor implements TestExecutor {
 
       @JsonProperty(value = "reason", required = false)
       private String reason;
+
+      public long getCurrentTimeMs() {
+        return currentTimeMs;
+      }
 
       public String getMessage() {
         return message;

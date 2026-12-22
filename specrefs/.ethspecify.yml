@@ -1,4 +1,4 @@
-version: v1.7.0
+version: v1.7.1
 style: full
 
 specrefs:
@@ -467,6 +467,7 @@ specrefs:
       - remove_validator_preregistration#izar
       - shake256#izar
       - upgrade_to_izar#izar
+      - validate_attester_slashing_gossip#izar
       - validate_beacon_attestation_gossip#izar
       - validate_beacon_block_gossip#izar
       - validate_execution_payload_bid_gossip#izar
