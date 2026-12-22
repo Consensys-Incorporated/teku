@@ -24,16 +24,15 @@ import java.util.function.Function;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
+import tech.pegasys.teku.ethereum.events.SlotEventsChannel;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
-import tech.pegasys.teku.infrastructure.collections.LimitedMap;
 import tech.pegasys.teku.infrastructure.collections.LimitedSet;
 import tech.pegasys.teku.infrastructure.subscribers.Subscribers;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
-import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodyGloas;
 import tech.pegasys.teku.spec.datastructures.epbs.BlockRootAndBuilderIndex;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedBlindedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
@@ -47,19 +46,15 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
 import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoice;
+import tech.pegasys.teku.statetransition.util.PendingPool;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadGossipValidator;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
 public class DefaultExecutionPayloadManager
-    implements ExecutionPayloadManager, ReceivedBlockEventsChannel {
+    implements ExecutionPayloadManager, ReceivedBlockEventsChannel, SlotEventsChannel {
 
   private static final Logger LOG = LogManager.getLogger();
-
-  // A payload is kept pending while its beacon block is still missing. Payloads from before the
-  // finalized slot are never queued, so the cache only needs to span the non-finalized window.
-  // Under healthy finality that window is ~2 epochs (2 * SLOTS_PER_EPOCH = 64 slots on mainnet)
-  private static final int PENDING_EXECUTION_PAYLOADS_CACHE_SIZE = 64;
 
   private final Set<Bytes32> executionPayloadsSeenBeforePayloadDue =
       LimitedSet.createSynchronizedNatural(VALID_EXECUTION_PAYLOAD_SET_SIZE);
@@ -67,10 +62,6 @@ public class DefaultExecutionPayloadManager
   // number of in-flight imports per block root, so RPC fetches are not queued for a payload
   // that is already being imported
   private final Map<Bytes32, Integer> executionPayloadImportsInProgress = new ConcurrentHashMap<>();
-
-  // pending pool
-  private final Map<BlockRootAndBuilderIndex, PendingExecutionPayload> pendingExecutionPayloads =
-      LimitedMap.createSynchronizedNatural(PENDING_EXECUTION_PAYLOADS_CACHE_SIZE);
 
   private final Subscribers<FailedPayloadExecutionSubscriber> failedPayloadExecutionSubscribers =
       Subscribers.create(true);
@@ -87,6 +78,8 @@ public class DefaultExecutionPayloadManager
   private final ReceivedExecutionPayloadEventsChannel
       receivedExecutionPayloadEventsChannelPublisher;
   private final RecentChainData recentChainData;
+  // envelopes whose block isn't imported yet, kept while it can still arrive over gossip
+  private final PendingPool<PendingExecutionPayload> pendingExecutionPayloads;
   private final Set<Bytes32> blockRootsWithInvalidExecutionPayload;
   private final Function<SignedExecutionPayloadEnvelope, SafeFuture<Void>>
       executionPayloadPublisher;
@@ -100,6 +93,7 @@ public class DefaultExecutionPayloadManager
       final ExecutionLayerChannel executionLayer,
       final ReceivedExecutionPayloadEventsChannel receivedExecutionPayloadEventsChannelPublisher,
       final RecentChainData recentChainData,
+      final PendingPool<PendingExecutionPayload> pendingExecutionPayloads,
       final Set<Bytes32> blockRootsWithInvalidExecutionPayload,
       final Function<SignedExecutionPayloadEnvelope, SafeFuture<Void>> executionPayloadPublisher) {
     this.spec = spec;
@@ -111,8 +105,11 @@ public class DefaultExecutionPayloadManager
     this.receivedExecutionPayloadEventsChannelPublisher =
         receivedExecutionPayloadEventsChannelPublisher;
     this.recentChainData = recentChainData;
+    this.pendingExecutionPayloads = pendingExecutionPayloads;
     this.blockRootsWithInvalidExecutionPayload = blockRootsWithInvalidExecutionPayload;
     this.executionPayloadPublisher = executionPayloadPublisher;
+    // gossip ignores an envelope the pool prunes or evicts, as it is no longer kept
+    pendingExecutionPayloads.subscribeItemDropped(PendingExecutionPayload::releaseGossipValidation);
   }
 
   @Override
@@ -137,31 +134,38 @@ public class DefaultExecutionPayloadManager
         signedExecutionPayload, Optional.empty(), Optional.empty());
   }
 
-  @SuppressWarnings("FutureReturnValueIgnored")
   @Override
   public SafeFuture<InternalValidationResult> validateAndImportExecutionPayload(
       final SignedExecutionPayloadEnvelope signedExecutionPayload,
       final Optional<UInt64> maybeArrivalTimestamp,
       final Optional<BroadcastValidationLevel> broadcastValidationLevel) {
     final UInt64 arrivalTimestamp = maybeArrivalTimestamp.orElseGet(timeProvider::getTimeInMillis);
-    final SafeFuture<InternalValidationResult> validationResult =
-        executionPayloadGossipValidator.validate(signedExecutionPayload, broadcastValidationLevel);
-    validationResult.thenAccept(
-        result -> {
-          switch (result.code()) {
-            case ACCEPT -> {
-              receivedExecutionPayloadEventsChannelPublisher.onExecutionPayloadValidated(
-                  signedExecutionPayload);
-              recordIfExecutionPayloadIsSeenBeforeDeadline(
-                  signedExecutionPayload, arrivalTimestamp);
-              importExecutionPayload(signedExecutionPayload, true).finishError(LOG);
-            }
-            case SAVE_FOR_FUTURE ->
-                saveForFuture(signedExecutionPayload, arrivalTimestamp, broadcastValidationLevel);
-            case IGNORE, REJECT -> {}
-          }
-        });
-    return validationResult;
+    return executionPayloadGossipValidator
+        .validate(signedExecutionPayload, broadcastValidationLevel)
+        .thenCompose(
+            result -> {
+              switch (result.code()) {
+                case ACCEPT ->
+                    importValidatedExecutionPayload(signedExecutionPayload, arrivalTimestamp);
+                case SAVE_FOR_FUTURE -> {
+                  final PendingExecutionPayload pendingExecutionPayload =
+                      PendingExecutionPayload.receivedOverGossip(
+                          signedExecutionPayload, arrivalTimestamp);
+                  saveForFuture(pendingExecutionPayload, broadcastValidationLevel);
+                  return pendingExecutionPayload.gossipValidationResult().orElseThrow();
+                }
+                case IGNORE, REJECT -> {}
+              }
+              return SafeFuture.completedFuture(result);
+            });
+  }
+
+  private void importValidatedExecutionPayload(
+      final SignedExecutionPayloadEnvelope signedExecutionPayload, final UInt64 arrivalTimestamp) {
+    receivedExecutionPayloadEventsChannelPublisher.onExecutionPayloadValidated(
+        signedExecutionPayload);
+    recordIfExecutionPayloadIsSeenBeforeDeadline(signedExecutionPayload, arrivalTimestamp);
+    importExecutionPayload(signedExecutionPayload, true).finishError(LOG);
   }
 
   @Override
@@ -189,43 +193,121 @@ public class DefaultExecutionPayloadManager
                 }
                 case SAVE_FOR_FUTURE ->
                     saveForFuture(
-                        signedExecutionPayload, arrivalTimestamp, broadcastValidationLevel);
+                        PendingExecutionPayload.submittedForBroadcast(
+                            signedExecutionPayload, arrivalTimestamp),
+                        broadcastValidationLevel);
                 case IGNORE, REJECT -> {}
               }
               return new ValidateAndImportResult(result, Optional.empty());
             });
   }
 
-  @SuppressWarnings("FutureReturnValueIgnored")
+  /**
+   * Keeps an envelope whose block is not known yet, to validate it again once the block is
+   * imported.
+   */
   private void saveForFuture(
-      final SignedExecutionPayloadEnvelope signedExecutionPayload,
-      final UInt64 arrivalTimestamp,
+      final PendingExecutionPayload pendingExecutionPayload,
       final Optional<BroadcastValidationLevel> broadcastValidationLevel) {
-    if (recentChainData.containsBlock(signedExecutionPayload.getBeaconBlockRoot())) {
+    if (recentChainData.containsBlock(
+        pendingExecutionPayload.executionPayload().getBeaconBlockRoot())) {
       // handles edge case where block was imported while validating the payload
       asyncRunner
           .runAfterDelay(
-              () ->
-                  validateAndImportExecutionPayload(
-                          signedExecutionPayload,
-                          Optional.of(arrivalTimestamp),
-                          broadcastValidationLevel)
-                      .thenCompose(r -> publishPayload(r, signedExecutionPayload)),
+              () -> validateAgain(pendingExecutionPayload, broadcastValidationLevel),
               Duration.ofMillis(100))
           .finishError(LOG);
-    } else {
-      // since no slashing is implemented in order to prevent DoS, we keep one pending
-      // payload: the latest candidate received before payload due, or the first candidate
-      // if none arrived before payload due.
-      // Known edge: the content hash is only checked once the block is known, so a forged
-      // envelope that arrives first and is followed by the correct one after payload due stays
-      // pending. It is ignored when the block arrives and the correct envelope is recovered
-      // through the by-root fetch, one slot later.
-      pendingExecutionPayloads.merge(
-          signedExecutionPayload.getBlockRootAndBuilderIndex(),
-          new PendingExecutionPayload(signedExecutionPayload, arrivalTimestamp),
-          this::selectPendingExecutionPayload);
+      return;
     }
+    // since no slashing is implemented in order to prevent DoS, we keep one pending
+    // payload: the latest candidate received before payload due, or the first candidate
+    // if none arrived before payload due.
+    // Known edge: the content hash is only checked once the block is known, so a forged
+    // envelope that arrives first and is followed by the correct one after payload due stays
+    // pending. It is ignored when the block arrives and the correct envelope is recovered
+    // through the by-root fetch, one slot later.
+    addPendingExecutionPayload(pendingExecutionPayload);
+  }
+
+  /**
+   * Validates again an envelope kept until its block was known, and imports it once accepted. The
+   * result goes to gossip for an envelope received over gossip, as gossip refuses to publish an
+   * envelope it has seen but forwards one whose held result is accepted. An envelope submitted
+   * through the API is published once accepted.
+   */
+  private void validateAgain(
+      final PendingExecutionPayload pendingExecutionPayload,
+      final Optional<BroadcastValidationLevel> broadcastValidationLevel) {
+    final SignedExecutionPayloadEnvelope signedExecutionPayload =
+        pendingExecutionPayload.executionPayload();
+    executionPayloadGossipValidator
+        .validate(signedExecutionPayload, broadcastValidationLevel)
+        .thenCompose(
+            result -> {
+              // the block is imported by now, so this result is final: an envelope deferred again
+              // has nothing left to wait for and is ignored rather than kept
+              if (result.isAccept()) {
+                importValidatedExecutionPayload(
+                    signedExecutionPayload, pendingExecutionPayload.arrivalTimestamp());
+              }
+              if (pendingExecutionPayload.isReceivedOverGossip()) {
+                pendingExecutionPayload.completeGossipValidation(result);
+                return SafeFuture.COMPLETE;
+              }
+              return publishPayload(result, signedExecutionPayload);
+            })
+        // gossip can ignore it, as it is no longer kept
+        .whenException(__ -> pendingExecutionPayload.releaseGossipValidation())
+        .finishError(LOG);
+  }
+
+  /**
+   * Keeps the latest candidate received before payload due, or the first one if none was. A
+   * candidate which isn't kept, or is no longer kept, has its gossip result released.
+   *
+   * <p>Gossip neither forwards nor can publish again an envelope it was told to ignore: it was seen
+   * when received, so publishing it once accepted is refused as a duplicate. An envelope received
+   * before its block, which is common as it follows the block closely, would then reach only the
+   * peers its sender sent it to. So the gossip result of an envelope is held while it is kept, and
+   * gossip forwards it if it is accepted once its block is imported. The pool keeps envelopes for a
+   * few slots and a limited number of them, which bounds the results held.
+   */
+  private synchronized void addPendingExecutionPayload(final PendingExecutionPayload candidate) {
+    final SignedExecutionPayloadEnvelope executionPayload = candidate.executionPayload();
+    final Bytes32 executionPayloadRoot = executionPayload.hashTreeRoot();
+    final Optional<PendingExecutionPayload> existing =
+        findPendingExecutionPayload(executionPayload.getBlockRootAndBuilderIndex());
+    if (existing.isPresent()
+        && (existing.get().executionPayload().hashTreeRoot().equals(executionPayloadRoot)
+            || !isBeforePayloadDue(executionPayload, candidate.arrivalTimestamp()))) {
+      candidate.releaseGossipValidation();
+      return;
+    }
+    pendingExecutionPayloads.add(candidate);
+    // the pool ignores an envelope from a slot it doesn't keep
+    if (!pendingExecutionPayloads.contains(executionPayloadRoot)) {
+      candidate.releaseGossipValidation();
+      return;
+    }
+    existing.ifPresent(
+        displaced -> {
+          pendingExecutionPayloads.remove(displaced);
+          displaced.releaseGossipValidation();
+        });
+  }
+
+  private Optional<PendingExecutionPayload> findPendingExecutionPayload(
+      final BlockRootAndBuilderIndex blockRootAndBuilderIndex) {
+    return pendingExecutionPayloads
+        .getItemsDependingOn(blockRootAndBuilderIndex.blockRoot(), false)
+        .stream()
+        .filter(
+            pending ->
+                pending
+                    .executionPayload()
+                    .getBlockRootAndBuilderIndex()
+                    .equals(blockRootAndBuilderIndex))
+        .findFirst();
   }
 
   @Override
@@ -357,23 +439,22 @@ public class DefaultExecutionPayloadManager
 
   @Override
   public void onBlockImported(final SignedBeaconBlock block, final boolean executionOptimistic) {
-    // Process pending execution payload
-    block
-        .getMessage()
-        .getBody()
-        .toVersionGloas()
-        .map(BeaconBlockBodyGloas::getSignedExecutionPayloadBid)
-        .map(
-            bid ->
-                new BlockRootAndBuilderIndex(block.getRoot(), bid.getMessage().getBuilderIndex()))
-        .map(pendingExecutionPayloads::remove)
-        .ifPresent(
-            pendingExecutionPayload ->
-                validateAndImportExecutionPayload(
-                        pendingExecutionPayload.executionPayload(),
-                        Optional.of(pendingExecutionPayload.arrivalTimestamp()))
-                    .thenCompose(r -> publishPayload(r, pendingExecutionPayload.executionPayload()))
-                    .finishError(LOG));
+    // an envelope for another builder than the block's bid is rejected once validated again
+    pendingExecutionPayloads
+        .removeItemsDependingOn(block.getRoot())
+        .forEach(
+            pendingExecutionPayload -> validateAgain(pendingExecutionPayload, Optional.empty()));
+  }
+
+  @Override
+  public void onSlot(final UInt64 slot) {
+    pendingExecutionPayloads.onSlot(slot);
+    // the pool prunes only once per epoch, while gossip waits for the results held, so envelopes
+    // from before the previous slot are dropped every slot
+    pendingExecutionPayloads
+        .removeItemsMatching(
+            pending -> pending.executionPayload().getSlot().isLessThan(slot.minusMinZero(1)))
+        .forEach(PendingExecutionPayload::releaseGossipValidation);
   }
 
   private void recordIfExecutionPayloadIsSeenBeforeDeadline(
@@ -381,14 +462,6 @@ public class DefaultExecutionPayloadManager
     if (isBeforePayloadDue(signedExecutionPayload, arrivalTimestamp)) {
       executionPayloadsSeenBeforePayloadDue.add(signedExecutionPayload.getBeaconBlockRoot());
     }
-  }
-
-  private PendingExecutionPayload selectPendingExecutionPayload(
-      final PendingExecutionPayload existing, final PendingExecutionPayload candidate) {
-    if (isBeforePayloadDue(candidate.executionPayload(), candidate.arrivalTimestamp())) {
-      return candidate;
-    }
-    return existing;
   }
 
   private boolean isBeforePayloadDue(
@@ -451,7 +524,4 @@ public class DefaultExecutionPayloadManager
     }
     return SafeFuture.COMPLETE;
   }
-
-  public record PendingExecutionPayload(
-      SignedExecutionPayloadEnvelope executionPayload, UInt64 arrivalTimestamp) {}
 }

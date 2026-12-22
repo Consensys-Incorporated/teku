@@ -92,8 +92,14 @@ public interface ExecutionPayloadManager {
   boolean isExecutionPayloadSeenBeforeDeadline(Bytes32 beaconBlockRoot);
 
   /**
-   * Performs gossip validation on the {@code signedExecutionPayload} and imports it async if
-   * accepted
+   * Performs gossip validation on the {@code signedExecutionPayload} received over gossip and
+   * imports it async if accepted. Envelopes from anywhere else go through {@link
+   * #validateAndImportExecutionPayloadForBroadcast} or {@link #importExecutionPayload}.
+   *
+   * <p>An envelope whose block is not known yet is kept and validated again once the block is
+   * imported, and its result is held while it is kept, until the end of the next slot at most, so
+   * gossip forwards it if it is accepted then. It is never published again, as gossip has seen it
+   * and would refuse it.
    *
    * @return the gossip validation result
    */

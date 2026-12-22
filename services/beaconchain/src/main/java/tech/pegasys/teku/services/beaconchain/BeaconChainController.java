@@ -1126,6 +1126,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
               executionLayer,
               receivedExecutionPayloadEventsChannelPublisher,
               recentChainData,
+              poolFactory.createPendingPoolForExecutionPayloads(spec),
               blockRootsWithInvalidExecutionPayload,
               executionPayloadGossipChannel::publishExecutionPayload);
       final FailedExecutionPayloadPool failedExecutionPayloadPool =
@@ -1133,6 +1134,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
       executionPayloadManager.subscribeFailedPayloadExecution(
           failedExecutionPayloadPool::addFailedExecutionPayload);
       eventChannels.subscribe(ReceivedBlockEventsChannel.class, executionPayloadManager);
+      eventChannels.subscribe(SlotEventsChannel.class, executionPayloadManager);
       this.executionPayloadManager = executionPayloadManager;
     } else {
       executionPayloadManager = ExecutionPayloadManager.NOOP;

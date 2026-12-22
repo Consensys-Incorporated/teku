@@ -50,6 +50,8 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
       Subscribers.create(true);
   private final Subscribers<RequiredBlockRootDroppedSubscriber>
       requiredBlockRootDroppedSubscribers = Subscribers.create(true);
+  private final Subscribers<ItemDroppedSubscriber<T>> itemDroppedSubscribers =
+      Subscribers.create(true);
 
   private final Map<Bytes32, T> pendingItems = new HashMap<>();
   private final NavigableSet<SlotAndRoot> orderedPendingItems =
@@ -347,6 +349,15 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
     requiredBlockRootDroppedSubscribers.subscribe(subscriber);
   }
 
+  /**
+   * Subscribes to the items the pool drops by itself: pruned as too old or finalized, or evicted to
+   * make room for another item. Items removed through {@link #remove} and the other removal methods
+   * aren't reported, as they are handed to the caller.
+   */
+  public void subscribeItemDropped(final ItemDroppedSubscriber<T> subscriber) {
+    itemDroppedSubscribers.subscribe(subscriber);
+  }
+
   @VisibleForTesting
   @Override
   protected synchronized void prune(final UInt64 slotLimit) {
@@ -358,7 +369,7 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
       toRemove.add(pendingItems.get(slotAndRoot.getRoot()));
     }
 
-    toRemove.forEach(this::remove);
+    toRemove.forEach(this::drop);
   }
 
   private SlotAndRoot toSlotAndRoot(final T item) {
@@ -388,8 +399,16 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
     if (toRemove == null) {
       return false;
     }
-    remove(pendingItems.get(toRemove.getRoot()));
+    drop(pendingItems.get(toRemove.getRoot()));
     return true;
+  }
+
+  private void drop(final T item) {
+    if (item == null) {
+      return;
+    }
+    remove(item);
+    itemDroppedSubscribers.forEach(subscriber -> subscriber.onItemDropped(item));
   }
 
   public interface RequiredBlockRootSubscriber {
@@ -398,6 +417,10 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
 
   public interface RequiredBlockRootDroppedSubscriber {
     void onRequiredBlockRootDropped(Bytes32 blockRoot);
+  }
+
+  public interface ItemDroppedSubscriber<T> {
+    void onItemDropped(T item);
   }
 
   private static class SlotAndRoot {

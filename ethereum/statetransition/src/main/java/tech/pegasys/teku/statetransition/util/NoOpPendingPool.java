@@ -84,6 +84,9 @@ public class NoOpPendingPool<T> extends PendingPool<T> {
   public void subscribeRequiredBlockRoot(final RequiredBlockRootSubscriber subscriber) {}
 
   @Override
+  public void subscribeItemDropped(final ItemDroppedSubscriber<T> subscriber) {}
+
+  @Override
   public List<T> getItemsDependingOn(
       final Bytes32 blockRoot, final boolean includeIndirectDependents) {
     return Collections.emptyList();

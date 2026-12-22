@@ -34,6 +34,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.block.ParentExecutionPayloadDependency;
+import tech.pegasys.teku.statetransition.execution.PendingExecutionPayload;
 import tech.pegasys.teku.statetransition.execution.PendingExecutionPayloadBid;
 
 public class PendingPoolTest {
@@ -271,6 +272,57 @@ public class PendingPoolTest {
     // Older block should be dropped when newer block is added
     assertThat(pendingPool.contains(olderBlock)).isFalse();
     assertThat(pendingPool.size()).isEqualTo(maxItems);
+  }
+
+  @Test
+  public void add_shouldReportOldestItemDroppedToMakeRoom() {
+    final List<SignedBeaconBlock> droppedItems = new ArrayList<>();
+    pendingPool.subscribeItemDropped(droppedItems::add);
+    final SignedBeaconBlock olderBlock = dataStructureUtil.randomSignedBeaconBlock(currentSlot);
+    pendingPool.add(olderBlock);
+
+    for (int i = 0; i < maxItems - 1; i++) {
+      pendingPool.add(dataStructureUtil.randomSignedBeaconBlock(currentSlot.plus(1)));
+    }
+    assertThat(droppedItems).isEmpty();
+
+    pendingPool.add(dataStructureUtil.randomSignedBeaconBlock(currentSlot.plus(1)));
+    assertThat(droppedItems).containsExactly(olderBlock);
+  }
+
+  @Test
+  public void prune_shouldReportPrunedItemsDropped() {
+    final List<SignedBeaconBlock> droppedItems = new ArrayList<>();
+    pendingPool.subscribeItemDropped(droppedItems::add);
+    final SignedBeaconBlock olderBlock = dataStructureUtil.randomSignedBeaconBlock(currentSlot);
+    final SignedBeaconBlock newerBlock =
+        dataStructureUtil.randomSignedBeaconBlock(currentSlot.plus(1));
+    pendingPool.add(olderBlock);
+    pendingPool.add(newerBlock);
+
+    pendingPool.prune(currentSlot);
+
+    assertThat(droppedItems).containsExactly(olderBlock);
+    assertThat(pendingPool.contains(newerBlock)).isTrue();
+  }
+
+  @Test
+  public void remove_shouldNotReportItemsDropped() {
+    final List<SignedBeaconBlock> droppedItems = new ArrayList<>();
+    pendingPool.subscribeItemDropped(droppedItems::add);
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(currentSlot);
+    final SignedBeaconBlock matchingBlock = dataStructureUtil.randomSignedBeaconBlock(currentSlot);
+    final SignedBeaconBlock dependentBlock = dataStructureUtil.randomSignedBeaconBlock(currentSlot);
+    pendingPool.add(block);
+    pendingPool.add(matchingBlock);
+    pendingPool.add(dependentBlock);
+
+    pendingPool.remove(block);
+    pendingPool.removeItemsMatching(matchingBlock::equals);
+    pendingPool.removeItemsDependingOn(dependentBlock.getParentRoot());
+
+    assertThat(pendingPool.size()).isZero();
+    assertThat(droppedItems).isEmpty();
   }
 
   @Test
@@ -742,6 +794,44 @@ public class PendingPoolTest {
     List<SignedBeaconBlock> dependentBlocks =
         pendingPool.getItemsDependingOn(commonAncestorRoot, false);
     assertThat(dependentBlocks).containsExactlyInAnyOrderElementsOf(directDescendents);
+  }
+
+  @Test
+  public void createPendingPoolForExecutionPayloads_shouldKeepPreviousCurrentAndNextSlots() {
+    final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
+    final DataStructureUtil gloasDataStructureUtil = new DataStructureUtil(gloasSpec);
+    final UInt64 slot = UInt64.valueOf(10);
+    final PendingPool<PendingExecutionPayload> pendingExecutionPayloadPool =
+        new PoolFactory(metricsSystem).createPendingPoolForExecutionPayloads(gloasSpec);
+    pendingExecutionPayloadPool.onSlot(slot);
+
+    final List<PendingExecutionPayload> kept =
+        List.of(
+            pendingExecutionPayload(gloasDataStructureUtil, slot.minus(1)),
+            pendingExecutionPayload(gloasDataStructureUtil, slot),
+            pendingExecutionPayload(gloasDataStructureUtil, slot.plus(1)));
+    final List<PendingExecutionPayload> ignored =
+        List.of(
+            pendingExecutionPayload(gloasDataStructureUtil, slot.minus(2)),
+            pendingExecutionPayload(gloasDataStructureUtil, slot.plus(2)));
+    kept.forEach(pendingExecutionPayloadPool::add);
+    ignored.forEach(pendingExecutionPayloadPool::add);
+
+    assertThat(kept).allMatch(pendingExecutionPayloadPool::contains);
+    assertThat(ignored).noneMatch(pendingExecutionPayloadPool::contains);
+    final PendingExecutionPayload pendingExecutionPayload = kept.get(1);
+    assertThat(
+            pendingExecutionPayloadPool.getItemsDependingOn(
+                pendingExecutionPayload.executionPayload().getBeaconBlockRoot(), false))
+        .containsExactly(pendingExecutionPayload);
+  }
+
+  private PendingExecutionPayload pendingExecutionPayload(
+      final DataStructureUtil gloasDataStructureUtil, final UInt64 slot) {
+    return new PendingExecutionPayload(
+        gloasDataStructureUtil.randomSignedExecutionPayloadEnvelope(slot.longValue()),
+        UInt64.ZERO,
+        Optional.empty());
   }
 
   @Test
