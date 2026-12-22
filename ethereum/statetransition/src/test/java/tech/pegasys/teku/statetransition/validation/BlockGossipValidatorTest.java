@@ -92,15 +92,7 @@ public class BlockGossipValidatorTest {
     storageSystem = InMemoryStorageSystemBuilder.buildDefault(spec);
     storageSystem.chainUpdater().initializeGenesis(false);
     recentChainData = storageSystem.recentChainData();
-    blockGossipValidator =
-        new BlockGossipValidator(
-            spec,
-            new GossipValidationHelper(
-                spec,
-                storeTimeProvider(recentChainData),
-                recentChainData,
-                storageSystem.getMetricsSystem()),
-            receivedBlockEventsChannelPublisher);
+    blockGossipValidator = createValidator(storageSystem);
   }
 
   @TestTemplate
@@ -112,6 +104,35 @@ public class BlockGossipValidatorTest {
     storageSystem.chainUpdater().setCurrentSlot(nextSlot);
 
     assertResultIsAccept(block, blockGossipValidator.validate(block, true));
+  }
+
+  @TestTemplate
+  void shouldRejectBlockWithAttesterSlashingFromGloas(final SpecContext specContext) {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    // Gossip validation does not run the state transition, so any attester slashing will do
+    final SignedBeaconBlock block =
+        storageSystem
+            .chainBuilder()
+            .generateBlockAtSlot(
+                nextSlot,
+                BlockOptions.create()
+                    .setSkipStateTransition(true)
+                    .addAttesterSlashing(
+                        specContext.getDataStructureUtil().randomAttesterSlashingAtSlot(nextSlot)))
+            .getBlock();
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+
+    if (specContext.getSpecMilestone().isGreaterThanOrEqualTo(SpecMilestone.GLOAS)) {
+      assertThat(blockGossipValidator.validate(block, true))
+          .isCompletedWithValue(
+              InternalValidationResult.reject(AttesterSlashingRejection.BLOCK_REJECTED));
+      verify(receivedBlockEventsChannelPublisher, never()).onBlockValidated(block);
+      final BlockGossipValidator nonRejectingValidator =
+          createValidator(storageSystem, AttesterSlashingRejection.DISABLED);
+      assertResultIsAccept(block, nonRejectingValidator.validate(block, true));
+    } else {
+      assertResultIsAccept(block, blockGossipValidator.validate(block, true));
+    }
   }
 
   @TestTemplate
@@ -158,11 +179,10 @@ public class BlockGossipValidatorTest {
     final StubTimeProvider timeProvider =
         StubTimeProvider.withTimeInMillis(earliestAllowedTimeMillis.decrement());
     final BlockGossipValidator validator =
-        new BlockGossipValidator(
+        createValidator(
             spec,
             new GossipValidationHelper(
-                spec, timeProvider, recentChainData, storageSystem.getMetricsSystem()),
-            receivedBlockEventsChannelPublisher);
+                spec, timeProvider, recentChainData, storageSystem.getMetricsSystem()));
 
     assertThat(validator.validate(block, true))
         .isCompletedWithValueMatching(InternalValidationResult::isSaveForFuture);
@@ -384,17 +404,11 @@ public class BlockGossipValidatorTest {
    */
   private BlockGossipValidator validatorWithoutFinalizedValidators() {
     final GossipValidationHelper gossipValidationHelper =
-        spy(
-            new GossipValidationHelper(
-                spec,
-                storeTimeProvider(recentChainData),
-                recentChainData,
-                storageSystem.getMetricsSystem()));
+        spy(createGossipValidationHelper(storageSystem));
     doReturn(new DataStructureUtil(spec).randomBeaconState(0))
         .when(gossipValidationHelper)
         .getLatestFinalizedState();
-    return new BlockGossipValidator(
-        spec, gossipValidationHelper, mock(ReceivedBlockEventsChannel.class));
+    return createValidator(spec, gossipValidationHelper);
   }
 
   @TestTemplate
@@ -406,14 +420,7 @@ public class BlockGossipValidatorTest {
         InMemoryStorageSystemBuilder.buildDefault(forkTransitionSpec);
     forkTransitionStorageSystem.chainUpdater().initializeGenesis();
     final BlockGossipValidator forkTransitionBlockGossipValidator =
-        new BlockGossipValidator(
-            forkTransitionSpec,
-            new GossipValidationHelper(
-                forkTransitionSpec,
-                storeTimeProvider(forkTransitionStorageSystem.recentChainData()),
-                forkTransitionStorageSystem.recentChainData(),
-                forkTransitionStorageSystem.getMetricsSystem()),
-            mock(ReceivedBlockEventsChannel.class));
+        createValidator(forkTransitionStorageSystem);
 
     final UInt64 firstGloasSlot = forkTransitionSpec.computeStartSlotAtEpoch(ONE);
     final SignedBlockAndState preGloasHead =
@@ -521,15 +528,7 @@ public class BlockGossipValidatorTest {
     final ChainBuilder chainBuilder = ChainBuilder.create(spec);
     final ChainUpdater chainUpdater = new ChainUpdater(localRecentChainData, chainBuilder, spec);
 
-    final BlockGossipValidator blockValidator =
-        new BlockGossipValidator(
-            spec,
-            new GossipValidationHelper(
-                spec,
-                storeTimeProvider(localRecentChainData),
-                localRecentChainData,
-                storageSystem.getMetricsSystem()),
-            receivedBlockEventsChannelPublisher);
+    final BlockGossipValidator blockValidator = createValidator(storageSystem);
     chainUpdater.initializeGenesis();
 
     chainUpdater.updateBestBlock(chainUpdater.advanceChainUntil(1));
@@ -567,15 +566,7 @@ public class BlockGossipValidatorTest {
         .initializeGenesisWithPayload(
             false, specContext.getDataStructureUtil().randomExecutionPayloadHeader());
     recentChainData = storageSystem.recentChainData();
-    blockGossipValidator =
-        new BlockGossipValidator(
-            spec,
-            new GossipValidationHelper(
-                spec,
-                storeTimeProvider(recentChainData),
-                recentChainData,
-                storageSystem.getMetricsSystem()),
-            receivedBlockEventsChannelPublisher);
+    blockGossipValidator = createValidator(storageSystem);
 
     final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
     storageSystem.chainUpdater().setCurrentSlot(nextSlot);
@@ -596,15 +587,7 @@ public class BlockGossipValidatorTest {
         .initializeGenesisWithPayload(
             false, specContext.getDataStructureUtil().randomExecutionPayloadHeader());
     recentChainData = storageSystem.recentChainData();
-    blockGossipValidator =
-        new BlockGossipValidator(
-            spec,
-            new GossipValidationHelper(
-                spec,
-                storeTimeProvider(recentChainData),
-                recentChainData,
-                storageSystem.getMetricsSystem()),
-            receivedBlockEventsChannelPublisher);
+    blockGossipValidator = createValidator(storageSystem);
 
     final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
     storageSystem.chainUpdater().setCurrentSlot(nextSlot);
@@ -650,15 +633,7 @@ public class BlockGossipValidatorTest {
         .initializeGenesisWithPayload(
             false, specContext.getDataStructureUtil().randomExecutionPayloadHeader());
     recentChainData = storageSystem.recentChainData();
-    blockGossipValidator =
-        new BlockGossipValidator(
-            spec,
-            new GossipValidationHelper(
-                spec,
-                storeTimeProvider(recentChainData),
-                recentChainData,
-                storageSystem.getMetricsSystem()),
-            receivedBlockEventsChannelPublisher);
+    blockGossipValidator = createValidator(storageSystem);
 
     final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
     storageSystem.chainUpdater().setCurrentSlot(nextSlot);
@@ -734,19 +709,10 @@ public class BlockGossipValidatorTest {
     final StorageSystem forkTransitionStorageSystem =
         InMemoryStorageSystemBuilder.buildDefault(forkTransitionSpec);
     forkTransitionStorageSystem.chainUpdater().initializeGenesis();
-    final ReceivedBlockEventsChannel forkTransitionReceivedBlockEventsChannelPublisher =
-        mock(ReceivedBlockEventsChannel.class);
     final GossipValidationHelper forkTransitionGossipValidationHelper =
-        new GossipValidationHelper(
-            forkTransitionSpec,
-            storeTimeProvider(forkTransitionStorageSystem.recentChainData()),
-            forkTransitionStorageSystem.recentChainData(),
-            forkTransitionStorageSystem.getMetricsSystem());
+        createGossipValidationHelper(forkTransitionStorageSystem);
     final BlockGossipValidator forkTransitionBlockGossipValidator =
-        new BlockGossipValidator(
-            forkTransitionSpec,
-            forkTransitionGossipValidationHelper,
-            forkTransitionReceivedBlockEventsChannelPublisher);
+        createValidator(forkTransitionSpec, forkTransitionGossipValidationHelper);
 
     final UInt64 firstGloasSlot = forkTransitionSpec.computeStartSlotAtEpoch(ONE);
     final UInt64 preGloasParentSlot = firstGloasSlot.minus(ONE);
@@ -775,7 +741,7 @@ public class BlockGossipValidatorTest {
         .isPresent();
     assertThat(forkTransitionBlockGossipValidator.validate(firstGloasBlock, true))
         .isCompletedWithValueMatching(InternalValidationResult::isAccept);
-    verify(forkTransitionReceivedBlockEventsChannelPublisher).onBlockValidated(firstGloasBlock);
+    verify(receivedBlockEventsChannelPublisher).onBlockValidated(firstGloasBlock);
   }
 
   @TestTemplate
@@ -1104,6 +1070,40 @@ public class BlockGossipValidatorTest {
         Bytes32.ZERO,
         signedBlock.getMessage().getStateRoot(),
         signedBlock.getMessage().getBody());
+  }
+
+  private BlockGossipValidator createValidator(final StorageSystem storageSystem) {
+    return createValidator(storageSystem, AttesterSlashingRejection.ENABLED);
+  }
+
+  private BlockGossipValidator createValidator(
+      final StorageSystem storageSystem,
+      final AttesterSlashingRejection attesterSlashingRejection) {
+    return new BlockGossipValidator(
+        storageSystem.recentChainData().getSpec(),
+        createGossipValidationHelper(storageSystem),
+        receivedBlockEventsChannelPublisher,
+        attesterSlashingRejection);
+  }
+
+  private BlockGossipValidator createValidator(
+      final Spec spec, final GossipValidationHelper gossipValidationHelper) {
+    return new BlockGossipValidator(
+        spec,
+        gossipValidationHelper,
+        receivedBlockEventsChannelPublisher,
+        AttesterSlashingRejection.ENABLED);
+  }
+
+  /** A helper over the storage system's chain, using its store time as the clock. */
+  private static GossipValidationHelper createGossipValidationHelper(
+      final StorageSystem storageSystem) {
+    final RecentChainData recentChainData = storageSystem.recentChainData();
+    return new GossipValidationHelper(
+        recentChainData.getSpec(),
+        storeTimeProvider(recentChainData),
+        recentChainData,
+        storageSystem.getMetricsSystem());
   }
 
   private void assertResultIsAccept(

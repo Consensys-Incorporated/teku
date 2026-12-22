@@ -42,6 +42,7 @@ import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportRe
 import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayloadImportResult;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator;
 import tech.pegasys.teku.statetransition.validation.BlockGossipValidator;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
@@ -220,7 +221,9 @@ public class GossipBeaconBlockTestExecutor implements TestExecutor {
               @Override
               public void onBlockImported(
                   final SignedBeaconBlock block, final boolean executionOptimistic) {}
-            });
+            },
+            // consensus-specs test vectors do not implement EIP-8560
+            AttesterSlashingRejection.DISABLED);
 
     for (final GossipBeaconBlockMetaData.Message message : metaData.getMessages()) {
       // Advance clock to message arrival time

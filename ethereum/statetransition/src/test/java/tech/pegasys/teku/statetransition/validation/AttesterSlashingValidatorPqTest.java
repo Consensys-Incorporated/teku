@@ -158,7 +158,8 @@ class AttesterSlashingValidatorPqTest {
     final RecentChainData recentChainData = mock(RecentChainData.class);
     when(recentChainData.getBestState())
         .thenReturn(Optional.of(SafeFuture.completedFuture(chainBuilder.getGenesis().getState())));
-    return new AttesterSlashingValidator(recentChainData, spec);
+    when(recentChainData.getCurrentSpec()).thenReturn(spec.getGenesisSpec());
+    return new AttesterSlashingValidator(recentChainData, spec, AttesterSlashingRejection.ENABLED);
   }
 
   private static InternalValidationResult validate(

@@ -58,7 +58,10 @@ class BlockGossipValidatorPqTest {
                 storageSystem.getMetricsSystem()));
     blockGossipValidator =
         new BlockGossipValidator(
-            spec, gossipValidationHelper, mock(ReceivedBlockEventsChannel.class));
+            spec,
+            gossipValidationHelper,
+            mock(ReceivedBlockEventsChannel.class),
+            AttesterSlashingRejection.ENABLED);
   }
 
   @Test

@@ -78,6 +78,7 @@ import tech.pegasys.teku.statetransition.attestation.PooledAttestation;
 import tech.pegasys.teku.statetransition.attestation.PooledAttestationWithData;
 import tech.pegasys.teku.statetransition.attestation.utils.RewardBasedAttestationSorter;
 import tech.pegasys.teku.statetransition.attestation.utils.RewardBasedAttestationSorter.PooledAttestationWithRewardInfo;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.AttesterSlashingValidator;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.OperationValidator;
@@ -662,7 +663,12 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
     switch (operation) {
       case ATTESTER_SLASHING -> {
         final AttesterSlashing attesterSlashing = loadAttesterSlashing(testDefinition);
-        final AttesterSlashingValidator validator = new AttesterSlashingValidator(null, spec);
+        final AttesterSlashingValidator validator =
+            new AttesterSlashingValidator(
+                null,
+                spec,
+                // consensus-specs test vectors do not implement EIP-8560
+                AttesterSlashingRejection.DISABLED);
         checkValidationForBlockInclusion(validator, state, attesterSlashing, expectInclusion);
       }
       case PROPOSER_SLASHING -> {

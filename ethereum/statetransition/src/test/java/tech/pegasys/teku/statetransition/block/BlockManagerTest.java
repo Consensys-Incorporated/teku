@@ -123,6 +123,7 @@ import tech.pegasys.teku.statetransition.forkchoice.NoopForkChoiceNotifier;
 import tech.pegasys.teku.statetransition.util.PendingBlockPool;
 import tech.pegasys.teku.statetransition.util.PendingPool;
 import tech.pegasys.teku.statetransition.util.PoolFactory;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator.BroadcastValidationResult;
 import tech.pegasys.teku.statetransition.validation.BlockValidator;
@@ -227,7 +228,8 @@ public class BlockManagerTest {
             localRecentChainData,
             forkChoice,
             WeakSubjectivityFactory.lenientValidator(),
-            executionLayer);
+            executionLayer,
+            AttesterSlashingRejection.ENABLED);
     this.blockManager =
         new BlockManager(
             localRecentChainData,

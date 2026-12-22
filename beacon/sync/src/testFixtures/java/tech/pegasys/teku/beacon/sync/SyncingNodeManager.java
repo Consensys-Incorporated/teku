@@ -78,6 +78,7 @@ import tech.pegasys.teku.statetransition.util.PendingAttestationPool;
 import tech.pegasys.teku.statetransition.util.PendingBlockPool;
 import tech.pegasys.teku.statetransition.util.PendingPool;
 import tech.pegasys.teku.statetransition.util.PoolFactory;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.BlockGossipValidator;
 import tech.pegasys.teku.statetransition.validation.BlockValidator;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
@@ -154,7 +155,8 @@ public class SyncingNodeManager {
         new BlockGossipValidator(
             spec,
             new GossipValidationHelper(spec, timeProvider, recentChainData, metricsSystem),
-            receivedBlockEventsChannelPublisher);
+            receivedBlockEventsChannelPublisher,
+            AttesterSlashingRejection.ENABLED);
     final BlockValidator blockValidator = new BlockValidator(blockGossipValidator);
 
     final PendingBlockPool pendingBlockPool = poolFactory.createPendingBlockPool(spec);
@@ -178,7 +180,8 @@ public class SyncingNodeManager {
             recentChainData,
             forkChoice,
             WeakSubjectivityFactory.lenientValidator(),
-            new ExecutionLayerChannelStub(spec, false));
+            new ExecutionLayerChannelStub(spec, false),
+            AttesterSlashingRejection.ENABLED);
     final BlockEventsListenerRouter blockEventsListenerRouter =
         new BlockEventsListenerRouter(
             BlockBlobSidecarsTrackersPool.NOOP,
