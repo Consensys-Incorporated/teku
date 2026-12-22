@@ -292,7 +292,7 @@ public class MiscHelpers {
   }
 
   /** ATTESTATION_SUBNET_COUNT: the number of attestation subnets. */
-  protected int getAttestationSubnetCount() {
+  public int getAttestationSubnetCount() {
     return specConfig.getNetworkingConfig().getAttestationSubnetCount();
   }
 

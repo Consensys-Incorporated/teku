@@ -28,11 +28,16 @@ import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networks.Eth2NetworkConfiguration;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.DisabledOperationPool;
+import tech.pegasys.teku.statetransition.attestation.MilestoneAttestationPool;
+import tech.pegasys.teku.statetransition.block.BlockImporter;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.statetransition.validation.ValidationResultCode;
 import tech.pegasys.teku.storage.api.StorageUpdateChannel;
@@ -127,6 +132,18 @@ class BeaconChainControllerPqTest {
 
     assertThat(controller.depositProvider).isNotNull();
     verify(eventChannels, never()).subscribe(any(), any());
+  }
+
+  @Test
+  void switchesTheAttestationPoolAtAnUpgradeToIzar() {
+    controller.spec =
+        TestSpecFactory.create(
+            SpecMilestone.IZAR, Eth2Network.MINIMAL, builder -> builder.izarForkEpoch(UInt64.ONE));
+    controller.blockImporter = mock(BlockImporter.class);
+
+    controller.initAggregatingAttestationPool();
+
+    assertThat(controller.aggregatingAttestationPool).isInstanceOf(MilestoneAttestationPool.class);
   }
 
   private static void assertRejected(final SafeFuture<InternalValidationResult> result) {

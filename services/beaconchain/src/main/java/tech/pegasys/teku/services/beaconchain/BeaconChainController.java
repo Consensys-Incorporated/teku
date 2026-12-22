@@ -167,6 +167,7 @@ import tech.pegasys.teku.statetransition.SimpleOperationPool;
 import tech.pegasys.teku.statetransition.attestation.AggregatingAttestationPool;
 import tech.pegasys.teku.statetransition.attestation.AggregatingAttestationPoolV2;
 import tech.pegasys.teku.statetransition.attestation.AttestationManager;
+import tech.pegasys.teku.statetransition.attestation.MilestoneAttestationPool;
 import tech.pegasys.teku.statetransition.attestation.SingleAttestationPoolPq;
 import tech.pegasys.teku.statetransition.attestation.utils.AggregatingAttestationPoolProfiler;
 import tech.pegasys.teku.statetransition.attestation.utils.AggregatingAttestationPoolProfilerCSV;
@@ -754,7 +755,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
         .thenCompose(__ -> timerService.start());
   }
 
-  /** A network that starts with PQ at genesis: IZAR_FORK_EPOCH other than 0 is refused (M1). */
+  /** Izar at genesis: the network has no milestone before PQ. */
   protected boolean isPqNetwork() {
     return spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR);
   }
@@ -2507,18 +2508,19 @@ public class BeaconChainController extends Service implements BeaconChainControl
             ? new AggregatingAttestationPoolProfilerCSV(debugDataDirectory)
             : AggregatingAttestationPoolProfiler.NOOP;
 
-    aggregatingAttestationPool =
-        isPqNetwork()
-            ? createSingleAttestationPoolPq()
-            : new AggregatingAttestationPoolV2(
-                spec,
-                recentChainData,
-                metricsSystem,
-                DEFAULT_MAXIMUM_ATTESTATION_COUNT,
-                profiler,
-                eth2NetworkConfiguration.getAggregatingAttestationPoolV2BlockAggregationTimeLimit(),
-                eth2NetworkConfiguration
-                    .getAggregatingAttestationPoolV2TotalBlockAggregationTimeLimit());
+    if (isPqNetwork()) {
+      aggregatingAttestationPool = createSingleAttestationPoolPq(metricsSystem);
+    } else if (spec.isMilestoneSupported(SpecMilestone.IZAR)) {
+      aggregatingAttestationPool =
+          new MilestoneAttestationPool(
+              spec,
+              recentChainData,
+              metricsSystem,
+              poolMetricsSystem -> createAggregatingAttestationPoolV2(poolMetricsSystem, profiler),
+              this::createSingleAttestationPoolPq);
+    } else {
+      aggregatingAttestationPool = createAggregatingAttestationPoolV2(metricsSystem, profiler);
+    }
 
     eventChannels.subscribe(SlotEventsChannel.class, aggregatingAttestationPool);
     blockImporter.subscribeToVerifiedBlockAttestations(
@@ -2530,10 +2532,26 @@ public class BeaconChainController extends Service implements BeaconChainControl
    * attestations instead. Every attester of two epochs fits, and as many again for votes on other
    * data.
    */
-  private SingleAttestationPoolPq createSingleAttestationPoolPq() {
+  private SingleAttestationPoolPq createSingleAttestationPoolPq(
+      final MetricsSystem poolMetricsSystem) {
     final int attestingSetLimit =
-        SpecConfigPq.required(spec.getGenesisSpec().getConfig()).getAttestingSetLimit();
-    return new SingleAttestationPoolPq(spec, recentChainData, metricsSystem, 4 * attestingSetLimit);
+        SpecConfigPq.required(spec.forMilestone(SpecMilestone.IZAR).getConfig())
+            .getAttestingSetLimit();
+    return new SingleAttestationPoolPq(
+        spec, recentChainData, poolMetricsSystem, 4 * attestingSetLimit);
+  }
+
+  private AggregatingAttestationPoolV2 createAggregatingAttestationPoolV2(
+      final MetricsSystem poolMetricsSystem, final AggregatingAttestationPoolProfiler profiler) {
+    final Eth2NetworkConfiguration eth2NetworkConfiguration = beaconConfig.eth2NetworkConfig();
+    return new AggregatingAttestationPoolV2(
+        spec,
+        recentChainData,
+        poolMetricsSystem,
+        DEFAULT_MAXIMUM_ATTESTATION_COUNT,
+        profiler,
+        eth2NetworkConfiguration.getAggregatingAttestationPoolV2BlockAggregationTimeLimit(),
+        eth2NetworkConfiguration.getAggregatingAttestationPoolV2TotalBlockAggregationTimeLimit());
   }
 
   public void initRestAPI() {

@@ -201,7 +201,7 @@ public class MiscHelpersPq extends MiscHelpersGloas {
 
   /** ATTESTATION_SUBNET_COUNT_IZAR (compute_subscribed_subnet) */
   @Override
-  protected int getAttestationSubnetCount() {
+  public int getAttestationSubnetCount() {
     return specConfigPq.getAttestationSubnetCountIzar();
   }
 

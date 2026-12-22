@@ -150,12 +150,14 @@ public class AttestationTopicSubscriber implements SlotEventsChannel {
   public synchronized void onSlot(final UInt64 slot) {
     currentSlot.set(slot);
     boolean shouldUpdateENR = false;
+    // Izar has fewer subnets than the milestone before it
+    final int subnetCount = spec.atSlot(slot).miscHelpers().getAttestationSubnetCount();
 
     final Iterator<Int2ObjectMap.Entry<UInt64>> iterator =
         subnetIdToUnsubscribeSlot.int2ObjectEntrySet().iterator();
     while (iterator.hasNext()) {
       final Int2ObjectMap.Entry<UInt64> entry = iterator.next();
-      if (entry.getValue().compareTo(slot) < 0) {
+      if (entry.getValue().compareTo(slot) < 0 || entry.getIntKey() >= subnetCount) {
         final int subnetId = entry.getIntKey();
         LOG.trace("Unsubscribing from subnet {}", subnetId);
         eth2P2PNetwork.unsubscribeFromAttestationSubnetId(subnetId);

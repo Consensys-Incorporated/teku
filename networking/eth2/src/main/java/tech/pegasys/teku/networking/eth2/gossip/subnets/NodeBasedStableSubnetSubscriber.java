@@ -58,6 +58,9 @@ public class NodeBasedStableSubnetSubscriber implements StableSubnetSubscriber {
       }
       iterator.remove();
     }
+    // Izar has fewer subnets than the milestone before it
+    final int subnetCount = spec.atSlot(slot).miscHelpers().getAttestationSubnetCount();
+    subnetSubscriptions.removeIf(subscription -> subscription.subnetId() >= subnetCount);
 
     // Adjust the number of subscriptions
     // If there are new subscriptions, pass the new subscription set to BeaconNode

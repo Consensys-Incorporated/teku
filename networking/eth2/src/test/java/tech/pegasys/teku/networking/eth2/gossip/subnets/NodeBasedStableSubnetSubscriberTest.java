@@ -18,6 +18,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.intThat;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -32,10 +33,12 @@ import tech.pegasys.teku.infrastructure.metrics.SettableLabelledGauge;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.Eth2P2PNetwork;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.validator.SubnetSubscription;
 import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
+import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 public class NodeBasedStableSubnetSubscriberTest {
@@ -55,6 +58,32 @@ public class NodeBasedStableSubnetSubscriberTest {
     subscriber.onSlot(UInt64.ZERO);
     verify(network, times(spec.getNetworkingConfig().getSubnetsPerNode()))
         .subscribeToAttestationSubnetId(intThat(i -> i >= 0 && i < attestationSubnetCount));
+  }
+
+  @Test
+  void shouldMoveToTheOneIzarSubnetAtTheUpgrade() {
+    final Spec izarSpec =
+        TestSpecFactory.create(
+            SpecMilestone.IZAR, Eth2Network.MINIMAL, builder -> builder.izarForkEpoch(UInt64.ONE));
+    final AttestationTopicSubscriber topicSubscriber =
+        new AttestationTopicSubscriber(izarSpec, network, mock(SettableLabelledGauge.class));
+    final NodeBasedStableSubnetSubscriber subscriber =
+        new NodeBasedStableSubnetSubscriber(
+            topicSubscriber, izarSpec, dataStructureUtil.randomUInt256());
+    topicSubscriber.onSlot(UInt64.ZERO);
+    subscriber.onSlot(UInt64.ZERO);
+    final ArgumentCaptor<Integer> hezeSubnets = ArgumentCaptor.forClass(Integer.class);
+    verify(network, times(izarSpec.getNetworkingConfig().getSubnetsPerNode()))
+        .subscribeToAttestationSubnetId(hezeSubnets.capture());
+
+    final UInt64 izarSlot = izarSpec.computeStartSlotAtEpoch(UInt64.ONE);
+    subscriber.onSlot(izarSlot);
+    topicSubscriber.onSlot(izarSlot);
+
+    verify(network, atLeastOnce()).subscribeToAttestationSubnetId(0);
+    hezeSubnets.getAllValues().stream()
+        .filter(subnetId -> subnetId != 0)
+        .forEach(subnetId -> verify(network).unsubscribeFromAttestationSubnetId(subnetId));
   }
 
   @Test
