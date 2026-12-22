@@ -19,21 +19,28 @@ import static tech.pegasys.teku.infrastructure.ssz.SszDataAssert.assertThatSszDa
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.collect.ImmutableMap;
 import java.nio.file.Files;
+import java.util.Map;
 import java.util.Optional;
 import org.assertj.core.api.Assertions;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
+import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.reference.TestDataUtils;
 import tech.pegasys.teku.reference.TestExecutor;
+import tech.pegasys.teku.reference.pq.PqVectors;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecFactory;
 import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.cache.IndexedAttestationCache;
 import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.config.SpecConfigAndParent;
 import tech.pegasys.teku.spec.config.SpecConfigLoader;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
+import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.EpochProcessingException;
+import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.SlotProcessingException;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.StateTransitionException;
 
 public class TransitionTestExecutor implements TestExecutor {
@@ -48,7 +55,10 @@ public class TransitionTestExecutor implements TestExecutor {
   }
 
   private void processUpgrade(final TestDefinition testDefinition, final MetaData metadata) {
-    final SpecMilestone milestone = SpecMilestone.forName(metadata.postFork);
+    // The PQ vectors' fork is Teku's Izar
+    final boolean pq = PqVectors.isPq(testDefinition);
+    final SpecMilestone milestone =
+        pq ? SpecMilestone.IZAR : SpecMilestone.forName(metadata.postFork);
     final UInt64 forkEpoch = UInt64.valueOf(metadata.forkEpoch);
     final SpecConfigAndParent<? extends SpecConfig> config =
         SpecConfigLoader.loadConfig(
@@ -103,6 +113,18 @@ public class TransitionTestExecutor implements TestExecutor {
                         .fuluForkEpoch(UInt64.ZERO)
                         .gloasForkEpoch(UInt64.ZERO)
                         .hezeForkEpoch(forkEpoch);
+                case IZAR ->
+                    builder
+                        .altairForkEpoch(UInt64.ZERO)
+                        .bellatrixForkEpoch(UInt64.ZERO)
+                        .capellaForkEpoch(UInt64.ZERO)
+                        .denebForkEpoch(UInt64.ZERO)
+                        .electraForkEpoch(UInt64.ZERO)
+                        .fuluForkEpoch(UInt64.ZERO)
+                        .gloasForkEpoch(UInt64.ZERO)
+                        .hezeForkEpoch(UInt64.ZERO)
+                        .izarForkEpoch(forkEpoch)
+                        .izarForkVersion(PqVectors.pqForkVersion(testDefinition));
                 default ->
                     throw new IllegalStateException(
                         "Unhandled fork transition for test "
@@ -110,7 +132,8 @@ public class TransitionTestExecutor implements TestExecutor {
                             + ": "
                             + milestone);
               }
-            });
+            },
+            pq ? PqVectors.constantOverrides(testDefinition) : Map.of());
     final Spec spec = SpecFactory.create(config);
     final BeaconState preState =
         TestDataUtils.loadSsz(testDefinition, "pre.ssz_snappy", spec::deserializeBeaconState);
@@ -120,22 +143,27 @@ public class TransitionTestExecutor implements TestExecutor {
     final BLSSignatureVerifier signatureVerifier =
         metadata.blsSetting == 2 ? BLSSignatureVerifier.NOOP : BLSSignatureVerifier.SIMPLE;
 
+    final UInt64 forkSlot = spec.computeStartSlotAtEpoch(forkEpoch);
     BeaconState result = preState;
     for (int i = 0; i < metadata.blocksCount; i++) {
       final SignedBeaconBlock block =
           TestDataUtils.loadSsz(
               testDefinition, "blocks_" + i + ".ssz_snappy", spec::deserializeSignedBeaconBlock);
+      if (pq
+          && result.getSlot().isLessThan(forkSlot)
+          && block.getSlot().isGreaterThanOrEqualTo(forkSlot)) {
+        result = upgradeAsVectors(testDefinition, spec, result, forkSlot);
+      }
 
       if (!expectValid && i == metadata.blocksCount - 1) {
         final BeaconState finalPreState = result;
-        assertThatThrownBy(
-                () -> spec.processBlock(finalPreState, block, signatureVerifier, Optional.empty()))
+        assertThatThrownBy(() -> processBlock(spec, finalPreState, block, signatureVerifier))
             .isInstanceOf(StateTransitionException.class);
         return;
       }
 
       try {
-        result = spec.processBlock(result, block, signatureVerifier, Optional.empty());
+        result = processBlock(spec, result, block, signatureVerifier);
       } catch (final StateTransitionException e) {
         Assertions.fail(
             "Failed to process block " + i + " at slot " + block.getSlot() + ": " + e.getMessage(),
@@ -145,6 +173,48 @@ public class TransitionTestExecutor implements TestExecutor {
     final BeaconState postState =
         TestDataUtils.loadSsz(testDefinition, "post.ssz_snappy", spec::deserializeBeaconState);
     assertThatSszData(result).isEqualByGettersTo(postState);
+  }
+
+  private static BeaconState processBlock(
+      final Spec spec,
+      final BeaconState state,
+      final SignedBeaconBlock block,
+      final BLSSignatureVerifier signatureVerifier)
+      throws StateTransitionException {
+    if (state.getSlot().isLessThan(block.getSlot())) {
+      return spec.processBlock(state, block, signatureVerifier, Optional.empty());
+    }
+    // Already at the block's slot, the first slot of the PQ vectors' fork
+    return spec.getBlockProcessor(block.getSlot())
+        .processAndValidateBlock(
+            block, state, IndexedAttestationCache.NOOP, signatureVerifier, Optional.empty());
+  }
+
+  /**
+   * The PQ vectors upgrade to their Izar and then to their PQ, so the version before PQ's is
+   * Izar's, and their state roots commit to it. Teku's Izar is both, as in consensus-specs PR 6044:
+   * the version before it is Heze's. So the upgraded state takes the vectors' previous version.
+   */
+  private static BeaconState upgradeAsVectors(
+      final TestDefinition testDefinition,
+      final Spec spec,
+      final BeaconState state,
+      final UInt64 forkSlot) {
+    final Bytes4 izarForkVersion =
+        SpecConfigLoader.loadConfig(testDefinition.getConfigName())
+            .specConfig()
+            .getIzarForkVersion();
+    try {
+      return spec.processSlots(state, forkSlot)
+          .updated(
+              upgraded -> {
+                final Fork fork = upgraded.getFork();
+                upgraded.setFork(
+                    new Fork(izarForkVersion, fork.getCurrentVersion(), fork.getEpoch()));
+              });
+    } catch (final SlotProcessingException | EpochProcessingException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   @SuppressWarnings({"unused", "UnusedVariable"})

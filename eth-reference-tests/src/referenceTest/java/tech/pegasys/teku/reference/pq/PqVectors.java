@@ -38,6 +38,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,12 +48,16 @@ import org.opentest4j.TestAbortedException;
 import tech.pegasys.teku.ethtests.TestFork;
 import tech.pegasys.teku.ethtests.finder.ReferenceTestRoot;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
+import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.reference.TestExecutor;
+import tech.pegasys.teku.reference.altair.fork.ForkUpgradeTestExecutor;
+import tech.pegasys.teku.reference.altair.fork.TransitionTestExecutor;
 import tech.pegasys.teku.reference.common.epoch_processing.EpochOperation;
 import tech.pegasys.teku.reference.common.operations.OperationsTestExecutor;
 import tech.pegasys.teku.reference.fulu.networking.NetworkingTests;
 import tech.pegasys.teku.reference.phase0.forkchoice.ForkChoiceTestExecutor;
 import tech.pegasys.teku.reference.phase0.ssz_static.SszTestExecutor;
+import tech.pegasys.teku.spec.config.YamlConfigReader;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
@@ -249,6 +254,8 @@ public class PqVectors {
           .put("rewards/inactivity_scores", new RewardsTestExecutorPq())
           .put("fork_choice/payload_boost", new ForkChoiceTestExecutor())
           .put("xmss/verify", new XmssVerifyTestExecutor())
+          .putAll(ForkUpgradeTestExecutor.FORK_UPGRADE_TEST_TYPES)
+          .putAll(TransitionTestExecutor.TRANSITION_TEST_TYPES)
           .putAll(NetworkingTests.NETWORKING_TEST_TYPES)
           .build();
 
@@ -288,6 +295,32 @@ public class PqVectors {
 
   public static boolean isPq(final TestDefinition testDefinition) {
     return testDefinition.getFork().equals(TestFork.PQ);
+  }
+
+  /**
+   * The constants that a vector's {@code config.yaml} sets, without the fork epochs and versions: a
+   * transition test schedules its forks itself.
+   */
+  public static Map<String, Object> constantOverrides(final TestDefinition testDefinition) {
+    final Path config = testDefinition.getTestDirectory().resolve("config.yaml");
+    if (!Files.exists(config)) {
+      return Map.of();
+    }
+    try (InputStream in = Files.newInputStream(config)) {
+      final Map<String, Object> overrides = new HashMap<>(new YamlConfigReader().readValues(in));
+      overrides
+          .keySet()
+          .removeIf(key -> key.endsWith("_FORK_EPOCH") || key.endsWith("_FORK_VERSION"));
+      return overrides;
+    } catch (final IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /** PQ_FORK_VERSION of the pin's configs, which vectors without a config of their own use. */
+  public static Bytes4 pqForkVersion(final TestDefinition testDefinition) {
+    return Bytes4.fromHexString(
+        testDefinition.getConfigName().equals("minimal") ? "0xef000001" : "0xef000000");
   }
 
   /**

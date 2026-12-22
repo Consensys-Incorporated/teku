@@ -510,18 +510,21 @@ class Eth2NetworkOptionsTest extends AbstractBeaconNodeCommandTest {
   }
 
   @Test
-  void shouldRefuseAPqForkAfterGenesis() {
-    assertThatThrownBy(
-            () ->
-                getTekuConfigurationFromArguments(
-                    "--Xnetwork-heze-fork-epoch",
-                    "0",
-                    "--Xnetwork-izar-fork-epoch",
-                    "1",
-                    "--ee-endpoint",
-                    "someEndpoint"))
-        .isInstanceOf(AssertionError.class)
-        .hasMessageContaining("PQ can only start at genesis");
+  void shouldAcceptAPqForkAfterGenesis() {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments(
+            "--Xnetwork-heze-fork-epoch",
+            "0",
+            "--Xnetwork-izar-fork-epoch",
+            "1",
+            "--ee-endpoint",
+            "someEndpoint");
+    final Spec spec = config.eth2NetworkConfiguration().getSpec();
+
+    assertThat(spec.getForkSchedule().getSpecMilestoneAtEpoch(UInt64.ZERO))
+        .isEqualTo(SpecMilestone.HEZE);
+    assertThat(spec.getForkSchedule().getSpecMilestoneAtEpoch(UInt64.ONE))
+        .isEqualTo(SpecMilestone.IZAR);
   }
 
   @Test

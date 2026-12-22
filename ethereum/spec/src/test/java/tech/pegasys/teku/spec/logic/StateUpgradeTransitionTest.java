@@ -113,8 +113,8 @@ public class StateUpgradeTransitionTest {
             afterBeaconStateClass = BeaconStateGloas.class;
             yield TestSpecFactory.createMinimalWithHezeForkEpoch(milestoneTransitionEpoch);
           }
-          // PqSpecTest checks that the upgrade refuses
-          case IZAR -> throw new IllegalArgumentException("PQ starts at genesis only");
+          // Without PQ registrations the upgrade exits every validator: see PqStateUpgradeTest
+          case IZAR -> throw new IllegalArgumentException("Izar needs PQ registrations");
         };
 
     genesis = createGenesis(spec);

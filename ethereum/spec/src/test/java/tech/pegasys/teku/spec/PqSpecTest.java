@@ -14,7 +14,6 @@
 package tech.pegasys.teku.spec;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -22,14 +21,12 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.config.SpecConfigAndParent;
 import tech.pegasys.teku.spec.config.SpecConfigLoader;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.versions.pq.block.BlockProcessorPq;
 import tech.pegasys.teku.spec.logic.versions.pq.execution.ExecutionRequestsProcessorPq;
 import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.EpochProcessorPq;
 import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
 import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
-import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 class PqSpecTest {
 
@@ -82,22 +79,5 @@ class PqSpecTest {
     assertThat(pq.getExecutionRequestsProcessor())
         .containsInstanceOf(ExecutionRequestsProcessorPq.class);
     assertThat(pq.getAttestationUtil()).isInstanceOf(AttestationUtilPq.class);
-  }
-
-  @Test
-  void pqStartsAtGenesisOnly() {
-    final Spec spec = TestSpecFactory.createMinimalWithIzarForkEpoch(UInt64.ONE);
-    assertThat(spec.getGenesisSpec().getMilestone()).isEqualTo(SpecMilestone.HEZE);
-    final BeaconState hezeState =
-        new DataStructureUtil(spec).randomBeaconState(spec.computeStartSlotAtEpoch(UInt64.ONE));
-
-    assertThatThrownBy(
-            () ->
-                spec.forMilestone(SpecMilestone.IZAR)
-                    .getStateUpgrade()
-                    .orElseThrow()
-                    .upgrade(hezeState))
-        .isInstanceOf(UnsupportedOperationException.class)
-        .hasMessageContaining("PQ starts at genesis only");
   }
 }

@@ -233,7 +233,8 @@ public class SpecLogicPq extends AbstractSpecLogic {
         new ExecutionPayloadProposalUtil(schemaDefinitions);
 
     // State upgrade
-    final PqStateUpgrade stateUpgrade = new PqStateUpgrade();
+    final PqStateUpgrade stateUpgrade =
+        new PqStateUpgrade(config, schemaDefinitions, miscHelpers, beaconStateAccessors);
 
     // Data column sidecar util
     final DataColumnSidecarUtil dataColumnSidecarUtil = new DataColumnSidecarUtilGloas(miscHelpers);
