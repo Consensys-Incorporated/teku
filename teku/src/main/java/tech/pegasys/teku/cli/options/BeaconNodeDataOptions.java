@@ -262,6 +262,20 @@ public class BeaconNodeDataOptions extends ValidatorClientDataOptions {
   private boolean prunedSlotCompactionEnabled = DEFAULT_PRUNED_SLOT_COMPACTION_ENABLED;
 
   @CommandLine.Option(
+      names = {"--Xdata-storage-state-diffs"},
+      hidden = true,
+      paramLabel = "<BOOLEAN>",
+      showDefaultValue = Visibility.ALWAYS,
+      description =
+          "Store hot states and the latest finalized state as a DAG of state diffs. "
+              + "Requires a V6 database (rocksdb or leveldb2) and is not supported in ARCHIVE "
+              + "data storage mode yet. Once enabled, the database keeps using state diffs even "
+              + "when this option is removed.",
+      fallbackValue = "true",
+      arity = "0..1")
+  private boolean stateDiffsEnabled = false;
+
+  @CommandLine.Option(
       names = {"--force-clear-db"},
       paramLabel = "<BOOLEAN>",
       showDefaultValue = Visibility.ALWAYS,
@@ -304,6 +318,7 @@ public class BeaconNodeDataOptions extends ValidatorClientDataOptions {
                 .forceClearDb(forceClearDb)
                 .rocksdbBlobDbEnabled(rocksdbBlobDbEnabled)
                 .prunedSlotCompactionEnabled(prunedSlotCompactionEnabled)
+                .stateDiffsEnabled(stateDiffsEnabled)
                 .pruningWarnTimeout(Duration.ofSeconds(pruningWarnTimeoutSeconds)));
     builder.sync(
         b ->

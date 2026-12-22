@@ -827,7 +827,7 @@ public class StateDiffDag {
       final MetaReader reader, final Bytes32 blockRoot, final Predicate<ChainLink> isLast) {
     final Optional<StateDiffNodeMeta> head = reader.getMeta(blockRoot);
     if (head.isEmpty()) {
-      return List.of();
+      return new ArrayList<>();
     }
     final List<ChainLink> chain = new ArrayList<>();
     ChainLink link = new ChainLink(blockRoot, head.get());

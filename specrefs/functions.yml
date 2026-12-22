@@ -1868,13 +1868,14 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/util/BeaconStateUtil.java
       search: public int computeSubnetForAttestation(
   spec: |
-    <spec fn="compute_subnet_for_attestation" fork="phase0" hash="f68bbbac">
+    <spec fn="compute_subnet_for_attestation" fork="phase0" hash="c20c1471">
     def compute_subnet_for_attestation(
-        committees_per_slot: Uint64, slot: Slot, committee_index: CommitteeIndex
+        committees_per_slot: Uint64,
+        slot: Slot,
+        committee_index: CommitteeIndex,
     ) -> SubnetID:
         """
-        Compute the correct subnet for an attestation for Phase 0.
-        Note, this mimics expected future behavior where attestations will be mapped to their shard subnet.
+        Compute the correct subnet for an attestation.
         """
         slots_since_epoch_start = Uint64(slot % SLOTS_PER_EPOCH)
         committees_since_epoch_start = committees_per_slot * slots_since_epoch_start
@@ -2346,6 +2347,44 @@
         if len(pubkeys) == 0 and signature == G2_POINT_AT_INFINITY:
             return True
         return bls.FastAggregateVerify(pubkeys, message, signature)
+    </spec>
+
+- name: execution_payload_envelope_matches_block#gloas
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/execution/ExecutionPayloadVerifierGloas.java
+      search: private void verifyEnvelope(
+    - file: beacon/sync/src/main/java/tech/pegasys/teku/beacon/sync/historical/HistoricalBatchFetcher.java
+      search: void validateExecutionPayloadEnvelope(
+  spec: |
+    <spec fn="execution_payload_envelope_matches_block" fork="gloas" hash="4efbb837">
+    def execution_payload_envelope_matches_block(
+        envelope: ExecutionPayloadEnvelope,
+        beacon_block_root: Root,
+        slot: Slot,
+        parent_beacon_block_root: Root,
+        parent_block_hash: Hash32,
+        bid: ExecutionPayloadBid,
+    ) -> bool:
+        if envelope.builder_index != bid.builder_index:
+            return False
+        if envelope.payload.gas_limit != bid.gas_limit:
+            return False
+        if envelope.payload.slot_number != slot:
+            return False
+        if envelope.beacon_block_root != beacon_block_root:
+            return False
+        if envelope.parent_beacon_block_root != parent_beacon_block_root:
+            return False
+        if envelope.payload.prev_randao != bid.prev_randao:
+            return False
+        if envelope.payload.block_hash != bid.block_hash:
+            return False
+        if envelope.payload.parent_hash != parent_block_hash:
+            return False
+        if hash_tree_root(envelope.execution_requests) != bid.execution_requests_root:
+            return False
+
+        return True
     </spec>
 
 - name: filter_node_tree#phase0
@@ -3522,6 +3561,16 @@
         return Checkpoint(epoch=epoch, root=get_checkpoint_block(store, block_root, epoch))
     </spec>
 
+- name: get_checkpoint_state#phase0
+  sources:
+    - file: storage/src/main/java/tech/pegasys/teku/storage/store/Store.java
+      search: public SafeFuture<Optional<BeaconState>> retrieveCheckpointState(final Checkpoint checkpoint) {
+  spec: |
+    <spec fn="get_checkpoint_state" fork="phase0" hash="42add5e2">
+    def get_checkpoint_state(store: Store, checkpoint: Checkpoint) -> BeaconState:
+        return store.checkpoint_states[checkpoint]
+    </spec>
+
 - name: get_committee_assignment#phase0
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/util/ValidatorsUtil.java
@@ -3681,10 +3730,10 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/forkchoice/fastconfirmation/FastConfirmationStateLoader.java
       search: store.retrieveCheckpointState(fcrStore.currentEpochObservedJustifiedCheckpoint())
   spec: |
-    <spec fn="get_current_balance_source" fork="phase0" hash="75c0851b">
+    <spec fn="get_current_balance_source" fork="phase0" hash="7689ad86">
     def get_current_balance_source(fcr_store: FastConfirmationStore) -> BeaconState:
         store = fcr_store.store
-        return store.checkpoint_states[fcr_store.current_epoch_observed_justified_checkpoint]
+        return get_checkpoint_state(store, fcr_store.current_epoch_observed_justified_checkpoint)
     </spec>
 
 - name: get_current_epoch#phase0
@@ -5584,10 +5633,10 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/forkchoice/fastconfirmation/FastConfirmationStateLoader.java
       search: store.retrieveCheckpointState(fcrStore.previousEpochObservedJustifiedCheckpoint())
   spec: |
-    <spec fn="get_previous_balance_source" fork="phase0" hash="18421690">
+    <spec fn="get_previous_balance_source" fork="phase0" hash="aea09505">
     def get_previous_balance_source(fcr_store: FastConfirmationStore) -> BeaconState:
         store = fcr_store.store
-        return store.checkpoint_states[fcr_store.previous_epoch_observed_justified_checkpoint]
+        return get_checkpoint_state(store, fcr_store.previous_epoch_observed_justified_checkpoint)
     </spec>
 
 - name: get_previous_epoch#phase0
@@ -5815,9 +5864,9 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/helpers/BeaconStateAccessors.java
       search: public UInt64 getProposerBoostAmount(
   spec: |
-    <spec fn="get_proposer_score" fork="phase0" hash="2c8d8a27">
+    <spec fn="get_proposer_score" fork="phase0" hash="af6ce7f8">
     def get_proposer_score(store: Store) -> Gwei:
-        justified_checkpoint_state = store.checkpoint_states[store.justified_checkpoint]
+        justified_checkpoint_state = get_checkpoint_state(store, store.justified_checkpoint)
         return compute_proposer_score(justified_checkpoint_state)
     </spec>
 
@@ -6706,9 +6755,9 @@
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ForkChoiceStrategy.java
       search: public Optional<UInt64> getWeight(
   spec: |
-    <spec fn="get_weight" fork="phase0" hash="fc6b8e1a">
+    <spec fn="get_weight" fork="phase0" hash="493d3b8c">
     def get_weight(store: Store, node: ForkChoiceNode) -> Gwei:
-        state = store.checkpoint_states[store.justified_checkpoint]
+        state = get_checkpoint_state(store, store.justified_checkpoint)
         attestation_score = get_attestation_score(store, node, state)
         if store.proposer_boost_root == Root():
             # Return only attestation score if ``proposer_boost_root`` is not set
@@ -6731,13 +6780,13 @@
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ForkChoiceModelGloas.java
       search: private UInt64 effectiveWeight(
   spec: |
-    <spec fn="get_weight" fork="gloas" hash="ab3e64d6">
+    <spec fn="get_weight" fork="gloas" hash="5f66fd30">
     def get_weight(store: Store, node: ForkChoiceNode) -> Gwei:
         # [New in Gloas:EIP7732]
         if is_previous_slot_payload_decision(store, node):
             return Gwei(0)
 
-        state = store.checkpoint_states[store.justified_checkpoint]
+        state = get_checkpoint_state(store, store.justified_checkpoint)
         attestation_score = get_attestation_score(store, node, state)
         # [Modified in Gloas:EIP7732]
         if not should_apply_proposer_boost(store):
@@ -7764,10 +7813,10 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/util/ForkChoiceUtil.java
       search: public boolean isHeadWeak(
   spec: |
-    <spec fn="is_head_weak" fork="phase0" hash="99cf8799">
+    <spec fn="is_head_weak" fork="phase0" hash="ef8b24f9">
     def is_head_weak(store: Store, head_root: Root) -> bool:
         # Calculate weight threshold for weak head
-        justified_state = store.checkpoint_states[store.justified_checkpoint]
+        justified_state = get_checkpoint_state(store, store.justified_checkpoint)
         reorg_threshold = calculate_committee_fraction(justified_state, REORG_HEAD_WEIGHT_THRESHOLD)
 
         # Compute head weight including equivocations
@@ -7794,10 +7843,10 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/util/ForkChoiceUtilGloas.java
       search: public boolean isHeadWeak(
   spec: |
-    <spec fn="is_head_weak" fork="gloas" hash="a98e1174">
+    <spec fn="is_head_weak" fork="gloas" hash="a70f6ddf">
     def is_head_weak(store: Store, head_root: Root) -> bool:
         # Calculate weight threshold for weak head
-        justified_state = store.checkpoint_states[store.justified_checkpoint]
+        justified_state = get_checkpoint_state(store, store.justified_checkpoint)
         reorg_threshold = calculate_committee_fraction(justified_state, REORG_HEAD_WEIGHT_THRESHOLD)
 
         # Compute head weight including equivocations
@@ -7951,6 +8000,25 @@
         return False
     </spec>
 
+- name: is_original_builder#gloas
+  sources: []
+  spec: |
+    <spec fn="is_original_builder" fork="gloas" hash="459133e9">
+    def is_original_builder(
+        state: BeaconState,
+        builder_index: BuilderIndex,
+        slot: Slot,
+    ) -> bool:
+        """
+        Return whether the builder at ``builder_index`` in ``state`` already held
+        that index at ``slot``.
+        """
+        if builder_index >= len(state.builders):
+            return False
+        builder = state.builders[builder_index]
+        return builder.deposit_epoch < compute_epoch_at_slot(slot)
+    </spec>
+
 - name: is_parent_node_full#gloas
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/util/ForkChoiceUtilGloas.java
@@ -7966,9 +8034,9 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/util/ForkChoiceUtil.java
       search: public boolean isParentStrong(
   spec: |
-    <spec fn="is_parent_strong" fork="phase0" hash="f7f4e624">
+    <spec fn="is_parent_strong" fork="phase0" hash="cbc2c521">
     def is_parent_strong(store: Store, root: Root) -> bool:
-        justified_state = store.checkpoint_states[store.justified_checkpoint]
+        justified_state = get_checkpoint_state(store, store.justified_checkpoint)
         parent_threshold = calculate_committee_fraction(justified_state, REORG_PARENT_WEIGHT_THRESHOLD)
         parent_root = store.blocks[root].parent_root
         parent_node = ForkChoiceNode(root=parent_root)
@@ -7981,9 +8049,9 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/util/ForkChoiceUtilGloas.java
       search: public boolean isParentStrong(
   spec: |
-    <spec fn="is_parent_strong" fork="gloas" hash="3177c56c">
+    <spec fn="is_parent_strong" fork="gloas" hash="937088b8">
     def is_parent_strong(store: Store, root: Root) -> bool:
-        justified_state = store.checkpoint_states[store.justified_checkpoint]
+        justified_state = get_checkpoint_state(store, store.justified_checkpoint)
         parent_threshold = calculate_committee_fraction(justified_state, REORG_PARENT_WEIGHT_THRESHOLD)
         parent_root = store.blocks[root].parent_root
         # [Modified in Gloas:EIP7732]
@@ -8739,7 +8807,7 @@
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ForkChoiceModelGloas.java
       search: public void onPtcVote(
   spec: |
-    <spec fn="notify_ptc_messages" fork="gloas" hash="f28f190f">
+    <spec fn="notify_ptc_messages" fork="gloas" hash="d750a1bd">
     def notify_ptc_messages(
         store: Store, state: BeaconState, payload_attestations: Sequence[PayloadAttestation]
     ) -> None:
@@ -8747,8 +8815,6 @@
         Extracts a list of ``PayloadAttestationMessage`` from ``payload_attestations`` and updates the store with them
         These Payload attestations are assumed to be in the beacon block hence signature verification is not needed
         """
-        if state.slot == 0:
-            return
         for payload_attestation in payload_attestations:
             indexed_payload_attestation = get_indexed_payload_attestation(state, payload_attestation)
             for idx in indexed_payload_attestation.attesting_indices:
@@ -9108,6 +9174,8 @@
 
 - name: on_block#gloas
   sources:
+    - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/block/BlockImporter.java
+      search: attesterSlashingRejection.rejectsBlock(spec, block)
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/forkchoice/ForkChoice.java
       search: private SafeFuture<BlockImportResult> onBlock(
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ForkChoiceModelGloas.java
@@ -9115,7 +9183,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/block/BlockProcessorGloas.java
       search: public void executionProcessing(
   spec: |
-    <spec fn="on_block" fork="gloas" hash="3b25dfb4">
+    <spec fn="on_block" fork="gloas" hash="f421166e">
     def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
         """
         Run ``on_block`` upon receiving a new block.
@@ -9149,6 +9217,10 @@
             store.finalized_checkpoint.epoch,
         )
         assert store.finalized_checkpoint.root == finalized_checkpoint_block
+
+        # [New in Gloas:EIP8560]
+        # Attester slashings are disabled
+        assert len(block.body.attester_slashings) == 0
 
         # Make a copy of the state to avoid mutability issues
         state = store.block_states[block.parent_root].copy()
@@ -9377,7 +9449,7 @@
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ForkChoiceModelGloas.java
       search: private boolean payloadDataAvailability(
   spec: |
-    <spec fn="payload_data_availability" fork="gloas" hash="816ccc33">
+    <spec fn="payload_data_availability" fork="gloas" hash="f2a86034">
     def payload_data_availability(store: Store, root: Root, available: bool) -> bool:
         """
         Return whether the blob data for the beacon block with root ``root`` is
@@ -9393,7 +9465,8 @@
             return not available
 
         votes = [bool(vote) for vote in store.payload_data_availability_vote[root] if vote is not None]
-        threshold = PTC_SIZE // DATA_AVAILABILITY_THRESHOLD_DENOMINATOR
+        ptc_size = len(store.payload_data_availability_vote[root])
+        threshold = ptc_size // DATA_AVAILABILITY_THRESHOLD_DENOMINATOR
         return sum(vote == available for vote in votes) > threshold
     </spec>
 
@@ -9402,7 +9475,7 @@
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ForkChoiceModelGloas.java
       search: private boolean payloadTimeliness(
   spec: |
-    <spec fn="payload_timeliness" fork="gloas" hash="eb02ee12">
+    <spec fn="payload_timeliness" fork="gloas" hash="cec33ce6">
     def payload_timeliness(store: Store, root: Root, timely: bool) -> bool:
         """
         Return whether the execution payload for the beacon block with root ``root``
@@ -9418,7 +9491,8 @@
             return not timely
 
         votes = [bool(vote) for vote in store.payload_timeliness_vote[root] if vote is not None]
-        threshold = PTC_SIZE // PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR
+        ptc_size = len(store.payload_timeliness_vote[root])
+        threshold = ptc_size // PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR
         return sum(vote == timely for vote in votes) > threshold
     </spec>
 
@@ -13936,6 +14010,76 @@
         seen.attester_slashing_indices.update(slashable_indices)
     </spec>
 
+- name: validate_attester_slashing_gossip#gloas
+  sources:
+    - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/AttesterSlashingValidator.java
+      search: validateForGossip(final AttesterSlashing slashing)
+  spec: |
+    <spec fn="validate_attester_slashing_gossip" fork="gloas" hash="94ab29a4">
+    def validate_attester_slashing_gossip(
+        seen: Seen,
+        store: Store,
+        attester_slashing: AttesterSlashing,
+        # [New in Gloas:EIP8560]
+        current_time_ms: Uint64,
+    ) -> None:
+        """
+        Validate an AttesterSlashing for gossip propagation.
+        Raises GossipIgnore or GossipReject on validation failure.
+        """
+        # [New in Gloas:EIP8560]
+        # [IGNORE] The current epoch is before the Gloas fork epoch
+        if not is_future_epoch(store, GLOAS_FORK_EPOCH, current_time_ms):
+            raise GossipIgnore("attester slashings are disabled")
+
+        attestation_1 = attester_slashing.attestation_1
+        attestation_2 = attester_slashing.attestation_2
+
+        attesting_indices_1 = set(attestation_1.attesting_indices)
+        attesting_indices_2 = set(attestation_2.attesting_indices)
+        slashable_indices = attesting_indices_1.intersection(attesting_indices_2)
+
+        # [IGNORE] At least one index in the intersection has not yet been seen
+        new_indices = slashable_indices.difference(seen.attester_slashing_indices)
+        if len(new_indices) == 0:
+            raise GossipIgnore("all attester slashing indices already seen")
+
+        # [REJECT] The attestation data is slashable (double vote or surround vote)
+        if not is_slashable_attestation_data(attestation_1.data, attestation_2.data):
+            raise GossipReject("attestation data is not slashable")
+
+        state = store.block_states[get_head(store).root]
+
+        # [REJECT] All validator indices in the first indexed attestation are valid
+        if any(index >= len(state.validators) for index in attestation_1.attesting_indices):
+            raise GossipReject("validator index out of range in indexed attestation 1")
+
+        # [REJECT] The first indexed attestation has valid properties
+        if not is_valid_indexed_attestation(state, attestation_1):
+            raise GossipReject("invalid indexed attestation 1")
+
+        # [REJECT] All validator indices in the second indexed attestation are valid
+        if any(index >= len(state.validators) for index in attestation_2.attesting_indices):
+            raise GossipReject("validator index out of range in indexed attestation 2")
+
+        # [REJECT] The second indexed attestation has valid properties
+        if not is_valid_indexed_attestation(state, attestation_2):
+            raise GossipReject("invalid indexed attestation 2")
+
+        # [REJECT] At least one validator in the intersection is slashable
+        slashable_any = False
+        current_epoch = get_current_epoch(state)
+        for index in slashable_indices:
+            if is_slashable_validator(state.validators[index], current_epoch):
+                slashable_any = True
+                break
+        if not slashable_any:
+            raise GossipReject("no slashable validators in intersection")
+
+        # Mark these indices as seen
+        seen.attester_slashing_indices.update(slashable_indices)
+    </spec>
+
 - name: validate_beacon_aggregate_and_proof_gossip#phase0
   sources:
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/AggregateAttestationValidator.java
@@ -15436,7 +15580,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/BlockGossipValidator.java
       search: public SafeFuture<InternalValidationResult> validate(
   spec: |
-    <spec fn="validate_beacon_block_gossip" fork="gloas" hash="423dcaae">
+    <spec fn="validate_beacon_block_gossip" fork="gloas" hash="87909b03">
     def validate_beacon_block_gossip(
         seen: Seen,
         store: Store,
@@ -15497,6 +15641,11 @@
         if is_parent_node_full(store, block):
             if not is_payload_verified(store, block.parent_root):
                 raise GossipIgnore("parent payload is not verified")
+
+        # [New in Gloas:EIP8560]
+        # [REJECT] The block contains no attester slashings
+        if len(block.body.attester_slashings) > 0:
+            raise GossipReject("block contains attester slashings")
 
         # [REJECT] The block is from a higher slot than its parent
         if block.slot <= store.blocks[block.parent_root].slot:
@@ -16446,7 +16595,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/bellatrix/helpers/BellatrixTransitionHelpers.java
       search: public SafeFuture<PayloadStatus> validateMergeBlock(
   spec: |
-    <spec fn="validate_merge_block" fork="bellatrix" hash="6553dd1d">
+    <spec fn="validate_merge_block" fork="bellatrix" hash="359f0a5f">
     def validate_merge_block(block: BeaconBlock) -> None:
         """
         Check the parent PoW block of execution payload is a valid terminal PoW block.
@@ -16464,6 +16613,10 @@
         pow_block = get_pow_block(block.body.execution_payload.parent_hash)
         # Check if `pow_block` is available
         assert pow_block is not None
+        # Genesis block has no parent
+        if pow_block.parent_hash == Hash32():
+            assert pow_block.total_difficulty >= TERMINAL_TOTAL_DIFFICULTY
+            return
         pow_parent = get_pow_block(pow_block.parent_hash)
         # Check if `pow_parent` is available
         assert pow_parent is not None
@@ -17389,6 +17542,69 @@
             raise GossipReject("attested payload is invalid")
     </spec>
 
+- name: verify_backfilled_execution_payload_envelope#gloas
+  sources:
+    - file: beacon/sync/src/main/java/tech/pegasys/teku/beacon/sync/historical/HistoricalBatchFetcher.java
+      search: void validateExecutionPayloadEnvelope(
+  spec: |
+    <spec fn="verify_backfilled_execution_payload_envelope" fork="gloas" hash="ec9f8365">
+    def verify_backfilled_execution_payload_envelope(
+        block: BeaconBlock,
+        next_block: BeaconBlock,
+        envelope: ExecutionPayloadEnvelope,
+        execution_engine: ExecutionEngine,
+    ) -> None:
+        """
+        Verify the backfilled ``envelope`` of ``block``, where ``next_block`` is the
+        child of ``block`` in the canonical chain.
+        """
+        next_bid = next_block.body.signed_execution_payload_bid.message
+        assert next_bid.parent_block_hash == envelope.payload.block_hash
+
+        assert execution_payload_envelope_matches_block(
+            envelope,
+            hash_tree_root(block),
+            block.slot,
+            block.parent_root,
+            block.body.signed_execution_payload_bid.message.parent_block_hash,
+            block.body.signed_execution_payload_bid.message,
+        )
+
+        assert execution_engine.is_valid_block_hash(
+            envelope.payload,
+            envelope.parent_beacon_block_root,
+            get_execution_requests_list(envelope.execution_requests),
+        )
+    </spec>
+
+- name: verify_backfilled_execution_payload_envelope_signature#gloas
+  sources: []
+  spec: |
+    <spec fn="verify_backfilled_execution_payload_envelope_signature" fork="gloas" hash="ccedebe6">
+    def verify_backfilled_execution_payload_envelope_signature(
+        state: BeaconState,
+        block: BeaconBlock,
+        signed_envelope: SignedExecutionPayloadEnvelope,
+    ) -> None:
+        """
+        Verify the signature of the backfilled ``signed_envelope`` of ``block`` when
+        the signer's public key is known. ``state`` may be any state at or after
+        ``block``.
+        """
+        envelope = signed_envelope.message
+        if envelope.builder_index == BUILDER_INDEX_SELF_BUILD:
+            pubkey = state.validators[block.proposer_index].pubkey
+        elif is_original_builder(state, envelope.builder_index, block.slot):
+            pubkey = state.builders[envelope.builder_index].pubkey
+        else:
+            return
+
+        fork_version = compute_fork_version(compute_epoch_at_slot(block.slot))
+        domain = compute_domain(DOMAIN_BEACON_BUILDER, fork_version, state.genesis_validators_root)
+        signing_root = compute_signing_root(envelope, domain)
+        assert bls.Verify(pubkey, signing_root, signed_envelope.signature)
+    </spec>
+
 - name: verify_blob_sidecar_inclusion_proof#deneb
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/deneb/helpers/MiscHelpersDeneb.java
@@ -17588,7 +17804,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/execution/ExecutionPayloadVerifierGloas.java
       search: public void verifyExecutionPayloadEnvelope(
   spec: |
-    <spec fn="verify_execution_payload_envelope" fork="gloas" hash="ba960f77">
+    <spec fn="verify_execution_payload_envelope" fork="gloas" hash="d9d60cd7">
     def verify_execution_payload_envelope(
         state: BeaconState,
         signed_envelope: SignedExecutionPayloadEnvelope,
@@ -17597,32 +17813,25 @@
         envelope = signed_envelope.message
         payload = envelope.payload
 
-        # Verify signature
-        assert verify_execution_payload_envelope_signature(state, signed_envelope)
-
-        # Verify consistency with the beacon block
         header = state.latest_block_header.copy()
         header.state_root = hash_tree_root(state)
-        assert envelope.beacon_block_root == hash_tree_root(header)
-        assert envelope.parent_beacon_block_root == state.latest_block_header.parent_root
+        block_root = hash_tree_root(header)
 
-        # Verify consistency with the committed bid
-        bid = state.latest_execution_payload_bid
-        assert envelope.builder_index == bid.builder_index
-        assert payload.prev_randao == bid.prev_randao
-        assert payload.gas_limit == bid.gas_limit
-        assert payload.block_hash == bid.block_hash
-        assert hash_tree_root(envelope.execution_requests) == bid.execution_requests_root
+        assert execution_payload_envelope_matches_block(
+            envelope,
+            block_root,
+            state.slot,
+            state.latest_block_header.parent_root,
+            state.latest_block_hash,
+            state.latest_execution_payload_bid,
+        )
 
-        # Verify the execution payload is valid
-        assert payload.slot_number == state.slot
-        assert payload.parent_hash == state.latest_block_hash
         assert payload.timestamp == compute_time_at_slot(state.genesis_time, state.slot)
         assert hash_tree_root(payload.withdrawals) == hash_tree_root(state.payload_expected_withdrawals)
+        assert verify_execution_payload_envelope_signature(state, signed_envelope)
 
-        # Compute versioned hashes
         versioned_hashes = VersionedHashes()
-        for commitment in bid.blob_kzg_commitments:
+        for commitment in state.latest_execution_payload_bid.blob_kzg_commitments:
             versioned_hashes.append(kzg_commitment_to_versioned_hash(commitment))
 
         assert execution_engine.verify_and_notify_new_payload(
