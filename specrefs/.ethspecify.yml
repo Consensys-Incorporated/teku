@@ -80,8 +80,6 @@ specrefs:
       - IndexedAttestation#gloas
 
       # Not implemented: heze
-      - BeaconBlockBody#heze
-      - BeaconState#heze
       - ExecutionPayloadBid#heze
       - SignedExecutionPayloadBid#heze
       - BuilderPQRegistration#heze
@@ -362,11 +360,7 @@ specrefs:
       - get_forkchoice_store#heze
       - on_execution_payload_envelope#heze
       - prepare_execution_payload#heze
-      - process_block#heze
-      - process_epoch#heze
-      - process_operations#heze
       - should_extend_payload#heze
-      - upgrade_to_heze#heze
       - validate_execution_payload_bid_gossip#heze
       - apply_parent_execution_payload#heze
       - get_execution_requests#heze
