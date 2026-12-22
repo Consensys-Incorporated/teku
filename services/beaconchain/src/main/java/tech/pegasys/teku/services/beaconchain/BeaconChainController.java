@@ -1562,7 +1562,10 @@ public class BeaconChainController extends Service implements BeaconChainControl
             metricsSystem,
             beaconBlockSchemaSupplier.andThen(BeaconBlockBodySchema::getAttesterSlashingsSchema),
             new AttesterSlashingValidator(
-                recentChainData, spec, beaconConfig.attesterSlashingRejection()),
+                recentChainData,
+                spec,
+                gossipValidationHelper,
+                beaconConfig.attesterSlashingRejection()),
             // Prioritise slashings that include more validators at a time
             Comparator.<AttesterSlashing>comparingInt(
                     slashing -> slashing.getIntersectingValidatorIndices().size())
