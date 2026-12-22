@@ -40,7 +40,8 @@ import tech.pegasys.teku.spec.config.SpecConfig;
 /**
  * A PQ interop node on the minimal preset, run as a process of its own: a node cannot start twice
  * in one JVM, as its JVM metrics are registered globally. Its 64 genesis validators get the keys
- * Teku derives from their interop BLS keys, and it signs for those it owns with real XMSS keys.
+ * Teku derives from their interop BLS keys, and it signs for those it owns with real XMSS keys. On
+ * a network that upgrades to Izar, the execution layer stub registers those keys in Heze.
  */
 class PqNodeProcess {
 
@@ -69,23 +70,64 @@ class PqNodeProcess {
       final int ownedCount,
       final List<String> extraArgs)
       throws IOException {
+    this(
+        dataPath,
+        genesisTime,
+        ownedStartIndex,
+        ownedCount,
+        List.of("--Xnetwork-izar-fork-epoch=0"),
+        // No blobs: the stub's blob proofs would make every block late
+        "unsafe-test-stub:blobs=0",
+        extraArgs);
+  }
+
+  /** A node owning every validator, on Gloas from genesis, Heze at epoch 1 and Izar at another. */
+  static PqNodeProcess upgradingToIzar(
+      final Path dataPath, final long genesisTime, final long izarForkEpoch) throws IOException {
+    return new PqNodeProcess(
+        dataPath,
+        genesisTime,
+        0,
+        VALIDATOR_COUNT,
+        List.of(
+            "--Xnetwork-altair-fork-epoch=0",
+            "--Xnetwork-bellatrix-fork-epoch=0",
+            "--Xnetwork-capella-fork-epoch=0",
+            "--Xnetwork-deneb-fork-epoch=0",
+            "--Xnetwork-electra-fork-epoch=0",
+            "--Xnetwork-fulu-fork-epoch=0",
+            "--Xnetwork-gloas-fork-epoch=0",
+            "--Xnetwork-heze-fork-epoch=1",
+            "--Xnetwork-izar-fork-epoch=" + izarForkEpoch),
+        "unsafe-test-stub:blobs=0:pq-registrations",
+        List.of());
+  }
+
+  private PqNodeProcess(
+      final Path dataPath,
+      final long genesisTime,
+      final int ownedStartIndex,
+      final int ownedCount,
+      final List<String> forkArgs,
+      final String engineEndpoint,
+      final List<String> extraArgs)
+      throws IOException {
     this.dataPath = dataPath;
     this.restApiPort = freePort();
     final List<String> nodeArgs = new ArrayList<>();
+    nodeArgs.add("--network=" + writeNetworkConfig(dataPath));
+    nodeArgs.addAll(forkArgs);
     nodeArgs.addAll(
         List.of(
-            "--network=" + writeNetworkConfig(dataPath),
-            "--Xnetwork-izar-fork-epoch=0",
             "--Xinterop-enabled=true",
             "--Xinterop-genesis-time=" + genesisTime,
             "--Xinterop-number-of-validators=" + VALIDATOR_COUNT,
             "--Xinterop-owned-validator-start-index=" + ownedStartIndex,
             "--Xinterop-owned-validator-count=" + ownedCount,
-            // The interop genesis registers the keys built over these ranges
+            // The interop genesis or the stub registers the keys built over these ranges
             "--xmss-leaves=" + XMSS_LEAVES,
             "--vrf-slots=" + VRF_SLOTS,
-            // No blobs: the stub's blob proofs would make every block late
-            "--ee-endpoint=unsafe-test-stub:blobs=0",
+            "--ee-endpoint=" + engineEndpoint,
             "--p2p-enabled=true",
             "--p2p-interface=127.0.0.1",
             "--p2p-advertised-ip=127.0.0.1",

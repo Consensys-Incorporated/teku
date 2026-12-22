@@ -67,7 +67,7 @@ import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadContext;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadHeader;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadResult;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
-import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsSchema;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsBuilder;
 import tech.pegasys.teku.spec.datastructures.execution.GetPayloadResponse;
 import tech.pegasys.teku.spec.datastructures.execution.NewPayloadRequest;
 import tech.pegasys.teku.spec.datastructures.execution.PowBlock;
@@ -82,12 +82,17 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsBellatrix;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsDeneb;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 
 /**
  * An in-process stand-in for an execution client, used by interop and acceptance tests through the
  * {@code unsafe-test-stub} endpoint. It treats every payload as valid and builds payloads with
  * synthetic transactions. From Gloas on it stamps each payload with the block hash computed from
  * its content, since gossip validation checks that hash against the content.
+ *
+ * <p>Options follow the endpoint, separated by colons: {@code blobs=<count>} sets the blobs of each
+ * payload, and {@code pq-registrations} makes Heze payloads register the mock validators' PQ keys
+ * ({@link StubPqRegistrations}).
  */
 public class ExecutionLayerChannelStub implements ExecutionLayerChannel {
 
@@ -113,8 +118,11 @@ public class ExecutionLayerChannelStub implements ExecutionLayerChannel {
   private final BlobsUtil blobsUtil;
   private final Random random = new Random();
 
+  private final PqKeyRanges pqKeyRanges;
+
   private PayloadStatus payloadStatus = PayloadStatus.VALID;
   private Optional<Integer> blobsToGenerate = Optional.empty();
+  private Optional<StubPqRegistrations> pqRegistrations = Optional.empty();
 
   // transition emulation
   private static final Bytes32 TERMINAL_BLOCK_PARENT_HASH = Bytes32.ZERO;
@@ -139,11 +147,25 @@ public class ExecutionLayerChannelStub implements ExecutionLayerChannel {
       final TimeProvider timeProvider,
       final List<String> additionalConfigs,
       final boolean enableTransitionEmulation) {
+    this(spec, timeProvider, additionalConfigs, enableTransitionEmulation, PqKeyRanges.DEFAULT);
+  }
+
+  /**
+   * @param pqKeyRanges the ranges the validators' PQ keys are built over, for {@code
+   *     pq-registrations}
+   */
+  public ExecutionLayerChannelStub(
+      final Spec spec,
+      final TimeProvider timeProvider,
+      final List<String> additionalConfigs,
+      final boolean enableTransitionEmulation,
+      final PqKeyRanges pqKeyRanges) {
     this.payloadIdToHeadAndAttrsCache = LRUCache.create(10);
     this.spec = spec;
     this.timeProvider = timeProvider;
     this.transitionEmulationEnabled = enableTransitionEmulation;
     this.blobsUtil = new BlobsUtil(spec);
+    this.pqKeyRanges = pqKeyRanges;
 
     applyAdditionalConfig(additionalConfigs);
   }
@@ -166,6 +188,9 @@ public class ExecutionLayerChannelStub implements ExecutionLayerChannel {
           if (config.startsWith("blobs=")) {
             final String status = config.substring("blobs=".length());
             blobsToGenerate = Optional.of(Integer.valueOf(status));
+          } else if (config.equals("pq-registrations")) {
+            // Heze payloads register the mock validators' PQ keys
+            pqRegistrations = Optional.of(new StubPqRegistrations(spec, pqKeyRanges));
           } else {
             LOG.warn("Unknown additional config: {}", config);
           }
@@ -295,7 +320,7 @@ public class ExecutionLayerChannelStub implements ExecutionLayerChannel {
 
     final List<Bytes> transactions = generateTransactions(slot, headAndAttrs);
     final Bytes logsBloom = Bytes.random(256);
-    final Optional<ExecutionRequests> maybeExecutionRequests = getExecutionRequests(slot);
+    final Optional<ExecutionRequests> maybeExecutionRequests = getExecutionRequests(state);
 
     final Function<Bytes32, ExecutionPayload> createExecutionPayload =
         blockHash ->
@@ -381,15 +406,21 @@ public class ExecutionLayerChannelStub implements ExecutionLayerChannel {
     return SafeFuture.completedFuture(getPayloadResponse);
   }
 
-  private Optional<ExecutionRequests> getExecutionRequests(final UInt64 slot) {
-    if (spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.ELECTRA)) {
-      final ExecutionRequestsSchema<?> executionRequestsSchema =
-          SchemaDefinitionsElectra.required(spec.atSlot(slot).getSchemaDefinitions())
-              .getExecutionRequestsSchema();
-      return Optional.of(executionRequestsSchema.createBuilder().build());
-    } else {
+  private Optional<ExecutionRequests> getExecutionRequests(final BeaconState state) {
+    final SpecMilestone milestone = spec.atSlot(state.getSlot()).getMilestone();
+    if (milestone.isLessThan(SpecMilestone.ELECTRA)) {
       return Optional.empty();
     }
+    final ExecutionRequestsBuilder builder =
+        SchemaDefinitionsElectra.required(spec.atSlot(state.getSlot()).getSchemaDefinitions())
+            .getExecutionRequestsSchema()
+            .createBuilder();
+    if (milestone == SpecMilestone.HEZE) {
+      pqRegistrations.ifPresent(
+          registrations ->
+              builder.validatorPqRegistrations(() -> registrations.getRequests(state)));
+    }
+    return Optional.of(builder.build());
   }
 
   @Override

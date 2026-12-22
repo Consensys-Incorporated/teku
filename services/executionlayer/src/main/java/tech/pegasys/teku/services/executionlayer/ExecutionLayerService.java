@@ -56,6 +56,7 @@ import tech.pegasys.teku.service.serviceutils.Service;
 import tech.pegasys.teku.service.serviceutils.ServiceConfig;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannel;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 
 public class ExecutionLayerService extends Service {
 
@@ -64,10 +65,15 @@ public class ExecutionLayerService extends Service {
   private final EventChannels eventChannels;
   private final ExecutionLayerManager executionLayerManager;
 
+  /**
+   * @param pqKeyRanges the ranges the validators' PQ keys are built over, for the stub's {@code
+   *     pq-registrations}
+   */
   public static ExecutionLayerService create(
       final ServiceConfig serviceConfig,
       final ExecutionLayerConfiguration config,
-      final Spec spec) {
+      final Spec spec,
+      final PqKeyRanges pqKeyRanges) {
 
     final Path beaconDataDirectory = serviceConfig.getDataDirLayout().getBeaconDataDirectory();
     final TimeProvider timeProvider = serviceConfig.getTimeProvider();
@@ -121,7 +127,8 @@ public class ExecutionLayerService extends Service {
     final ExecutionLayerManager executionLayerManager;
     if (engineIsStub) {
       executionLayerManager =
-          createStubExecutionLayerManager(serviceConfig, config, builderCircuitBreaker);
+          createStubExecutionLayerManager(
+              serviceConfig, config, builderCircuitBreaker, pqKeyRanges);
     } else {
       final Optional<JwtConfig> jwtConfig =
           JwtConfig.createIfNeeded(
@@ -157,7 +164,8 @@ public class ExecutionLayerService extends Service {
   private static ExecutionLayerManager createStubExecutionLayerManager(
       final ServiceConfig serviceConfig,
       final ExecutionLayerConfiguration config,
-      final BuilderCircuitBreaker builderCircuitBreaker) {
+      final BuilderCircuitBreaker builderCircuitBreaker,
+      final PqKeyRanges pqKeyRanges) {
     EVENT_LOG.executionLayerStubEnabled();
 
     final List<String> endpointWithAdditionalConfigs =
@@ -170,7 +178,8 @@ public class ExecutionLayerService extends Service {
         serviceConfig.getTimeProvider(),
         true,
         additionalConfigs,
-        builderCircuitBreaker);
+        builderCircuitBreaker,
+        pqKeyRanges);
   }
 
   private static ExecutionLayerManager createRealExecutionLayerManager(

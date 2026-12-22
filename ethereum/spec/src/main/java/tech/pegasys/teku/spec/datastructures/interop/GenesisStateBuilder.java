@@ -44,6 +44,10 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public class GenesisStateBuilder {
 
+  // The withdrawal address of the mock validators of a network that upgrades to Izar
+  public static final Bytes20 MOCK_WITHDRAWAL_ADDRESS =
+      Bytes20.fromHexString("0x1111111111111111111111111111111111111111");
+
   private Spec spec;
   private boolean signDeposits = true;
   private UInt64 genesisTime = UInt64.ZERO;
@@ -149,9 +153,25 @@ public class GenesisStateBuilder {
     return this;
   }
 
+  /**
+   * Mock validators with BLS withdrawal credentials, or with {@link #MOCK_WITHDRAWAL_ADDRESS} on a
+   * network that upgrades to Izar: only execution credentials can register PQ keys (EIP-8483), and
+   * Izar exits every validator without a registration.
+   */
   public GenesisStateBuilder addMockValidators(final int validatorCount) {
-    return addValidators(
-        new MockStartValidatorKeyPairFactory().generateKeyPairs(0, validatorCount));
+    final List<BLSKeyPair> keyPairs =
+        new MockStartValidatorKeyPairFactory().generateKeyPairs(0, validatorCount);
+    if (!upgradesToIzar()) {
+      return addValidators(keyPairs);
+    }
+    keyPairs.forEach(keyPair -> addValidator(keyPair, MOCK_WITHDRAWAL_ADDRESS));
+    return this;
+  }
+
+  private boolean upgradesToIzar() {
+    checkNotNull(spec, "Must provide a spec");
+    return spec.isMilestoneSupported(SpecMilestone.IZAR)
+        && spec.getGenesisSpec().getMilestone().isLessThan(SpecMilestone.IZAR);
   }
 
   public GenesisStateBuilder executionPayloadHeader(

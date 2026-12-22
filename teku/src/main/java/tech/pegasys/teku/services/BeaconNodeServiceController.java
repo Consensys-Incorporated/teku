@@ -44,7 +44,8 @@ public class BeaconNodeServiceController extends ServiceController {
           ExecutionLayerService.create(
               serviceConfig,
               tekuConfig.executionLayer(),
-              tekuConfig.eth2NetworkConfiguration().getSpec());
+              tekuConfig.eth2NetworkConfiguration().getSpec(),
+              tekuConfig.validatorClient().getValidatorConfig().getPqKeyRanges());
       services.add(executionLayerService);
     }
     final BeaconChainService beaconChainService =

@@ -28,6 +28,7 @@ import tech.pegasys.teku.spec.datastructures.execution.FallbackData;
 import tech.pegasys.teku.spec.datastructures.execution.FallbackReason;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannelStub;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 
 public class ExecutionLayerManagerStub extends ExecutionLayerChannelStub
     implements ExecutionLayerManager {
@@ -41,7 +42,23 @@ public class ExecutionLayerManagerStub extends ExecutionLayerChannelStub
       final boolean enableTransitionEmulation,
       final List<String> additionalConfigs,
       final BuilderCircuitBreaker builderCircuitBreaker) {
-    super(spec, timeProvider, additionalConfigs, enableTransitionEmulation);
+    this(
+        spec,
+        timeProvider,
+        enableTransitionEmulation,
+        additionalConfigs,
+        builderCircuitBreaker,
+        PqKeyRanges.DEFAULT);
+  }
+
+  public ExecutionLayerManagerStub(
+      final Spec spec,
+      final TimeProvider timeProvider,
+      final boolean enableTransitionEmulation,
+      final List<String> additionalConfigs,
+      final BuilderCircuitBreaker builderCircuitBreaker,
+      final PqKeyRanges pqKeyRanges) {
+    super(spec, timeProvider, additionalConfigs, enableTransitionEmulation, pqKeyRanges);
     this.builderCircuitBreaker = builderCircuitBreaker;
   }
 
