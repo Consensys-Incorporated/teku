@@ -527,6 +527,29 @@ class TreeDiffCodecTest {
   }
 
   @Test
+  void pinsTheBytesOfTheCopiedSection() {
+    // A round trip does not notice the encoder and the decoder changing together: when these bytes
+    // change, the payload version and the database format version must change too
+    final TreeDiff diff =
+        onlyCopied(new CopiedEntry(300, 302), new CopiedEntry(301, 303), new CopiedEntry(70, 69));
+    final Bytes expected =
+        Bytes.concatenate(
+            // version, leaf count, supernode groups, patch groups, zeroed count, copied count
+            Bytes.of(3, 0, 0, 0, 0, 3),
+            // Zigzag-mapped varints: target +300, source +2
+            Bytes.of(0xd8, 0x04, 0x04),
+            // target +1, source +2
+            Bytes.of(0x02, 0x04),
+            // target -231, source -1
+            Bytes.of(0xcd, 0x03, 0x01),
+            // delta count
+            Bytes.of(0));
+
+    assertThat(TestTreeDiffs.serialize(diff)).isEqualTo(expected);
+    assertThat(TreeDiffCodec.deserialize(expected)).isEqualTo(diff);
+  }
+
+  @Test
   void rejectsACopiedGIndexDeltaThatLeavesTheValidRange() {
     final byte[] largestDelta = new byte[VarInts.MAX_VARINT_BYTES];
     assertThat(VarInts.writeSigned(largestDelta, 0, Long.MAX_VALUE)).isEqualTo(largestDelta.length);
