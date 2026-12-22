@@ -36,14 +36,17 @@ public class AttesterSlashingValidator implements OperationValidator<AttesterSla
   private final RecentChainData recentChainData;
   private final Set<UInt64> seenIndices;
   private final Spec spec;
+  private final GossipValidationHelper gossipValidationHelper;
   private final AttesterSlashingRejection attesterSlashingRejection;
 
   public AttesterSlashingValidator(
       final RecentChainData recentChainData,
       final Spec spec,
+      final GossipValidationHelper gossipValidationHelper,
       final AttesterSlashingRejection attesterSlashingRejection) {
     this.recentChainData = recentChainData;
     this.spec = spec;
+    this.gossipValidationHelper = gossipValidationHelper;
     this.attesterSlashingRejection = attesterSlashingRejection;
     // Hold every index of the largest possible slashing, so that accepting it does not evict its
     // own indices. This bound (131,072 on mainnet) is not a realistic slashing size: even 10,000
@@ -62,9 +65,10 @@ public class AttesterSlashingValidator implements OperationValidator<AttesterSla
 
   @Override
   public SafeFuture<InternalValidationResult> validateForGossip(final AttesterSlashing slashing) {
-    // Checked first, at the store's current epoch, so that the slashing is neither recorded as
-    // seen, verified, added to the pool, broadcast nor applied to fork choice.
-    if (attesterSlashingRejection.appliesTo(recentChainData.getCurrentSpec().getMilestone())) {
+    // Checked first, at the current slot with clock disparity, so that the slashing is neither
+    // recorded as seen, verified, added to the pool, broadcast nor applied to fork choice.
+    if (attesterSlashingRejection.appliesTo(
+        spec.atSlot(gossipValidationHelper.getMaxCurrentSlot()).getMilestone())) {
       return SafeFuture.completedFuture(
           InternalValidationResult.ignore(AttesterSlashingRejection.SLASHING_IGNORED));
     }

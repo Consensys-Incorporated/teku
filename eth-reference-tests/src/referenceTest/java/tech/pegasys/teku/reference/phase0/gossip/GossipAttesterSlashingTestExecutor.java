@@ -18,6 +18,7 @@ import static tech.pegasys.teku.reference.BlsSetting.IGNORED;
 import static tech.pegasys.teku.reference.TestDataUtils.loadSsz;
 import static tech.pegasys.teku.reference.TestDataUtils.loadStateFromSsz;
 import static tech.pegasys.teku.reference.TestDataUtils.loadYaml;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
@@ -32,6 +33,7 @@ import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.AttesterSlashingValidator;
+import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 public class GossipAttesterSlashingTestExecutor implements TestExecutor {
@@ -47,7 +49,15 @@ public class GossipAttesterSlashingTestExecutor implements TestExecutor {
         GossipTestContext.loadBlocks(testDefinition, spec, metaData.getBlocks());
     final GossipTestContext ctx = GossipTestContext.create(spec, state, blocks);
     final AttesterSlashingValidator validator =
-        new AttesterSlashingValidator(ctx.recentChainData, spec, AttesterSlashingRejection.ENABLED);
+        new AttesterSlashingValidator(
+            ctx.recentChainData,
+            spec,
+            new GossipValidationHelper(
+                spec,
+                storeTimeProvider(ctx.recentChainData),
+                ctx.recentChainData,
+                ctx.metricsSystem),
+            AttesterSlashingRejection.ENABLED);
 
     for (final GossipAttesterSlashingMetaData.Message message : metaData.getMessages()) {
       ctx.forkChoice.onTick(UInt64.valueOf(message.getCurrentTimeMs()), Optional.empty());
