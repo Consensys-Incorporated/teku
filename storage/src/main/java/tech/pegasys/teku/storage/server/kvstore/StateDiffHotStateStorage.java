@@ -74,8 +74,8 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffVe
 class StateDiffHotStateStorage implements HotStateStorage {
   private static final Logger LOG = LogManager.getLogger();
 
-  /** The state diff mode marker this build writes and reads: the format of the nodes. */
-  private static final Bytes STATE_DIFF_MODE_MARKER = Bytes.of(3);
+  /** The format version of the nodes this build writes and reads, stored as the mode marker. */
+  private static final Bytes STATE_DIFF_FORMAT_VERSION = Bytes.of(4);
 
   static final String DRAINING_MESSAGE =
       "State diff storage was left half pruned by an interrupted prune-state-diffs. Stop the node"
@@ -339,16 +339,16 @@ class StateDiffHotStateStorage implements HotStateStorage {
   }
 
   /**
-   * Rejects the database carrying the state diff mode {@code marker} unless this build reads its
-   * nodes.
+   * Rejects the database whose state diff nodes have format {@code version} unless this build reads
+   * them.
    *
-   * @throws DatabaseStorageException unrecoverable, for a marker written by another build
+   * @throws DatabaseStorageException unrecoverable, for a version written by another build
    */
-  static void checkStateDiffMode(final Bytes marker) {
-    if (!marker.equals(STATE_DIFF_MODE_MARKER)) {
+  static void checkStateDiffFormatVersion(final Bytes version) {
+    if (!version.equals(STATE_DIFF_FORMAT_VERSION)) {
       throw DatabaseStorageException.unrecoverable(
           "Unknown state diff storage format "
-              + marker
+              + version
               + ": the database was written by another build of Teku");
     }
   }
@@ -406,7 +406,7 @@ class StateDiffHotStateStorage implements HotStateStorage {
       transaction.indexFinalizedNode(anchor.getRoot());
     }
     transaction.flushToUpdater();
-    updater.setStateDiffMode(STATE_DIFF_MODE_MARKER);
+    updater.setStateDiffMode(STATE_DIFF_FORMAT_VERSION);
     return transaction;
   }
 
