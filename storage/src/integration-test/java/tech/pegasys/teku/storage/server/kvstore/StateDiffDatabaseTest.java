@@ -1397,6 +1397,30 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
   }
 
   @TestTemplate
+  public void stateDiffs_archiveIndexesTheStateRootsBeforeALongStretchWithoutBlocks(
+      final DatabaseContext context) throws IOException {
+    // No state cache: the finalization reads the stored states it indexes state roots from
+    createStorageSystem(
+        context,
+        StateStorageMode.ARCHIVE,
+        StoreConfig.builder().stateCacheSize(0).epochStateCacheSize(0).build(),
+        false);
+    initGenesis();
+    // A state roots vector covers 64 slots. The state at slot 43 is left out as not due, and the
+    // next stored state, of the first block of epoch 9 at slot 72, no longer holds the roots of
+    // the first slots
+    chainBuilder.generateBlocksUpToSlot(43);
+    chainBuilder.generateBlockAtSlot(70);
+    chainBuilder.generateBlocksUpToSlot(96);
+    addBlocks(chainBuilder.streamBlocksAndStates(1, 96).toList());
+
+    final SignedBlockAndState anchor = finalizeCheckpointOfEpoch(10);
+
+    assertStateRootsIndexed(anchor.getSlot());
+    assertStateDiffsVerify();
+  }
+
+  @TestTemplate
   public void stateDiffs_archiveIndexesEveryFinalizedNodeAndServesThemBySlot(
       final DatabaseContext context) throws IOException {
     initialize(context, StateStorageMode.ARCHIVE);
