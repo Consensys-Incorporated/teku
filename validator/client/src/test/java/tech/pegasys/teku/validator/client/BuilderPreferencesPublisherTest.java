@@ -26,6 +26,7 @@ import static tech.pegasys.teku.spec.SpecMilestone.HEZE;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestTemplate;
 import org.mockito.ArgumentCaptor;
 import tech.pegasys.infrastructure.logging.LogCaptor;
@@ -38,12 +39,14 @@ import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecContext;
+import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfig;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderEntry;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderPreferencesEntry;
 import tech.pegasys.teku.spec.signatures.Signer;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.validator.api.BuilderWarmupChannel;
 import tech.pegasys.teku.validator.api.SubmitDataError;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.client.loader.OwnedValidators;
@@ -57,6 +60,7 @@ public class BuilderPreferencesPublisherTest {
   private final ProposerConfigPropertiesProvider proposerConfigPropertiesProvider =
       mock(ProposerConfigPropertiesProvider.class);
   private final BuilderConfigProvider builderConfigProvider = mock(BuilderConfigProvider.class);
+  private final BuilderWarmupChannel builderWarmupChannel = mock(BuilderWarmupChannel.class);
 
   private Spec spec;
   private DataStructureUtil dataStructureUtil;
@@ -67,6 +71,16 @@ public class BuilderPreferencesPublisherTest {
   private void setUp(final SpecContext specContext) {
     spec = specContext.getSpec();
     dataStructureUtil = specContext.getDataStructureUtil();
+    setUp();
+  }
+
+  private void setUp(final Spec testSpec) {
+    spec = testSpec;
+    dataStructureUtil = new DataStructureUtil(spec);
+    setUp();
+  }
+
+  private void setUp() {
     final Signer signer = mock(Signer.class);
     publicKey = dataStructureUtil.randomPublicKey();
     validator = new Validator(publicKey, signer, Optional::empty);
@@ -77,7 +91,8 @@ public class BuilderPreferencesPublisherTest {
             spec,
             validatorApiChannel,
             proposerConfigPropertiesProvider,
-            builderConfigProvider);
+            builderConfigProvider,
+            builderWarmupChannel);
     when(proposerConfigPropertiesProvider.refresh()).thenReturn(SafeFuture.COMPLETE);
     when(validatorApiChannel.sendBuilderPreferences(any()))
         .thenReturn(SafeFuture.completedFuture(List.of()));
@@ -122,6 +137,10 @@ public class BuilderPreferencesPublisherTest {
     assertThat(preferencesEntry.getAuth()).isEqualTo(builderEntry.getAuth());
     assertThat(preferencesEntry.getMaxExecutionPayment())
         .isEqualTo(builderEntry.getMaxExecutionPayment());
+    verify(builderConfigProvider).getBuilderConfig(validator, slot);
+    verify(builderWarmupChannel)
+        .onBuilderWarmup(
+            eq(slot), eq(builderConfig.getBuilders().stream().map(BuilderEntry::getUrl).toList()));
   }
 
   @TestTemplate
@@ -188,6 +207,56 @@ public class BuilderPreferencesPublisherTest {
         epoch, createProposerDutiesWithOneDuty(new ProposerDuty(publicKey, VALIDATOR_INDEX, slot)));
 
     verify(validatorApiChannel, never()).sendBuilderPreferences(any());
+    verifyNoWarmupEvents();
+  }
+
+  @Test
+  void shouldNotWarmupForPreGloasConfigurations() {
+    setUp(TestSpecFactory.createMinimalDeneb());
+    final UInt64 epoch = UInt64.valueOf(6);
+    final UInt64 slot = spec.computeStartSlotAtEpoch(epoch);
+
+    publisher.onProposerDutiesLoaded(
+        epoch, createProposerDutiesWithOneDuty(new ProposerDuty(publicKey, VALIDATOR_INDEX, slot)));
+
+    verifyNoWarmupEvents();
+    verify(builderConfigProvider, never()).getBuilderConfig(any(), any());
+  }
+
+  @TestTemplate
+  void shouldWarmupEachDutyUsingItsSlotSpecificConfiguration(final SpecContext specContext) {
+    setUp(specContext);
+    final UInt64 epoch = UInt64.valueOf(6);
+    final UInt64 firstSlot = spec.computeStartSlotAtEpoch(epoch);
+    final UInt64 secondSlot = firstSlot.increment();
+    final BuilderConfig firstConfig = builderConfigWithOneEntry();
+    final BuilderConfig secondConfig = builderConfigWithOneEntry();
+    when(builderConfigProvider.getBuilderConfig(validator, firstSlot))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(firstConfig)));
+    when(builderConfigProvider.getBuilderConfig(validator, secondSlot))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(secondConfig)));
+
+    publisher.onProposerDutiesLoaded(
+        epoch,
+        createProposerDutiesWithMultipleDuties(
+            List.of(
+                new ProposerDuty(publicKey, VALIDATOR_INDEX, firstSlot),
+                new ProposerDuty(publicKey, VALIDATOR_INDEX, secondSlot))));
+
+    verify(builderConfigProvider).getBuilderConfig(validator, firstSlot);
+    verify(builderConfigProvider).getBuilderConfig(validator, secondSlot);
+    verify(builderWarmupChannel)
+        .onBuilderWarmup(
+            eq(firstSlot),
+            eq(firstConfig.getBuilders().stream().map(BuilderEntry::getUrl).toList()));
+    verify(builderWarmupChannel)
+        .onBuilderWarmup(
+            eq(secondSlot),
+            eq(secondConfig.getBuilders().stream().map(BuilderEntry::getUrl).toList()));
+  }
+
+  private void verifyNoWarmupEvents() {
+    verify(builderWarmupChannel, never()).onBuilderWarmup(any(), any());
   }
 
   @TestTemplate

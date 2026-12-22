@@ -2569,7 +2569,7 @@ public class KvStoreDatabase implements Database {
     if (finalizedCheckpoint.isEmpty()
         || !spec.isExecutionPayloadEnvelopeAvailableAtSlot(
             finalizedCheckpoint.get().getEpochStartSlot(spec))) {
-      return Set.of();
+      return new HashSet<>();
     }
     final Function<Bytes32, Optional<SignedBeaconBlock>> getBlock =
         root ->
