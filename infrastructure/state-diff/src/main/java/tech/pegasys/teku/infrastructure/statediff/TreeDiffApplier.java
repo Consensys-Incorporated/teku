@@ -542,9 +542,9 @@ public final class TreeDiffApplier {
     }
   }
 
-  private record Update(long gIndex, TreeNode node) {
-    private long leftmost() {
-      return GIndexUtil.gIdxLeftmostFrom(gIndex);
+  private record Update(long gIndex, long leftmost, TreeNode node) {
+    private Update(final long gIndex, final TreeNode node) {
+      this(gIndex, GIndexUtil.gIdxLeftmostFrom(gIndex), node);
     }
   }
 
