@@ -48,10 +48,14 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - A second run at `dd48c43078` goes the same way, with the same proposals and finality. Lodestar's sync committee messages now reach Teku, and Teku's only error is the attestation performance gap below.
   - A third run, with Lodestar at `05b63d2` (its Izar upgrade-epoch duty fixes), goes the same way for 80 slots, to epoch 8 finalized: in Izar, Teku proposed 14 and Lodestar 19, none missed. The errors are the second run's.
   - Seen, not Teku's: Lodestar's mock engine returns no withdrawals (`mock.ts`). With execution credentials, which registrations need, balances above 32 ETH are swept from slot 4, and Lodestar refuses its own envelopes (`WITHDRAWALS_MISMATCH`): its blocks build on empty payloads.
-- Execution layer and keys (2026-12-22), not yet run together:
+- Execution layer and keys (2026-12-22):
   - The orb-devnet-1 page names no execution client ("Bogota … branch TBD"). hegota-devnet-1 is that Bogota: `sys-asm@38c6ece0`, leanXMSS 0.25 and 80-byte `pq_data`, with `ethpandaops/{geth,nethermind,besu,reth,ethrex,nimbus-eth1}:hegota-devnet-1` images.
   - Heze and Izar call Gloas's Engine API methods (`newPayloadV5`, `getPayloadV6`, `forkchoiceUpdatedV4`), as Teku's `hegota-devnet-1` does for Heze. The Heze registration code is that branch's (#12043).
   - The keys are ethpandaops' `eth2-val-tools` (`qu0b/hegota-devnet-1`, `d5b5a12`): ERC-8517 seeds from the mnemonic, ERC-8519 keystores, leanXMSS tree caches and the registration calldata. From the same mnemonic and ranges, Teku derives the tool's XMSS keys and VRF roots and loads its tree caches.
+  - Run with geth (`ethpandaops/geth:hegota-devnet-1`, `6ccdeda`), locally: one Teku node at `dd48c43078` with the 64 validators of a mnemonic, as BLS keystores and the tool's ERC-8519 keystores over `0:8191`. `ethereum-genesis-generator` 6.2.15 writes the Gloas genesis, Bogota at Heze (epoch 1) and the EIP-8483 contracts. The 64 registrations from the tool's `pq-registration` are sent to the contract before genesis, 753,809 gas each; one paying less than the 0.0005 ETH fee reverts.
+  - Result: all 64 registrations are in the Heze state by slot 9, each with the tool's `pq_data` for its validator. At Izar (epoch 6) all 64 stay active and sign with the ERC-8519 keys. Epoch 8 is finalized at slot 80, with no slot missed, no invalid payload and no Teku error but the attestation performance gap.
+  - The generator's config has no Izar values (`CORE_SIZE`, `ORBIT_SIZE`, `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`, `ATTESTATION_SUBNET_COUNT_IZAR`, `SUBNETS_PER_NODE_IZAR`), and Teku refuses to start without them. They were added from Teku's minimal config.
+  - A first try sent the registrations with a 1 wei tip, below geth's minimum, so none was included. The upgrade then had no active validator, and the chain stopped at slot 47, the last before Izar: the spec's outcome with no registration, which the planned registration cutoff and Izar auto-cancel address.
 - Vectors after V6 and V7 (V9, 2026-12-22): every PQ vector Teku runs at `9954c20c` passes, 8,680 tests, 0 failures, 839 skipped (the `fork` and `transition` suites now run). Every Heze vector at `9954c20c` passes, 10,740 tests, 0 failures, 637 skipped.
 - Known gaps at the upgrade, none blocking:
   - Gossip scoring takes the attestation subnet count from genesis, so Izar's one subnet is weighted as one of 64.
@@ -76,7 +80,8 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 - Checks for the upgrade: the `pq` `fork` (39) and `transition` (32) vectors at `9954c20c` pass. They upgrade to their Izar and then to PQ, so the post state's previous version is Izar's; the executors give Teku's state that version. Every Heze vector at `9954c20c` (minimal, generated with `--fork=heze`) passes: 10,740 tests, 0 failures, 637 skipped (the `ssz_static` types and partial-column gossip that Teku skips for Gloas too). The release archives' Heze vectors (`v1.7.0-beta.6`) predate the 150-byte registrations, and two of their transitions fail to decode.
 - Left out of the Heze step: specrefs (hegota's are pinned to `v1.7.0`, this branch to `v1.7.0-beta.6`) and master's uint64 block-hash tests, which need master #11996.
 - Next:
-  - A run with a `hegota-devnet-1` execution client and registrations from `eth2-val-tools`, through Heze to Izar.
+  - Several clients, each with an execution client, under Kurtosis once `ethereum-package` takes Heze and Izar as fork transitions.
+  - The registration cutoff and Izar auto-cancel, once specified.
 
 **Moved to orb-devnet-0's spec (2026-12-15)**
 
