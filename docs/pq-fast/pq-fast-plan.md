@@ -1354,8 +1354,8 @@ orb-devnet-1 starts at Gloas, upgrades to Heze at epoch 1 and to Izar (PQ with o
 **V1 · Rename the PQ milestone to Izar.** Done, `9405ee48d3`.
 **V2 · leanVM 0.25.** Done, `5e8a53c885`.
 **V3 · Izar's rules from `eda0e51e` to `9954c20c`.** Done: EIP-8148's validator, sweep thresholds, deposit keys bound to their credentials, and `MAX_EFFECTIVE_BALANCE_IZAR`.
-**V4 · Heze.** U1, U2 and U4, with orb-devnet-1's EIP-8365 deposits.
-**V5 · `upgrade_to_izar`.** U5 per PR 6044, with `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`. It removes the genesis-only refusals.
+**V4 · Heze.** Done, `efd8f51a71` and `c3693af32d`: U1, U2 and U4, with orb-devnet-1's EIP-8365 deposits.
+**V5 · `upgrade_to_izar`.** Done, `cd5cef6e39`: U5 per PR 6044, with `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`. It removes the genesis-only refusal.
 **V6 · Through the upgrade.** U6–U10: caches and duties, checkpoints, BLS then XMSS signing, gossip, and the pre-upgrade parent's requests root.
 **V7 · A fast Gloas → Heze → Izar integration test.**
 **V8 · Interop.** A local Kurtosis devnet with Lodestar's `ethpandaops/lodestar:orb-devnet-1` through both upgrades. A genesis comparison can come before V5.

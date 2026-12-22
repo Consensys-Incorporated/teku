@@ -12,7 +12,7 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
 **orb-devnet-1 (branch `orb-devnet-1`, from 2026-12-22)**
 
-- Network: genesis at Gloas, Heze at epoch 1, Izar at epoch 10. Izar is PQ with orbit: consensus-specs PR 6044 folds orbit (EIP-8558) into Izar. Tentative pin `pq-orbit` at `9954c20c`, leanVM 0.25 (`lean-pq` 0.25.0). Teku can join only once Heze and `upgrade_to_izar` are done.
+- Network: genesis at Gloas, Heze at epoch 1, Izar at epoch 10. Izar is PQ with orbit: consensus-specs PR 6044 folds orbit (EIP-8558) into Izar. Tentative pin `pq-orbit` at `9954c20c`, leanVM 0.25 (`lean-pq` 0.25.0). Teku follows the upgrade in the spec; a node does not run through it yet (U6–U10).
 - Done, one commit each:
   - `9405ee48d3`: the milestone, fork keys, presets and flags take Izar's names. Java classes keep their `Pq` names.
   - `5e8a53c885`: leanVM 0.25. A public key is the parameter then the root, the reverse of 0.24, and a signature's leaf index is big-endian.
@@ -25,6 +25,9 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
     - Builder exits refuse legacy keys. Legacy deposit keys are bound to their credentials by keccak256 (`compute_deposit_pubkey`).
     - `MAX_EFFECTIVE_BALANCE_IZAR` (8,192 ETH) is the cap in core ranks and in balance-weighted selection.
     - The Beacon API's validator has the new fields and no `withdrawal_credentials`.
+  - `efd8f51a71`: Heze without the eth1 fields and deposits (EIP-8015), picked from hegota-devnet-0 (#11926).
+  - `c3693af32d`: Heze at `9954c20c`, from `hegota-devnet-1`: the validator and builder registration requests (0x05, 0x06, EIP-8483) and their state lists, a pre-Heze parent bid hashed as Gloas's requests type, and registrations removed on exit and consolidation. Izar takes Heze's request types and limits.
+  - `cd5cef6e39`: `upgrade_to_izar` with the attesting sets, as PR 6044 folds them in. The Heze state is read with Heze's helpers, since Izar's take the active validators from the attesting sets. A network may now schedule Izar after genesis.
 - Checks for the Izar rules: every PQ vector Teku runs at `9954c20c`: 8,680 tests, 0 failures, 910 skipped. The module tests that touch PQ pass, including `PqSingleNodeTest` and `PqTwoNodesTest`. No vector covers sweep thresholds or the consolidation cap, so `ExecutionRequestsProcessorPqTest` does.
 - Skipped: `pq-orbit` `10d58b56` (no flag deltas multiplied for slashed orbit validators), which comes after the pin. Also master's EIP-8560 (#6043).
 - Found on the way:
@@ -33,9 +36,9 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - The pin's test keys (`xmss_pubkeys.bin`) are in leanVM 0.24's layout. Generated with 0.25, every signed vector fails until they are regenerated (`eth-reference-tests/PQ.md`).
   - Super nodes cannot pack a progressive container: their template counts the active-fields leaf as SSZ bytes. Izar's validator list has none, or a stored state fails to load.
   - The scratch definition diff missed functions that the pyspec wraps with `cache_this`. That hid `compute_balance_weighted_selection`'s new cap.
+- Checks for the upgrade: the `pq` `fork` (39) and `transition` (32) vectors at `9954c20c` pass. They upgrade to their Izar and then to PQ, so the post state's previous version is Izar's; the executors give Teku's state that version. Every Heze vector at `9954c20c` (minimal, generated with `--fork=heze`) passes: 10,740 tests, 0 failures, 637 skipped (the `ssz_static` types and partial-column gossip that Teku skips for Gloas too). The release archives' Heze vectors (`v1.7.0-beta.6`) predate the 150-byte registrations, and two of their transitions fail to decode.
+- Left out of the Heze step: specrefs (hegota's are pinned to `v1.7.0`, this branch to `v1.7.0-beta.6`) and master's uint64 block-hash tests, which need master #11996.
 - Next:
-  - Heze: U1, U2 and U4 with orb-devnet-1's EIP-8365 deposits.
-  - `upgrade_to_izar` per PR 6044 (U5).
   - The upgrade's caches, checkpoints, signing and gossip (U6–U10).
   - A fast Gloas → Heze → Izar integration test.
   - Interop with Lodestar (`ethpandaops/lodestar:orb-devnet-1`) on a local Kurtosis devnet through both upgrades.
