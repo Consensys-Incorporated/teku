@@ -12,7 +12,7 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
 **orb-devnet-1 (branch `orb-devnet-1`, from 2026-12-22)**
 
-- Network: genesis at Gloas, Heze at epoch 1, Izar at epoch 10. Izar is PQ with orbit: consensus-specs PR 6044 folds orbit (EIP-8558) into Izar. Tentative pin `pq-orbit` at `9954c20c`, leanVM 0.25 (`lean-pq` 0.25.0). One Teku node runs from Gloas through Heze to Izar and finalizes the upgrade epoch (`PqUpgradeNodeTest`).
+- Network: genesis at Gloas, Heze at epoch 1, Izar at epoch 10. Izar is PQ with orbit: consensus-specs PR 6044 folds orbit (EIP-8558) into Izar. Tentative pin `pq-orbit` at `9954c20c`, leanVM 0.25 (`lean-pq` 0.25.0). One Teku node runs from Gloas through Heze to Izar and finalizes the upgrade epoch (`PqUpgradeNodeTest`). Teku and Lodestar's `ethpandaops/lodestar:orb-devnet-1` finalize together through both upgrades (V8, below).
 - Done, one commit each:
   - `9405ee48d3`: the milestone, fork keys, presets and flags take Izar's names. Java classes keep their `Pq` names.
   - `5e8a53c885`: leanVM 0.25. A public key is the parameter then the root, the reverse of 0.24, and a signature's leaf index is big-endian.
@@ -38,6 +38,15 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - `f2f8c27dc8`: the first Izar block on a full Heze parent converts the parent's requests to Izar's type, in the block, the bid and the payload attributes' withdrawals, where `ExecutionRequestsPq.required` refused Heze's.
 - `867f726cb8` (V7): `PqUpgradeNodeTest`, one node with 64 interop validators, Heze at epoch 1 and Izar at epoch 5, finalizes epoch 5 with every validator active, in about 2 minutes 15 seconds. Interop validators of a network that upgrades to Izar get execution credentials, and the stub execution layer's `pq-registrations` option has Heze payloads register the keys Teku derives from their BLS keys.
 - Found by V7: fork choice advances the justified checkpoint through the upgrade, and in that state only the registrations final in its own view survive. With Izar at epoch 4, the justified checkpoint was block 24, whose state had finalized nothing. The upgraded state had no validators, and fork choice failed on the spec's assertion in `compute_balance_weighted_selection`. Duties for the upgrade epoch computed early in the epoch before it fail the same way, logged each slot. A network needs registrations that are final in the justified checkpoint's state at the upgrade.
+- Interop with Lodestar (V8, 2026-12-22), run locally since no orb-devnet-1 execution client exists yet and Kurtosis here is 1.20 (`ethereum-package`'s PQ branches need 1.23 and take PQ at genesis only):
+  - Setup: Teku at `cb6cbac70a` and Lodestar's `ethpandaops/lodestar:orb-devnet-1` (`7fe0159`), minimal preset, 6-second slots, Heze at epoch 1 and Izar at epoch 6. `teku genesis mock` writes the Gloas genesis with 64 interop validators. Teku runs 0–31 with the stub execution layer's `pq-registrations`, over Lodestar's interop ranges (`--xmss-leaves=0:32767 --vrf-slots=0:16383`), so its Heze payloads register Lodestar's keys too. Lodestar runs 32–63 with `--pq.insecureInteropKeys --pq.initLeafRecords` and `--execution.engineMock`.
+  - Both read the genesis to the same roots and agree on every block for 72 slots: Teku proposed 30, Lodestar 41, one slot empty. Both hold all 64 registrations by slot 15, upgrade at epoch 6 with all 64 validators active, justify epoch 6 and finalize epoch 7 on the same root. Neither holds two thirds of the stake, so Izar's finality takes each other's XMSS attestations. In Izar Lodestar logged no error on anything from Teku.
+  - Found and fixed:
+    - `0a5f8fc801`: sync committee subnet subscriptions run to the end of the period, past Izar, and the beacon node subscribed to none. Lodestar's sync committee messages found no Teku peer.
+    - `c6ce3c6f2f`: after the upgrade the validator client asks again for the duties of the epoch before Izar, and the beacon node read them from an Izar state, failing on every retry.
+    - `dd48c43078`: the light client server threw on the first checkpoint finalized in Izar.
+  - A second run at `dd48c43078` goes the same way, with the same proposals and finality. Lodestar's sync committee messages now reach Teku, and Teku's only error is the attestation performance gap below.
+  - Seen, not Teku's: Lodestar's mock engine returns no withdrawals (`mock.ts`). With execution credentials, which registrations need, balances above 32 ETH are swept from slot 4, and Lodestar refuses its own envelopes (`WITHDRAWALS_MISMATCH`): its blocks build on empty payloads.
 - Vectors after V6 and V7 (V9, 2026-12-22): every PQ vector Teku runs at `9954c20c` passes, 8,680 tests, 0 failures, 839 skipped (the `fork` and `transition` suites now run). Every Heze vector at `9954c20c` passes, 10,740 tests, 0 failures, 637 skipped.
 - Known gaps at the upgrade, none blocking:
   - Gossip scoring takes the attestation subnet count from genesis, so Izar's one subnet is weighted as one of 64.
@@ -48,6 +57,9 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - A proposer slashing whose headers straddle the upgrade is not handled in the operation pool.
   - A BLS keystore validator still derives XMSS keys and a VRF tree it never uses, which costs start-up time.
   - Fast confirmation is still refused on PQ.
+  - Proposals in the upgrade epoch pay the beacon node's default fee recipient, since no proposer preferences are published for it (`4ce4a7da46`).
+  - Attestation performance for the epoch before Izar is not reported: the tracker reads it from an Izar state, which has no attesting set for it.
+  - The stub execution layer derives every registration's keys at the first Heze payload. Over Lodestar's interop ranges that took about 5 seconds, so V8's slot-8 block came late and was orphaned.
 - Checks for the Izar rules: every PQ vector Teku runs at `9954c20c`: 8,680 tests, 0 failures, 910 skipped. The module tests that touch PQ pass, including `PqSingleNodeTest` and `PqTwoNodesTest`. No vector covers sweep thresholds or the consolidation cap, so `ExecutionRequestsProcessorPqTest` does.
 - Skipped: `pq-orbit` `10d58b56` (no flag deltas multiplied for slashed orbit validators), which comes after the pin. Also master's EIP-8560 (#6043).
 - Found on the way:
@@ -59,7 +71,7 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 - Checks for the upgrade: the `pq` `fork` (39) and `transition` (32) vectors at `9954c20c` pass. They upgrade to their Izar and then to PQ, so the post state's previous version is Izar's; the executors give Teku's state that version. Every Heze vector at `9954c20c` (minimal, generated with `--fork=heze`) passes: 10,740 tests, 0 failures, 637 skipped (the `ssz_static` types and partial-column gossip that Teku skips for Gloas too). The release archives' Heze vectors (`v1.7.0-beta.6`) predate the 150-byte registrations, and two of their transitions fail to decode.
 - Left out of the Heze step: specrefs (hegota's are pinned to `v1.7.0`, this branch to `v1.7.0-beta.6`) and master's uint64 block-hash tests, which need master #11996.
 - Next:
-  - Interop with Lodestar (`ethpandaops/lodestar:orb-devnet-1`) on a local Kurtosis devnet through both upgrades.
+  - Interop on Kurtosis with an execution client, once orb-devnet-1 has one.
 
 **Moved to orb-devnet-0's spec (2026-12-15)**
 
