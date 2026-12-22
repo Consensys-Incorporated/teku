@@ -1359,7 +1359,7 @@ orb-devnet-1 starts at Gloas, upgrades to Heze at epoch 1 and to Izar (PQ with o
 **V6 · Through the upgrade.** Done, `fda10f2a20` to `f2f8c27dc8` (seven commits): U6–U10, with the validator client's BLS and ERC-8519 keystores loaded as separate validators. The gaps left are in the status page.
 **V7 · A fast Gloas → Heze → Izar integration test.** Done, `867f726cb8`: `PqUpgradeNodeTest`, about 2 minutes 15 seconds.
 **V8 · Interop.** A local Kurtosis devnet with Lodestar's `ethpandaops/lodestar:orb-devnet-1` through both upgrades. A genesis comparison can come before V5.
-**V9 · The Heze and Izar vectors at the pin.**
+**V9 · The Heze and Izar vectors at the pin.** Done on 2026-12-22 after V7: all pass (status page).
 
 ### Phase O. Deferred
 
