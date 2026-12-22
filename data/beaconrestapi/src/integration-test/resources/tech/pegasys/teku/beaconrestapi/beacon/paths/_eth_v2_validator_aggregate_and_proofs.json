@@ -35,7 +35,7 @@
               }, {
                 "$ref" : "#/components/schemas/SignedAggregateAndProofGloas"
               }, {
-                "$ref" : "#/components/schemas/SignedAggregateAndProofPq"
+                "$ref" : "#/components/schemas/SignedAggregateAndProofIzar"
               } ]
             }
           }

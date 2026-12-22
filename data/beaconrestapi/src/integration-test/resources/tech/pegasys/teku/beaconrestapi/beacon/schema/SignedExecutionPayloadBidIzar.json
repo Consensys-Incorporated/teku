@@ -1,10 +1,10 @@
 {
-  "title" : "SignedAggregateAndProofPq",
+  "title" : "SignedExecutionPayloadBidIzar",
   "type" : "object",
   "required" : [ "message", "signature" ],
   "properties" : {
     "message" : {
-      "$ref" : "#/components/schemas/AggregateAndProofPq"
+      "$ref" : "#/components/schemas/ExecutionPayloadBid"
     },
     "signature" : {
       "type" : "string",

@@ -1,5 +1,5 @@
 {
-  "title" : "IndexedAttestationPq",
+  "title" : "IndexedAttestationIzar",
   "type" : "object",
   "required" : [ "attesting_indices", "data", "signature" ],
   "properties" : {

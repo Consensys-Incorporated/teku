@@ -1,7 +1,7 @@
 {
-  "title" : "ExecutionRequestsPq",
+  "title" : "ExecutionRequestsIzar",
   "type" : "object",
-  "required" : [ "deposits", "withdrawals", "consolidations", "builder_deposits", "builder_exits", "validator_pq_registrations", "builder_pq_registrations", "validator_preregistrations", "builder_preregistrations", "voluntary_exits" ],
+  "required" : [ "deposits", "withdrawals", "consolidations", "builder_deposits", "builder_exits", "validator_pq_registrations", "builder_pq_registrations", "validator_preregistrations", "builder_preregistrations", "voluntary_exits", "sweep_thresholds" ],
   "properties" : {
     "deposits" : {
       "type" : "array",
@@ -61,6 +61,12 @@
       "type" : "array",
       "items" : {
         "$ref" : "#/components/schemas/VoluntaryExitRequest"
+      }
+    },
+    "sweep_thresholds" : {
+      "type" : "array",
+      "items" : {
+        "$ref" : "#/components/schemas/SetSweepThresholdRequest"
       }
     }
   }

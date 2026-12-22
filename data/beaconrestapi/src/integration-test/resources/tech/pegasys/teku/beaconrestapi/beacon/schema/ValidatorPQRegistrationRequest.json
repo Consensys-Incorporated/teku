@@ -1,7 +1,7 @@
 {
   "title" : "ValidatorPQRegistrationRequest",
   "type" : "object",
-  "required" : [ "source_address", "validator_pubkey", "pq_data" ],
+  "required" : [ "source_address", "validator_pubkey", "pq_data", "sweep_threshold" ],
   "properties" : {
     "source_address" : {
       "type" : "string",
@@ -20,6 +20,10 @@
       "pattern" : "^0x[a-fA-F0-9]{2,}$",
       "description" : "SSZ hexadecimal",
       "format" : "bytes"
+    },
+    "sweep_threshold" : {
+      "type" : "string",
+      "format" : "uint16"
     }
   }
 }

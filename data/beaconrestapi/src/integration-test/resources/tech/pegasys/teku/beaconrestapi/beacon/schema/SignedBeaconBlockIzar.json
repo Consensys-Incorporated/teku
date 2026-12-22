@@ -1,10 +1,10 @@
 {
-  "title" : "SignedExecutionPayloadBidPq",
+  "title" : "SignedBeaconBlockIzar",
   "type" : "object",
   "required" : [ "message", "signature" ],
   "properties" : {
     "message" : {
-      "$ref" : "#/components/schemas/ExecutionPayloadBid"
+      "$ref" : "#/components/schemas/BeaconBlockIzar"
     },
     "signature" : {
       "type" : "string",

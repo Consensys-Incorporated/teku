@@ -43,7 +43,7 @@
             }, {
               "$ref" : "#/components/schemas/SignedBeaconBlockHeze"
             }, {
-              "$ref" : "#/components/schemas/SignedBeaconBlockPq"
+              "$ref" : "#/components/schemas/SignedBeaconBlockIzar"
             } ]
           }
         }

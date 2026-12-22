@@ -1,8 +1,14 @@
 {
   "title" : "ValidatorPq",
   "type" : "object",
-  "required" : [ "pubkey", "vrf_root", "withdrawal_credentials", "effective_balance", "slashed", "activation_eligibility_epoch", "activation_epoch", "exit_epoch", "withdrawable_epoch" ],
+  "required" : [ "version", "pubkey", "vrf_root", "execution_address", "max_effective_balance", "effective_balance", "slashed", "activation_eligibility_epoch", "activation_epoch", "exit_epoch", "withdrawable_epoch" ],
   "properties" : {
+    "version" : {
+      "type" : "string",
+      "example" : "1",
+      "description" : "unsigned 8 bit integer, max value 255",
+      "format" : "uint8"
+    },
     "pubkey" : {
       "type" : "string",
       "pattern" : "^0x[a-fA-F0-9]{2,}$",
@@ -15,11 +21,17 @@
       "description" : "SSZ hexadecimal",
       "format" : "bytes"
     },
-    "withdrawal_credentials" : {
+    "execution_address" : {
       "type" : "string",
-      "description" : "Bytes32 hexadecimal",
-      "example" : "0xcf8e0d4e9587369b2301d0790347320302cc0943d5a1884560367e8208d920f2",
-      "format" : "byte"
+      "pattern" : "^0x[a-fA-F0-9]{2,}$",
+      "description" : "SSZ hexadecimal",
+      "format" : "bytes"
+    },
+    "max_effective_balance" : {
+      "type" : "string",
+      "description" : "unsigned 64 bit integer",
+      "example" : "1",
+      "format" : "uint64"
     },
     "effective_balance" : {
       "type" : "string",

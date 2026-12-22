@@ -1,0 +1,25 @@
+{
+  "title" : "SetSweepThresholdRequest",
+  "type" : "object",
+  "required" : [ "source_address", "validator_pubkey", "threshold" ],
+  "properties" : {
+    "source_address" : {
+      "type" : "string",
+      "pattern" : "^0x[a-fA-F0-9]{2,}$",
+      "description" : "SSZ hexadecimal",
+      "format" : "bytes"
+    },
+    "validator_pubkey" : {
+      "type" : "string",
+      "pattern" : "^0x[a-fA-F0-9]{2,}$",
+      "description" : "Bytes40 hexadecimal",
+      "format" : "bytes"
+    },
+    "threshold" : {
+      "type" : "string",
+      "description" : "unsigned 64 bit integer",
+      "example" : "1",
+      "format" : "uint64"
+    }
+  }
+}

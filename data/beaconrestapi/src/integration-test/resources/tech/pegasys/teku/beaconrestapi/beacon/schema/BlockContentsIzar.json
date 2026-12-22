@@ -1,13 +1,13 @@
 {
-  "title" : "BlockContentsPq",
+  "title" : "BlockContentsIzar",
   "type" : "object",
   "required" : [ "block", "execution_payload_envelope", "kzg_proofs", "blobs" ],
   "properties" : {
     "block" : {
-      "$ref" : "#/components/schemas/BeaconBlockPq"
+      "$ref" : "#/components/schemas/BeaconBlockIzar"
     },
     "execution_payload_envelope" : {
-      "$ref" : "#/components/schemas/ExecutionPayloadEnvelopePq"
+      "$ref" : "#/components/schemas/ExecutionPayloadEnvelopeIzar"
     },
     "kzg_proofs" : {
       "type" : "array",

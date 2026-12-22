@@ -1,5 +1,5 @@
 {
-  "title" : "AggregateAndProofPq",
+  "title" : "AggregateAndProofIzar",
   "type" : "object",
   "required" : [ "aggregator_index", "aggregate", "selection_proof" ],
   "properties" : {

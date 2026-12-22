@@ -1,5 +1,5 @@
 {
-  "title" : "BeaconBlockBodyPq",
+  "title" : "BeaconBlockBodyIzar",
   "type" : "object",
   "required" : [ "randao_reveal", "graffiti", "proposer_slashings", "attester_slashings", "attestations", "signed_execution_payload_bid", "parent_execution_requests" ],
   "properties" : {
@@ -27,7 +27,7 @@
     "attester_slashings" : {
       "type" : "array",
       "items" : {
-        "$ref" : "#/components/schemas/AttesterSlashingPq"
+        "$ref" : "#/components/schemas/AttesterSlashingIzar"
       }
     },
     "attestations" : {
@@ -37,10 +37,10 @@
       }
     },
     "signed_execution_payload_bid" : {
-      "$ref" : "#/components/schemas/SignedExecutionPayloadBidPq"
+      "$ref" : "#/components/schemas/SignedExecutionPayloadBidIzar"
     },
     "parent_execution_requests" : {
-      "$ref" : "#/components/schemas/ExecutionRequestsPq"
+      "$ref" : "#/components/schemas/ExecutionRequestsIzar"
     }
   }
 }

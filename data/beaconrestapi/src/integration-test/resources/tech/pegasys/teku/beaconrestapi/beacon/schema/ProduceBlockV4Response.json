@@ -34,9 +34,9 @@
       }, {
         "$ref" : "#/components/schemas/BeaconBlockHeze"
       }, {
-        "$ref" : "#/components/schemas/BlockContentsPq"
+        "$ref" : "#/components/schemas/BlockContentsIzar"
       }, {
-        "$ref" : "#/components/schemas/BeaconBlockPq"
+        "$ref" : "#/components/schemas/BeaconBlockIzar"
       } ]
     }
   }

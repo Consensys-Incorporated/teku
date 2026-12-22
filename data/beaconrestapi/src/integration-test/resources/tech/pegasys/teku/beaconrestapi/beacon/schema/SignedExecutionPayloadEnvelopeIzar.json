@@ -1,10 +1,10 @@
 {
-  "title" : "SignedBeaconBlockPq",
+  "title" : "SignedExecutionPayloadEnvelopeIzar",
   "type" : "object",
   "required" : [ "message", "signature" ],
   "properties" : {
     "message" : {
-      "$ref" : "#/components/schemas/BeaconBlockPq"
+      "$ref" : "#/components/schemas/ExecutionPayloadEnvelopeIzar"
     },
     "signature" : {
       "type" : "string",

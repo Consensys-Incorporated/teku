@@ -1,13 +1,13 @@
 {
-  "title" : "AttesterSlashingPq",
+  "title" : "AttesterSlashingIzar",
   "type" : "object",
   "required" : [ "attestation_1", "attestation_2" ],
   "properties" : {
     "attestation_1" : {
-      "$ref" : "#/components/schemas/IndexedAttestationPq"
+      "$ref" : "#/components/schemas/IndexedAttestationIzar"
     },
     "attestation_2" : {
-      "$ref" : "#/components/schemas/IndexedAttestationPq"
+      "$ref" : "#/components/schemas/IndexedAttestationIzar"
     }
   }
 }
