@@ -112,6 +112,8 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.altair.SyncComm
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.SyncCommitteeMessage;
 import tech.pegasys.teku.spec.datastructures.operations.versions.altair.ValidatableSyncCommitteeMessage;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.BeaconStateHeze;
+import tech.pegasys.teku.spec.datastructures.state.versions.heze.ValidatorPqRegistration;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.datastructures.validator.BeaconPreparableProposer;
 import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
@@ -313,6 +315,14 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
                 beaconStateSafeFuture.thenApply(
                     state -> {
                       final Map<XmssPublicKey, Integer> results = new HashMap<>();
+                      if (state.toVersionPq().isEmpty()) {
+                        final Map<XmssPublicKey, Integer> registered = getRegisteredXmssKeys(state);
+                        publicKeys.forEach(
+                            publicKey ->
+                                Optional.ofNullable(registered.get(publicKey))
+                                    .ifPresent(index -> results.put(publicKey, index)));
+                        return Optional.of(results);
+                      }
                       publicKeys.forEach(
                           publicKey ->
                               spec.getValidatorIndexByXmssKey(state, publicKey)
@@ -320,6 +330,26 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
                       return Optional.of(results);
                     }))
         .orElseGet(() -> SafeFuture.completedFuture(Optional.empty()));
+  }
+
+  /**
+   * Before Izar, the XMSS keys of the validators' latest self-registrations, which upgrade_to_izar
+   * gives them, so a validator client knows the index of its XMSS key before the upgrade.
+   */
+  private static Map<XmssPublicKey, Integer> getRegisteredXmssKeys(final BeaconState state) {
+    final Map<Integer, XmssPublicKey> latestByValidator = new HashMap<>();
+    if (state instanceof BeaconStateHeze hezeState) {
+      hezeState.getValidatorPqRegistrations().stream()
+          .filter(ValidatorPqRegistration::isSelfRegistration)
+          .forEach(
+              registration ->
+                  latestByValidator.put(
+                      registration.getValidatorIndex().intValue(),
+                      registration.getXmssPublicKey()));
+    }
+    final Map<XmssPublicKey, Integer> registered = new HashMap<>();
+    latestByValidator.forEach((index, publicKey) -> registered.put(publicKey, index));
+    return registered;
   }
 
   @Override

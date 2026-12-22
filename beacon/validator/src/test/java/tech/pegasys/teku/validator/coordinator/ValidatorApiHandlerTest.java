@@ -136,10 +136,13 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.altair.SyncComm
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.CheckpointState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.MutableBeaconStateHeze;
+import tech.pegasys.teku.spec.datastructures.state.versions.heze.ValidatorPqRegistrationSchema;
 import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
 import tech.pegasys.teku.spec.logic.common.util.SyncCommitteeUtil;
 import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.attestation.AggregatingAttestationPool;
 import tech.pegasys.teku.statetransition.attestation.AttestationManager;
@@ -1463,6 +1466,44 @@ class ValidatorApiHandlerTest {
     assertThatSafeFuture(
             validatorApiHandler.getValidatorIndices(List.of(dataStructureUtil.randomPublicKey())))
         .isCompletedWithValue(Optional.of(Map.of()));
+  }
+
+  @Test
+  void getValidatorIndicesByXmssKey_shouldFindTheLatestRegisteredKeysBeforeIzar() {
+    setUp(TestSpecFactory.createMinimalHeze());
+    final XmssPublicKey replacedKey = dataStructureUtil.randomXmssPublicKey();
+    final XmssPublicKey registeredKey = dataStructureUtil.randomXmssPublicKey();
+    final ValidatorPqRegistrationSchema registrationSchema =
+        SchemaDefinitionsHeze.required(spec.getGenesisSchemaDefinitions())
+            .getValidatorPqRegistrationSchema();
+    final BeaconState state =
+        dataStructureUtil
+            .randomBeaconState()
+            .updated(
+                mutableState ->
+                    MutableBeaconStateHeze.required(mutableState)
+                        .getValidatorPqRegistrations()
+                        .appendAll(
+                            List.of(
+                                registrationSchema.create(
+                                    UInt64.valueOf(3),
+                                    Bytes.concatenate(
+                                        replacedKey.toBytes(), Bytes.wrap(new byte[40])),
+                                    UInt64.valueOf(3),
+                                    0,
+                                    ZERO),
+                                registrationSchema.create(
+                                    UInt64.valueOf(3),
+                                    Bytes.concatenate(
+                                        registeredKey.toBytes(), Bytes.wrap(new byte[40])),
+                                    UInt64.valueOf(3),
+                                    0,
+                                    ZERO))));
+    when(chainDataClient.getBestState()).thenReturn(Optional.of(completedFuture(state)));
+
+    assertThatSafeFuture(
+            validatorApiHandler.getValidatorIndicesByXmssKey(List.of(replacedKey, registeredKey)))
+        .isCompletedWithValue(Optional.of(Map.of(registeredKey, 3)));
   }
 
   @Test

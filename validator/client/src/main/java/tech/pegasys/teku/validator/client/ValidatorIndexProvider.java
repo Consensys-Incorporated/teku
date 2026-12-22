@@ -46,6 +46,7 @@ public class ValidatorIndexProvider {
   private final AsyncRunner asyncRunner;
   private final ValidatorTimingChannel validatorTimingChannel;
   private final Map<BLSPublicKey, Integer> validatorIndicesByPublicKey = new ConcurrentHashMap<>();
+  private volatile Map<BLSPublicKey, Integer> xmssValidatorIndicesByPublicKey = Map.of();
 
   private final AtomicBoolean requestInProgress = new AtomicBoolean(false);
   private final SafeFuture<Void> firstSuccessfulRequest = new SafeFuture<>();
@@ -103,36 +104,42 @@ public class ValidatorIndexProvider {
   }
 
   /**
-   * A PQ registry holds validators' XMSS keys rather than their BLS keys, so validators the BLS
-   * lookup did not find are looked up by their XMSS keys. Their indices are kept by BLS key, which
-   * identifies validators in this client.
+   * A PQ registry holds validators' XMSS keys rather than their BLS keys, so validators are also
+   * looked up by their XMSS keys; before Izar, the beacon node finds those registered for it. The
+   * indices of validators the BLS lookup did not find are kept by BLS key, which identifies
+   * validators in this client.
    */
   private SafeFuture<Map<BLSPublicKey, Integer>> addPqValidators(
       final Map<BLSPublicKey, Integer> knownValidators) {
-    final Map<XmssPublicKey, BLSPublicKey> unknownByXmssKey = new HashMap<>();
-    ownedValidators.getValidators().stream()
-        .filter(validator -> !knownValidators.containsKey(validator.getPublicKey()))
+    final Map<XmssPublicKey, BLSPublicKey> publicKeysByXmssKey = new HashMap<>();
+    ownedValidators
+        .getValidators()
         .forEach(
             validator ->
                 validator
                     .getPqKeys()
                     .ifPresent(
                         pqKeys ->
-                            unknownByXmssKey.put(
+                            publicKeysByXmssKey.put(
                                 pqKeys.xmssSigner().getPublicKey(), validator.getPublicKey())));
-    if (unknownByXmssKey.isEmpty()) {
+    if (publicKeysByXmssKey.isEmpty()) {
       return SafeFuture.completedFuture(knownValidators);
     }
     return validatorApiChannel
-        .getValidatorIndicesByXmssKey(unknownByXmssKey.keySet())
+        .getValidatorIndicesByXmssKey(publicKeysByXmssKey.keySet())
         .thenApply(
             maybePqValidators -> {
               final Map<BLSPublicKey, Integer> allKnownValidators = new HashMap<>(knownValidators);
+              final Map<BLSPublicKey, Integer> xmssIndices = new HashMap<>();
               maybePqValidators.ifPresent(
                   pqValidators ->
                       pqValidators.forEach(
-                          (xmssKey, index) ->
-                              allKnownValidators.put(unknownByXmssKey.get(xmssKey), index)));
+                          (xmssKey, index) -> {
+                            final BLSPublicKey publicKey = publicKeysByXmssKey.get(xmssKey);
+                            xmssIndices.put(publicKey, index);
+                            allKnownValidators.putIfAbsent(publicKey, index);
+                          }));
+              xmssValidatorIndicesByPublicKey = xmssIndices;
               return allKnownValidators;
             });
   }
@@ -176,6 +183,17 @@ public class ValidatorIndexProvider {
         .map(Map.Entry::getKey);
   }
 
+  /**
+   * The validator whose XMSS key the beacon node has at {@code index}. Another owned validator may
+   * hold the index by its BLS key before Izar.
+   */
+  public Optional<BLSPublicKey> getXmssValidatorPublicKey(final Integer index) {
+    return xmssValidatorIndicesByPublicKey.entrySet().stream()
+        .filter(entry -> entry.getValue().equals(index))
+        .findFirst()
+        .map(Map.Entry::getKey);
+  }
+
   public boolean containsPublicKey(final BLSPublicKey publicKey) {
     return validatorIndicesByPublicKey.containsKey(publicKey);
   }
@@ -188,7 +206,9 @@ public class ValidatorIndexProvider {
                 ownedValidators.getValidators().stream()
                     .map(Validator::getPublicKey)
                     .filter(validatorIndicesByPublicKey::containsKey)
-                    .mapToInt(validatorIndicesByPublicKey::get)));
+                    .mapToInt(validatorIndicesByPublicKey::get)
+                    // A BLS key and an XMSS key may name the same validator
+                    .distinct()));
   }
 
   public SafeFuture<Map<BLSPublicKey, Integer>> getValidatorIndicesByPublicKey() {

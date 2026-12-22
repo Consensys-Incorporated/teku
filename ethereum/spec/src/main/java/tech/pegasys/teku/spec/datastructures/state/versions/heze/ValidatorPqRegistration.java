@@ -13,6 +13,8 @@
 
 package tech.pegasys.teku.spec.datastructures.state.versions.heze;
 
+import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_PUBKEY_SIZE;
+
 import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
 import tech.pegasys.teku.infrastructure.ssz.containers.Container5;
@@ -20,6 +22,7 @@ import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt16;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public class ValidatorPqRegistration
     extends Container5<
@@ -52,6 +55,11 @@ public class ValidatorPqRegistration
   /** A 40-byte XMSS public key and 40 bytes of VRF data, or all zeros for a consolidation. */
   public Bytes getPqData() {
     return getField1().getBytes();
+  }
+
+  /** The XMSS public key of {@link #getPqData()}. */
+  public XmssPublicKey getXmssPublicKey() {
+    return XmssPublicKey.fromBytes(getPqData().slice(0, XMSS_PUBKEY_SIZE));
   }
 
   public UInt64 getTargetIndex() {

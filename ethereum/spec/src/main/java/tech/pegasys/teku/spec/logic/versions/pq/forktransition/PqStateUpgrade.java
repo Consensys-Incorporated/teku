@@ -207,7 +207,7 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
     final Map<Integer, ValidatorPqRegistration> registrations = new HashMap<>();
     for (final ValidatorPqRegistration registration : pre.getValidatorPqRegistrations()) {
       if (registration.isSelfRegistration()
-          && !legacyPubkeys.contains(registrationXmssPubkey(registration))) {
+          && !legacyPubkeys.contains(registration.getXmssPublicKey())) {
         registrations.put(registration.getValidatorIndex().intValue(), registration);
       }
     }
@@ -383,7 +383,7 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
         validators.add(
             new ValidatorPq(
                 0,
-                registrationXmssPubkey(registration),
+                registration.getXmssPublicKey(),
                 registration.getPqData().slice(XMSS_PUBKEY_SIZE),
                 executionAddress,
                 sweepThresholds.get(index),
@@ -561,9 +561,5 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
       ptcWindow.add(beaconStateAccessors.computePtc(state, startSlot.plus(offset - slotsPerEpoch)));
     }
     return schemaDefinitions.getPtcWindowSchema().createFromElements(ptcWindow);
-  }
-
-  private static XmssPublicKey registrationXmssPubkey(final ValidatorPqRegistration registration) {
-    return XmssPublicKey.fromBytes(registration.getPqData().slice(0, XMSS_PUBKEY_SIZE));
   }
 }

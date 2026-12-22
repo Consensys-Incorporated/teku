@@ -106,7 +106,7 @@ public class PqDutyKeys {
                 return duty;
               }
               return validatorIndexProvider
-                  .getPublicKey(validatorIndexOf.apply(duty))
+                  .getXmssValidatorPublicKey(validatorIndexOf.apply(duty))
                   .filter(this::hasPqKeys)
                   .map(publicKey -> renamer.rename(duty, publicKey))
                   .orElse(duty);

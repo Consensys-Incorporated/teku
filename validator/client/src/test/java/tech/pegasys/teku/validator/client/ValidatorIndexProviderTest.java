@@ -100,6 +100,35 @@ class ValidatorIndexProviderTest {
   }
 
   @Test
+  void shouldNameTheValidatorWithTheXmssKeyAtAnIndexABlsKeyAlsoHolds() {
+    final BLSPublicKey xmssValidatorKey = dataStructureUtil.randomPublicKey();
+    final XmssPublicKey xmssKey = dataStructureUtil.randomXmssPublicKey();
+    final XmssSigner xmssSigner = mock(XmssSigner.class);
+    when(xmssSigner.getPublicKey()).thenReturn(xmssKey);
+    final OwnedValidators validators = ownedValidatorsWithKeys(key1);
+    validators.addValidator(
+        new Validator(
+            xmssValidatorKey,
+            NO_OP_SIGNER,
+            Optional::empty,
+            true,
+            Optional.of(new PqValidatorKeys(xmssSigner, null))));
+    final ValidatorIndexProvider provider =
+        new ValidatorIndexProvider(
+            validators, validatorApiChannel, asyncRunner, validatorTimingChannel);
+
+    // Before Izar: the BLS key's validator, and the XMSS key registered for it
+    when(validatorApiChannel.getValidatorIndices(validators.getPublicKeys()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 3))));
+    when(validatorApiChannel.getValidatorIndicesByXmssKey(Set.of(xmssKey)))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(xmssKey, 3))));
+    provider.lookupValidators();
+
+    assertThat(provider.getValidatorIndices().getImmediately()).containsExactly(3);
+    assertThat(provider.getXmssValidatorPublicKey(3)).contains(xmssValidatorKey);
+  }
+
+  @Test
   void shouldRetryWhenLoadRequestFails() {
     final OwnedValidators validators = ownedValidatorsWithKeys(key1);
     final ValidatorIndexProvider provider =
