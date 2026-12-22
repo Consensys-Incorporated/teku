@@ -1218,6 +1218,25 @@ class ValidatorApiHandlerTest {
   }
 
   @Test
+  void subscribeToSyncCommitteeSubnets_shouldEndSubscriptionsAtIzar() {
+    final UInt64 izarForkEpoch = UInt64.valueOf(6);
+    setUp(createSpecWithIzarForkEpoch(izarForkEpoch));
+    // the period's end, past the fork
+    final SyncCommitteeSubnetSubscription subscription =
+        new SyncCommitteeSubnetSubscription(1, IntSet.of(1, 15), UInt64.valueOf(8));
+
+    final SafeFuture<Void> result =
+        validatorApiHandler.subscribeToSyncCommitteeSubnets(List.of(subscription));
+
+    assertThat(result).isCompleted();
+    final UInt64 izarForkSlot = spec.computeStartSlotAtEpoch(izarForkEpoch);
+    verify(syncCommitteeSubscriptionManager).subscribe(0, izarForkSlot);
+    verify(syncCommitteeSubscriptionManager).subscribe(1, izarForkSlot);
+    verify(syncCommitteeSubscriptionManager).recordDuty(1, izarForkSlot);
+    verifyNoMoreInteractions(syncCommitteeSubscriptionManager);
+  }
+
+  @Test
   public void sendSignedAttestations_shouldAddAttestationToAttestationManager() {
     final Attestation attestation = dataStructureUtil.randomAttestation();
     when(attestationManager.addAttestation(any(ValidatableAttestation.class), any()))

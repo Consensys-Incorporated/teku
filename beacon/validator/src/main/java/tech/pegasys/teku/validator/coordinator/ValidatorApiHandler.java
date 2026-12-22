@@ -982,10 +982,11 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
       final Collection<SyncCommitteeSubnetSubscription> subscriptions) {
     for (final SyncCommitteeSubnetSubscription subscription : subscriptions) {
       // untilEpoch is exclusive, so it will unsubscribe at the first slot of the specified index
-      final UInt64 untilEpoch = subscription.untilEpoch();
+      final UInt64 untilEpoch = endSyncCommitteesAtIzar(subscription.untilEpoch());
       final UInt64 unsubscribeSlot = spec.computeStartSlotAtEpoch(untilEpoch);
       final SyncCommitteeUtil syncCommitteeUtil =
-          spec.getSyncCommitteeUtilRequired(spec.computeStartSlotAtEpoch(untilEpoch));
+          spec.getSyncCommitteeUtilRequired(
+              spec.computeStartSlotAtEpoch(untilEpoch.minusMinZero(1)));
       final IntSet syncCommitteeIndices = subscription.syncCommitteeIndices();
       performanceTracker.saveExpectedSyncCommitteeParticipant(
           subscription.validatorIndex(), syncCommitteeIndices, untilEpoch.decrement());
@@ -994,6 +995,14 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
           .getSyncSubcommittees(syncCommitteeIndices)
           .forEach(index -> syncCommitteeSubscriptionManager.subscribe(index, unsubscribeSlot));
     }
+  }
+
+  /** Izar has no sync committees, so a subscription ends at its fork epoch. */
+  private UInt64 endSyncCommitteesAtIzar(final UInt64 untilEpoch) {
+    if (!spec.isMilestoneSupported(SpecMilestone.IZAR)) {
+      return untilEpoch;
+    }
+    return untilEpoch.min(spec.getForkSchedule().getFork(SpecMilestone.IZAR).getEpoch());
   }
 
   @Override
