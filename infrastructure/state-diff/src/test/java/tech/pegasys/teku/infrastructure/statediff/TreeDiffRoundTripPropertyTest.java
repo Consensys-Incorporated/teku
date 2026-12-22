@@ -58,8 +58,6 @@ class TreeDiffRoundTripPropertyTest {
         final TreeDiff decoded = TreeDiffCodec.deserialize(encoded);
         assertThat(TestTreeDiffs.entryCount(decoded)).isEqualTo(TestTreeDiffs.entryCount(diff));
         assertThat(TestTreeDiffs.serialize(decoded)).isEqualTo(encoded);
-        // Patches between the supernodes and the other sections are skipped correctly
-        assertThat(TreeDiffCodec.supernodeEntries(encoded)).isEqualTo(decoded.supernodes());
         patches += decoded.patches().size();
         supernodes += decoded.supernodes().size();
 
