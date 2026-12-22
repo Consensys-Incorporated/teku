@@ -982,7 +982,8 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
       final Collection<SyncCommitteeSubnetSubscription> subscriptions) {
     for (final SyncCommitteeSubnetSubscription subscription : subscriptions) {
       // untilEpoch is exclusive, so it will unsubscribe at the first slot of the specified index
-      final UInt64 untilEpoch = endSyncCommitteesAtIzar(subscription.untilEpoch());
+      final UInt64 untilEpoch =
+          getIzarForkEpoch().map(subscription.untilEpoch()::min).orElse(subscription.untilEpoch());
       final UInt64 unsubscribeSlot = spec.computeStartSlotAtEpoch(untilEpoch);
       final SyncCommitteeUtil syncCommitteeUtil =
           spec.getSyncCommitteeUtilRequired(
@@ -997,12 +998,11 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
     }
   }
 
-  /** Izar has no sync committees, so a subscription ends at its fork epoch. */
-  private UInt64 endSyncCommitteesAtIzar(final UInt64 untilEpoch) {
-    if (!spec.isMilestoneSupported(SpecMilestone.IZAR)) {
-      return untilEpoch;
-    }
-    return untilEpoch.min(spec.getForkSchedule().getFork(SpecMilestone.IZAR).getEpoch());
+  /** Izar's fork epoch, if scheduled. Izar has no sync committees. */
+  private Optional<UInt64> getIzarForkEpoch() {
+    return spec.isMilestoneSupported(SpecMilestone.IZAR)
+        ? Optional.of(spec.getForkSchedule().getFork(SpecMilestone.IZAR).getEpoch())
+        : Optional.empty();
   }
 
   @Override
@@ -1435,7 +1435,9 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
         .get()
         .thenCompose(
             bestState -> {
-              if (syncCommitteeUtil.isStateUsableForCommitteeCalculationAtEpoch(bestState, epoch)) {
+              if (spec.atSlot(bestState.getSlot()).getSyncCommitteeUtil().isPresent()
+                  && syncCommitteeUtil.isStateUsableForCommitteeCalculationAtEpoch(
+                      bestState, epoch)) {
                 return SafeFuture.completedFuture(Optional.of(bestState));
               }
 
@@ -1458,9 +1460,14 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
                 // Use the earliest possible epoch since we'll need to process empty slots
                 requiredEpoch = syncCommitteeUtil.getMinEpochForSyncCommitteeAssignments(epoch);
               } else {
-                // Use the latest possible epoch since it's most likely to still be in memory
-                requiredEpoch =
+                // Use the latest possible epoch since it's most likely to still be in memory,
+                // before Izar
+                final UInt64 lastEpochOfPeriod =
                     syncCommitteeUtil.computeLastEpochOfCurrentSyncCommitteePeriod(epoch);
+                requiredEpoch =
+                    getIzarForkEpoch()
+                        .map(izarForkEpoch -> lastEpochOfPeriod.min(izarForkEpoch.minusMinZero(1)))
+                        .orElse(lastEpochOfPeriod);
               }
               return combinedChainDataClient.getStateAtSlotExact(
                   spec.computeStartSlotAtEpoch(requiredEpoch));

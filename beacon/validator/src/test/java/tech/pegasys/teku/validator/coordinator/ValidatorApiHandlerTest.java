@@ -600,6 +600,24 @@ class ValidatorApiHandlerTest {
   }
 
   @Test
+  void getSyncCommitteeDuties_shouldUseAStateBeforeIzarAfterTheUpgrade() {
+    final UInt64 izarForkEpoch = UInt64.valueOf(6);
+    setUp(createSpecWithIzarForkEpoch(izarForkEpoch));
+    final BeaconState izarState = createIzarState(spec.computeStartSlotAtEpoch(izarForkEpoch));
+    when(chainDataClient.getCurrentEpoch()).thenReturn(izarForkEpoch);
+    when(chainDataClient.getBestState())
+        .thenReturn(Optional.of(SafeFuture.completedFuture(izarState)));
+    when(chainDataClient.getStateAtSlotExact(any())).thenReturn(new SafeFuture<>());
+    final UInt64 lastEpochBeforeIzar = izarForkEpoch.minus(1);
+
+    final SafeFuture<Optional<SyncCommitteeDuties>> result =
+        validatorApiHandler.getSyncCommitteeDuties(lastEpochBeforeIzar, IntList.of(1));
+
+    assertThat(result).isNotDone();
+    verify(chainDataClient).getStateAtSlotExact(spec.computeStartSlotAtEpoch(lastEpochBeforeIzar));
+  }
+
+  @Test
   public void createUnsignedBlock_shouldFailWhenNodeIsSyncing() {
     nodeIsSyncing();
     final SafeFuture<Optional<BlockContainerAndMetaData>> result =
