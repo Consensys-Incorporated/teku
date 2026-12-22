@@ -47,10 +47,7 @@ public class GossipAttesterSlashingTestExecutor implements TestExecutor {
         GossipTestContext.loadBlocks(testDefinition, spec, metaData.getBlocks());
     final GossipTestContext ctx = GossipTestContext.create(spec, state, blocks);
     final AttesterSlashingValidator validator =
-        new AttesterSlashingValidator(
-            ctx.recentChainData,
-            spec,
-            AttesterSlashingRejection.ENABLED);
+        new AttesterSlashingValidator(ctx.recentChainData, spec, AttesterSlashingRejection.ENABLED);
 
     for (final GossipAttesterSlashingMetaData.Message message : metaData.getMessages()) {
       ctx.forkChoice.onTick(UInt64.valueOf(message.getCurrentTimeMs()), Optional.empty());
