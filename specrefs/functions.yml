@@ -9174,6 +9174,8 @@
 
 - name: on_block#gloas
   sources:
+    - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/block/BlockImporter.java
+      search: attesterSlashingRejection.rejectsBlock(spec, block)
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/forkchoice/ForkChoice.java
       search: private SafeFuture<BlockImportResult> onBlock(
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ForkChoiceModelGloas.java
