@@ -358,6 +358,20 @@ class TreeDiffCodecTest {
   }
 
   @Test
+  void rejectsCorruptDeltaFrameHeader() {
+    final TreeDiff diff = TestTreeDiffs.onlyDeltas(new DeltaEntry(4, Bytes.of(1, 2, 3)));
+    final MutableBytes corrupted = TestTreeDiffs.serialize(diff).mutableCopy();
+    // The field index and both lengths fit in one byte. Damage the zstd magic number.
+    final int frameStart = 10;
+    assertThat(corrupted.slice(frameStart, 4)).isEqualTo(Bytes.fromHexString("0x28b52ffd"));
+    corrupted.set(frameStart, (byte) 0);
+
+    assertThatThrownBy(() -> TreeDiffCodec.deserialize(corrupted))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Corrupt zstd frame header for deltas of field 4");
+  }
+
+  @Test
   void rejectsCorruptCompressedDeltaBlock() {
     final TreeDiff diff =
         TestTreeDiffs.onlyDeltas(new DeltaEntry(4, Bytes.wrap(sequentialBytes(1_000))));
@@ -369,7 +383,8 @@ class TreeDiffCodecTest {
     }
 
     assertThatThrownBy(() -> TreeDiffCodec.deserialize(corrupted))
-        .isInstanceOf(IllegalArgumentException.class);
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Corrupt zstd frame body for deltas of field 4");
   }
 
   @Test

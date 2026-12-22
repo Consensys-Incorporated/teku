@@ -109,9 +109,12 @@ class VarIntsTest {
   void rejectsMoreThanTenBytes() {
     final byte[] eleven = new byte[11];
     Arrays.fill(eleven, (byte) 0x80);
+    final ByteBuffer in = ByteBuffer.wrap(eleven);
 
-    assertThatThrownBy(() -> VarInts.readUnsigned(ByteBuffer.wrap(eleven)))
-        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> VarInts.readUnsigned(in))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Varint longer than 10 bytes");
+    assertThat(in.position()).isEqualTo(10);
   }
 
   private static int unsignedEncodedSize(final long value) {

@@ -55,23 +55,24 @@ final class VarInts {
   /** Reads a 64-bit value in the shortest encoding, as written by {@link #writeUnsigned}. */
   public static long readUnsigned(final ByteBuffer in) {
     long result = 0;
-    for (int i = 0; ; i++) {
+    for (int i = 0; i < MAX_VARINT_BYTES; i++) {
       if (!in.hasRemaining()) {
         throw new IllegalArgumentException("Truncated varint");
       }
       final byte b = in.get();
-      // After nine groups only bit 63 remains, and there can be no continuation.
-      if (i == MAX_VARINT_BYTES - 1 && (b & 0xFE) != 0) {
-        throw new IllegalArgumentException("Varint exceeds 64 bits");
-      }
-      if (i > 0 && b == 0) {
-        throw new IllegalArgumentException("Overlong varint");
-      }
       result |= (long) (b & 0x7F) << (7 * i);
       if ((b & 0x80) == 0) {
+        if (i > 0 && b == 0) {
+          throw new IllegalArgumentException("Overlong varint");
+        }
+        // After nine groups only bit 63 remains.
+        if (i == MAX_VARINT_BYTES - 1 && b > 1) {
+          throw new IllegalArgumentException("Varint exceeds 64 bits");
+        }
         return result;
       }
     }
+    throw new IllegalArgumentException("Varint longer than " + MAX_VARINT_BYTES + " bytes");
   }
 
   /** Writes {@code value} zigzag-mapped; see {@link #writeUnsigned}. */

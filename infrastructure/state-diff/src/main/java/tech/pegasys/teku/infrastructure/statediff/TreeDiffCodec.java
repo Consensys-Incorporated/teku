@@ -477,7 +477,7 @@ public final class TreeDiffCodec {
       } catch (final RuntimeException e) {
         // Malformed input surfaces as MalformedInputException or as a bounds failure
         throw new IllegalArgumentException(
-            "Corrupt compressed deltas of field " + fieldIndex + ": " + e.getMessage(), e);
+            "Corrupt zstd frame body for deltas of field " + fieldIndex + ": " + e.getMessage(), e);
       }
       if (decompressedLength != rawLength) {
         throw new IllegalArgumentException(
@@ -520,7 +520,7 @@ public final class TreeDiffCodec {
               in.array(), in.arrayOffset() + in.position(), compressedLength);
     } catch (final RuntimeException e) {
       throw new IllegalArgumentException(
-          "Corrupt compressed deltas of field " + fieldIndex + ": " + e.getMessage(), e);
+          "Corrupt zstd frame header for deltas of field " + fieldIndex + ": " + e.getMessage(), e);
     }
     if (declaredLength != rawLength) {
       throw new IllegalArgumentException(

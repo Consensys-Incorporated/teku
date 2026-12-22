@@ -2249,7 +2249,7 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
         .satisfies(
             node -> {
               assertThat(node.root()).isEqualTo(root);
-              assertThat(node.reason()).contains("Corrupt compressed deltas");
+              assertThat(node.reason()).contains("Corrupt zstd frame body for deltas");
             });
   }
 
