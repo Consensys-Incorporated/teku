@@ -586,9 +586,16 @@ public final class TreeDiffApplier {
       if (base instanceof BranchNode branch) {
         left = branch.left();
         right = branch.right();
+      } else if (base instanceof SszSuperNode padding
+          && padding.packsElements()
+          && padding.getData().isEmpty()) {
+        // An earlier diff can leave packed padding where the differ sees an equivalent zero
+        // branch. Preserve untouched siblings at the element depth, even when the next update
+        // is several levels deeper inside an element.
+        left = TreeUtil.createDefaultTree(1L << (padding.getDepth() - 1), LeafNode.EMPTY_LEAF);
+        right = left;
       } else {
-        // When a branch replaces a leaf, TreeDiffer emits the entire new subtree, so neither
-        // placeholder survives. This is specific to diffs, not a general SSZ update rule.
+        // When a branch replaces a leaf in the differ's base, TreeDiffer emits both sides.
         left = LeafNode.EMPTY_LEAF;
         right = LeafNode.EMPTY_LEAF;
       }
