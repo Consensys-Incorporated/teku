@@ -667,6 +667,7 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
             new AttesterSlashingValidator(
                 null,
                 spec,
+                null,
                 // process_attester_slashing still accepts slashings from Gloas
                 AttesterSlashingRejection.DISABLED);
         checkValidationForBlockInclusion(validator, state, attesterSlashing, expectInclusion);
