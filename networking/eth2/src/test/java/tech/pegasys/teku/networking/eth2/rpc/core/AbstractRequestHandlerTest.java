@@ -44,6 +44,7 @@ import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarArchiveRec
 import tech.pegasys.teku.statetransition.datacolumns.log.rpc.DasReqRespLogger;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
 import tech.pegasys.teku.storage.client.RecentChainData;
+import tech.pegasys.teku.storage.store.MemKeyValueStore;
 
 abstract class AbstractRequestHandlerTest<T extends RpcRequestHandler> {
   protected final Spec spec = TestSpecFactory.createMinimalPhase0();
@@ -75,7 +76,7 @@ abstract class AbstractRequestHandlerTest<T extends RpcRequestHandler> {
             recentChainData,
             new NoOpMetricsSystem(),
             new StatusMessageFactory(spec, combinedChainDataClient, metricsSystem),
-            new MetadataMessagesFactory(),
+            new MetadataMessagesFactory(new MemKeyValueStore<>()),
             getRpcEncoding(),
             DataColumnSidecarArchiveReconstructor.NOOP,
             DasReqRespLogger.NOOP,

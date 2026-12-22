@@ -82,8 +82,11 @@ public class DasPreSampler {
   }
 
   private void onNewPreImportBlock(final SignedBeaconBlock block) {
+    final UInt64 slot = block.getSlot();
+    final Bytes32 blockRoot = block.getRoot();
+    final UInt64 proposerIndex = block.getProposerIndex();
     final Set<DataColumnSlotAndIdentifier> requiredColumnIdentifiers =
-        new HashSet<>(calculateSamplingColumnIds(block.getSlot(), block.getRoot()));
+        new HashSet<>(calculateSamplingColumnIds(slot, blockRoot));
 
     final SafeFuture<List<DataColumnSlotAndIdentifier>> columnsInCustodyFuture =
         maybeHasColumnsInCustody(requiredColumnIdentifiers);
@@ -94,31 +97,24 @@ public class DasPreSampler {
                 columnsInCustody.forEach(
                     columnId ->
                         sampler.onNewValidatedDataColumnSidecar(columnId, RemoteOrigin.CUSTODY)))
-        .always(() -> requestSamples(block));
+        .always(() -> requestSamples(slot, blockRoot, proposerIndex));
   }
 
-  private void requestSamples(final SignedBeaconBlock block) {
-    if (recentChainData.getSpec().dataColumnSidecarsHaveSignedBlockHeader(block.getSlot())
-        && recentChainData
-            .getBlockProposerSigningContext(block.getRoot(), block.getProposerIndex())
-            .isEmpty()) {
+  private void requestSamples(
+      final UInt64 slot, final Bytes32 blockRoot, final UInt64 proposerIndex) {
+    if (recentChainData.getSpec().dataColumnSidecarsHaveSignedBlockHeader(slot)
+        && recentChainData.getBlockProposerSigningContext(blockRoot, proposerIndex).isEmpty()) {
       // Keep any custody samples but defer RPC until import supplies the branch's proposer key
       return;
     }
     sampler
-        .checkDataAvailability(block.getSlot(), block.getRoot())
+        .checkDataAvailability(slot, blockRoot)
         .finish(
             ignored ->
-                LOG.debug(
-                    "DasPreSampler: success pre-sampling block {} ({})",
-                    block.getSlot(),
-                    block.getRoot()),
+                LOG.debug("DasPreSampler: success pre-sampling block {} ({})", slot, blockRoot),
             err ->
                 LOG.debug(
-                    "DasPreSampler: error pre-sampling block {} ({}): {}",
-                    block.getSlot(),
-                    block.getRoot(),
-                    err));
+                    "DasPreSampler: error pre-sampling block {} ({}): {}", slot, blockRoot, err));
   }
 
   private List<DataColumnSlotAndIdentifier> calculateSamplingColumnIds(

@@ -41,8 +41,10 @@ import tech.pegasys.teku.spec.datastructures.operations.SignedBlsToExecutionChan
 import tech.pegasys.teku.spec.datastructures.operations.SignedVoluntaryExit;
 import tech.pegasys.teku.spec.datastructures.state.CheckpointState;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerChannel;
+import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.StateTransitionException;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoice;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator;
 import tech.pegasys.teku.storage.client.RecentChainData;
 import tech.pegasys.teku.weaksubjectivity.WeakSubjectivityValidator;
@@ -55,6 +57,7 @@ public class BlockImporter {
   private final ForkChoice forkChoice;
   private final WeakSubjectivityValidator weakSubjectivityValidator;
   private final ExecutionLayerChannel executionLayer;
+  private final AttesterSlashingRejection attesterSlashingRejection;
 
   private final Subscribers<VerifiedBlockAttestationListener> attestationSubscribers =
       Subscribers.create(true);
@@ -79,7 +82,8 @@ public class BlockImporter {
       final RecentChainData recentChainData,
       final ForkChoice forkChoice,
       final WeakSubjectivityValidator weakSubjectivityValidator,
-      final ExecutionLayerChannel executionLayer) {
+      final ExecutionLayerChannel executionLayer,
+      final AttesterSlashingRejection attesterSlashingRejection) {
     this.asyncRunner = asyncRunner;
     this.spec = spec;
     this.receivedBlockEventsChannelPublisher = receivedBlockEventsChannelPublisher;
@@ -87,6 +91,7 @@ public class BlockImporter {
     this.forkChoice = forkChoice;
     this.weakSubjectivityValidator = weakSubjectivityValidator;
     this.executionLayer = executionLayer;
+    this.attesterSlashingRejection = attesterSlashingRejection;
     if (spec.getGenesisSpecConfig()
         .getGenesisForkVersion()
         .equals(Bytes4.fromHexString("0x01017000"))) {
@@ -126,6 +131,13 @@ public class BlockImporter {
       return SafeFuture.completedFuture(
           BlockImportResult.failedStateTransition(
               new Exception("Block was on blacklist and will not be imported.")));
+    }
+
+    // Fails before fork choice runs, so the slashings in the block are not applied either
+    if (attesterSlashingRejection.rejectsBlock(spec, block)) {
+      return SafeFuture.completedFuture(
+          BlockImportResult.failedStateTransition(
+              new StateTransitionException(AttesterSlashingRejection.BLOCK_REJECTED)));
     }
 
     if (!weakSubjectivityValidator.isBlockValid(block, getForkChoiceStrategy())) {
