@@ -268,8 +268,9 @@ public class BeaconNodeDataOptions extends ValidatorClientDataOptions {
       showDefaultValue = Visibility.ALWAYS,
       description =
           "Store hot states and the latest finalized state as a DAG of state diffs. "
-              + "Requires a V6 database (rocksdb or leveldb2). Once enabled, the database keeps "
-              + "using state diffs even when this option is removed.",
+              + "Requires a V6 database (rocksdb or leveldb2) and is not supported in ARCHIVE "
+              + "data storage mode yet. Once enabled, the database keeps using state diffs even "
+              + "when this option is removed.",
       fallbackValue = "true",
       arity = "0..1")
   private boolean stateDiffsEnabled = false;
@@ -319,9 +320,6 @@ public class BeaconNodeDataOptions extends ValidatorClientDataOptions {
                 .prunedSlotCompactionEnabled(prunedSlotCompactionEnabled)
                 .stateDiffsEnabled(stateDiffsEnabled)
                 .pruningWarnTimeout(Duration.ofSeconds(pruningWarnTimeoutSeconds)));
-    // A chain started from an anchor starts its store before the new database stores the anchor,
-    // so the store reads the request itself; a loaded database tells the store what it resolved
-    builder.store(b -> b.stateDiffsEnabled(stateDiffsEnabled));
     builder.sync(
         b ->
             b.fetchAllHistoricBlocks(dataStorageMode.storesAllBlocks())

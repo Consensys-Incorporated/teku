@@ -161,21 +161,6 @@ public class BeaconNodeDataOptionsTest extends AbstractBeaconNodeCommandTest {
   }
 
   @Test
-  void stateDiffs_expectInvalidReconstructHistoricStatesValue() {
-    assertThatThrownBy(
-            () ->
-                createConfigBuilder()
-                    .eth2NetworkConfig(b -> b.customGenesisState(GENESIS_STATE))
-                    .storageConfiguration(b -> b.dataStorageMode(ARCHIVE).stateDiffsEnabled(true))
-                    .sync(b -> b.reconstructHistoricStatesEnabled(true))
-                    .build())
-        .isInstanceOf(InvalidConfigurationException.class)
-        .hasMessage(
-            "Cannot reconstruct historic states with state diff storage: the integration is not"
-                + " available yet");
-  }
-
-  @Test
   void shouldSetBlockPruningOptions() {
     final TekuConfiguration config =
         getTekuConfigurationFromArguments(
@@ -325,15 +310,23 @@ public class BeaconNodeDataOptionsTest extends AbstractBeaconNodeCommandTest {
   }
 
   @Test
-  void stateDiffsWithRetainedSlotsAreRefused() {
+  void stateDiffsSetInTheStorageConfigurationAloneEnableTheStore() {
+    final TekuConfiguration tekuConfig =
+        createConfigBuilder()
+            .storageConfiguration(b -> b.dataStorageMode(MINIMAL).stateDiffsEnabled(true))
+            .build();
+    assertThat(tekuConfig.beaconChain().storeConfig().isStateDiffsEnabled()).isTrue();
+  }
+
+  @Test
+  void stateDiffsInArchiveModeAreRefused() {
     final String message =
-        "Cannot keep a limited number of finalized states with state diff storage: remove"
-            + " --Xdata-storage-archive-finalized-states-retained";
+        "State diff storage is not supported in ARCHIVE data storage mode yet: use PRUNE or"
+            + " MINIMAL, or remove --Xdata-storage-state-diffs";
     assertThatThrownBy(
             () ->
                 createConfigBuilder()
-                    .storageConfiguration(
-                        b -> b.dataStorageMode(ARCHIVE).stateDiffsEnabled(true).retainedSlots(4096))
+                    .storageConfiguration(b -> b.dataStorageMode(ARCHIVE).stateDiffsEnabled(true))
                     .build())
         .isInstanceOf(InvalidConfigurationException.class)
         .hasMessage(message);
@@ -341,9 +334,7 @@ public class BeaconNodeDataOptionsTest extends AbstractBeaconNodeCommandTest {
     assertThatThrownBy(
             () ->
                 getTekuConfigurationFromArguments(
-                    "--data-storage-mode=archive",
-                    "--Xdata-storage-state-diffs=true",
-                    "--Xdata-storage-archive-finalized-states-retained=4096"))
+                    "--data-storage-mode=archive", "--Xdata-storage-state-diffs=true"))
         .isInstanceOf(AssertionError.class)
         .hasMessageContaining(message);
   }
