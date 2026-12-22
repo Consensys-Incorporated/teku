@@ -48,6 +48,7 @@ import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveListSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.impl.AbstractSszContainerSchema.NamedSchema;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsSchema;
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.ConsolidationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositRequest;
@@ -178,6 +179,22 @@ public class ExecutionRequestsSchemaPq
       fields.add(requests.get(i));
     }
     return preForkSchema.createTreeFromFieldValues(fields).hashTreeRoot();
+  }
+
+  /**
+   * Heze's requests of a full parent from before the upgrade as Izar's, with no preregistration,
+   * voluntary exit or sweep threshold requests.
+   */
+  public ExecutionRequestsPq fromPreFork(final ExecutionRequests requests) {
+    return createBuilder()
+        .deposits(requests.getDeposits())
+        .withdrawals(requests.getWithdrawals())
+        .consolidations(requests.getConsolidations())
+        .builderDeposits(requests::getBuilderDeposits)
+        .builderExits(requests::getBuilderExits)
+        .validatorPqRegistrations(requests::getValidatorPqRegistrations)
+        .builderPqRegistrations(requests::getBuilderPqRegistrations)
+        .build();
   }
 
   /** The requests with no entries, the spec's {@code ExecutionRequests()}. */
