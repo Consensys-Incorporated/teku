@@ -101,6 +101,7 @@ import tech.pegasys.teku.spec.datastructures.operations.Deposit;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.SignedBlsToExecutionChange;
 import tech.pegasys.teku.spec.datastructures.operations.SignedVoluntaryExit;
+import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.CommitteeAssignment;
 import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -901,6 +902,23 @@ public class Spec {
 
   public UInt64 getCurrentEpoch(final ReadOnlyStore store) {
     return computeEpochAtSlot(getCurrentSlot(store));
+  }
+
+  /**
+   * The checkpoint whose state get_checkpoint_state returns. From Izar on, a checkpoint before
+   * IZAR_FORK_EPOCH is advanced to it, since its block state has no attesting sets (Izar
+   * fork-choice.md).
+   */
+  public Checkpoint getCheckpointStateCheckpoint(
+      final Checkpoint checkpoint, final UInt64 currentEpoch) {
+    if (!isMilestoneSupported(SpecMilestone.IZAR)) {
+      return checkpoint;
+    }
+    final UInt64 izarForkEpoch = forkSchedule.getFork(SpecMilestone.IZAR).getEpoch();
+    return currentEpoch.isGreaterThanOrEqualTo(izarForkEpoch)
+            && checkpoint.getEpoch().isLessThan(izarForkEpoch)
+        ? new Checkpoint(izarForkEpoch, checkpoint.getRoot())
+        : checkpoint;
   }
 
   public Optional<Bytes32> getAncestor(

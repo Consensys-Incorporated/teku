@@ -558,7 +558,8 @@ class StoreTransaction implements UpdatableStore.StoreTransaction {
     if (justifiedCheckpoint.isEmpty()) {
       return store.getJustifiedStateIfAvailable();
     }
-    return store.getCheckpointStateIfAvailable(justifiedCheckpoint.get());
+    return store.getCheckpointStateIfAvailable(
+        spec.getCheckpointStateCheckpoint(justifiedCheckpoint.get(), spec.getCurrentEpoch(this)));
   }
 
   @Override

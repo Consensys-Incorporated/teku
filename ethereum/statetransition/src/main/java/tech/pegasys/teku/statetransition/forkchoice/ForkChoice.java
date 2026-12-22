@@ -617,7 +617,9 @@ public class ForkChoice implements ForkChoiceUpdatedResultSubscriber {
     final Checkpoint retrievedJustifiedCheckpoint =
         recentChainData.getStore().getJustifiedCheckpoint();
     return recentChainData
-        .retrieveCheckpointState(retrievedJustifiedCheckpoint)
+        .retrieveCheckpointState(
+            spec.getCheckpointStateCheckpoint(
+                retrievedJustifiedCheckpoint, spec.getCurrentEpoch(recentChainData.getStore())))
         .thenCompose(
             maybeJustifiedCheckpointState ->
                 onForkChoiceThread(

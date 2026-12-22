@@ -728,7 +728,8 @@ class Store extends CacheableStore {
 
   @Override
   public Optional<BeaconState> getJustifiedStateIfAvailable() {
-    return getCheckpointStateIfAvailable(getJustifiedCheckpoint());
+    return getCheckpointStateIfAvailable(
+        spec.getCheckpointStateCheckpoint(getJustifiedCheckpoint(), spec.getCurrentEpoch(this)));
   }
 
   @Override
