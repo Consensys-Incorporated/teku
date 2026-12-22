@@ -12,7 +12,7 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
 **orb-devnet-1 (branch `orb-devnet-1`, from 2026-12-22)**
 
-- Network: genesis at Gloas, Heze at epoch 1, Izar at epoch 10. Izar is PQ with orbit: consensus-specs PR 6044 folds orbit (EIP-8558) into Izar. Tentative pin `pq-orbit` at `9954c20c`, leanVM 0.25 (`lean-pq` 0.25.0). Teku follows the upgrade in the spec and in unit tests; no node has run through it yet (V7).
+- Network: genesis at Gloas, Heze at epoch 1, Izar at epoch 10. Izar is PQ with orbit: consensus-specs PR 6044 folds orbit (EIP-8558) into Izar. Tentative pin `pq-orbit` at `9954c20c`, leanVM 0.25 (`lean-pq` 0.25.0). One Teku node runs from Gloas through Heze to Izar and finalizes the upgrade epoch (`PqUpgradeNodeTest`).
 - Done, one commit each:
   - `9405ee48d3`: the milestone, fork keys, presets and flags take Izar's names. Java classes keep their `Pq` names.
   - `5e8a53c885`: leanVM 0.25. A public key is the parameter then the root, the reverse of 0.24, and a signature's leaf index is big-endian.
@@ -36,6 +36,8 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - `441494cbb3`: before Izar, the beacon node finds a validator's index by the XMSS key its latest Heze self-registration names. The validator client loads BLS keystores and ERC-8519 keystores as separate validators, as Lodestar does: the first signs until Izar, the second from it. Izar duties go to the validator that holds the XMSS key registered at the index.
   - `b06ffd6a3b`: Izar gossip ignores single attestations whose target is before the upgrade and rejects payload attestations whose slot is.
   - `f2f8c27dc8`: the first Izar block on a full Heze parent converts the parent's requests to Izar's type, in the block, the bid and the payload attributes' withdrawals, where `ExecutionRequestsPq.required` refused Heze's.
+- `867f726cb8` (V7): `PqUpgradeNodeTest`, one node with 64 interop validators, Heze at epoch 1 and Izar at epoch 5, finalizes epoch 5 with every validator active, in about 2 minutes 15 seconds. Interop validators of a network that upgrades to Izar get execution credentials, and the stub execution layer's `pq-registrations` option has Heze payloads register the keys Teku derives from their BLS keys.
+- Found by V7: fork choice advances the justified checkpoint through the upgrade, and in that state only the registrations final in its own view survive. With Izar at epoch 4, the justified checkpoint was block 24, whose state had finalized nothing. The upgraded state had no validators, and fork choice failed on the spec's assertion in `compute_balance_weighted_selection`. Duties for the upgrade epoch computed early in the epoch before it fail the same way, logged each slot. A network needs registrations that are final in the justified checkpoint's state at the upgrade.
 - Known gaps at the upgrade, none blocking:
   - Gossip scoring takes the attestation subnet count from genesis, so Izar's one subnet is weighted as one of 64.
   - Sync committee subnets are subscribed by the genesis milestone, so the ENR still advertises syncnets after Izar.
@@ -56,7 +58,6 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 - Checks for the upgrade: the `pq` `fork` (39) and `transition` (32) vectors at `9954c20c` pass. They upgrade to their Izar and then to PQ, so the post state's previous version is Izar's; the executors give Teku's state that version. Every Heze vector at `9954c20c` (minimal, generated with `--fork=heze`) passes: 10,740 tests, 0 failures, 637 skipped (the `ssz_static` types and partial-column gossip that Teku skips for Gloas too). The release archives' Heze vectors (`v1.7.0-beta.6`) predate the 150-byte registrations, and two of their transitions fail to decode.
 - Left out of the Heze step: specrefs (hegota's are pinned to `v1.7.0`, this branch to `v1.7.0-beta.6`) and master's uint64 block-hash tests, which need master #11996.
 - Next:
-  - A fast Gloas → Heze → Izar integration test (V7).
   - Interop with Lodestar (`ethpandaops/lodestar:orb-devnet-1`) on a local Kurtosis devnet through both upgrades.
 
 **Moved to orb-devnet-0's spec (2026-12-15)**
