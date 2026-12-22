@@ -28,6 +28,7 @@ import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -89,7 +90,7 @@ class BeaconStateAccessorsPqTest {
     assertThat(state.hashTreeRoot())
         .isEqualTo(
             Bytes32.fromHexString(
-                "0xfee8fede0a9801b627ab3ae2a90e1e86830e80d82cb1a36243628b075f49a275"));
+                "0x426ababaa42b4160e802d2e5825b0133e09332cc0de59a977ad6bde117cb53be"));
   }
 
   @Test
@@ -185,24 +186,24 @@ class BeaconStateAccessorsPqTest {
   @Test
   void proposersAreDrawnFromAllCandidates() {
     assertThat(accessors.getBeaconProposerIndices(state, UInt64.valueOf(3)))
-        .containsExactly(42, 2, 50, 33, 12, 47, 2, 36);
+        .containsExactly(32, 1, 50, 32, 12, 47, 25, 35);
     assertThat(accessors.getBeaconProposerIndices(state, UInt64.valueOf(4)))
-        .containsExactly(49, 42, 63, 51, 51, 21, 19, 3);
+        .containsExactly(2, 51, 58, 49, 32, 27, 38, 32);
   }
 
   @Test
   void coreRanksBreakTiesByTheEpochHash() {
     final UInt64 epoch = UInt64.valueOf(4);
     assertThat(accessors.getCoreRank(state, epoch, 0))
-        .isEqualTo(rank(2_016L * ETH, "2719794252674384101", 0));
+        .isEqualTo(rank(8_160L * ETH, "2719794252674384101", 0));
     assertThat(accessors.getCoreRank(state, epoch, 10))
-        .isEqualTo(rank(2_016L * ETH, "15303714615647208998", 10));
+        .isEqualTo(rank(8_160L * ETH, "15303714615647208998", 10));
     assertThat(accessors.getCoreRank(state, epoch, 20))
-        .isEqualTo(rank(2_016L * ETH, "5402917455515335135", 20));
+        .isEqualTo(rank(8_160L * ETH, "5402917455515335135", 20));
     assertThat(accessors.getCoreRank(state, epoch, 30))
-        .isEqualTo(rank(2_016L * ETH, "16737787184598407521", 30));
+        .isEqualTo(rank(8_160L * ETH, "16737787184598407521", 30));
     assertThat(accessors.getCoreRank(state, epoch, 1))
-        .isEqualTo(rank(1_777L * ETH, "1756776544317056446", 1));
+        .isEqualTo(rank(7_921L * ETH, "1756776544317056446", 1));
 
     final IntFunction<CoreRank> ranks = accessors.getCoreRanks(state, epoch);
     final List<Integer> byRank =
@@ -225,10 +226,10 @@ class BeaconStateAccessorsPqTest {
         .containsExactly(38, 0, 61, 6, 14, 18, 2);
     assertThat(accessors.computePtc(state, UInt64.valueOf(26)).asListUnboxed())
         .extracting(UInt64::intValue)
-        .containsExactly(6, 2, 61, 61, 18, 38, 61, 6);
+        .containsExactly(61, 38, 6, 6, 38, 2, 6, 18);
     assertThat(accessors.computePtc(state, UInt64.valueOf(31)).asListUnboxed())
         .extracting(UInt64::intValue)
-        .containsExactly(52, 48, 11, 52, 11, 52, 48, 16);
+        .containsExactly(16, 50, 11, 52, 11, 16, 52, 16);
   }
 
   @Test
@@ -350,11 +351,11 @@ class BeaconStateAccessorsPqTest {
 
   private static ValidatorPq validator(final int index) {
     return new ValidatorPq(
+        0,
         key(index),
         Bytes.repeat((byte) 0xAA, 40),
-        Bytes32.wrap(
-            Bytes.concatenate(
-                Bytes.of(0x02), Bytes.wrap(new byte[11]), Bytes.repeat((byte) index, 20))),
+        Eth1Address.fromBytes(Bytes.repeat((byte) index, 20)),
+        UInt64.valueOf(2_048_000_000_000L),
         effectiveBalance(index),
         index == 5,
         UInt64.ZERO,

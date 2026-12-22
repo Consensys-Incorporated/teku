@@ -27,7 +27,6 @@ import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchemas;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveListSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszSchema;
-import tech.pegasys.teku.infrastructure.ssz.schema.SszSchemaHints;
 import tech.pegasys.teku.infrastructure.ssz.sos.SszField;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
@@ -46,24 +45,24 @@ import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregis
 import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
 
 /**
- * The PQ {@code BeaconState}: a progressive container 53 slots wide. It drops the eth1 fields
- * (slots 8-10, EIP-8015), the sync committees (22-23, EIP-8530), {@code
- * deposit_requests_start_index} (28, EIP-8015) and Heze's PQ registrations (46-47, 50), keeps every
+ * Izar's {@code BeaconState}: a progressive container 52 slots wide. It drops the eth1 fields
+ * (slots 8-10, EIP-8015), the sync committees (22-23, EIP-8390), {@code
+ * deposit_requests_start_index} (28, EIP-8015) and Heze's PQ registrations (46-47), keeps every
  * other Gloas field in its slot, swaps in the XMSS-keyed validator and builder, sizes the PTC
- * window with {@code PTC_SIZE_IZAR}, and adds the preregistrations (48-49), the attesting sets (51)
- * and {@code core_entry_balance} (52).
+ * window with {@code PTC_SIZE_IZAR}, and adds the preregistrations (48-49), the attesting sets (50)
+ * and {@code core_entry_balance} (51).
  *
  * <p>It extends the Gloas schema so the Gloas helpers that look up a list schema keep working.
  */
 public class BeaconStateSchemaPq extends BeaconStateSchemaGloas {
 
-  public static final int WIDTH = 53;
-  public static final Set<Integer> GAPS = Set.of(8, 9, 10, 22, 23, 28, 46, 47, 50);
+  public static final int WIDTH = 52;
+  public static final Set<Integer> GAPS = Set.of(8, 9, 10, 22, 23, 28, 46, 47);
 
   public static final int VALIDATOR_PREREGISTRATIONS_FIELD_INDEX = 48;
   public static final int BUILDER_PREREGISTRATIONS_FIELD_INDEX = 49;
-  public static final int ATTESTING_SETS_FIELD_INDEX = 51;
-  public static final int CORE_ENTRY_BALANCE_FIELD_INDEX = 52;
+  public static final int ATTESTING_SETS_FIELD_INDEX = 50;
+  public static final int CORE_ENTRY_BALANCE_FIELD_INDEX = 51;
 
   private static final Set<String> REMOVED_FIELD_NAMES =
       Stream.of(
@@ -93,10 +92,9 @@ public class BeaconStateSchemaPq extends BeaconStateSchemaGloas {
       final SpecConfigPq specConfig, final SchemaRegistry schemaRegistry) {
     final Map<String, Supplier<SszSchema<?>>> replacedSchemas =
         Map.of(
+            // No super nodes: they cannot pack a progressive container's active fields
             BeaconStateFields.VALIDATORS.getSszFieldName(),
-            () ->
-                SszProgressiveListSchema.create(
-                    ValidatorPq.SSZ_SCHEMA, SszSchemaHints.sszSuperNode(8)),
+            () -> SszProgressiveListSchema.create(ValidatorPq.SSZ_SCHEMA),
             BeaconStateFields.BUILDERS.getSszFieldName(),
             () -> SszProgressiveListSchema.create(BuilderPq.SSZ_SCHEMA),
             BeaconStateFields.PTC_WINDOW.getSszFieldName(),

@@ -19,8 +19,8 @@ import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 import java.util.List;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -99,9 +99,11 @@ class XmssValidatorIndexCacheTest {
                     .getValidators()
                     .append(
                         new ValidatorPq(
+                            0,
                             key(keyId),
                             Bytes.wrap(new byte[40]),
-                            Bytes32.ZERO,
+                            Eth1Address.ZERO,
+                            UInt64.valueOf(32_000_000_000L),
                             UInt64.ZERO,
                             false,
                             UInt64.ZERO,

@@ -20,13 +20,15 @@ import static tech.pegasys.teku.spec.constants.PqConstants.LEGACY_XMSS_PUBKEY_DO
 import static tech.pegasys.teku.spec.constants.PqConstants.VRF_NODE_SIZE;
 import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_DEPOSIT_PREFIX;
 import static tech.pegasys.teku.spec.logic.versions.pq.helpers.PredicatesPq.isLegacyPubkey;
-import static tech.pegasys.teku.spec.logic.versions.pq.helpers.PredicatesPq.shake256;
 
+import java.nio.ByteOrder;
 import java.util.List;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSPublicKey;
+import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
+import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.ssz.Merkleizable;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
@@ -43,6 +45,8 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
 public class MiscHelpersPq extends MiscHelpersGloas {
   // leanXMSS signs 40-byte messages: a signing root is padded with zero bytes to that size
   private static final Bytes SIGNING_ROOT_PADDING = Bytes.wrap(new byte[8]);
+  // a legacy key or root is a keccak256 digest padded with zero bytes to 40
+  private static final Bytes KECCAK_PADDING = Bytes.wrap(new byte[8]);
 
   private final SpecConfigPq specConfigPq;
 
@@ -82,67 +86,86 @@ public class MiscHelpersPq extends MiscHelpersGloas {
     return Bytes.concatenate(signingRoot, SIGNING_ROOT_PADDING);
   }
 
-  /** get_validator_from_deposit: a PQ validator, keyed by its XMSS key and VRF root. */
+  /**
+   * get_validator_from_deposit: an Izar validator, keyed by its XMSS key and VRF root. Bytes 1 and
+   * 2 of the credentials request a sweep threshold in increments; one out of range is the maximum.
+   */
   public ValidatorPq getValidatorFromDeposit(
       final XmssPublicKey pubkey,
       final Bytes vrfRoot,
       final Bytes32 withdrawalCredentials,
       final UInt64 amount) {
-    final ValidatorPq validator =
-        new ValidatorPq(
-            pubkey,
-            vrfRoot,
-            withdrawalCredentials,
-            UInt64.ZERO,
-            false,
-            FAR_FUTURE_EPOCH,
-            FAR_FUTURE_EPOCH,
-            FAR_FUTURE_EPOCH,
-            FAR_FUTURE_EPOCH);
-    final UInt64 maxEffectiveBalance = getMaxEffectiveBalance(validator);
-    return validator.withEffectiveBalance(
+    final UInt64 requestedThreshold =
+        specConfigPq
+            .getEffectiveBalanceIncrement()
+            .times(withdrawalCredentials.slice(1, 2).toInt(ByteOrder.LITTLE_ENDIAN));
+    final UInt64 sweepThreshold =
+        requestedThreshold.isLessThan(specConfigPq.getMinActivationBalance())
+                || requestedThreshold.isGreaterThan(specConfigPq.getMaxEffectiveBalanceIzar())
+            ? specConfigPq.getMaxEffectiveBalanceIzar()
+            : requestedThreshold;
+    return new ValidatorPq(
+        0,
+        pubkey,
+        vrfRoot,
+        Eth1Address.fromBytes(withdrawalCredentials.slice(12)),
+        sweepThreshold,
         amount
             .minusMinZero(amount.mod(specConfigPq.getEffectiveBalanceIncrement()))
-            .min(maxEffectiveBalance));
+            .min(sweepThreshold),
+        false,
+        FAR_FUTURE_EPOCH,
+        FAR_FUTURE_EPOCH,
+        FAR_FUTURE_EPOCH,
+        FAR_FUTURE_EPOCH);
   }
 
-  /** A PQ validator has no BLS key: see the XMSS-keyed overload. */
+  /** An Izar validator has no BLS key: see the XMSS-keyed overload. */
   @Override
   public Validator getValidatorFromDeposit(
       final BLSPublicKey pubkey, final Bytes32 withdrawalCredentials, final UInt64 amount) {
-    throw new UnsupportedOperationException("A PQ validator is created from an XMSS key");
+    throw new UnsupportedOperationException("An Izar validator is created from an XMSS key");
+  }
+
+  /** Izar's validator carries its own {@code max_effective_balance}. */
+  @Override
+  public UInt64 getMaxEffectiveBalance(final Validator validator) {
+    return validator.getMaxEffectiveBalance();
+  }
+
+  /** compute_balance_weighted_selection selects with certainty at MAX_EFFECTIVE_BALANCE_IZAR. */
+  @Override
+  protected UInt64 getMaxEffectiveBalanceForSelection() {
+    return specConfigPq.getMaxEffectiveBalanceIzar();
   }
 
   /** compute_legacy_xmss_pubkey: the XMSS key derived from a BLS key. */
   public static XmssPublicKey computeLegacyXmssPubkey(final Bytes pubkey) {
-    return XmssPublicKey.fromBytes(shake256(Bytes.concatenate(pubkey, LEGACY_XMSS_PUBKEY_DOMAIN)));
+    return XmssPublicKey.fromBytes(keccak256To40(pubkey, LEGACY_XMSS_PUBKEY_DOMAIN));
   }
 
   /** compute_legacy_vrf_root: the VRF root derived from a BLS key. */
   public static Bytes computeLegacyVrfRoot(final Bytes pubkey) {
-    return shake256(Bytes.concatenate(pubkey, LEGACY_VRF_ROOT_DOMAIN));
-  }
-
-  /** compute_deposit_pubkey: the XMSS key that a builder deposit naming {@code pubkey} is for. */
-  public static XmssPublicKey computeDepositPubkey(final Bytes pubkey) {
-    if (isLegacyPubkey(pubkey)) {
-      return computeLegacyXmssPubkey(pubkey);
-    }
-    return XmssPublicKey.fromBytes(pubkey.slice(XMSS_DEPOSIT_PREFIX.size()));
+    return keccak256To40(pubkey, LEGACY_VRF_ROOT_DOMAIN);
   }
 
   /**
-   * compute_validator_deposit_pubkey: the XMSS key that a validator deposit naming {@code pubkey}
-   * with {@code withdrawalCredentials} is for. A legacy key is bound to the withdrawal credentials,
-   * so an earlier deposit with other credentials cannot take it.
+   * compute_deposit_pubkey: the XMSS key that a deposit naming {@code pubkey} with {@code
+   * withdrawalCredentials} is for. A legacy key is bound to the withdrawal credentials, so an
+   * earlier deposit with other credentials cannot take it.
    */
-  public static XmssPublicKey computeValidatorDepositPubkey(
+  public static XmssPublicKey computeDepositPubkey(
       final Bytes pubkey, final Bytes32 withdrawalCredentials) {
     if (isLegacyPubkey(pubkey)) {
       return XmssPublicKey.fromBytes(
-          shake256(Bytes.concatenate(pubkey, withdrawalCredentials, LEGACY_DEPOSIT_PUBKEY_DOMAIN)));
+          keccak256To40(pubkey, withdrawalCredentials, LEGACY_DEPOSIT_PUBKEY_DOMAIN));
     }
     return XmssPublicKey.fromBytes(pubkey.slice(XMSS_DEPOSIT_PREFIX.size()));
+  }
+
+  // keccak256(data) + Bytes8()
+  private static Bytes keccak256To40(final Bytes... data) {
+    return Bytes.concatenate(Hash.keccak256(Bytes.concatenate(data)), KECCAK_PADDING);
   }
 
   /** The XMSS key after the prefix of a request's key: {@code XMSSPubkey(pubkey[8:])}. */
@@ -165,7 +188,7 @@ public class MiscHelpersPq extends MiscHelpersGloas {
     return pendingDeposits.stream()
         .anyMatch(
             deposit ->
-                computeValidatorDepositPubkey(
+                computeDepositPubkey(
                         deposit.getPublicKeyBytes(), deposit.getWithdrawalCredentials())
                     .equals(pubkey));
   }
@@ -189,7 +212,7 @@ public class MiscHelpersPq extends MiscHelpersGloas {
         specConfigPq.getAttestationSubnetCountIzar(), specConfigPq.getAttestationSubnetExtraBits());
   }
 
-  /** PQ moves the sync committee's weight to the source and head flags. */
+  /** Izar moves the sync committee's weight to the source and head flags. */
   @Override
   public List<UInt64> getParticipationFlagWeights() {
     return PqConstants.PARTICIPATION_FLAG_WEIGHTS_IZAR;

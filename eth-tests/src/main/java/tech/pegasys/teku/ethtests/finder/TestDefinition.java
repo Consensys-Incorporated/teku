@@ -20,6 +20,8 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -181,10 +183,27 @@ public class TestDefinition {
       return Map.of();
     }
     try (final InputStream in = Files.newInputStream(configOverridesYaml)) {
-      return dropLaterPriorForkEpochs(new YamlConfigReader().readValues(in), milestone);
+      final Map<String, Object> overrides = new YamlConfigReader().readValues(in);
+      return dropLaterPriorForkEpochs(
+          fork.equals(TestFork.PQ) ? pqAsIzar(overrides) : overrides, milestone);
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  /**
+   * The PQ vectors' PQ is a feature fork after their Izar. Teku's Izar is that PQ, so it takes PQ's
+   * fork version and epoch.
+   */
+  private static Map<String, Object> pqAsIzar(final Map<String, Object> overrides) {
+    final Map<String, Object> renamed = new HashMap<>(overrides);
+    for (final String key : List.of("FORK_VERSION", "FORK_EPOCH")) {
+      final Object value = renamed.remove("PQ_" + key);
+      if (value != null) {
+        renamed.put("IZAR_" + key, value);
+      }
+    }
+    return renamed;
   }
 
   /**

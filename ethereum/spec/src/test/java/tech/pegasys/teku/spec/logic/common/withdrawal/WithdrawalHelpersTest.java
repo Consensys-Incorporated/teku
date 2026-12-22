@@ -62,7 +62,7 @@ public class WithdrawalHelpersTest {
   }
 
   @Test
-  void getEthAddressFromWithdrawalCredentials_extracts_address() {
+  void getWithdrawalAddress_extracts_address() {
     final Eth1Address address = dataStructureUtil.randomEth1Address();
     final Validator validator =
         dataStructureUtil
@@ -70,9 +70,7 @@ public class WithdrawalHelpersTest {
             .withdrawalCredentials(
                 Bytes32.fromHexString("0x01000000000000" + address.toUnprefixedHexString()))
             .build();
-    assertThat(
-            WithdrawalsHelpers.getEthAddressFromWithdrawalCredentials(validator)
-                .toUnprefixedHexString())
+    assertThat(WithdrawalsHelpers.getWithdrawalAddress(validator).toUnprefixedHexString())
         .isEqualToIgnoringCase(address.toUnprefixedHexString());
   }
 }

@@ -36,6 +36,7 @@ public class ExecutionRequestsBuilderPq implements ExecutionRequestsBuilder {
   private List<ValidatorPreregistrationRequest> validatorPreregistrations = List.of();
   private List<BuilderPreregistrationRequest> builderPreregistrations = List.of();
   private List<VoluntaryExitRequest> voluntaryExits = List.of();
+  private List<SetSweepThresholdRequest> sweepThresholds = List.of();
 
   public ExecutionRequestsBuilderPq(final ExecutionRequestsSchemaPq executionRequestsSchema) {
     this.executionRequestsSchema = executionRequestsSchema;
@@ -104,6 +105,12 @@ public class ExecutionRequestsBuilderPq implements ExecutionRequestsBuilder {
     return this;
   }
 
+  public ExecutionRequestsBuilderPq sweepThresholds(
+      final List<SetSweepThresholdRequest> sweepThresholds) {
+    this.sweepThresholds = sweepThresholds;
+    return this;
+  }
+
   @Override
   public ExecutionRequestsPq build() {
     return new ExecutionRequestsPq(
@@ -117,6 +124,7 @@ public class ExecutionRequestsBuilderPq implements ExecutionRequestsBuilder {
         builderPqRegistrations,
         validatorPreregistrations,
         builderPreregistrations,
-        voluntaryExits);
+        voluntaryExits,
+        sweepThresholds);
   }
 }

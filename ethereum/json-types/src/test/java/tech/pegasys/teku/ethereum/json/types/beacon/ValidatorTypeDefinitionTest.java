@@ -41,9 +41,11 @@ class ValidatorTypeDefinitionTest {
 
     assertThat(fieldNames(json))
         .containsExactly(
+            "version",
             "pubkey",
             "vrf_root",
-            "withdrawal_credentials",
+            "execution_address",
+            "max_effective_balance",
             "effective_balance",
             "slashed",
             "activation_eligibility_epoch",
@@ -53,6 +55,8 @@ class ValidatorTypeDefinitionTest {
     assertThat(json.get("pubkey").asText())
         .isEqualTo(validator.getXmssPublicKey().toBytes().toHexString());
     assertThat(json.get("vrf_root").asText()).isEqualTo(validator.getVrfRoot().toHexString());
+    assertThat(json.get("execution_address").asText())
+        .isEqualTo(validator.getExecutionAddress().getWrappedBytes().toHexString());
     // The SSZ container's own JSON, field for field
     assertThat(json)
         .isEqualTo(
@@ -89,9 +93,11 @@ class ValidatorTypeDefinitionTest {
 
   private ValidatorPq randomValidatorPq() {
     return new ValidatorPq(
+        0,
         dataStructureUtil.randomXmssPublicKey(),
         dataStructureUtil.randomVrfRoot(),
-        dataStructureUtil.randomBytes32(),
+        dataStructureUtil.randomEth1Address(),
+        UInt64.valueOf(32_000_000_000L),
         UInt64.valueOf(32_000_000_000L),
         false,
         UInt64.ZERO,

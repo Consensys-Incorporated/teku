@@ -9,6 +9,11 @@ ATTESTING_SET_EPOCHS: 3
 # 2**14 (= 16,384) validators
 ATTESTING_SET_LIMIT: 16384
 
+# Gwei values
+# ---------------------------------------------------------------
+# 2**13 * 10**9 (= 8,192,000,000,000) Gwei
+MAX_EFFECTIVE_BALANCE_IZAR: 8192000000000
+
 # Max operations per block
 # ---------------------------------------------------------------
 # 2**4 (= 16)
@@ -34,6 +39,8 @@ PREREGISTRATIONS_LIMIT: 524288
 PREREGISTRATION_EXPIRY_EPOCHS: 8192
 # 2**4 (= 16)
 MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD: 16
+# 2**4 (= 16)
+MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD: 16
 
 # Heze (EIP-8483), the request limits PQ keeps in its execution requests
 # ---------------------------------------------------------------

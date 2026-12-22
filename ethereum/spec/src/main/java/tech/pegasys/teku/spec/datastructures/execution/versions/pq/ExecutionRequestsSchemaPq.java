@@ -20,6 +20,7 @@ import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.Execut
 import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.BUILDER_PREREGISTRATIONS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.CONSOLIDATIONS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.DEPOSITS;
+import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.SWEEP_THRESHOLDS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.VALIDATOR_PQ_REGISTRATIONS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.VALIDATOR_PREREGISTRATIONS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.VOLUNTARY_EXITS;
@@ -37,7 +38,7 @@ import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.ssz.SszContainer;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
-import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema10;
+import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema11;
 import tech.pegasys.teku.infrastructure.ssz.schema.ProgressiveSchemaUtils;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszContainerSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
@@ -54,12 +55,12 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExi
 import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
 
 /**
- * PQ's {@code ExecutionRequests}: a progressive container of ten request lists. The fields keep the
- * positions they have in EIP-8530's {@code ExecutionRequests}, and a request's type is the index of
- * its field, which {@link #decodeRequests} and {@link #encodeRequests} rely on.
+ * Izar's {@code ExecutionRequests}: a progressive container of eleven request lists. The fields
+ * keep the positions they have in the spec's {@code ExecutionRequests}, and a request's type is the
+ * index of its field, which {@link #decodeRequests} and {@link #encodeRequests} rely on.
  */
 public class ExecutionRequestsSchemaPq
-    extends ContainerSchema10<
+    extends ContainerSchema11<
         ExecutionRequestsPq,
         SszList<DepositRequest>,
         SszList<WithdrawalRequest>,
@@ -70,7 +71,8 @@ public class ExecutionRequestsSchemaPq
         SszList<BuilderPqRegistrationRequest>,
         SszList<ValidatorPreregistrationRequest>,
         SszList<BuilderPreregistrationRequest>,
-        SszList<VoluntaryExitRequest>>
+        SszList<VoluntaryExitRequest>,
+        SszList<SetSweepThresholdRequest>>
     implements ExecutionRequestsSchema<ExecutionRequestsPq> {
 
   private static final int FIELD_COUNT = ExecutionRequestsFieldsPq.values().length;
@@ -146,7 +148,12 @@ public class ExecutionRequestsSchemaPq
             VOLUNTARY_EXITS,
             SszProgressiveListSchema.create(
                 VoluntaryExitRequest.SSZ_SCHEMA,
-                specConfig.getMaxVoluntaryExitRequestsPerPayload())));
+                specConfig.getMaxVoluntaryExitRequestsPerPayload())),
+        namedSchema(
+            SWEEP_THRESHOLDS,
+            SszProgressiveListSchema.create(
+                SetSweepThresholdRequest.SSZ_SCHEMA,
+                specConfig.getMaxSetSweepThresholdRequestsPerPayload())));
     final List<NamedSchema<?>> preForkFields = new ArrayList<>(PRE_FORK_FIELD_COUNT);
     for (int i = 0; i < PRE_FORK_FIELD_COUNT; i++) {
       preForkFields.add(NamedSchema.of(getFieldNames().get(i), getChildSchema(i)));
@@ -294,5 +301,11 @@ public class ExecutionRequestsSchemaPq
   @SuppressWarnings("unchecked")
   public SszListSchema<VoluntaryExitRequest, ?> getVoluntaryExitRequestsSchema() {
     return (SszListSchema<VoluntaryExitRequest, ?>) getChildSchema(getFieldIndex(VOLUNTARY_EXITS));
+  }
+
+  @SuppressWarnings("unchecked")
+  public SszListSchema<SetSweepThresholdRequest, ?> getSweepThresholdRequestsSchema() {
+    return (SszListSchema<SetSweepThresholdRequest, ?>)
+        getChildSchema(getFieldIndex(SWEEP_THRESHOLDS));
   }
 }

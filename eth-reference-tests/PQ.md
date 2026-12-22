@@ -22,13 +22,19 @@ VECTORS=/tmp/pq-vectors
 mkdir -p $SPEC $VECTORS
 git -C <consensus-specs checkout> archive $COMMIT | tar -x -C $SPEC
 python3 -m venv /tmp/pq-venv
-/tmp/pq-venv/bin/pip install -e "$SPEC[test]"
+/tmp/pq-venv/bin/pip install -e "$SPEC[test]" py-lean-pq==0.25.0
+(cd $SPEC && /tmp/pq-venv/bin/python scripts/gen_xmss_pubkeys.py)
 (cd $SPEC && /tmp/pq-venv/bin/python -m pysetup.generate_specs --all-forks)
 (cd $SPEC && /tmp/pq-venv/bin/pytest -p no:cacheprovider -n logical --dist=worksteal \
   --fork=pq --preset=minimal --reftests --reftests-output=$VECTORS \
   tests/core/pyspec/eth_consensus_specs)
 echo $COMMIT > $VECTORS/consensus-specs-commit
 ```
+
+The pinned commit asks for py-lean-pq 0.24, whose keys put the root first; Teku
+uses leanVM 0.25. Install 0.25 and regenerate the spec's test keys
+(`xmss_pubkeys.bin`, about a minute) before generating, or every signed vector
+fails.
 
 Use `--preset=mainnet` for the mainnet vectors, into the same directory. Most
 mainnet suites only repeat the minimal ones, so it is enough to generate

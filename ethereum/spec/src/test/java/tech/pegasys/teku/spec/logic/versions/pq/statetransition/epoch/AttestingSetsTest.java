@@ -22,6 +22,7 @@ import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -68,7 +69,7 @@ class AttestingSetsTest {
   void entrantWaitsAndTheBudgetCarries() {
     final BeaconStatePq state = createState(3, UInt64.ZERO, Optional.empty());
     assertThat(state.hashTreeRoot())
-        .isEqualTo(root("0xfee8fede0a9801b627ab3ae2a90e1e86830e80d82cb1a36243628b075f49a275"));
+        .isEqualTo(root("0x426ababaa42b4160e802d2e5825b0133e09332cc0de59a977ad6bde117cb53be"));
     assertThat(accessors.isInactivityLeak(state)).isFalse();
 
     final BeaconStatePq post = update(state);
@@ -84,7 +85,7 @@ class AttestingSetsTest {
         15);
     assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(188 * ETH));
     assertThat(post.hashTreeRoot())
-        .isEqualTo(root("0xe5366a65315389c4743d4c0d4f3c066779a2e08fc34c7c776e2034f65feb4f72"));
+        .isEqualTo(root("0x26cb611aad5125cbdefbfd25e14d2f80f5979d718686fa94bf113861cfc2002f"));
   }
 
   @Test
@@ -104,7 +105,7 @@ class AttestingSetsTest {
         13);
     assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.ZERO);
     assertThat(post.hashTreeRoot())
-        .isEqualTo(root("0xd283989b3e4c8d56cbda82660ed948a09c13cc23d328e283c207b00aa126bc8d"));
+        .isEqualTo(root("0xabb666713f3b60e2da5c3228835c96adbba1a90d40f0d239cd521763464b21c2"));
   }
 
   @Test
@@ -125,7 +126,7 @@ class AttestingSetsTest {
         16);
     assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(100 * ETH));
     assertThat(post.hashTreeRoot())
-        .isEqualTo(root("0x7efd34c99044d35808842aad5af2c4f91ac3c7acfdbe072e915e3cfc79a27aea"));
+        .isEqualTo(root("0xdb043fd84b6e96c24533ce0dd0081340e7338c90b0a720b1f5ab4ed2e22f89a9"));
   }
 
   @Test
@@ -138,7 +139,7 @@ class AttestingSetsTest {
     assertAttestingSet(post, 11, List.of(61, 46, 31), List.of(10, 13, 17, 24, 27, 51), 57);
     assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(266 * ETH));
     assertThat(post.hashTreeRoot())
-        .isEqualTo(root("0xfe5ec29d2370206408779762817e30b71cb85b47bb91b70cd005d5bd86395578"));
+        .isEqualTo(root("0x19d58560bc6abd8c6026da8fbc1603c2963f1444c5aa09b33fd9d92ac5508159"));
   }
 
   private BeaconStatePq update(final BeaconStatePq state) {
@@ -219,11 +220,11 @@ class AttestingSetsTest {
 
   private static ValidatorPq validator(final int index) {
     return new ValidatorPq(
+        0,
         key(index),
         Bytes.repeat((byte) 0xAA, 40),
-        Bytes32.wrap(
-            Bytes.concatenate(
-                Bytes.of(0x02), Bytes.wrap(new byte[11]), Bytes.repeat((byte) index, 20))),
+        Eth1Address.fromBytes(Bytes.repeat((byte) index, 20)),
+        UInt64.valueOf(2_048_000_000_000L),
         effectiveBalance(index),
         index == 5,
         UInt64.ZERO,

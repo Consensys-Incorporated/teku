@@ -15,7 +15,6 @@ package tech.pegasys.teku.spec.logic.versions.pq.helpers;
 
 import static com.google.common.base.Preconditions.checkArgument;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
-import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_DEPOSIT_PREFIX;
 
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
@@ -29,9 +28,7 @@ import tech.pegasys.teku.infrastructure.ssz.primitive.SszByte;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
-import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
-import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.electra.MutableBeaconStateElectra;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.MutableBeaconStatePq;
@@ -52,10 +49,6 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
  * are Electra's, since PQ no longer removes the Heze PQ registration on exit.
  */
 public class BeaconStateMutatorsPq extends BeaconStateMutatorsGloas {
-  // An XMSS deposit's signature field: all zero for a balance the beacon chain queues itself
-  private static final Bytes ZERO_SIGNATURE =
-      Bytes.wrap(new byte[BLSSignature.SSZ_BLS_SIGNATURE_SIZE]);
-
   private final MiscHelpersPq miscHelpersPq;
   private final BeaconStateAccessorsPq beaconStateAccessorsPq;
   private final SchemaDefinitionsPq schemaDefinitionsPq;
@@ -80,31 +73,11 @@ public class BeaconStateMutatorsPq extends BeaconStateMutatorsGloas {
     this.schemaDefinitionsPq = schemaDefinitions;
   }
 
-  /**
-   * queue_excess_active_balance: the queued deposit names the validator by its prefixed XMSS key
-   * and carries an all-zero signature.
-   */
+  /** Izar has no compounding switch, which queues a validator's excess balance. */
   @Override
   public void queueExcessActiveBalance(
       final MutableBeaconStateElectra state, final int validatorIndex) {
-    final UInt64 balance = state.getBalances().getElement(validatorIndex);
-    final UInt64 minActivationBalance =
-        specConfig.toVersionElectra().orElseThrow().getMinActivationBalance();
-    if (!balance.isGreaterThan(minActivationBalance)) {
-      return;
-    }
-    state.getBalances().setElement(validatorIndex, minActivationBalance);
-    final Validator validator = state.getValidators().get(validatorIndex);
-    state
-        .getPendingDeposits()
-        .append(
-            createPendingDeposit(
-                Bytes48.wrap(
-                    Bytes.concatenate(XMSS_DEPOSIT_PREFIX, validator.getXmssPublicKey().toBytes())),
-                validator.getWithdrawalCredentials(),
-                balance.minus(minActivationBalance),
-                ZERO_SIGNATURE,
-                SpecConfig.GENESIS_SLOT));
+    throw new UnsupportedOperationException("Izar does not queue a validator's excess balance");
   }
 
   /** Only the Electra upgrade queues a validator's entire balance. */

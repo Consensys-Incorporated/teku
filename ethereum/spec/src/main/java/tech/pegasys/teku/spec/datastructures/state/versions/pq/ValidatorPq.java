@@ -17,15 +17,20 @@ import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.bls.BLSPublicKey;
+import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
+import tech.pegasys.teku.infrastructure.bytes.Bytes20;
+import tech.pegasys.teku.infrastructure.ssz.SszData;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszByteVector;
-import tech.pegasys.teku.infrastructure.ssz.containers.Container9;
-import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema9;
+import tech.pegasys.teku.infrastructure.ssz.containers.Container11;
+import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema11;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBit;
-import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
+import tech.pegasys.teku.infrastructure.ssz.primitive.SszByte;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
+import tech.pegasys.teku.infrastructure.ssz.schema.ProgressiveSchemaUtils;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchemas;
 import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszByteVectorSchema;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
+import tech.pegasys.teku.infrastructure.unsigned.ByteUtil;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.constants.PqConstants;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
@@ -35,15 +40,18 @@ import tech.pegasys.teku.spec.datastructures.type.SszXmssPublicKeySchema;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
- * PQ's validator (EIP-8530): keyed by a leanXMSS public key, with the root of its VRF tree second.
- * It has no BLS key.
+ * Izar's validator: a progressive container keyed by a leanXMSS public key and the root of its VRF
+ * tree (EIP-8530). It has no BLS key and no withdrawal credentials: it pays to {@code
+ * execution_address} and is swept above {@code max_effective_balance} (EIP-8148).
  */
 public class ValidatorPq
-    extends Container9<
+    extends Container11<
         ValidatorPq,
+        SszByte,
         SszXmssPublicKey,
         SszByteVector,
-        SszBytes32,
+        SszByteVector,
+        SszUInt64,
         SszUInt64,
         SszBit,
         SszUInt64,
@@ -52,18 +60,34 @@ public class ValidatorPq
         SszUInt64>
     implements Validator {
 
+  public static final String VERSION_FIELD_NAME = "version";
   public static final String VRF_ROOT_FIELD_NAME = "vrf_root";
+  public static final String EXECUTION_ADDRESS_FIELD_NAME = "execution_address";
+  public static final String MAX_EFFECTIVE_BALANCE_FIELD_NAME = "max_effective_balance";
+
+  private static final int MAX_EFFECTIVE_BALANCE_INDEX = 4;
+  private static final int EFFECTIVE_BALANCE_INDEX = 5;
+  private static final int SLASHED_INDEX = 6;
+  private static final int ACTIVATION_ELIGIBILITY_EPOCH_INDEX = 7;
+  private static final int ACTIVATION_EPOCH_INDEX = 8;
+  private static final int EXIT_EPOCH_INDEX = 9;
+  private static final int WITHDRAWABLE_EPOCH_INDEX = 10;
 
   /** The spec's {@code VRFRoot}: {@code Bytes40}. */
   public static final SszByteVectorSchema<SszByteVector> VRF_ROOT_SCHEMA =
       SszByteVectorSchema.create(PqConstants.VRF_NODE_SIZE);
 
+  private static final SszByteVectorSchema<SszByteVector> EXECUTION_ADDRESS_SCHEMA =
+      SszByteVectorSchema.create(Bytes20.SIZE);
+
   public static class ValidatorPqSchema
-      extends ContainerSchema9<
+      extends ContainerSchema11<
           ValidatorPq,
+          SszByte,
           SszXmssPublicKey,
           SszByteVector,
-          SszBytes32,
+          SszByteVector,
+          SszUInt64,
           SszUInt64,
           SszBit,
           SszUInt64,
@@ -74,9 +98,12 @@ public class ValidatorPq
     private ValidatorPqSchema() {
       super(
           "ValidatorPq",
+          ProgressiveSchemaUtils.allActive(11),
+          namedSchema(VERSION_FIELD_NAME, SszPrimitiveSchemas.UINT8_SCHEMA),
           namedSchema(ValidatorFields.PUBKEY, SszXmssPublicKeySchema.INSTANCE),
           namedSchema(VRF_ROOT_FIELD_NAME, VRF_ROOT_SCHEMA),
-          namedSchema(ValidatorFields.WITHDRAWAL_CREDENTIALS, SszPrimitiveSchemas.BYTES32_SCHEMA),
+          namedSchema(EXECUTION_ADDRESS_FIELD_NAME, EXECUTION_ADDRESS_SCHEMA),
+          namedSchema(MAX_EFFECTIVE_BALANCE_FIELD_NAME, SszPrimitiveSchemas.UINT64_SCHEMA),
           namedSchema(ValidatorFields.EFFECTIVE_BALANCE, SszPrimitiveSchemas.UINT64_SCHEMA),
           namedSchema(ValidatorFields.SLASHED, SszPrimitiveSchemas.BIT_SCHEMA),
           namedSchema(
@@ -99,9 +126,11 @@ public class ValidatorPq
   }
 
   public ValidatorPq(
+      final int version,
       final XmssPublicKey xmssPublicKey,
       final Bytes vrfRoot,
-      final Bytes32 withdrawalCredentials,
+      final Eth1Address executionAddress,
+      final UInt64 maxEffectiveBalance,
       final UInt64 effectiveBalance,
       final boolean slashed,
       final UInt64 activationEligibilityEpoch,
@@ -110,9 +139,11 @@ public class ValidatorPq
       final UInt64 withdrawableEpoch) {
     super(
         SSZ_SCHEMA,
+        SszByte.asUInt8(version),
         new SszXmssPublicKey(xmssPublicKey),
         VRF_ROOT_SCHEMA.fromBytes(vrfRoot),
-        SszBytes32.of(withdrawalCredentials),
+        EXECUTION_ADDRESS_SCHEMA.fromBytes(executionAddress.getWrappedBytes()),
+        SszUInt64.of(maxEffectiveBalance),
         SszUInt64.of(effectiveBalance),
         SszBit.of(slashed),
         SszUInt64.of(activationEligibilityEpoch),
@@ -121,159 +152,124 @@ public class ValidatorPq
         SszUInt64.of(withdrawableEpoch));
   }
 
+  public int getVersion() {
+    return ByteUtil.toUnsignedInt(getField0().get());
+  }
+
   @Override
   public XmssPublicKey getXmssPublicKey() {
-    return getField0().getXmssPublicKey();
+    return getField1().getXmssPublicKey();
   }
 
   @Override
   public Bytes getVrfRoot() {
-    return getField1().getBytes();
+    return getField2().getBytes();
   }
 
-  /** A PQ validator has no BLS key. */
+  @Override
+  public Eth1Address getExecutionAddress() {
+    return Eth1Address.fromBytes(getField3().getBytes());
+  }
+
+  @Override
+  public UInt64 getMaxEffectiveBalance() {
+    return getField4().get();
+  }
+
+  /** An Izar validator has no BLS key. */
   @Override
   public Bytes48 getPubkeyBytes() {
-    throw new UnsupportedOperationException("A PQ validator has no BLS public key");
+    throw new UnsupportedOperationException("An Izar validator has no BLS public key");
   }
 
-  /** A PQ validator has no BLS key. */
+  /** An Izar validator has no BLS key. */
   @Override
   public BLSPublicKey getPublicKey() {
-    throw new UnsupportedOperationException("A PQ validator has no BLS public key");
+    throw new UnsupportedOperationException("An Izar validator has no BLS public key");
   }
 
+  /** An Izar validator has an execution address instead. */
   @Override
   public Bytes32 getWithdrawalCredentials() {
-    return getField2().get();
+    throw new UnsupportedOperationException("An Izar validator has no withdrawal credentials");
   }
 
   @Override
   public UInt64 getEffectiveBalance() {
-    return getField3().get();
-  }
-
-  @Override
-  public boolean isSlashed() {
-    return getField4().get();
-  }
-
-  @Override
-  public UInt64 getActivationEligibilityEpoch() {
     return getField5().get();
   }
 
   @Override
-  public UInt64 getActivationEpoch() {
+  public boolean isSlashed() {
     return getField6().get();
   }
 
   @Override
-  public UInt64 getExitEpoch() {
+  public UInt64 getActivationEligibilityEpoch() {
     return getField7().get();
   }
 
   @Override
-  public UInt64 getWithdrawableEpoch() {
+  public UInt64 getActivationEpoch() {
     return getField8().get();
   }
 
   @Override
+  public UInt64 getExitEpoch() {
+    return getField9().get();
+  }
+
+  @Override
+  public UInt64 getWithdrawableEpoch() {
+    return getField10().get();
+  }
+
+  @Override
+  public ValidatorPq withMaxEffectiveBalance(final UInt64 maxEffectiveBalance) {
+    return with(MAX_EFFECTIVE_BALANCE_INDEX, SszUInt64.of(maxEffectiveBalance));
+  }
+
+  @Override
   public ValidatorPq withEffectiveBalance(final UInt64 effectiveBalance) {
-    return new ValidatorPq(
-        getXmssPublicKey(),
-        getVrfRoot(),
-        getWithdrawalCredentials(),
-        effectiveBalance,
-        isSlashed(),
-        getActivationEligibilityEpoch(),
-        getActivationEpoch(),
-        getExitEpoch(),
-        getWithdrawableEpoch());
+    return with(EFFECTIVE_BALANCE_INDEX, SszUInt64.of(effectiveBalance));
   }
 
   @Override
   public ValidatorPq withSlashed(final boolean slashed) {
-    return new ValidatorPq(
-        getXmssPublicKey(),
-        getVrfRoot(),
-        getWithdrawalCredentials(),
-        getEffectiveBalance(),
-        slashed,
-        getActivationEligibilityEpoch(),
-        getActivationEpoch(),
-        getExitEpoch(),
-        getWithdrawableEpoch());
+    return with(SLASHED_INDEX, SszBit.of(slashed));
   }
 
   @Override
   public ValidatorPq withActivationEligibilityEpoch(final UInt64 activationEligibilityEpoch) {
-    return new ValidatorPq(
-        getXmssPublicKey(),
-        getVrfRoot(),
-        getWithdrawalCredentials(),
-        getEffectiveBalance(),
-        isSlashed(),
-        activationEligibilityEpoch,
-        getActivationEpoch(),
-        getExitEpoch(),
-        getWithdrawableEpoch());
+    return with(ACTIVATION_ELIGIBILITY_EPOCH_INDEX, SszUInt64.of(activationEligibilityEpoch));
   }
 
   @Override
   public ValidatorPq withActivationEpoch(final UInt64 activationEpoch) {
-    return new ValidatorPq(
-        getXmssPublicKey(),
-        getVrfRoot(),
-        getWithdrawalCredentials(),
-        getEffectiveBalance(),
-        isSlashed(),
-        getActivationEligibilityEpoch(),
-        activationEpoch,
-        getExitEpoch(),
-        getWithdrawableEpoch());
+    return with(ACTIVATION_EPOCH_INDEX, SszUInt64.of(activationEpoch));
   }
 
   @Override
   public ValidatorPq withExitEpoch(final UInt64 exitEpoch) {
-    return new ValidatorPq(
-        getXmssPublicKey(),
-        getVrfRoot(),
-        getWithdrawalCredentials(),
-        getEffectiveBalance(),
-        isSlashed(),
-        getActivationEligibilityEpoch(),
-        getActivationEpoch(),
-        exitEpoch,
-        getWithdrawableEpoch());
+    return with(EXIT_EPOCH_INDEX, SszUInt64.of(exitEpoch));
   }
 
   @Override
   public ValidatorPq withWithdrawableEpoch(final UInt64 withdrawableEpoch) {
-    return new ValidatorPq(
-        getXmssPublicKey(),
-        getVrfRoot(),
-        getWithdrawalCredentials(),
-        getEffectiveBalance(),
-        isSlashed(),
-        getActivationEligibilityEpoch(),
-        getActivationEpoch(),
-        getExitEpoch(),
-        withdrawableEpoch);
+    return with(WITHDRAWABLE_EPOCH_INDEX, SszUInt64.of(withdrawableEpoch));
   }
 
+  /** An Izar validator has an execution address instead. */
   @Override
   public ValidatorPq withWithdrawalCredentials(final Bytes32 withdrawalCredentials) {
-    return new ValidatorPq(
-        getXmssPublicKey(),
-        getVrfRoot(),
-        withdrawalCredentials,
-        getEffectiveBalance(),
-        isSlashed(),
-        getActivationEligibilityEpoch(),
-        getActivationEpoch(),
-        getExitEpoch(),
-        getWithdrawableEpoch());
+    throw new UnsupportedOperationException("An Izar validator has no withdrawal credentials");
+  }
+
+  private ValidatorPq with(final int index, final SszData value) {
+    return getSchema()
+        .createFromBackingNode(
+            getBackingNode()
+                .updated(getSchema().getChildGeneralizedIndex(index), value.getBackingNode()));
   }
 
   @Override

@@ -15,6 +15,7 @@ package tech.pegasys.teku.spec.config;
 
 import java.util.Objects;
 import java.util.Optional;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.SpecMilestone;
 
 public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecConfigPq {
@@ -27,7 +28,9 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   private final int maxAttestationSignaturesPerBlock;
   private final int maxAttesterSlashingSignaturesPerBlock;
   private final int maxAttesterSlashingsIzar;
+  private final UInt64 maxEffectiveBalanceIzar;
   private final int maxVoluntaryExitRequestsPerPayload;
+  private final int maxSetSweepThresholdRequestsPerPayload;
   private final int maxValidatorPreregistrationRequestsPerPayload;
   private final int maxBuilderPreregistrationRequestsPerPayload;
   private final int preregistrationsLimit;
@@ -50,7 +53,9 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
       final int maxAttestationSignaturesPerBlock,
       final int maxAttesterSlashingSignaturesPerBlock,
       final int maxAttesterSlashingsIzar,
+      final UInt64 maxEffectiveBalanceIzar,
       final int maxVoluntaryExitRequestsPerPayload,
+      final int maxSetSweepThresholdRequestsPerPayload,
       final int maxValidatorPreregistrationRequestsPerPayload,
       final int maxBuilderPreregistrationRequestsPerPayload,
       final int preregistrationsLimit,
@@ -71,7 +76,9 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
     this.maxAttestationSignaturesPerBlock = maxAttestationSignaturesPerBlock;
     this.maxAttesterSlashingSignaturesPerBlock = maxAttesterSlashingSignaturesPerBlock;
     this.maxAttesterSlashingsIzar = maxAttesterSlashingsIzar;
+    this.maxEffectiveBalanceIzar = maxEffectiveBalanceIzar;
     this.maxVoluntaryExitRequestsPerPayload = maxVoluntaryExitRequestsPerPayload;
+    this.maxSetSweepThresholdRequestsPerPayload = maxSetSweepThresholdRequestsPerPayload;
     this.maxValidatorPreregistrationRequestsPerPayload =
         maxValidatorPreregistrationRequestsPerPayload;
     this.maxBuilderPreregistrationRequestsPerPayload = maxBuilderPreregistrationRequestsPerPayload;
@@ -133,8 +140,18 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   }
 
   @Override
+  public UInt64 getMaxEffectiveBalanceIzar() {
+    return maxEffectiveBalanceIzar;
+  }
+
+  @Override
   public int getMaxVoluntaryExitRequestsPerPayload() {
     return maxVoluntaryExitRequestsPerPayload;
+  }
+
+  @Override
+  public int getMaxSetSweepThresholdRequestsPerPayload() {
+    return maxSetSweepThresholdRequestsPerPayload;
   }
 
   @Override
@@ -214,7 +231,9 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         && maxAttestationSignaturesPerBlock == that.maxAttestationSignaturesPerBlock
         && maxAttesterSlashingSignaturesPerBlock == that.maxAttesterSlashingSignaturesPerBlock
         && maxAttesterSlashingsIzar == that.maxAttesterSlashingsIzar
+        && maxEffectiveBalanceIzar.equals(that.maxEffectiveBalanceIzar)
         && maxVoluntaryExitRequestsPerPayload == that.maxVoluntaryExitRequestsPerPayload
+        && maxSetSweepThresholdRequestsPerPayload == that.maxSetSweepThresholdRequestsPerPayload
         && maxValidatorPreregistrationRequestsPerPayload
             == that.maxValidatorPreregistrationRequestsPerPayload
         && maxBuilderPreregistrationRequestsPerPayload
@@ -245,7 +264,9 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         maxAttestationSignaturesPerBlock,
         maxAttesterSlashingSignaturesPerBlock,
         maxAttesterSlashingsIzar,
+        maxEffectiveBalanceIzar,
         maxVoluntaryExitRequestsPerPayload,
+        maxSetSweepThresholdRequestsPerPayload,
         maxValidatorPreregistrationRequestsPerPayload,
         maxBuilderPreregistrationRequestsPerPayload,
         preregistrationsLimit,

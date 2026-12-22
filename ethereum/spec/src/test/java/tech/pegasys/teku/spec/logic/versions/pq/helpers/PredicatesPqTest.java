@@ -20,6 +20,7 @@ import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -28,7 +29,6 @@ import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
-import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 import tech.pegasys.teku.spec.util.pq.PqTestVrfTrees;
 import tech.pegasys.teku.xmss.Vrf;
 import tech.pegasys.teku.xmss.XmssPublicKey;
@@ -42,18 +42,40 @@ class PredicatesPqTest {
       SpecConfigPq.required(spec.forMilestone(SpecMilestone.IZAR).getConfig());
   private final PredicatesPq predicates = new PredicatesPq(config);
 
-  // PQ keeps Electra's get_max_effective_balance: bytes 1 and 2 of the credentials mean nothing
+  // is_fully_withdrawable_validator and is_partially_withdrawable_validator: a non-zero execution
+  // address, swept above the validator's own max_effective_balance
   @Test
-  void maxEffectiveBalanceIsElectras() {
-    final MiscHelpers miscHelpers = spec.forMilestone(SpecMilestone.IZAR).miscHelpers();
+  void withdrawabilityFollowsTheExecutionAddressAndMaxEffectiveBalance() {
+    final UInt64 epoch = UInt64.valueOf(10);
+    final Eth1Address address = Eth1Address.fromBytes(ADDRESS);
+    final UInt64 maxEffectiveBalance = UInt64.valueOf(64 * ETH);
+    final ValidatorPq exited =
+        validator(address, maxEffectiveBalance, maxEffectiveBalance).withWithdrawableEpoch(epoch);
+    assertThat(predicates.isFullyWithdrawableValidator(exited, UInt64.ONE, epoch)).isTrue();
     assertThat(
-            miscHelpers.getMaxEffectiveBalance(
-                validator(credentials((byte) 0x02, 4096), Bytes.EMPTY)))
-        .isEqualTo(config.getMaxEffectiveBalanceElectra());
+            predicates.isFullyWithdrawableValidator(
+                validator(Eth1Address.ZERO, maxEffectiveBalance, maxEffectiveBalance)
+                    .withWithdrawableEpoch(epoch),
+                UInt64.ONE,
+                epoch))
+        .isFalse();
+
+    final ValidatorPq atMax = validator(address, maxEffectiveBalance, maxEffectiveBalance);
+    assertThat(predicates.isPartiallyWithdrawableValidator(atMax, UInt64.valueOf(65 * ETH)))
+        .isTrue();
+    assertThat(predicates.isPartiallyWithdrawableValidator(atMax, maxEffectiveBalance)).isFalse();
     assertThat(
-            miscHelpers.getMaxEffectiveBalance(
-                validator(credentials((byte) 0x01, 4096), Bytes.EMPTY)))
-        .isEqualTo(config.getMinActivationBalance());
+            predicates.isPartiallyWithdrawableValidator(
+                validator(address, maxEffectiveBalance, UInt64.valueOf(63 * ETH)),
+                UInt64.valueOf(65 * ETH)))
+        .isFalse();
+    assertThat(
+            predicates.isPartiallyWithdrawableValidator(
+                validator(Eth1Address.ZERO, maxEffectiveBalance, maxEffectiveBalance),
+                UInt64.valueOf(65 * ETH)))
+        .isFalse();
+    assertThat(spec.forMilestone(SpecMilestone.IZAR).miscHelpers().getMaxEffectiveBalance(atMax))
+        .isEqualTo(maxEffectiveBalance);
   }
 
   @Test
@@ -165,26 +187,43 @@ class PredicatesPqTest {
             });
   }
 
-  static Bytes32 credentials(final byte prefix, final int capEth) {
+  // bytes 1 and 2 ask for a sweep threshold in increments, here of 1 ETH
+  static Bytes32 credentials(final byte prefix, final int thresholdEth) {
     return Bytes32.wrap(
         Bytes.concatenate(
             Bytes.of(prefix),
-            Bytes.of(capEth & 0xFF, (capEth >> 8) & 0xFF),
+            Bytes.of(thresholdEth & 0xFF, (thresholdEth >> 8) & 0xFF),
             Bytes.wrap(new byte[9]),
             ADDRESS));
-  }
-
-  private static ValidatorPq validator(final Bytes32 credentials, final Bytes vrfRoot) {
-    return validator(credentials, vrfRoot.isEmpty() ? Bytes.wrap(new byte[40]) : vrfRoot, 0);
   }
 
   private static ValidatorPq validator(
       final Bytes32 credentials, final Bytes vrfRoot, final int keySeed) {
     return new ValidatorPq(
+        0,
         XmssPublicKey.fromBytes(key(keySeed)),
         vrfRoot,
-        credentials,
+        Eth1Address.fromBytes(credentials.slice(12)),
+        UInt64.valueOf(32_000_000_000L),
         UInt64.valueOf(32 * ETH),
+        false,
+        UInt64.ZERO,
+        UInt64.ZERO,
+        UInt64.MAX_VALUE,
+        UInt64.MAX_VALUE);
+  }
+
+  private static ValidatorPq validator(
+      final Eth1Address executionAddress,
+      final UInt64 maxEffectiveBalance,
+      final UInt64 effectiveBalance) {
+    return new ValidatorPq(
+        0,
+        XmssPublicKey.fromBytes(key(0)),
+        Bytes.wrap(new byte[40]),
+        executionAddress,
+        maxEffectiveBalance,
+        effectiveBalance,
         false,
         UInt64.ZERO,
         UInt64.ZERO,

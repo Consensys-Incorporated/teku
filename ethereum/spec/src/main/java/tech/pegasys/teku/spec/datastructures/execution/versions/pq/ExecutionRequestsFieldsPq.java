@@ -16,7 +16,9 @@ package tech.pegasys.teku.spec.datastructures.execution.versions.pq;
 import java.util.Locale;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszFieldName;
 
-/** The fields of PQ's {@code ExecutionRequests}, in order: a request's type is its field index. */
+/**
+ * The fields of Izar's {@code ExecutionRequests}, in order: a request's type is its field index.
+ */
 public enum ExecutionRequestsFieldsPq implements SszFieldName {
   DEPOSITS,
   WITHDRAWALS,
@@ -27,7 +29,8 @@ public enum ExecutionRequestsFieldsPq implements SszFieldName {
   BUILDER_PQ_REGISTRATIONS,
   VALIDATOR_PREREGISTRATIONS,
   BUILDER_PREREGISTRATIONS,
-  VOLUNTARY_EXITS;
+  VOLUNTARY_EXITS,
+  SWEEP_THRESHOLDS;
 
   private final String sszFieldName;
 

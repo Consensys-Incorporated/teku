@@ -17,6 +17,7 @@ import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.bls.BLSPublicKey;
+import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.ssz.SszContainer;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -26,8 +27,9 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
  * A validator in the registry. {@link ValidatorPhase0} is the BLS-keyed validator of every fork up
- * to Heze. PQ's validator, {@link ValidatorPq}, is keyed by a leanXMSS public key and has no BLS
- * key, so its BLS getters throw, as do a BLS-keyed validator's XMSS getters.
+ * to Heze. Izar's validator, {@link ValidatorPq}, is keyed by a leanXMSS public key and has an
+ * execution address and a maximum effective balance in place of withdrawal credentials. Getters a
+ * kind lacks throw.
  */
 public interface Validator extends SszContainer {
 
@@ -64,7 +66,30 @@ public interface Validator extends SszContainer {
     throw new UnsupportedOperationException("A BLS-keyed validator has no VRF root");
   }
 
+  /**
+   * @throws UnsupportedOperationException for an Izar validator, which has none
+   */
   Bytes32 getWithdrawalCredentials();
+
+  /**
+   * Izar's {@code execution_address}.
+   *
+   * @throws UnsupportedOperationException for a BLS-keyed validator
+   */
+  default Eth1Address getExecutionAddress() {
+    throw new UnsupportedOperationException("A BLS-keyed validator has no execution address");
+  }
+
+  /**
+   * Izar's {@code max_effective_balance}, the validator's sweep threshold.
+   *
+   * @throws UnsupportedOperationException for a BLS-keyed validator, whose maximum comes from its
+   *     credentials
+   */
+  default UInt64 getMaxEffectiveBalance() {
+    throw new UnsupportedOperationException(
+        "A BLS-keyed validator has no max_effective_balance field");
+  }
 
   UInt64 getEffectiveBalance();
 
@@ -90,5 +115,16 @@ public interface Validator extends SszContainer {
 
   Validator withWithdrawableEpoch(UInt64 withdrawableEpoch);
 
+  /**
+   * @throws UnsupportedOperationException for an Izar validator, which has none
+   */
   Validator withWithdrawalCredentials(Bytes32 withdrawalCredentials);
+
+  /**
+   * @throws UnsupportedOperationException for a BLS-keyed validator
+   */
+  default Validator withMaxEffectiveBalance(final UInt64 maxEffectiveBalance) {
+    throw new UnsupportedOperationException(
+        "A BLS-keyed validator has no max_effective_balance field");
+  }
 }

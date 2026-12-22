@@ -19,6 +19,7 @@ import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSPublicKey;
+import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -28,8 +29,9 @@ import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
- * Builds random validators. From a PQ genesis they are PQ validators, keyed by an XMSS key and a
- * VRF root rather than a BLS key.
+ * Builds random validators. From an Izar genesis they are Izar validators, keyed by an XMSS key and
+ * a VRF root rather than a BLS key, with an execution address and a maximum effective balance in
+ * place of withdrawal credentials.
  */
 public class ValidatorBuilder {
 
@@ -39,6 +41,8 @@ public class ValidatorBuilder {
   private XmssPublicKey xmssPublicKey;
   private Bytes vrfRoot;
   private Bytes32 withdrawalCredentials;
+  private Eth1Address executionAddress;
+  private UInt64 maxEffectiveBalance;
   private UInt64 effectiveBalance;
   private boolean slashed = false;
   private UInt64 activationEligibilityEpoch = FAR_FUTURE_EPOCH;
@@ -52,6 +56,8 @@ public class ValidatorBuilder {
     if (pq) {
       this.xmssPublicKey = dataStructureUtil.randomXmssPublicKey();
       this.vrfRoot = dataStructureUtil.randomVrfRoot();
+      this.executionAddress = dataStructureUtil.randomEth1Address();
+      this.maxEffectiveBalance = spec.getGenesisSpec().getConfig().getMaxEffectiveBalance();
     } else {
       this.publicKey = dataStructureUtil.randomPublicKey();
     }
@@ -60,20 +66,32 @@ public class ValidatorBuilder {
   }
 
   public ValidatorBuilder publicKey(final BLSPublicKey publicKey) {
-    checkState(!pq, "A PQ validator has no BLS public key");
+    checkState(!pq, "An Izar validator has no BLS public key");
     this.publicKey = publicKey;
     return this;
   }
 
   public ValidatorBuilder xmssPublicKey(final XmssPublicKey xmssPublicKey) {
-    checkState(pq, "Only a PQ validator has an XMSS public key");
+    checkState(pq, "Only an Izar validator has an XMSS public key");
     this.xmssPublicKey = xmssPublicKey;
     return this;
   }
 
   public ValidatorBuilder vrfRoot(final Bytes vrfRoot) {
-    checkState(pq, "Only a PQ validator has a VRF root");
+    checkState(pq, "Only an Izar validator has a VRF root");
     this.vrfRoot = vrfRoot;
+    return this;
+  }
+
+  public ValidatorBuilder executionAddress(final Eth1Address executionAddress) {
+    checkState(pq, "Only an Izar validator has an execution address");
+    this.executionAddress = executionAddress;
+    return this;
+  }
+
+  public ValidatorBuilder maxEffectiveBalance(final UInt64 maxEffectiveBalance) {
+    checkState(pq, "Only an Izar validator has a max_effective_balance");
+    this.maxEffectiveBalance = maxEffectiveBalance;
     return this;
   }
 
@@ -130,9 +148,11 @@ public class ValidatorBuilder {
   public Validator build() {
     if (pq) {
       return new ValidatorPq(
+          0,
           xmssPublicKey,
           vrfRoot,
-          withdrawalCredentials,
+          executionAddress,
+          maxEffectiveBalance,
           effectiveBalance,
           slashed,
           activationEligibilityEpoch,

@@ -20,6 +20,7 @@ import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.BiConsumer;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigAndParent;
 import tech.pegasys.teku.spec.config.SpecConfigHeze;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
@@ -36,7 +37,9 @@ public class PqBuilder extends BaseForkBuilder
   private Integer maxAttestationSignaturesPerBlock;
   private Integer maxAttesterSlashingSignaturesPerBlock;
   private Integer maxAttesterSlashingsIzar;
+  private UInt64 maxEffectiveBalanceIzar;
   private Integer maxVoluntaryExitRequestsPerPayload;
+  private Integer maxSetSweepThresholdRequestsPerPayload;
   private Integer maxValidatorPreregistrationRequestsPerPayload;
   private Integer maxBuilderPreregistrationRequestsPerPayload;
   private Integer preregistrationsLimit;
@@ -68,7 +71,9 @@ public class PqBuilder extends BaseForkBuilder
             maxAttestationSignaturesPerBlock,
             maxAttesterSlashingSignaturesPerBlock,
             maxAttesterSlashingsIzar,
+            maxEffectiveBalanceIzar,
             maxVoluntaryExitRequestsPerPayload,
+            maxSetSweepThresholdRequestsPerPayload,
             maxValidatorPreregistrationRequestsPerPayload,
             maxBuilderPreregistrationRequestsPerPayload,
             preregistrationsLimit,
@@ -134,10 +139,23 @@ public class PqBuilder extends BaseForkBuilder
     return this;
   }
 
+  public PqBuilder maxEffectiveBalanceIzar(final UInt64 maxEffectiveBalanceIzar) {
+    checkNotNull(maxEffectiveBalanceIzar);
+    this.maxEffectiveBalanceIzar = maxEffectiveBalanceIzar;
+    return this;
+  }
+
   public PqBuilder maxVoluntaryExitRequestsPerPayload(
       final Integer maxVoluntaryExitRequestsPerPayload) {
     checkNotNull(maxVoluntaryExitRequestsPerPayload);
     this.maxVoluntaryExitRequestsPerPayload = maxVoluntaryExitRequestsPerPayload;
+    return this;
+  }
+
+  public PqBuilder maxSetSweepThresholdRequestsPerPayload(
+      final Integer maxSetSweepThresholdRequestsPerPayload) {
+    checkNotNull(maxSetSweepThresholdRequestsPerPayload);
+    this.maxSetSweepThresholdRequestsPerPayload = maxSetSweepThresholdRequestsPerPayload;
     return this;
   }
 
@@ -245,7 +263,9 @@ public class PqBuilder extends BaseForkBuilder
     constants.put("maxAttestationSignaturesPerBlock", maxAttestationSignaturesPerBlock);
     constants.put("maxAttesterSlashingSignaturesPerBlock", maxAttesterSlashingSignaturesPerBlock);
     constants.put("maxAttesterSlashingsIzar", maxAttesterSlashingsIzar);
+    constants.put("maxEffectiveBalanceIzar", maxEffectiveBalanceIzar);
     constants.put("maxVoluntaryExitRequestsPerPayload", maxVoluntaryExitRequestsPerPayload);
+    constants.put("maxSetSweepThresholdRequestsPerPayload", maxSetSweepThresholdRequestsPerPayload);
     constants.put(
         "maxValidatorPreregistrationRequestsPerPayload",
         maxValidatorPreregistrationRequestsPerPayload);

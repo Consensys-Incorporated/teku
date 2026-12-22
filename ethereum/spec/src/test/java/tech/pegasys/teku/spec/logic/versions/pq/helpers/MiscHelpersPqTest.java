@@ -24,6 +24,7 @@ import org.apache.tuweni.bytes.Bytes48;
 import org.apache.tuweni.units.bigints.UInt256;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSSignature;
+import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
@@ -50,10 +51,10 @@ class MiscHelpersPqTest {
           "0x97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb");
   private static final XmssPublicKey LEGACY_XMSS_PUBKEY =
       XmssPublicKey.fromHexString(
-          "0xe8125d20b71487d5e1436268a356a0da1f328aa21dc34480f87d5a6eaaf90c9f863e96298e3ac03c");
+          "0x3017b48af548ee7bae07d26f523a8ac92d0448bf89639ce2eb4feebd73889bbc0000000000000000");
   private static final Bytes LEGACY_VRF_ROOT =
       Bytes.fromHexString(
-          "0x9e3d21507b95e6e569bf19feed25aade886ad4a7147244b74ade0449d230a4ef00a51cd767f87331");
+          "0xf8febd5e50954035e71e9ac2a9919f73c098d5714d7f7cb4dcde4ed35dce1c5d0000000000000000");
   private static final Bytes XMSS_KEY = Bytes.repeat((byte) 0x05, 40);
   private static final Bytes VRF_ROOT = Bytes.repeat((byte) 0x06, 40);
   private static final Bytes32 CREDENTIALS =
@@ -100,26 +101,19 @@ class MiscHelpersPqTest {
     assertThat(MiscHelpersPq.computeLegacyVrfRoot(BLS_PUBKEY)).isEqualTo(LEGACY_VRF_ROOT);
   }
 
+  // compute_deposit_pubkey: the suffix of a prefixed key, a legacy key bound to the credentials
   @Test
-  void depositPubkeyIsTheSuffixOfAPrefixedKey() {
-    assertThat(MiscHelpersPq.computeDepositPubkey(prefixed(XMSS_KEY)))
+  void depositPubkeyBindsALegacyKeyToItsCredentials() {
+    assertThat(MiscHelpersPq.computeDepositPubkey(prefixed(XMSS_KEY), CREDENTIALS))
         .isEqualTo(XmssPublicKey.fromBytes(XMSS_KEY));
-    assertThat(MiscHelpersPq.computeDepositPubkey(BLS_PUBKEY)).isEqualTo(LEGACY_XMSS_PUBKEY);
-  }
-
-  // compute_validator_deposit_pubkey binds a legacy key to the withdrawal credentials
-  @Test
-  void validatorDepositPubkeyBindsALegacyKeyToItsCredentials() {
-    assertThat(MiscHelpersPq.computeValidatorDepositPubkey(prefixed(XMSS_KEY), CREDENTIALS))
-        .isEqualTo(XmssPublicKey.fromBytes(XMSS_KEY));
-    assertThat(MiscHelpersPq.computeValidatorDepositPubkey(BLS_PUBKEY, Bytes32.ZERO))
+    assertThat(MiscHelpersPq.computeDepositPubkey(BLS_PUBKEY, Bytes32.ZERO))
         .isEqualTo(
             XmssPublicKey.fromHexString(
-                "0xb0656835260d825fc70c4727b5e155f22c6396d6cdf91bccf283f8a70f068625dda3c82baf8ea4cb"));
-    assertThat(MiscHelpersPq.computeValidatorDepositPubkey(BLS_PUBKEY, CREDENTIALS))
+                "0x2f5c617117d9030110fd58dbfef00be7a1c848b7a981160ce3163012b0e389800000000000000000"));
+    assertThat(MiscHelpersPq.computeDepositPubkey(BLS_PUBKEY, CREDENTIALS))
         .isEqualTo(
             XmssPublicKey.fromHexString(
-                "0x30aced2783be4703230edff465bfe8c871e236777a17ebbda3012eb97970a6fd47fa4f0e2628bf03"));
+                "0xfa4e3c19a743dc41b5b281d2140dd720bec1190c67ee4a228dc7ab385d6b8e650000000000000000"));
   }
 
   @Test
@@ -142,7 +136,7 @@ class MiscHelpersPqTest {
     // A legacy deposit's key is bound to its credentials, all zero here
     assertThat(
             miscHelpers.isPendingValidator(
-                deposits, MiscHelpersPq.computeValidatorDepositPubkey(BLS_PUBKEY, Bytes32.ZERO)))
+                deposits, MiscHelpersPq.computeDepositPubkey(BLS_PUBKEY, Bytes32.ZERO)))
         .isTrue();
     assertThat(miscHelpers.isPendingValidator(deposits, LEGACY_XMSS_PUBKEY)).isFalse();
     assertThat(
@@ -151,8 +145,8 @@ class MiscHelpersPqTest {
         .isFalse();
   }
 
-  // compute_balance_weighted_selection against the executable spec: PQ keeps Gloas's, which draws
-  // by balances up to MAX_EFFECTIVE_BALANCE_ELECTRA
+  // compute_balance_weighted_selection against the executable spec, which draws by balances up to
+  // MAX_EFFECTIVE_BALANCE_IZAR
   @Test
   void balanceWeightedSelectionMatchesTheSpec() {
     final BeaconStatePq state = stateWithBalances(32, 2048, 1024, 2048, 1, 100, 1500, 64);
@@ -161,15 +155,15 @@ class MiscHelpersPqTest {
     assertThat(
             (List<Integer>)
                 miscHelpers.computeBalanceWeightedSelection(state, all, seed, 12, false))
-        .containsExactly(1, 3, 6, 1, 2, 3, 6, 1, 3, 1, 2, 3);
+        .containsExactly(1, 3, 3, 3, 1, 1, 6, 1, 1, 6, 3, 6);
     assertThat(
             (List<Integer>) miscHelpers.computeBalanceWeightedSelection(state, all, seed, 12, true))
-        .containsExactly(2, 1, 6, 3, 1, 3, 1, 6, 3, 2, 1, 6);
+        .containsExactly(3, 2, 1, 3, 2, 1, 6, 1, 1, 6, 3, 3);
     assertThat(
             (List<Integer>)
                 miscHelpers.computeBalanceWeightedSelection(
                     state, IntList.of(6, 1, 3), seed, 5, false))
-        .containsExactly(6, 1, 3, 6, 1);
+        .containsExactly(1, 3, 3, 6, 6);
   }
 
   @Test
@@ -193,9 +187,11 @@ class MiscHelpersPqTest {
 
   private static ValidatorPq validator(final UInt64 effectiveBalance) {
     return new ValidatorPq(
+        0,
         XmssPublicKey.fromBytes(XMSS_KEY),
         VRF_ROOT,
-        Bytes32.ZERO,
+        Eth1Address.ZERO,
+        UInt64.valueOf(32_000_000_000L),
         effectiveBalance,
         false,
         UInt64.ZERO,

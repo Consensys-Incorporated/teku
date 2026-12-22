@@ -217,7 +217,7 @@ public class GenesisStateBuilder {
             .toList();
     for (int index = 0; index < genesisDeposits.size(); index++) {
       final DepositData depositData = genesisDeposits.get(index).getData();
-      builder.addValidator(
+      builder.addValidatorWithCredentials(
           keys.get(index).xmssPublicKey(),
           keys.get(index).vrfRoot(),
           depositData.getWithdrawalCredentials(),

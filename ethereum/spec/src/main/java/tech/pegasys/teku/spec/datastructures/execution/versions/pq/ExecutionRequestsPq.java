@@ -18,7 +18,7 @@ import static com.google.common.base.Preconditions.checkArgument;
 import java.util.List;
 import java.util.Optional;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
-import tech.pegasys.teku.infrastructure.ssz.containers.Container10;
+import tech.pegasys.teku.infrastructure.ssz.containers.Container11;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.ConsolidationRequest;
@@ -28,7 +28,7 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDep
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 
 public class ExecutionRequestsPq
-    extends Container10<
+    extends Container11<
         ExecutionRequestsPq,
         SszList<DepositRequest>,
         SszList<WithdrawalRequest>,
@@ -39,7 +39,8 @@ public class ExecutionRequestsPq
         SszList<BuilderPqRegistrationRequest>,
         SszList<ValidatorPreregistrationRequest>,
         SszList<BuilderPreregistrationRequest>,
-        SszList<VoluntaryExitRequest>>
+        SszList<VoluntaryExitRequest>,
+        SszList<SetSweepThresholdRequest>>
     implements ExecutionRequests {
 
   public static ExecutionRequestsPq required(final ExecutionRequests executionRequests) {
@@ -61,7 +62,8 @@ public class ExecutionRequestsPq
       final List<BuilderPqRegistrationRequest> builderPqRegistrations,
       final List<ValidatorPreregistrationRequest> validatorPreregistrations,
       final List<BuilderPreregistrationRequest> builderPreregistrations,
-      final List<VoluntaryExitRequest> voluntaryExits) {
+      final List<VoluntaryExitRequest> voluntaryExits,
+      final List<SetSweepThresholdRequest> sweepThresholds) {
     super(
         schema,
         schema.getDepositRequestsSchema().createFromElements(deposits),
@@ -79,7 +81,8 @@ public class ExecutionRequestsPq
         schema
             .getBuilderPreregistrationRequestsSchema()
             .createFromElements(builderPreregistrations),
-        schema.getVoluntaryExitRequestsSchema().createFromElements(voluntaryExits));
+        schema.getVoluntaryExitRequestsSchema().createFromElements(voluntaryExits),
+        schema.getSweepThresholdRequestsSchema().createFromElements(sweepThresholds));
   }
 
   ExecutionRequestsPq(final ExecutionRequestsSchemaPq type, final TreeNode backingNode) {
@@ -127,6 +130,10 @@ public class ExecutionRequestsPq
 
   public List<VoluntaryExitRequest> getVoluntaryExits() {
     return getField9().asList();
+  }
+
+  public List<SetSweepThresholdRequest> getSweepThresholds() {
+    return getField10().asList();
   }
 
   @Override

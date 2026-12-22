@@ -57,6 +57,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.SetSweepThresholdRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
@@ -189,6 +190,13 @@ public class PqVectors {
               "ssz_static/BuilderPQRegistrationRequests",
               new SszTestExecutor<>(
                   schemas -> executionRequests(schemas).getBuilderPqRegistrationRequestsSchema()))
+          .put(
+              "ssz_static/SetSweepThresholdRequest",
+              new SszTestExecutor<>(schemas -> SetSweepThresholdRequest.SSZ_SCHEMA))
+          .put(
+              "ssz_static/SweepThresholdRequests",
+              new SszTestExecutor<>(
+                  schemas -> executionRequests(schemas).getSweepThresholdRequestsSchema()))
           .put(
               "ssz_static/AttestingSet",
               new SszTestExecutor<>(schemas -> pq(schemas).getAttestingSetSchema()))

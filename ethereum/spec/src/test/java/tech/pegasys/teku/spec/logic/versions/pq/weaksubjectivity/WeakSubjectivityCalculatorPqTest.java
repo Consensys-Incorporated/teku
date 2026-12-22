@@ -20,8 +20,8 @@ import java.util.List;
 import java.util.function.IntUnaryOperator;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -126,11 +126,11 @@ class WeakSubjectivityCalculatorPqTest {
 
   private static ValidatorPq validator(final int index, final UInt64 effectiveBalance) {
     return new ValidatorPq(
+        0,
         XmssPublicKey.fromBytes(Bytes.repeat((byte) (index + 1), 40)),
         Bytes.repeat((byte) 0xAA, 40),
-        Bytes32.wrap(
-            Bytes.concatenate(
-                Bytes.of(0x02), Bytes.wrap(new byte[11]), Bytes.repeat((byte) index, 20))),
+        Eth1Address.fromBytes(Bytes.repeat((byte) index, 20)),
+        UInt64.valueOf(2_048_000_000_000L),
         effectiveBalance,
         false,
         UInt64.ZERO,

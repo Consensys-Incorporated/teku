@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
@@ -30,12 +31,16 @@ class ValidatorPqTest {
   private static final XmssPublicKey XMSS_PUBLIC_KEY =
       XmssPublicKey.fromBytes(Bytes.repeat((byte) 0x11, 40));
   private static final Bytes VRF_ROOT = Bytes.repeat((byte) 0x22, 40);
+  private static final Eth1Address EXECUTION_ADDRESS =
+      Eth1Address.fromBytes(Bytes.repeat((byte) 0x33, 20));
 
   private final ValidatorPq validator =
       new ValidatorPq(
+          0,
           XMSS_PUBLIC_KEY,
           VRF_ROOT,
-          Bytes32.repeat((byte) 0x33),
+          EXECUTION_ADDRESS,
+          UInt64.valueOf(2_048_000_000_000L),
           UInt64.valueOf(32_000_000_000L),
           false,
           UInt64.valueOf(1),
@@ -44,27 +49,31 @@ class ValidatorPqTest {
           UInt64.valueOf(4));
 
   @Test
-  void hasNineFieldsWithTheVrfRootSecond() {
+  void hasElevenFieldsWithAnExecutionAddressForCredentials() {
     assertThat(ValidatorPq.SSZ_SCHEMA.getFieldNames())
         .containsExactly(
+            "version",
             "pubkey",
             "vrf_root",
-            "withdrawal_credentials",
+            "execution_address",
+            "max_effective_balance",
             "effective_balance",
             "slashed",
             "activation_eligibility_epoch",
             "activation_epoch",
             "exit_epoch",
             "withdrawable_epoch");
-    // 40-byte key and root, then Phase0's fields without its 48-byte key
-    assertThat(ValidatorPq.SSZ_SCHEMA.getSszFixedPartSize()).isEqualTo(40 + 40 + 32 + 8 + 1 + 32);
+    assertThat(ValidatorPq.SSZ_SCHEMA.getSszFixedPartSize())
+        .isEqualTo(1 + 40 + 40 + 20 + 8 + 8 + 1 + 32);
   }
 
   @Test
   void readsItsFields() {
+    assertThat(validator.getVersion()).isZero();
     assertThat(validator.getXmssPublicKey()).isEqualTo(XMSS_PUBLIC_KEY);
     assertThat(validator.getVrfRoot()).isEqualTo(VRF_ROOT);
-    assertThat(validator.getWithdrawalCredentials()).isEqualTo(Bytes32.repeat((byte) 0x33));
+    assertThat(validator.getExecutionAddress()).isEqualTo(EXECUTION_ADDRESS);
+    assertThat(validator.getMaxEffectiveBalance()).isEqualTo(UInt64.valueOf(2_048_000_000_000L));
     assertThat(validator.getEffectiveBalance()).isEqualTo(UInt64.valueOf(32_000_000_000L));
     assertThat(validator.isSlashed()).isFalse();
     assertThat(validator.getActivationEligibilityEpoch()).isEqualTo(UInt64.valueOf(1));
@@ -74,11 +83,20 @@ class ValidatorPqTest {
   }
 
   @Test
+  void hasNoWithdrawalCredentials() {
+    assertThatThrownBy(validator::getWithdrawalCredentials)
+        .isInstanceOf(UnsupportedOperationException.class);
+    assertThatThrownBy(() -> validator.withWithdrawalCredentials(Bytes32.ZERO))
+        .isInstanceOf(UnsupportedOperationException.class);
+  }
+
+  @Test
   void roundTripsThroughSsz() {
     final Bytes serialized = validator.sszSerialize();
 
-    assertThat(serialized.slice(0, 40)).isEqualTo(XMSS_PUBLIC_KEY.toBytes());
-    assertThat(serialized.slice(40, 40)).isEqualTo(VRF_ROOT);
+    assertThat(serialized.slice(1, 40)).isEqualTo(XMSS_PUBLIC_KEY.toBytes());
+    assertThat(serialized.slice(41, 40)).isEqualTo(VRF_ROOT);
+    assertThat(serialized.slice(81, 20)).isEqualTo(EXECUTION_ADDRESS.getWrappedBytes());
     final ValidatorPq deserialized = ValidatorPq.SSZ_SCHEMA.sszDeserialize(serialized);
     assertThat(deserialized).isEqualTo(validator);
     assertThat(deserialized.getXmssPublicKey()).isEqualTo(XMSS_PUBLIC_KEY);
@@ -102,44 +120,37 @@ class ValidatorPqTest {
 
   @Test
   void eachWithChangesOnlyItsField() {
+    final UInt64 maxEb = UInt64.valueOf(2_048_000_000_000L);
+    final UInt64 balance = UInt64.valueOf(32_000_000_000L);
+    assertThat(validator.withMaxEffectiveBalance(balance))
+        .isEqualTo(copyWith(balance, balance, false, 1, 2, 3, 4));
     assertThat(validator.withEffectiveBalance(UInt64.ONE))
-        .isEqualTo(copyWith(UInt64.ONE, false, 1, 2, 3, 4, Bytes32.repeat((byte) 0x33)));
-    assertThat(validator.withSlashed(true))
-        .isEqualTo(
-            copyWith(
-                UInt64.valueOf(32_000_000_000L), true, 1, 2, 3, 4, Bytes32.repeat((byte) 0x33)));
+        .isEqualTo(copyWith(maxEb, UInt64.ONE, false, 1, 2, 3, 4));
+    assertThat(validator.withSlashed(true)).isEqualTo(copyWith(maxEb, balance, true, 1, 2, 3, 4));
     assertThat(validator.withActivationEligibilityEpoch(UInt64.valueOf(9)))
-        .isEqualTo(
-            copyWith(
-                UInt64.valueOf(32_000_000_000L), false, 9, 2, 3, 4, Bytes32.repeat((byte) 0x33)));
+        .isEqualTo(copyWith(maxEb, balance, false, 9, 2, 3, 4));
     assertThat(validator.withActivationEpoch(UInt64.valueOf(9)))
-        .isEqualTo(
-            copyWith(
-                UInt64.valueOf(32_000_000_000L), false, 1, 9, 3, 4, Bytes32.repeat((byte) 0x33)));
+        .isEqualTo(copyWith(maxEb, balance, false, 1, 9, 3, 4));
     assertThat(validator.withExitEpoch(UInt64.valueOf(9)))
-        .isEqualTo(
-            copyWith(
-                UInt64.valueOf(32_000_000_000L), false, 1, 2, 9, 4, Bytes32.repeat((byte) 0x33)));
+        .isEqualTo(copyWith(maxEb, balance, false, 1, 2, 9, 4));
     assertThat(validator.withWithdrawableEpoch(UInt64.valueOf(9)))
-        .isEqualTo(
-            copyWith(
-                UInt64.valueOf(32_000_000_000L), false, 1, 2, 3, 9, Bytes32.repeat((byte) 0x33)));
-    assertThat(validator.withWithdrawalCredentials(Bytes32.ZERO))
-        .isEqualTo(copyWith(UInt64.valueOf(32_000_000_000L), false, 1, 2, 3, 4, Bytes32.ZERO));
+        .isEqualTo(copyWith(maxEb, balance, false, 1, 2, 3, 9));
   }
 
   private static ValidatorPq copyWith(
+      final UInt64 maxEffectiveBalance,
       final UInt64 effectiveBalance,
       final boolean slashed,
       final long activationEligibilityEpoch,
       final long activationEpoch,
       final long exitEpoch,
-      final long withdrawableEpoch,
-      final Bytes32 withdrawalCredentials) {
+      final long withdrawableEpoch) {
     return new ValidatorPq(
+        0,
         XMSS_PUBLIC_KEY,
         VRF_ROOT,
-        withdrawalCredentials,
+        EXECUTION_ADDRESS,
+        maxEffectiveBalance,
         effectiveBalance,
         slashed,
         UInt64.valueOf(activationEligibilityEpoch),

@@ -14,6 +14,7 @@
 package tech.pegasys.teku.spec.logic.versions.pq.execution;
 
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
+import static tech.pegasys.teku.spec.config.SpecConfigElectra.FULL_EXIT_REQUEST_AMOUNT;
 import static tech.pegasys.teku.spec.config.SpecConfigGloas.PAYLOAD_BUILDER_VERSION;
 import static tech.pegasys.teku.spec.constants.PqConstants.VRF_NODE_SIZE;
 import static tech.pegasys.teku.spec.logic.common.helpers.Predicates.getExecutionAddressUnchecked;
@@ -23,19 +24,25 @@ import java.util.Optional;
 import java.util.function.Supplier;
 import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.bls.BLSPublicKey;
+import tech.pegasys.teku.infrastructure.bytes.Bytes20;
 import tech.pegasys.teku.infrastructure.ssz.SszMutableList;
+import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
+import tech.pegasys.teku.spec.datastructures.execution.versions.electra.ConsolidationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPreregistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.SetSweepThresholdRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.MutableBeaconStatePq;
+import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingConsolidation;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
@@ -50,9 +57,10 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
- * PQ's execution requests (EIP-8205, EIP-8530, EIP-8531). A request names a validator or builder by
- * 48 bytes: {@code XMSS_DEPOSIT_PREFIX} and an XMSS key, or a legacy BLS key. Deposits may be
- * preregistered, and the preregistrations and voluntary exits come as requests too.
+ * Izar's execution requests (EIP-8148, EIP-8205, EIP-8530, EIP-8531). A request names a validator
+ * or builder by 48 bytes: {@code XMSS_DEPOSIT_PREFIX} and an XMSS key, or a legacy BLS key.
+ * Deposits may be preregistered, and the preregistrations, voluntary exits and sweep thresholds
+ * come as requests too. A validator authorizes requests by its execution address.
  */
 public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloas {
 
@@ -95,7 +103,7 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
         continue;
       }
       final XmssPublicKey pubkey =
-          MiscHelpersPq.computeValidatorDepositPubkey(
+          MiscHelpersPq.computeDepositPubkey(
               depositRequest.getPubkeyBytes(), depositRequest.getWithdrawalCredentials());
       final Optional<ValidatorPreregistration> preregistration =
           beaconStateAccessorsPq.getValidatorPreregistration(state, pubkey);
@@ -125,8 +133,8 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
     }
   }
 
-  // process_withdrawal_request, is_valid_switch_to_compounding_request and
-  // process_consolidation_request skip a legacy key and look up the XMSS key after the prefix
+  // process_withdrawal_request and process_consolidation_request skip a legacy key and look up the
+  // XMSS key after the prefix
   @Override
   protected Optional<Integer> getRequestValidatorIndex(
       final BeaconState state, final BLSPublicKey pubkey) {
@@ -138,6 +146,170 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
         state, MiscHelpersPq.computeRequestXmssPubkey(pubkeyBytes));
   }
 
+  /**
+   * process_withdrawal_request: authorized by the validator's execution address, and a partial
+   * withdrawal needs no compounding credentials.
+   */
+  @Override
+  public void processWithdrawalRequests(
+      final MutableBeaconState state,
+      final List<WithdrawalRequest> withdrawalRequests,
+      final Supplier<ValidatorExitContext> validatorExitContextSupplier) {
+    final MutableBeaconStatePq statePq = MutableBeaconStatePq.required(state);
+    final UInt64 currentEpoch = beaconStateAccessorsPq.getCurrentEpoch(state);
+    final UInt64 minActivationBalance = specConfigPq.getMinActivationBalance();
+    for (final WithdrawalRequest request : withdrawalRequests) {
+      final boolean isFullExitRequest = request.getAmount().equals(FULL_EXIT_REQUEST_AMOUNT);
+      if (statePq.getPendingPartialWithdrawals().size()
+              == specConfigPq.getPendingPartialWithdrawalsLimit()
+          && !isFullExitRequest) {
+        continue;
+      }
+      final Optional<Integer> maybeIndex =
+          getRequestValidatorIndex(state, request.getValidatorPubkey());
+      if (maybeIndex.isEmpty()) {
+        continue;
+      }
+      final int index = maybeIndex.get();
+      final Validator validator = state.getValidators().get(index);
+      if (!isExecutionAddress(validator, request.getSourceAddress())) {
+        continue;
+      }
+      if (!predicatesPq.isActiveValidator(validator, currentEpoch)) {
+        continue;
+      }
+      if (!validator.getExitEpoch().equals(FAR_FUTURE_EPOCH)) {
+        continue;
+      }
+      if (currentEpoch.isLessThan(
+          validator.getActivationEpoch().plus(specConfigPq.getShardCommitteePeriod()))) {
+        continue;
+      }
+      final UInt64 pendingBalanceToWithdraw =
+          validatorsUtil.getPendingBalanceToWithdraw(state, index);
+      if (isFullExitRequest) {
+        if (pendingBalanceToWithdraw.isZero()) {
+          beaconStateMutatorsPq.initiateValidatorExit(state, index, validatorExitContextSupplier);
+        }
+        continue;
+      }
+      final UInt64 balance = state.getBalances().getElement(index);
+      if (validator.getEffectiveBalance().isGreaterThanOrEqualTo(minActivationBalance)
+          && balance.isGreaterThan(minActivationBalance.plus(pendingBalanceToWithdraw))) {
+        final UInt64 toWithdraw =
+            balance
+                .minus(minActivationBalance)
+                .minus(pendingBalanceToWithdraw)
+                .min(request.getAmount());
+        final UInt64 exitQueueEpoch =
+            beaconStateMutatorsPq.computeExitEpochAndUpdateChurn(statePq, toWithdraw);
+        statePq
+            .getPendingPartialWithdrawals()
+            .append(
+                schemaDefinitions
+                    .getPendingPartialWithdrawalSchema()
+                    .create(
+                        SszUInt64.of(UInt64.valueOf(index)),
+                        SszUInt64.of(toWithdraw),
+                        SszUInt64.of(
+                            exitQueueEpoch.plus(
+                                specConfigPq.getMinValidatorWithdrawabilityDelay()))));
+      }
+    }
+  }
+
+  /**
+   * process_consolidation_request: authorized by the source's execution address, with no switch to
+   * compounding. The target must stay within one increment of its maximum effective balance.
+   */
+  @Override
+  public void processConsolidationRequests(
+      final MutableBeaconState state, final List<ConsolidationRequest> consolidationRequests) {
+    final MutableBeaconStatePq statePq = MutableBeaconStatePq.required(state);
+    for (final ConsolidationRequest request : consolidationRequests) {
+      if (request.getSourcePubkey().equals(request.getTargetPubkey())) {
+        continue;
+      }
+      if (statePq.getPendingConsolidations().size()
+          == specConfigPq.getPendingConsolidationsLimit()) {
+        continue;
+      }
+      if (beaconStateAccessorsPq
+          .getConsolidationChurnLimit(statePq)
+          .isLessThanOrEqualTo(specConfigPq.getMinActivationBalance())) {
+        continue;
+      }
+      final Optional<Integer> maybeSourceIndex =
+          getRequestValidatorIndex(state, request.getSourcePubkey());
+      final Optional<Integer> maybeTargetIndex =
+          getRequestValidatorIndex(state, request.getTargetPubkey());
+      if (maybeSourceIndex.isEmpty() || maybeTargetIndex.isEmpty()) {
+        continue;
+      }
+      final int sourceIndex = maybeSourceIndex.get();
+      final int targetIndex = maybeTargetIndex.get();
+      final Validator source = state.getValidators().get(sourceIndex);
+      final Validator target = state.getValidators().get(targetIndex);
+      if (!isExecutionAddress(source, request.getSourceAddress())) {
+        continue;
+      }
+      final UInt64 consolidatedBalance =
+          state
+              .getBalances()
+              .getElement(sourceIndex)
+              .plus(state.getBalances().getElement(targetIndex));
+      if (consolidatedBalance.isGreaterThan(
+          target.getMaxEffectiveBalance().plus(specConfigPq.getEffectiveBalanceIncrement()))) {
+        continue;
+      }
+      final UInt64 currentEpoch = beaconStateAccessorsPq.getCurrentEpoch(state);
+      if (!predicatesPq.isActiveValidator(source, currentEpoch)
+          || !predicatesPq.isActiveValidator(target, currentEpoch)) {
+        continue;
+      }
+      if (!source.getExitEpoch().equals(FAR_FUTURE_EPOCH)
+          || !target.getExitEpoch().equals(FAR_FUTURE_EPOCH)) {
+        continue;
+      }
+      if (currentEpoch.isLessThan(
+          source.getActivationEpoch().plus(specConfigPq.getShardCommitteePeriod()))) {
+        continue;
+      }
+      if (validatorsUtil.getPendingBalanceToWithdraw(state, sourceIndex).isGreaterThan(0)) {
+        continue;
+      }
+      initiateValidatorConsolidation(statePq, sourceIndex, targetIndex);
+    }
+  }
+
+  // initiate_validator_consolidation
+  private void initiateValidatorConsolidation(
+      final MutableBeaconStatePq state, final int sourceIndex, final int targetIndex) {
+    final UInt64 exitEpoch =
+        beaconStateMutatorsPq.computeConsolidationEpochAndUpdateChurn(
+            state, state.getValidators().get(sourceIndex).getEffectiveBalance());
+    state
+        .getValidators()
+        .update(
+            sourceIndex,
+            validator ->
+                validator
+                    .withExitEpoch(exitEpoch)
+                    .withWithdrawableEpoch(
+                        exitEpoch.plus(specConfigPq.getMinValidatorWithdrawabilityDelay())));
+    state
+        .getPendingConsolidations()
+        .append(
+            new PendingConsolidation(
+                schemaDefinitions.getPendingConsolidationSchema(),
+                SszUInt64.of(UInt64.valueOf(sourceIndex)),
+                SszUInt64.of(UInt64.valueOf(targetIndex))));
+  }
+
+  private static boolean isExecutionAddress(final Validator validator, final Bytes20 address) {
+    return validator.getExecutionAddress().getWrappedBytes().equals(address.getWrappedBytes());
+  }
+
   // process_builder_deposit_request
   @Override
   public void processBuilderDepositRequests(
@@ -147,7 +319,8 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
         continue;
       }
       final Bytes48 pubkeyBytes = request.getPubkey().toBytesCompressed();
-      final XmssPublicKey pubkey = MiscHelpersPq.computeDepositPubkey(pubkeyBytes);
+      final XmssPublicKey pubkey =
+          MiscHelpersPq.computeDepositPubkey(pubkeyBytes, request.getWithdrawalCredentials());
       final Optional<BuilderPreregistration> preregistration =
           beaconStateAccessorsPq.getBuilderPreregistration(state, pubkey);
       if (preregistration.isPresent()) {
@@ -175,6 +348,13 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
       } else {
         final SszMutableList<Builder> builders = MutableBeaconStatePq.required(state).getBuilders();
         final Builder builder = builders.get(existingIndex.get());
+        // a legacy deposit tops up only a builder with its own address
+        if (PredicatesPq.isLegacyPubkey(pubkeyBytes)
+            && !builder
+                .getExecutionAddress()
+                .equals(getExecutionAddressUnchecked(request.getWithdrawalCredentials()))) {
+          continue;
+        }
         Builder modifiedBuilder = builder;
         if (!builder.getWithdrawableEpoch().equals(FAR_FUTURE_EPOCH)
             && builder.getBalance().isZero()) {
@@ -197,10 +377,13 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
   public void processBuilderExitRequests(
       final MutableBeaconState state, final List<BuilderExitRequest> builderExitRequests) {
     for (final BuilderExitRequest request : builderExitRequests) {
+      final Bytes48 pubkeyBytes = request.getPubkey().toBytesCompressed();
+      if (PredicatesPq.isLegacyPubkey(pubkeyBytes)) {
+        continue;
+      }
       final Optional<Integer> maybeBuilderIndex =
           beaconStateAccessorsPq.getBuilderIndex(
-              state,
-              MiscHelpersPq.computeRequestXmssPubkey(request.getPubkey().toBytesCompressed()));
+              state, MiscHelpersPq.computeRequestXmssPubkey(pubkeyBytes));
       if (maybeBuilderIndex.isEmpty()) {
         continue;
       }
@@ -314,6 +497,32 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
         continue;
       }
       beaconStateMutatorsPq.initiateValidatorExit(state, index, validatorExitContextSupplier);
+    }
+  }
+
+  // process_set_sweep_threshold_request
+  public void processSetSweepThresholdRequests(
+      final MutableBeaconState state, final List<SetSweepThresholdRequest> requests) {
+    final UInt64 increment = specConfigPq.getEffectiveBalanceIncrement();
+    for (final SetSweepThresholdRequest request : requests) {
+      final Optional<Integer> maybeIndex =
+          beaconStateAccessorsPq.getValidatorIndex(state, request.getValidatorPubkey());
+      if (maybeIndex.isEmpty()) {
+        continue;
+      }
+      final int index = maybeIndex.get();
+      final Validator validator = state.getValidators().get(index);
+      final UInt64 threshold = request.getThreshold();
+      if (!isExecutionAddress(validator, request.getSourceAddress())
+          || !validator.getExitEpoch().equals(FAR_FUTURE_EPOCH)
+          || validator.getMaxEffectiveBalance().equals(threshold)
+          || threshold.isLessThan(state.getBalances().getElement(index))
+          || !threshold.mod(increment).isZero()
+          || threshold.isLessThan(specConfigPq.getMinActivationBalance())
+          || threshold.isGreaterThan(specConfigPq.getMaxEffectiveBalanceIzar())) {
+        continue;
+      }
+      state.getValidators().update(index, v -> v.withMaxEffectiveBalance(threshold));
     }
   }
 }

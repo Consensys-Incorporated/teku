@@ -33,6 +33,7 @@ import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
+import tech.pegasys.teku.spec.constants.WithdrawalPrefixes;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlockHeader;
 import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -41,7 +42,6 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.Mutab
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
-import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.BeaconStateAccessorsFulu;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.MiscHelpersFulu;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateAccessorsGloas;
@@ -68,15 +68,14 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
  *       unless set.
  * </ul>
  *
- * <p>The effective balance is capped by get_max_effective_balance: MAX_EFFECTIVE_BALANCE_ELECTRA
- * for compounding credentials, MIN_ACTIVATION_BALANCE otherwise.
+ * <p>The effective balance is capped by the validator's {@code max_effective_balance}.
  */
 public class GenesisStateBuilderPq {
 
   private final SpecVersion specVersion;
   private final SpecConfigPq config;
   private final SchemaDefinitionsPq schemaDefinitions;
-  private final MiscHelpers miscHelpers;
+  private final MiscHelpersPq miscHelpers;
   private final AttestingSets attestingSets;
   private final List<ValidatorPq> validators = new ArrayList<>();
   private final List<UInt64> balances = new ArrayList<>();
@@ -96,11 +95,11 @@ public class GenesisStateBuilderPq {
     this.specVersion = spec.getGenesisSpec();
     this.config = SpecConfigPq.required(specVersion.getConfig());
     this.schemaDefinitions = SchemaDefinitionsPq.required(specVersion.getSchemaDefinitions());
-    this.miscHelpers = specVersion.miscHelpers();
+    this.miscHelpers = MiscHelpersPq.required(specVersion.miscHelpers());
     this.attestingSets =
         new AttestingSets(
             config,
-            MiscHelpersPq.required(specVersion.miscHelpers()),
+            miscHelpers,
             BeaconStateAccessorsPq.required(specVersion.beaconStateAccessors()),
             schemaDefinitions);
     this.fork = spec.getForkSchedule().getGenesisFork();
@@ -135,36 +134,61 @@ public class GenesisStateBuilderPq {
     return this;
   }
 
+  /**
+   * A validator with this execution address and sweep threshold, active at genesis if its effective
+   * balance reaches MIN_ACTIVATION_BALANCE.
+   */
   public GenesisStateBuilderPq addValidator(
+      final XmssPublicKey pubkey,
+      final Bytes vrfRoot,
+      final Eth1Address executionAddress,
+      final UInt64 maxEffectiveBalance,
+      final UInt64 balance) {
+    final UInt64 effectiveBalance =
+        balance.minus(balance.mod(config.getEffectiveBalanceIncrement())).min(maxEffectiveBalance);
+    final UInt64 activationEpoch =
+        effectiveBalance.isGreaterThanOrEqualTo(config.getMinActivationBalance())
+            ? GENESIS_EPOCH
+            : FAR_FUTURE_EPOCH;
+    validators.add(
+        new ValidatorPq(
+            0,
+            pubkey,
+            vrfRoot,
+            executionAddress,
+            maxEffectiveBalance,
+            effectiveBalance,
+            false,
+            activationEpoch,
+            activationEpoch,
+            FAR_FUTURE_EPOCH,
+            FAR_FUTURE_EPOCH));
+    balances.add(balance);
+    return this;
+  }
+
+  /**
+   * A validator as get_validator_from_deposit makes it from {@code withdrawalCredentials}. BLS
+   * credentials, of which Izar makes no validator, give no execution address and a
+   * MIN_ACTIVATION_BALANCE threshold, as in eth-beacon-genesis.
+   */
+  public GenesisStateBuilderPq addValidatorWithCredentials(
       final XmssPublicKey pubkey,
       final Bytes vrfRoot,
       final Bytes32 withdrawalCredentials,
       final UInt64 balance) {
-    final ValidatorPq pending =
-        new ValidatorPq(
-            pubkey,
-            vrfRoot,
-            withdrawalCredentials,
-            UInt64.ZERO,
-            false,
-            FAR_FUTURE_EPOCH,
-            FAR_FUTURE_EPOCH,
-            FAR_FUTURE_EPOCH,
-            FAR_FUTURE_EPOCH);
-    final UInt64 effectiveBalance =
-        balance
-            .minus(balance.mod(config.getEffectiveBalanceIncrement()))
-            .min(miscHelpers.getMaxEffectiveBalance(pending));
-    final ValidatorPq validator =
-        effectiveBalance.isGreaterThanOrEqualTo(config.getMinActivationBalance())
-            ? pending
-                .withEffectiveBalance(effectiveBalance)
-                .withActivationEligibilityEpoch(GENESIS_EPOCH)
-                .withActivationEpoch(GENESIS_EPOCH)
-            : pending.withEffectiveBalance(effectiveBalance);
-    validators.add(validator);
-    balances.add(balance);
-    return this;
+    if (withdrawalCredentials.get(0) == WithdrawalPrefixes.BLS_WITHDRAWAL_BYTE) {
+      return addValidator(
+          pubkey, vrfRoot, Eth1Address.ZERO, config.getMinActivationBalance(), balance);
+    }
+    final ValidatorPq fromDeposit =
+        miscHelpers.getValidatorFromDeposit(pubkey, vrfRoot, withdrawalCredentials, balance);
+    return addValidator(
+        pubkey,
+        vrfRoot,
+        fromDeposit.getExecutionAddress(),
+        fromDeposit.getMaxEffectiveBalance(),
+        balance);
   }
 
   public GenesisStateBuilderPq addBuilder(

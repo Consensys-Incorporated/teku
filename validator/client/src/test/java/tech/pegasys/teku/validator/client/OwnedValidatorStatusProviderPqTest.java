@@ -66,9 +66,11 @@ class OwnedValidatorStatusProviderPqTest {
             UInt64.THIRTY_TWO_ETH,
             ValidatorStatus.active_ongoing,
             new ValidatorPq(
+                0,
                 xmssKey,
                 dataStructureUtil.randomVrfRoot(),
-                dataStructureUtil.randomBytes32(),
+                dataStructureUtil.randomEth1Address(),
+                UInt64.valueOf(32_000_000_000L),
                 UInt64.THIRTY_TWO_ETH,
                 false,
                 UInt64.ZERO,

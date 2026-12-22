@@ -119,7 +119,7 @@ public class BlockProcessorPq extends BlockProcessorGloas {
   }
 
   // process_parent_execution_payload: the bid of a FULL parent from before the upgrade commits to
-  // Heze's ExecutionRequests, which have no preregistrations or voluntary exits
+  // Heze's ExecutionRequests, which have no preregistrations, voluntary exits or sweep thresholds
   @Override
   protected void verifyParentExecutionRequestsCommitment(
       final MutableBeaconStateGloas state, final ExecutionRequests requests)
@@ -132,9 +132,10 @@ public class BlockProcessorPq extends BlockProcessorGloas {
         .isLessThan(specConfigPq.getIzarForkEpoch())) {
       if (!requestsPq.getValidatorPreregistrations().isEmpty()
           || !requestsPq.getBuilderPreregistrations().isEmpty()
-          || !requestsPq.getVoluntaryExits().isEmpty()) {
+          || !requestsPq.getVoluntaryExits().isEmpty()
+          || !requestsPq.getSweepThresholds().isEmpty()) {
         throw new BlockProcessingException(
-            "The payload of a parent from before the PQ upgrade has no preregistration or voluntary exit requests");
+            "The payload of a parent from before the Izar upgrade has no preregistration, voluntary exit or sweep threshold requests");
       }
       requestsRoot = requestsPq.getSchema().computePreForkRoot(requestsPq);
     } else {
@@ -146,8 +147,8 @@ public class BlockProcessorPq extends BlockProcessorGloas {
     }
   }
 
-  // apply_parent_execution_payload: PQ registrations are no longer processed, and preregistrations
-  // and voluntary exits are
+  // apply_parent_execution_payload: PQ registrations are no longer processed, and preregistrations,
+  // voluntary exits and sweep thresholds are
   @Override
   protected void processParentExecutionRequests(
       final MutableBeaconStateGloas state,
@@ -168,6 +169,8 @@ public class BlockProcessorPq extends BlockProcessorGloas {
         state, requestsPq.getBuilderPreregistrations());
     executionRequestsProcessorPq.processVoluntaryExitRequests(
         state, requestsPq.getVoluntaryExits(), validatorExitContextSupplier);
+    executionRequestsProcessorPq.processSetSweepThresholdRequests(
+        state, requestsPq.getSweepThresholds());
   }
 
   // process_block

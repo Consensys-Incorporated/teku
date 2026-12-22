@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -43,6 +44,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.Be
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.PredicatesPq;
 import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.statetransition.execution.ProposerPreferencesManager;
 
@@ -305,12 +307,13 @@ public class ExecutionPayloadBidValidator {
                         .equals(builder.getExecutionAddress().getWrappedBytes()));
   }
 
-  /** A PQ request names a PQ builder by its XMSS key: {@code XMSSPubkey(request.pubkey[8:])}. */
+  /** An Izar request names an Izar builder by {@code XMSS_DEPOSIT_PREFIX + builder.pubkey}. */
   private static boolean isExitRequestForBuilder(
       final BuilderExitRequest request, final Builder builder) {
     if (builder instanceof BuilderPq) {
-      return MiscHelpersPq.computeRequestXmssPubkey(request.getPubkey().toBytesCompressed())
-          .equals(builder.getXmssPublicKey());
+      final Bytes48 pubkey = request.getPubkey().toBytesCompressed();
+      return !PredicatesPq.isLegacyPubkey(pubkey)
+          && MiscHelpersPq.computeRequestXmssPubkey(pubkey).equals(builder.getXmssPublicKey());
     }
     return request.getPubkey().equals(builder.getPublicKey());
   }

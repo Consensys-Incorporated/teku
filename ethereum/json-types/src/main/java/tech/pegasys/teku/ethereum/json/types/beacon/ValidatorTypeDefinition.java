@@ -17,11 +17,13 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static tech.pegasys.teku.infrastructure.json.types.CoreTypes.BOOLEAN_TYPE;
 import static tech.pegasys.teku.infrastructure.json.types.CoreTypes.BYTES32_TYPE;
 import static tech.pegasys.teku.infrastructure.json.types.CoreTypes.UINT64_TYPE;
+import static tech.pegasys.teku.infrastructure.json.types.CoreTypes.UINT8_TYPE;
 
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.Bytes48;
+import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.json.types.StringValueTypeDefinition;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -33,10 +35,11 @@ import tech.pegasys.teku.xmss.XmssConstants;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
- * The JSON of a validator in the state, BLS-keyed or PQ. They differ only in their keys: a
- * BLS-keyed validator has a 48-byte BLS {@code pubkey}, and a PQ validator a 40-byte XMSS {@code
- * pubkey} followed by its {@code vrf_root} (EIP-8530), as in the spec's container. The {@code
- * vrf_root} tells a parsed validator's kind.
+ * The JSON of a validator in the state, BLS-keyed or Izar's, with the fields of the spec's
+ * container. A BLS-keyed validator has a 48-byte BLS {@code pubkey} and {@code
+ * withdrawal_credentials}. An Izar validator has a {@code version}, a 40-byte XMSS {@code pubkey},
+ * its {@code vrf_root} (EIP-8530), an {@code execution_address} and a {@code max_effective_balance}
+ * (EIP-8148) instead. The {@code vrf_root} tells a parsed validator's kind.
  */
 public class ValidatorTypeDefinition {
 
@@ -64,21 +67,51 @@ public class ValidatorTypeDefinition {
           .format("byte")
           .build();
 
+  /** Lowercase hex, as the SSZ container's JSON. */
+  private static final StringValueTypeDefinition<Eth1Address> EXECUTION_ADDRESS_TYPE =
+      DeserializableTypeDefinition.string(Eth1Address.class)
+          .formatter(address -> address.getWrappedBytes().toHexString())
+          .parser(Eth1Address::fromHexString)
+          .example("0x1db3439a222c519ab44bb1144fc28167b4fa6ee6")
+          .description(
+              "The execution address an Izar validator's withdrawals pay to. Hex encoded with 0x"
+                  + " prefix.")
+          .format("byte")
+          .build();
+
   public static final DeserializableTypeDefinition<Validator> VALIDATOR_TYPE =
       DeserializableTypeDefinition.object(Validator.class, Builder.class)
           .name("StateValidator")
           .initializer(Builder::new)
           .finisher(Builder::build)
+          .withOptionalField(
+              ValidatorPq.VERSION_FIELD_NAME,
+              UINT8_TYPE,
+              validator -> izar(validator).map(izar -> (byte) izar.getVersion()),
+              Builder::version)
           .withField("pubkey", PUBKEY_TYPE, ValidatorTypeDefinition::getPubkey, Builder::pubkey)
           .withOptionalField(
               ValidatorPq.VRF_ROOT_FIELD_NAME,
               VRF_ROOT_TYPE,
-              ValidatorTypeDefinition::getVrfRoot,
+              validator -> izar(validator).map(ValidatorPq::getVrfRoot),
               Builder::vrfRoot)
-          .withField(
+          .withOptionalField(
+              ValidatorPq.EXECUTION_ADDRESS_FIELD_NAME,
+              EXECUTION_ADDRESS_TYPE,
+              validator -> izar(validator).map(ValidatorPq::getExecutionAddress),
+              Builder::executionAddress)
+          .withOptionalField(
+              ValidatorPq.MAX_EFFECTIVE_BALANCE_FIELD_NAME,
+              UINT64_TYPE,
+              validator -> izar(validator).map(ValidatorPq::getMaxEffectiveBalance),
+              Builder::maxEffectiveBalance)
+          .withOptionalField(
               "withdrawal_credentials",
               BYTES32_TYPE,
-              Validator::getWithdrawalCredentials,
+              validator ->
+                  izar(validator).isPresent()
+                      ? Optional.empty()
+                      : Optional.of(validator.getWithdrawalCredentials()),
               Builder::withdrawalCredentials)
           .withField(
               "effective_balance",
@@ -110,22 +143,40 @@ public class ValidatorTypeDefinition {
         : validator.getPubkeyBytes();
   }
 
-  private static Optional<Bytes> getVrfRoot(final Validator validator) {
+  private static Optional<ValidatorPq> izar(final Validator validator) {
     return validator instanceof ValidatorPq validatorPq
-        ? Optional.of(validatorPq.getVrfRoot())
+        ? Optional.of(validatorPq)
         : Optional.empty();
   }
 
   static class Builder {
+    private Optional<Byte> version = Optional.empty();
     private Bytes pubkey;
     private Optional<Bytes> vrfRoot = Optional.empty();
-    private Bytes32 withdrawalCredentials;
+    private Optional<Eth1Address> executionAddress = Optional.empty();
+    private Optional<UInt64> maxEffectiveBalance = Optional.empty();
+    private Optional<Bytes32> withdrawalCredentials = Optional.empty();
     private UInt64 effectiveBalance;
     private boolean slashed;
     private UInt64 activationEligibilityEpoch;
     private UInt64 activationEpoch;
     private UInt64 exitEpoch;
     private UInt64 withdrawableEpoch;
+
+    Builder version(final Optional<Byte> version) {
+      this.version = version;
+      return this;
+    }
+
+    Builder executionAddress(final Optional<Eth1Address> executionAddress) {
+      this.executionAddress = executionAddress;
+      return this;
+    }
+
+    Builder maxEffectiveBalance(final Optional<UInt64> maxEffectiveBalance) {
+      this.maxEffectiveBalance = maxEffectiveBalance;
+      return this;
+    }
 
     Builder pubkey(final Bytes pubkey) {
       this.pubkey = pubkey;
@@ -137,7 +188,7 @@ public class ValidatorTypeDefinition {
       return this;
     }
 
-    Builder withdrawalCredentials(final Bytes32 withdrawalCredentials) {
+    Builder withdrawalCredentials(final Optional<Bytes32> withdrawalCredentials) {
       this.withdrawalCredentials = withdrawalCredentials;
       return this;
     }
@@ -176,16 +227,18 @@ public class ValidatorTypeDefinition {
       if (vrfRoot.isPresent()) {
         checkArgument(
             pubkey.size() == XmssConstants.PUBLIC_KEY_SIZE,
-            "A PQ validator's XMSS public key must be %s bytes",
+            "An Izar validator's XMSS public key must be %s bytes",
             XmssConstants.PUBLIC_KEY_SIZE);
         checkArgument(
             vrfRoot.get().size() == PqConstants.VRF_NODE_SIZE,
-            "A PQ validator's VRF root must be %s bytes",
+            "An Izar validator's VRF root must be %s bytes",
             PqConstants.VRF_NODE_SIZE);
         return new ValidatorPq(
+            version.map(Byte::toUnsignedInt).orElse(0),
             XmssPublicKey.fromBytes(pubkey),
             vrfRoot.get(),
-            withdrawalCredentials,
+            executionAddress.orElseThrow(),
+            maxEffectiveBalance.orElseThrow(),
             effectiveBalance,
             slashed,
             activationEligibilityEpoch,
@@ -196,7 +249,7 @@ public class ValidatorTypeDefinition {
       checkArgument(pubkey.size() == Bytes48.SIZE, "A validator's BLS public key must be 48 bytes");
       return new ValidatorPhase0(
           Bytes48.wrap(pubkey),
-          withdrawalCredentials,
+          withdrawalCredentials.orElseThrow(),
           effectiveBalance,
           slashed,
           activationEligibilityEpoch,

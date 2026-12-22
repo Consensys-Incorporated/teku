@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 
+import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
@@ -32,7 +33,6 @@ import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
-import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
@@ -62,56 +62,43 @@ class BeaconStateMutatorsPqTest {
   private final BeaconStateSchemaPq schema =
       BeaconStateSchemaPq.create(config, schemaDefinitions.getSchemaRegistry());
 
+  // Izar has no switch to compounding, the one user of queue_excess_active_balance
   @Test
-  void excessBalanceIsQueuedUnderThePrefixedKeyWithAZeroSignature() {
+  void excessBalanceIsNeverQueued() {
     final BeaconStatePq state =
         stateWithValidator(UInt64.valueOf(32 * ETH), UInt64.valueOf(40 * ETH));
-    final BeaconStatePq updated =
-        state.updatedPq(mutable -> mutators.queueExcessActiveBalance(mutable, 0));
-
-    assertThat(updated.getBalances().getElement(0)).isEqualTo(UInt64.valueOf(32 * ETH));
-    assertThat(updated.getPendingDeposits()).hasSize(1);
-    final PendingDeposit deposit = updated.getPendingDeposits().get(0);
-    assertThat(deposit.getPublicKeyBytes())
-        .isEqualTo(Bytes.concatenate(Bytes.wrap(new byte[8]), key(0).toBytes()));
-    assertThat(deposit.getSignatureBytes()).isEqualTo(Bytes.wrap(new byte[96]));
-    assertThat(deposit.getAmount()).isEqualTo(UInt64.valueOf(8 * ETH));
-    assertThat(deposit.getSlot()).isEqualTo(UInt64.ZERO);
-    assertThat(deposit.getWithdrawalCredentials()).isEqualTo(credentials(0));
-    // The queued deposit is for the same validator
-    assertThat(MiscHelpersPq.computeDepositPubkey(deposit.getPublicKeyBytes())).isEqualTo(key(0));
+    assertThatThrownBy(
+            () -> state.updatedPq(mutable -> mutators.queueExcessActiveBalance(mutable, 0)))
+        .isInstanceOf(UnsupportedOperationException.class);
   }
 
+  // get_validator_from_deposit: bytes 1 and 2 of the credentials ask for a sweep threshold, which
+  // caps the effective balance; one out of range is MAX_EFFECTIVE_BALANCE_IZAR
   @Test
-  void noExcessQueuesNothing() {
-    final BeaconStatePq state =
-        stateWithValidator(UInt64.valueOf(32 * ETH), UInt64.valueOf(32 * ETH));
-    final BeaconStatePq updated =
-        state.updatedPq(mutable -> mutators.queueExcessActiveBalance(mutable, 0));
-    assertThat(updated.getPendingDeposits()).isEmpty();
-    assertThat(updated.getBalances().getElement(0)).isEqualTo(UInt64.valueOf(32 * ETH));
-  }
-
-  // The spec's test_deposit_chooses_cap
-  @Test
-  void aNewValidatorIsCappedAtElectrasMaximum() {
-    // Bytes 1 and 2 of the credentials no longer raise the cap
-    final ValidatorPq capped =
+  void aNewValidatorTakesTheSweepThresholdOfItsCredentials() {
+    final ValidatorPq requested =
         miscHelpers.getValidatorFromDeposit(
             key(0),
             VRF_ROOT,
             PredicatesPqTest.credentials((byte) 0x02, 4096),
             UInt64.valueOf(5000 * ETH));
-    assertThat(capped.getEffectiveBalance()).isEqualTo(UInt64.valueOf(2048 * ETH));
-    final ValidatorPq defaultCap =
-        miscHelpers.getValidatorFromDeposit(
-            key(0),
-            VRF_ROOT,
-            PredicatesPqTest.credentials((byte) 0x02, 0),
-            UInt64.valueOf(5000 * ETH));
-    assertThat(defaultCap.getEffectiveBalance()).isEqualTo(UInt64.valueOf(2048 * ETH));
-    assertThat(defaultCap.getVrfRoot()).isEqualTo(VRF_ROOT);
-    assertThat(defaultCap.getActivationEligibilityEpoch()).isEqualTo(FAR_FUTURE_EPOCH);
+    assertThat(requested.getMaxEffectiveBalance()).isEqualTo(UInt64.valueOf(4096 * ETH));
+    assertThat(requested.getEffectiveBalance()).isEqualTo(UInt64.valueOf(4096 * ETH));
+    assertThat(requested.getExecutionAddress())
+        .isEqualTo(
+            Eth1Address.fromBytes(PredicatesPqTest.credentials((byte) 0x02, 4096).slice(12)));
+    assertThat(requested.getVersion()).isZero();
+    for (final int outOfRange : List.of(0, 31, 8193)) {
+      final ValidatorPq defaulted =
+          miscHelpers.getValidatorFromDeposit(
+              key(0),
+              VRF_ROOT,
+              PredicatesPqTest.credentials((byte) 0x01, outOfRange),
+              UInt64.valueOf(5000 * ETH));
+      assertThat(defaulted.getMaxEffectiveBalance()).isEqualTo(config.getMaxEffectiveBalanceIzar());
+      assertThat(defaulted.getEffectiveBalance()).isEqualTo(UInt64.valueOf(5000 * ETH));
+      assertThat(defaulted.getActivationEligibilityEpoch()).isEqualTo(FAR_FUTURE_EPOCH);
+    }
   }
 
   @Test
@@ -127,7 +114,7 @@ class BeaconStateMutatorsPqTest {
     final Validator added = state.getValidators().get(1);
     assertThat(added.getXmssPublicKey()).isEqualTo(key(1));
     assertThat(added.getVrfRoot()).isEqualTo(VRF_ROOT);
-    // Compounding credentials: the whole 33 ETH counts
+    // The credentials ask for a 1 ETH threshold, out of range: the whole 33 ETH counts
     assertThat(added.getEffectiveBalance()).isEqualTo(UInt64.valueOf(33 * ETH));
     assertThat(state.getBalances().getElement(1)).isEqualTo(UInt64.valueOf(33 * ETH));
     assertThat(state.getPreviousEpochParticipation()).hasSize(2);
@@ -236,9 +223,11 @@ class BeaconStateMutatorsPqTest {
                   .getValidators()
                   .append(
                       new ValidatorPq(
+                          0,
                           key(0),
                           VRF_ROOT,
-                          credentials(0),
+                          Eth1Address.fromBytes(credentials(0).slice(12)),
+                          UInt64.valueOf(32_000_000_000L),
                           effectiveBalance,
                           false,
                           UInt64.ZERO,

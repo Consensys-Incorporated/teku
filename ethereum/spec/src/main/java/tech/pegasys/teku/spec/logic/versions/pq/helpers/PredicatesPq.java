@@ -22,9 +22,11 @@ import static tech.pegasys.teku.spec.logic.common.helpers.MathHelpers.uint64ToBy
 import java.util.List;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
+import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfig;
+import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.common.helpers.Predicates;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
@@ -41,6 +43,24 @@ public class PredicatesPq extends PredicatesGloas {
 
   public PredicatesPq(final SpecConfig specConfig) {
     super(specConfig);
+  }
+
+  /**
+   * has_execution_address, which the sweep checks in place of execution credentials: Izar pays to a
+   * non-zero execution address.
+   */
+  @Override
+  public boolean hasExecutionWithdrawalCredential(final Validator validator) {
+    return !validator.getExecutionAddress().equals(Eth1Address.ZERO);
+  }
+
+  /** is_partially_withdrawable_validator, past the address check: swept above its own maximum. */
+  @Override
+  public boolean isPartiallyWithdrawableValidatorEth1CredentialsChecked(
+      final Validator validator, final UInt64 balance) {
+    final UInt64 maxEffectiveBalance = validator.getMaxEffectiveBalance();
+    return validator.getEffectiveBalance().equals(maxEffectiveBalance)
+        && balance.isGreaterThan(maxEffectiveBalance);
   }
 
   /** The spec's shake256: the first 40 bytes of the SHAKE256 output of {@code data}. */

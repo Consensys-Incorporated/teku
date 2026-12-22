@@ -14,12 +14,9 @@
 package tech.pegasys.teku.spec.util.pq;
 
 import static tech.pegasys.teku.spec.config.SpecConfig.GENESIS_EPOCH;
-import static tech.pegasys.teku.spec.constants.WithdrawalPrefixes.BLS_WITHDRAWAL_PREFIX;
-import static tech.pegasys.teku.spec.constants.WithdrawalPrefixes.COMPOUNDING_WITHDRAWAL_PREFIX;
 
 import java.util.Collections;
 import java.util.List;
-import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
@@ -90,7 +87,10 @@ public final class PqTestGenesis {
       builder.addValidator(
           PqTestKeys.getPublicKey(index),
           PqTestVrfTrees.getRoot(index),
-          getWithdrawalCredentials(index, balance.isGreaterThan(minActivationBalance)),
+          getExecutionAddress(index),
+          balance.isGreaterThan(minActivationBalance)
+              ? SpecConfigElectra.required(config).getMaxEffectiveBalanceElectra()
+              : minActivationBalance,
           balance);
     }
     final UInt64 builderBalance = config.getMinDepositAmount().times(2);
@@ -102,18 +102,16 @@ public final class PqTestGenesis {
   }
 
   /**
-   * The helper's withdrawal credentials of validator {@code index}: from the BLS test key {@code
-   * 8191 - index}, compounding when the balance is above MIN_ACTIVATION_BALANCE.
+   * The helper's execution address of validator {@code index}, from the BLS test key {@code 8191 -
+   * index}.
    */
-  public static Bytes32 getWithdrawalCredentials(final int index, final boolean compounding) {
+  public static Eth1Address getExecutionAddress(final int index) {
+    return Eth1Address.fromBytes(getWithdrawalKeyHash(index).slice(12));
+  }
+
+  private static Bytes32 getWithdrawalKeyHash(final int index) {
     final int withdrawalKeyIndex = Math.floorMod(32 * 256 - 1 - index, BLS_TEST_KEY_COUNT);
-    final Bytes32 keyHash =
-        Hash.sha256(PqTestKeys.getBlsPublicKey(withdrawalKeyIndex).toBytesCompressed());
-    return compounding
-        ? Bytes32.wrap(
-            Bytes.concatenate(
-                COMPOUNDING_WITHDRAWAL_PREFIX, Bytes.wrap(new byte[11]), keyHash.slice(12)))
-        : Bytes32.wrap(Bytes.concatenate(BLS_WITHDRAWAL_PREFIX, keyHash.slice(1)));
+    return Hash.sha256(PqTestKeys.getBlsPublicKey(withdrawalKeyIndex).toBytesCompressed());
   }
 
   /** The helper's execution address of builder {@code index}, from its BLS test key. */

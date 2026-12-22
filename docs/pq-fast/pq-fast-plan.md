@@ -1347,6 +1347,20 @@ Ordered after M by default (decision b), but U3, which version 1 needs (3.7), ru
 **U10 · Guard gossip at the upgrade** (~400)
 - Spec: the pre-upgrade rejects and ignores of 4.7; queueing until the store reaches `PQ_FORK_EPOCH`.
 
+### Phase V. orb-devnet-1
+
+orb-devnet-1 starts at Gloas, upgrades to Heze at epoch 1 and to Izar (PQ with orbit, consensus-specs PR 6044) at epoch 10. The pin is `pq-orbit` `9954c20c`, with leanVM 0.25. Branch `orb-devnet-1`, one commit per entry.
+
+**V1 · Rename the PQ milestone to Izar.** Done, `9405ee48d3`.
+**V2 · leanVM 0.25.** Done, `5e8a53c885`.
+**V3 · Izar's rules from `eda0e51e` to `9954c20c`.** Done: EIP-8148's validator, sweep thresholds, deposit keys bound to their credentials, and `MAX_EFFECTIVE_BALANCE_IZAR`.
+**V4 · Heze.** U1, U2 and U4, with orb-devnet-1's EIP-8365 deposits.
+**V5 · `upgrade_to_izar`.** U5 per PR 6044, with `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`. It removes the genesis-only refusals.
+**V6 · Through the upgrade.** U6–U10: caches and duties, checkpoints, BLS then XMSS signing, gossip, and the pre-upgrade parent's requests root.
+**V7 · A fast Gloas → Heze → Izar integration test.**
+**V8 · Interop.** A local Kurtosis devnet with Lodestar's `ethpandaops/lodestar:orb-devnet-1` through both upgrades. A genesis comparison can come before V5.
+**V9 · The Heze and Izar vectors at the pin.**
+
 ### Phase O. Deferred
 
 O1 runs before M, right after J3 (3.7). The others are deferred.

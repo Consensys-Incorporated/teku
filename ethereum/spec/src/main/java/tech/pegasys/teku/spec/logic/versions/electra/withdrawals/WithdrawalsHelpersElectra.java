@@ -103,7 +103,7 @@ public class WithdrawalsHelpersElectra extends WithdrawalsHelpersCapella {
                 .create(
                     withdrawalIndex,
                     withdrawal.getValidatorIndex(),
-                    WithdrawalsHelpers.getEthAddressFromWithdrawalCredentials(validator),
+                    WithdrawalsHelpers.getWithdrawalAddress(validator),
                     withdrawableBalance));
         withdrawalIndex = withdrawalIndex.increment();
       }

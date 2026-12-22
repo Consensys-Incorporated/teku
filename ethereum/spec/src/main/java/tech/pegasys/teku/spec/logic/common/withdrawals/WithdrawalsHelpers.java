@@ -21,6 +21,7 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.capella.Withdraw
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.BlockProcessingException;
 
 public interface WithdrawalsHelpers {
@@ -49,7 +50,11 @@ public interface WithdrawalsHelpers {
         .reduce(UInt64.ZERO, UInt64::plus);
   }
 
-  static Bytes20 getEthAddressFromWithdrawalCredentials(final Validator validator) {
+  /** The address a validator's withdrawals pay: Izar's execution address, else its credentials'. */
+  static Bytes20 getWithdrawalAddress(final Validator validator) {
+    if (validator instanceof ValidatorPq) {
+      return new Bytes20(validator.getExecutionAddress().getWrappedBytes());
+    }
     return new Bytes20(validator.getWithdrawalCredentials().slice(12));
   }
 }

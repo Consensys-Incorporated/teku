@@ -266,7 +266,7 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
     return index ->
         new CoreRank(
             configPq
-                .getMaxEffectiveBalanceElectra()
+                .getMaxEffectiveBalanceIzar()
                 .minus(validators.get(index).getEffectiveBalance()),
             bytesToUInt64(Hash.sha256(Bytes.concatenate(seed, uint64ToBytes(index))).slice(0, 8)),
             index);

@@ -41,12 +41,14 @@ import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.subscribers.Subscribers;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.client.loader.OwnedValidators;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public class OwnedValidatorStatusProvider implements ValidatorStatusProvider {
   private static final Logger LOG = LogManager.getLogger();
+  private static final String IZAR_CREDENTIALS_TYPE = "izar";
 
   private static final Duration INITIAL_STATUS_CHECK_RETRY_PERIOD = Duration.ofSeconds(5);
 
@@ -216,16 +218,23 @@ public class OwnedValidatorStatusProvider implements ValidatorStatusProvider {
 
   @VisibleForTesting
   void updateValidatorBalanceMetrics(final Map<BLSPublicKey, StateValidatorData> validatorDataMap) {
-    final Map<Byte, Long> credsTypeBalanceMap =
+    final Map<String, Long> credsTypeBalanceMap =
         validatorDataMap.entrySet().stream()
             .collect(
                 Collectors.groupingBy(
-                    e -> e.getValue().getValidator().getWithdrawalCredentials().get(0),
+                    e -> getCredentialsType(e.getValue()),
                     Collectors.summingLong(
                         value ->
                             value.getValue().getValidator().getEffectiveBalance().longValue())));
 
-    credsTypeBalanceMap.forEach((key, value) -> localValidatorBalances.set(value, key.toString()));
+    credsTypeBalanceMap.forEach((key, value) -> localValidatorBalances.set(value, key));
+  }
+
+  // an Izar validator has an execution address in place of withdrawal credentials
+  private static String getCredentialsType(final StateValidatorData data) {
+    return data.getValidator() instanceof ValidatorPq
+        ? IZAR_CREDENTIALS_TYPE
+        : Byte.toString(data.getValidator().getWithdrawalCredentials().get(0));
   }
 
   private void onUpdatedValidatorStatuses(

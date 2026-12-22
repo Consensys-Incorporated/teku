@@ -128,7 +128,7 @@ public class WithdrawalsHelpersCapella implements WithdrawalsHelpers {
               withdrawalSchema.create(
                   withdrawalIndex,
                   validatorIndex,
-                  WithdrawalsHelpers.getEthAddressFromWithdrawalCredentials(validator),
+                  WithdrawalsHelpers.getWithdrawalAddress(validator),
                   balance));
           withdrawalIndex = withdrawalIndex.increment();
         } else if (predicates.isPartiallyWithdrawableValidatorEth1CredentialsChecked(
@@ -137,7 +137,7 @@ public class WithdrawalsHelpersCapella implements WithdrawalsHelpers {
               withdrawalSchema.create(
                   withdrawalIndex,
                   validatorIndex,
-                  WithdrawalsHelpers.getEthAddressFromWithdrawalCredentials(validator),
+                  WithdrawalsHelpers.getWithdrawalAddress(validator),
                   balance.minusMinZero(miscHelpers.getMaxEffectiveBalance(validator))));
           withdrawalIndex = withdrawalIndex.increment();
         }

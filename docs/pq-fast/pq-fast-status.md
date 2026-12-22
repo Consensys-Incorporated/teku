@@ -1,4 +1,4 @@
-# PQ fast path status (2026-12-17)
+# PQ fast path status (2026-12-22)
 
 The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
@@ -9,6 +9,36 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 - Spec pin: consensus-specs `pq-orbit` at `eda0e51e` (orb-devnet-0's tentative pin), `lean-pq` 0.24.0-beta.1 (160-bit leanXMSS). Until 2026-12-15 it was `60cdd0746` with `lean-pq` 0.23.0-beta.3.
 - Other clients: Lodestar's `nflaig/orb-devnet-0-impl` implements `pq-orbit` at `03107a1c5`, which differs from this pin only in the orbit signature cap (256, not 128) and docs, and Teku and Lodestar finalize together. Prysm's `orb-devnet-0` has been updated since 2026-12-15. This branch at `20abf3f027` was tested on 2026-12-16 and is fully compliant ("Interop" below).
 - Telemetry: `--telemetry-events` exports pq-measurement-spec's `cl`, `cl-ptc`, `cl-attestation` and `orbit` profiles, checked live with the spec's own validators ("Telemetry" below).
+
+**orb-devnet-1 (branch `orb-devnet-1`, from 2026-12-22)**
+
+- Network: genesis at Gloas, Heze at epoch 1, Izar at epoch 10. Izar is PQ with orbit: consensus-specs PR 6044 folds orbit (EIP-8558) into Izar. Tentative pin `pq-orbit` at `9954c20c`, leanVM 0.25 (`lean-pq` 0.25.0). Teku can join only once Heze and `upgrade_to_izar` are done.
+- Done, one commit each:
+  - `9405ee48d3`: the milestone, fork keys, presets and flags take Izar's names. Java classes keep their `Pq` names.
+  - `5e8a53c885`: leanVM 0.25. A public key is the parameter then the root, the reverse of 0.24, and a signature's leaf index is big-endian.
+  - Izar's rules from `eda0e51e` to `9954c20c`:
+    - The `Validator` is an 11-field progressive container. It has a `version`, an `execution_address` and a `max_effective_balance` (EIP-8148), and no `withdrawal_credentials`.
+    - A deposit's credentials give the address and, in bytes 1–2, the sweep threshold.
+    - Withdrawals pay the execution address and sweep the balance above `max_effective_balance`.
+    - Execution requests: a 0x0a `SetSweepThresholdRequest`, and 150-byte registrations with a `sweep_threshold`.
+    - Consolidations: no switch to compounding, and a target can hold at most one increment above its maximum.
+    - Builder exits refuse legacy keys. Legacy deposit keys are bound to their credentials by keccak256 (`compute_deposit_pubkey`).
+    - `MAX_EFFECTIVE_BALANCE_IZAR` (8,192 ETH) is the cap in core ranks and in balance-weighted selection.
+    - The Beacon API's validator has the new fields and no `withdrawal_credentials`.
+- Checks for the Izar rules: every PQ vector Teku runs at `9954c20c`: 8,680 tests, 0 failures, 910 skipped. The module tests that touch PQ pass, including `PqSingleNodeTest` and `PqTwoNodesTest`. No vector covers sweep thresholds or the consolidation cap, so `ExecutionRequestsProcessorPqTest` does.
+- Skipped: `pq-orbit` `10d58b56` (no flag deltas multiplied for slashed orbit validators), which comes after the pin. Also master's EIP-8560 (#6043).
+- Found on the way:
+  - At `9954c20c`, PQ is a feature fork after Izar. Its vectors and test genesis have the fork (Izar, PQ `0xef000001`). Teku's Izar is that fork with (Heze, Izar), so `GenesisStateBuilderPqTest` keeps the spec's root with Teku's fork, and the reference tests give Izar the vectors' `PQ_FORK_VERSION` and `PQ_FORK_EPOCH`.
+  - A registration's `sweep_threshold` is a `Uint16`, a number in YAML and JSON. Teku had no such SSZ type, so it is two little-endian bytes with a decimal JSON form.
+  - The pin's test keys (`xmss_pubkeys.bin`) are in leanVM 0.24's layout. Generated with 0.25, every signed vector fails until they are regenerated (`eth-reference-tests/PQ.md`).
+  - Super nodes cannot pack a progressive container: their template counts the active-fields leaf as SSZ bytes. Izar's validator list has none, or a stored state fails to load.
+  - The scratch definition diff missed functions that the pyspec wraps with `cache_this`. That hid `compute_balance_weighted_selection`'s new cap.
+- Next:
+  - Heze: U1, U2 and U4 with orb-devnet-1's EIP-8365 deposits.
+  - `upgrade_to_izar` per PR 6044 (U5).
+  - The upgrade's caches, checkpoints, signing and gossip (U6–U10).
+  - A fast Gloas → Heze → Izar integration test.
+  - Interop with Lodestar (`ethpandaops/lodestar:orb-devnet-1`) on a local Kurtosis devnet through both upgrades.
 
 **Moved to orb-devnet-0's spec (2026-12-15)**
 

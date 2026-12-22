@@ -23,6 +23,7 @@ import java.util.Map;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.ssz.SszVector;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -50,7 +51,7 @@ class BeaconStateSchemaPqTest {
       BeaconStateSchemaPq.create(
           config, spec.forMilestone(SpecMilestone.IZAR).getSchemaDefinitions().getSchemaRegistry());
 
-  /** The spec's slots, gaps left out: 8-10, 22-23, 28, 46-47 and 50. */
+  /** The spec's slots, gaps left out: 8-10, 22-23, 28 and 46-47. */
   private static final Map<Integer, String> SLOTS = new LinkedHashMap<>();
 
   static {
@@ -100,7 +101,7 @@ class BeaconStateSchemaPqTest {
             "builder_preregistrations",
             "attesting_sets",
             "core_entry_balance");
-    final List<Integer> gaps = List.of(8, 9, 10, 22, 23, 28, 46, 47, 50);
+    final List<Integer> gaps = List.of(8, 9, 10, 22, 23, 28, 46, 47);
     int slot = 0;
     for (final String name : names) {
       while (gaps.contains(slot)) {
@@ -112,7 +113,7 @@ class BeaconStateSchemaPqTest {
 
   @Test
   void putsEveryFieldInItsSpecSlot() {
-    assertThat(SLOTS).hasSize(44).containsEntry(52, "core_entry_balance");
+    assertThat(SLOTS).hasSize(44).containsEntry(51, "core_entry_balance");
     assertThat(schema.getFieldNames()).containsExactlyElementsOf(SLOTS.values());
     SLOTS.forEach(
         (slot, name) ->
@@ -159,9 +160,11 @@ class BeaconStateSchemaPqTest {
                       .getValidators()
                       .append(
                           new ValidatorPq(
+                              0,
                               KEY,
                               VRF_ROOT,
-                              Bytes32.ZERO,
+                              Eth1Address.ZERO,
+                              UInt64.valueOf(32_000_000_000L),
                               UInt64.valueOf(32_000_000_000L),
                               false,
                               UInt64.ZERO,
