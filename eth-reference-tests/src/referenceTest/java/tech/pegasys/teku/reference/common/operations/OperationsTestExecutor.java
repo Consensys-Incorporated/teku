@@ -552,7 +552,7 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
             new AttesterSlashingValidator(
                 null,
                 spec,
-                // consensus-specs test vectors do not implement EIP-8560
+                // process_attester_slashing still accepts slashings from Gloas
                 AttesterSlashingRejection.DISABLED);
         checkValidationForBlockInclusion(validator, state, attesterSlashing, expectInclusion);
       }

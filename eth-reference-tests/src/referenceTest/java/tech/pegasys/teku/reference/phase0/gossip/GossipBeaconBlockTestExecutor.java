@@ -222,8 +222,7 @@ public class GossipBeaconBlockTestExecutor implements TestExecutor {
               public void onBlockImported(
                   final SignedBeaconBlock block, final boolean executionOptimistic) {}
             },
-            // consensus-specs test vectors do not implement EIP-8560
-            AttesterSlashingRejection.DISABLED);
+            AttesterSlashingRejection.ENABLED);
 
     for (final GossipBeaconBlockMetaData.Message message : metaData.getMessages()) {
       // Advance clock to message arrival time
