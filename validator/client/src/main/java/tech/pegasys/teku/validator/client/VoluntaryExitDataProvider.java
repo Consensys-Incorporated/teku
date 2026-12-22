@@ -69,7 +69,7 @@ public class VoluntaryExitDataProvider {
               // upcoming fork is unaffected.
               if (spec.atEpoch(epoch.max(currentEpoch))
                   .getMilestone()
-                  .isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+                  .isGreaterThanOrEqualTo(SpecMilestone.IZAR)) {
                 // PQ (EIP-8531): voluntary exits are execution layer requests, and a PQ block
                 // has no signed voluntary exits
                 throw new BadRequestException(

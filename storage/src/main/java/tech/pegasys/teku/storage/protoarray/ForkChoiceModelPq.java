@@ -16,14 +16,14 @@ package tech.pegasys.teku.storage.protoarray;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
 
 /**
- * PQ's fork-choice tree: Gloas's, with {@code PTC_SIZE_PQ} votes per block.
+ * PQ's fork-choice tree: Gloas's, with {@code PTC_SIZE_IZAR} votes per block.
  *
  * <ul>
  *   <li>The timeliness and data-availability thresholds are half of the vote list
- *       (payload_timeliness, payload_data_availability), so half of {@code PTC_SIZE_PQ}.
+ *       (payload_timeliness, payload_data_availability), so half of {@code PTC_SIZE_IZAR}.
  *   <li>Blocks carry no PTC votes, so a PTC member could equivocate to overrule a proposer that
  *       built on the empty payload. The PTC overrules it only when its votes in favor exceed those
- *       against by more than {@code PROPOSER_SCORE_BOOST} percent of {@code PTC_SIZE_PQ}
+ *       against by more than {@code PROPOSER_SCORE_BOOST} percent of {@code PTC_SIZE_IZAR}
  *       (has_payload_vote_margin, should_extend_payload).
  * </ul>
  */
@@ -36,10 +36,10 @@ class ForkChoiceModelPq extends ForkChoiceModelGloas {
   ForkChoiceModelPq(final SpecConfigPq specConfig) {
     super(
         specConfig,
-        specConfig.getPtcSizePq() / PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR,
-        specConfig.getPtcSizePq() / DATA_AVAILABILITY_THRESHOLD_DENOMINATOR,
+        specConfig.getPtcSizeIzar() / PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR,
+        specConfig.getPtcSizeIzar() / DATA_AVAILABILITY_THRESHOLD_DENOMINATOR,
         new PayloadTimelinessCommitteeVoteTracker());
-    this.payloadVoteMargin = specConfig.getPtcSizePq() * specConfig.getProposerScoreBoost() / 100;
+    this.payloadVoteMargin = specConfig.getPtcSizeIzar() * specConfig.getProposerScoreBoost() / 100;
   }
 
   @Override

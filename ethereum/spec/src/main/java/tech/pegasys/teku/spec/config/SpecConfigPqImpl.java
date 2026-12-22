@@ -19,14 +19,14 @@ import tech.pegasys.teku.spec.SpecMilestone;
 
 public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecConfigPq {
 
-  private final int ptcSizePq;
+  private final int ptcSizeIzar;
   private final int attestingSetEpochs;
   private final int attestingSetLimit;
   private final int maxOrbitAttestationSignaturesPerBlock;
-  private final int maxAttestationsPq;
+  private final int maxAttestationsIzar;
   private final int maxAttestationSignaturesPerBlock;
   private final int maxAttesterSlashingSignaturesPerBlock;
-  private final int maxAttesterSlashingsPq;
+  private final int maxAttesterSlashingsIzar;
   private final int maxVoluntaryExitRequestsPerPayload;
   private final int maxValidatorPreregistrationRequestsPerPayload;
   private final int maxBuilderPreregistrationRequestsPerPayload;
@@ -37,19 +37,19 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   private final int unregisteredValidatorWithdrawabilityDelay;
   private final int coreSize;
   private final int orbitSize;
-  private final int attestationSubnetCountPq;
-  private final int subnetsPerNodePq;
+  private final int attestationSubnetCountIzar;
+  private final int subnetsPerNodeIzar;
 
   public SpecConfigPqImpl(
       final SpecConfigHeze specConfig,
-      final int ptcSizePq,
+      final int ptcSizeIzar,
       final int attestingSetEpochs,
       final int attestingSetLimit,
       final int maxOrbitAttestationSignaturesPerBlock,
-      final int maxAttestationsPq,
+      final int maxAttestationsIzar,
       final int maxAttestationSignaturesPerBlock,
       final int maxAttesterSlashingSignaturesPerBlock,
-      final int maxAttesterSlashingsPq,
+      final int maxAttesterSlashingsIzar,
       final int maxVoluntaryExitRequestsPerPayload,
       final int maxValidatorPreregistrationRequestsPerPayload,
       final int maxBuilderPreregistrationRequestsPerPayload,
@@ -60,17 +60,17 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
       final int unregisteredValidatorWithdrawabilityDelay,
       final int coreSize,
       final int orbitSize,
-      final int attestationSubnetCountPq,
-      final int subnetsPerNodePq) {
+      final int attestationSubnetCountIzar,
+      final int subnetsPerNodeIzar) {
     super(specConfig);
-    this.ptcSizePq = ptcSizePq;
+    this.ptcSizeIzar = ptcSizeIzar;
     this.attestingSetEpochs = attestingSetEpochs;
     this.attestingSetLimit = attestingSetLimit;
     this.maxOrbitAttestationSignaturesPerBlock = maxOrbitAttestationSignaturesPerBlock;
-    this.maxAttestationsPq = maxAttestationsPq;
+    this.maxAttestationsIzar = maxAttestationsIzar;
     this.maxAttestationSignaturesPerBlock = maxAttestationSignaturesPerBlock;
     this.maxAttesterSlashingSignaturesPerBlock = maxAttesterSlashingSignaturesPerBlock;
-    this.maxAttesterSlashingsPq = maxAttesterSlashingsPq;
+    this.maxAttesterSlashingsIzar = maxAttesterSlashingsIzar;
     this.maxVoluntaryExitRequestsPerPayload = maxVoluntaryExitRequestsPerPayload;
     this.maxValidatorPreregistrationRequestsPerPayload =
         maxValidatorPreregistrationRequestsPerPayload;
@@ -83,18 +83,18 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
     this.unregisteredValidatorWithdrawabilityDelay = unregisteredValidatorWithdrawabilityDelay;
     this.coreSize = coreSize;
     this.orbitSize = orbitSize;
-    this.attestationSubnetCountPq = attestationSubnetCountPq;
-    this.subnetsPerNodePq = subnetsPerNodePq;
+    this.attestationSubnetCountIzar = attestationSubnetCountIzar;
+    this.subnetsPerNodeIzar = subnetsPerNodeIzar;
   }
 
   @Override
   public SpecMilestone getMilestone() {
-    return SpecMilestone.PQ;
+    return SpecMilestone.IZAR;
   }
 
   @Override
-  public int getPtcSizePq() {
-    return ptcSizePq;
+  public int getPtcSizeIzar() {
+    return ptcSizeIzar;
   }
 
   @Override
@@ -113,8 +113,8 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   }
 
   @Override
-  public int getMaxAttestationsPq() {
-    return maxAttestationsPq;
+  public int getMaxAttestationsIzar() {
+    return maxAttestationsIzar;
   }
 
   @Override
@@ -128,8 +128,8 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   }
 
   @Override
-  public int getMaxAttesterSlashingsPq() {
-    return maxAttesterSlashingsPq;
+  public int getMaxAttesterSlashingsIzar() {
+    return maxAttesterSlashingsIzar;
   }
 
   @Override
@@ -183,13 +183,13 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   }
 
   @Override
-  public int getAttestationSubnetCountPq() {
-    return attestationSubnetCountPq;
+  public int getAttestationSubnetCountIzar() {
+    return attestationSubnetCountIzar;
   }
 
   @Override
-  public int getSubnetsPerNodePq() {
-    return subnetsPerNodePq;
+  public int getSubnetsPerNodeIzar() {
+    return subnetsPerNodeIzar;
   }
 
   @Override
@@ -206,14 +206,14 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
       return false;
     }
     final SpecConfigPqImpl that = (SpecConfigPqImpl) o;
-    return ptcSizePq == that.ptcSizePq
+    return ptcSizeIzar == that.ptcSizeIzar
         && attestingSetEpochs == that.attestingSetEpochs
         && attestingSetLimit == that.attestingSetLimit
         && maxOrbitAttestationSignaturesPerBlock == that.maxOrbitAttestationSignaturesPerBlock
-        && maxAttestationsPq == that.maxAttestationsPq
+        && maxAttestationsIzar == that.maxAttestationsIzar
         && maxAttestationSignaturesPerBlock == that.maxAttestationSignaturesPerBlock
         && maxAttesterSlashingSignaturesPerBlock == that.maxAttesterSlashingSignaturesPerBlock
-        && maxAttesterSlashingsPq == that.maxAttesterSlashingsPq
+        && maxAttesterSlashingsIzar == that.maxAttesterSlashingsIzar
         && maxVoluntaryExitRequestsPerPayload == that.maxVoluntaryExitRequestsPerPayload
         && maxValidatorPreregistrationRequestsPerPayload
             == that.maxValidatorPreregistrationRequestsPerPayload
@@ -229,22 +229,22 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
             == that.unregisteredValidatorWithdrawabilityDelay
         && coreSize == that.coreSize
         && orbitSize == that.orbitSize
-        && attestationSubnetCountPq == that.attestationSubnetCountPq
-        && subnetsPerNodePq == that.subnetsPerNodePq;
+        && attestationSubnetCountIzar == that.attestationSubnetCountIzar
+        && subnetsPerNodeIzar == that.subnetsPerNodeIzar;
   }
 
   @Override
   public int hashCode() {
     return Objects.hash(
         super.hashCode(),
-        ptcSizePq,
+        ptcSizeIzar,
         attestingSetEpochs,
         attestingSetLimit,
         maxOrbitAttestationSignaturesPerBlock,
-        maxAttestationsPq,
+        maxAttestationsIzar,
         maxAttestationSignaturesPerBlock,
         maxAttesterSlashingSignaturesPerBlock,
-        maxAttesterSlashingsPq,
+        maxAttesterSlashingsIzar,
         maxVoluntaryExitRequestsPerPayload,
         maxValidatorPreregistrationRequestsPerPayload,
         maxBuilderPreregistrationRequestsPerPayload,
@@ -255,7 +255,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         unregisteredValidatorWithdrawabilityDelay,
         coreSize,
         orbitSize,
-        attestationSubnetCountPq,
-        subnetsPerNodePq);
+        attestationSubnetCountIzar,
+        subnetsPerNodeIzar);
   }
 }

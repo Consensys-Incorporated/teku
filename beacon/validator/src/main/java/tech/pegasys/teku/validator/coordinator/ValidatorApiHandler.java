@@ -594,7 +594,7 @@ public class ValidatorApiHandler implements ValidatorApiChannel, SlotEventsChann
       final Optional<Bytes32> graffiti,
       final boolean includePayload,
       final Optional<BuilderConfig> builderConfig) {
-    if (!spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+    if (!spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR)) {
       return SafeFuture.failedFuture(
           new IllegalArgumentException("Slot " + slot + " is before PQ: it takes a BLS reveal"));
     }

@@ -64,7 +64,7 @@ public class AttestationStateSelector {
   public SafeFuture<Optional<BeaconState>> getStateForForkChoice(
       final AttestationData attestationData) {
     final Checkpoint target = attestationData.getTarget();
-    if (spec.atEpoch(target.getEpoch()).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+    if (spec.atEpoch(target.getEpoch()).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR)) {
       appliedSelectorRule.labels("pq_target_checkpoint_state").inc();
       return recentChainData.retrieveCheckpointState(target);
     }
@@ -82,7 +82,7 @@ public class AttestationStateSelector {
     final Bytes32 targetBlockRoot = attestationData.getBeaconBlockRoot();
     final UInt64 attestationEpoch = attestationData.getTarget().getEpoch();
 
-    if (spec.atEpoch(attestationEpoch).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+    if (spec.atEpoch(attestationEpoch).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR)) {
       return getHeadStateAtTargetEpoch(chainHead, attestationEpoch);
     }
 

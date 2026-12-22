@@ -101,13 +101,13 @@ public class GetBlockAttestationsV2 extends RestApiEndpoint {
 
     final SerializableOneOfTypeDefinitionBuilder<List<Attestation>> oneOfTypeBuilder =
         new SerializableOneOfTypeDefinitionBuilder<>();
-    if (schemaDefinitionCache.getSupportedMilestones().contains(SpecMilestone.PQ)) {
+    if (schemaDefinitionCache.getSupportedMilestones().contains(SpecMilestone.IZAR)) {
       // A PQ attestation carries one XMSS signature per attester, not an aggregate
       oneOfTypeBuilder.withType(
           pqAttestationsPredicate(),
           listOf(
               schemaDefinitionCache
-                  .getSchemaDefinition(SpecMilestone.PQ)
+                  .getSchemaDefinition(SpecMilestone.IZAR)
                   .getAttestationSchema()
                   .getJsonTypeDefinition()));
     }

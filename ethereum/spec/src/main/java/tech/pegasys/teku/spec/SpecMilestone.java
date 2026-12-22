@@ -34,7 +34,7 @@ public enum SpecMilestone {
   FULU,
   GLOAS,
   HEZE,
-  PQ;
+  IZAR;
 
   /**
    * Returns true if this milestone is at or after the supplied milestone ({@code other})
@@ -144,7 +144,7 @@ public enum SpecMilestone {
       case FULU -> specConfig.toVersionFulu().map(SpecConfig::getFuluForkVersion);
       case GLOAS -> specConfig.toVersionGloas().map(SpecConfig::getGloasForkVersion);
       case HEZE -> specConfig.toVersionHeze().map(SpecConfig::getHezeForkVersion);
-      case PQ -> specConfig.toVersionPq().map(SpecConfig::getPqForkVersion);
+      case IZAR -> specConfig.toVersionPq().map(SpecConfig::getIzarForkVersion);
     };
   }
 
@@ -162,7 +162,7 @@ public enum SpecMilestone {
       case FULU -> specConfig.toVersionFulu().map(SpecConfig::getFuluForkEpoch);
       case GLOAS -> specConfig.toVersionGloas().map(SpecConfig::getGloasForkEpoch);
       case HEZE -> specConfig.toVersionHeze().map(SpecConfig::getHezeForkEpoch);
-      case PQ -> specConfig.toVersionPq().map(SpecConfig::getPqForkEpoch);
+      case IZAR -> specConfig.toVersionPq().map(SpecConfig::getIzarForkEpoch);
     };
   }
 

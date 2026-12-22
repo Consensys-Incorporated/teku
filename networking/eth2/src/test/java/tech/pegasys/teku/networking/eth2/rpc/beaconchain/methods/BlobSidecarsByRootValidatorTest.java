@@ -65,7 +65,7 @@ public class BlobSidecarsByRootValidatorTest {
           case GLOAS -> TestSpecFactory.createMinimalWithGloasForkEpoch(currentForkEpoch);
           case HEZE -> TestSpecFactory.createMinimalWithHezeForkEpoch(currentForkEpoch);
           // TODO: handle PQ once it runs its own logic
-          case PQ -> throw new IllegalArgumentException("PQ is an unsupported milestone");
+          case IZAR -> throw new IllegalArgumentException("PQ is an unsupported milestone");
         };
     currentForkFirstSlot = spec.computeStartSlotAtEpoch(currentForkEpoch);
     dataStructureUtil = new DataStructureUtil(spec);

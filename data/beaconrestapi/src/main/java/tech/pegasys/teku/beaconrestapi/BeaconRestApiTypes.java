@@ -260,14 +260,14 @@ public class BeaconRestApiTypes {
    * are of XMSS-signed headers only.
    */
   public static ProposerSlashingSchema proposerSlashingSchema(final Spec spec) {
-    return spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)
+    return spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR)
         ? ProposerSlashing.SSZ_SCHEMA_PQ
         : ProposerSlashing.SSZ_SCHEMA;
   }
 
   /** The block header type of a network: with PQ's header only where PQ is scheduled. */
   public static SerializableTypeDefinition<BlockAndMetaData> blockHeaderType(final Spec spec) {
-    return spec.isMilestoneSupported(SpecMilestone.PQ)
+    return spec.isMilestoneSupported(SpecMilestone.IZAR)
         ? BLOCK_HEADER_TYPE_WITH_PQ
         : BLOCK_HEADER_TYPE;
   }

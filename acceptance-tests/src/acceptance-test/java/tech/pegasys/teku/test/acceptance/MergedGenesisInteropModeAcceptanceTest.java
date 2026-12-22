@@ -27,7 +27,7 @@ import tech.pegasys.teku.test.acceptance.dsl.TekuNodeConfigBuilder;
 public class MergedGenesisInteropModeAcceptanceTest extends AcceptanceTestBase {
 
   @ParameterizedTest
-  @EnumSource(value = SpecMilestone.class, mode = EnumSource.Mode.EXCLUDE, names = "PQ")
+  @EnumSource(value = SpecMilestone.class, mode = EnumSource.Mode.EXCLUDE, names = "IZAR")
   public void startFromMergedStatePerMilestoneUsingTerminalBlockHash(
       final SpecMilestone specMilestone) throws Exception {
     if (specMilestone.isGreaterThanOrEqualTo(SpecMilestone.CAPELLA)) {
@@ -47,7 +47,7 @@ public class MergedGenesisInteropModeAcceptanceTest extends AcceptanceTestBase {
   }
 
   @ParameterizedTest
-  @EnumSource(value = SpecMilestone.class, mode = EnumSource.Mode.EXCLUDE, names = "PQ")
+  @EnumSource(value = SpecMilestone.class, mode = EnumSource.Mode.EXCLUDE, names = "IZAR")
   public void startFromMergedStatePerMilestoneUsingTotalDifficultySimulation(
       final SpecMilestone specMilestone) throws Exception {
     if (specMilestone.isGreaterThanOrEqualTo(SpecMilestone.CAPELLA)) {

@@ -39,13 +39,13 @@ class PredicatesPqTest {
 
   private final Spec spec = TestSpecFactory.createMinimalPq();
   private final SpecConfigPq config =
-      SpecConfigPq.required(spec.forMilestone(SpecMilestone.PQ).getConfig());
+      SpecConfigPq.required(spec.forMilestone(SpecMilestone.IZAR).getConfig());
   private final PredicatesPq predicates = new PredicatesPq(config);
 
   // PQ keeps Electra's get_max_effective_balance: bytes 1 and 2 of the credentials mean nothing
   @Test
   void maxEffectiveBalanceIsElectras() {
-    final MiscHelpers miscHelpers = spec.forMilestone(SpecMilestone.PQ).miscHelpers();
+    final MiscHelpers miscHelpers = spec.forMilestone(SpecMilestone.IZAR).miscHelpers();
     assertThat(
             miscHelpers.getMaxEffectiveBalance(
                 validator(credentials((byte) 0x02, 4096), Bytes.EMPTY)))
@@ -148,7 +148,8 @@ class PredicatesPqTest {
   private BeaconStatePq stateWithPlaceholderVrfTrees() {
     final BeaconStateSchemaPq schema =
         BeaconStateSchemaPq.create(
-            config, spec.forMilestone(SpecMilestone.PQ).getSchemaDefinitions().getSchemaRegistry());
+            config,
+            spec.forMilestone(SpecMilestone.IZAR).getSchemaDefinitions().getSchemaRegistry());
     return schema
         .createEmpty()
         .updatedPq(

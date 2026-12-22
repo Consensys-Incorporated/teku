@@ -35,14 +35,14 @@ class SpecConfigPqTest {
   void mainnetHasTheSpecValues() {
     final SpecConfigPq config = load("mainnet", __ -> {});
 
-    assertThat(config.getMilestone()).isEqualTo(SpecMilestone.PQ);
-    assertThat(config.getPqForkVersion()).isEqualTo(Bytes4.fromHexString("0xef000000"));
-    assertThat(config.getPqForkEpoch()).isEqualTo(FAR_FUTURE_EPOCH);
-    assertThat(config.getPtcSizePq()).isEqualTo(32);
+    assertThat(config.getMilestone()).isEqualTo(SpecMilestone.IZAR);
+    assertThat(config.getIzarForkVersion()).isEqualTo(Bytes4.fromHexString("0x09000000"));
+    assertThat(config.getIzarForkEpoch()).isEqualTo(FAR_FUTURE_EPOCH);
+    assertThat(config.getPtcSizeIzar()).isEqualTo(32);
     assertThat(config.getMaxAttestationSignaturesPerBlock()).isEqualTo(1024);
     assertThat(config.getMaxAttesterSlashingSignaturesPerBlock()).isEqualTo(128);
     assertThat(config.getMaxOrbitAttestationSignaturesPerBlock()).isEqualTo(128);
-    assertThat(config.getMaxAttesterSlashingsPq()).isEqualTo(64);
+    assertThat(config.getMaxAttesterSlashingsIzar()).isEqualTo(64);
     assertThat(config.getPreregistrationsLimit()).isEqualTo(524288);
     assertThat(config.getPreregistrationExpiryEpochs()).isEqualTo(8192);
     assertValuesSharedByThePresets(config);
@@ -52,13 +52,13 @@ class SpecConfigPqTest {
   void minimalHasTheSpecValues() {
     final SpecConfigPq config = load("minimal", __ -> {});
 
-    assertThat(config.getPqForkVersion()).isEqualTo(Bytes4.fromHexString("0xef000001"));
-    assertThat(config.getPqForkEpoch()).isEqualTo(FAR_FUTURE_EPOCH);
-    assertThat(config.getPtcSizePq()).isEqualTo(8);
+    assertThat(config.getIzarForkVersion()).isEqualTo(Bytes4.fromHexString("0x09000001"));
+    assertThat(config.getIzarForkEpoch()).isEqualTo(FAR_FUTURE_EPOCH);
+    assertThat(config.getPtcSizeIzar()).isEqualTo(8);
     assertThat(config.getMaxAttestationSignaturesPerBlock()).isEqualTo(128);
     assertThat(config.getMaxAttesterSlashingSignaturesPerBlock()).isEqualTo(64);
     assertThat(config.getMaxOrbitAttestationSignaturesPerBlock()).isEqualTo(16);
-    assertThat(config.getMaxAttesterSlashingsPq()).isEqualTo(32);
+    assertThat(config.getMaxAttesterSlashingsIzar()).isEqualTo(32);
     assertThat(config.getPreregistrationsLimit()).isEqualTo(64);
     assertThat(config.getPreregistrationExpiryEpochs()).isEqualTo(8);
     assertValuesSharedByThePresets(config);
@@ -74,7 +74,7 @@ class SpecConfigPqTest {
 
   @Test
   void schedulingPqPullsEveryEarlierForkToItsEpoch() {
-    final SpecConfigPq config = load("minimal", builder -> builder.pqForkEpoch(UInt64.ZERO));
+    final SpecConfigPq config = load("minimal", builder -> builder.izarForkEpoch(UInt64.ZERO));
 
     assertThat(
             List.of(
@@ -86,7 +86,7 @@ class SpecConfigPqTest {
                 config.getFuluForkEpoch(),
                 config.getGloasForkEpoch(),
                 config.getHezeForkEpoch(),
-                config.getPqForkEpoch()))
+                config.getIzarForkEpoch()))
         .containsOnly(UInt64.ZERO);
   }
 
@@ -100,23 +100,24 @@ class SpecConfigPqTest {
                 builder
                     .altairForkEpoch(UInt64.ZERO)
                     .bellatrixForkEpoch(UInt64.valueOf(3))
-                    .pqForkEpoch(pqEpoch));
+                    .izarForkEpoch(pqEpoch));
 
     assertThat(config.getAltairForkEpoch()).isEqualTo(UInt64.ZERO);
     assertThat(config.getBellatrixForkEpoch()).isEqualTo(UInt64.valueOf(3));
     assertThat(config.getCapellaForkEpoch()).isEqualTo(pqEpoch);
     assertThat(config.getHezeForkEpoch()).isEqualTo(pqEpoch);
-    assertThat(config.getPqForkEpoch()).isEqualTo(pqEpoch);
+    assertThat(config.getIzarForkEpoch()).isEqualTo(pqEpoch);
   }
 
   @Test
   void forkEpochIsReadFromItsConfigKey() {
     final SpecConfig config =
-        SpecConfigLoader.loadConfig("minimal", __ -> {}, Map.of("PQ_FORK_EPOCH", "0")).specConfig();
+        SpecConfigLoader.loadConfig("minimal", __ -> {}, Map.of("IZAR_FORK_EPOCH", "0"))
+            .specConfig();
 
-    assertThat(config.getPqForkEpoch()).isEqualTo(UInt64.ZERO);
+    assertThat(config.getIzarForkEpoch()).isEqualTo(UInt64.ZERO);
     assertThat(config.getHezeForkEpoch()).isEqualTo(UInt64.ZERO);
-    assertThat(config.getRawConfig().get("PQ_FORK_EPOCH")).isEqualTo(UInt64.ZERO);
+    assertThat(config.getRawConfig().get("IZAR_FORK_EPOCH")).isEqualTo(UInt64.ZERO);
     assertThat(config.getRawConfig().get("HEZE_FORK_EPOCH")).isEqualTo(UInt64.ZERO);
   }
 
@@ -124,14 +125,14 @@ class SpecConfigPqTest {
   void computeForkVersionIsPqsFromItsEpoch() {
     final UInt64 pqEpoch = UInt64.valueOf(7);
     final SpecConfigPq config =
-        load("minimal", builder -> builder.hezeForkEpoch(UInt64.valueOf(5)).pqForkEpoch(pqEpoch));
+        load("minimal", builder -> builder.hezeForkEpoch(UInt64.valueOf(5)).izarForkEpoch(pqEpoch));
     final MiscHelpers miscHelpers = new MiscHelpers(config);
 
     assertThat(miscHelpers.computeForkVersion(pqEpoch.minus(1)))
         .isEqualTo(config.getHezeForkVersion());
-    assertThat(miscHelpers.computeForkVersion(pqEpoch)).isEqualTo(config.getPqForkVersion());
+    assertThat(miscHelpers.computeForkVersion(pqEpoch)).isEqualTo(config.getIzarForkVersion());
     assertThat(miscHelpers.computeForkVersion(pqEpoch.plus(100)))
-        .isEqualTo(config.getPqForkVersion());
+        .isEqualTo(config.getIzarForkVersion());
   }
 
   @Test
@@ -143,14 +144,14 @@ class SpecConfigPqTest {
 
   @Test
   void thePqPtcMustNotExceedThePtc() {
-    assertScheduledRefused(pq -> pq.ptcSizePq(64), "PTC_SIZE_PQ");
+    assertScheduledRefused(pq -> pq.ptcSizeIzar(64), "PTC_SIZE_IZAR");
   }
 
   @Test
   void invariantsAreNotCheckedWhilePqIsUnscheduled() {
     final SpecConfigPq config =
-        load("minimal", builder -> builder.pqBuilder(pq -> pq.ptcSizePq(64)));
-    assertThat(config.getPtcSizePq()).isEqualTo(64);
+        load("minimal", builder -> builder.pqBuilder(pq -> pq.ptcSizeIzar(64)));
+    assertThat(config.getPtcSizeIzar()).isEqualTo(64);
   }
 
   @Test
@@ -172,7 +173,7 @@ class SpecConfigPqTest {
   private static void assertValuesSharedByThePresets(final SpecConfigPq config) {
     assertThat(config.getAttestingSetEpochs()).isEqualTo(3);
     assertThat(config.getAttestingSetLimit()).isEqualTo(16384);
-    assertThat(config.getMaxAttestationsPq()).isEqualTo(16);
+    assertThat(config.getMaxAttestationsIzar()).isEqualTo(16);
     assertThat(config.getMaxVoluntaryExitRequestsPerPayload()).isEqualTo(16);
     assertThat(config.getMaxValidatorPreregistrationRequestsPerPayload()).isEqualTo(64);
     assertThat(config.getMaxBuilderPreregistrationRequestsPerPayload()).isEqualTo(4);
@@ -182,20 +183,20 @@ class SpecConfigPqTest {
     assertThat(config.getUnregisteredValidatorWithdrawabilityDelay()).isEqualTo(16384);
     assertThat(config.getCoreSize()).isEqualTo(7168);
     assertThat(config.getOrbitSize()).isEqualTo(1024);
-    assertThat(config.getAttestationSubnetCountPq()).isEqualTo(1);
-    assertThat(config.getSubnetsPerNodePq()).isEqualTo(1);
+    assertThat(config.getAttestationSubnetCountIzar()).isEqualTo(1);
+    assertThat(config.getSubnetsPerNodeIzar()).isEqualTo(1);
   }
 
   private static List<Object> presetValues(final SpecConfigPq config) {
     return List.of(
-        config.getPtcSizePq(),
+        config.getPtcSizeIzar(),
         config.getAttestingSetEpochs(),
         config.getAttestingSetLimit(),
-        config.getMaxAttestationsPq(),
+        config.getMaxAttestationsIzar(),
         config.getMaxAttestationSignaturesPerBlock(),
         config.getMaxAttesterSlashingSignaturesPerBlock(),
         config.getMaxOrbitAttestationSignaturesPerBlock(),
-        config.getMaxAttesterSlashingsPq(),
+        config.getMaxAttesterSlashingsIzar(),
         config.getMaxVoluntaryExitRequestsPerPayload(),
         config.getMaxValidatorPreregistrationRequestsPerPayload(),
         config.getMaxBuilderPreregistrationRequestsPerPayload(),
@@ -214,7 +215,7 @@ class SpecConfigPqTest {
 
   // Minimal with PQ from genesis
   private static SpecConfigPq loadScheduled(final Consumer<PqBuilder> modifier) {
-    return load("minimal", builder -> builder.pqForkEpoch(UInt64.ZERO).pqBuilder(modifier));
+    return load("minimal", builder -> builder.izarForkEpoch(UInt64.ZERO).pqBuilder(modifier));
   }
 
   private static SpecConfigPq load(

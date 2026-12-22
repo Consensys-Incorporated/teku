@@ -63,15 +63,15 @@ class MiscHelpersPqTest {
 
   private final Spec spec = TestSpecFactory.createMinimalPq();
   private final SpecConfigPq config =
-      SpecConfigPq.required(spec.forMilestone(SpecMilestone.PQ).getConfig());
+      SpecConfigPq.required(spec.forMilestone(SpecMilestone.IZAR).getConfig());
   private final SchemaDefinitionsPq schemaDefinitions =
-      SchemaDefinitionsPq.required(spec.forMilestone(SpecMilestone.PQ).getSchemaDefinitions());
+      SchemaDefinitionsPq.required(spec.forMilestone(SpecMilestone.IZAR).getSchemaDefinitions());
   private final MiscHelpersPq miscHelpers =
       new MiscHelpersPq(config, new PredicatesPq(config), schemaDefinitions);
 
   @Test
   void everyNodeSubscribesToTheOneAttestationSubnet() {
-    assertThat(miscHelpers.getSubnetsPerNode()).isEqualTo(config.getSubnetsPerNodePq());
+    assertThat(miscHelpers.getSubnetsPerNode()).isEqualTo(config.getSubnetsPerNodeIzar());
     for (final String nodeId : List.of("0x00", "0x01", "0xffff", "0x" + "ab".repeat(32))) {
       for (final long epoch : List.of(0L, 1L, 255L, 256L, 100_000L)) {
         assertThat(

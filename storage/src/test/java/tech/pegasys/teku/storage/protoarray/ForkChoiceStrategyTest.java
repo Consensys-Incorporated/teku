@@ -383,7 +383,7 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
   }
 
   /**
-   * PQ keeps PTC_SIZE_PQ votes per block (8 on minimal, against Gloas's 16), so more than 4 votes
+   * PQ keeps PTC_SIZE_IZAR votes per block (8 on minimal, against Gloas's 16), so more than 4 votes
    * that the payload was late, not more than 8, refuse to build on it.
    */
   @Test
@@ -393,7 +393,7 @@ public class ForkChoiceStrategyTest extends AbstractBlockMetadataStoreTest {
     final Bytes32 blockRoot = fixture.block().getRoot();
     final int threshold =
         SpecConfigPq.required(fixture.spec().atSlot(fixture.block().getSlot()).getConfig())
-                .getPtcSizePq()
+                .getPtcSizeIzar()
             / 2;
     assertThat(threshold)
         .isLessThan(

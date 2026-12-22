@@ -135,7 +135,7 @@ public class Eth2NetworkConfiguration {
   private final Optional<UInt64> fuluForkEpoch;
   private final Optional<UInt64> gloasForkEpoch;
   private final Optional<UInt64> hezeForkEpoch;
-  private final Optional<UInt64> pqForkEpoch;
+  private final Optional<UInt64> izarForkEpoch;
   private final Eth1Address eth1DepositContractAddress;
   private final Optional<UInt64> eth1DepositContractDeployBlock;
   private final Optional<String> trustedSetup;
@@ -182,7 +182,7 @@ public class Eth2NetworkConfiguration {
       final Optional<UInt64> fuluForkEpoch,
       final Optional<UInt64> gloasForkEpoch,
       final Optional<UInt64> hezeForkEpoch,
-      final Optional<UInt64> pqForkEpoch,
+      final Optional<UInt64> izarForkEpoch,
       final Optional<Bytes32> terminalBlockHashOverride,
       final Optional<UInt256> totalTerminalDifficultyOverride,
       final Optional<UInt64> terminalBlockHashEpochOverride,
@@ -221,7 +221,7 @@ public class Eth2NetworkConfiguration {
     this.fuluForkEpoch = fuluForkEpoch;
     this.gloasForkEpoch = gloasForkEpoch;
     this.hezeForkEpoch = hezeForkEpoch;
-    this.pqForkEpoch = pqForkEpoch;
+    this.izarForkEpoch = izarForkEpoch;
     this.eth1DepositContractAddress =
         eth1DepositContractAddress == null
             ? spec.getGenesisSpecConfig().getDepositContractAddress()
@@ -325,7 +325,7 @@ public class Eth2NetworkConfiguration {
       case FULU -> fuluForkEpoch;
       case GLOAS -> gloasForkEpoch;
       case HEZE -> hezeForkEpoch;
-      case PQ -> pqForkEpoch;
+      case IZAR -> izarForkEpoch;
       default -> Optional.empty();
     };
   }
@@ -473,7 +473,7 @@ public class Eth2NetworkConfiguration {
         && Objects.equals(fuluForkEpoch, that.fuluForkEpoch)
         && Objects.equals(gloasForkEpoch, that.gloasForkEpoch)
         && Objects.equals(hezeForkEpoch, that.hezeForkEpoch)
-        && Objects.equals(pqForkEpoch, that.pqForkEpoch)
+        && Objects.equals(izarForkEpoch, that.izarForkEpoch)
         && Objects.equals(eth1DepositContractAddress, that.eth1DepositContractAddress)
         && Objects.equals(eth1DepositContractDeployBlock, that.eth1DepositContractDeployBlock)
         && Objects.equals(trustedSetup, that.trustedSetup)
@@ -500,7 +500,7 @@ public class Eth2NetworkConfiguration {
         fuluForkEpoch,
         gloasForkEpoch,
         hezeForkEpoch,
-        pqForkEpoch,
+        izarForkEpoch,
         eth1DepositContractAddress,
         eth1DepositContractDeployBlock,
         trustedSetup,
@@ -550,7 +550,7 @@ public class Eth2NetworkConfiguration {
     private Optional<UInt64> fuluForkEpoch = Optional.empty();
     private Optional<UInt64> gloasForkEpoch = Optional.empty();
     private Optional<UInt64> hezeForkEpoch = Optional.empty();
-    private Optional<UInt64> pqForkEpoch = Optional.empty();
+    private Optional<UInt64> izarForkEpoch = Optional.empty();
     private Optional<Bytes32> terminalBlockHashOverride = Optional.empty();
     private Optional<UInt256> totalTerminalDifficultyOverride = Optional.empty();
     private Optional<UInt64> terminalBlockHashEpochOverride = Optional.empty();
@@ -604,7 +604,7 @@ public class Eth2NetworkConfiguration {
                   fuluForkEpoch.ifPresent(builder::fuluForkEpoch);
                   gloasForkEpoch.ifPresent(builder::gloasForkEpoch);
                   hezeForkEpoch.ifPresent(builder::hezeForkEpoch);
-                  pqForkEpoch.ifPresent(builder::pqForkEpoch);
+                  izarForkEpoch.ifPresent(builder::izarForkEpoch);
                   builder.bellatrixBuilder(
                       bellatrixBuilder -> {
                         bellatrixBuilder.safeSlotsToImportOptimistically(
@@ -660,7 +660,7 @@ public class Eth2NetworkConfiguration {
           fuluForkEpoch,
           gloasForkEpoch,
           hezeForkEpoch,
-          pqForkEpoch,
+          izarForkEpoch,
           terminalBlockHashOverride,
           totalTerminalDifficultyOverride,
           terminalBlockHashEpochOverride,
@@ -974,9 +974,9 @@ public class Eth2NetworkConfiguration {
       return this;
     }
 
-    public Builder pqForkEpoch(final UInt64 pqForkEpoch) {
-      checkNotNull(pqForkEpoch);
-      this.pqForkEpoch = Optional.of(pqForkEpoch);
+    public Builder izarForkEpoch(final UInt64 izarForkEpoch) {
+      checkNotNull(izarForkEpoch);
+      this.izarForkEpoch = Optional.of(izarForkEpoch);
       return this;
     }
 

@@ -90,7 +90,7 @@ public class GenesisStateBuilderPq {
 
   public GenesisStateBuilderPq(final Spec spec) {
     checkArgument(
-        spec.getGenesisSpec().getMilestone() == SpecMilestone.PQ,
+        spec.getGenesisSpec().getMilestone() == SpecMilestone.IZAR,
         "A PQ genesis needs PQ at genesis, not %s",
         spec.getGenesisSpec().getMilestone());
     this.specVersion = spec.getGenesisSpec();

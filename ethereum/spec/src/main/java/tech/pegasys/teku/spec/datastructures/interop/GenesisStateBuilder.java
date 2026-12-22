@@ -70,7 +70,7 @@ public class GenesisStateBuilder {
         executionPayloadHeader
             .map(ExecutionPayloadSummary::getBlockHash)
             .orElseGet(this::generateMockGenesisBlockHash);
-    if (spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+    if (spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR)) {
       return buildPq(eth1BlockHash);
     }
 

@@ -316,7 +316,7 @@ class BlockAttestationsPqTest {
         builder.pqBuilder(
             pq ->
                 pq.maxAttestationSignaturesPerBlock(maxSignatures)
-                    .maxAttestationsPq(maxAttestations));
+                    .maxAttestationsIzar(maxAttestations));
   }
 
   private static BeaconState stateAtSlot(final Spec spec, final long slot) {

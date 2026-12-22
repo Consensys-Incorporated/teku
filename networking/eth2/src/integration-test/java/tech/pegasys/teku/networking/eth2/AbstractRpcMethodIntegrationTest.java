@@ -108,7 +108,7 @@ public abstract class AbstractRpcMethodIntegrationTest {
         nextSpec = Optional.of(TestSpecFactory.createMinimalWithHezeForkEpoch(nextSpecEpoch));
       }
       // TODO: handle PQ once it runs its own logic
-      case HEZE, PQ ->
+      case HEZE, IZAR ->
           throw new RuntimeException("Base spec is already latest supported milestone");
     }
     nextSpecSlot = nextSpec.orElseThrow().computeStartSlotAtEpoch(nextSpecEpoch);
@@ -341,7 +341,7 @@ public abstract class AbstractRpcMethodIntegrationTest {
       case CAPELLA -> BeaconBlockBodyCapella.class;
       case DENEB -> BeaconBlockBodyDeneb.class;
       case ELECTRA, FULU -> BeaconBlockBodyElectra.class;
-      case GLOAS, HEZE, PQ -> BeaconBlockBodyGloas.class;
+      case GLOAS, HEZE, IZAR -> BeaconBlockBodyGloas.class;
     };
   }
 }

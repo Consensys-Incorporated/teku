@@ -26,15 +26,15 @@ public class PqConstants {
   // Incentivization weights: the sync committee's weight moves to the source and head flags. With
   // IncentivizationWeights' TIMELY_TARGET_WEIGHT and PROPOSER_WEIGHT they still sum to
   // WEIGHT_DENOMINATOR.
-  public static final UInt64 TIMELY_SOURCE_WEIGHT_PQ = UInt64.valueOf(15);
-  public static final UInt64 TIMELY_HEAD_WEIGHT_PQ = UInt64.valueOf(15);
+  public static final UInt64 TIMELY_SOURCE_WEIGHT_IZAR = UInt64.valueOf(15);
+  public static final UInt64 TIMELY_HEAD_WEIGHT_IZAR = UInt64.valueOf(15);
 
   // Participation flag weights
-  public static final List<UInt64> PARTICIPATION_FLAG_WEIGHTS_PQ =
+  public static final List<UInt64> PARTICIPATION_FLAG_WEIGHTS_IZAR =
       List.of(
-          TIMELY_SOURCE_WEIGHT_PQ,
+          TIMELY_SOURCE_WEIGHT_IZAR,
           IncentivizationWeights.TIMELY_TARGET_WEIGHT,
-          TIMELY_HEAD_WEIGHT_PQ);
+          TIMELY_HEAD_WEIGHT_IZAR);
 
   // VRF
   public static final int VRF_TREE_DEPTH = 32;

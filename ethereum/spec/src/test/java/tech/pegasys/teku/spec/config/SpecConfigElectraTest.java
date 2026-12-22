@@ -79,7 +79,7 @@ public class SpecConfigElectraTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = SpecMilestone.class, mode = EnumSource.Mode.EXCLUDE, names = "PQ")
+  @EnumSource(value = SpecMilestone.class, mode = EnumSource.Mode.EXCLUDE, names = "IZAR")
   public void getMaxValidatorsPerAttestation_matchesMilestoneFormula(
       final SpecMilestone milestone) {
     final SpecConfig config = TestSpecFactory.createMinimal(milestone).getGenesisSpecConfig();

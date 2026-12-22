@@ -812,11 +812,11 @@ public class BeaconChainMethods {
     final List<SingleProtocolEth2RpcMethod<EmptyMessage, MetadataMessage>> versionedMethods =
         new ArrayList<>();
 
-    if (spec.isMilestoneSupported(SpecMilestone.PQ)) {
+    if (spec.isMilestoneSupported(SpecMilestone.IZAR)) {
       final SszSchema<MetadataMessage> pqMetadataSchema =
           SszSchema.as(
               MetadataMessage.class,
-              spec.forMilestone(SpecMilestone.PQ)
+              spec.forMilestone(SpecMilestone.IZAR)
                   .getSchemaDefinitions()
                   .getMetadataMessageSchema());
       final SingleProtocolEth2RpcMethod<EmptyMessage, MetadataMessage> v4Method =

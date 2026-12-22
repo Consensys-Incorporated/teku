@@ -455,7 +455,7 @@ public final class DataStructureUtil {
   }
 
   private boolean isPq(final UInt64 slot) {
-    return spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ);
+    return spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR);
   }
 
   private SignedExecutionPayloadBid signedBid(
@@ -2481,7 +2481,7 @@ public final class DataStructureUtil {
       case ELECTRA -> stateBuilderElectra(validatorCount, numItemsInSszLists);
       case FULU -> stateBuilderFulu(validatorCount, numItemsInSszLists);
       case GLOAS, HEZE -> stateBuilderGloas(validatorCount, builderCount, numItemsInSszLists);
-      case PQ -> stateBuilderPq(validatorCount, builderCount, numItemsInSszLists);
+      case IZAR -> stateBuilderPq(validatorCount, builderCount, numItemsInSszLists);
     };
   }
 

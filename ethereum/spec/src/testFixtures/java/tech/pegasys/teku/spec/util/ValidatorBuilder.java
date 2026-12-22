@@ -48,7 +48,7 @@ public class ValidatorBuilder {
 
   public ValidatorBuilder(final Spec spec, final DataStructureUtil dataStructureUtil) {
     this.dataStructureUtil = dataStructureUtil;
-    this.pq = spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ);
+    this.pq = spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR);
     if (pq) {
       this.xmssPublicKey = dataStructureUtil.randomXmssPublicKey();
       this.vrfRoot = dataStructureUtil.randomVrfRoot();

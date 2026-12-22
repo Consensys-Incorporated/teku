@@ -42,8 +42,8 @@ public class BeaconStateUtilPq extends BeaconStateUtil {
   }
 
   /**
-   * compute_subnet_for_attestation: PQ has {@code ATTESTATION_SUBNET_COUNT_PQ} attestation subnets,
-   * one, so every attestation goes to subnet 0.
+   * compute_subnet_for_attestation: PQ has {@code ATTESTATION_SUBNET_COUNT_IZAR} attestation
+   * subnets, one, so every attestation goes to subnet 0.
    */
   @Override
   public int computeSubnetForCommittee(
@@ -52,7 +52,7 @@ public class BeaconStateUtilPq extends BeaconStateUtil {
     return committeesPerSlot
         .times(slotsSinceEpochStart)
         .plus(committeeIndex)
-        .mod(specConfig.getAttestationSubnetCountPq())
+        .mod(specConfig.getAttestationSubnetCountIzar())
         .intValue();
   }
 

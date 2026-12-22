@@ -43,12 +43,13 @@ public class ForkChoiceModelFactory {
       gloasModel = phase0Model;
       firstGloasSlot = UInt64.MAX_VALUE;
     }
-    if (spec.isMilestoneSupported(SpecMilestone.PQ)) {
+    if (spec.isMilestoneSupported(SpecMilestone.IZAR)) {
       pqModel =
           new ForkChoiceModelPq(
-              SpecConfigPq.required(spec.forMilestone(SpecMilestone.PQ).getConfig()));
+              SpecConfigPq.required(spec.forMilestone(SpecMilestone.IZAR).getConfig()));
       firstPqSlot =
-          spec.computeStartSlotAtEpoch(spec.getForkSchedule().getFork(SpecMilestone.PQ).getEpoch());
+          spec.computeStartSlotAtEpoch(
+              spec.getForkSchedule().getFork(SpecMilestone.IZAR).getEpoch());
     } else {
       pqModel = gloasModel;
       firstPqSlot = UInt64.MAX_VALUE;

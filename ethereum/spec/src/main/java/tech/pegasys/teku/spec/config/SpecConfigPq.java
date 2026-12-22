@@ -27,14 +27,14 @@ public interface SpecConfigPq extends SpecConfigHeze, NetworkingSpecConfigPq {
   }
 
   // Preset: misc
-  int getPtcSizePq();
+  int getPtcSizeIzar();
 
   int getAttestingSetEpochs();
 
   int getAttestingSetLimit();
 
   // Preset: max operations per block
-  int getMaxAttestationsPq();
+  int getMaxAttestationsIzar();
 
   int getMaxAttestationSignaturesPerBlock();
 
@@ -42,7 +42,7 @@ public interface SpecConfigPq extends SpecConfigHeze, NetworkingSpecConfigPq {
 
   int getMaxOrbitAttestationSignaturesPerBlock();
 
-  int getMaxAttesterSlashingsPq();
+  int getMaxAttesterSlashingsIzar();
 
   // Preset: execution
   int getMaxVoluntaryExitRequestsPerPayload();

@@ -35,7 +35,7 @@ import tech.pegasys.teku.validator.api.ValidatorConfig;
 class EventStreamDefaultSizeLimitTest {
 
   @ParameterizedTest(name = "{0}")
-  @EnumSource(value = SpecMilestone.class, mode = EnumSource.Mode.EXCLUDE, names = "PQ")
+  @EnumSource(value = SpecMilestone.class, mode = EnumSource.Mode.EXCLUDE, names = "IZAR")
   void mainnetMaximumAttesterSlashingFitsDefaultEventLimit(final SpecMilestone milestone)
       throws Exception {
     final Spec spec = TestSpecFactory.createMainnet(milestone);

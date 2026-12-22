@@ -93,7 +93,7 @@ class ExecutionRequestsPqTest {
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
   private final ExecutionRequestsSchemaPq schema =
       new ExecutionRequestsSchemaPq(
-          spec.forMilestone(SpecMilestone.PQ).getSchemaDefinitions().getSchemaRegistry(),
+          spec.forMilestone(SpecMilestone.IZAR).getSchemaDefinitions().getSchemaRegistry(),
           "ExecutionRequestsPq");
   private final XmssPublicKey xmssKey = XmssPublicKey.fromBytes(Bytes.repeat((byte) 0x11, 40));
 

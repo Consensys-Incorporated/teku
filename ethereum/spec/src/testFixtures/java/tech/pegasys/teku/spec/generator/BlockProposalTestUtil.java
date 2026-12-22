@@ -703,7 +703,7 @@ public class BlockProposalTestUtil {
   }
 
   private ExecutionRequests createExecutionRequests(final UInt64 newSlot) {
-    if (spec.atSlot(newSlot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+    if (spec.atSlot(newSlot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR)) {
       // PQ's deposits need a preregistration and its exits a key, so a PQ chain asks for none
       return dataStructureUtil.emptyExecutionRequests(newSlot);
     }

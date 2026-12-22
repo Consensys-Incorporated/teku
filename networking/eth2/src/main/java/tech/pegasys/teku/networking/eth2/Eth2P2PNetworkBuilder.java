@@ -481,7 +481,7 @@ public class Eth2P2PNetworkBuilder {
               executionProofOperationProcessor,
               config.isExecutionProofTopicEnabled(),
               isSuperNodeSupplier);
-      case PQ ->
+      case IZAR ->
           new GossipForkSubscriptionsPq(
               forkAndSpecMilestone.getFork(),
               spec,
@@ -576,7 +576,7 @@ public class Eth2P2PNetworkBuilder {
               bpo,
               config.isExecutionProofTopicEnabled(),
               isSuperNodeSupplier);
-      case PQ ->
+      case IZAR ->
           new GossipForkSubscriptionsPqBpo(
               forkAndSpecMilestone.getFork(),
               spec,

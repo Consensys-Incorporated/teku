@@ -119,7 +119,7 @@ public class GossipScoringConfiguratorTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = SpecMilestone.class, mode = EnumSource.Mode.EXCLUDE, names = "PQ")
+  @EnumSource(value = SpecMilestone.class, mode = EnumSource.Mode.EXCLUDE, names = "IZAR")
   public void configureAllTopics_configuresEveryTopic(final SpecMilestone milestone) {
     final Spec milestoneSpec = TestSpecFactory.createMainnet(milestone);
     final GossipTopicsScoringConfig.Builder builder = GossipTopicsScoringConfig.builder();

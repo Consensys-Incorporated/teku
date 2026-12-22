@@ -51,14 +51,14 @@ class PqConstantsTest {
 
   @Test
   void weightsSumToTheDenominatorWithoutTheSyncReward() {
-    assertThat(PqConstants.TIMELY_SOURCE_WEIGHT_PQ).isEqualTo(UInt64.valueOf(15));
-    assertThat(PqConstants.TIMELY_HEAD_WEIGHT_PQ).isEqualTo(UInt64.valueOf(15));
+    assertThat(PqConstants.TIMELY_SOURCE_WEIGHT_IZAR).isEqualTo(UInt64.valueOf(15));
+    assertThat(PqConstants.TIMELY_HEAD_WEIGHT_IZAR).isEqualTo(UInt64.valueOf(15));
     assertThat(
-            PqConstants.PARTICIPATION_FLAG_WEIGHTS_PQ.stream()
+            PqConstants.PARTICIPATION_FLAG_WEIGHTS_IZAR.stream()
                 .reduce(UInt64.ZERO, UInt64::plus)
                 .plus(IncentivizationWeights.PROPOSER_WEIGHT))
         .isEqualTo(WEIGHT_DENOMINATOR);
-    assertThat(PqConstants.PARTICIPATION_FLAG_WEIGHTS_PQ.get(1))
+    assertThat(PqConstants.PARTICIPATION_FLAG_WEIGHTS_IZAR.get(1))
         .isEqualTo(IncentivizationWeights.TIMELY_TARGET_WEIGHT);
   }
 }

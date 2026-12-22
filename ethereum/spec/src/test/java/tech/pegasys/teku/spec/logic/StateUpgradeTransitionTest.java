@@ -114,7 +114,7 @@ public class StateUpgradeTransitionTest {
             yield TestSpecFactory.createMinimalWithHezeForkEpoch(milestoneTransitionEpoch);
           }
           // PqSpecTest checks that the upgrade refuses
-          case PQ -> throw new IllegalArgumentException("PQ starts at genesis only");
+          case IZAR -> throw new IllegalArgumentException("PQ starts at genesis only");
         };
 
     genesis = createGenesis(spec);

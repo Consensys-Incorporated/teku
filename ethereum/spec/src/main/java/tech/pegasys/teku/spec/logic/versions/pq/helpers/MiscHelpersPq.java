@@ -170,29 +170,29 @@ public class MiscHelpersPq extends MiscHelpersGloas {
                     .equals(pubkey));
   }
 
-  /** SUBNETS_PER_NODE_PQ (compute_subscribed_subnets) */
+  /** SUBNETS_PER_NODE_IZAR (compute_subscribed_subnets) */
   @Override
   public int getSubnetsPerNode() {
-    return specConfigPq.getSubnetsPerNodePq();
+    return specConfigPq.getSubnetsPerNodeIzar();
   }
 
-  /** ATTESTATION_SUBNET_COUNT_PQ (compute_subscribed_subnet) */
+  /** ATTESTATION_SUBNET_COUNT_IZAR (compute_subscribed_subnet) */
   @Override
   protected int getAttestationSubnetCount() {
-    return specConfigPq.getAttestationSubnetCountPq();
+    return specConfigPq.getAttestationSubnetCountIzar();
   }
 
-  /** compute_attestation_subnet_prefix_bits: from {@code ATTESTATION_SUBNET_COUNT_PQ}. */
+  /** compute_attestation_subnet_prefix_bits: from {@code ATTESTATION_SUBNET_COUNT_IZAR}. */
   @Override
   protected int getAttestationSubnetPrefixBits() {
     return SpecConfigBuilder.computeAttestationSubnetPrefixBits(
-        specConfigPq.getAttestationSubnetCountPq(), specConfigPq.getAttestationSubnetExtraBits());
+        specConfigPq.getAttestationSubnetCountIzar(), specConfigPq.getAttestationSubnetExtraBits());
   }
 
   /** PQ moves the sync committee's weight to the source and head flags. */
   @Override
   public List<UInt64> getParticipationFlagWeights() {
-    return PqConstants.PARTICIPATION_FLAG_WEIGHTS_PQ;
+    return PqConstants.PARTICIPATION_FLAG_WEIGHTS_IZAR;
   }
 
   @Override

@@ -134,7 +134,8 @@ class ReferenceTestFinderTest {
             TestDefinition::getTestType,
             TestDefinition::getTestName)
         .containsExactly(
-            tuple("pq", SpecMilestone.PQ, "minimal", "ssz_static/Checkpoint", "ssz_random/case_0"));
+            tuple(
+                "pq", SpecMilestone.IZAR, "minimal", "ssz_static/Checkpoint", "ssz_random/case_0"));
   }
 
   @Test

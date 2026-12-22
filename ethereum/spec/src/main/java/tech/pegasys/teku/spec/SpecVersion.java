@@ -93,7 +93,7 @@ public class SpecVersion extends DelegatingSpecLogic {
           specConfig.toVersionGloas().map(config -> createGloas(config, schemaRegistryBuilder));
       case HEZE ->
           specConfig.toVersionHeze().map(config -> createHeze(config, schemaRegistryBuilder));
-      case PQ -> specConfig.toVersionPq().map(config -> createPq(config, schemaRegistryBuilder));
+      case IZAR -> specConfig.toVersionPq().map(config -> createPq(config, schemaRegistryBuilder));
     };
   }
 
@@ -190,11 +190,12 @@ public class SpecVersion extends DelegatingSpecLogic {
 
   static SpecVersion createPq(
       final SpecConfigPq specConfig, final SchemaRegistryBuilder schemaRegistryBuilder) {
-    final SchemaRegistry schemaRegistry = schemaRegistryBuilder.build(SpecMilestone.PQ, specConfig);
+    final SchemaRegistry schemaRegistry =
+        schemaRegistryBuilder.build(SpecMilestone.IZAR, specConfig);
     final SchemaDefinitionsPq schemaDefinitions = new SchemaDefinitionsPq(schemaRegistry);
     final SpecLogicPq specLogic =
         SpecLogicPq.create(specConfig, schemaDefinitions, SYSTEM_TIME_PROVIDER);
-    return new SpecVersion(SpecMilestone.PQ, specConfig, schemaDefinitions, specLogic);
+    return new SpecVersion(SpecMilestone.IZAR, specConfig, schemaDefinitions, specLogic);
   }
 
   public SpecMilestone getMilestone() {

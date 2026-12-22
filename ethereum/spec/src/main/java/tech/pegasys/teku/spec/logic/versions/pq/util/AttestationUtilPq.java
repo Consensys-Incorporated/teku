@@ -230,7 +230,7 @@ public class AttestationUtilPq extends AttestationUtilGloas {
    * the first single attestation with each data, keeping the first single attestation of each
    * attester for each data, within {@code signatureBudget} signatures, {@code
    * MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK} of them of the orbit, and {@code
-   * MAX_ATTESTATIONS_PQ} attestations.
+   * MAX_ATTESTATIONS_IZAR} attestations.
    */
   public List<List<SingleAttestation>> groupSingleAttestations(
       final BeaconState state,
@@ -282,7 +282,7 @@ public class AttestationUtilPq extends AttestationUtilGloas {
       }
       final Bytes32 dataRoot = singleAttestation.getData().hashTreeRoot();
       if (!groups.containsKey(dataRoot)) {
-        if (groups.size() == specConfigPq.getMaxAttestationsPq()) {
+        if (groups.size() == specConfigPq.getMaxAttestationsIzar()) {
           continue;
         }
         groups.put(dataRoot, new ArrayList<>());

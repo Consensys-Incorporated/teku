@@ -41,7 +41,7 @@ class TestSpecInvocationContextProviderTest {
   @Test
   void pqRunsWhenNamed() {
     assertThat(invocationsOf(NamesPq.class))
-        .containsExactlyInAnyOrder("HEZE MINIMAL", "PQ MINIMAL");
+        .containsExactlyInAnyOrder("HEZE MINIMAL", "IZAR MINIMAL");
   }
 
   private static List<String> invocationsOf(final Class<?> testClass) {
@@ -57,7 +57,7 @@ class TestSpecInvocationContextProviderTest {
   private static class AllMilestones {}
 
   @TestSpecContext(
-      milestone = {SpecMilestone.HEZE, SpecMilestone.PQ},
+      milestone = {SpecMilestone.HEZE, SpecMilestone.IZAR},
       doNotGenerateSpec = true)
   private static class NamesPq {}
 }

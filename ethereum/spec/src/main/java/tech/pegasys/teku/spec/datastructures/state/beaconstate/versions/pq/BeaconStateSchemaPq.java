@@ -50,7 +50,7 @@ import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
  * (slots 8-10, EIP-8015), the sync committees (22-23, EIP-8530), {@code
  * deposit_requests_start_index} (28, EIP-8015) and Heze's PQ registrations (46-47, 50), keeps every
  * other Gloas field in its slot, swaps in the XMSS-keyed validator and builder, sizes the PTC
- * window with {@code PTC_SIZE_PQ}, and adds the preregistrations (48-49), the attesting sets (51)
+ * window with {@code PTC_SIZE_IZAR}, and adds the preregistrations (48-49), the attesting sets (51)
  * and {@code core_entry_balance} (52).
  *
  * <p>It extends the Gloas schema so the Gloas helpers that look up a list schema keep working.
@@ -101,7 +101,8 @@ public class BeaconStateSchemaPq extends BeaconStateSchemaGloas {
             () -> SszProgressiveListSchema.create(BuilderPq.SSZ_SCHEMA),
             BeaconStateFields.PTC_WINDOW.getSszFieldName(),
             () ->
-                new PayloadTimelinessCommitteeWindowSchema(specConfig, specConfig.getPtcSizePq()));
+                new PayloadTimelinessCommitteeWindowSchema(
+                    specConfig, specConfig.getPtcSizeIzar()));
 
     final Stream<SszField> keptFields =
         getAllFields(specConfig, schemaRegistry).stream()

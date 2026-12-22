@@ -31,7 +31,7 @@ class MetadataMessagePqTest {
   private final Spec spec = TestSpecFactory.createMinimalPq();
   private final MetadataMessageSchemaPq schema =
       (MetadataMessageSchemaPq)
-          spec.forMilestone(SpecMilestone.PQ).getSchemaDefinitions().getMetadataMessageSchema();
+          spec.forMilestone(SpecMilestone.IZAR).getSchemaDefinitions().getMetadataMessageSchema();
 
   // seq_number, attnets with bit 0 set (ATTESTATION_SUBNET_COUNT bits), custody_group_count
   private final Bytes expectedSsz =

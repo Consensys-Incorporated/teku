@@ -376,10 +376,10 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
     return validator.getExitEpoch().equals(FAR_FUTURE_EPOCH);
   }
 
-  /** compute_ptc selects PTC_SIZE_PQ validators. */
+  /** compute_ptc selects PTC_SIZE_IZAR validators. */
   @Override
   protected int getPayloadTimelinessCommitteeSize() {
-    return configPq.getPtcSizePq();
+    return configPq.getPtcSizeIzar();
   }
 
   static IntStream toIntStream(final SszUInt64List indices) {

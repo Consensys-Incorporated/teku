@@ -29,7 +29,7 @@ public class PayloadTimelinessCommitteeWindowSchema
   }
 
   /**
-   * @param ptcSize the size of a committee: {@code PTC_SIZE} up to Heze, {@code PTC_SIZE_PQ} from
+   * @param ptcSize the size of a committee: {@code PTC_SIZE} up to Heze, {@code PTC_SIZE_IZAR} from
    *     PQ
    */
   public PayloadTimelinessCommitteeWindowSchema(final SpecConfigGloas config, final int ptcSize) {

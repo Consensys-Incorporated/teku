@@ -71,7 +71,7 @@ class GossipXmssSignaturesPqTest {
   private final Spec spec = TestSpecFactory.createMinimalPq();
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
   private final SchemaDefinitionsPq schemaDefinitions =
-      SchemaDefinitionsPq.required(spec.forMilestone(SpecMilestone.PQ).getSchemaDefinitions());
+      SchemaDefinitionsPq.required(spec.forMilestone(SpecMilestone.IZAR).getSchemaDefinitions());
   private final BeaconState state = PqTestGenesis.createGenesisState(spec, VALIDATOR_COUNT);
   private final SigningRootUtil signingRootUtil = new SigningRootUtil(spec);
   private final GossipValidationHelper gossipValidationHelper =

@@ -105,7 +105,7 @@ public class AttesterSlashingValidator implements OperationValidator<AttesterSla
       return false;
     }
     final int maxSignatures =
-        SpecConfigPq.required(spec.forMilestone(SpecMilestone.PQ).getConfig())
+        SpecConfigPq.required(spec.forMilestone(SpecMilestone.IZAR).getConfig())
             .getMaxAttesterSlashingSignaturesPerBlock();
     return slashing.getAttestation1().getAttestingIndices().size()
             + slashing.getAttestation2().getAttestingIndices().size()

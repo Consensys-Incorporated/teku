@@ -276,7 +276,7 @@ class EpochAttestationRewardsCalculatorTest {
   public void idealAttestationRewardsShouldUsePqWeightsAndThePreviousAttestingBalance() {
     final Spec pqSpec = TestSpecFactory.createMainnetPq();
     when(specVersion.miscHelpers()).thenReturn(pqSpec.getGenesisSpec().miscHelpers());
-    when(specVersion.getMilestone()).thenReturn(SpecMilestone.PQ);
+    when(specVersion.getMilestone()).thenReturn(SpecMilestone.IZAR);
     when(beaconStateAccessorsAltair.getBaseRewardPerIncrement(any())).thenReturn(UInt64.ONE);
     when(specConfig.getEffectiveBalanceIncrement()).thenReturn(ETH_TO_GWEI);
     when(specConfig.getMaxEffectiveBalance()).thenReturn(ETH_TO_GWEI.times(32));

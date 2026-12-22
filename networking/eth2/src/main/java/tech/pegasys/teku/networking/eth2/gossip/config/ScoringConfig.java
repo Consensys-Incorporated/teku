@@ -225,10 +225,10 @@ class ScoringConfig {
     return ATTESTATION_SUBNET_CUMULATIVE_TOPIC_WEIGHT / getAttestationSubnetCount();
   }
 
-  /** A PQ network carries every attestation on its one subnet (ATTESTATION_SUBNET_COUNT_PQ). */
+  /** A PQ network carries every attestation on its one subnet (ATTESTATION_SUBNET_COUNT_IZAR). */
   public int getAttestationSubnetCount() {
-    if (genesisSpec.getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
-      return SpecConfigPq.required(genesisConfig).getAttestationSubnetCountPq();
+    if (genesisSpec.getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR)) {
+      return SpecConfigPq.required(genesisConfig).getAttestationSubnetCountIzar();
     }
     return spec.getNetworkingConfig().getAttestationSubnetCount();
   }

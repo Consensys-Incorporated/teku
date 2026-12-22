@@ -754,9 +754,9 @@ public class BeaconChainController extends Service implements BeaconChainControl
         .thenCompose(__ -> timerService.start());
   }
 
-  /** A network that starts with PQ at genesis: PQ_FORK_EPOCH other than 0 is refused (M1). */
+  /** A network that starts with PQ at genesis: IZAR_FORK_EPOCH other than 0 is refused (M1). */
   protected boolean isPqNetwork() {
-    return spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ);
+    return spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR);
   }
 
   /** PQ has no sync committee, so it has no light client to serve (plan 5.14). */
@@ -1921,7 +1921,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
       this.stableSubnetSubscriber =
           AllSubnetsSubscriber.create(
               attestationTopicSubscriber,
-              SpecConfigPq.required(spec.getGenesisSpecConfig()).getAttestationSubnetCountPq());
+              SpecConfigPq.required(spec.getGenesisSpecConfig()).getAttestationSubnetCountIzar());
     } else if (beaconConfig.p2pConfig().isSubscribeAllSubnetsEnabled()) {
       LOG.info("Subscribing to all attestation subnets");
       this.stableSubnetSubscriber =

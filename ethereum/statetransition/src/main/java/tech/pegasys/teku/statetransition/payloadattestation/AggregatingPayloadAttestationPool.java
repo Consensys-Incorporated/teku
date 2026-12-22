@@ -246,7 +246,7 @@ public class AggregatingPayloadAttestationPool
   @Override
   public List<PayloadAttestation> getPayloadAttestations(final BeaconState state) {
     // PQ blocks carry no payload attestations, and XMSS signatures do not aggregate
-    if (spec.atSlot(state.getSlot()).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+    if (spec.atSlot(state.getSlot()).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR)) {
       return List.of();
     }
     return payloadAttestationGroupByDataHash.values().stream()

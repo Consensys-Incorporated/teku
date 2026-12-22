@@ -45,10 +45,10 @@ class BeaconStateSchemaPqTest {
 
   private final Spec spec = TestSpecFactory.createMinimalPq();
   private final SpecConfigPq config =
-      SpecConfigPq.required(spec.forMilestone(SpecMilestone.PQ).getConfig());
+      SpecConfigPq.required(spec.forMilestone(SpecMilestone.IZAR).getConfig());
   private final BeaconStateSchemaPq schema =
       BeaconStateSchemaPq.create(
-          config, spec.forMilestone(SpecMilestone.PQ).getSchemaDefinitions().getSchemaRegistry());
+          config, spec.forMilestone(SpecMilestone.IZAR).getSchemaDefinitions().getSchemaRegistry());
 
   /** The spec's slots, gaps left out: 8-10, 22-23, 28, 46-47 and 50. */
   private static final Map<Integer, String> SLOTS = new LinkedHashMap<>();
@@ -130,7 +130,7 @@ class BeaconStateSchemaPqTest {
     assertThat(schema.getValidatorsSchema().getElementSchema()).isEqualTo(ValidatorPq.SSZ_SCHEMA);
     assertThat(schema.getBuildersSchema().getElementSchema()).isEqualTo(BuilderPq.SSZ_SCHEMA);
     assertThat(schema.getPtcWindowSchema().getPayloadTimelinessCommitteeSchema().getLength())
-        .isEqualTo(config.getPtcSizePq());
+        .isEqualTo(config.getPtcSizeIzar());
     assertThat(schema.getAttestingSetsSchema().getLength())
         .isEqualTo(config.getAttestingSetEpochs());
     // the Gloas helpers reach the same schemas

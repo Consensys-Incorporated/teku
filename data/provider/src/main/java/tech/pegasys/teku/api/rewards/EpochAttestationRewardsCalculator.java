@@ -120,7 +120,7 @@ public class EpochAttestationRewardsCalculator {
     // PQ divides flag rewards by the previous epoch's attesting balance, not the current active
     // balance. These are a core validator's rewards: an orbit validator's are scaled.
     final UInt64 flagRewardsActiveBalance =
-        specVersion.getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)
+        specVersion.getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR)
             ? totalBalances.getPreviousEpochActiveValidators()
             : totalBalances.getCurrentEpochActiveValidators();
     for (int flagIndex = 0; flagIndex < participationFlagWeights.size(); flagIndex++) {

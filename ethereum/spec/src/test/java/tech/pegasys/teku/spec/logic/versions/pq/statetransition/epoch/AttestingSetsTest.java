@@ -53,9 +53,9 @@ class AttestingSetsTest {
       TestSpecFactory.createMinimalPq(
           builder -> builder.pqBuilder(pq -> pq.coreSize(48).orbitSize(6)));
   private final SpecConfigPq config =
-      SpecConfigPq.required(spec.forMilestone(SpecMilestone.PQ).getConfig());
+      SpecConfigPq.required(spec.forMilestone(SpecMilestone.IZAR).getConfig());
   private final SchemaDefinitionsPq schemaDefinitions =
-      SchemaDefinitionsPq.required(spec.forMilestone(SpecMilestone.PQ).getSchemaDefinitions());
+      SchemaDefinitionsPq.required(spec.forMilestone(SpecMilestone.IZAR).getSchemaDefinitions());
   private final PredicatesPq predicates = new PredicatesPq(config);
   private final MiscHelpersPq miscHelpers =
       new MiscHelpersPq(config, predicates, schemaDefinitions);

@@ -39,7 +39,7 @@ public class BuilderBuilder {
   private UInt64 withdrawableEpoch = FAR_FUTURE_EPOCH;
 
   public BuilderBuilder(final Spec spec, final DataStructureUtil dataStructureUtil) {
-    this.pq = spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ);
+    this.pq = spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR);
     if (pq) {
       this.xmssPublicKey = dataStructureUtil.randomXmssPublicKey();
     } else {

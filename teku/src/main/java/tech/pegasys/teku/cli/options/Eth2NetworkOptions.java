@@ -275,12 +275,12 @@ public class Eth2NetworkOptions {
   private UInt64 hezeForkEpoch;
 
   @Option(
-      names = {"--Xnetwork-pq-fork-epoch"},
+      names = {"--Xnetwork-izar-fork-epoch"},
       hidden = true,
       paramLabel = "<epoch>",
       description = "Override the PQ fork activation epoch.",
       arity = "1")
-  private UInt64 pqForkEpoch;
+  private UInt64 izarForkEpoch;
 
   @Option(
       names = {"--Xnetwork-total-terminal-difficulty-override"},
@@ -580,9 +580,9 @@ public class Eth2NetworkOptions {
         implicitEpochDefault(gloasForkEpoch, builder::gloasForkEpoch);
       }
     }
-    if (pqForkEpoch != null) {
-      builder.pqForkEpoch(pqForkEpoch);
-      if (pqForkEpoch.isZero()) {
+    if (izarForkEpoch != null) {
+      builder.izarForkEpoch(izarForkEpoch);
+      if (izarForkEpoch.isZero()) {
         implicitEpochDefault(altairForkEpoch, builder::altairForkEpoch);
         implicitEpochDefault(bellatrixForkEpoch, builder::bellatrixForkEpoch);
         implicitEpochDefault(capellaForkEpoch, builder::capellaForkEpoch);

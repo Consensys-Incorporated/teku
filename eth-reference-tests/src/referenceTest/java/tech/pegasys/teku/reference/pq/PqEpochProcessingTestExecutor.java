@@ -60,7 +60,7 @@ public class PqEpochProcessingTestExecutor implements TestExecutor {
           "Test " + testDefinition.getDisplayName() + " ships no state: it checks the spec only");
     }
     // Some vectors schedule PQ after genesis but start their state on it
-    final SpecVersion pq = testDefinition.getSpec().forMilestone(SpecMilestone.PQ);
+    final SpecVersion pq = testDefinition.getSpec().forMilestone(SpecMilestone.IZAR);
     final EpochProcessingExecutor executor =
         new EpochProcessingExecutor(pq.getEpochProcessor(), pq.getValidatorStatusFactory());
     assertAll(

@@ -129,7 +129,7 @@ public class BlockProcessorPq extends BlockProcessorGloas {
     final Bytes32 requestsRoot;
     if (miscHelpers
         .computeEpochAtSlot(parentBid.getSlot())
-        .isLessThan(specConfigPq.getPqForkEpoch())) {
+        .isLessThan(specConfigPq.getIzarForkEpoch())) {
       if (!requestsPq.getValidatorPreregistrations().isEmpty()
           || !requestsPq.getBuilderPreregistrations().isEmpty()
           || !requestsPq.getVoluntaryExits().isEmpty()) {

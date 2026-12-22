@@ -165,8 +165,8 @@ public class SpecConfigPhase0 implements SpecConfig {
   private final UInt64 hezeForkEpoch;
 
   // pq fork
-  private final Bytes4 pqForkVersion;
-  private final UInt64 pqForkEpoch;
+  private final Bytes4 izarForkVersion;
+  private final UInt64 izarForkEpoch;
 
   // ephemery
   private final Optional<UInt64> ephemeryResetPeriod;
@@ -260,8 +260,8 @@ public class SpecConfigPhase0 implements SpecConfig {
       final UInt64 gloasForkEpoch,
       final Bytes4 hezeForkVersion,
       final UInt64 hezeForkEpoch,
-      final Bytes4 pqForkVersion,
-      final UInt64 pqForkEpoch,
+      final Bytes4 izarForkVersion,
+      final UInt64 izarForkEpoch,
       final Optional<UInt64> ephemeryResetPeriod) {
     this.rawConfig = rawConfig;
     this.eth1FollowDistance = eth1FollowDistance;
@@ -349,8 +349,8 @@ public class SpecConfigPhase0 implements SpecConfig {
     this.gloasForkEpoch = gloasForkEpoch;
     this.hezeForkVersion = hezeForkVersion;
     this.hezeForkEpoch = hezeForkEpoch;
-    this.pqForkVersion = pqForkVersion;
-    this.pqForkEpoch = pqForkEpoch;
+    this.izarForkVersion = izarForkVersion;
+    this.izarForkEpoch = izarForkEpoch;
     this.ephemeryResetPeriod = ephemeryResetPeriod;
     this.blsSignatureVerifier = blsSignatureVerifier;
     this.batchSignatureVerifierSupplier = batchSignatureVerifierSupplier;
@@ -563,13 +563,13 @@ public class SpecConfigPhase0 implements SpecConfig {
   }
 
   @Override
-  public Bytes4 getPqForkVersion() {
-    return pqForkVersion;
+  public Bytes4 getIzarForkVersion() {
+    return izarForkVersion;
   }
 
   @Override
-  public UInt64 getPqForkEpoch() {
-    return pqForkEpoch;
+  public UInt64 getIzarForkEpoch() {
+    return izarForkEpoch;
   }
 
   @Override
@@ -919,8 +919,8 @@ public class SpecConfigPhase0 implements SpecConfig {
         && Objects.equals(gloasForkEpoch, that.gloasForkEpoch)
         && Objects.equals(hezeForkVersion, that.hezeForkVersion)
         && Objects.equals(hezeForkEpoch, that.hezeForkEpoch)
-        && Objects.equals(pqForkVersion, that.pqForkVersion)
-        && Objects.equals(pqForkEpoch, that.pqForkEpoch)
+        && Objects.equals(izarForkVersion, that.izarForkVersion)
+        && Objects.equals(izarForkEpoch, that.izarForkEpoch)
         && Objects.equals(genesisDelay, that.genesisDelay)
         && Objects.equals(minEpochsToInactivityPenalty, that.minEpochsToInactivityPenalty)
         && Objects.equals(shardCommitteePeriod, that.shardCommitteePeriod)
@@ -1010,8 +1010,8 @@ public class SpecConfigPhase0 implements SpecConfig {
         gloasForkEpoch,
         hezeForkVersion,
         hezeForkEpoch,
-        pqForkVersion,
-        pqForkEpoch,
+        izarForkVersion,
+        izarForkEpoch,
         attestationSubnetPrefixBits,
         ephemeryResetPeriod);
   }

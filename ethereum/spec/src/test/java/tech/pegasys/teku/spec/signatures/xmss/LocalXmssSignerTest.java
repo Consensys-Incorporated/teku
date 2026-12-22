@@ -176,7 +176,7 @@ class LocalXmssSignerTest {
             .miscHelpers()
             .computeDomain(
                 Domain.PROPOSER_PREFERENCES,
-                SPEC.getGenesisSpecConfig().getPqForkVersion(),
+                SPEC.getGenesisSpecConfig().getIzarForkVersion(),
                 state.getGenesisValidatorsRoot());
     assertVerifies(6, preferences, domain, signature);
   }

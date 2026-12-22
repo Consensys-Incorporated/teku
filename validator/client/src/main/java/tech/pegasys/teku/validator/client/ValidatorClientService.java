@@ -442,7 +442,7 @@ public class ValidatorClientService extends Service {
     // BLS key, whose leaf counters live beside its slashing protection record
     checkNoExternalSignerOnPq(config.getSpec(), config.getValidatorConfig());
     final Optional<PqKeyFactory> pqKeyFactory =
-        config.getSpec().isMilestoneSupported(SpecMilestone.PQ)
+        config.getSpec().isMilestoneSupported(SpecMilestone.IZAR)
             ? Optional.of(
                 new PqKeyFactory(
                     config.getSpec(),
@@ -479,7 +479,7 @@ public class ValidatorClientService extends Service {
    */
   @VisibleForTesting
   static void checkNoExternalSignerOnPq(final Spec spec, final ValidatorConfig validatorConfig) {
-    if (spec.isMilestoneSupported(SpecMilestone.PQ)
+    if (spec.isMilestoneSupported(SpecMilestone.IZAR)
         && !validatorConfig.getValidatorExternalSignerPublicKeySources().isEmpty()) {
       throw new InvalidConfigurationException(
           "An external signer cannot sign for validators on a network with PQ: "
@@ -494,7 +494,7 @@ public class ValidatorClientService extends Service {
    */
   @VisibleForTesting
   static void checkInProcessBeaconNodeOnPq(final Spec spec, final ValidatorConfig validatorConfig) {
-    if (spec.isMilestoneSupported(SpecMilestone.PQ)
+    if (spec.isMilestoneSupported(SpecMilestone.IZAR)
         && (validatorConfig.getBeaconNodeApiEndpoints().isPresent()
             || validatorConfig.getSentryNodeConfigurationFile().isPresent())) {
       throw new InvalidConfigurationException(

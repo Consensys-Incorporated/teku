@@ -82,7 +82,7 @@ public class BeaconStateBuilderPq
       final int defaultBuilderCount,
       final int defaultItemsInSSZLists) {
     return new BeaconStateBuilderPq(
-        spec.forMilestone(SpecMilestone.PQ),
+        spec.forMilestone(SpecMilestone.IZAR),
         dataStructureUtil,
         defaultValidatorCount,
         defaultBuilderCount,

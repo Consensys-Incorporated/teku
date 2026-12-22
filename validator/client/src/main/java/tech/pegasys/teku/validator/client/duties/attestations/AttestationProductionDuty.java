@@ -170,7 +170,7 @@ public class AttestationProductionDuty implements Duty {
   }
 
   private AttestationSigner selectAttestationSigner(final SpecVersion specVersion) {
-    if (specVersion.getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+    if (specVersion.getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR)) {
       // PQ validator.md: a SingleAttestation signed with XMSS at a new leaf
       final SingleAttestationSchema singleAttestationSchema =
           SchemaDefinitionsElectra.required(specVersion.getSchemaDefinitions())

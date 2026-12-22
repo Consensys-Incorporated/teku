@@ -428,7 +428,7 @@ class OrbitMeasurementTest {
   @Test
   void shouldIgnoreSlotsBeforePq() {
     OrbitMeasurement.stop();
-    spec = TestSpecFactory.createMinimalWithPqForkEpoch(UInt64.valueOf(200));
+    spec = TestSpecFactory.createMinimalWithIzarForkEpoch(UInt64.valueOf(200));
     start();
 
     assertThat(OrbitMeasurement.proposalAttempt(SLOT_1001)).isSameAs(Attempt.NOOP);

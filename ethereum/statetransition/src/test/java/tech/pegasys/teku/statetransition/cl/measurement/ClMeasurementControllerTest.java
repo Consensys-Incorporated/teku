@@ -58,7 +58,7 @@ class ClMeasurementControllerTest {
 
   @Test
   void shouldStartOrbitAtTheFirstPqSlotAndKeepItsContext() {
-    final Spec pqAtEpochOne = TestSpecFactory.createMinimalWithPqForkEpoch(UInt64.ONE);
+    final Spec pqAtEpochOne = TestSpecFactory.createMinimalWithIzarForkEpoch(UInt64.ONE);
     final RecentChainData recentChainData = mock(RecentChainData.class);
     when(recentChainData.getGenesisData())
         .thenReturn(Optional.of(new GenesisData(UInt64.ZERO, Bytes32.ZERO)));

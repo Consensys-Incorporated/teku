@@ -28,14 +28,14 @@ import tech.pegasys.teku.spec.config.SpecConfigPqImpl;
 public class PqBuilder extends BaseForkBuilder
     implements ForkConfigBuilder<SpecConfigHeze, SpecConfigPq> {
 
-  private Integer ptcSizePq;
+  private Integer ptcSizeIzar;
   private Integer attestingSetEpochs;
   private Integer attestingSetLimit;
   private Integer maxOrbitAttestationSignaturesPerBlock;
-  private Integer maxAttestationsPq;
+  private Integer maxAttestationsIzar;
   private Integer maxAttestationSignaturesPerBlock;
   private Integer maxAttesterSlashingSignaturesPerBlock;
-  private Integer maxAttesterSlashingsPq;
+  private Integer maxAttesterSlashingsIzar;
   private Integer maxVoluntaryExitRequestsPerPayload;
   private Integer maxValidatorPreregistrationRequestsPerPayload;
   private Integer maxBuilderPreregistrationRequestsPerPayload;
@@ -46,8 +46,8 @@ public class PqBuilder extends BaseForkBuilder
   private Integer unregisteredValidatorWithdrawabilityDelay;
   private Integer coreSize;
   private Integer orbitSize;
-  private Integer attestationSubnetCountPq;
-  private Integer subnetsPerNodePq;
+  private Integer attestationSubnetCountIzar;
+  private Integer subnetsPerNodeIzar;
 
   PqBuilder() {}
 
@@ -60,14 +60,14 @@ public class PqBuilder extends BaseForkBuilder
     return SpecConfigAndParent.of(
         new SpecConfigPqImpl(
             specConfigAndParent.specConfig(),
-            ptcSizePq,
+            ptcSizeIzar,
             attestingSetEpochs,
             attestingSetLimit,
             maxOrbitAttestationSignaturesPerBlock,
-            maxAttestationsPq,
+            maxAttestationsIzar,
             maxAttestationSignaturesPerBlock,
             maxAttesterSlashingSignaturesPerBlock,
-            maxAttesterSlashingsPq,
+            maxAttesterSlashingsIzar,
             maxVoluntaryExitRequestsPerPayload,
             maxValidatorPreregistrationRequestsPerPayload,
             maxBuilderPreregistrationRequestsPerPayload,
@@ -78,14 +78,14 @@ public class PqBuilder extends BaseForkBuilder
             unregisteredValidatorWithdrawabilityDelay,
             coreSize,
             orbitSize,
-            attestationSubnetCountPq,
-            subnetsPerNodePq),
+            attestationSubnetCountIzar,
+            subnetsPerNodeIzar),
         specConfigAndParent);
   }
 
-  public PqBuilder ptcSizePq(final Integer ptcSizePq) {
-    checkNotNull(ptcSizePq);
-    this.ptcSizePq = ptcSizePq;
+  public PqBuilder ptcSizeIzar(final Integer ptcSizeIzar) {
+    checkNotNull(ptcSizeIzar);
+    this.ptcSizeIzar = ptcSizeIzar;
     return this;
   }
 
@@ -108,9 +108,9 @@ public class PqBuilder extends BaseForkBuilder
     return this;
   }
 
-  public PqBuilder maxAttestationsPq(final Integer maxAttestationsPq) {
-    checkNotNull(maxAttestationsPq);
-    this.maxAttestationsPq = maxAttestationsPq;
+  public PqBuilder maxAttestationsIzar(final Integer maxAttestationsIzar) {
+    checkNotNull(maxAttestationsIzar);
+    this.maxAttestationsIzar = maxAttestationsIzar;
     return this;
   }
 
@@ -128,9 +128,9 @@ public class PqBuilder extends BaseForkBuilder
     return this;
   }
 
-  public PqBuilder maxAttesterSlashingsPq(final Integer maxAttesterSlashingsPq) {
-    checkNotNull(maxAttesterSlashingsPq);
-    this.maxAttesterSlashingsPq = maxAttesterSlashingsPq;
+  public PqBuilder maxAttesterSlashingsIzar(final Integer maxAttesterSlashingsIzar) {
+    checkNotNull(maxAttesterSlashingsIzar);
+    this.maxAttesterSlashingsIzar = maxAttesterSlashingsIzar;
     return this;
   }
 
@@ -202,15 +202,15 @@ public class PqBuilder extends BaseForkBuilder
     return this;
   }
 
-  public PqBuilder attestationSubnetCountPq(final Integer attestationSubnetCountPq) {
-    checkNotNull(attestationSubnetCountPq);
-    this.attestationSubnetCountPq = attestationSubnetCountPq;
+  public PqBuilder attestationSubnetCountIzar(final Integer attestationSubnetCountIzar) {
+    checkNotNull(attestationSubnetCountIzar);
+    this.attestationSubnetCountIzar = attestationSubnetCountIzar;
     return this;
   }
 
-  public PqBuilder subnetsPerNodePq(final Integer subnetsPerNodePq) {
-    checkNotNull(subnetsPerNodePq);
-    this.subnetsPerNodePq = subnetsPerNodePq;
+  public PqBuilder subnetsPerNodeIzar(final Integer subnetsPerNodeIzar) {
+    checkNotNull(subnetsPerNodeIzar);
+    this.subnetsPerNodeIzar = subnetsPerNodeIzar;
     return this;
   }
 
@@ -222,9 +222,9 @@ public class PqBuilder extends BaseForkBuilder
         coreSize + orbitSize,
         attestingSetLimit);
     checkArgument(
-        ptcSizePq <= parent.getPayloadTimelinessCommitteeSize(),
-        "PTC_SIZE_PQ (%s) must not exceed PTC_SIZE (%s)",
-        ptcSizePq,
+        ptcSizeIzar <= parent.getPayloadTimelinessCommitteeSize(),
+        "PTC_SIZE_IZAR (%s) must not exceed PTC_SIZE (%s)",
+        ptcSizeIzar,
         parent.getPayloadTimelinessCommitteeSize());
   }
 
@@ -237,14 +237,14 @@ public class PqBuilder extends BaseForkBuilder
   @Override
   public Map<String, Object> getValidationMap() {
     final Map<String, Object> constants = new HashMap<>();
-    constants.put("ptcSizePq", ptcSizePq);
+    constants.put("ptcSizeIzar", ptcSizeIzar);
     constants.put("attestingSetEpochs", attestingSetEpochs);
     constants.put("attestingSetLimit", attestingSetLimit);
     constants.put("maxOrbitAttestationSignaturesPerBlock", maxOrbitAttestationSignaturesPerBlock);
-    constants.put("maxAttestationsPq", maxAttestationsPq);
+    constants.put("maxAttestationsIzar", maxAttestationsIzar);
     constants.put("maxAttestationSignaturesPerBlock", maxAttestationSignaturesPerBlock);
     constants.put("maxAttesterSlashingSignaturesPerBlock", maxAttesterSlashingSignaturesPerBlock);
-    constants.put("maxAttesterSlashingsPq", maxAttesterSlashingsPq);
+    constants.put("maxAttesterSlashingsIzar", maxAttesterSlashingsIzar);
     constants.put("maxVoluntaryExitRequestsPerPayload", maxVoluntaryExitRequestsPerPayload);
     constants.put(
         "maxValidatorPreregistrationRequestsPerPayload",
@@ -262,8 +262,8 @@ public class PqBuilder extends BaseForkBuilder
         "unregisteredValidatorWithdrawabilityDelay", unregisteredValidatorWithdrawabilityDelay);
     constants.put("coreSize", coreSize);
     constants.put("orbitSize", orbitSize);
-    constants.put("attestationSubnetCountPq", attestationSubnetCountPq);
-    constants.put("subnetsPerNodePq", subnetsPerNodePq);
+    constants.put("attestationSubnetCountIzar", attestationSubnetCountIzar);
+    constants.put("subnetsPerNodeIzar", subnetsPerNodeIzar);
     return constants;
   }
 

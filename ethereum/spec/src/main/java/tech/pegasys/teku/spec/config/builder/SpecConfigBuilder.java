@@ -159,7 +159,7 @@ public class SpecConfigBuilder {
   private Bytes4 fuluForkVersion;
   private Bytes4 gloasForkVersion;
   private Bytes4 hezeForkVersion;
-  private Bytes4 pqForkVersion;
+  private Bytes4 izarForkVersion;
   private UInt64 altairForkEpoch = FAR_FUTURE_EPOCH;
   private UInt64 bellatrixForkEpoch = FAR_FUTURE_EPOCH;
   private UInt64 capellaForkEpoch = FAR_FUTURE_EPOCH;
@@ -168,7 +168,7 @@ public class SpecConfigBuilder {
   private UInt64 fuluForkEpoch = FAR_FUTURE_EPOCH;
   private UInt64 gloasForkEpoch = FAR_FUTURE_EPOCH;
   private UInt64 hezeForkEpoch = FAR_FUTURE_EPOCH;
-  private UInt64 pqForkEpoch = FAR_FUTURE_EPOCH;
+  private UInt64 izarForkEpoch = FAR_FUTURE_EPOCH;
 
   private BLSSignatureVerifier blsSignatureVerifier = BLSSignatureVerifier.SIMPLE;
   private Supplier<BatchSignatureVerifier> batchSignatureVerifierSupplier =
@@ -356,8 +356,8 @@ public class SpecConfigBuilder {
                 gloasForkEpoch,
                 hezeForkVersion,
                 hezeForkEpoch,
-                pqForkVersion,
-                pqForkEpoch,
+                izarForkVersion,
+                izarForkEpoch,
                 Optional.ofNullable(ephemeryResetPeriod)));
 
     return builderChain.build(config);
@@ -448,8 +448,8 @@ public class SpecConfigBuilder {
     constants.put("gloasForkEpoch", gloasForkEpoch);
     constants.put("hezeForkVersion", hezeForkVersion);
     constants.put("hezeForkEpoch", hezeForkEpoch);
-    constants.put("pqForkVersion", pqForkVersion);
-    constants.put("pqForkEpoch", pqForkEpoch);
+    constants.put("izarForkVersion", izarForkVersion);
+    constants.put("izarForkEpoch", izarForkEpoch);
     return constants;
   }
 
@@ -481,8 +481,8 @@ public class SpecConfigBuilder {
     if (hezeForkEpoch.equals(FAR_FUTURE_EPOCH) && hezeForkVersion == null) {
       hezeForkVersion = SpecBuilderUtil.PLACEHOLDER_FORK_VERSION;
     }
-    if (pqForkEpoch.equals(FAR_FUTURE_EPOCH) && pqForkVersion == null) {
-      pqForkVersion = SpecBuilderUtil.PLACEHOLDER_FORK_VERSION;
+    if (izarForkEpoch.equals(FAR_FUTURE_EPOCH) && izarForkVersion == null) {
+      izarForkVersion = SpecBuilderUtil.PLACEHOLDER_FORK_VERSION;
     }
 
     // ensure raw config is accurate
@@ -494,7 +494,7 @@ public class SpecConfigBuilder {
     rawConfig.put("FULU_FORK_EPOCH", fuluForkEpoch);
     rawConfig.put("GLOAS_FORK_EPOCH", gloasForkEpoch);
     rawConfig.put("HEZE_FORK_EPOCH", hezeForkEpoch);
-    rawConfig.put("PQ_FORK_EPOCH", pqForkEpoch);
+    rawConfig.put("IZAR_FORK_EPOCH", izarForkEpoch);
 
     rawConfig.put("ALTAIR_FORK_VERSION", altairForkVersion);
     rawConfig.put("BELLATRIX_FORK_VERSION", bellatrixForkVersion);
@@ -504,7 +504,7 @@ public class SpecConfigBuilder {
     rawConfig.put("FULU_FORK_VERSION", fuluForkVersion);
     rawConfig.put("GLOAS_FORK_VERSION", gloasForkVersion);
     rawConfig.put("HEZE_FORK_VERSION", hezeForkVersion);
-    rawConfig.put("PQ_FORK_VERSION", pqForkVersion);
+    rawConfig.put("IZAR_FORK_VERSION", izarForkVersion);
 
     // tell the fork builders their fork epoch
     altairBuilder.setForkEpoch(altairForkEpoch);
@@ -515,12 +515,12 @@ public class SpecConfigBuilder {
     fuluBuilder.setForkEpoch(fuluForkEpoch);
     gloasBuilder.setForkEpoch(gloasForkEpoch);
     hezeBuilder.setForkEpoch(hezeForkEpoch);
-    pqBuilder.setForkEpoch(pqForkEpoch);
+    pqBuilder.setForkEpoch(izarForkEpoch);
   }
 
   // A fork left in the far future while PQ is scheduled starts with PQ
   private void pullUnscheduledForksToPq() {
-    if (pqForkEpoch.equals(FAR_FUTURE_EPOCH)) {
+    if (izarForkEpoch.equals(FAR_FUTURE_EPOCH)) {
       return;
     }
     altairForkEpoch = pulledToPq(altairForkEpoch);
@@ -534,7 +534,7 @@ public class SpecConfigBuilder {
   }
 
   private UInt64 pulledToPq(final UInt64 forkEpoch) {
-    return forkEpoch.equals(FAR_FUTURE_EPOCH) ? pqForkEpoch : forkEpoch;
+    return forkEpoch.equals(FAR_FUTURE_EPOCH) ? izarForkEpoch : forkEpoch;
   }
 
   private void validate() {
@@ -768,15 +768,15 @@ public class SpecConfigBuilder {
     return this;
   }
 
-  public SpecConfigBuilder pqForkVersion(final Bytes4 pqForkVersion) {
-    checkNotNull(pqForkVersion);
-    this.pqForkVersion = pqForkVersion;
+  public SpecConfigBuilder izarForkVersion(final Bytes4 izarForkVersion) {
+    checkNotNull(izarForkVersion);
+    this.izarForkVersion = izarForkVersion;
     return this;
   }
 
-  public SpecConfigBuilder pqForkEpoch(final UInt64 pqForkEpoch) {
-    checkNotNull(pqForkEpoch);
-    this.pqForkEpoch = pqForkEpoch;
+  public SpecConfigBuilder izarForkEpoch(final UInt64 izarForkEpoch) {
+    checkNotNull(izarForkEpoch);
+    this.izarForkEpoch = izarForkEpoch;
     return this;
   }
 

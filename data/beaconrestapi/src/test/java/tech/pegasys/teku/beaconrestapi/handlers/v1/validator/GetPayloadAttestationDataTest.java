@@ -146,6 +146,6 @@ class GetPayloadAttestationDataTest extends AbstractMigratedBeaconHandlerTest {
 
     assertThat(schema)
         .contains(
-            "\"enum\":[\"phase0\",\"altair\",\"bellatrix\",\"capella\",\"deneb\",\"electra\",\"fulu\",\"gloas\",\"heze\",\"pq\"]");
+            "\"enum\":[\"phase0\",\"altair\",\"bellatrix\",\"capella\",\"deneb\",\"electra\",\"fulu\",\"gloas\",\"heze\",\"izar\"]");
   }
 }

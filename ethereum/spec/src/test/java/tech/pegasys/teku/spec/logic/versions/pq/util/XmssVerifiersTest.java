@@ -26,7 +26,7 @@ import tech.pegasys.teku.xmss.XmssSignatureVerifier;
 class XmssVerifiersTest {
 
   private final SpecConfig config =
-      TestSpecFactory.createMinimalPq().forMilestone(SpecMilestone.PQ).getConfig();
+      TestSpecFactory.createMinimalPq().forMilestone(SpecMilestone.IZAR).getConfig();
 
   @Test
   void checksWithTheConfigsVerifierByDefault() {
@@ -48,7 +48,7 @@ class XmssVerifiersTest {
     final SpecConfig noopConfig =
         TestSpecFactory.createMinimalPq(
                 builder -> builder.xmssSignatureVerifier(XmssSignatureVerifier.NOOP))
-            .forMilestone(SpecMilestone.PQ)
+            .forMilestone(SpecMilestone.IZAR)
             .getConfig();
 
     assertThat(XmssVerifiers.forBlsVerifier(noopConfig, BLSSignatureVerifier.SIMPLE))

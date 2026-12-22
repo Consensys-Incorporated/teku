@@ -81,7 +81,7 @@ class Eth2GossipTopicFilterTest {
     spec =
         switch (nextSpecMilestone) {
           // TODO: handle PQ once it runs its own logic
-          case PHASE0, ALTAIR, BELLATRIX, CAPELLA, PQ ->
+          case PHASE0, ALTAIR, BELLATRIX, CAPELLA, IZAR ->
               throw new IllegalArgumentException(nextSpecMilestone + " is a unsupported milestone");
           case DENEB -> TestSpecFactory.createMinimalWithDenebForkEpoch(nextMilestoneForkEpoch);
           case ELECTRA -> TestSpecFactory.createMinimalWithElectraForkEpoch(nextMilestoneForkEpoch);

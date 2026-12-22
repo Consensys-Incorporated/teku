@@ -75,7 +75,7 @@ class PqNodeProcess {
     nodeArgs.addAll(
         List.of(
             "--network=" + writeNetworkConfig(dataPath),
-            "--Xnetwork-pq-fork-epoch=0",
+            "--Xnetwork-izar-fork-epoch=0",
             "--Xinterop-enabled=true",
             "--Xinterop-genesis-time=" + genesisTime,
             "--Xinterop-number-of-validators=" + VALIDATOR_COUNT,

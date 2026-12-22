@@ -102,7 +102,7 @@ abstract class AbstractAttestationDutySchedulingStrategy
             validator,
             duty.getSlot());
 
-    if (spec.atSlot(duty.getSlot()).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+    if (spec.atSlot(duty.getSlot()).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR)) {
       // PQ validator.md: attestations are not aggregated, and every node joins the one subnet
       return SafeFuture.COMPLETE;
     }

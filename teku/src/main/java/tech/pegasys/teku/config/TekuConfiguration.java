@@ -360,15 +360,16 @@ public class TekuConfiguration {
     /** What a network with PQ does not support yet fails at startup (plan section 2). */
     private static void checkPqNetwork(
         final Spec spec, final Eth2NetworkConfiguration eth2NetworkConfiguration) {
-      if (!spec.isMilestoneSupported(SpecMilestone.PQ)) {
+      if (!spec.isMilestoneSupported(SpecMilestone.IZAR)) {
         return;
       }
-      final UInt64 pqForkEpoch =
-          SpecConfigPq.required(spec.forMilestone(SpecMilestone.PQ).getConfig()).getPqForkEpoch();
-      if (!pqForkEpoch.isZero()) {
+      final UInt64 izarForkEpoch =
+          SpecConfigPq.required(spec.forMilestone(SpecMilestone.IZAR).getConfig())
+              .getIzarForkEpoch();
+      if (!izarForkEpoch.isZero()) {
         throw new InvalidConfigurationException(
-            "PQ can only start at genesis: PQ_FORK_EPOCH must be 0 or far future, not "
-                + pqForkEpoch
+            "PQ can only start at genesis: IZAR_FORK_EPOCH must be 0 or far future, not "
+                + izarForkEpoch
                 + ". The upgrade to PQ is not supported yet");
       }
       if (eth2NetworkConfiguration.isFastConfirmationEnabled()) {

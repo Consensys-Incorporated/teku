@@ -21,8 +21,8 @@ import static tech.pegasys.teku.spec.SpecMilestone.ELECTRA;
 import static tech.pegasys.teku.spec.SpecMilestone.FULU;
 import static tech.pegasys.teku.spec.SpecMilestone.GLOAS;
 import static tech.pegasys.teku.spec.SpecMilestone.HEZE;
+import static tech.pegasys.teku.spec.SpecMilestone.IZAR;
 import static tech.pegasys.teku.spec.SpecMilestone.PHASE0;
-import static tech.pegasys.teku.spec.SpecMilestone.PQ;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 
 import java.util.function.Consumer;
@@ -48,8 +48,8 @@ public class SpecFactory {
 
   public static Spec create(final SpecConfigAndParent<? extends SpecConfig> config) {
     final SpecConfig specConfig = config.specConfig();
-    if (!specConfig.getPqForkEpoch().equals(FAR_FUTURE_EPOCH)) {
-      return Spec.create(config, PQ);
+    if (!specConfig.getIzarForkEpoch().equals(FAR_FUTURE_EPOCH)) {
+      return Spec.create(config, IZAR);
     } else if (!specConfig.getHezeForkEpoch().equals(FAR_FUTURE_EPOCH)) {
       return Spec.create(config, HEZE);
     } else if (!specConfig.getGloasForkEpoch().equals(FAR_FUTURE_EPOCH)) {

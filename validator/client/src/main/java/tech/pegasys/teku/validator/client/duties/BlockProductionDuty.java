@@ -144,7 +144,7 @@ public class BlockProductionDuty implements Duty {
   private SafeFuture<Optional<BlockContainerAndMetaData>> createUnsignedBlock(
       final ForkInfo forkInfo, final DutyRun run) {
     run.signingRandaoReveal();
-    if (spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+    if (spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR)) {
       return createUnsignedPqBlock(run);
     }
     return createRandaoReveal(forkInfo)

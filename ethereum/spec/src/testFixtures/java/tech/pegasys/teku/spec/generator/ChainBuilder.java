@@ -421,7 +421,7 @@ public class ChainBuilder {
       final Optional<ExecutionPayloadHeader> payloadHeader) {
     checkState(blocks.isEmpty(), "Genesis already created");
 
-    if (spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+    if (spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR)) {
       // The spec's PQ test genesis: one validator of MIN_ACTIVATION_BALANCE for each key, with the
       // spec's test XMSS key and placeholder VRF tree of its index
       return addGenesisBlock(
@@ -667,7 +667,7 @@ public class ChainBuilder {
         .filter(b -> b.getSlot().compareTo(minBlockSlot) >= 0)
         .flatMap(
             b ->
-                spec.atSlot(b.getSlot()).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)
+                spec.atSlot(b.getSlot()).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR)
                     ? attestationGenerator.streamOnChainAttestationsPq(b, b.getSlot())
                     : streamValidAttestationsWithTargetBlock(b));
   }
@@ -739,7 +739,7 @@ public class ChainBuilder {
     if (options.isWrongProposerEnabled()) {
       // A PQ block is always signed with its proposer's test XMSS key
       checkState(
-          spec.atSlot(slot).getMilestone().isLessThan(SpecMilestone.PQ),
+          spec.atSlot(slot).getMilestone().isLessThan(SpecMilestone.IZAR),
           "A PQ block cannot be signed by the wrong proposer yet");
       proposerIndex = (proposerIndex == 0 ? 1 : proposerIndex - 1);
     }

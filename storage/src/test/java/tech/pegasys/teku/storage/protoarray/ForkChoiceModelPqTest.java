@@ -24,7 +24,7 @@ import tech.pegasys.teku.spec.config.SpecConfigPq;
 
 class ForkChoiceModelPqTest {
 
-  /** Minimal: PTC_SIZE_PQ 8 and PROPOSER_SCORE_BOOST 40, so the margin must exceed 3. */
+  /** Minimal: PTC_SIZE_IZAR 8 and PROPOSER_SCORE_BOOST 40, so the margin must exceed 3. */
   @Test
   void votesInFavorMustExceedThoseAgainstByTheBoostShareOfThePtc() {
     final ForkChoiceModelPq model = createModel(TestSpecFactory.createMinimalPq());
@@ -38,7 +38,7 @@ class ForkChoiceModelPqTest {
     assertThat(model.hasPayloadVoteMargin(0, 0)).isFalse();
   }
 
-  /** Mainnet: PTC_SIZE_PQ 32, so the margin must exceed 12. */
+  /** Mainnet: PTC_SIZE_IZAR 32, so the margin must exceed 12. */
   @Test
   void theMarginScalesWithThePqPtc() {
     final ForkChoiceModelPq model = createModel(TestSpecFactory.createMainnetPq());
@@ -60,6 +60,6 @@ class ForkChoiceModelPqTest {
 
   private static ForkChoiceModelPq createModel(final Spec spec) {
     return new ForkChoiceModelPq(
-        SpecConfigPq.required(spec.forMilestone(SpecMilestone.PQ).getConfig()));
+        SpecConfigPq.required(spec.forMilestone(SpecMilestone.IZAR).getConfig()));
   }
 }

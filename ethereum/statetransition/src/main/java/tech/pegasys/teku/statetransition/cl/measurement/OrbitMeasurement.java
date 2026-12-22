@@ -944,7 +944,7 @@ public final class OrbitMeasurement {
     }
 
     boolean isPq(final UInt64 slot) {
-      return spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ);
+      return spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR);
     }
 
     long slotStartNanos(final UInt64 slot) {

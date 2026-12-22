@@ -58,7 +58,7 @@ class PqBeaconApiTypesTest extends AbstractMigratedBeaconHandlerTest {
                 getResponseStringFromMetadata(
                     handler,
                     SC_OK,
-                    new BlockAndMetaData(block, SpecMilestone.PQ, false, true, false)))
+                    new BlockAndMetaData(block, SpecMilestone.IZAR, false, true, false)))
             .get("data")
             .get("header");
 

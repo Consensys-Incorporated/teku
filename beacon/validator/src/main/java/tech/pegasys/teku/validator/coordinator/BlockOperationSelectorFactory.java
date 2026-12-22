@@ -390,7 +390,7 @@ public class BlockOperationSelectorFactory {
    * PQ's attester slashings (validator.md, Attester slashings). Each keeps only the shared indices
    * that can still be slashed and that no slashing before it covers, split into slashings of at
    * most half of {@code MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK} indices, up to {@code
-   * MAX_ATTESTER_SLASHINGS_PQ} slashings and {@code MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK}
+   * MAX_ATTESTER_SLASHINGS_IZAR} slashings and {@code MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK}
    * signatures in all.
    */
   private SszList<AttesterSlashing> getAttesterSlashingsForPqBlock(
@@ -400,7 +400,7 @@ public class BlockOperationSelectorFactory {
     final SpecVersion specVersion = spec.atSlot(blockSlotState.getSlot());
     final AttestationUtilPq attestationUtil =
         AttestationUtilPq.required(specVersion.getAttestationUtil());
-    final int maxSlashings = specConfig.getMaxAttesterSlashingsPq();
+    final int maxSlashings = specConfig.getMaxAttesterSlashingsIzar();
     final int maxSignatures = specConfig.getMaxAttesterSlashingSignaturesPerBlock();
     final UInt64 epoch = spec.getCurrentEpoch(blockSlotState);
     final SszList<Validator> validators = blockSlotState.getValidators();

@@ -53,11 +53,11 @@ class WeakSubjectivityCalculatorPqTest {
                           .churnLimitQuotientGloas(UInt64.valueOf(32768))
                           .consolidationChurnLimitQuotient(UInt64.valueOf(65536))));
   private final SpecConfigPq config =
-      SpecConfigPq.required(spec.forMilestone(SpecMilestone.PQ).getConfig());
+      SpecConfigPq.required(spec.forMilestone(SpecMilestone.IZAR).getConfig());
   private final SchemaDefinitionsPq schemaDefinitions =
-      SchemaDefinitionsPq.required(spec.forMilestone(SpecMilestone.PQ).getSchemaDefinitions());
+      SchemaDefinitionsPq.required(spec.forMilestone(SpecMilestone.IZAR).getSchemaDefinitions());
   private final WeakSubjectivityCalculator calculator =
-      spec.forMilestone(SpecMilestone.PQ).weakSubjectivityCalculator();
+      spec.forMilestone(SpecMilestone.IZAR).weakSubjectivityCalculator();
 
   @Test
   void usesThePqCalculator() {

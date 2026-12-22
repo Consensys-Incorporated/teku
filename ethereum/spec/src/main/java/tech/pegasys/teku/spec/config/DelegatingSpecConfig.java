@@ -237,13 +237,13 @@ public class DelegatingSpecConfig implements SpecConfig {
   }
 
   @Override
-  public Bytes4 getPqForkVersion() {
-    return specConfig.getPqForkVersion();
+  public Bytes4 getIzarForkVersion() {
+    return specConfig.getIzarForkVersion();
   }
 
   @Override
-  public UInt64 getPqForkEpoch() {
-    return specConfig.getPqForkEpoch();
+  public UInt64 getIzarForkEpoch() {
+    return specConfig.getIzarForkEpoch();
   }
 
   @Override

@@ -35,8 +35,8 @@ class XmssValidatorIndexCacheTest {
   private final Spec spec = TestSpecFactory.createMinimalPq();
   private final BeaconStateSchemaPq schema =
       BeaconStateSchemaPq.create(
-          SpecConfigPq.required(spec.forMilestone(SpecMilestone.PQ).getConfig()),
-          spec.forMilestone(SpecMilestone.PQ).getSchemaDefinitions().getSchemaRegistry());
+          SpecConfigPq.required(spec.forMilestone(SpecMilestone.IZAR).getConfig()),
+          spec.forMilestone(SpecMilestone.IZAR).getSchemaDefinitions().getSchemaRegistry());
 
   @Test
   void findsAndCachesEveryScannedIndex() {

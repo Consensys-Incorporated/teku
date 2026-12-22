@@ -50,9 +50,9 @@ class BeaconBlockBodyPqTest {
 
   private final Spec spec = TestSpecFactory.createMinimalPq();
   private final SpecConfigPq config =
-      SpecConfigPq.required(spec.forMilestone(SpecMilestone.PQ).getConfig());
+      SpecConfigPq.required(spec.forMilestone(SpecMilestone.IZAR).getConfig());
   private final SchemaRegistry registry =
-      spec.forMilestone(SpecMilestone.PQ).getSchemaDefinitions().getSchemaRegistry();
+      spec.forMilestone(SpecMilestone.IZAR).getSchemaDefinitions().getSchemaRegistry();
   private final SignedExecutionPayloadBidSchema bidSchema =
       new SignedExecutionPayloadBidSchema(
           registry, "SignedExecutionPayloadBidPq", SszXmssSignatureSchema.INSTANCE);
@@ -109,9 +109,9 @@ class BeaconBlockBodyPqTest {
   @Test
   void holdsTheXmssSignedOperationsWithThePqLimits() {
     assertThat(schema.getAttestationsSchema().getMaxLength())
-        .isEqualTo(config.getMaxAttestationsPq());
+        .isEqualTo(config.getMaxAttestationsIzar());
     assertThat(schema.getAttesterSlashingsSchema().getMaxLength())
-        .isEqualTo(config.getMaxAttesterSlashingsPq());
+        .isEqualTo(config.getMaxAttesterSlashingsIzar());
     assertThat(schema.getProposerSlashingsSchema().getMaxLength())
         .isEqualTo(config.getMaxProposerSlashings());
     assertThat(schema.getSignedExecutionPayloadBidSchema().isXmssSigned()).isTrue();
@@ -180,7 +180,7 @@ class BeaconBlockBodyPqTest {
   @Test
   void specBuildsPqBodiesWithThePqBuilder() {
     assertThat(
-            spec.forMilestone(SpecMilestone.PQ)
+            spec.forMilestone(SpecMilestone.IZAR)
                 .getSchemaDefinitions()
                 .createBeaconBlockBodyBuilder())
         .isInstanceOf(BeaconBlockBodyBuilderPq.class);

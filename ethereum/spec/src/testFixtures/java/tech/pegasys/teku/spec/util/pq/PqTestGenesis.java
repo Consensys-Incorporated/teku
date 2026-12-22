@@ -80,7 +80,7 @@ public final class PqTestGenesis {
         SpecConfigElectra.required(config).getMinActivationBalance();
     final GenesisStateBuilderPq builder =
         new GenesisStateBuilderPq(spec)
-            .fork(new Fork(config.getHezeForkVersion(), config.getPqForkVersion(), GENESIS_EPOCH))
+            .fork(new Fork(config.getHezeForkVersion(), config.getIzarForkVersion(), GENESIS_EPOCH))
             .genesisTime(genesisTime)
             .executionBlockHash(EXECUTION_BLOCK_HASH)
             .gasLimit(GAS_LIMIT)

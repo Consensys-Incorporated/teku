@@ -109,12 +109,12 @@ class SpecVersionTest {
         actualVersion =
             SpecVersion.create(SpecMilestone.HEZE, minimalConfig, SchemaRegistryBuilder.create());
       }
-      case PQ -> {
+      case IZAR -> {
         expectedVersion =
             SpecVersion.createPq(
                 SpecConfigPq.required(minimalConfig), SchemaRegistryBuilder.create());
         actualVersion =
-            SpecVersion.create(SpecMilestone.PQ, minimalConfig, SchemaRegistryBuilder.create());
+            SpecVersion.create(SpecMilestone.IZAR, minimalConfig, SchemaRegistryBuilder.create());
       }
     }
 

@@ -21,8 +21,8 @@ import static tech.pegasys.teku.spec.SpecMilestone.DENEB;
 import static tech.pegasys.teku.spec.SpecMilestone.ELECTRA;
 import static tech.pegasys.teku.spec.SpecMilestone.FULU;
 import static tech.pegasys.teku.spec.SpecMilestone.GLOAS;
+import static tech.pegasys.teku.spec.SpecMilestone.IZAR;
 import static tech.pegasys.teku.spec.SpecMilestone.PHASE0;
-import static tech.pegasys.teku.spec.SpecMilestone.PQ;
 import static tech.pegasys.teku.spec.schemas.registry.BaseSchemaProvider.providerBuilder;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.AGGREGATE_AND_PROOF_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.AGGREGATION_BITS_SCHEMA;
@@ -391,7 +391,7 @@ public class SchemaRegistryBuilder {
     return providerBuilder(SINGLE_ATTESTATION_SCHEMA)
         .withCreator(ELECTRA, (_, _, _) -> new SingleAttestationSchema())
         .withCreator(
-            PQ,
+            IZAR,
             (_, _, schemaName) ->
                 new SingleAttestationSchema(schemaName, SszXmssSignatureSchema.INSTANCE))
         .build();
@@ -672,7 +672,7 @@ public class SchemaRegistryBuilder {
             (registry, specConfig, schemaName) ->
                 BeaconStateSchemaGloas.create(SpecConfigGloas.required(specConfig), registry))
         .withCreator(
-            PQ,
+            IZAR,
             (registry, specConfig, schemaName) ->
                 BeaconStateSchemaPq.create(SpecConfigPq.required(specConfig), registry))
         .build();
@@ -714,7 +714,7 @@ public class SchemaRegistryBuilder {
             (registry, specConfig, schemaName) ->
                 new SignedBeaconBlockSchema(registry.get(BEACON_BLOCK_SCHEMA), schemaName))
         .withCreator(
-            PQ,
+            IZAR,
             (registry, specConfig, schemaName) ->
                 new SignedBeaconBlockSchema(
                     registry.get(BEACON_BLOCK_SCHEMA),
@@ -733,7 +733,7 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, _, schemaName) -> new ExecutionRequestsSchemaGloas(registry, schemaName))
         .withCreator(
-            PQ, (registry, _, schemaName) -> new ExecutionRequestsSchemaPq(registry, schemaName))
+            IZAR, (registry, _, schemaName) -> new ExecutionRequestsSchemaPq(registry, schemaName))
         .build();
   }
 
@@ -839,7 +839,7 @@ public class SchemaRegistryBuilder {
                 BeaconBlockBodySchemaGloasImpl.create(
                     SpecConfigGloas.required(specConfig), schemaName, registry))
         .withCreator(
-            PQ,
+            IZAR,
             (registry, specConfig, schemaName) ->
                 new BeaconBlockBodySchemaPq(
                     schemaName,
@@ -1044,7 +1044,7 @@ public class SchemaRegistryBuilder {
             ELECTRA,
             (registry, specConfig, schemaName) -> new AttesterSlashingSchema(schemaName, registry))
         .withCreator(
-            PQ,
+            IZAR,
             (registry, specConfig, schemaName) ->
                 new AttesterSlashingSchema(schemaName, registry.get(INDEXED_ATTESTATION_SCHEMA)))
         .build();
@@ -1061,7 +1061,7 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, _, schemaName) -> new IndexedAttestationGloasSchema(schemaName, registry))
         .withCreator(
-            PQ,
+            IZAR,
             (registry, specConfig, schemaName) ->
                 new IndexedAttestationPqSchema(schemaName, registry, specConfig))
         .build();
@@ -1085,7 +1085,7 @@ public class SchemaRegistryBuilder {
                 new AttestationGloasSchema(registry, specConfig.getMaxCommitteesPerSlot())
                     .castTypeToAttestationSchema())
         .withCreator(
-            PQ,
+            IZAR,
             (registry, specConfig, _) ->
                 new AttestationPqSchema(registry, specConfig).castTypeToAttestationSchema())
         .build();
@@ -1298,7 +1298,7 @@ public class SchemaRegistryBuilder {
         .withCreator(
             FULU, (registry, specConfig, schemaName) -> new MetadataMessageSchemaFulu(specConfig))
         .withCreator(
-            PQ, (registry, specConfig, schemaName) -> new MetadataMessageSchemaPq(specConfig))
+            IZAR, (registry, specConfig, schemaName) -> new MetadataMessageSchemaPq(specConfig))
         .build();
   }
 
@@ -1351,7 +1351,7 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, specConfig, schemaName) -> new PayloadAttestationMessageSchema(registry))
         .withCreator(
-            PQ,
+            IZAR,
             (registry, specConfig, schemaName) ->
                 new PayloadAttestationMessageSchema(
                     registry, schemaName, SszXmssSignatureSchema.INSTANCE))
@@ -1380,7 +1380,7 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, specConfig, schemaName) -> new SignedExecutionPayloadBidSchema(registry))
         .withCreator(
-            PQ,
+            IZAR,
             (registry, specConfig, schemaName) ->
                 new SignedExecutionPayloadBidSchema(
                     registry, schemaName, SszXmssSignatureSchema.INSTANCE))
@@ -1399,7 +1399,7 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, specConfig, schemaName) -> new SignedProposerPreferencesSchema(registry))
         .withCreator(
-            PQ,
+            IZAR,
             (registry, specConfig, schemaName) ->
                 new SignedProposerPreferencesSchema(
                     registry, schemaName, SszXmssSignatureSchema.INSTANCE))
@@ -1412,7 +1412,7 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, specConfig, schemaName) -> new ExecutionPayloadEnvelopeSchema(registry))
         .withCreator(
-            PQ,
+            IZAR,
             (registry, specConfig, schemaName) ->
                 new ExecutionPayloadEnvelopeSchema(registry, schemaName))
         .build();
@@ -1425,7 +1425,7 @@ public class SchemaRegistryBuilder {
             (registry, specConfig, schemaName) ->
                 new BlindedExecutionPayloadEnvelopeSchema(registry))
         .withCreator(
-            PQ,
+            IZAR,
             (registry, specConfig, schemaName) ->
                 new BlindedExecutionPayloadEnvelopeSchema(registry, schemaName))
         .build();
@@ -1438,7 +1438,7 @@ public class SchemaRegistryBuilder {
             (registry, specConfig, schemaName) ->
                 new SignedExecutionPayloadEnvelopeSchema(registry))
         .withCreator(
-            PQ,
+            IZAR,
             (registry, specConfig, schemaName) ->
                 new SignedExecutionPayloadEnvelopeSchema(
                     registry, schemaName, SszXmssSignatureSchema.INSTANCE))
@@ -1452,7 +1452,7 @@ public class SchemaRegistryBuilder {
             (registry, specConfig, schemaName) ->
                 new SignedBlindedExecutionPayloadEnvelopeSchema(registry))
         .withCreator(
-            PQ,
+            IZAR,
             (registry, specConfig, schemaName) ->
                 new SignedBlindedExecutionPayloadEnvelopeSchema(
                     registry, schemaName, SszXmssSignatureSchema.INSTANCE))
@@ -1467,7 +1467,7 @@ public class SchemaRegistryBuilder {
                 new SignedExecutionPayloadEnvelopeContentsSchema(
                     SpecConfigFulu.required(specConfig), registry))
         .withCreator(
-            PQ,
+            IZAR,
             (registry, specConfig, schemaName) ->
                 new SignedExecutionPayloadEnvelopeContentsSchema(
                     SpecConfigFulu.required(specConfig), registry, schemaName))
@@ -1510,11 +1510,11 @@ public class SchemaRegistryBuilder {
             (registry, specConfig, schemaName) ->
                 new PayloadTimelinessCommitteeWindowSchema(SpecConfigGloas.required(specConfig)))
         .withCreator(
-            PQ,
+            IZAR,
             (registry, specConfig, schemaName) ->
                 new PayloadTimelinessCommitteeWindowSchema(
                     SpecConfigGloas.required(specConfig),
-                    SpecConfigPq.required(specConfig).getPtcSizePq()))
+                    SpecConfigPq.required(specConfig).getPtcSizeIzar()))
         .build();
   }
 

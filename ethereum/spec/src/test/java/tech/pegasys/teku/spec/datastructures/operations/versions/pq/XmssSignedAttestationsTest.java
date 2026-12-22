@@ -43,8 +43,8 @@ class XmssSignedAttestationsTest {
   private final Spec spec = TestSpecFactory.createMinimalPq();
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
   private final SchemaRegistry registry =
-      spec.forMilestone(SpecMilestone.PQ).getSchemaDefinitions().getSchemaRegistry();
-  private final SpecConfig config = spec.forMilestone(SpecMilestone.PQ).getConfig();
+      spec.forMilestone(SpecMilestone.IZAR).getSchemaDefinitions().getSchemaRegistry();
+  private final SpecConfig config = spec.forMilestone(SpecMilestone.IZAR).getConfig();
 
   private final AttestationPqSchema attestationSchema = new AttestationPqSchema(registry, config);
   private final IndexedAttestationPqSchema indexedSchema =

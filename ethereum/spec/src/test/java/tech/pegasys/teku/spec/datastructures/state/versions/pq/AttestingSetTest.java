@@ -28,7 +28,7 @@ class AttestingSetTest {
 
   private final SpecConfigPq config =
       SpecConfigPq.required(
-          TestSpecFactory.createMinimalPq().forMilestone(SpecMilestone.PQ).getConfig());
+          TestSpecFactory.createMinimalPq().forMilestone(SpecMilestone.IZAR).getConfig());
   private final AttestingSetSchema schema = new AttestingSetSchema(config);
 
   @Test
@@ -68,10 +68,10 @@ class AttestingSetTest {
   @Test
   void ptcWindowHoldsCommitteesOfThePqSize() {
     final PayloadTimelinessCommitteeWindowSchema window =
-        new PayloadTimelinessCommitteeWindowSchema(config, config.getPtcSizePq());
+        new PayloadTimelinessCommitteeWindowSchema(config, config.getPtcSizeIzar());
 
     assertThat(window.getPayloadTimelinessCommitteeSchema().getLength())
-        .isEqualTo(config.getPtcSizePq());
+        .isEqualTo(config.getPtcSizeIzar());
     assertThat(window.getLength())
         .isEqualTo((long) (2 + config.getMinSeedLookahead()) * config.getSlotsPerEpoch());
   }

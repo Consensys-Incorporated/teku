@@ -181,7 +181,7 @@ public class RewardCalculatorTest {
     final BlockAndMetaData blockAndMetaData =
         new BlockAndMetaData(
             new DataStructureUtil(pqSpec).randomSignedBeaconBlock(),
-            SpecMilestone.PQ,
+            SpecMilestone.IZAR,
             false,
             true,
             false);

@@ -291,7 +291,7 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
     final Spec spec = testDefinition.getSpec();
     // The test's fork, which a vector may schedule after the state's epoch
     final SpecMilestone milestone = testDefinition.getMilestone();
-    if (milestone == SpecMilestone.PHASE0 || milestone == SpecMilestone.PQ) {
+    if (milestone == SpecMilestone.PHASE0 || milestone == SpecMilestone.IZAR) {
       // Progressive balances not used in Phase0, nor in PQ, whose totals follow its attesting sets
       return true;
     }
@@ -383,7 +383,7 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
 
         // PQ's pool does not use this sorter: SingleAttestationPoolPq orders single attestations
         // by the flags they earn, as the PQ validator guide does
-        if (testDefinition.getMilestone() != SpecMilestone.PQ) {
+        if (testDefinition.getMilestone() != SpecMilestone.IZAR) {
           verifyRewardBasedAttestationSorter(
               testDefinition.getSpec(), preState, state, attestation);
         }

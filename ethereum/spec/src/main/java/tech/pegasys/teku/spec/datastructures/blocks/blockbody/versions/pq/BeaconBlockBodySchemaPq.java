@@ -106,13 +106,13 @@ public class BeaconBlockBodySchemaPq
         namedSchema(
             BlockBodyFields.ATTESTER_SLASHINGS,
             SszProgressiveListSchema.create(
-                attesterSlashingSchema, specConfig.getMaxAttesterSlashingsPq())),
+                attesterSlashingSchema, specConfig.getMaxAttesterSlashingsIzar())),
         namedSchema(
             BlockBodyFields.ATTESTATIONS,
             (SszSchema<SszList<Attestation>>)
                 (SszSchema<?>)
                     SszProgressiveListSchema.create(
-                        attestationSchema, specConfig.getMaxAttestationsPq())),
+                        attestationSchema, specConfig.getMaxAttestationsIzar())),
         namedSchema(BlockBodyFields.SIGNED_EXECUTION_PAYLOAD_BID, signedExecutionPayloadBidSchema),
         namedSchema(
             BlockBodyFields.PARENT_EXECUTION_REQUESTS,

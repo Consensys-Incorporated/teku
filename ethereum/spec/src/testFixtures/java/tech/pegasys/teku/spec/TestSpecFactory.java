@@ -52,7 +52,7 @@ public class TestSpecFactory {
       case FULU -> createMinimalFulu();
       case GLOAS -> createMinimalGloas();
       case HEZE -> createMinimalHeze();
-      case PQ -> createMinimalPq();
+      case IZAR -> createMinimalPq();
     };
   }
 
@@ -67,7 +67,7 @@ public class TestSpecFactory {
       case FULU -> createMainnetFulu();
       case GLOAS -> createMainnetGloas();
       case HEZE -> createMainnetHeze();
-      case PQ -> createMainnetPq();
+      case IZAR -> createMainnetPq();
     };
   }
 
@@ -172,18 +172,18 @@ public class TestSpecFactory {
   }
 
   public static Spec createMinimalPq(final Consumer<SpecConfigBuilder> configAdapter) {
-    return create(getPqSpecConfig(Eth2Network.MINIMAL, configAdapter), SpecMilestone.PQ);
+    return create(getPqSpecConfig(Eth2Network.MINIMAL, configAdapter), SpecMilestone.IZAR);
   }
 
   public static Spec createMainnetPq() {
-    return create(getPqSpecConfig(Eth2Network.MAINNET, __ -> {}), SpecMilestone.PQ);
+    return create(getPqSpecConfig(Eth2Network.MAINNET, __ -> {}), SpecMilestone.IZAR);
   }
 
   // Every earlier fork from genesis, PQ at the given epoch
-  public static Spec createMinimalWithPqForkEpoch(final UInt64 pqForkEpoch) {
+  public static Spec createMinimalWithIzarForkEpoch(final UInt64 izarForkEpoch) {
     return create(
-        getPqSpecConfig(Eth2Network.MINIMAL, builder -> builder.pqForkEpoch(pqForkEpoch)),
-        SpecMilestone.PQ);
+        getPqSpecConfig(Eth2Network.MINIMAL, builder -> builder.izarForkEpoch(izarForkEpoch)),
+        SpecMilestone.IZAR);
   }
 
   /**
@@ -430,8 +430,8 @@ public class TestSpecFactory {
     if (specMilestone.isGreaterThanOrEqualTo(SpecMilestone.HEZE)) {
       defaultModifier = defaultModifier.andThen(builder -> builder.hezeForkEpoch(UInt64.ZERO));
     }
-    if (specMilestone.isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
-      defaultModifier = defaultModifier.andThen(builder -> builder.pqForkEpoch(UInt64.ZERO));
+    if (specMilestone.isGreaterThanOrEqualTo(SpecMilestone.IZAR)) {
+      defaultModifier = defaultModifier.andThen(builder -> builder.izarForkEpoch(UInt64.ZERO));
     }
 
     return create(
@@ -812,7 +812,7 @@ public class TestSpecFactory {
                   .fuluForkEpoch(ZERO)
                   .gloasForkEpoch(ZERO)
                   .hezeForkEpoch(ZERO)
-                  .pqForkEpoch(ZERO);
+                  .izarForkEpoch(ZERO);
               configAdapter.accept(builder);
             });
     checkArgument(specConfigAndParent.specConfig().toVersionPq().isPresent());

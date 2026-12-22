@@ -349,7 +349,7 @@ public class ActiveEth2P2PNetwork extends DelegatingP2PNetwork<Eth2Peer> impleme
 
   @Override
   public void subscribeToSyncCommitteeSubnetId(final int subnetId) {
-    if (spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.PQ)) {
+    if (spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR)) {
       // PQ removes sync committees: no sync committee topics and no syncnets in the ENR
       LOG.debug("Ignoring a subscription to sync committee subnet {} on PQ", subnetId);
       return;

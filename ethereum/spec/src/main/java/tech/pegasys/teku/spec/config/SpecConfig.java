@@ -79,9 +79,9 @@ public interface SpecConfig extends NetworkingSpecConfig {
 
   UInt64 getHezeForkEpoch();
 
-  Bytes4 getPqForkVersion();
+  Bytes4 getIzarForkVersion();
 
-  UInt64 getPqForkEpoch();
+  UInt64 getIzarForkEpoch();
 
   // Config: Time parameters
   int getSecondsPerSlot();

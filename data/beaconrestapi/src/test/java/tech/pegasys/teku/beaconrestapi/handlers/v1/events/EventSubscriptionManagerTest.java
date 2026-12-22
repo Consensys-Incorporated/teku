@@ -841,7 +841,7 @@ public class EventSubscriptionManagerTest {
     final String events = outputStream.getString();
     assertThat(events)
         .contains("event: payload_attestation_message", "event: proposer_preferences");
-    assertThat(events.split("\"version\":\"pq\"", -1)).hasSize(3);
+    assertThat(events.split("\"version\":\"izar\"", -1)).hasSize(3);
     assertThat(events).doesNotContain("\"version\":\"gloas\"");
   }
 

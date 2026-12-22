@@ -36,13 +36,14 @@ class PqSpecTest {
   @Test
   void aConfigWithOnlyThePqEpochStartsAtPq() {
     final SpecConfigAndParent<? extends SpecConfig> config =
-        SpecConfigLoader.loadConfig("minimal", __ -> {}, Map.of("PQ_FORK_EPOCH", "0"));
+        SpecConfigLoader.loadConfig("minimal", __ -> {}, Map.of("IZAR_FORK_EPOCH", "0"));
     final Spec spec = SpecFactory.create(config);
 
-    assertThat(spec.getGenesisSpec().getMilestone()).isEqualTo(SpecMilestone.PQ);
-    assertThat(spec.getForkSchedule().getHighestSupportedMilestone()).isEqualTo(SpecMilestone.PQ);
-    assertThat(spec.getForkSchedule().getFork(SpecMilestone.PQ).getEpoch()).isEqualTo(UInt64.ZERO);
-    assertThat(spec.atEpoch(UInt64.valueOf(100)).getMilestone()).isEqualTo(SpecMilestone.PQ);
+    assertThat(spec.getGenesisSpec().getMilestone()).isEqualTo(SpecMilestone.IZAR);
+    assertThat(spec.getForkSchedule().getHighestSupportedMilestone()).isEqualTo(SpecMilestone.IZAR);
+    assertThat(spec.getForkSchedule().getFork(SpecMilestone.IZAR).getEpoch())
+        .isEqualTo(UInt64.ZERO);
+    assertThat(spec.atEpoch(UInt64.valueOf(100)).getMilestone()).isEqualTo(SpecMilestone.IZAR);
   }
 
   @Test
@@ -51,7 +52,7 @@ class PqSpecTest {
         SpecFactory.create(TestSpecFactory.createMinimalHeze().getSpecConfigAndParent());
 
     assertThat(spec.getForkSchedule().getHighestSupportedMilestone()).isEqualTo(SpecMilestone.HEZE);
-    assertThat(spec.forMilestone(SpecMilestone.PQ)).isNull();
+    assertThat(spec.forMilestone(SpecMilestone.IZAR)).isNull();
   }
 
   @Test
@@ -60,11 +61,11 @@ class PqSpecTest {
         new Spec[] {
           TestSpecFactory.createMinimalPq(),
           TestSpecFactory.createMainnetPq(),
-          TestSpecFactory.createMinimal(SpecMilestone.PQ),
-          TestSpecFactory.createMainnet(SpecMilestone.PQ),
-          TestSpecFactory.create(SpecMilestone.PQ, Eth2Network.MINIMAL)
+          TestSpecFactory.createMinimal(SpecMilestone.IZAR),
+          TestSpecFactory.createMainnet(SpecMilestone.IZAR),
+          TestSpecFactory.create(SpecMilestone.IZAR, Eth2Network.MINIMAL)
         }) {
-      assertThat(spec.getGenesisSpec().getMilestone()).isEqualTo(SpecMilestone.PQ);
+      assertThat(spec.getGenesisSpec().getMilestone()).isEqualTo(SpecMilestone.IZAR);
     }
   }
 
@@ -85,14 +86,14 @@ class PqSpecTest {
 
   @Test
   void pqStartsAtGenesisOnly() {
-    final Spec spec = TestSpecFactory.createMinimalWithPqForkEpoch(UInt64.ONE);
+    final Spec spec = TestSpecFactory.createMinimalWithIzarForkEpoch(UInt64.ONE);
     assertThat(spec.getGenesisSpec().getMilestone()).isEqualTo(SpecMilestone.HEZE);
     final BeaconState hezeState =
         new DataStructureUtil(spec).randomBeaconState(spec.computeStartSlotAtEpoch(UInt64.ONE));
 
     assertThatThrownBy(
             () ->
-                spec.forMilestone(SpecMilestone.PQ)
+                spec.forMilestone(SpecMilestone.IZAR)
                     .getStateUpgrade()
                     .orElseThrow()
                     .upgrade(hezeState))

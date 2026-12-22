@@ -122,7 +122,7 @@ public class ForkAwareTimeBasedEventAdapter implements BeaconChainEventAdapter {
     switch (currentMilestone) {
       case PHASE0 -> activatePhase0();
       case ALTAIR, BELLATRIX, CAPELLA, DENEB, ELECTRA, FULU -> activateAltair();
-      case GLOAS, HEZE, PQ -> activateGloas();
+      case GLOAS, HEZE, IZAR -> activateGloas();
     }
   }
 

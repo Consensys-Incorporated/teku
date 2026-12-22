@@ -120,7 +120,7 @@ public class GetLightClientUpdatesByRangeTest
   @EnumSource(
       value = SpecMilestone.class,
       mode = EnumSource.Mode.EXCLUDE,
-      names = {"PHASE0", "PQ"})
+      names = {"PHASE0", "IZAR"})
   void shouldSerializeForEveryMilestoneWithItsOwnSchema(final SpecMilestone milestone)
       throws Exception {
     setSpec(TestSpecFactory.createMinimal(milestone));
