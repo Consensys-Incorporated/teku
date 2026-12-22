@@ -457,10 +457,10 @@ public final class TreeDiffCodec {
   /** Reads the delta section, decompressing each entry straight from the payload. */
   private static List<DeltaEntry> readDeltas(final ByteBuffer in) {
     final int count = readCount(in);
-    if (count == 0) {
-      return List.of();
-    }
     final List<DeltaEntry> deltas = new ArrayList<>(count);
+    if (count == 0) {
+      return deltas;
+    }
     // Its scratch space takes ~150 KB, so one serves every entry
     final ZstdJavaDecompressor decompressor = new ZstdJavaDecompressor();
     for (int i = 0; i < count; i++) {
