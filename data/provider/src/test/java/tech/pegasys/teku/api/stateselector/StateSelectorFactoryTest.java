@@ -116,13 +116,30 @@ public class StateSelectorFactoryTest {
         data.randomSignedBlockAndState(state.getSlot().plus(3), blockRoot);
     final ChainHead chainHead = ChainHead.create(head);
     when(client.getChainHead()).thenReturn(Optional.of(chainHead));
-    when(client.isCanonicalBlock(state.getSlot(), blockRoot, chainHead.getRoot())).thenReturn(true);
+    when(client.isCanonicalBlock(state.getSlot(), blockRoot, chainHead.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(true));
     when(client.getStateByStateRoot(state.hashTreeRoot()))
         .thenReturn(SafeFuture.completedFuture(Optional.of(state)));
     Optional<StateAndMetaData> result =
         safeJoin(factory.stateRootSelector(state.hashTreeRoot()).getState());
     assertThat(result).contains(withMetaData(state, false));
     verify(client).getStateByStateRoot(state.hashTreeRoot());
+  }
+
+  @Test
+  public void blockRootSelector_shouldNotBeFinalizedWhenNonCanonicalAtFinalizedSlot() {
+    final Bytes32 blockRoot = BeaconBlockHeader.fromState(state).getRoot();
+    final ChainHead chainHead =
+        ChainHead.create(data.randomSignedBlockAndState(state.getSlot().plus(3)));
+    when(client.getChainHead()).thenReturn(Optional.of(chainHead));
+    when(client.isFinalized(state.getSlot())).thenReturn(true);
+    when(client.isCanonicalBlock(state.getSlot(), blockRoot, chainHead.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(false));
+    when(client.getStateByBlockRoot(blockRoot))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(state)));
+
+    assertThat(safeJoin(factory.blockRootSelector(blockRoot).getState()))
+        .contains(new StateAndMetaData(state, milestone, false, false, false));
   }
 
   @Test

@@ -127,6 +127,13 @@ public class BlockGossipValidator {
     }
 
     /*
+     * [REJECT] The block contains no attester slashing, from Gloas until Izar (EIP-8560)
+     */
+    if (attesterSlashingRejection.rejectsBlock(spec, block)) {
+      return completedFuture(reject(AttesterSlashingRejection.BLOCK_REJECTED));
+    }
+
+    /*
      * [IGNORE] The block is not from a future slot (with a MAXIMUM_GOSSIP_CLOCK_DISPARITY allowance)
      * -- i.e. validate that signed_beacon_block.message.slot <= current_slot
      * (a client MAY queue future blocks for processing at the appropriate slot).
@@ -139,13 +146,6 @@ public class BlockGossipValidator {
     if (gossipValidationHelper.isBlockAvailable(block.getRoot())) {
       LOG.trace("Block is already imported.");
       return completedFuture(InternalValidationResult.IGNORE);
-    }
-
-    /*
-     * [REJECT] The block contains no attester slashing, from Gloas until Izar (EIP-8560)
-     */
-    if (attesterSlashingRejection.rejectsBlock(spec, block)) {
-      return completedFuture(reject(AttesterSlashingRejection.BLOCK_REJECTED));
     }
 
     /*

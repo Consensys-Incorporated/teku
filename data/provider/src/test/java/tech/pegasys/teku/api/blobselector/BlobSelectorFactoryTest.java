@@ -93,7 +93,7 @@ public class BlobSelectorFactoryTest {
                 .kzgCommitmentToVersionedHash(
                     beaconBlockBody.getBlobKzgCommitments().get(0).getKZGCommitment())
                 .get());
-    when(client.isCanonicalBlock(any(), any(), any())).thenReturn(true);
+    when(client.isCanonicalBlock(any(), any(), any())).thenReturn(SafeFuture.completedFuture(true));
     when(client.isOptimisticBlock(any())).thenReturn(false);
     when(client.isFinalized(any())).thenReturn(true);
   }
@@ -349,6 +349,33 @@ public class BlobSelectorFactoryTest {
     assertThatSafeFuture(result)
         .isCompletedExceptionallyWith(BlobsNotAvailableException.class)
         .hasMessageContaining(versionedHash(blockWithBlobs, 1).toHexString());
+  }
+
+  @Test
+  public void shouldReconstructNonCanonicalBlobsForNonCanonicalBlockAtFinalizedSlot() {
+    final Spec fuluSpec = TestSpecFactory.createMinimalFulu();
+    final DataStructureUtil fuluDataStructureUtil = new DataStructureUtil(fuluSpec);
+    final SignedBeaconBlock blockWithBlobs =
+        fuluDataStructureUtil.randomSignedBeaconBlockWithCommitments(1);
+    final List<Blob> nonCanonicalBlobs =
+        fuluDataStructureUtil.randomBlobs(1, blockWithBlobs.getSlot());
+    final BlobSelectorFactory blobSelectorFactory =
+        new BlobSelectorFactory(fuluSpec, client, blobReconstructionProvider);
+    mockBlockByRoot(blockWithBlobs);
+    when(client.isCanonicalBlock(any(), any(), any()))
+        .thenReturn(SafeFuture.completedFuture(false));
+    when(blobReconstructionProvider.reconstructBlobs(
+            eq(blockWithBlobs.getSlotAndBlockRoot()), anyList(), eq(false)))
+        .thenReturn(SafeFuture.completedFuture(nonCanonicalBlobs));
+
+    final BlobsAndMetaData result =
+        safeJoin(
+                blobSelectorFactory.blockRootSelector(blockWithBlobs.getRoot()).getBlobs(List.of()))
+            .orElseThrow();
+
+    assertThat(result.getData()).isEqualTo(nonCanonicalBlobs);
+    assertThat(result.isCanonical()).isFalse();
+    assertThat(result.isFinalized()).isFalse();
   }
 
   @Test

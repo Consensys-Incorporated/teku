@@ -394,6 +394,36 @@ class CombinedChainDataClientTest {
   }
 
   @Test
+  void getsNonCanonicalDataColumnSidecarsWhenBlockHasNoCanonicalOnes() {
+    final SlotAndBlockRoot block =
+        new SlotAndBlockRoot(UInt64.valueOf(42), dataStructureUtil.randomBytes32());
+    final DataColumnSlotAndIdentifier requestedIdentifier =
+        new DataColumnSlotAndIdentifier(block.getSlot(), block.getBlockRoot(), UInt64.ZERO);
+    final DataColumnSlotAndIdentifier otherIndexIdentifier =
+        new DataColumnSlotAndIdentifier(block.getSlot(), block.getBlockRoot(), UInt64.ONE);
+    final DataColumnSlotAndIdentifier otherBlockIdentifier =
+        new DataColumnSlotAndIdentifier(
+            block.getSlot(), dataStructureUtil.randomBytes32(), UInt64.ZERO);
+    final DataColumnSlotAndIdentifier otherNonCanonicalIdentifier =
+        new DataColumnSlotAndIdentifier(
+            block.getSlot(), dataStructureUtil.randomBytes32(), UInt64.ZERO);
+    final DataColumnSidecar sidecar = mock(DataColumnSidecar.class);
+    when(historicalChainData.getDataColumnIdentifiers(block.getSlot()))
+        .thenReturn(SafeFuture.completedFuture(List.of(otherBlockIdentifier)));
+    when(historicalChainData.getSidecars(List.of()))
+        .thenReturn(SafeFuture.completedFuture(List.of()));
+    when(historicalChainData.getNonCanonicalDataColumnIdentifiers(block.getSlot()))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                List.of(requestedIdentifier, otherIndexIdentifier, otherNonCanonicalIdentifier)));
+    when(historicalChainData.getNonCanonicalSidecar(requestedIdentifier))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(sidecar)));
+
+    assertThat(client.getDataColumnSidecars(block, List.of(UInt64.ZERO)))
+        .isCompletedWithValue(List.of(sidecar));
+  }
+
+  @Test
   void getDataColumnSidecarProofs_returnsStoredProofs() {
     final UInt64 slot = UInt64.valueOf(42);
     final List<List<KZGProof>> proofs =
@@ -455,6 +485,45 @@ class CombinedChainDataClientTest {
     assertThat(result).hasValue(block.getSlot());
     verify(historicalChainData, never()).getFinalizedSlotByBlockRoot(any());
     verify(historicalChainData, never()).getNonCanonicalBlockByRoot(any());
+  }
+
+  @Test
+  void isCanonicalBlock_shouldBeTrueForFinalizedBlockNotYetIndexedInStorage() {
+    final UInt64 slot = spec.computeStartSlotAtEpoch(UInt64.ONE);
+    final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 headRoot = dataStructureUtil.randomBytes32();
+    when(recentChainData.getFinalizedEpoch()).thenReturn(UInt64.ONE);
+    when(forkChoiceStrategy.getAncestor(headRoot, slot)).thenReturn(Optional.of(blockRoot));
+    when(historicalChainData.getFinalizedSlotByBlockRoot(blockRoot))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+
+    assertThat(client.isCanonicalBlock(slot, blockRoot, headRoot)).isCompletedWithValue(true);
+  }
+
+  @Test
+  void isCanonicalBlock_shouldNotWalkForkChoiceForFinalizedBlockIndexedInStorage() {
+    final UInt64 slot = spec.computeStartSlotAtEpoch(UInt64.ONE);
+    final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 headRoot = dataStructureUtil.randomBytes32();
+    when(recentChainData.getFinalizedEpoch()).thenReturn(UInt64.ONE);
+    when(historicalChainData.getFinalizedSlotByBlockRoot(blockRoot))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(slot)));
+
+    assertThat(client.isCanonicalBlock(slot, blockRoot, headRoot)).isCompletedWithValue(true);
+    verify(forkChoiceStrategy, never()).getAncestor(any(), any());
+  }
+
+  @Test
+  void isCanonicalBlock_shouldBeFalseForNonCanonicalBlockAtFinalizedSlot() {
+    final UInt64 slot = spec.computeStartSlotAtEpoch(UInt64.ONE);
+    final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 headRoot = dataStructureUtil.randomBytes32();
+    when(recentChainData.getFinalizedEpoch()).thenReturn(UInt64.ONE);
+    when(forkChoiceStrategy.getAncestor(headRoot, slot)).thenReturn(Optional.empty());
+    when(historicalChainData.getFinalizedSlotByBlockRoot(blockRoot))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+
+    assertThat(client.isCanonicalBlock(slot, blockRoot, headRoot)).isCompletedWithValue(false);
   }
 
   @Test

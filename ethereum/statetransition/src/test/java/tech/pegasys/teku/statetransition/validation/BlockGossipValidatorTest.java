@@ -136,6 +136,35 @@ public class BlockGossipValidatorTest {
   }
 
   @TestTemplate
+  void shouldRejectBlockWithAttesterSlashingBeforeFutureSlotAndParentChecks(
+      final SpecContext specContext) {
+    specContext.assumeGloasActive();
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    final SignedBeaconBlock block =
+        storageSystem
+            .chainBuilder()
+            .generateBlockAtSlot(
+                nextSlot,
+                BlockOptions.create()
+                    .setSkipStateTransition(true)
+                    .addAttesterSlashing(
+                        specContext.getDataStructureUtil().randomAttesterSlashingAtSlot(nextSlot)))
+            .getBlock();
+    final SignedBeaconBlock blockWithUnknownParent =
+        SignedBeaconBlock.create(
+            spec, createBlockWithUnknownParent(block, Optional.empty()), block.getSignature());
+    final InternalValidationResult expectedResult =
+        InternalValidationResult.reject(AttesterSlashingRejection.BLOCK_REJECTED);
+
+    // the current slot has not advanced, so the block is from the future
+    assertThat(blockGossipValidator.validate(block, true)).isCompletedWithValue(expectedResult);
+
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+    assertThat(blockGossipValidator.validate(blockWithUnknownParent, true))
+        .isCompletedWithValue(expectedResult);
+  }
+
+  @TestTemplate
   void shouldIgnoreAlreadyImportedBlock() {
     final SignedBeaconBlock block = storageSystem.chainUpdater().advanceChain().getBlock();
 
