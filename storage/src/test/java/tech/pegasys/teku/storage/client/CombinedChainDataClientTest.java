@@ -286,6 +286,22 @@ class CombinedChainDataClientTest {
   }
 
   @Test
+  void getSignedBlockAndStateInEffectAtSlot_shouldUseStoreWhenBlockIsAfterLatestFinalizedBlock() {
+    final SignedBlockAndState blockAndState = dataStructureUtil.randomSignedBlockAndState(5);
+    final UInt64 slot = blockAndState.getSlot().plus(2);
+    // The database has recorded a finalization that the store has not caught up with yet
+    givenBlockInEffectFromFinalizedStorage(
+        slot, blockAndState.getBlock(), blockAndState.getSlot().minus(1));
+    when(store.retrieveBlockState(blockAndState.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(blockAndState.getState())));
+
+    assertThat(client.getSignedBlockAndStateInEffectAtSlot(slot))
+        .isCompletedWithValue(Optional.of(blockAndState));
+    verify(store).retrieveBlockState(blockAndState.getRoot());
+    verify(historicalChainData, never()).getLatestFinalizedStateAtSlot(any());
+  }
+
+  @Test
   void getSignedBlockAndStateInEffectAtSlot_shouldUseStoreForRecentBlock() {
     final SignedBlockAndState blockAndState = dataStructureUtil.randomSignedBlockAndState(5);
     final UInt64 slot = blockAndState.getSlot().plus(2);

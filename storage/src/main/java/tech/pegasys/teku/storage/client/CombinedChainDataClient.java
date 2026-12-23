@@ -184,17 +184,8 @@ public class CombinedChainDataClient {
   }
 
   public SafeFuture<Optional<SignedBeaconBlock>> getBlockInEffectAtSlot(final UInt64 slot) {
-    if (!isChainDataFullyAvailable()) {
-      return BLOCK_NOT_AVAILABLE;
-    }
-
-    // Try to pull root from recent data
-    final Optional<Bytes32> recentRoot = recentChainData.getBlockRootInEffectBySlot(slot);
-    if (recentRoot.isPresent()) {
-      return getBlockByBlockRoot(recentRoot.get());
-    }
-
-    return historicalChainData.getLatestFinalizedBlockAtSlot(slot);
+    return lookUpBlockInEffectAtSlot(slot)
+        .thenApply(maybeBlockInEffect -> maybeBlockInEffect.map(BlockInEffect::block));
   }
 
   public SafeFuture<Optional<SignedBeaconBlock>> getFinalizedBlockAtSlotExact(final UInt64 slot) {
@@ -214,6 +205,19 @@ public class CombinedChainDataClient {
 
   public SafeFuture<Optional<SignedBlockAndState>> getSignedBlockAndStateInEffectAtSlot(
       final UInt64 slot) {
+    return lookUpBlockInEffectAtSlot(slot)
+        .thenCompose(
+            maybeBlockInEffect ->
+                maybeBlockInEffect
+                    .map(
+                        blockInEffect ->
+                            blockInEffect.fromFinalizedStorage()
+                                ? getStateForFinalizedBlock(blockInEffect.block())
+                                : getStateForBlock(blockInEffect.block()))
+                    .orElseGet(() -> SafeFuture.completedFuture(Optional.empty())));
+  }
+
+  private SafeFuture<Optional<BlockInEffect>> lookUpBlockInEffectAtSlot(final UInt64 slot) {
     if (!isChainDataFullyAvailable()) {
       return SafeFuture.completedFuture(Optional.empty());
     }
@@ -222,21 +226,15 @@ public class CombinedChainDataClient {
     final Optional<Bytes32> recentRoot = recentChainData.getBlockRootInEffectBySlot(slot);
     if (recentRoot.isPresent()) {
       return getBlockByBlockRoot(recentRoot.get())
-          .thenCompose(
-              maybeBlock ->
-                  maybeBlock
-                      .map(this::getStateForBlock)
-                      .orElseGet(() -> SafeFuture.completedFuture(Optional.empty())));
+          .thenApply(maybeBlock -> maybeBlock.map(block -> new BlockInEffect(block, false)));
     }
 
     return historicalChainData
         .getLatestFinalizedBlockAtSlot(slot)
-        .thenCompose(
-            maybeBlock ->
-                maybeBlock
-                    .map(this::getStateForFinalizedBlock)
-                    .orElseGet(() -> SafeFuture.completedFuture(Optional.empty())));
+        .thenApply(maybeBlock -> maybeBlock.map(block -> new BlockInEffect(block, true)));
   }
+
+  private record BlockInEffect(SignedBeaconBlock block, boolean fromFinalizedStorage) {}
 
   /**
    * Returns the fork choice node on the canonical chain that is in effect at {@code slot},
