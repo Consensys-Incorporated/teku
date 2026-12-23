@@ -1157,9 +1157,9 @@ class KvStoreDatabaseTest {
           .isInstanceOfSatisfying(
               DatabaseStorageException.class, e -> assertThat(e.isUnrecoverable()).isTrue())
           .hasMessage(
-              "State diff storage was left half pruned by an interrupted prune-state-diffs. Stop"
-                  + " the node and run `teku debug-tools db prune-state-diffs --data-path=<data"
-                  + " path> --network=<network>` until it completes, then start again.");
+              "State diff pruning was interrupted. Run `teku debug-tools db prune-state-diffs"
+                  + " --data-path=<data path> --network=<network>` to complete it before starting"
+                  + " the node.");
       // Refused before anything is written: an archive start puts no index entry
       assertThat(fixture.dao().getEarliestStateDiffFinalizedNode()).isEmpty();
       assertThat(fixture.dao().isStateDiffDraining()).isTrue();
@@ -1204,7 +1204,8 @@ class KvStoreDatabaseTest {
                 DatabaseStorageException.class, e -> assertThat(e.isUnrecoverable()).isTrue())
             .hasMessageContaining("(from slot 0)")
             .hasMessageContaining(mode + " mode")
-            .hasMessageContaining("debug-tools db prune-state-diffs");
+            .hasMessageContaining("debug-tools db prune-state-diffs")
+            .hasMessageEndingWith("or keep running with --data-storage-mode=archive.");
         fixture.assertClosedByRefusedOpen();
         fixture.reopenAfterRefusedOpen();
       }

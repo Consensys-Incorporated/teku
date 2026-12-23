@@ -1054,6 +1054,11 @@ public class KvStoreDatabase implements Database {
     return hotStateStorage.pruneNodes(this::hotUpdater, progress);
   }
 
+  @Override
+  public boolean isStateDiffPruningIncomplete() {
+    return dao.isStateDiffDraining();
+  }
+
   /** The state of the finalized checkpoint block. */
   private Optional<BeaconState> getLatestFinalizedState() {
     return hotStateStorage.getLatestFinalizedState();
@@ -1293,7 +1298,7 @@ public class KvStoreDatabase implements Database {
   @Override
   @MustBeClosed
   public Stream<UInt64> streamFinalizedStateSlots(final UInt64 startSlot, final UInt64 endSlot) {
-    return dao.streamFinalizedStateSlots(startSlot, endSlot);
+    return hotStateStorage.streamFinalizedStateSlots(startSlot, endSlot);
   }
 
   @Override
@@ -2423,6 +2428,8 @@ public class KvStoreDatabase implements Database {
     // Carried across transactions: a recorder only writes state roots when it accepts a state, so
     // the next transaction has to resume from the last recorded slot, not from the last block.
     UInt64 recordedSlot = baseBlock.getSlot();
+    // The latest block whose stored state was left out as not due since a state was last accepted
+    Optional<Bytes32> leftOutStateRoot = Optional.empty();
     while (i < finalizedRoots.size()) {
       final int start = i;
       try (final FinalizedUpdater updater = finalizedUpdater()) {
@@ -2444,13 +2451,25 @@ public class KvStoreDatabase implements Database {
               !hotStateStorage.holdsFinalizedStates()
                   || i == finalizedRoots.size() - 1
                   || maybeBlockSlot.map(recorder::isStateDue).orElse(true);
-          Optional.ofNullable(finalizedStates.get(blockRoot))
-              .or(() -> readStoredState ? readStoredFinalizedState(blockRoot) : Optional.empty())
-              .ifPresent(
-                  state -> {
-                    hotStateStorage.addFinalizedState(updater, blockRoot, state);
-                    recorder.acceptNextState(state);
-                  });
+          final Optional<BeaconState> maybeState =
+              Optional.ofNullable(finalizedStates.get(blockRoot))
+                  .or(
+                      () ->
+                          readStoredState ? readStoredFinalizedState(blockRoot) : Optional.empty());
+          if (maybeState.isPresent()) {
+            final BeaconState state = maybeState.get();
+            if (leftOutStateRoot.isPresent()
+                && recorder.isStateBeyondRecordedRoots(state.getSlot())) {
+              // The slots without blocks since the state left out outran its margin: that state
+              // still holds the roots this one lost
+              readStoredFinalizedState(leftOutStateRoot.get()).ifPresent(recorder::acceptNextState);
+            }
+            hotStateStorage.addFinalizedState(updater, blockRoot, state);
+            recorder.acceptNextState(state);
+            leftOutStateRoot = Optional.empty();
+          } else if (!readStoredState) {
+            leftOutStateRoot = Optional.of(blockRoot);
+          }
 
           i++;
         }
