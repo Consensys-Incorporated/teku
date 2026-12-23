@@ -13,7 +13,6 @@
 
 package tech.pegasys.teku.spec.datastructures.execution.versions.heze;
 
-import static com.google.common.base.Preconditions.checkArgument;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.heze.ExecutionRequestsFieldsHeze.BUILDER_DEPOSITS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.heze.ExecutionRequestsFieldsHeze.BUILDER_EXITS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.heze.ExecutionRequestsFieldsHeze.BUILDER_PQ_REGISTRATIONS;
@@ -57,14 +56,6 @@ public class ExecutionRequestsSchemaHeze
     implements ExecutionRequestsSchema<ExecutionRequestsHeze> {
 
   private static final boolean[] ACTIVE_FIELDS = ProgressiveSchemaUtils.allActive(7);
-
-  public static ExecutionRequestsSchemaHeze required(final ExecutionRequestsSchema<?> schema) {
-    checkArgument(
-        schema instanceof ExecutionRequestsSchemaHeze,
-        "Expected a ExecutionRequestsSchemaHeze but was %s",
-        schema.getClass());
-    return (ExecutionRequestsSchemaHeze) schema;
-  }
 
   @SuppressWarnings("unchecked")
   public ExecutionRequestsSchemaHeze(
