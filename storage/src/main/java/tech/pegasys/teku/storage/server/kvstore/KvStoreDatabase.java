@@ -1054,6 +1054,11 @@ public class KvStoreDatabase implements Database {
     return hotStateStorage.pruneNodes(this::hotUpdater, progress);
   }
 
+  @Override
+  public boolean isStateDiffPruningIncomplete() {
+    return dao.isStateDiffDraining();
+  }
+
   /** The state of the finalized checkpoint block. */
   private Optional<BeaconState> getLatestFinalizedState() {
     return hotStateStorage.getLatestFinalizedState();

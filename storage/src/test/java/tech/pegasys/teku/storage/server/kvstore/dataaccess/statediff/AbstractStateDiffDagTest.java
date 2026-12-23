@@ -465,7 +465,7 @@ abstract class AbstractStateDiffDagTest {
   }
 
   /** Removes one value of the node of {@code root} from the store, leaving the other two. */
-  void deleteRaw(final KvStoreColumn<Bytes32, Bytes> column, final Bytes32 root) {
+  void deleteRaw(final KvStoreColumn<Bytes32, ?> column, final Bytes32 root) {
     try (final KvStoreTransaction transaction = db.startTransaction()) {
       transaction.delete(column, root);
       transaction.commit();

@@ -138,22 +138,26 @@ public interface Database extends AutoCloseable {
    * reconstruction chains of the finalized anchor and of the hot nodes), with the supernodes only
    * they referenced, then every entry of the slot index that makes those modes refuse the database.
    * It is how a database leaves archive mode. It first rebuilds the finalized anchor's state and
-   * checks every node it is to delete, then works behind the draining marker, which refuses a node
-   * start until a run has completed. Offline only, on the database of a stopped node: it reads
-   * every node and is not ordered with storage updates, and only {@code debug-tools db
-   * prune-state-diffs} calls it. Running it again finishes an interrupted run.
+   * checks every node and supernode count it is to change, then works behind the draining marker,
+   * which refuses a node start until a run has completed. Offline only, on the database of a
+   * stopped node: it reads every node and is not ordered with storage updates, and only {@code
+   * debug-tools db prune-state-diffs} calls it. Running it again finishes an interrupted run.
    *
    * @param progress told the running totals as nodes and index entries are deleted
    * @return the totals
    * @throws IllegalStateException when state diff storage is not active
-   * @throws DatabaseStorageException when the finalized anchor's state cannot be rebuilt; nothing
-   *     is written in that case
-   * @throws DatabaseInconsistencyException when a node to delete is found damaged, before this run
-   *     writes anything, or when a supernode count is: the batches committed before then stay and
-   *     the draining marker stays set. Running again stops at the same place. The message names
-   *     what is damaged and says what the operator does next
+   * @throws DatabaseInconsistencyException when the finalized anchor's state cannot be rebuilt, or
+   *     a node to delete or a supernode count is found damaged, before this run writes anything.
+   *     Running again stops at the same place. The message names what is damaged and says whether a
+   *     node can start and what the operator does next
    */
   StateDiffPruneReport pruneStateDiffs(Consumer<StateDiffPruneReport> progress);
+
+  /**
+   * Whether {@link #pruneStateDiffs} has started writing and not completed: no node starts on the
+   * database until a run has.
+   */
+  boolean isStateDiffPruningIncomplete();
 
   WeakSubjectivityState getWeakSubjectivityState();
 

@@ -747,14 +747,10 @@ class StateDiffHotStateStorage implements HotStateStorage {
    * <p>The DAG's drain ({@link StateDiffDag#drain}), with the finalized checkpoint's root and the
    * roots of the stored hot block index. It rebuilds the anchor's state before it writes anything.
    *
-   * @throws DatabaseStorageException unrecoverable, naming {@code verify-state-diffs}, when the
-   *     anchor's state cannot be rebuilt; nothing is written in that case
-   * @throws DatabaseInconsistencyException when the stored nodes or supernode counts are found
-   *     damaged. A node to delete that fails the delete rule is found before anything is written.
-   *     Damaged counts are found by the batch that changes them, which commits nothing, while the
-   *     batches before it stay committed and the draining marker stays set. The message is the
-   *     failed check's, followed by whether a node can start and what the operator does next; the
-   *     failed check is its cause
+   * @throws DatabaseInconsistencyException when the anchor's state cannot be rebuilt, or the stored
+   *     nodes or supernode counts are found damaged; this run writes nothing in that case. The
+   *     message is the failed check's, followed by whether a node can start and what the operator
+   *     does next; the failed check is its cause
    */
   @Override
   public StateDiffPruneReport pruneNodes(
@@ -766,14 +762,10 @@ class StateDiffHotStateStorage implements HotStateStorage {
     try {
       return dag.drain(dao, hotUpdaters, anchorRoot, storedHotRoots(), progress);
     } catch (final StateDiffVerificationException e) {
-      throw DatabaseStorageException.unrecoverable(
-          "Cannot prune state diff storage: "
-              + e.getMessage()
-              + ". Nothing was written. Run `teku debug-tools db verify-state-diffs"
-              + " --data-path=<data path> --network=<network>` to inspect.",
-          e);
+      throw new DatabaseInconsistencyException(
+          drainFailureMessage("Cannot prune state diff storage: " + e.getMessage(), false), e);
     } catch (final DatabaseInconsistencyException e) {
-      throw new DatabaseInconsistencyException(drainFailureMessage(e.getMessage()), e);
+      throw new DatabaseInconsistencyException(drainFailureMessage(e.getMessage(), true), e);
     }
   }
 
@@ -781,12 +773,14 @@ class StateDiffHotStateStorage implements HotStateStorage {
    * The message of a drain stopped by {@code failure}. The draining marker is the first write of a
    * run: without it nothing was written, and with it, set by this run or an earlier one, no node
    * starts.
+   *
+   * @param anchorRebuilt whether the anchor's state was rebuilt: a node start loads it too
    */
-  private String drainFailureMessage(final String failure) {
+  private String drainFailureMessage(final String failure, final boolean anchorRebuilt) {
     final String outcome;
     if (dao.isStateDiffDraining()) {
       outcome = "Pruning is incomplete: no node can start on this database.";
-    } else if (storesFinalizedStates) {
+    } else if (storesFinalizedStates && anchorRebuilt) {
       outcome = "Nothing was written: a node still starts with --data-storage-mode=archive.";
     } else {
       outcome = "Nothing was written.";

@@ -23,6 +23,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.storage.api.StorageUpdate;
+import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
 import tech.pegasys.teku.storage.server.DatabaseStorageException;
 import tech.pegasys.teku.storage.server.StateDiffPruneReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
@@ -135,8 +136,8 @@ interface HotStateStorage {
    *
    * @param progress told the running totals as nodes and index entries are deleted
    * @throws IllegalStateException when state diff storage is not active
-   * @throws DatabaseStorageException unrecoverable, when the finalized anchor's state cannot be
-   *     rebuilt; nothing is written in that case
+   * @throws DatabaseInconsistencyException when the finalized anchor's state cannot be rebuilt, or
+   *     the storage is found damaged; this run writes nothing in that case
    */
   StateDiffPruneReport pruneNodes(
       HotUpdaterSource hotUpdaters, Consumer<StateDiffPruneReport> progress);

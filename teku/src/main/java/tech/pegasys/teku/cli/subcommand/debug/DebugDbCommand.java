@@ -520,9 +520,13 @@ public class DebugDbCommand implements Runnable {
     }
   }
 
-  private static final String PRUNE_STOPPED_PART_WAY_MESSAGE =
-      "Unless the message says nothing was written, the run stopped part way: run this command"
-          + " again until it completes. No node starts on this database until then.";
+  /** What an unexpected failure of {@link Database#pruneStateDiffs} leaves, by its marker. */
+  private static String pruneFailureOutcome(final Database database) {
+    return database.isStateDiffPruningIncomplete()
+        ? "The pruning is incomplete: run this command again until it completes. No node starts on"
+            + " this database until then."
+        : "Nothing was written.";
+  }
 
   /**
    * Runs {@link Database#pruneStateDiffs} on {@code database}, then the verification, printing
@@ -550,14 +554,13 @@ public class DebugDbCommand implements Runnable {
       err.println(e.getMessage());
       return 1;
     } catch (final DatabaseStorageException e) {
-      // When the finalized state cannot be rebuilt, the message says nothing was written and names
-      // verify-state-diffs
+      // The store failed, such as on a full disk
       err.println(e.getMessage());
-      err.println(PRUNE_STOPPED_PART_WAY_MESSAGE);
+      err.println(pruneFailureOutcome(database));
       return 1;
     } catch (final RuntimeException e) {
       e.printStackTrace(err);
-      err.println(PRUNE_STOPPED_PART_WAY_MESSAGE);
+      err.println(pruneFailureOutcome(database));
       return 1;
     }
     printStateDiffPruneReport(report, out);

@@ -3029,8 +3029,7 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     final List<Map.Entry<UInt64, Bytes32>> index = indexEntries();
 
     assertThatThrownBy(() -> database.pruneStateDiffs(__ -> {}))
-        .isInstanceOfSatisfying(
-            DatabaseStorageException.class, e -> assertThat(e.isUnrecoverable()).isTrue())
+        .isInstanceOf(DatabaseInconsistencyException.class)
         .hasMessageContaining(message)
         .hasMessageContaining("Nothing was written")
         .hasMessageContaining("teku debug-tools db verify-state-diffs");

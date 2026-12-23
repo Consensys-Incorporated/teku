@@ -28,6 +28,9 @@ import java.util.function.Consumer;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -116,47 +119,32 @@ class DebugDbCommandTest {
                 + " node in prune or minimal mode.\n");
   }
 
-  @Test
-  void pruneStateDiffsWritesNothingWhenTheFinalizedStateCannotBeRebuilt() {
+  /** The advice to run the command again is given only when the marker says a run has started. */
+  @ParameterizedTest
+  @CsvSource({"true, true", "true, false", "false, true", "false, false"})
+  void pruneStateDiffsSaysWhatAnUnexpectedFailureLeaves(
+      final boolean storageFailure, final boolean incomplete) {
     final Database database = mock(Database.class);
     when(database.isStateDiffStorageActive()).thenReturn(true);
-    final String failure =
-        "Cannot prune state diff storage: Missing parent node "
-            + root(0x20)
-            + ". Nothing was written. Run `teku debug-tools db verify-state-diffs"
-            + " --data-path=<data path> --network=<network>` to inspect.";
+    when(database.isStateDiffPruningIncomplete()).thenReturn(incomplete);
     when(database.pruneStateDiffs(any()))
-        .thenThrow(DatabaseStorageException.unrecoverable(failure));
+        .thenThrow(
+            storageFailure
+                ? DatabaseStorageException.unrecoverable("Write failed")
+                : new IllegalStateException("Write failed"));
 
     final PruneRun run = pruneStateDiffs(database);
 
     assertThat(run.exitCode()).isEqualTo(1);
     assertThat(run.out()).isEqualTo("Rebuilding the finalized state before anything is deleted\n");
     assertThat(run.err())
-        .isEqualTo(
-            failure
-                + "\nUnless the message says nothing was written, the run stopped part way: run"
-                + " this command again until it completes. No node starts on this database until"
-                + " then.\n");
-    verify(database, never()).verifyStateDiffs();
-  }
-
-  @Test
-  void pruneStateDiffsGivesTheGuidanceWhenTheRunFailsUnexpectedly() {
-    final Database database = mock(Database.class);
-    when(database.isStateDiffStorageActive()).thenReturn(true);
-    when(database.pruneStateDiffs(any())).thenThrow(new IllegalStateException("Write failed"));
-
-    final PruneRun run = pruneStateDiffs(database);
-
-    assertThat(run.exitCode()).isEqualTo(1);
-    assertThat(run.out()).isEqualTo("Rebuilding the finalized state before anything is deleted\n");
-    assertThat(run.err())
-        .startsWith("java.lang.IllegalStateException: Write failed\n")
+        .startsWith(
+            storageFailure ? "Write failed\n" : "java.lang.IllegalStateException: Write failed\n")
         .endsWith(
-            "\nUnless the message says nothing was written, the run stopped part way: run"
-                + " this command again until it completes. No node starts on this database until"
-                + " then.\n");
+            incomplete
+                ? "\nThe pruning is incomplete: run this command again until it completes. No node"
+                    + " starts on this database until then.\n"
+                : "\nNothing was written.\n");
     verify(database, never()).verifyStateDiffs();
   }
 
@@ -260,10 +248,12 @@ class DebugDbCommandTest {
 
   /**
    * The command on a real archive database whose finalized state cannot be rebuilt: it exits with 1
-   * before writing anything.
+   * before writing anything, and does not advise to run it again, also when an earlier run was
+   * interrupted.
    */
-  @Test
-  void pruneStateDiffsWritesNothingOnARealDatabaseWhoseFinalizedStateCannotBeRebuilt()
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void pruneStateDiffsWritesNothingWhenTheFinalizedStateCannotBeRebuilt(final boolean interrupted)
       throws Exception {
     final Spec spec = TestSpecFactory.createMinimalPhase0();
     final StorageSystem archive = archiveWithOneBlockPerEpoch(spec, 40, 36);
@@ -273,6 +263,9 @@ class DebugDbCommandTest {
       final Bytes32 anchor = database.getFinalizedCheckpoint().orElseThrow().getRoot();
       lostLink = StateDiffStorageFaults.parentNodeRoot(database, anchor);
       StateDiffStorageFaults.deleteNode(database, lostLink);
+      if (interrupted) {
+        StateDiffStorageFaults.setDraining(database);
+      }
       nodes = StateDiffStorageFaults.storedNodeRoots(database);
     }
 
@@ -286,9 +279,15 @@ class DebugDbCommandTest {
     assertThat(run.err())
         .startsWith("Cannot prune state diff storage: ")
         .contains(lostLink.toHexString())
-        .contains("Nothing was written");
+        .contains(
+            interrupted
+                ? "Pruning is incomplete: no node can start on this database."
+                : "Nothing was written. Running prune-state-diffs again will not")
+        .contains("Running prune-state-diffs again will not resolve the problem.")
+        .doesNotContain("run this command again until it completes")
+        .hasLineCount(1);
     try (final Database database = archive.reopenedOffline(StateStorageMode.ARCHIVE)) {
-      assertThat(StateDiffStorageFaults.isDraining(database)).isFalse();
+      assertThat(StateDiffStorageFaults.isDraining(database)).isEqualTo(interrupted);
       assertThat(StateDiffStorageFaults.storedNodeRoots(database)).isEqualTo(nodes);
     }
   }
