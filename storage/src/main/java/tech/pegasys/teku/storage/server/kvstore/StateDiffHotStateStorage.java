@@ -16,6 +16,7 @@ package tech.pegasys.teku.storage.server.kvstore;
 import static com.google.common.base.Preconditions.checkState;
 import static tech.pegasys.teku.storage.server.kvstore.StateDiffStableRead.readAtStableCheckpoint;
 
+import com.google.errorprone.annotations.MustBeClosed;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -23,7 +24,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
@@ -78,19 +78,10 @@ class StateDiffHotStateStorage implements HotStateStorage {
   /** The state diff mode marker this build writes and reads: the format of the nodes. */
   private static final Bytes STATE_DIFF_MODE_MARKER = Bytes.of(3);
 
-  /**
-   * Ends each node start refusal that sends the operator to {@code prune-state-diffs}: a run that
-   * stopped at a damaged node stops there again.
-   */
-  static final String PRUNE_STOPPED_AT_A_NODE_NOTE =
-      " If the command stops at a node it cannot delete, running it again does not help: its"
-          + " message says what to do instead.";
-
   static final String DRAINING_MESSAGE =
-      "State diff storage was left half pruned by an interrupted prune-state-diffs. Stop the node"
-          + " and run `teku debug-tools db prune-state-diffs --data-path=<data path>"
-          + " --network=<network>` until it completes, then start again."
-          + PRUNE_STOPPED_AT_A_NODE_NOTE;
+      "State diff pruning was interrupted. Run `teku debug-tools db prune-state-diffs"
+          + " --data-path=<data path> --network=<network>` to complete it before starting the"
+          + " node.";
 
   private final KvStoreCombinedDao dao;
   private final StateDiffDag dag;
@@ -147,6 +138,24 @@ class StateDiffHotStateStorage implements HotStateStorage {
       dag.reportVerificationFailure();
       throw e;
     }
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>On an archive database, the slots of the slot index: the finalized states a legacy archive
+   * stored before it switched are not served, so they are not listed.
+   */
+  @Override
+  @MustBeClosed
+  public Stream<UInt64> streamFinalizedStateSlots(final UInt64 startSlot, final UInt64 endSlot) {
+    if (!storesFinalizedStates) {
+      return dao.streamFinalizedStateSlots(startSlot, endSlot);
+    }
+    return dao.streamStateDiffFinalizedNodesBySlot()
+        .map(ColumnEntry::getKey)
+        .dropWhile(slot -> slot.isLessThan(startSlot))
+        .takeWhile(slot -> slot.isLessThanOrEqualTo(endSlot));
   }
 
   private Optional<BeaconState> indexedFinalizedStateAtOrBefore(final UInt64 maxSlot) {
@@ -386,8 +395,7 @@ class StateDiffHotStateStorage implements HotStateStorage {
               + storageMode
               + " mode does not keep. Stop the node and run `teku debug-tools db prune-state-diffs"
               + " --data-path=<data path> --network=<network>` to delete them, then start again;"
-              + " or keep running with --data-storage-mode=archive."
-              + PRUNE_STOPPED_AT_A_NODE_NOTE);
+              + " or keep running with --data-storage-mode=archive.");
     }
   }
 
@@ -745,8 +753,8 @@ class StateDiffHotStateStorage implements HotStateStorage {
    *     damaged. A node to delete that fails the delete rule is found before anything is written.
    *     Damaged counts are found by the batch that changes them, which commits nothing, while the
    *     batches before it stay committed and the draining marker stays set. The message is the
-   *     failed check's, followed by what this run wrote and what the operator does next; the failed
-   *     check is its cause
+   *     failed check's, followed by whether a node can start and what the operator does next; the
+   *     failed check is its cause
    */
   @Override
   public StateDiffPruneReport pruneNodes(
@@ -755,18 +763,8 @@ class StateDiffHotStateStorage implements HotStateStorage {
         dao.getFinalizedCheckpoint()
             .orElseThrow(() -> new IllegalStateException("No finalized checkpoint"))
             .getRoot();
-    // The totals of the batches committed so far
-    final AtomicLong deletedNodes = new AtomicLong();
     try {
-      return dag.drain(
-          dao,
-          hotUpdaters,
-          anchorRoot,
-          storedHotRoots(),
-          report -> {
-            deletedNodes.set(report.deletedNodes());
-            progress.accept(report);
-          });
+      return dag.drain(dao, hotUpdaters, anchorRoot, storedHotRoots(), progress);
     } catch (final StateDiffVerificationException e) {
       throw DatabaseStorageException.unrecoverable(
           "Cannot prune state diff storage: "
@@ -775,42 +773,28 @@ class StateDiffHotStateStorage implements HotStateStorage {
               + " --data-path=<data path> --network=<network>` to inspect.",
           e);
     } catch (final DatabaseInconsistencyException e) {
-      // The marker is the first write of a run: without it, this run and every one before it wrote
-      // nothing
-      throw new DatabaseInconsistencyException(
-          dao.isStateDiffDraining()
-              ? drainStoppedMessage(e.getMessage(), deletedNodes.get())
-              : drainRefusedMessage(e.getMessage()),
-          e);
+      throw new DatabaseInconsistencyException(drainFailureMessage(e.getMessage()), e);
     }
   }
 
-  /** The message of a drain refused by {@code failure} before the draining marker was set. */
-  private String drainRefusedMessage(final String failure) {
-    return failure
-        + ". Nothing was written"
-        + (storesFinalizedStates
-            ? ": a node still starts on this database with --data-storage-mode=archive."
-            : ".")
-        + " Running prune-state-diffs again stops at the same node. "
-        + recoveryAdvice(storesFinalizedStates);
-  }
-
   /**
-   * The message of a drain stopped by {@code failure} with the draining marker set, by this run or
-   * an earlier one, after the batches this run committed deleted {@code deletedNodes} nodes.
+   * The message of a drain stopped by {@code failure}. The draining marker is the first write of a
+   * run: without it nothing was written, and with it, set by this run or an earlier one, no node
+   * starts.
    */
-  private String drainStoppedMessage(final String failure, final long deletedNodes) {
+  private String drainFailureMessage(final String failure) {
+    final String outcome;
+    if (dao.isStateDiffDraining()) {
+      outcome = "Pruning is incomplete: no node can start on this database.";
+    } else if (storesFinalizedStates) {
+      outcome = "Nothing was written: a node still starts with --data-storage-mode=archive.";
+    } else {
+      outcome = "Nothing was written.";
+    }
     return failure
-        + ". prune-state-diffs stopped after deleting "
-        + (deletedNodes == 1 ? "1 node" : deletedNodes + " nodes")
-        + " in this run. The draining marker stays set, so no node starts on this database, and"
-        + " running the command again stops at the same place."
-        + (storesFinalizedStates
-            ? " The archive may be partly drained: the finalized states of the nodes that this or"
-                + " an earlier run deleted are gone."
-            : "")
-        + " "
+        + ". "
+        + outcome
+        + " Running prune-state-diffs again will not resolve the problem. "
         + recoveryAdvice(storesFinalizedStates);
   }
 

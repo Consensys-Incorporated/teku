@@ -293,12 +293,10 @@ public class DebugDbCommand implements Runnable {
   @Command(
       name = "get-latest-finalized-state",
       description =
-          "Get the latest finalized state, if available, as SSZ. Loads the store as a node start"
-              + " does: with state diff storage it is refused while an interrupted"
-              + " prune-state-diffs has not been run again to its end, and on a database recorded"
-              + " in archive mode whose slot index is empty, as after prune-state-diffs, it indexes"
-              + " the finalized state, so that prune or minimal mode then need prune-state-diffs"
-              + " again.",
+          "Export the latest finalized state, if available, as SSZ. Loads the store as a node start"
+              + " does. On a state diff archive this may recreate the finalized state index after"
+              + " prune-state-diffs, which must then run again before a start in prune or minimal"
+              + " mode.",
       mixinStandardHelpOptions = true,
       showDefaultValues = true,
       abbreviateSynopsis = true,
@@ -332,7 +330,7 @@ public class DebugDbCommand implements Runnable {
       } catch (final DatabaseStorageException e) {
         // Such as the draining marker of an interrupted prune-state-diffs; the message says what
         // to do
-        System.err.println("Cannot load the store: " + e.getMessage());
+        commandSpec.commandLine().getErr().println("Cannot load the store: " + e.getMessage());
         return 1;
       }
       final Optional<AnchorPoint> finalizedAnchor =
@@ -473,23 +471,16 @@ public class DebugDbCommand implements Runnable {
 
   @Command(
       name = "prune-state-diffs",
-      description =
-          "Turn the state diff storage of a stopped node's archive database into one that prune and"
-              + " minimal storage modes start on. It keeps the nodes of the reconstruction chains"
-              + " of the finalized anchor and of the hot blocks, deletes every other node with the"
-              + " supernodes only they referenced, and empties the slot index: the finalized"
-              + " states served in archive mode before the finalized checkpoint are gone"
-              + " afterwards. It first rebuilds the finalized state and checks every node to"
-              + " delete, and writes nothing when either fails. While it runs the database carries"
-              + " a draining marker: after an"
-              + " interruption no node starts, in any mode, until this command has been run again"
-              + " to its end. It then verifies the storage as verify-state-diffs does. On a prune"
-              + " or minimal database it deletes the nodes no chain keeps. The database is opened"
-              + " in the storage mode it records. Exits with 1 when the database cannot be opened,"
-              + " the finalized state cannot be rebuilt, a node to delete is damaged, a supernode"
-              + " reference count is found damaged, which leaves the marker set and is not repaired"
-              + " by running again, or the storage then has a problem, and with 2 when the"
-              + " database does not use state diff storage.",
+      description = {
+        "Permanently delete archived state diff history, so that the database can start in prune or"
+            + " minimal mode. The finalized checkpoint state and the hot states are kept. Stop the"
+            + " node before running this command. It verifies the storage at the end, as"
+            + " verify-state-diffs does.",
+        "If interrupted, run the command again before starting the node. Damaged storage may need a"
+            + " backup restored or a new sync.",
+        "Exit codes: 0 on success, 1 if the pruning or the verification fails or the database cannot"
+            + " be opened, 2 if the database does not use state diffs."
+      },
       mixinStandardHelpOptions = true,
       showDefaultValues = true,
       abbreviateSynopsis = true,
@@ -554,8 +545,8 @@ public class DebugDbCommand implements Runnable {
                       "Nodes read: %d, nodes deleted: %d, index entries deleted: %d%n",
                       progress.nodes(), progress.deletedNodes(), progress.deletedIndexEntries()));
     } catch (final DatabaseInconsistencyException e) {
-      // The storage is damaged: the message says what this run wrote, that a run again stops at the
-      // same place, and what to do instead
+      // The storage is damaged: the message says whether a node can start, and what to do instead
+      // of running the command again
       err.println(e.getMessage());
       return 1;
     } catch (final DatabaseStorageException e) {

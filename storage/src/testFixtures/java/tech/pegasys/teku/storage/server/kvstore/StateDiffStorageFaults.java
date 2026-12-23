@@ -75,11 +75,10 @@ public final class StateDiffStorageFaults {
   }
 
   /**
-   * The stored nodes outside {@link #chainsOfTheAnchorAndTheHotBlocks}, in the order a scan of
-   * their metadata returns them: the nodes {@code prune-state-diffs} deletes, in the order it
-   * deletes them.
+   * The stored nodes outside {@link #chainsOfTheAnchorAndTheHotBlocks}: the nodes {@code
+   * prune-state-diffs} deletes.
    */
-  public static List<Bytes32> unretainedNodesInScanOrder(final Database database) {
+  public static List<Bytes32> unretainedNodes(final Database database) {
     final Set<Bytes32> retained = chainsOfTheAnchorAndTheHotBlocks(database);
     return storedNodeRoots(database).stream().filter(root -> !retained.contains(root)).toList();
   }
@@ -110,6 +109,14 @@ public final class StateDiffStorageFaults {
   public static void deleteNode(final Database database, final Bytes32 root) {
     try (final HotUpdater updater = dao(database).hotUpdater()) {
       updater.deleteStateDiffNode(root);
+      updater.commit();
+    }
+  }
+
+  /** Sets the draining marker, as an interrupted {@code prune-state-diffs} leaves it. */
+  public static void setDraining(final Database database) {
+    try (final HotUpdater updater = dao(database).hotUpdater()) {
+      updater.setStateDiffDraining();
       updater.commit();
     }
   }

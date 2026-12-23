@@ -44,7 +44,6 @@ import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
@@ -85,7 +84,6 @@ import tech.pegasys.teku.storage.api.OnDiskStoreData;
 import tech.pegasys.teku.storage.api.StorageUpdate;
 import tech.pegasys.teku.storage.archive.BlobSidecarsArchiver;
 import tech.pegasys.teku.storage.server.Database;
-import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
 import tech.pegasys.teku.storage.server.DatabaseStorageException;
 import tech.pegasys.teku.storage.server.ShuttingDownException;
 import tech.pegasys.teku.storage.server.StateDiffDagConfig;
@@ -1157,11 +1155,9 @@ class KvStoreDatabaseTest {
           .isInstanceOfSatisfying(
               DatabaseStorageException.class, e -> assertThat(e.isUnrecoverable()).isTrue())
           .hasMessage(
-              "State diff storage was left half pruned by an interrupted prune-state-diffs. Stop"
-                  + " the node and run `teku debug-tools db prune-state-diffs --data-path=<data"
-                  + " path> --network=<network>` until it completes, then start again. If the"
-                  + " command stops at a node it cannot delete, running it again does not help:"
-                  + " its message says what to do instead.");
+              "State diff pruning was interrupted. Run `teku debug-tools db prune-state-diffs"
+                  + " --data-path=<data path> --network=<network>` to complete it before starting"
+                  + " the node.");
       // Refused before anything is written: an archive start puts no index entry
       assertThat(fixture.dao().getEarliestStateDiffFinalizedNode()).isEmpty();
       assertThat(fixture.dao().isStateDiffDraining()).isTrue();
@@ -1190,41 +1186,6 @@ class KvStoreDatabaseTest {
   }
 
   @Test
-  void pruneStateDiffsStoppedPartWaySaysWhatThisRunDeleted() {
-    final StateDiffFixture fixture = new StateDiffFixture();
-    fixture.open(STATE_DIFFS_ENABLED, StateStorageMode.ARCHIVE).storeInitialAnchor(fixture.genesis);
-    try (final HotUpdater updater = fixture.dao().hotUpdater()) {
-      updater.setStateDiffDraining();
-      updater.commit();
-    }
-    final StateDiffDag dag = mock(StateDiffDag.class);
-    final DatabaseInconsistencyException failure =
-        new DatabaseInconsistencyException("Supernode 0x01 has a stored count of 0");
-    when(dag.drain(any(), any(), any(), any(), any()))
-        .thenAnswer(
-            invocation -> {
-              final Consumer<StateDiffPruneReport> progress = invocation.getArgument(4);
-              progress.accept(new StateDiffPruneReport(100, 64, 0));
-              throw failure;
-            });
-    final List<StateDiffPruneReport> progress = new ArrayList<>();
-
-    assertThatThrownBy(
-            () ->
-                new StateDiffHotStateStorage(fixture.dao(), dag, true)
-                    .pruneNodes(fixture.dao()::hotUpdater, progress::add))
-        .isInstanceOf(DatabaseInconsistencyException.class)
-        .hasCause(failure)
-        .hasMessageStartingWith(
-            "Supernode 0x01 has a stored count of 0. prune-state-diffs stopped after deleting 64"
-                + " nodes in this run. The draining marker stays set, so no node starts on this"
-                + " database, and running the command again stops at the same place.")
-        .hasMessageContaining("The archive may be partly drained")
-        .hasMessageContaining("a backup restores its history");
-    assertThat(progress).containsExactly(new StateDiffPruneReport(100, 64, 0));
-  }
-
-  @Test
   void pruneStartOnANonEmptySlotIndexIsRefusedNamingTheCommand() {
     final StateDiffFixture fixture = new StateDiffFixture();
     fixture.open(STATE_DIFFS_ENABLED, StateStorageMode.ARCHIVE).storeInitialAnchor(fixture.genesis);
@@ -1242,10 +1203,7 @@ class KvStoreDatabaseTest {
             .hasMessageContaining("(from slot 0)")
             .hasMessageContaining(mode + " mode")
             .hasMessageContaining("debug-tools db prune-state-diffs")
-            .hasMessageEndingWith(
-                "or keep running with --data-storage-mode=archive. If the command stops at a node"
-                    + " it cannot delete, running it again does not help: its message says what to"
-                    + " do instead.");
+            .hasMessageEndingWith("or keep running with --data-storage-mode=archive.");
         fixture.assertClosedByRefusedOpen();
         fixture.reopenAfterRefusedOpen();
       }

@@ -162,20 +162,12 @@ public class StorageService extends Service implements StorageServiceFacade {
               }
               if (config.getDataStorageMode().storesFinalizedStates()
                   && config.getRetainedSlots() > 0) {
-                // The database switches to state diff storage when the store is loaded, after this.
-                // State diff storage refuses retained slots when the database opens, so this only
-                // keeps the pruner, which deletes legacy finalized states, away from it
-                if (database.isStateDiffStorageActive()
-                    || config.getStateDiffDagConfig().enabled()) {
-                  LOG.info("The state pruner is not used with state diff storage");
-                } else {
-                  configureStatePruner(
-                      config.getRetainedSlots(),
-                      storagePrunerAsyncRunner,
-                      config.getStatePruningInterval(),
-                      pruningTimingsLabelledGauge,
-                      pruningActiveLabelledGauge);
-                }
+                configureStatePruner(
+                    config.getRetainedSlots(),
+                    storagePrunerAsyncRunner,
+                    config.getStatePruningInterval(),
+                    pruningTimingsLabelledGauge,
+                    pruningActiveLabelledGauge);
               } else if (!config.getDataStorageMode().storesFinalizedStates()) {
                 final Duration statePruningInterval =
                     config

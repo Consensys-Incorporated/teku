@@ -13,11 +13,13 @@
 
 package tech.pegasys.teku.storage.server.kvstore;
 
+import com.google.errorprone.annotations.MustBeClosed;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
@@ -60,6 +62,12 @@ class FullHotStateStorage implements HotStateStorage {
   @Override
   public Optional<BeaconState> getLatestAvailableFinalizedState(final UInt64 maxSlot) {
     return dao.getLatestAvailableFinalizedState(maxSlot);
+  }
+
+  @Override
+  @MustBeClosed
+  public Stream<UInt64> streamFinalizedStateSlots(final UInt64 startSlot, final UInt64 endSlot) {
+    return dao.streamFinalizedStateSlots(startSlot, endSlot);
   }
 
   @Override

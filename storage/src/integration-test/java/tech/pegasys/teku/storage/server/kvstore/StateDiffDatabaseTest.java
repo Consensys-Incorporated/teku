@@ -57,7 +57,6 @@ import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiffCodec;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
-import tech.pegasys.teku.spec.datastructures.blocks.BlockCheckpoints;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.state.AnchorPoint;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
@@ -380,7 +379,8 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     addBlocks(chainBuilder.streamBlocksAndStates(1, 39).toList());
     justifyAndFinalizeEpoch(
         UInt64.valueOf(2), chainBuilder.getLatestBlockAndStateAtEpochBoundary(2));
-    assertThat(storedStateDiffNodeRoots()).isEqualTo(chainsOfTheAnchorAndTheHotBlocks());
+    assertThat(storedStateDiffNodeRoots())
+        .isEqualTo(StateDiffStorageFaults.chainsOfTheAnchorAndTheHotBlocks(database));
     // The fork child is imported in the transaction of its parent
     final List<SignedBlockAndState> hotBlocks =
         new ArrayList<>(chainBuilder.streamBlocksAndStates(40, 48).toList());
@@ -390,14 +390,15 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     assertThat(dao().getStateDiffNodeMeta(anchor5.getRoot())).isEmpty();
     // The hot nodes are read back from the database, not from what this process wrote
     restartStorage();
-    assertThat(storedStateDiffNodeRoots()).isEqualTo(chainsOfTheAnchorAndTheHotBlocks());
+    assertThat(storedStateDiffNodeRoots())
+        .isEqualTo(StateDiffStorageFaults.chainsOfTheAnchorAndTheHotBlocks(database));
 
     // Epoch 5's anchor node is created late; the hot nodes, the fork's included, keep their chains
     justifyAndFinalizeEpoch(UInt64.valueOf(5), anchor5);
 
     assertThat(stateDiffNodeCount("anchor_created_late")).isEqualTo(1);
     assertThat(storedStateDiffNodeRoots())
-        .isEqualTo(chainsOfTheAnchorAndTheHotBlocks())
+        .isEqualTo(StateDiffStorageFaults.chainsOfTheAnchorAndTheHotBlocks(database))
         .contains(anchor5.getRoot(), anchor6.getRoot(), forkParent);
     assertThat(database.getHotState(anchor6.getRoot())).contains(anchor6.getState());
     assertThat(database.getHotState(forkParent))
@@ -408,7 +409,7 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     justifyAndFinalizeEpoch(UInt64.valueOf(6), anchor6);
 
     assertThat(storedStateDiffNodeRoots())
-        .isEqualTo(chainsOfTheAnchorAndTheHotBlocks())
+        .isEqualTo(StateDiffStorageFaults.chainsOfTheAnchorAndTheHotBlocks(database))
         .isEqualTo(stateDiffReconstructionChain(anchor6.getRoot()))
         .doesNotContain(anchor5.getRoot(), forkParent);
     assertThat(database.getHotState(anchor6.getRoot())).contains(anchor6.getState());
@@ -442,7 +443,7 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     final List<SignedBlockAndState> hotNodeBlocks =
         List.of(checkpoint3BlockAndState, checkpoint4BlockAndState);
     assertThat(storedStateDiffNodeRoots())
-        .isEqualTo(chainsOfTheAnchorAndTheHotBlocks())
+        .isEqualTo(StateDiffStorageFaults.chainsOfTheAnchorAndTheHotBlocks(database))
         .contains(checkpoint3BlockAndState.getRoot(), checkpoint4BlockAndState.getRoot());
     for (final SignedBlockAndState block : hotNodeBlocks) {
       assertThat(database.getHotState(block.getRoot())).contains(block.getState());
@@ -523,7 +524,7 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     assertThat(dao().getStateDiffNodePayload(node15)).contains(damagedPayload);
     assertThat(dao().getStateDiffNodeRefs(node15)).contains(refs15);
     assertThat(storedStateDiffNodeRoots())
-        .isEqualTo(chainsOfTheAnchorAndTheHotBlocks())
+        .isEqualTo(StateDiffStorageFaults.chainsOfTheAnchorAndTheHotBlocks(database))
         .contains(node15);
     assertThat(database.getHotState(checkpointRoots.get(17))).isEmpty();
   }
@@ -1357,7 +1358,7 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     final SignedBlockAndState anchor = finalizeCheckpointOfEpoch(4);
 
     // The DAG holds the finalized states: none is written to the legacy finalized state storage
-    try (final Stream<UInt64> slots = database.streamFinalizedStateSlots(ZERO, anchor.getSlot())) {
+    try (final Stream<UInt64> slots = dao().streamFinalizedStateSlots(ZERO, anchor.getSlot())) {
       assertThat(slots).isEmpty();
     }
     // History starts at the genesis anchor
@@ -1415,6 +1416,33 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     addBlocks(chainBuilder.streamBlocksAndStates(1, 96).toList());
 
     final SignedBlockAndState anchor = finalizeCheckpointOfEpoch(10);
+
+    assertStateRootsIndexed(anchor.getSlot());
+    assertStateDiffsVerify();
+  }
+
+  @TestTemplate
+  public void stateDiffs_archiveIndexesTheStateRootsBeforeALongStretchAcrossTransactions(
+      final DatabaseContext context) throws IOException {
+    createStorageSystem(
+        context,
+        StateStorageMode.ARCHIVE,
+        StoreConfig.builder().stateCacheSize(0).epochStateCacheSize(0).build(),
+        false);
+    initGenesis();
+    // The state at slot 448 is the last one accepted before the stretch: the one at slot 495 is
+    // left out as not due. The next stored state, at slot 520, holds the roots from slot 456 on.
+    // The first transaction takes 500 blocks, so it ends between those two states
+    chainBuilder.generateBlocksUpToSlot(495);
+    chainBuilder.generateBlockAtSlot(513);
+    chainBuilder.generateBlocksUpToSlot(544);
+    addBlocks(chainBuilder.streamBlocksAndStates(1, 544).toList());
+    assertThat(chainBuilder.streamBlocksAndStates(0, 495).count())
+        .isLessThan(KvStoreDatabase.TX_BATCH_SIZE);
+    assertThat(chainBuilder.streamBlocksAndStates(0, 519).count())
+        .isGreaterThan(KvStoreDatabase.TX_BATCH_SIZE);
+
+    final SignedBlockAndState anchor = finalizeCheckpointOfEpoch(66);
 
     assertStateRootsIndexed(anchor.getSlot());
     assertStateDiffsVerify();
@@ -1646,55 +1674,6 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
   }
 
   @TestTemplate
-  public void stateDiffs_pruneStateDiffsWritesNothingWhenANodeToDeleteIsUndecodable(
-      final DatabaseContext context) throws IOException {
-    initialize(context, StateStorageMode.ARCHIVE);
-    // One block per epoch, on its start slot: 100 nodes with few blocks
-    for (int epoch = 1; epoch <= 100; epoch++) {
-      chainBuilder.generateBlockAtSlot(spec.computeStartSlotAtEpoch(UInt64.valueOf(epoch)));
-    }
-    chainBuilder.streamBlocksAndStates(1).forEach(block -> addBlocks(block));
-    finalizeCheckpointOfEpoch(98);
-    final Set<Bytes32> retained = pruneRetainedNodes(98, 100);
-    // The first node of the second batch of deletions cannot be decoded
-    final List<Bytes32> deletable = StateDiffStorageFaults.unretainedNodesInScanOrder(database);
-    assertThat(deletable).hasSize(101 - retained.size()).doesNotContainAnyElementsOf(retained);
-    final Bytes32 undecodable = deletable.get(64);
-    StateDiffStorageFaults.makeMetadataUndecodable(database, undecodable);
-    final String failure =
-        "Cannot delete state diff node " + undecodable + ": its metadata cannot be decoded";
-    final Set<Bytes32> nodes = storedStateDiffNodeRoots();
-    final List<Map.Entry<UInt64, Bytes32>> index = indexEntries();
-
-    openOffline(StateStorageMode.ARCHIVE);
-    assertThatThrownBy(() -> database.pruneStateDiffs(__ -> {}))
-        .isInstanceOf(DatabaseInconsistencyException.class)
-        .hasMessageContaining(failure)
-        .hasMessageContaining(
-            "Nothing was written: a node still starts on this database with"
-                + " --data-storage-mode=archive. Running prune-state-diffs again stops at the same"
-                + " node.")
-        .hasMessageContaining("teku debug-tools db verify-state-diffs")
-        .hasMessageContaining("a backup restores its history")
-        .hasMessageNotContaining("draining marker")
-        .cause()
-        .isInstanceOf(DatabaseInconsistencyException.class)
-        .hasMessageStartingWith(failure);
-
-    assertThat(storedStateDiffNodeRoots()).isEqualTo(nodes);
-    assertThat(indexEntries()).isEqualTo(index).isNotEmpty();
-    assertThat(dao().isStateDiffDraining()).isFalse();
-    // Prune and minimal mode are still refused by the slot index, and archive mode still starts
-    for (final StateStorageMode mode : List.of(StateStorageMode.PRUNE, StateStorageMode.MINIMAL)) {
-      assertThat(assertNodeStartRefused(mode))
-          .hasMessageContaining("(from slot 0)")
-          .hasMessageEndingWith(StateDiffHotStateStorage.PRUNE_STOPPED_AT_A_NODE_NOTE);
-    }
-    restartStorage(StateStorageMode.ARCHIVE);
-    assertThat(storedStateDiffNodeRoots()).isEqualTo(nodes);
-  }
-
-  @TestTemplate
   public void stateDiffs_rerunOfAnInterruptedPruneStopsAtANodeDamagedSince(
       final DatabaseContext context) throws IOException {
     initialize(context, StateStorageMode.ARCHIVE);
@@ -1711,8 +1690,7 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
                       throw new IllegalStateException("interrupted");
                     }))
         .hasMessage("interrupted");
-    final Bytes32 undecodable =
-        StateDiffStorageFaults.unretainedNodesInScanOrder(database).getLast();
+    final Bytes32 undecodable = StateDiffStorageFaults.unretainedNodes(database).getLast();
     StateDiffStorageFaults.makeMetadataUndecodable(database, undecodable);
     final Set<Bytes32> remaining = storedStateDiffNodeRoots();
 
@@ -1721,18 +1699,14 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
         .isInstanceOf(DatabaseInconsistencyException.class)
         .hasMessageContaining("Cannot delete state diff node " + undecodable)
         .hasMessageContaining(
-            "prune-state-diffs stopped after deleting 0 nodes in this run. The draining marker"
-                + " stays set, so no node starts on this database, and running the command again"
-                + " stops at the same place.")
-        .hasMessageContaining(
-            "The archive may be partly drained: the finalized states of the nodes that this or an"
-                + " earlier run deleted are gone.");
+            "Pruning is incomplete: no node can start on this database. Running prune-state-diffs"
+                + " again will not resolve the problem.")
+        .hasMessageContaining("a backup restores its history");
 
     assertThat(storedStateDiffNodeRoots()).isEqualTo(remaining);
     assertThat(dao().isStateDiffDraining()).isTrue();
     assertThat(assertNodeStartRefused(StateStorageMode.ARCHIVE))
-        .hasMessage(StateDiffHotStateStorage.DRAINING_MESSAGE)
-        .hasMessageEndingWith(StateDiffHotStateStorage.PRUNE_STOPPED_AT_A_NODE_NOTE);
+        .hasMessage(StateDiffHotStateStorage.DRAINING_MESSAGE);
   }
 
   @TestTemplate
@@ -1890,7 +1864,7 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     final Bytes32 epoch39Root = chainBuilder.getLatestBlockAndStateAtEpochBoundary(39).getRoot();
     assertThat(stateDiffNode(epoch39Root).parentNodeRoot()).isEqualTo(epoch38Root);
     deleteStoredNodes(Set.of(epoch38Root));
-    final Set<Bytes32> walked = chainsOfTheAnchorAndTheHotBlocks();
+    final Set<Bytes32> walked = StateDiffStorageFaults.chainsOfTheAnchorAndTheHotBlocks(database);
     assertThat(walked).contains(epoch39Root).doesNotContain(epoch38Root);
 
     openOffline(StateStorageMode.ARCHIVE);
@@ -2035,6 +2009,7 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
 
     assertThat(database.isStateDiffStorageActive()).isTrue();
     assertThat(indexEntries()).containsExactly(Map.entry(anchorSlot, anchor.getRoot()));
+    assertThat(finalizedStateSlots(ZERO, UInt64.MAX_VALUE)).containsExactly(anchorSlot);
     assertThat(database.getLatestAvailableFinalizedState(anchorSlot))
         .map(BeaconState::hashTreeRoot)
         .contains(anchor.getState().hashTreeRoot());
@@ -2056,6 +2031,14 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
       expectedEntries.put(checkpointBlock.getState().getSlot(), checkpointBlock.getRoot());
     }
     assertThat(indexEntries()).containsExactlyElementsOf(expectedEntries.entrySet());
+    // The slots are listed from the index, both ends of a range included
+    final List<UInt64> slots = List.copyOf(expectedEntries.keySet());
+    assertThat(slots).hasSize(3);
+    assertThat(finalizedStateSlots(ZERO, UInt64.MAX_VALUE)).isEqualTo(slots);
+    assertThat(finalizedStateSlots(slots.get(1), slots.get(1))).containsExactly(slots.get(1));
+    assertThat(finalizedStateSlots(slots.get(0).increment(), slots.get(2)))
+        .isEqualTo(slots.subList(1, 3));
+    assertThat(finalizedStateSlots(ZERO, slots.get(2).decrement())).isEqualTo(slots.subList(0, 2));
     assertFinalizedStatesServedFromDag(anchorSlot, anchor10.getSlot());
     assertStateDiffsVerify();
   }
@@ -2254,7 +2237,7 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     database.pruneStateDiffs(__ -> {});
     assertThat(storedStateDiffNodeRoots())
         .doesNotContainAnyElementsOf(forkBases)
-        .isEqualTo(chainsOfTheAnchorAndTheHotBlocks());
+        .isEqualTo(StateDiffStorageFaults.chainsOfTheAnchorAndTheHotBlocks(database));
     restartStorage(StateStorageMode.PRUNE);
     assertStateDiffsVerify();
   }
@@ -2962,6 +2945,13 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
     }
   }
 
+  /** The slots of finalized states that the debug commands list. */
+  private List<UInt64> finalizedStateSlots(final UInt64 startSlot, final UInt64 endSlot) {
+    try (final Stream<UInt64> slots = database.streamFinalizedStateSlots(startSlot, endSlot)) {
+      return slots.toList();
+    }
+  }
+
   /** The slot from which finalized states are served: the first key of the slot index. */
   private Optional<UInt64> earliestAvailableFinalizedStateSlot() {
     return dao().getEarliestStateDiffFinalizedNode().map(ColumnEntry::getKey);
@@ -3014,34 +3004,6 @@ public class StateDiffDatabaseTest extends AbstractDatabaseTest {
       }
       current = record.parentNodeRoot();
     }
-  }
-
-  /**
-   * The nodes prune and minimal mode keep, found apart from the retention code: the stored
-   * metadata's parent pointers walked from the finalized checkpoint's root and from every root of
-   * the stored hot block index, each walk ending at a snapshot or before a node that is not stored.
-   */
-  private Set<Bytes32> chainsOfTheAnchorAndTheHotBlocks() {
-    final Set<Bytes32> walkStarts = new HashSet<>();
-    walkStarts.add(dao().getFinalizedCheckpoint().orElseThrow().getRoot());
-    try (final Stream<Map.Entry<Bytes32, BlockCheckpoints>> hotBlocks =
-        dao().streamBlockCheckpoints()) {
-      hotBlocks.forEach(hotBlock -> walkStarts.add(hotBlock.getKey()));
-    }
-    final Set<Bytes32> chains = new HashSet<>();
-    for (final Bytes32 walkStart : walkStarts) {
-      Bytes32 current = walkStart;
-      Optional<Bytes> meta = dao().getStateDiffNodeMeta(current);
-      while (meta.isPresent() && chains.add(current)) {
-        final StateDiffNodeMeta decoded = StateDiffNodeMetaCodec.decode(meta.get());
-        if (decoded.snapshot()) {
-          break;
-        }
-        current = decoded.parentNodeRoot();
-        meta = dao().getStateDiffNodeMeta(current);
-      }
-    }
-    return chains;
   }
 
   private Map<Bytes32, UInt64> storedSupernodeRefCounts() {

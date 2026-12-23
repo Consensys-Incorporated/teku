@@ -1293,7 +1293,7 @@ public class KvStoreDatabase implements Database {
   @Override
   @MustBeClosed
   public Stream<UInt64> streamFinalizedStateSlots(final UInt64 startSlot, final UInt64 endSlot) {
-    return dao.streamFinalizedStateSlots(startSlot, endSlot);
+    return hotStateStorage.streamFinalizedStateSlots(startSlot, endSlot);
   }
 
   @Override

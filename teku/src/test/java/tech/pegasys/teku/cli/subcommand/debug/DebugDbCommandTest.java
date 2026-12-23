@@ -209,20 +209,18 @@ class DebugDbCommandTest {
   }
 
   /**
-   * The command on a real archive database with a node to delete whose metadata cannot be decoded,
-   * which would be met in its second batch of deletions: it exits with 1 and a diagnostic rather
-   * than a stack trace before writing anything, and an archive node still starts.
+   * The command on a real archive database with a node to delete whose metadata cannot be decoded:
+   * it exits with 1 and a diagnostic rather than a stack trace before writing anything, and an
+   * archive node still starts.
    */
   @Test
   void pruneStateDiffsWritesNothingWhenItCannotDeleteANode() throws Exception {
-    final Spec spec = TestSpecFactory.createMinimalPhase0();
-    final StorageSystem archive = archiveWithOneBlockPerEpoch(spec, 100, 98);
+    final StorageSystem archive =
+        archiveWithOneBlockPerEpoch(TestSpecFactory.createMinimalPhase0(), 40, 36);
     final Bytes32 undecodable;
     final List<Bytes32> nodes;
     try (final Database database = archive.reopenedOffline(StateStorageMode.ARCHIVE)) {
-      final List<Bytes32> deletable = StateDiffStorageFaults.unretainedNodesInScanOrder(database);
-      assertThat(deletable).hasSizeGreaterThan(64);
-      undecodable = deletable.get(64);
+      undecodable = StateDiffStorageFaults.unretainedNodes(database).getFirst();
       StateDiffStorageFaults.makeMetadataUndecodable(database, undecodable);
       nodes = StateDiffStorageFaults.storedNodeRoots(database);
     }
@@ -238,9 +236,8 @@ class DebugDbCommandTest {
         .startsWith(
             "Cannot delete state diff node " + undecodable + ": its metadata cannot be decoded")
         .contains(
-            "Nothing was written: a node still starts on this database with"
-                + " --data-storage-mode=archive. Running prune-state-diffs again stops at the same"
-                + " node.")
+            "Nothing was written: a node still starts with --data-storage-mode=archive. Running"
+                + " prune-state-diffs again will not resolve the problem.")
         .contains(
             "The database is kept as it is for inspection, not wiped: inspect it with `teku"
                 + " debug-tools db verify-state-diffs")

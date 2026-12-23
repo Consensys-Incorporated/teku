@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.hyperledger.besu.metrics.noop.NoOpMetricsSystem;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -32,9 +33,13 @@ import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
 import tech.pegasys.teku.storage.server.VersionedDatabaseFactory;
+import tech.pegasys.teku.storage.server.kvstore.StateDiffStorageFaults;
 
 /** The offline state diff commands, run through the command line as an operator runs them. */
 class StateDiffCommandsCliTest extends AbstractBeaconNodeCommandTest {
+  private final Eth2NetworkConfiguration networkConfiguration =
+      Eth2NetworkConfiguration.builder(Eth2Network.MINIMAL).build();
+
   @TempDir private Path dataPath;
 
   @ParameterizedTest
@@ -66,6 +71,32 @@ class StateDiffCommandsCliTest extends AbstractBeaconNodeCommandTest {
         .contains("Anchor reconstruction:       OK", "No problems found.");
   }
 
+  @Test
+  void getLatestFinalizedStateShouldReportAStoreThatIsRefused() throws Exception {
+    createDatabase(true);
+    try (final Database database = databaseFactory(false).createDatabase()) {
+      StateDiffStorageFaults.setDraining(database);
+    }
+    final Path stateFile = dataPath.resolve("state.ssz");
+
+    assertThat(run("get-latest-finalized-state", "--output=" + stateFile)).isEqualTo(1);
+
+    assertThat(getCommandLineOutput())
+        .contains("Cannot load the store: State diff pruning was interrupted.")
+        .doesNotContain("\tat ");
+    assertThat(stateFile).doesNotExist();
+  }
+
+  @Test
+  void getLatestFinalizedStateShouldWriteTheStateOfAStateDiffDatabase() throws Exception {
+    createDatabase(true);
+    final Path stateFile = dataPath.resolve("state.ssz");
+
+    assertThat(run("get-latest-finalized-state", "--output=" + stateFile)).isZero();
+
+    assertThat(stateFile).isNotEmptyFile();
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"prune-state-diffs", "verify-state-diffs"})
   void shouldReportADatabaseThatCannotBeOpened(final String command) throws Exception {
@@ -89,28 +120,30 @@ class StateDiffCommandsCliTest extends AbstractBeaconNodeCommandTest {
     assertThat(getCommandLineOutput()).contains("--data-path").contains("--network");
   }
 
-  private int run(final String command) {
+  private int run(final String command, final String... options) {
     return beaconNodeCommand.parse(
-        new String[] {
-          "debug-tools", "db", command, "--data-path=" + dataPath, "--network=minimal"
-        });
+        Stream.concat(
+                Stream.of(
+                    "debug-tools", "db", command, "--data-path=" + dataPath, "--network=minimal"),
+                Stream.of(options))
+            .toArray(String[]::new));
+  }
+
+  private VersionedDatabaseFactory databaseFactory(final boolean stateDiffsEnabled) {
+    return new VersionedDatabaseFactory(
+        new NoOpMetricsSystem(),
+        dataPath.resolve("beacon"),
+        StorageConfiguration.builder()
+            .eth1DepositContract(networkConfiguration.getEth1DepositContractAddress())
+            .specProvider(networkConfiguration.getSpec())
+            .stateDiffsEnabled(stateDiffsEnabled)
+            .dataConfig(DataConfig.builder().dataBasePath(dataPath).build())
+            .build(),
+        Optional.empty());
   }
 
   private void createDatabase(final boolean stateDiffsEnabled) throws Exception {
-    final Eth2NetworkConfiguration networkConfiguration =
-        Eth2NetworkConfiguration.builder(Eth2Network.MINIMAL).build();
-    final VersionedDatabaseFactory databaseFactory =
-        new VersionedDatabaseFactory(
-            new NoOpMetricsSystem(),
-            dataPath.resolve("beacon"),
-            StorageConfiguration.builder()
-                .eth1DepositContract(networkConfiguration.getEth1DepositContractAddress())
-                .specProvider(networkConfiguration.getSpec())
-                .stateDiffsEnabled(stateDiffsEnabled)
-                .dataConfig(DataConfig.builder().dataBasePath(dataPath).build())
-                .build(),
-            Optional.empty());
-    try (final Database database = databaseFactory.createDatabase()) {
+    try (final Database database = databaseFactory(stateDiffsEnabled).createDatabase()) {
       database.storeInitialAnchor(
           new DataStructureUtil(networkConfiguration.getSpec()).randomAnchorPoint(UInt64.ONE));
       assertThat(database.isStateDiffStorageActive()).isEqualTo(stateDiffsEnabled);
