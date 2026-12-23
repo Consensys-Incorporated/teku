@@ -40,7 +40,7 @@ import tech.pegasys.teku.infrastructure.statediff.TreeDiff.ZeroedEntry;
 /**
  * Binary encoding of a {@link TreeDiff}.
  *
- * <p>Layout: {@code u8 version=2}, then the sections leaves, supernodes, patches, zeroed, copied
+ * <p>Layout: {@code u8 version=3}, then the sections leaves, supernodes, patches, zeroed, copied
  * and deltas, each starting with a varint count. Leaves and zeroed entries are sorted by gIndex and
  * store each gIndex as an unsigned delta from the previous one (the first from 0). Supernodes are
  * grouped by field index (the section count is the group count); each group stores its field index,
@@ -48,13 +48,15 @@ import tech.pegasys.teku.infrastructure.statediff.TreeDiff.ZeroedEntry;
  * grouped the same way; each entry stores the gIndex delta, the depth, the element size, the
  * element count, the number of written elements, each written element's index as the gap from the
  * previous one plus one (the first from -1), then the written elements' bytes back to back. Copied
- * entries store both gIndexes and leaf data is length-prefixed. Each delta entry stores its field
- * index, the length of its {@link UInt64DeltaCodec} bytes, then those bytes compressed as one zstd
- * frame, prefixed by the compressed length.
+ * entries keep their order; each stores its target gIndex as a signed delta from the previous
+ * target (the first from 0) and its source gIndex as a signed delta from its own target, so the
+ * entries of a shifted queue take a few bytes each. Leaf data is length-prefixed. Each delta entry
+ * stores its field index, the length of its {@link UInt64DeltaCodec} bytes, then those bytes
+ * compressed as one zstd frame, prefixed by the compressed length.
  */
 public final class TreeDiffCodec {
 
-  static final int VERSION = 2;
+  static final int VERSION = 3;
 
   /**
    * zstd stores at least 4 bytes for a block of at most 128 KiB, so a frame decompresses to at most
@@ -175,7 +177,8 @@ public final class TreeDiffCodec {
     // The six section counts; per leaf its gIndex and length; per supernode its group's field
     // index and count (at most one group per entry), its gIndex and depth; per patch the same
     // plus its element size, count and written count and one per written index; per zeroed entry
-    // its gIndex; per copied entry two gIndexes; per delta entry its field index and two lengths
+    // its gIndex; per copied entry two gIndex deltas; per delta entry its field index and two
+    // lengths
     long varints =
         6
             + 2L * diff.leaves().size()
@@ -277,9 +280,11 @@ public final class TreeDiffCodec {
   private static int writeCopied(final Writer out, final List<CopiedEntry> entries) {
     final int start = out.position;
     out.writeUnsigned(entries.size());
+    long previousTarget = 0;
     for (final CopiedEntry entry : entries) {
-      out.writeUnsigned(entry.targetGIndex());
-      out.writeUnsigned(entry.sourceGIndex());
+      out.writeSigned(entry.targetGIndex() - previousTarget);
+      out.writeSigned(entry.sourceGIndex() - entry.targetGIndex());
+      previousTarget = entry.targetGIndex();
     }
     return out.position - start;
   }
@@ -443,12 +448,17 @@ public final class TreeDiffCodec {
     return zeroed;
   }
 
+  /**
+   * Reads the copied section. Each delta is added to a gIndex that is not negative, so a sum that
+   * overflows is negative and is rejected as an invalid gIndex.
+   */
   private static List<CopiedEntry> readCopied(final ByteBuffer in) {
     final int count = readCount(in);
     final List<CopiedEntry> copied = new ArrayList<>(count);
+    long targetGIndex = 0;
     for (int i = 0; i < count; i++) {
-      final long targetGIndex = checkGIndex(VarInts.readUnsigned(in));
-      final long sourceGIndex = checkGIndex(VarInts.readUnsigned(in));
+      targetGIndex = checkGIndex(targetGIndex + VarInts.readSigned(in));
+      final long sourceGIndex = checkGIndex(targetGIndex + VarInts.readSigned(in));
       copied.add(new CopiedEntry(targetGIndex, sourceGIndex));
     }
     return copied;
@@ -653,6 +663,10 @@ public final class TreeDiffCodec {
 
     void writeUnsigned(final long value) {
       position = VarInts.writeUnsigned(buffer, position, value);
+    }
+
+    void writeSigned(final long value) {
+      position = VarInts.writeSigned(buffer, position, value);
     }
 
     void writeBytes(final Bytes data) {

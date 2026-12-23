@@ -20,6 +20,7 @@ import it.unimi.dsi.fastutil.ints.IntList;
 import java.util.List;
 import java.util.Random;
 import java.util.function.LongFunction;
+import java.util.stream.LongStream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.MutableBytes;
@@ -189,8 +190,8 @@ class TreeDiffCodecTest {
 
   @Test
   void rejectsUnknownVersion() {
-    // Version 1 too: a database holding it is rejected when it is opened
-    for (final int version : List.of(1, 3)) {
+    // Versions 1 and 2 too: a database holding them is rejected when it is opened
+    for (final int version : List.of(1, 2, 4)) {
       final MutableBytes serialized = TestTreeDiffs.serialize(TestTreeDiffs.EMPTY).mutableCopy();
       serialized.set(0, (byte) version);
 
@@ -201,8 +202,8 @@ class TreeDiffCodecTest {
   }
 
   @Test
-  void writesVersionTwo() {
-    assertThat(TestTreeDiffs.serialize(sampleDiff()).get(0)).isEqualTo((byte) 2);
+  void writesVersionThree() {
+    assertThat(TestTreeDiffs.serialize(sampleDiff()).get(0)).isEqualTo((byte) 3);
   }
 
   @Test
@@ -252,7 +253,7 @@ class TreeDiffCodecTest {
       assertThat(sections.supernodes()).isEqualTo(5 + 32);
       // Count, gIndex delta, zero root
       assertThat(sections.zeroed()).isEqualTo(2 + 32);
-      // Count, target and source gIndexes
+      // Count, target and source gIndex deltas
       assertThat(sections.copied()).isEqualTo(3);
     }
     final TreeDiffCodec.SectionBytes empty =
@@ -491,6 +492,90 @@ class TreeDiffCodecTest {
   }
 
   @Test
+  void storesTheCopiesOfAShiftedQueueInTwoBytesEach() {
+    // The elements of a queue that dropped its first 12, deep enough for a gIndex to take 5 bytes
+    final long firstGIndex = 1L << 34;
+    final int count = 1_000;
+    final TreeDiff diff =
+        onlyCopied(
+            LongStream.range(firstGIndex, firstGIndex + count)
+                .mapToObj(target -> new CopiedEntry(target, target + 12))
+                .toArray(CopiedEntry[]::new));
+
+    final TreeDiffCodec.Encoded encoded = TreeDiffCodec.encode(diff, 0);
+
+    assertThat(TreeDiffCodec.deserialize(encoded.payload())).isEqualTo(diff);
+    // The count takes 2 bytes, the first target, a delta from 0, 6 and its source 1
+    assertThat(encoded.sectionBytes().copied()).isEqualTo(2 + 7 + 2 * (count - 1));
+  }
+
+  @Test
+  void keepsTheOrderOfCopiesAcrossFields() {
+    // As the differ walks the fields: targets ascend within a queue but not from one to the next,
+    // and a whole field is copied from one before or after it
+    final TreeDiff diff =
+        onlyCopied(
+            new CopiedEntry(1L << 40, (1L << 40) + 3),
+            new CopiedEntry((1L << 40) + 1, (1L << 40) + 4),
+            new CopiedEntry(70, 69),
+            new CopiedEntry(1L << 33, (1L << 33) + 20_000),
+            new CopiedEntry((1L << 33) + 7, (1L << 33) + 20_007),
+            new CopiedEntry(65, 90),
+            new CopiedEntry(65, 65));
+
+    assertThat(TreeDiffCodec.deserialize(TestTreeDiffs.serialize(diff))).isEqualTo(diff);
+  }
+
+  @Test
+  void pinsTheBytesOfTheCopiedSection() {
+    // A round trip does not notice the encoder and the decoder changing together: when these bytes
+    // change, the payload version and the database format version must change too
+    final TreeDiff diff =
+        onlyCopied(new CopiedEntry(300, 302), new CopiedEntry(301, 303), new CopiedEntry(70, 69));
+    final Bytes expected =
+        Bytes.concatenate(
+            // version, leaf count, supernode groups, patch groups, zeroed count, copied count
+            Bytes.of(3, 0, 0, 0, 0, 3),
+            // Zigzag-mapped varints: target +300, source +2
+            Bytes.of(0xd8, 0x04, 0x04),
+            // target +1, source +2
+            Bytes.of(0x02, 0x04),
+            // target -231, source -1
+            Bytes.of(0xcd, 0x03, 0x01),
+            // delta count
+            Bytes.of(0));
+
+    assertThat(TestTreeDiffs.serialize(diff)).isEqualTo(expected);
+    assertThat(TreeDiffCodec.deserialize(expected)).isEqualTo(diff);
+  }
+
+  @Test
+  void rejectsACopiedGIndexDeltaThatLeavesTheValidRange() {
+    final byte[] largestDelta = new byte[VarInts.MAX_VARINT_BYTES];
+    assertThat(VarInts.writeSigned(largestDelta, 0, Long.MAX_VALUE)).isEqualTo(largestDelta.length);
+    final Bytes serialized = TestTreeDiffs.serialize(onlyCopied(new CopiedEntry(5, 6)));
+    // version, leaf count, supernode groups, patch groups, zeroed count, copied count, then the
+    // target delta 5 and the source delta 1, zigzag-mapped, and the delta count
+    final int targetOffset = 6;
+    assertThat(serialized.slice(targetOffset)).isEqualTo(Bytes.of(10, 2, 0));
+
+    // A target at 0, a source at 0 and a source past the largest gIndex
+    assertRejectsCopied(serialized, targetOffset, Bytes.of(0), 0);
+    assertRejectsCopied(serialized, targetOffset + 1, Bytes.of(9), 0);
+    assertRejectsCopied(serialized, targetOffset + 1, Bytes.wrap(largestDelta), Long.MIN_VALUE + 4);
+  }
+
+  private static void assertRejectsCopied(
+      final Bytes serialized, final int offset, final Bytes delta, final long gIndex) {
+    final Bytes corrupted =
+        Bytes.concatenate(serialized.slice(0, offset), delta, serialized.slice(offset + 1));
+
+    assertThatThrownBy(() -> TreeDiffCodec.deserialize(corrupted))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid gIndex " + gIndex);
+  }
+
+  @Test
   void rejectsGIndexesOfNoTreeNode() {
     // The encoder writes the entries it is given, so it makes the payloads a decoder must reject
     for (final long gIndex : List.of(0L, -1L, Long.MIN_VALUE, Long.MIN_VALUE + 5)) {
@@ -563,6 +648,10 @@ class TreeDiffCodecTest {
         List.of(new ZeroedEntry(13, HASH_B)),
         List.of(new CopiedEntry(13, 5)),
         List.of(new DeltaEntry(12, Bytes.of(1, 2, 3))));
+  }
+
+  private static TreeDiff onlyCopied(final CopiedEntry... entries) {
+    return new TreeDiff(List.of(), List.of(), List.of(), List.of(), List.of(entries), List.of());
   }
 
   /** A patch whose written elements hold distinct bytes. */
