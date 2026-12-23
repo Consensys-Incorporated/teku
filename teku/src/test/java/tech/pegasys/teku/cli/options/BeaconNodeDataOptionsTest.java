@@ -161,6 +161,21 @@ public class BeaconNodeDataOptionsTest extends AbstractBeaconNodeCommandTest {
   }
 
   @Test
+  void stateDiffs_expectInvalidReconstructHistoricStatesValue() {
+    assertThatThrownBy(
+            () ->
+                createConfigBuilder()
+                    .eth2NetworkConfig(b -> b.customGenesisState(GENESIS_STATE))
+                    .storageConfiguration(b -> b.dataStorageMode(ARCHIVE).stateDiffsEnabled(true))
+                    .sync(b -> b.reconstructHistoricStatesEnabled(true))
+                    .build())
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessage(
+            "Cannot reconstruct historic states with state diff storage: the integration is not"
+                + " available yet");
+  }
+
+  @Test
   void shouldSetBlockPruningOptions() {
     final TekuConfiguration config =
         getTekuConfigurationFromArguments(
@@ -319,24 +334,34 @@ public class BeaconNodeDataOptionsTest extends AbstractBeaconNodeCommandTest {
   }
 
   @Test
-  void stateDiffsInArchiveModeAreRefused() {
-    final String message =
-        "State diff storage is not supported in ARCHIVE data storage mode yet: use PRUNE or"
-            + " MINIMAL, or remove --Xdata-storage-state-diffs";
+  void stateDiffsInArchiveModeAreAccepted() {
+    final TekuConfiguration tekuConfig =
+        getTekuConfigurationFromArguments(
+            "--data-storage-mode=archive", "--Xdata-storage-state-diffs=true");
+    assertThat(tekuConfig.storageConfiguration().getDataStorageMode()).isEqualTo(ARCHIVE);
+    assertThat(tekuConfig.storageConfiguration().getStateDiffDagConfig().enabled()).isTrue();
+    assertThat(tekuConfig.beaconChain().storeConfig().isStateDiffsEnabled()).isTrue();
+  }
+
+  @Test
+  void stateDiffsWithRetainedSlotsAreRefused() {
     assertThatThrownBy(
             () ->
                 createConfigBuilder()
-                    .storageConfiguration(b -> b.dataStorageMode(ARCHIVE).stateDiffsEnabled(true))
+                    .storageConfiguration(
+                        b -> b.dataStorageMode(ARCHIVE).stateDiffsEnabled(true).retainedSlots(4096))
                     .build())
         .isInstanceOf(InvalidConfigurationException.class)
-        .hasMessage(message);
+        .hasMessage(StateDiffDagConfig.RETAINED_SLOTS_MESSAGE);
     // The command line reports the refusal instead of starting the node
     assertThatThrownBy(
             () ->
                 getTekuConfigurationFromArguments(
-                    "--data-storage-mode=archive", "--Xdata-storage-state-diffs=true"))
+                    "--data-storage-mode=archive",
+                    "--Xdata-storage-state-diffs=true",
+                    "--Xdata-storage-archive-finalized-states-retained=4096"))
         .isInstanceOf(AssertionError.class)
-        .hasMessageContaining(message);
+        .hasMessageContaining(StateDiffDagConfig.RETAINED_SLOTS_MESSAGE);
   }
 
   @Test
