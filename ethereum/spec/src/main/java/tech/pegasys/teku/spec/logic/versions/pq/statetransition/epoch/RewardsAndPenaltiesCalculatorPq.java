@@ -25,9 +25,9 @@ import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
 
 /**
- * PQ's get_flag_index_deltas: participation is weighed against the stake of the previous epoch's
- * attesting set, and an orbit validator's flag rewards and penalties are multiplied by {@code
- * orbit_candidate_count} over the orbit size. Inactivity penalties are not scaled.
+ * Izar's get_flag_index_deltas: participation is weighed against the stake of the previous epoch's
+ * attesting set, and an unslashed orbit validator's flag rewards and penalties are multiplied by
+ * {@code orbit_candidate_count} over the orbit size. Inactivity penalties are not scaled.
  */
 public class RewardsAndPenaltiesCalculatorPq extends RewardsAndPenaltiesCalculatorBellatrix {
   private final UInt64 orbitCandidateCount;
@@ -53,7 +53,8 @@ public class RewardsAndPenaltiesCalculatorPq extends RewardsAndPenaltiesCalculat
 
   @Override
   protected UInt64 scaleFlagDelta(final ValidatorStatus validator, final UInt64 delta) {
-    if (!ValidatorStatusPq.required(validator).getPlace().inPreviousOrbit()) {
+    if (validator.isSlashed()
+        || !ValidatorStatusPq.required(validator).getPlace().inPreviousOrbit()) {
       return delta;
     }
     return delta.times(orbitCandidateCount).dividedBy(orbitSize);

@@ -139,6 +139,34 @@ class EpochProcessorPqTest {
   }
 
   @Test
+  void flagDeltasLeaveASlashedOrbitValidatorUnscaled() {
+    // 6 is in the orbit of the previous epoch
+    final BeaconStatePq state =
+        normal.updatedPq(
+            mutable ->
+                mutable
+                    .getValidators()
+                    .update(
+                        6,
+                        validator ->
+                            validator.withSlashed(true).withWithdrawableEpoch(UInt64.valueOf(20))));
+
+    assertDeltas(
+        state,
+        List.of(
+            133181, 4088456, 12262351, 3575513, 3319042, 0, 0, 0, 2293155, 0, 1544860, 1523740,
+            1267269, 1010797, 665904, 497856, 4103542, 3847072, 11489919, 3334128, 482769, 0, 0,
+            2308242, 2051770, 1795299, 0, 1282356, 283010, 769412, 0, 4118629, 3862158, 3605686, 0,
+            0, 2836272, 2579801, 0, 2066857, 482769, 1553914, 0, 1040971, 784499, 528028, 0,
+            3877244, 3620773, 0, 0, 2851358, 2594886, 2338416, 0, 1825473, 432839, 1312529, 0,
+            799586, 482769, 4148802, 0, 0),
+        List.of(
+            274508, 0, 0, 0, 0, 2791443, 2565991, 2339020, 0, 0, 0, 0, 0, 0, 1403829, 0, 0, 0, 0, 0,
+            0, 2565854, 0, 0, 0, 0, 0, 0, 617780, 0, 0, 0, 0, 0, 0, 2788396, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 3172796, 0, 0, 0, 0, 0, 0, 920045, 0, 0, 0, 0, 0, 0, 3400168));
+  }
+
+  @Test
   void leakPaysNoFlagRewards() {
     assertDeltas(
         leak,
