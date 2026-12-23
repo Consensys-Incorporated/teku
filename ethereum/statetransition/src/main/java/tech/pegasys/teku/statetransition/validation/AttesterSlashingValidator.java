@@ -36,10 +36,18 @@ public class AttesterSlashingValidator implements OperationValidator<AttesterSla
   private final RecentChainData recentChainData;
   private final Set<UInt64> seenIndices;
   private final Spec spec;
+  private final GossipValidationHelper gossipValidationHelper;
+  private final AttesterSlashingRejection attesterSlashingRejection;
 
-  public AttesterSlashingValidator(final RecentChainData recentChainData, final Spec spec) {
+  public AttesterSlashingValidator(
+      final RecentChainData recentChainData,
+      final Spec spec,
+      final GossipValidationHelper gossipValidationHelper,
+      final AttesterSlashingRejection attesterSlashingRejection) {
     this.recentChainData = recentChainData;
     this.spec = spec;
+    this.gossipValidationHelper = gossipValidationHelper;
+    this.attesterSlashingRejection = attesterSlashingRejection;
     // Hold every index of the largest possible slashing, so that accepting it does not evict its
     // own indices. This bound (131,072 on mainnet) is not a realistic slashing size: even 10,000
     // intersecting indices would need a large share of the network double voting in the same
@@ -57,6 +65,14 @@ public class AttesterSlashingValidator implements OperationValidator<AttesterSla
 
   @Override
   public SafeFuture<InternalValidationResult> validateForGossip(final AttesterSlashing slashing) {
+    // Checked first, at the current slot with clock disparity, so that the slashing is neither
+    // recorded as seen, verified, added to the pool, broadcast nor applied to fork choice.
+    if (attesterSlashingRejection.appliesTo(
+        spec.atSlot(gossipValidationHelper.getMaxCurrentSlot()).getMilestone())) {
+      return SafeFuture.completedFuture(
+          InternalValidationResult.ignore(AttesterSlashingRejection.SLASHING_IGNORED));
+    }
+
     if (!includesUnseenIndexToSlash(slashing.getIntersectingValidatorIndices())) {
       LOG.trace("AttesterSlashingValidator: Slashing is not the first one for any validator.");
       return SafeFuture.completedFuture(InternalValidationResult.IGNORE);
@@ -85,6 +101,11 @@ public class AttesterSlashingValidator implements OperationValidator<AttesterSla
   @Override
   public Optional<OperationInvalidReason> validateForBlockInclusion(
       final BeaconState stateAtBlockSlot, final AttesterSlashing slashing) {
+    // Also drops slashings pooled before activation, from the first block the rule applies to
+    if (attesterSlashingRejection.appliesTo(
+        spec.atSlot(stateAtBlockSlot.getSlot()).getMilestone())) {
+      return Optional.of(() -> AttesterSlashingRejection.SLASHING_IGNORED);
+    }
     // The signature *is* verified during the state checks as part of isValidIndexedAttestation
     return spec.validateAttesterSlashing(stateAtBlockSlot, slashing);
   }

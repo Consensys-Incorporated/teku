@@ -43,6 +43,7 @@ dependencies {
 	testImplementation testFixtures(project(':infrastructure:async'))
 	testImplementation testFixtures(project(':infrastructure:bls'))
 	testImplementation testFixtures(project(':infrastructure:metrics'))
+	testImplementation testFixtures(project(':infrastructure:time'))
 
 	implementation 'com.fasterxml.jackson.core:jackson-databind'
 	implementation 'io.libp2p:jvm-libp2p'
