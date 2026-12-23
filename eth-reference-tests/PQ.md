@@ -23,13 +23,14 @@ their signatures are the spec's stub (`0x11` bytes) and must not be verified.
 
 ## What runs
 
-`PqVectors` decides what runs: a suite Teku does not implement yet is ignored,
-as are the `ssz_static` types listed as pending (none since every PQ container
-exists), and known failures are listed with a reason each, for both presets.
-`fast_confirmation` is not run: Teku has not implemented Izar's changes to the fast
-confirmation rule and refuses the rule on an Izar network.
-`PqVectorsCoverageTest` fails when a pending entry names no type of the vectors
-or one that already has an executor.
+Every Izar vector runs, with the executors of `PqVectors.TEST_TYPES` or the
+common ones. Failures Teku has not fixed are entries of `ReferenceTestFinder`'s
+ignore list, as for the other forks, each with its reason:
+
+- three proposer-equivocation cases (issue 10608, as for Gloas and Heze);
+- one `fast_confirmation` case that needs Izar's changes to the fast
+  confirmation rule, which Teku has not implemented. Teku refuses the rule on an
+  Izar network.
 
 ## Local vectors
 

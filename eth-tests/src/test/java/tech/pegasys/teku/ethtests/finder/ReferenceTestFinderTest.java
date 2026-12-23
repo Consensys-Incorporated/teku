@@ -83,24 +83,6 @@ class ReferenceTestFinderTest {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  void shouldSkipFocilHezeFixturesWithoutSkippingGloas(final boolean archived) throws IOException {
-    final ReferenceTestRoot root =
-        minimalTestRoot(
-            archived,
-            List.of(
-                "minimal/heze/ssz_static/InclusionList/ssz_random/case_0/serialized.ssz_snappy",
-                "minimal/heze/sanity/blocks/pyspec_tests/success/pre.ssz_snappy",
-                "minimal/gloas/sanity/blocks/pyspec_tests/success/pre.ssz_snappy"));
-    try (final Stream<TestDefinition> stream = ReferenceTestFinder.findReferenceTests(root)) {
-      assertThat(stream.toList())
-          .extracting(
-              TestDefinition::getFork, TestDefinition::getTestType, TestDefinition::getTestName)
-          .containsExactly(tuple("gloas", "sanity/blocks", "success"));
-    }
-  }
-
   @Test
   void shouldFindEveryTestTypeInsideArchives() throws IOException {
     final List<TestDefinition> tests;

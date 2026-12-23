@@ -20,11 +20,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.stream.Stream;
-import org.opentest4j.TestAbortedException;
 import tech.pegasys.teku.ethtests.TestFork;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
 import tech.pegasys.teku.reference.TestExecutor;
@@ -46,63 +42,8 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 
-/**
- * The rules for the Izar vectors (see {@code eth-reference-tests/PQ.md}).
- *
- * <ul>
- *   <li>A suite Teku does not implement yet is ignored until the step that implements it.
- *   <li>A test that ships no data, only its config and manifest, is ignored: it checks the spec's
- *       own functions, and a Teku unit test checks the same rule.
- *   <li>A known failure is ignored with its reason.
- * </ul>
- */
+/** The Izar vectors' own executors (see {@code eth-reference-tests/PQ.md}). */
 public class PqVectors {
-
-  /** Suites Teku runs for PQ: a test type starting with one of these runs. */
-  private static final List<String> RUNNING_SUITES = List.of("ssz_static/", "epoch_processing/");
-
-  /** The test types outside {@link #RUNNING_SUITES} that run with the common executors. */
-  private static final Set<String> RUNNING_TYPES =
-      Set.of(
-          "operations/attestation",
-          "operations/attester_slashing",
-          "operations/block_header",
-          "operations/builder_deposit_request",
-          "operations/builder_exit_request",
-          "operations/consolidation_request",
-          "operations/deposit_request",
-          "operations/execution_payload_bid",
-          "operations/parent_execution_payload",
-          "operations/proposer_slashing",
-          "operations/withdrawal_request",
-          "operations/withdrawals",
-          "finality/finality",
-          "sanity/blocks",
-          "sanity/slots",
-          "random/random",
-          "fork_choice/ex_ante",
-          "fork_choice/filter_node_tree_variants",
-          "fork_choice/get_head",
-          "fork_choice/get_parent_payload_status",
-          "fork_choice/on_attestation",
-          "fork_choice/on_block",
-          "fork_choice/on_execution_payload_envelope",
-          "fork_choice/on_payload_attestation_message",
-          "fork_choice/payload_data_availability",
-          "fork_choice/payload_timeliness",
-          "fork_choice/reorg",
-          "fork_choice/should_apply_proposer_boost",
-          "fork_choice/withholding",
-          "networking/gossip_attester_slashing",
-          "networking/gossip_beacon_attestation",
-          "networking/gossip_beacon_block",
-          "networking/gossip_data_column_sidecar",
-          "networking/gossip_execution_payload_bid",
-          "networking/gossip_execution_payload_envelope",
-          "networking/gossip_partial_data_column_sidecar",
-          "networking/gossip_payload_attestation_message",
-          "networking/gossip_proposer_preferences",
-          "networking/gossip_proposer_slashing");
 
   /**
    * Executors for PQ that replace the common ones: for the containers whose schema is a static
@@ -173,27 +114,6 @@ public class PqVectors {
           .putAll(NetworkingTests.NETWORKING_TEST_TYPES)
           .build();
 
-  /**
-   * The {@code ssz_static} types whose PQ container Teku does not have yet, each removed by the
-   * step of docs/pq-fast/pq-fast-plan.md that adds it. Empty since D9.
-   */
-  static final Set<String> PENDING_SSZ_TYPES = Set.of();
-
-  /**
-   * PQ tests that fail for reasons outside PQ, each with its reason, by test type and name: the
-   * failure is the same in both presets.
-   */
-  private static final Map<String, String> KNOWN_FAILURES =
-      Map.of(
-          "fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_previous_epoch",
-          "Teku's proposer boost lacks Gloas's early-equivocation check of"
-              + " should_apply_proposer_boost (issue 10608), as for the Gloas case of this test;"
-              + " the spec without that check picks Teku's head",
-          "networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation",
-          "Teku's is_bid_compatible_with_head accepts a bid on the head's parent only when the head"
-              + " is late: the proposer-equivocation case is Gloas's issue 10608, as for the"
-              + " fork_choice/reorg case above");
-
   private PqVectors() {}
 
   private static SchemaDefinitionsPq pq(final SchemaDefinitions schemas) {
@@ -223,41 +143,6 @@ public class PqVectors {
           .keySet()
           .removeIf(key -> key.endsWith("_FORK_EPOCH") || key.endsWith("_FORK_VERSION"));
       return overrides;
-    } catch (final IOException e) {
-      throw new UncheckedIOException(e);
-    }
-  }
-
-  /** Aborts a test of a suite Teku does not run yet or a known failure. */
-  public static void checkRunnable(final TestDefinition testDefinition) {
-    final String testType = testDefinition.getTestType();
-    if (!TEST_TYPES.containsKey(testType)
-        && !RUNNING_TYPES.contains(testType)
-        && (RUNNING_SUITES.stream().noneMatch(testType::startsWith)
-            || PENDING_SSZ_TYPES.contains(testType))) {
-      throw new TestAbortedException(
-          "Test " + testDefinition.getDisplayName() + " is not run for Izar yet");
-    }
-    if (shipsNoData(testDefinition)) {
-      throw new TestAbortedException(
-          "Test "
-              + testDefinition.getDisplayName()
-              + " ships no data: it checks the spec's own functions, and a Teku unit test checks"
-              + " the same rule");
-    }
-    final String knownFailure = KNOWN_FAILURES.get(testType + " - " + testDefinition.getTestName());
-    if (knownFailure != null) {
-      throw new TestAbortedException(
-          "Test " + testDefinition.getDisplayName() + " is a known failure: " + knownFailure);
-    }
-  }
-
-  /** A spec test that yields no part writes only its config and manifest. */
-  private static boolean shipsNoData(final TestDefinition testDefinition) {
-    try (Stream<Path> files = Files.list(testDefinition.getTestDirectory())) {
-      return files
-          .map(file -> file.getFileName().toString())
-          .allMatch(name -> name.equals("config.yaml") || name.equals("manifest.yaml"));
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }

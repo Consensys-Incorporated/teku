@@ -124,9 +124,6 @@ public abstract class Eth2ReferenceTestCase {
   private static final ImmutableMap<String, TestExecutor> HEZE_TEST_TYPES = GLOAS_TEST_TYPES;
 
   protected void runReferenceTest(final TestDefinition testDefinition) throws Throwable {
-    if (PqVectors.isPq(testDefinition)) {
-      PqVectors.checkRunnable(testDefinition);
-    }
     getExecutorFor(testDefinition).runTest(testDefinition);
   }
 
