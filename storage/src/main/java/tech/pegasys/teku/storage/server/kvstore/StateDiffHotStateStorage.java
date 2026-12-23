@@ -16,6 +16,7 @@ package tech.pegasys.teku.storage.server.kvstore;
 import static com.google.common.base.Preconditions.checkState;
 import static tech.pegasys.teku.storage.server.kvstore.StateDiffStableRead.readAtStableCheckpoint;
 
+import com.google.errorprone.annotations.MustBeClosed;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -78,9 +79,9 @@ class StateDiffHotStateStorage implements HotStateStorage {
   private static final Bytes STATE_DIFF_FORMAT_VERSION = Bytes.of(4);
 
   static final String DRAINING_MESSAGE =
-      "State diff storage was left half pruned by an interrupted prune-state-diffs. Stop the node"
-          + " and run `teku debug-tools db prune-state-diffs --data-path=<data path>"
-          + " --network=<network>` until it completes, then start again.";
+      "State diff pruning was interrupted. Run `teku debug-tools db prune-state-diffs"
+          + " --data-path=<data path> --network=<network>` to complete it before starting the"
+          + " node.";
 
   private final KvStoreCombinedDao dao;
   private final StateDiffDag dag;
@@ -103,6 +104,11 @@ class StateDiffHotStateStorage implements HotStateStorage {
   @Override
   public boolean isStateDiffStorage() {
     return true;
+  }
+
+  /** Whether finalized states are stored, served by the slot index: archive mode. */
+  boolean storesFinalizedStates() {
+    return storesFinalizedStates;
   }
 
   /**
@@ -132,6 +138,24 @@ class StateDiffHotStateStorage implements HotStateStorage {
       dag.reportVerificationFailure();
       throw e;
     }
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>On an archive database, the slots of the slot index: the finalized states a legacy archive
+   * stored before it switched are not served, so they are not listed.
+   */
+  @Override
+  @MustBeClosed
+  public Stream<UInt64> streamFinalizedStateSlots(final UInt64 startSlot, final UInt64 endSlot) {
+    if (!storesFinalizedStates) {
+      return dao.streamFinalizedStateSlots(startSlot, endSlot);
+    }
+    return dao.streamStateDiffFinalizedNodesBySlot()
+        .map(ColumnEntry::getKey)
+        .dropWhile(slot -> slot.isLessThan(startSlot))
+        .takeWhile(slot -> slot.isLessThanOrEqualTo(endSlot));
   }
 
   private Optional<BeaconState> indexedFinalizedStateAtOrBefore(final UInt64 maxSlot) {
@@ -726,8 +750,10 @@ class StateDiffHotStateStorage implements HotStateStorage {
    * <p>The DAG's drain ({@link StateDiffDag#drain}), with the finalized checkpoint's root and the
    * roots of the stored hot block index. It rebuilds the anchor's state before it writes anything.
    *
-   * @throws DatabaseStorageException unrecoverable, naming {@code verify-state-diffs}, when the
-   *     anchor's state cannot be rebuilt; nothing is written in that case
+   * @throws DatabaseInconsistencyException when the anchor's state cannot be rebuilt, or the stored
+   *     nodes or supernode counts are found damaged; this run writes nothing in that case. The
+   *     message is the failed check's, followed by whether a node can start and what the operator
+   *     does next; the failed check is its cause
    */
   @Override
   public StateDiffPruneReport pruneNodes(
@@ -739,13 +765,34 @@ class StateDiffHotStateStorage implements HotStateStorage {
     try {
       return dag.drain(dao, hotUpdaters, anchorRoot, storedHotRoots(), progress);
     } catch (final StateDiffVerificationException e) {
-      throw DatabaseStorageException.unrecoverable(
-          "Cannot prune state diff storage: "
-              + e.getMessage()
-              + ". Nothing was written. Run `teku debug-tools db verify-state-diffs"
-              + " --data-path=<data path> --network=<network>` to inspect.",
-          e);
+      throw new DatabaseInconsistencyException(
+          drainFailureMessage("Cannot prune state diff storage: " + e.getMessage(), false), e);
+    } catch (final DatabaseInconsistencyException e) {
+      throw new DatabaseInconsistencyException(drainFailureMessage(e.getMessage(), true), e);
     }
+  }
+
+  /**
+   * The message of a drain stopped by {@code failure}. The draining marker is the first write of a
+   * run: without it nothing was written, and with it, set by this run or an earlier one, no node
+   * starts.
+   *
+   * @param anchorRebuilt whether the anchor's state was rebuilt: a node start loads it too
+   */
+  private String drainFailureMessage(final String failure, final boolean anchorRebuilt) {
+    final String outcome;
+    if (dao.isStateDiffDraining()) {
+      outcome = "Pruning is incomplete: no node can start on this database.";
+    } else if (storesFinalizedStates && anchorRebuilt) {
+      outcome = "Nothing was written: a node still starts with --data-storage-mode=archive.";
+    } else {
+      outcome = "Nothing was written.";
+    }
+    return failure
+        + ". "
+        + outcome
+        + " Running prune-state-diffs again will not resolve the problem. "
+        + recoveryAdvice(storesFinalizedStates);
   }
 
   private record ReconstructedAnchor(Bytes32 blockRoot, BeaconState state) {}
