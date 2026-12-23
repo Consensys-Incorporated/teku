@@ -47,7 +47,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
-import tech.pegasys.techu.service.serviceutils.layout.SimpleDataDirLayout;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.bls.keystore.KeyStoreLoader;
@@ -58,6 +57,7 @@ import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.service.serviceutils.layout.DataDirLayout;
+import tech.pegasys.teku.service.serviceutils.layout.SimpleDataDirLayout;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
@@ -785,7 +785,7 @@ class ValidatorLoaderTest {
         validatorLoader.loadLocalMutableValidator(
             KeyStoreLoader.loadFromString(keystoreString),
             "testpassword",
-            Optional.of(slashingProtectionImporter),
+            Optional.of(() -> slashingProtectionImporter),
             true);
     assertThat(firstResult.getPostKeyResult().getImportStatus()).isEqualTo(ImportStatus.IMPORTED);
     verify(slashingProtectionImporter).updateSigningRecord(eq(PUBLIC_KEY1), any());
@@ -794,7 +794,7 @@ class ValidatorLoaderTest {
         validatorLoader.loadLocalMutableValidator(
             KeyStoreLoader.loadFromString(keystoreString),
             "testpassword",
-            Optional.of(slashingProtectionImporter),
+            Optional.of(() -> slashingProtectionImporter),
             addToOwnedValidators);
     assertThat(secondResult.getPostKeyResult().getImportStatus()).isEqualTo(ImportStatus.DUPLICATE);
     // the running slashing protector owns the loaded key's record, so it must not be updated

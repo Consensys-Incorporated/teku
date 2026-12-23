@@ -18,6 +18,7 @@ import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.reference.TestDataUtils.loadSsz;
 import static tech.pegasys.teku.reference.TestDataUtils.loadStateFromSsz;
 import static tech.pegasys.teku.reference.TestDataUtils.loadYaml;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -41,6 +42,7 @@ import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportRe
 import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayloadImportResult;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator;
 import tech.pegasys.teku.statetransition.validation.BlockGossipValidator;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
@@ -202,7 +204,11 @@ public class GossipBeaconBlockTestExecutor implements TestExecutor {
     final BlockGossipValidator blockGossipValidator =
         new BlockGossipValidator(
             spec,
-            new GossipValidationHelper(spec, ctx.recentChainData, ctx.metricsSystem) {
+            new GossipValidationHelper(
+                spec,
+                storeTimeProvider(ctx.recentChainData),
+                ctx.recentChainData,
+                ctx.metricsSystem) {
               @Override
               public UInt64 getCurrentTimeMillis() {
                 return validationTimeMs[0];
@@ -215,7 +221,8 @@ public class GossipBeaconBlockTestExecutor implements TestExecutor {
               @Override
               public void onBlockImported(
                   final SignedBeaconBlock block, final boolean executionOptimistic) {}
-            });
+            },
+            AttesterSlashingRejection.ENABLED);
 
     for (final GossipBeaconBlockMetaData.Message message : metaData.getMessages()) {
       // Advance clock to message arrival time

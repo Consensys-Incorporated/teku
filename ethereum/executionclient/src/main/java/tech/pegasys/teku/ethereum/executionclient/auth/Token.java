@@ -47,6 +47,6 @@ public class Token {
 
   @Override
   public int hashCode() {
-    return Objects.hash(jwtToken);
+    return Objects.hashCode(jwtToken);
   }
 }

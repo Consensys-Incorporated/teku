@@ -183,6 +183,6 @@ public final class BLSPublicKey {
 
   @Override
   public int hashCode() {
-    return Objects.hash(toBytesCompressed());
+    return Objects.hashCode(toBytesCompressed());
   }
 }

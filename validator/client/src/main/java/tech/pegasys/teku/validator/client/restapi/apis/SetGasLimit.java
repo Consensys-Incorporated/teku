@@ -136,7 +136,7 @@ public class SetGasLimit extends RestApiEndpoint {
 
     @Override
     public int hashCode() {
-      return Objects.hash(gasLimit);
+      return Objects.hashCode(gasLimit);
     }
   }
 }

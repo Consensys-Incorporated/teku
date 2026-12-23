@@ -26,6 +26,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.io.Resources;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.api.ConfigProvider;
 import tech.pegasys.teku.api.SpecConfigData;
 import tech.pegasys.teku.beaconrestapi.AbstractMigratedBeaconHandlerTest;
@@ -45,6 +47,17 @@ class GetSpecTest extends AbstractMigratedBeaconHandlerTest {
     handler.handleRequest(request);
     assertThat(request.getResponseCode()).isEqualTo(SC_OK);
     assertThat(request.getResponseBody()).isEqualTo(response.getConfigMap());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"mainnet", "minimal", "plataberget"})
+  void shouldNotExposeInclusionListFields(final String network) throws Exception {
+    setHandler(new GetSpec(new ConfigProvider(SpecFactory.create(network))));
+
+    handler.handleRequest(request);
+
+    assertThat(request.getResponseCode()).isEqualTo(SC_OK);
+    assertThat(request.getResponseBodyAsJson(handler)).doesNotContain("INCLUSION_LIST");
   }
 
   @Test

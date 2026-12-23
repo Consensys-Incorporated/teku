@@ -43,6 +43,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 import java.util.zip.GZIPInputStream;
 import org.apache.tuweni.bytes.Bytes;
@@ -59,6 +60,7 @@ import tech.pegasys.teku.infrastructure.http.HttpErrorResponse;
 import tech.pegasys.teku.infrastructure.json.JsonUtil;
 import tech.pegasys.teku.infrastructure.json.types.SerializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.AsyncApiResponse;
+import tech.pegasys.teku.infrastructure.restapi.endpoints.EndpointMetadata.EndpointMetaDataBuilder;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiEndpoint;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiRequest;
 import tech.pegasys.teku.infrastructure.restapi.openapi.response.JsonResponseContentTypeDefinition;
@@ -128,7 +130,12 @@ class StreamedResponseFailureTest {
         .endpoint(new NeverRespondingEndpoint("/async/never-responds", ContentTypes.JSON))
         .endpoint(
             new NeverRespondingEndpoint(
-                "/async/never-responds-octet-stream-default", ContentTypes.OCTET_STREAM));
+                "/async/never-responds-octet-stream-default", ContentTypes.OCTET_STREAM))
+        .endpoint(
+            new NeverRespondingEndpoint(
+                "/async/never-responds-bodyless-500",
+                ContentTypes.JSON,
+                metadata -> metadata.response(SC_INTERNAL_SERVER_ERROR, "Internal error")));
     restApi = builder.build();
     waitFor(restApi.start());
     connector = (ServerConnector) getJavalin(restApi).jettyServer().server().getConnectors()[0];
@@ -239,6 +246,17 @@ class StreamedResponseFailureTest {
     assertThat(response.get().statusCode()).isEqualTo(SC_INTERNAL_SERVER_ERROR);
     assertThat(new String(response.get().body(), UTF_8))
         .isEqualTo("{\"code\":500,\"message\":\"Request timeout\"}");
+  }
+
+  // The endpoint's own 500 response takes no error body
+  @Test
+  void shouldRespondWithBareErrorStatusWhenAsyncTimeoutErrorCannotBeWritten() throws Exception {
+    final Optional<HttpResponse<byte[]>> response =
+        send("/async/never-responds-bodyless-500", Optional.of(ContentTypes.JSON), false);
+
+    assertThat(response).isPresent();
+    assertThat(response.get().statusCode()).isEqualTo(SC_INTERNAL_SERVER_ERROR);
+    assertThat(response.get().body()).isEmpty();
   }
 
   private void assertTransferFailed(final Optional<HttpResponse<byte[]>> response) {
@@ -366,6 +384,7 @@ class StreamedResponseFailureTest {
               .operationId(path)
               .summary("Streamed response")
               .description("Streams a response body")
+              .defaultResponseType(ContentTypes.OCTET_STREAM)
               .response(SC_OK, "Success", BODY_TYPE)
               .build());
       this.async = async;
@@ -414,16 +433,25 @@ class StreamedResponseFailureTest {
 
   private static class NeverRespondingEndpoint extends RestApiEndpoint {
     private NeverRespondingEndpoint(final String path, final String defaultResponseType) {
+      this(path, defaultResponseType, UnaryOperator.identity());
+    }
+
+    private NeverRespondingEndpoint(
+        final String path,
+        final String defaultResponseType,
+        final UnaryOperator<EndpointMetaDataBuilder> extraResponses) {
       super(
-          get(path)
-              .operationId(path)
-              .summary("No response")
-              .description("Never completes its response")
-              .defaultResponseType(defaultResponseType)
-              .response(
-                  SC_OK,
-                  "Success",
-                  List.of(new JsonResponseContentTypeDefinition<>(STRING_TYPE), BODY_TYPE))
+          extraResponses
+              .apply(
+                  get(path)
+                      .operationId(path)
+                      .summary("No response")
+                      .description("Never completes its response")
+                      .defaultResponseType(defaultResponseType)
+                      .response(
+                          SC_OK,
+                          "Success",
+                          List.of(new JsonResponseContentTypeDefinition<>(STRING_TYPE), BODY_TYPE)))
               .build());
     }
 

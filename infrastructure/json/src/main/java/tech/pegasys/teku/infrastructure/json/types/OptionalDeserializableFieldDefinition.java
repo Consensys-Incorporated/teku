@@ -15,7 +15,6 @@ package tech.pegasys.teku.infrastructure.json.types;
 
 import com.fasterxml.jackson.core.JsonParser;
 import java.io.IOException;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
@@ -24,7 +23,6 @@ public class OptionalDeserializableFieldDefinition<TObject, TBuilder, TField>
     extends OptionalSerializableFieldDefinition<TObject, TField>
     implements DeserializableFieldDefinition<TObject, TBuilder> {
   private final BiConsumer<TBuilder, Optional<TField>> setter;
-  private final DeserializableTypeDefinition<TField> deserializableType;
 
   OptionalDeserializableFieldDefinition(
       final String name,
@@ -33,12 +31,11 @@ public class OptionalDeserializableFieldDefinition<TObject, TBuilder, TField>
       final DeserializableTypeDefinition<TField> type) {
     super(name, getter, type);
     this.setter = setter;
-    this.deserializableType = type;
   }
 
   @Override
   public void readField(final TBuilder target, final JsonParser parser) throws IOException {
-    final Optional<TField> value = Optional.ofNullable(deserializableType.deserialize(parser));
+    final Optional<TField> value = Optional.ofNullable(deserializableType().deserialize(parser));
     setter.accept(target, value);
   }
 
@@ -51,24 +48,10 @@ public class OptionalDeserializableFieldDefinition<TObject, TBuilder, TField>
     setter.accept(target, Optional.empty());
   }
 
-  @Override
-  public boolean equals(final Object o) {
-    if (this == o) {
-      return true;
-    }
-    if (o == null || getClass() != o.getClass()) {
-      return false;
-    }
-    if (!super.equals(o)) {
-      return false;
-    }
-    final OptionalDeserializableFieldDefinition<?, ?, ?> that =
-        (OptionalDeserializableFieldDefinition<?, ?, ?>) o;
-    return Objects.equals(deserializableType, that.deserializableType);
-  }
-
-  @Override
-  public int hashCode() {
-    return Objects.hash(super.hashCode(), deserializableType);
+  // Reads the superclass type rather than keeping a second reference, so the inherited
+  // equals/hashCode always cover it. Safe because the constructor only accepts this type.
+  @SuppressWarnings("unchecked")
+  private DeserializableTypeDefinition<TField> deserializableType() {
+    return (DeserializableTypeDefinition<TField>) type;
   }
 }

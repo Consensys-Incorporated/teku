@@ -41,7 +41,7 @@ on:
           - debug
 
 # if a new commit is made on a PR, cancel this run; master/tag pushes queue instead so
-# in-flight publish jobs (Docker push, Cloudsmith/Maven upload) never get killed mid-way
+# in-flight publish jobs (Docker push, Maven upload) never get killed mid-way
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -170,7 +170,10 @@ jobs:
         with:
           submodules: 'recursive'
       - name: Prepare
-        uses: ./.github/actions/prepare
+        uses: Consensys-Incorporated/github-actions/java-setup-gradle@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
+        with:
+          cache-key: teku-ci
+          cache-read-only: 'true'
       - name: Spotless
         run: |
           ./gradlew spotlessCheck
@@ -185,7 +188,10 @@ jobs:
         with:
           submodules: 'recursive'
       - name: Prepare
-        uses: ./.github/actions/prepare
+        uses: Consensys-Incorporated/github-actions/java-setup-gradle@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
+        with:
+          cache-key: teku-ci
+          cache-read-only: 'true'
       - name: Check modules
         run: |
           ./gradlew checkMavenCoordinateCollisions checkModuleDependencies
@@ -220,12 +226,13 @@ jobs:
       # cache. Letting other jobs write would race for the same key and could publish a Gradle home
       # that is missing the test dependencies the shards need.
       - name: Prepare
-        uses: ./.github/actions/prepare
+        uses: Consensys-Incorporated/github-actions/java-setup-gradle@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
         with:
-          gradle-cache-write: 'true'
+          cache-key: teku-ci
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
       - name: Determine Teku version
         id: projectDetails
-        uses: ./.github/actions/get-project-version
+        uses: Consensys-Incorporated/github-actions/java-get-project-version@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
       - name: Compute reference test cache key
         id: ref-cache-key
         shell: bash
@@ -338,7 +345,10 @@ jobs:
           submodules: 'recursive'
           persist-credentials: false
       - name: Prepare
-        uses: ./.github/actions/prepare
+        uses: Consensys-Incorporated/github-actions/java-setup-gradle@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
+        with:
+          cache-key: teku-ci
+          cache-read-only: 'true'
       - name: Assemble distributions
         run: |
           ./gradlew clean distTar distZip
@@ -367,7 +377,10 @@ jobs:
         with:
           submodules: 'recursive'
       - name: Prepare
-        uses: ./.github/actions/prepare
+        uses: Consensys-Incorporated/github-actions/java-setup-gradle@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
+        with:
+          cache-key: teku-ci
+          cache-read-only: 'true'
       - name: Download assemble-output
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -422,7 +435,10 @@ jobs:
         with:
           submodules: 'recursive'
       - name: Prepare
-        uses: ./.github/actions/prepare
+        uses: Consensys-Incorporated/github-actions/java-setup-gradle@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
+        with:
+          cache-key: teku-ci
+          cache-read-only: 'true'
       - name: Download openapi spec
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -497,16 +513,18 @@ jobs:
   # (verified: https://github.com/Consensys-Incorporated/teku/pull/11204).
   # Test result reports are published by test-reports.yml (workflow_run), so they also
   # work for PRs from forks, whose pull_request token cannot create check runs.
+  # The capture jobs run on master only: the action saves timings only on the default
+  # branch, and shard planning only reads master's cache, so a PR run would be wasted work.
   unitTestsCaptureTimings:
     runs-on: ubuntu-24.04
     needs: [changes, unitTestsSuite]
-    if: always() && needs.changes.outputs.code == 'true'
+    if: always() && needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/master'
     permissions:
       contents: read
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/capture-test-timings
+      - uses: Consensys-Incorporated/github-actions/java-capture-test-timings@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
         continue-on-error: true
         if: always()
         with:
@@ -553,13 +571,13 @@ jobs:
   integrationTestsCaptureTimings:
     runs-on: ubuntu-24.04
     needs: [changes, integrationTestsSuite]
-    if: always() && needs.changes.outputs.code == 'true'
+    if: always() && needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/master'
     permissions:
       contents: read
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/capture-test-timings
+      - uses: Consensys-Incorporated/github-actions/java-capture-test-timings@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
         continue-on-error: true
         if: always()
         with:
@@ -602,13 +620,13 @@ jobs:
   propertyTestsCaptureTimings:
     runs-on: ubuntu-24.04
     needs: [changes, propertyTestsSuite]
-    if: always() && needs.changes.outputs.code == 'true'
+    if: always() && needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/master'
     permissions:
       contents: read
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/capture-test-timings
+      - uses: Consensys-Incorporated/github-actions/java-capture-test-timings@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
         continue-on-error: true
         if: always()
         with:
@@ -652,13 +670,13 @@ jobs:
   acceptanceTestsCaptureTimings:
     runs-on: ubuntu-24.04
     needs: [changes, acceptanceTestsSuite]
-    if: always() && needs.changes.outputs.code == 'true'
+    if: always() && needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/master'
     permissions:
       contents: read
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/capture-test-timings
+      - uses: Consensys-Incorporated/github-actions/java-capture-test-timings@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
         continue-on-error: true
         if: always()
         with:
@@ -678,7 +696,10 @@ jobs:
         with:
           submodules: 'recursive'
       - name: Prepare
-        uses: ./.github/actions/prepare
+        uses: Consensys-Incorporated/github-actions/java-setup-gradle@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
+        with:
+          cache-key: teku-ci
+          cache-read-only: 'true'
       - name: Download assemble-output
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -731,7 +752,7 @@ jobs:
             referenceTest ${{ (inputs.gradle_log_level == 'info' && '--info') || (inputs.gradle_log_level == 'debug' && '--debug') || '' }} ${{ steps.shard.outputs.args }}
       - name: Merge JUnit XML for ReferenceTests
         if: always()
-        uses: ./.github/actions/merge-junit-xml
+        uses: Consensys-Incorporated/github-actions/java-merge-junit-xml@85c8f624930f8f75e2333a4e4664d0a07116fa09 # 2.4.0
         with:
           output: build/test-results/merged/TEST-reference-${{ matrix.shard }}.xml
       - name: Upload JUnit XML + HTML for ReferenceTests

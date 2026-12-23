@@ -39,7 +39,8 @@ class Eth2NetworkOptionsTest extends AbstractBeaconNodeCommandTest {
   void shouldEnableDenebByDefault() {
     final TekuConfiguration config = getTekuConfigurationFromArguments();
     final Spec spec = config.eth2NetworkConfiguration().getSpec();
-    assertThat(spec.getForkSchedule().getHighestSupportedMilestone()).isEqualTo(SpecMilestone.FULU);
+    assertThat(spec.getForkSchedule().getHighestSupportedMilestone())
+        .isEqualTo(SpecMilestone.GLOAS);
   }
 
   @Test
@@ -168,6 +169,24 @@ class Eth2NetworkOptionsTest extends AbstractBeaconNodeCommandTest {
         getTekuConfigurationFromArguments("--Xfast-confirmation-enabled", value);
     assertThat(config.eth2NetworkConfiguration().isFastConfirmationEnabled())
         .isEqualTo(Boolean.valueOf(value));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"true", "false"})
+  void shouldSetLightClientServerEnabled(final String value) {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments("--Xlight-client-server-enabled", value);
+    assertThat(config.eth2NetworkConfiguration().isLightClientServerEnabled())
+        .isEqualTo(Boolean.valueOf(value));
+  }
+
+  @Test
+  void shouldEnableLightClientServerByDefault() {
+    assertThat(
+            getTekuConfigurationFromArguments()
+                .eth2NetworkConfiguration()
+                .isLightClientServerEnabled())
+        .isTrue();
   }
 
   @Test

@@ -311,17 +311,34 @@ public class CombinedChainDataClient {
         .thenCompose(this::getDataColumnSidecars);
   }
 
+  /**
+   * Returns the data column sidecars of the given block only. Sidecars of non-canonical blocks are
+   * moved to a separate table on finalization, so it is tried when there is no canonical sidecar.
+   */
   public SafeFuture<List<DataColumnSidecar>> getDataColumnSidecars(
       final SlotAndBlockRoot slotAndBlockRoot, final List<UInt64> indices) {
     return historicalChainData
         .getDataColumnIdentifiers(slotAndBlockRoot.getSlot())
         .thenApply(
+            identifiers -> filterDataColumnSidecarKeys(identifiers, slotAndBlockRoot, indices))
+        .thenCompose(identifiers -> historicalChainData.getSidecars(identifiers.toList()))
+        .thenCompose(
+            sidecars ->
+                sidecars.isEmpty()
+                    ? getNonCanonicalDataColumnSidecars(slotAndBlockRoot, indices)
+                    : SafeFuture.completedFuture(sidecars));
+  }
+
+  private SafeFuture<List<DataColumnSidecar>> getNonCanonicalDataColumnSidecars(
+      final SlotAndBlockRoot slotAndBlockRoot, final List<UInt64> indices) {
+    return historicalChainData
+        .getNonCanonicalDataColumnIdentifiers(slotAndBlockRoot.getSlot())
+        .thenCompose(
             identifiers ->
-                filterDataColumnSidecarKeys(identifiers, indices)
-                    .filter(
-                        identifier ->
-                            identifier.blockRoot().equals(slotAndBlockRoot.getBlockRoot())))
-        .thenCompose(identifiers -> historicalChainData.getSidecars(identifiers.toList()));
+                SafeFuture.collectAll(
+                    filterDataColumnSidecarKeys(identifiers, slotAndBlockRoot, indices)
+                        .map(this::getNonCanonicalSidecar)))
+        .thenApply(sidecars -> sidecars.stream().flatMap(Optional::stream).toList());
   }
 
   public SafeFuture<List<List<KZGProof>>> getDataColumnSidecarProofs(final UInt64 slot) {
@@ -332,6 +349,14 @@ public class CombinedChainDataClient {
 
   public SafeFuture<Optional<UInt64>> getLastDataColumnSidecarArchivedSlot() {
     return historicalChainData.getLastDataColumnSidecarArchivedSlot();
+  }
+
+  private Stream<DataColumnSlotAndIdentifier> filterDataColumnSidecarKeys(
+      final List<DataColumnSlotAndIdentifier> identifiers,
+      final SlotAndBlockRoot slotAndBlockRoot,
+      final List<UInt64> indices) {
+    return filterDataColumnSidecarKeys(identifiers, indices)
+        .filter(identifier -> identifier.blockRoot().equals(slotAndBlockRoot.getBlockRoot()));
   }
 
   private Stream<DataColumnSlotAndIdentifier> filterDataColumnSidecarKeys(
@@ -910,12 +935,22 @@ public class CombinedChainDataClient {
     return getBlocksByRoots(recentChainData.getAllBlockRootsAtSlot(slot), chainHead);
   }
 
-  public boolean isCanonicalBlock(
+  /**
+   * Returns whether the block is on the chain identified by <code>chainHeadRoot</code>. A finalized
+   * slot is not enough to be canonical, because non-canonical blocks may be stored for it.
+   */
+  public SafeFuture<Boolean> isCanonicalBlock(
       final UInt64 slot, final Bytes32 blockRoot, final Bytes32 chainHeadRoot) {
-    if (isFinalized(slot)) {
-      return true;
+    if (!isFinalized(slot)) {
+      return SafeFuture.completedFuture(isCanonicalBlockCalculated(slot, blockRoot, chainHeadRoot));
     }
-    return isCanonicalBlockCalculated(slot, blockRoot, chainHeadRoot);
+    // Storage indexes the finalized canonical blocks, but it is updated asynchronously, so fork
+    // choice may still be the only one to know a block that was just finalized
+    return getFinalizedSlotByBlockRoot(blockRoot)
+        .thenApply(
+            maybeSlot ->
+                maybeSlot.isPresent()
+                    || isCanonicalBlockCalculated(slot, blockRoot, chainHeadRoot));
   }
 
   public boolean isOptimisticBlock(final Bytes32 blockRoot) {
@@ -973,13 +1008,14 @@ public class CombinedChainDataClient {
                 optionalBlocks.stream()
                     .flatMap(Optional::stream)
                     .map(
-                        block ->
-                            toBlockAndMetaData(
-                                block,
-                                chainHead,
-                                isCanonicalBlockCalculated(
-                                    block.getSlot(), block.getRoot(), chainHead.getRoot()),
-                                isFinalized(block.getSlot())))
+                        block -> {
+                          final UInt64 slot = block.getSlot();
+                          final boolean canonical =
+                              isCanonicalBlockCalculated(
+                                  slot, block.getRoot(), chainHead.getRoot());
+                          return toBlockAndMetaData(
+                              block, chainHead, canonical, canonical && isFinalized(slot));
+                        })
                     .toList());
   }
 

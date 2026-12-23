@@ -34,9 +34,13 @@ import tech.pegasys.teku.infrastructure.async.AsyncRunnerFactory;
 import tech.pegasys.teku.infrastructure.async.Cancellable;
 import tech.pegasys.teku.infrastructure.async.MetricTrackingExecutorFactory;
 import tech.pegasys.teku.infrastructure.async.OccurrenceCounter;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
 import tech.pegasys.teku.infrastructure.logging.StartupLogConfig;
 import tech.pegasys.teku.infrastructure.metrics.MetricsEndpoint;
+import tech.pegasys.teku.infrastructure.telemetry.OtlpTelemetryEvents;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryEvents;
+import tech.pegasys.teku.infrastructure.telemetry.TelemetryHeartbeat;
 import tech.pegasys.teku.infrastructure.version.VersionProvider;
 import tech.pegasys.teku.networks.Eth2NetworkConfiguration;
 import tech.pegasys.teku.service.serviceutils.ServiceConfig;
@@ -59,15 +63,23 @@ public abstract class AbstractNode implements Node {
   private final OccurrenceCounter rejectedExecutionCounter = new OccurrenceCounter(120);
 
   private Optional<Cancellable> counterMaintainer = Optional.empty();
+  private Optional<Cancellable> telemetryHeartbeat = Optional.empty();
 
   private final AsyncRunnerFactory asyncRunnerFactory;
   private final EventChannels eventChannels;
   private final MetricsEndpoint metricsEndpoint;
   private final MetricsPublisherManager metricsPublisher;
+  private final TelemetryEvents telemetryEvents;
+  private final boolean telemetryHeartbeatEnabled;
+  private final String network;
   protected final ServiceConfig serviceConfig;
 
-  protected AbstractNode(final TekuConfiguration tekuConfig) {
-    final String network =
+  /**
+   * @param telemetryServiceName the default {@code service.name} of exported telemetry events,
+   *     identifying the client and the role of this process
+   */
+  protected AbstractNode(final TekuConfiguration tekuConfig, final String telemetryServiceName) {
+    this.network =
         tekuConfig
             .eth2NetworkConfiguration()
             .getEth2Network()
@@ -98,6 +110,13 @@ public abstract class AbstractNode implements Node {
     reportOverrides(tekuConfig);
     this.metricsEndpoint = new MetricsEndpoint(tekuConfig.metricsConfig());
     final MetricsSystem metricsSystem = metricsEndpoint.getMetricsSystem();
+    this.telemetryHeartbeatEnabled = tekuConfig.metricsConfig().isTelemetryHeartbeatEnabled();
+    this.telemetryEvents =
+        OtlpTelemetryEvents.create(
+            tekuConfig.metricsConfig().getTelemetryEventFamilies(),
+            tekuConfig.metricsConfig().isTelemetryHeartbeatEnabled(),
+            telemetryServiceName,
+            metricsSystem);
     final TekuDefaultExceptionHandler subscriberExceptionHandler =
         new TekuDefaultExceptionHandler();
     this.eventChannels =
@@ -118,6 +137,7 @@ public abstract class AbstractNode implements Node {
             SYSTEM_TIME_PROVIDER,
             eventChannels,
             metricsSystem,
+            telemetryEvents,
             dataDirLayout,
             rejectedExecutionCounter::getTotalCount,
             validatorConfig::getExecutorThreads);
@@ -224,6 +244,18 @@ public abstract class AbstractNode implements Node {
                     this::pollRejectedExecutions,
                     Duration.ofSeconds(5),
                     (err) -> LOG.debug("rejected execution poll failed", err)));
+    if (telemetryHeartbeatEnabled) {
+      final TelemetryHeartbeat heartbeat = new TelemetryHeartbeat(telemetryEvents, network);
+      heartbeat.start();
+      telemetryHeartbeat =
+          Optional.of(
+              serviceConfig
+                  .createAsyncRunner("TelemetryHeartbeat", 1)
+                  .runWithFixedDelay(
+                      heartbeat::beat,
+                      TelemetryHeartbeat.INTERVAL,
+                      (err) -> LOG.debug("Telemetry heartbeat failed", err)));
+    }
   }
 
   private void pollRejectedExecutions() {
@@ -244,6 +276,7 @@ public abstract class AbstractNode implements Node {
 
     threadPool.shutdownNow();
     counterMaintainer.ifPresent(Cancellable::cancel);
+    telemetryHeartbeat.ifPresent(Cancellable::cancel);
 
     // Stop async actions
     asyncRunnerFactory.shutdown();
@@ -253,9 +286,14 @@ public abstract class AbstractNode implements Node {
         .stop()
         .orTimeout(30, TimeUnit.SECONDS)
         .handleException(error -> LOG.error("Failed to stop services", error))
-        .thenCompose(__ -> metricsEndpoint.stop())
+        .join();
+
+    SafeFuture.of(metricsEndpoint.stop())
         .orTimeout(5, TimeUnit.SECONDS)
         .handleException(error -> LOG.debug("Failed to stop metrics", error))
         .join();
+
+    // Services have stopped producing events: export what remains
+    telemetryEvents.close();
   }
 }

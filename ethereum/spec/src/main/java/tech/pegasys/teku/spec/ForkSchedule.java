@@ -184,7 +184,7 @@ public class ForkSchedule {
 
   @Override
   public int hashCode() {
-    return Objects.hash(milestoneToFork);
+    return Objects.hashCode(milestoneToFork);
   }
 
   public static Builder builder() {

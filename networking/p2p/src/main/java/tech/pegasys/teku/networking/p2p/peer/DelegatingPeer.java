@@ -119,7 +119,7 @@ public class DelegatingPeer implements Peer {
 
   @Override
   public int hashCode() {
-    return Objects.hash(peer);
+    return Objects.hashCode(peer);
   }
 
   @Override

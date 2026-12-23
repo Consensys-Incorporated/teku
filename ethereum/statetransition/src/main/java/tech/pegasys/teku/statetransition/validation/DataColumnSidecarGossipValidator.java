@@ -253,6 +253,8 @@ public class DataColumnSidecarGossipValidator {
      * [IGNORE] The sidecar is not from a future slot (with a MAXIMUM_GOSSIP_CLOCK_DISPARITY allowance)
      * -- i.e. validate that block_header.slot <= current_slot (a client MAY queue future sidecars for processing at the
      * appropriate slot).
+     * - Fulu: block_header.slot
+     * - Gloas: sidecar.slot
      */
 
     final Optional<DataColumnSidecarValidationError> maybeSlotTimingValidationError =
@@ -278,6 +280,17 @@ public class DataColumnSidecarGossipValidator {
     }
 
     /*
+     * [REJECT] The sidecar's block's parent (defined by block_header.parent_root) passes validation.
+     * Checked before the parent-seen rule because invalid blocks are never imported, so they would
+     * otherwise be indistinguishable from unseen blocks.
+     */
+    final Optional<DataColumnSidecarValidationError> maybeInvalidParentError =
+        dataColumnSidecarUtil.validateParentBlockIsNotInvalid(dataColumnSidecar, invalidBlockRoots);
+    if (maybeInvalidParentError.isPresent()) {
+      return completedFuture(toInternalValidationResult(maybeInvalidParentError.get()));
+    }
+
+    /*
      * [IGNORE] The sidecar's block's parent (defined by block_header.parent_root) has been seen (via gossip or non-gossip sources)
      * (a client MAY queue sidecars for processing once the parent block is retrieved).
      */
@@ -289,8 +302,20 @@ public class DataColumnSidecarGossipValidator {
     }
 
     /*
-     * [IGNORE] A valid block for the sidecar's slot has been seen (via gossip or non-gossip sources).
-     * If not yet seen, a client MUST queue the sidecar for deferred validation and possible processing once the block is received or retrieved.
+     * [REJECT] The block for the sidecar passes validation.
+     * Checked before the block-seen rule because invalid blocks are never imported, so they would
+     * otherwise be indistinguishable from unseen blocks.
+     */
+    final Optional<DataColumnSidecarValidationError> maybeBlockValidationError =
+        dataColumnSidecarUtil.validateBlock(dataColumnSidecar, invalidBlockRoots);
+    if (maybeBlockValidationError.isPresent()) {
+      return completedFuture(toInternalValidationResult(maybeBlockValidationError.get()));
+    }
+
+    /*
+     * [IGNORE] A block for the sidecar has been seen (via gossip or non-gossip sources)
+     * (MAY be queued until block is retrieved, SHOULD queue at least one sidecar per peer per subnet).
+     * Sidecars are not queued: only accepted sidecars are passed on, so this one is dropped.
      */
     if (!dataColumnSidecarUtil.isBlockSeen(
         dataColumnSidecar, gossipValidationHelper::isBlockAvailable)) {

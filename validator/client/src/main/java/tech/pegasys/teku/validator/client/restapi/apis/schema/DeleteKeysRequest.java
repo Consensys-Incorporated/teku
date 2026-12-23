@@ -44,7 +44,7 @@ public class DeleteKeysRequest {
 
   @Override
   public int hashCode() {
-    return Objects.hash(publicKeys);
+    return Objects.hashCode(publicKeys);
   }
 
   @Override

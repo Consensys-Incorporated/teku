@@ -46,6 +46,7 @@ import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.BlobSidecarsByR
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.BlocksByRangeListenerWrapper;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.DataColumnSidecarsByRangeListenerValidatingProxy;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.DataColumnSidecarsByRootListenerValidatingProxy;
+import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRangeListenerValidatingProxy;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.ExecutionPayloadEnvelopesByRootListenerValidatingProxy;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.MetadataMessagesFactory;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods.StatusMessageFactory;
@@ -88,7 +89,6 @@ import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.bodyselector.
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.metadata.MetadataMessage;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.status.StatusMessage;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
-import tech.pegasys.teku.spec.schemas.SchemaDefinitionsDeneb;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsFulu;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.statetransition.datacolumns.BlobKzgCommitmentsProvider;
@@ -178,11 +178,7 @@ class DefaultEth2Peer extends DelegatingPeer implements Eth2Peer {
               return spec.computeStartSlotAtEpoch(denebForkEpoch);
             });
     this.blobSidecarsByRootRequestMessageSchema =
-        Suppliers.memoize(
-            () ->
-                SchemaDefinitionsDeneb.required(
-                        spec.forMilestone(SpecMilestone.DENEB).getSchemaDefinitions())
-                    .getBlobSidecarsByRootRequestMessageSchema());
+        Suppliers.memoize(() -> BeaconChainMethods.getBlobSidecarsByRootRequestMessageSchema(spec));
     this.firstSlotSupportingDataColumnSidecarsByRange =
         Suppliers.memoize(
             () -> {
@@ -600,7 +596,11 @@ class DefaultEth2Peer extends DelegatingPeer implements Eth2Peer {
               } else {
                 request = new ExecutionPayloadEnvelopesByRangeRequestMessage(startSlot, count);
               }
-              return requestStream(method, request, listener);
+              return requestStream(
+                  method,
+                  request,
+                  new ExecutionPayloadEnvelopesByRangeListenerValidatingProxy(
+                      this, listener, request.getStartSlot(), request.getCount()));
             })
         .orElse(failWithUnsupportedMethodException("ExecutionPayloadEnvelopesByRange"));
   }

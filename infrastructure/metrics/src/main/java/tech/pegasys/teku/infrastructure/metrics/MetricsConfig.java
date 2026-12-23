@@ -14,6 +14,7 @@
 package tech.pegasys.teku.infrastructure.metrics;
 
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Sets;
 import java.net.URL;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -69,6 +70,8 @@ public class MetricsConfig {
   private final int blockProductionPerformanceWarningBuilderThreshold;
   private final int blockPublishingPerformanceWarningLocalThreshold;
   private final int blockPublishingPerformanceWarningBuilderThreshold;
+  private final Set<String> telemetryEventFamilies;
+  private final boolean telemetryHeartbeatEnabled;
 
   private MetricsConfig(
       final boolean metricsEnabled,
@@ -88,7 +91,9 @@ public class MetricsConfig {
       final int blockProductionPerformanceWarningLocalThreshold,
       final int blockProductionPerformanceWarningBuilderThreshold,
       final int blockPublishingPerformanceWarningLocalThreshold,
-      final int blockPublishingPerformanceWarningBuilderThreshold) {
+      final int blockPublishingPerformanceWarningBuilderThreshold,
+      final Set<String> telemetryEventFamilies,
+      final boolean telemetryHeartbeatEnabled) {
     this.metricsEnabled = metricsEnabled;
     this.metricsPort = metricsPort;
     this.metricsInterface = metricsInterface;
@@ -112,6 +117,8 @@ public class MetricsConfig {
         blockPublishingPerformanceWarningLocalThreshold;
     this.blockPublishingPerformanceWarningBuilderThreshold =
         blockPublishingPerformanceWarningBuilderThreshold;
+    this.telemetryEventFamilies = telemetryEventFamilies;
+    this.telemetryHeartbeatEnabled = telemetryHeartbeatEnabled;
   }
 
   public static MetricsConfigBuilder builder() {
@@ -190,6 +197,16 @@ public class MetricsConfig {
     return dataColumnSidecarsStorageCountersEnabled;
   }
 
+  /** The selectors of the telemetry event families to export, empty when disabled. */
+  public Set<String> getTelemetryEventFamilies() {
+    return telemetryEventFamilies;
+  }
+
+  /** Whether the development heartbeat is exported, to check telemetry export works. */
+  public boolean isTelemetryHeartbeatEnabled() {
+    return telemetryHeartbeatEnabled;
+  }
+
   public static final class MetricsConfigBuilder {
 
     private boolean metricsEnabled = false;
@@ -218,6 +235,8 @@ public class MetricsConfig {
         DEFAULT_BLOB_SIDECARS_STORAGE_COUNTERS_ENABLED;
     private boolean dataColumnSidecarsStorageCountersEnabled =
         DEFAULT_DATA_COLUMN_SIDECARS_STORAGE_COUNTERS_ENABLED;
+    private Set<String> telemetryEventFamilies = Set.of();
+    private boolean telemetryHeartbeatEnabled = false;
 
     private MetricsConfigBuilder() {}
 
@@ -336,12 +355,32 @@ public class MetricsConfig {
       return this;
     }
 
+    public MetricsConfigBuilder telemetryEventFamilies(final Set<String> telemetryEventFamilies) {
+      this.telemetryEventFamilies = Set.copyOf(telemetryEventFamilies);
+      return this;
+    }
+
+    public MetricsConfigBuilder telemetryHeartbeatEnabled(final boolean telemetryHeartbeatEnabled) {
+      this.telemetryHeartbeatEnabled = telemetryHeartbeatEnabled;
+      return this;
+    }
+
+    /**
+     * Builds the configuration. Exporting telemetry events always enables their exporter-health
+     * counters ({@link TekuMetricCategory#TELEMETRY_EVENTS}), whatever categories are chosen, since
+     * the telemetry contract requires every emitting process to expose them.
+     */
     public MetricsConfig build() {
+      final boolean telemetryEnabled =
+          !telemetryEventFamilies.isEmpty() || telemetryHeartbeatEnabled;
       return new MetricsConfig(
           metricsEnabled,
           metricsPort,
           metricsInterface,
-          metricsCategories,
+          telemetryEnabled
+              ? Sets.union(metricsCategories, Set.of(TekuMetricCategory.TELEMETRY_EVENTS))
+                  .immutableCopy()
+              : metricsCategories,
           metricsHostAllowlist,
           metricsPublishEndpoint,
           metricsPublishInterval,
@@ -355,7 +394,9 @@ public class MetricsConfig {
           blockProductionPerformanceWarningLocalThreshold,
           blockProductionPerformanceWarningBuilderThreshold,
           blockPublishingPerformanceWarningLocalThreshold,
-          blockPublishingPerformanceWarningBuilderThreshold);
+          blockPublishingPerformanceWarningBuilderThreshold,
+          telemetryEventFamilies,
+          telemetryHeartbeatEnabled);
     }
   }
 }

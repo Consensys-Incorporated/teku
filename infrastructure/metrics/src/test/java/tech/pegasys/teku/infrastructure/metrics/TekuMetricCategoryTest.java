@@ -23,6 +23,7 @@ import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.NETWOR
 import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.STORAGE;
 import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.STORAGE_FINALIZED_DB;
 import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.STORAGE_HOT_DB;
+import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.TELEMETRY_EVENTS;
 import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.VALIDATOR;
 import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.VALIDATOR_DUTY;
 import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.VALIDATOR_PERFORMANCE;
@@ -45,6 +46,7 @@ class TekuMetricCategoryTest {
             STORAGE,
             STORAGE_HOT_DB,
             STORAGE_FINALIZED_DB,
+            TELEMETRY_EVENTS,
             VALIDATOR,
             VALIDATOR_PERFORMANCE,
             VALIDATOR_DUTY);

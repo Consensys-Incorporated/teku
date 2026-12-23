@@ -17,9 +17,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.spec.SpecMilestone.GLOAS;
 
 import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.units.bigints.UInt256;
+import org.hyperledger.besu.datatypes.Address;
+import org.hyperledger.besu.datatypes.BlobGas;
+import org.hyperledger.besu.datatypes.Hash;
+import org.hyperledger.besu.datatypes.LogsBloomFilter;
+import org.hyperledger.besu.datatypes.Wei;
+import org.hyperledger.besu.ethereum.core.BlockHeader;
+import org.hyperledger.besu.ethereum.core.Difficulty;
+import org.hyperledger.besu.ethereum.mainnet.BodyValidation;
+import org.hyperledger.besu.ethereum.mainnet.MainnetBlockHeaderFunctions;
 import org.hyperledger.besu.ethereum.rlp.BytesValueRLPOutput;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestTemplate;
@@ -29,6 +40,7 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
+import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionPayloadGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 
 @TestSpecContext(milestone = {GLOAS})
@@ -38,6 +50,11 @@ class ExecutionPayloadBlockHashCalculatorTest {
   private static final UInt64 GAS_LIMIT = UInt64.valueOf(30_000_000);
   private static final UInt64 TIMESTAMP = UInt64.valueOf(1_234_567);
   private static final Bytes EMPTY_BLOCK_ACCESS_LIST = createEmptyBlockAccessList();
+  private static final Bytes32 PARENT_BEACON_BLOCK_ROOT = Bytes32.repeat((byte) 0x11);
+  // either side of the signed long range, and the top of the uint64 range
+  private static final List<UInt64> UINT64_BOUNDARY_VALUES =
+      List.of(
+          UInt64.valueOf(Long.MAX_VALUE), UInt64.fromLongBits(Long.MIN_VALUE), UInt64.MAX_VALUE);
 
   private Spec spec;
   private SchemaDefinitionsGloas schemaDefinitions;
@@ -70,39 +87,138 @@ class ExecutionPayloadBlockHashCalculatorTest {
         .isNotEqualTo(originalBlockHash);
   }
 
+  @TestTemplate
+  void computeGloasBlockHashReadsBlockNumberAsUnsigned() {
+    assertFieldIsHashedAsUnsigned(ExecutionPayloadBuilder::blockNumber);
+  }
+
+  @TestTemplate
+  void computeGloasBlockHashReadsGasLimitAsUnsigned() {
+    assertFieldIsHashedAsUnsigned(ExecutionPayloadBuilder::gasLimit);
+  }
+
+  @TestTemplate
+  void computeGloasBlockHashReadsGasUsedAsUnsigned() {
+    assertFieldIsHashedAsUnsigned(ExecutionPayloadBuilder::gasUsed);
+  }
+
+  @TestTemplate
+  void computeGloasBlockHashReadsTimestampAsUnsigned() {
+    assertFieldIsHashedAsUnsigned(ExecutionPayloadBuilder::timestamp);
+  }
+
+  @TestTemplate
+  void computeGloasBlockHashReadsBlobGasUsedAsUnsigned() {
+    assertFieldIsHashedAsUnsigned((builder, value) -> builder.blobGasUsed(() -> value));
+  }
+
+  @TestTemplate
+  void computeGloasBlockHashReadsExcessBlobGasAsUnsigned() {
+    assertFieldIsHashedAsUnsigned((builder, value) -> builder.excessBlobGas(() -> value));
+  }
+
+  @TestTemplate
+  void computeGloasBlockHashReadsSlotNumberAsUnsigned() {
+    assertFieldIsHashedAsUnsigned((builder, value) -> builder.slotNumber(() -> value));
+  }
+
+  private void assertFieldIsHashedAsUnsigned(
+      final BiConsumer<ExecutionPayloadBuilder, UInt64> fieldSetter) {
+    final ExecutionRequests executionRequests =
+        schemaDefinitions.getExecutionRequestsSchema().createBuilder().build();
+    for (final UInt64 value : UINT64_BOUNDARY_VALUES) {
+      final ExecutionPayload payload =
+          createExecutionPayload(
+              Bytes32.ZERO, Bytes32.ZERO, builder -> fieldSetter.accept(builder, value));
+
+      assertThat(
+              ExecutionPayloadBlockHashCalculator.computeGloasBlockHash(
+                  createEnvelope(payload, executionRequests),
+                  spec.getExecutionRequestsDataCodec(SLOT)))
+          .describedAs("field value %s", value)
+          .isEqualTo(computeBesuHeaderHash(payload));
+    }
+  }
+
+  /**
+   * The hash of the Besu header of a payload with no transactions, withdrawals or execution
+   * requests. Besu keeps the uint64 fields as the bits of a long and writes them as unsigned
+   * scalars. The header is built with its constructor because the builder accepts no long below
+   * zero for the block number, gas limit and gas used.
+   */
+  private static Bytes32 computeBesuHeaderHash(final ExecutionPayload executionPayload) {
+    final ExecutionPayloadGloas payload = ExecutionPayloadGloas.required(executionPayload);
+    final BlockHeader blockHeader =
+        new BlockHeader(
+            Hash.wrap(payload.getParentHash()),
+            Hash.EMPTY_LIST_HASH,
+            Address.wrap(payload.getFeeRecipient().getWrappedBytes()),
+            Hash.wrap(payload.getStateRoot()),
+            Hash.EMPTY_TRIE_HASH,
+            Hash.wrap(payload.getReceiptsRoot()),
+            new LogsBloomFilter(payload.getLogsBloom()),
+            Difficulty.ZERO,
+            payload.getBlockNumber().longValue(),
+            payload.getGasLimit().longValue(),
+            payload.getGasUsed().longValue(),
+            payload.getTimestamp().longValue(),
+            payload.getExtraData(),
+            Wei.of(payload.getBaseFeePerGas().toBigInteger()),
+            payload.getPrevRandao(),
+            0L,
+            Hash.EMPTY_TRIE_HASH,
+            payload.getBlobGasUsed().longValue(),
+            BlobGas.of(payload.getExcessBlobGas().bigIntegerValue()),
+            PARENT_BEACON_BLOCK_ROOT,
+            BodyValidation.requestsHash(List.of()),
+            BodyValidation.balHash(payload.getBlockAccessList().getBytes()),
+            payload.getSlotNumber().longValue(),
+            new MainnetBlockHeaderFunctions());
+    return Bytes32.wrap(blockHeader.getHash().getBytes());
+  }
+
   private ExecutionPayloadEnvelope createEnvelope(
       final ExecutionPayload payload, final ExecutionRequests executionRequests) {
     return schemaDefinitions
         .getExecutionPayloadEnvelopeSchema()
-        .create(payload, executionRequests, UInt64.ZERO, Bytes32.ZERO, Bytes32.ZERO);
+        .create(payload, executionRequests, UInt64.ZERO, Bytes32.ZERO, PARENT_BEACON_BLOCK_ROOT);
   }
 
   private ExecutionPayload createExecutionPayload(
       final Bytes32 stateRoot, final Bytes32 blockHash) {
+    return createExecutionPayload(stateRoot, blockHash, builder -> {});
+  }
+
+  private ExecutionPayload createExecutionPayload(
+      final Bytes32 stateRoot,
+      final Bytes32 blockHash,
+      final Consumer<ExecutionPayloadBuilder> modifier) {
     return schemaDefinitions
         .getExecutionPayloadSchema()
         .createExecutionPayload(
-            builder ->
-                builder
-                    .parentHash(Bytes32.ZERO)
-                    .feeRecipient(Bytes20.ZERO)
-                    .stateRoot(stateRoot)
-                    .receiptsRoot(Bytes32.ZERO)
-                    .logsBloom(Bytes.wrap(new byte[256]))
-                    .prevRandao(Bytes32.ZERO)
-                    .blockNumber(SLOT)
-                    .gasLimit(GAS_LIMIT)
-                    .gasUsed(UInt64.ZERO)
-                    .timestamp(TIMESTAMP)
-                    .extraData(Bytes.EMPTY)
-                    .baseFeePerGas(UInt256.ONE)
-                    .blockHash(blockHash)
-                    .transactions(List.of())
-                    .withdrawals(List::of)
-                    .blobGasUsed(() -> UInt64.ZERO)
-                    .excessBlobGas(() -> UInt64.ZERO)
-                    .blockAccessList(() -> EMPTY_BLOCK_ACCESS_LIST)
-                    .slotNumber(() -> SLOT));
+            builder -> {
+              modifier.accept(
+                  builder
+                      .parentHash(Bytes32.ZERO)
+                      .feeRecipient(Bytes20.ZERO)
+                      .stateRoot(stateRoot)
+                      .receiptsRoot(Bytes32.ZERO)
+                      .logsBloom(Bytes.wrap(new byte[256]))
+                      .prevRandao(Bytes32.ZERO)
+                      .blockNumber(SLOT)
+                      .gasLimit(GAS_LIMIT)
+                      .gasUsed(UInt64.ZERO)
+                      .timestamp(TIMESTAMP)
+                      .extraData(Bytes.EMPTY)
+                      .baseFeePerGas(UInt256.ONE)
+                      .blockHash(blockHash)
+                      .transactions(List.of())
+                      .withdrawals(List::of)
+                      .blobGasUsed(() -> UInt64.ZERO)
+                      .excessBlobGas(() -> UInt64.ZERO)
+                      .blockAccessList(() -> EMPTY_BLOCK_ACCESS_LIST)
+                      .slotNumber(() -> SLOT));
+            });
   }
 
   private static Bytes createEmptyBlockAccessList() {

@@ -51,6 +51,8 @@ import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportRe
  */
 public interface DataColumnSidecarUtil {
 
+  boolean hasSignedBlockHeader();
+
   Optional<DataColumnSidecarValidationError> performSlotTimingValidation(
       DataColumnSidecar dataColumnSidecar, Predicate<UInt64> isSlotFromFuture);
 
@@ -59,6 +61,18 @@ public interface DataColumnSidecarUtil {
 
   boolean isBlockParentSeen(
       DataColumnSidecar dataColumnSidecar, Function<Bytes32, Boolean> isBlockRootSeen);
+
+  /**
+   * Checks the parent of the sidecar's block against the known invalid blocks, where the fork
+   * requires. Invalid blocks are never imported, so this has to be checked before {@link
+   * #isBlockParentSeen}.
+   */
+  Optional<DataColumnSidecarValidationError> validateParentBlockIsNotInvalid(
+      DataColumnSidecar dataColumnSidecar, Map<Bytes32, BlockImportResult> invalidBlockRoots);
+
+  /** Checks the sidecar's own block against the known invalid blocks, where the fork requires. */
+  Optional<DataColumnSidecarValidationError> validateBlock(
+      DataColumnSidecar dataColumnSidecar, Map<Bytes32, BlockImportResult> invalidBlockRoots);
 
   boolean isBlockSeen(
       DataColumnSidecar dataColumnSidecar, Function<Bytes32, Boolean> isBlockRootSeen);

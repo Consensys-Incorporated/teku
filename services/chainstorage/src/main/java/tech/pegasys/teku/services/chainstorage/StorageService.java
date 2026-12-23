@@ -71,18 +71,21 @@ public class StorageService extends Service implements StorageServiceFacade {
   private final boolean dataColumnSidecarsStorageCountersEnabled;
   private static final Logger LOG = LogManager.getLogger();
   private final Optional<Eth2Network> maybeNetwork;
+  private final boolean reconstructHistoricStatesEnabled;
 
   public StorageService(
       final ServiceConfig serviceConfig,
       final StorageConfiguration storageConfiguration,
       final boolean blobSidecarsStorageCountersEnabled,
       final boolean dataColumnSidecarsStorageCountersEnabled,
-      final Optional<Eth2Network> eth2Network) {
+      final Optional<Eth2Network> eth2Network,
+      final boolean reconstructHistoricStatesEnabled) {
     this.serviceConfig = serviceConfig;
     this.config = storageConfiguration;
     this.blobSidecarsStorageCountersEnabled = blobSidecarsStorageCountersEnabled;
     this.dataColumnSidecarsStorageCountersEnabled = dataColumnSidecarsStorageCountersEnabled;
     this.maybeNetwork = eth2Network;
+    this.reconstructHistoricStatesEnabled = reconstructHistoricStatesEnabled;
   }
 
   @Override
@@ -108,7 +111,8 @@ public class StorageService extends Service implements StorageServiceFacade {
                       serviceConfig.getMetricsSystem(),
                       serviceConfig.getDataDirLayout().getBeaconDataDirectory(),
                       config,
-                      maybeNetwork);
+                      maybeNetwork,
+                      reconstructHistoricStatesEnabled);
               if (config.isForceClearDb()) {
                 LOG.warn(
                     "Force clear database flag is set. Deleting all beacon chain database files. "
@@ -255,7 +259,7 @@ public class StorageService extends Service implements StorageServiceFacade {
                       serviceConfig.createAsyncRunner(
                           "storage_query", STORAGE_QUERY_CHANNEL_PARALLELISM),
                       new RetryingStorageUpdateChannel(
-                          chainStorage, serviceConfig.getTimeProvider()),
+                          chainStorage, serviceConfig.getTimeProvider(), this::isRunning),
                       chainStorage));
 
               eventChannels

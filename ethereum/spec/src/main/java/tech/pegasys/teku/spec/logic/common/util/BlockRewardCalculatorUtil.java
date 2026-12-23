@@ -17,7 +17,9 @@ import static tech.pegasys.teku.spec.constants.IncentivizationWeights.PROPOSER_W
 import static tech.pegasys.teku.spec.constants.IncentivizationWeights.WEIGHT_DENOMINATOR;
 
 import com.google.common.annotations.VisibleForTesting;
+import java.util.HashSet;
 import java.util.Optional;
+import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
@@ -28,6 +30,7 @@ import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.cache.IndexedAttestationCache;
 import tech.pegasys.teku.spec.config.SpecConfig;
+import tech.pegasys.teku.spec.config.SpecConfigElectra;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.BlockContainer;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.altair.SyncAggregate;
@@ -39,6 +42,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.altair.B
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.altair.MutableBeaconStateAltair;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.logic.common.block.AbstractBlockProcessor;
+import tech.pegasys.teku.spec.logic.common.helpers.Predicates;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.EpochProcessingException;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.SlotProcessingException;
 import tech.pegasys.teku.spec.logic.versions.altair.block.BlockProcessorAltair;
@@ -109,10 +113,23 @@ public class BlockRewardCalculatorUtil {
 
     final UInt64 epoch = spec.computeEpochAtSlot(preState.getSlot());
     final SpecConfig specConfig = spec.getSpecConfig(epoch);
+    final Predicates predicates = spec.atEpoch(epoch).predicates();
+
+    // The proposer slashings of the block run first, and a slashed validator is not slashable
+    final Set<UInt64> slashedIndices = new HashSet<>();
+    beaconBlock
+        .getBody()
+        .getProposerSlashings()
+        .forEach(
+            slashing -> slashedIndices.add(slashing.getHeader1().getMessage().getProposerIndex()));
 
     long attesterSlashingsRewards = 0;
     for (AttesterSlashing slashing : attesterSlashings) {
       for (final UInt64 index : slashing.getIntersectingValidatorIndices()) {
+        final Validator validator = preState.getValidators().get(index.intValue());
+        if (!predicates.isSlashableValidator(validator, epoch) || !slashedIndices.add(index)) {
+          continue;
+        }
         attesterSlashingsRewards =
             calculateSlashingRewards(
                 specConfig, preState, index.intValue(), attesterSlashingsRewards);
@@ -189,12 +206,15 @@ public class BlockRewardCalculatorUtil {
       final int slashedIndex,
       final long currentRewards) {
     final Validator validator = state.getValidators().get(slashedIndex);
+    final int whistleblowerRewardQuotient =
+        specConfig
+            .toVersionElectra()
+            .map(SpecConfigElectra::getWhistleblowerRewardQuotientElectra)
+            .orElse(specConfig.getWhistleblowerRewardQuotient());
+    // The proposer is also the whistleblower, so it receives the whole whistleblower reward
     final UInt64 whistleblowerReward =
-        validator.getEffectiveBalance().dividedBy(specConfig.getWhistleblowerRewardQuotient());
-    final UInt64 proposerReward =
-        whistleblowerReward.dividedBy(specConfig.getProposerRewardQuotient());
-    final UInt64 rewardsAdditions = proposerReward.plus(whistleblowerReward.minus(proposerReward));
-    return currentRewards + rewardsAdditions.longValue();
+        validator.getEffectiveBalance().dividedBy(whistleblowerRewardQuotient);
+    return currentRewards + whistleblowerReward.longValue();
   }
 
   private BeaconState getPreState(final UInt64 slot, final BeaconState parentState) {

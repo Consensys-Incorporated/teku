@@ -1,0 +1,15 @@
+dependencies {
+	implementation project(':infrastructure:exceptions')
+	implementation project(':infrastructure:metrics')
+	implementation project(':infrastructure:version')
+
+	implementation 'com.google.guava:guava'
+	implementation 'org.hyperledger.besu:besu-plugin-api'
+	implementation 'io.opentelemetry:opentelemetry-api'
+	implementation 'io.opentelemetry:opentelemetry-sdk-common'
+	implementation 'io.opentelemetry:opentelemetry-sdk-logs'
+	implementation 'io.opentelemetry:opentelemetry-exporter-otlp'
+
+	testImplementation testFixtures(project(':infrastructure:metrics'))
+	testImplementation 'com.squareup.okhttp3:mockwebserver'
+}

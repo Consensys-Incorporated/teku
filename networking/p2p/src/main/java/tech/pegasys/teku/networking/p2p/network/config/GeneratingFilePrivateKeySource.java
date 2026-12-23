@@ -94,6 +94,6 @@ public class GeneratingFilePrivateKeySource implements PrivateKeySource {
 
   @Override
   public int hashCode() {
-    return Objects.hash(fileName);
+    return Objects.hashCode(fileName);
   }
 }

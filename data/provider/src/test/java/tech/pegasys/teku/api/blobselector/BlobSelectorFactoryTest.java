@@ -19,12 +19,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
+import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 
-import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +39,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.api.exceptions.BadRequestException;
+import tech.pegasys.teku.api.exceptions.BlobsNotAvailableException;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -52,6 +55,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.deneb.BeaconBlockBodyDeneb;
 import tech.pegasys.teku.spec.datastructures.metadata.BlobsAndMetaData;
+import tech.pegasys.teku.spec.datastructures.type.SszKZGCommitment;
 import tech.pegasys.teku.spec.datastructures.util.SlotAndBlockRootAndBlobIndex;
 import tech.pegasys.teku.spec.logic.versions.deneb.helpers.MiscHelpersDeneb;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
@@ -89,7 +93,7 @@ public class BlobSelectorFactoryTest {
                 .kzgCommitmentToVersionedHash(
                     beaconBlockBody.getBlobKzgCommitments().get(0).getKZGCommitment())
                 .get());
-    when(client.isCanonicalBlock(any(), any(), any())).thenReturn(true);
+    when(client.isCanonicalBlock(any(), any(), any())).thenReturn(SafeFuture.completedFuture(true));
     when(client.isOptimisticBlock(any())).thenReturn(false);
     when(client.isFinalized(any())).thenReturn(true);
   }
@@ -227,7 +231,7 @@ public class BlobSelectorFactoryTest {
     when(client.getBlobSidecars(any(SlotAndBlockRoot.class), anyList()))
         .thenReturn(SafeFuture.completedFuture(List.of(dataStructureUtil.randomBlobSidecar())));
     when(blobReconstructionProvider.reconstructBlobs(any(), anyList(), anyBoolean()))
-        .thenReturn(SafeFuture.completedFuture(List.of()));
+        .thenReturn(SafeFuture.completedFuture(blobs));
     blobSelectorFactory.slotSelector(block.getSlot()).getBlobs(versionedHashes).get();
     if (ctx.getSpec().isMilestoneSupported(SpecMilestone.FULU)) {
       verify(blobReconstructionProvider)
@@ -238,6 +242,250 @@ public class BlobSelectorFactoryTest {
     } else {
       verify(client, never()).getBlobSidecars(any(SlotAndBlockRoot.class), anyList());
     }
+  }
+
+  @Test
+  public void shouldFailWhenBlobSidecarInTheMiddleIsMissing() {
+    final SignedBeaconBlock blockWithBlobs =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(3);
+    final List<BlobSidecar> allBlobSidecars =
+        dataStructureUtil.randomBlobSidecarsForBlock(blockWithBlobs);
+    mockBlockByRoot(blockWithBlobs);
+    mockStoredBlobSidecars(blockWithBlobs, List.of(allBlobSidecars.get(0), allBlobSidecars.get(2)));
+
+    final SafeFuture<Optional<BlobsAndMetaData>> result =
+        blobSelectorFactory.blockRootSelector(blockWithBlobs.getRoot()).getBlobs(List.of());
+
+    assertThatSafeFuture(result)
+        .isCompletedExceptionallyWith(BlobsNotAvailableException.class)
+        .hasMessageContaining(versionedHash(blockWithBlobs, 1).toHexString());
+  }
+
+  @Test
+  public void shouldFailWhenAllBlobSidecarsAreMissing() {
+    final SignedBeaconBlock blockWithBlobs =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(3);
+    mockBlockByRoot(blockWithBlobs);
+    mockStoredBlobSidecars(blockWithBlobs, List.of());
+
+    final SafeFuture<Optional<BlobsAndMetaData>> result =
+        blobSelectorFactory.blockRootSelector(blockWithBlobs.getRoot()).getBlobs(List.of());
+
+    assertThatSafeFuture(result)
+        .isCompletedExceptionallyWith(BlobsNotAvailableException.class)
+        .hasMessageContaining(versionedHash(blockWithBlobs, 0).toHexString());
+  }
+
+  @Test
+  public void shouldFailWhenBlobSidecarOfRequestedVersionedHashIsMissing() {
+    final SignedBeaconBlock blockWithBlobs =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(3);
+    final List<BlobSidecar> allBlobSidecars =
+        dataStructureUtil.randomBlobSidecarsForBlock(blockWithBlobs);
+    mockBlockByRoot(blockWithBlobs);
+    mockStoredBlobSidecars(blockWithBlobs, List.of(allBlobSidecars.get(0), allBlobSidecars.get(1)));
+
+    final SafeFuture<Optional<BlobsAndMetaData>> result =
+        blobSelectorFactory
+            .blockRootSelector(blockWithBlobs.getRoot())
+            .getBlobs(List.of(versionedHash(blockWithBlobs, 0), versionedHash(blockWithBlobs, 2)));
+
+    assertThatSafeFuture(result)
+        .isCompletedExceptionallyWith(BlobsNotAvailableException.class)
+        .hasMessageContaining(versionedHash(blockWithBlobs, 2).toHexString());
+  }
+
+  @Test
+  public void shouldGetRequestedBlobsWhenOnlyOtherBlobSidecarsAreMissing() {
+    final SignedBeaconBlock blockWithBlobs =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(3);
+    final List<BlobSidecar> allBlobSidecars =
+        dataStructureUtil.randomBlobSidecarsForBlock(blockWithBlobs);
+    mockBlockByRoot(blockWithBlobs);
+    mockStoredBlobSidecars(blockWithBlobs, List.of(allBlobSidecars.get(0), allBlobSidecars.get(2)));
+
+    final SafeFuture<Optional<BlobsAndMetaData>> result =
+        blobSelectorFactory
+            .blockRootSelector(blockWithBlobs.getRoot())
+            .getBlobs(List.of(versionedHash(blockWithBlobs, 0), versionedHash(blockWithBlobs, 2)));
+
+    assertThat(safeJoin(result).orElseThrow().getData())
+        .containsExactly(allBlobSidecars.get(0).getBlob(), allBlobSidecars.get(2).getBlob());
+  }
+
+  @Test
+  public void shouldGetEmptyListWhenVersionedHashesMatchNoCommitment() {
+    final SignedBeaconBlock blockWithBlobs =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(3);
+    mockBlockByRoot(blockWithBlobs);
+
+    final SafeFuture<Optional<BlobsAndMetaData>> result =
+        blobSelectorFactory
+            .blockRootSelector(blockWithBlobs.getRoot())
+            .getBlobs(List.of(dataStructureUtil.randomBytes32()));
+
+    assertThat(safeJoin(result).orElseThrow().getData()).isEmpty();
+    verify(client, never()).getBlobSidecars(any(SlotAndBlockRoot.class), anyList());
+  }
+
+  @Test
+  public void shouldFailWhenBlobsCannotBeReconstructed() {
+    final Spec fuluSpec = TestSpecFactory.createMinimalFulu();
+    final SignedBeaconBlock blockWithBlobs =
+        new DataStructureUtil(fuluSpec).randomSignedBeaconBlockWithCommitments(3);
+    final BlobSelectorFactory blobSelectorFactory =
+        new BlobSelectorFactory(fuluSpec, client, blobReconstructionProvider);
+    mockBlockByRoot(blockWithBlobs);
+    // the provider returns no blobs when it cannot reconstruct them
+    when(blobReconstructionProvider.reconstructBlobs(
+            eq(blockWithBlobs.getSlotAndBlockRoot()), anyList(), anyBoolean()))
+        .thenReturn(SafeFuture.completedFuture(List.of()));
+
+    final SafeFuture<Optional<BlobsAndMetaData>> result =
+        blobSelectorFactory
+            .blockRootSelector(blockWithBlobs.getRoot())
+            .getBlobs(List.of(versionedHash(blockWithBlobs, 1), versionedHash(blockWithBlobs, 2)));
+
+    assertThatSafeFuture(result)
+        .isCompletedExceptionallyWith(BlobsNotAvailableException.class)
+        .hasMessageContaining(versionedHash(blockWithBlobs, 1).toHexString());
+  }
+
+  @Test
+  public void shouldReconstructNonCanonicalBlobsForNonCanonicalBlockAtFinalizedSlot() {
+    final Spec fuluSpec = TestSpecFactory.createMinimalFulu();
+    final DataStructureUtil fuluDataStructureUtil = new DataStructureUtil(fuluSpec);
+    final SignedBeaconBlock blockWithBlobs =
+        fuluDataStructureUtil.randomSignedBeaconBlockWithCommitments(1);
+    final List<Blob> nonCanonicalBlobs =
+        fuluDataStructureUtil.randomBlobs(1, blockWithBlobs.getSlot());
+    final BlobSelectorFactory blobSelectorFactory =
+        new BlobSelectorFactory(fuluSpec, client, blobReconstructionProvider);
+    mockBlockByRoot(blockWithBlobs);
+    when(client.isCanonicalBlock(any(), any(), any()))
+        .thenReturn(SafeFuture.completedFuture(false));
+    when(blobReconstructionProvider.reconstructBlobs(
+            eq(blockWithBlobs.getSlotAndBlockRoot()), anyList(), eq(false)))
+        .thenReturn(SafeFuture.completedFuture(nonCanonicalBlobs));
+
+    final BlobsAndMetaData result =
+        safeJoin(
+                blobSelectorFactory.blockRootSelector(blockWithBlobs.getRoot()).getBlobs(List.of()))
+            .orElseThrow();
+
+    assertThat(result.getData()).isEqualTo(nonCanonicalBlobs);
+    assertThat(result.isCanonical()).isFalse();
+    assertThat(result.isFinalized()).isFalse();
+  }
+
+  @Test
+  public void shouldFailWhenOnlySomeBlobsAreReconstructed() {
+    final Spec fuluSpec = TestSpecFactory.createMinimalFulu();
+    final DataStructureUtil fuluDataStructureUtil = new DataStructureUtil(fuluSpec);
+    final SignedBeaconBlock blockWithBlobs =
+        fuluDataStructureUtil.randomSignedBeaconBlockWithCommitments(3);
+    final BlobSelectorFactory blobSelectorFactory =
+        new BlobSelectorFactory(fuluSpec, client, blobReconstructionProvider);
+    mockBlockByRoot(blockWithBlobs);
+    // not expected from the real provider, which reconstructs every blob or none; if it happened,
+    // this would be the blob at index 0, as blobs are reconstructed in index order
+    when(blobReconstructionProvider.reconstructBlobs(
+            eq(blockWithBlobs.getSlotAndBlockRoot()), anyList(), anyBoolean()))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                fuluDataStructureUtil.randomBlobs(1, blockWithBlobs.getSlot())));
+
+    final SafeFuture<Optional<BlobsAndMetaData>> result =
+        blobSelectorFactory.blockRootSelector(blockWithBlobs.getRoot()).getBlobs(List.of());
+
+    assertThatSafeFuture(result)
+        .isCompletedExceptionallyWith(BlobsNotAvailableException.class)
+        .hasMessageContaining(versionedHash(blockWithBlobs, 1).toHexString());
+  }
+
+  @Test
+  public void shouldGetBlobOnceWhenVersionedHashIsRepeated() {
+    final SignedBeaconBlock blockWithBlobs =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(3);
+    final List<BlobSidecar> allBlobSidecars =
+        dataStructureUtil.randomBlobSidecarsForBlock(blockWithBlobs);
+    mockBlockByRoot(blockWithBlobs);
+    mockStoredBlobSidecars(blockWithBlobs, allBlobSidecars);
+
+    final SafeFuture<Optional<BlobsAndMetaData>> result =
+        blobSelectorFactory
+            .blockRootSelector(blockWithBlobs.getRoot())
+            .getBlobs(List.of(versionedHash(blockWithBlobs, 1), versionedHash(blockWithBlobs, 1)));
+
+    assertThat(safeJoin(result).orElseThrow().getData())
+        .containsExactly(allBlobSidecars.get(1).getBlob());
+  }
+
+  @Test
+  public void shouldGetReconstructedBlobOnceWhenVersionedHashIsRepeated() {
+    final Spec fuluSpec = TestSpecFactory.createMinimalFulu();
+    final DataStructureUtil fuluDataStructureUtil = new DataStructureUtil(fuluSpec);
+    final SignedBeaconBlock blockWithBlobs =
+        fuluDataStructureUtil.randomSignedBeaconBlockWithCommitments(3);
+    final List<Blob> allBlobs = fuluDataStructureUtil.randomBlobs(3, blockWithBlobs.getSlot());
+    final BlobSelectorFactory blobSelectorFactory =
+        new BlobSelectorFactory(fuluSpec, client, blobReconstructionProvider);
+    mockBlockByRoot(blockWithBlobs);
+    mockReconstructedBlobs(blockWithBlobs, allBlobs);
+
+    final SafeFuture<Optional<BlobsAndMetaData>> result =
+        blobSelectorFactory
+            .blockRootSelector(blockWithBlobs.getRoot())
+            .getBlobs(List.of(versionedHash(blockWithBlobs, 1), versionedHash(blockWithBlobs, 1)));
+
+    assertThat(safeJoin(result).orElseThrow().getData()).containsExactly(allBlobs.get(1));
+  }
+
+  private void mockBlockByRoot(final SignedBeaconBlock block) {
+    // chainHead is required for optimistic/canonical checks
+    when(client.getChainHead())
+        .thenReturn(Optional.of(ChainHead.create(dataStructureUtil.randomBlockAndState(123))));
+    when(client.getBlockByBlockRoot(block.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(block)));
+  }
+
+  /** Answers like the real client: the stored blob sidecars of the block at the given indices. */
+  private void mockStoredBlobSidecars(
+      final SignedBeaconBlock block, final List<BlobSidecar> storedBlobSidecars) {
+    when(client.getBlobSidecars(eq(block.getSlotAndBlockRoot()), anyList()))
+        .thenAnswer(
+            invocation -> {
+              final List<UInt64> requestedIndices = invocation.getArgument(1);
+              return SafeFuture.completedFuture(
+                  storedBlobSidecars.stream()
+                      .filter(blobSidecar -> requestedIndices.contains(blobSidecar.getIndex()))
+                      .toList());
+            });
+  }
+
+  /** Answers like the real provider: the blobs of the block at the given indices, each once. */
+  private void mockReconstructedBlobs(final SignedBeaconBlock block, final List<Blob> allBlobs) {
+    when(blobReconstructionProvider.reconstructBlobs(
+            eq(block.getSlotAndBlockRoot()), anyList(), anyBoolean()))
+        .thenAnswer(
+            invocation -> {
+              final List<UInt64> requestedIndices = invocation.getArgument(1);
+              return SafeFuture.completedFuture(
+                  IntStream.range(0, allBlobs.size())
+                      .filter(index -> requestedIndices.contains(UInt64.valueOf(index)))
+                      .mapToObj(allBlobs::get)
+                      .toList());
+            });
+  }
+
+  private Bytes32 versionedHash(final SignedBeaconBlock block, final int blobIndex) {
+    return MiscHelpersDeneb.required(spec.forMilestone(SpecMilestone.DENEB).miscHelpers())
+        .kzgCommitmentToVersionedHash(
+            BeaconBlockBodyDeneb.required(block.getMessage().getBody())
+                .getBlobKzgCommitments()
+                .get(blobIndex)
+                .getKZGCommitment())
+        .get();
   }
 
   @TestTemplate
@@ -288,11 +536,11 @@ public class BlobSelectorFactoryTest {
     final SignedBeaconBlock signedBeaconBlock = dataStructureUtil1.randomSignedBeaconBlock();
     final BlobSelectorFactory blobSelectorFactory =
         new BlobSelectorFactory(ctx.getSpec(), client, blobReconstructionProvider);
-    final Collection<SlotAndBlockRootAndBlobIndex> blobIdentifiers =
+    final List<SlotAndBlockRootAndBlobIndex> blobIdentifiers =
         blobSelectorFactory.toBlobIdentifiers(List.of(), Optional.of(signedBeaconBlock));
     if (ctx.getSpec().isMilestoneSupported(SpecMilestone.DENEB)) {
       assertThat(blobIdentifiers)
-          .containsExactlyInAnyOrderElementsOf(
+          .containsExactlyElementsOf(
               IntStream.range(
                       0,
                       signedBeaconBlock
@@ -307,7 +555,7 @@ public class BlobSelectorFactoryTest {
                               signedBeaconBlock.getSlot(),
                               signedBeaconBlock.getRoot(),
                               UInt64.valueOf(index)))
-                  .collect(Collectors.toSet()));
+                  .toList());
     } else {
       assertThat(blobIdentifiers).isEmpty();
     }
@@ -326,10 +574,165 @@ public class BlobSelectorFactoryTest {
         blobSelectorFactory.blockToVersionedHashBlobs(Optional.of(signedBeaconBlock));
     final Map.Entry<Bytes32, SlotAndBlockRootAndBlobIndex> first =
         blockToVersionedHashBlobs.entrySet().stream().findFirst().get();
-    final Collection<SlotAndBlockRootAndBlobIndex> blobIdentifiers =
+    final List<SlotAndBlockRootAndBlobIndex> blobIdentifiers =
         blobSelectorFactory.toBlobIdentifiers(
             List.of(first.getKey()), Optional.of(signedBeaconBlock));
 
     assertThat(blobIdentifiers).containsExactly(first.getValue());
+  }
+
+  @Test
+  public void blockToVersionedHashBlobs_shouldMapRepeatedCommitmentToFirstOccurrence() {
+    final SszKZGCommitment commitmentA = dataStructureUtil.randomSszKZGCommitment();
+    final SszKZGCommitment commitmentB = dataStructureUtil.randomSszKZGCommitment();
+    final SignedBeaconBlock blockWithRepeatedCommitment =
+        blockWithCommitments(commitmentA, commitmentB, commitmentA);
+
+    assertThat(
+            blobSelectorFactory.blockToVersionedHashBlobs(Optional.of(blockWithRepeatedCommitment)))
+        .containsExactlyInAnyOrderEntriesOf(
+            Map.of(
+                versionedHash(commitmentA), blobIdentifier(blockWithRepeatedCommitment, 0),
+                versionedHash(commitmentB), blobIdentifier(blockWithRepeatedCommitment, 1)));
+  }
+
+  @Test
+  public void toBlobIdentifiers_shouldReturnAllBlobsIncludingRepeatedCommitments() {
+    final SszKZGCommitment commitmentA = dataStructureUtil.randomSszKZGCommitment();
+    final SszKZGCommitment commitmentB = dataStructureUtil.randomSszKZGCommitment();
+    final SignedBeaconBlock blockWithRepeatedCommitment =
+        blockWithCommitments(commitmentA, commitmentB, commitmentA);
+
+    assertThat(
+            blobSelectorFactory.toBlobIdentifiers(
+                List.of(), Optional.of(blockWithRepeatedCommitment)))
+        .containsExactly(
+            blobIdentifier(blockWithRepeatedCommitment, 0),
+            blobIdentifier(blockWithRepeatedCommitment, 1),
+            blobIdentifier(blockWithRepeatedCommitment, 2));
+  }
+
+  @Test
+  public void toBlobIdentifiers_shouldOrderByFirstOccurrenceOfRepeatedCommitment() {
+    final SszKZGCommitment commitmentA = dataStructureUtil.randomSszKZGCommitment();
+    final SszKZGCommitment commitmentB = dataStructureUtil.randomSszKZGCommitment();
+    final SignedBeaconBlock blockWithRepeatedCommitment =
+        blockWithCommitments(commitmentA, commitmentB, commitmentA);
+    final List<SlotAndBlockRootAndBlobIndex> expected =
+        List.of(
+            blobIdentifier(blockWithRepeatedCommitment, 0),
+            blobIdentifier(blockWithRepeatedCommitment, 1));
+
+    assertThat(
+            blobSelectorFactory.toBlobIdentifiers(
+                List.of(versionedHash(commitmentA), versionedHash(commitmentB)),
+                Optional.of(blockWithRepeatedCommitment)))
+        .containsExactlyElementsOf(expected);
+    assertThat(
+            blobSelectorFactory.toBlobIdentifiers(
+                List.of(versionedHash(commitmentB), versionedHash(commitmentA)),
+                Optional.of(blockWithRepeatedCommitment)))
+        .containsExactlyElementsOf(expected);
+  }
+
+  @Test
+  public void toBlobIdentifiers_shouldSkipVersionedHashesNotInBlock() {
+    final SszKZGCommitment commitmentA = dataStructureUtil.randomSszKZGCommitment();
+    final SszKZGCommitment commitmentB = dataStructureUtil.randomSszKZGCommitment();
+    final SignedBeaconBlock blockWithRepeatedCommitment =
+        blockWithCommitments(commitmentA, commitmentB, commitmentA);
+
+    assertThat(
+            blobSelectorFactory.toBlobIdentifiers(
+                List.of(dataStructureUtil.randomBytes32(), versionedHash(commitmentB)),
+                Optional.of(blockWithRepeatedCommitment)))
+        .containsExactly(blobIdentifier(blockWithRepeatedCommitment, 1));
+  }
+
+  @Test
+  public void toBlobIdentifiers_shouldReturnOneBlobForVersionedHashRequestedTwice() {
+    final SszKZGCommitment commitmentA = dataStructureUtil.randomSszKZGCommitment();
+    final SszKZGCommitment commitmentB = dataStructureUtil.randomSszKZGCommitment();
+    final SignedBeaconBlock blockWithRepeatedCommitment =
+        blockWithCommitments(commitmentA, commitmentB, commitmentA);
+
+    assertThat(
+            blobSelectorFactory.toBlobIdentifiers(
+                List.of(
+                    versionedHash(commitmentB),
+                    versionedHash(commitmentA),
+                    versionedHash(commitmentB)),
+                Optional.of(blockWithRepeatedCommitment)))
+        .containsExactly(
+            blobIdentifier(blockWithRepeatedCommitment, 0),
+            blobIdentifier(blockWithRepeatedCommitment, 1));
+  }
+
+  @Test
+  public void blockRootSelector_shouldRequestAllIndicesWhenBlockRepeatsCommitment()
+      throws ExecutionException, InterruptedException {
+    final SszKZGCommitment commitmentA = dataStructureUtil.randomSszKZGCommitment();
+    final SszKZGCommitment commitmentB = dataStructureUtil.randomSszKZGCommitment();
+    final SignedBeaconBlock blockWithRepeatedCommitment =
+        blockWithCommitments(commitmentA, commitmentB, commitmentA);
+    when(client.getChainHead())
+        .thenReturn(Optional.of(ChainHead.create(dataStructureUtil.randomBlockAndState(123))));
+    when(client.getBlockByBlockRoot(blockWithRepeatedCommitment.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(blockWithRepeatedCommitment)));
+    mockStoredBlobSidecars(
+        blockWithRepeatedCommitment,
+        dataStructureUtil.randomBlobSidecarsForBlock(blockWithRepeatedCommitment));
+
+    blobSelectorFactory
+        .blockRootSelector(blockWithRepeatedCommitment.getRoot())
+        .getBlobs(List.of())
+        .get();
+
+    verify(client)
+        .getBlobSidecars(
+            blockWithRepeatedCommitment.getSlotAndBlockRoot(),
+            List.of(UInt64.ZERO, UInt64.ONE, UInt64.valueOf(2)));
+  }
+
+  @Test
+  public void blockRootSelector_shouldRequestFirstOccurrenceOfRepeatedCommitment()
+      throws ExecutionException, InterruptedException {
+    final SszKZGCommitment commitmentA = dataStructureUtil.randomSszKZGCommitment();
+    final SszKZGCommitment commitmentB = dataStructureUtil.randomSszKZGCommitment();
+    final SignedBeaconBlock blockWithRepeatedCommitment =
+        blockWithCommitments(commitmentA, commitmentB, commitmentA);
+    when(client.getChainHead())
+        .thenReturn(Optional.of(ChainHead.create(dataStructureUtil.randomBlockAndState(123))));
+    when(client.getBlockByBlockRoot(blockWithRepeatedCommitment.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(blockWithRepeatedCommitment)));
+    mockStoredBlobSidecars(
+        blockWithRepeatedCommitment,
+        dataStructureUtil.randomBlobSidecarsForBlock(blockWithRepeatedCommitment));
+
+    blobSelectorFactory
+        .blockRootSelector(blockWithRepeatedCommitment.getRoot())
+        .getBlobs(List.of(versionedHash(commitmentA), versionedHash(commitmentB)))
+        .get();
+
+    verify(client)
+        .getBlobSidecars(
+            blockWithRepeatedCommitment.getSlotAndBlockRoot(), List.of(UInt64.ZERO, UInt64.ONE));
+  }
+
+  private SignedBeaconBlock blockWithCommitments(final SszKZGCommitment... commitments) {
+    return dataStructureUtil.randomSignedBeaconBlockWithCommitments(
+        dataStructureUtil.getBlobKzgCommitmentsSchema().of(commitments));
+  }
+
+  private Bytes32 versionedHash(final SszKZGCommitment commitment) {
+    return MiscHelpersDeneb.required(spec.forMilestone(SpecMilestone.DENEB).miscHelpers())
+        .kzgCommitmentToVersionedHash(commitment.getKZGCommitment())
+        .get();
+  }
+
+  private static SlotAndBlockRootAndBlobIndex blobIdentifier(
+      final SignedBeaconBlock block, final int index) {
+    return new SlotAndBlockRootAndBlobIndex(
+        block.getSlot(), block.getRoot(), UInt64.valueOf(index));
   }
 }

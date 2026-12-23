@@ -81,7 +81,7 @@ public class BlockSelectorFactoryTest {
     final ChainHead chainHead = ChainHead.create(head);
     when(client.getChainHead()).thenReturn(Optional.of(chainHead));
     when(client.isCanonicalBlock(block.getSlot(), block.getRoot(), chainHead.getRoot()))
-        .thenReturn(true);
+        .thenReturn(SafeFuture.completedFuture(true));
     when(client.getBlockByBlockRoot(any()))
         .thenReturn(SafeFuture.completedFuture(Optional.of(block)));
     List<BlockAndMetaData> blockList =

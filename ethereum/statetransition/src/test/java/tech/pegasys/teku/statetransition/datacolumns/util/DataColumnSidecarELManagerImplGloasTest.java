@@ -77,7 +77,7 @@ public class DataColumnSidecarELManagerImplGloasTest
         .thenReturn(SafeFuture.completedFuture(blobAndCellProofs));
 
     dataColumnSidecarELManager.onSlot(currentSlot);
-    dataColumnSidecarELManager.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELManager.onNewBlock(block, Optional.empty(), true);
 
     // block is processed and recovery is triggered
     verify(executionLayer).engineGetBlobAndCellProofsList(any(), eq(currentSlot));
@@ -98,7 +98,7 @@ public class DataColumnSidecarELManagerImplGloasTest
     }
 
     // block arrives now: recoveredColumnIndices should already contain all data column sidecars
-    dataColumnSidecarELManager.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELManager.onNewBlock(block, Optional.empty(), true);
 
     // the short circuit in fetchMissingBlobsFromLocalEL should fire: no EL call needed
     asyncRunner.executeQueuedActions();
@@ -151,7 +151,7 @@ public class DataColumnSidecarELManagerImplGloasTest
         .thenReturn(SafeFuture.completedFuture(blobAndCellProofs));
 
     dataColumnSidecarELManager.onSlot(currentSlot);
-    dataColumnSidecarELManager.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELManager.onNewBlock(block, Optional.empty(), true);
 
     asyncRunner.executeQueuedActions();
     assertThat(asyncRunner.hasDelayedActions()).isFalse();
@@ -171,7 +171,7 @@ public class DataColumnSidecarELManagerImplGloasTest
         .thenReturn(SafeFuture.completedFuture(blobAndCellProofs));
 
     dataColumnSidecarELManager.onSlot(currentSlot);
-    dataColumnSidecarELManager.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELManager.onNewBlock(block, Optional.empty(), true);
 
     // Execute queued actions to complete the async recovery operation
     if (asyncRunner.hasDelayedActions()) {
@@ -190,7 +190,7 @@ public class DataColumnSidecarELManagerImplGloasTest
     when(executionLayer.engineGetBlobAndCellProofsList(any(), any()))
         .thenReturn(SafeFuture.completedFuture(blobAndCellProofs));
 
-    dataColumnSidecarELManager.onNewBlock(block, Optional.empty());
+    dataColumnSidecarELManager.onNewBlock(block, Optional.empty(), true);
 
     // Execute queued actions to complete the async recovery operation
     if (asyncRunner.hasDelayedActions()) {

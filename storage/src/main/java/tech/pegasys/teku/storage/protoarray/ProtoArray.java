@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -348,7 +349,7 @@ public class ProtoArray {
     return Optional.of(bestNode);
   }
 
-  public void markNodeValid(final ForkChoiceNode nodeIdentity) {
+  public void markNodeValid(final ForkChoiceNode nodeIdentity, final Consumer<ProtoNode> marker) {
     final Optional<ProtoNode> maybeNode = getNode(nodeIdentity);
     if (maybeNode.isEmpty()) {
       // Most likely just pruned prior to the validation result being received.
@@ -356,7 +357,7 @@ public class ProtoArray {
       return;
     }
     final ProtoNode node = maybeNode.get();
-    node.setValidationStatus(VALID);
+    marker.accept(node);
 
     Optional<Integer> parentIndex = node.getParentIndex();
     while (parentIndex.isPresent()) {
@@ -364,7 +365,7 @@ public class ProtoArray {
       if (parentNode.isFullyValidated()) {
         break;
       }
-      parentNode.setValidationStatus(VALID);
+      marker.accept(parentNode);
       parentIndex = parentNode.getParentIndex();
     }
   }

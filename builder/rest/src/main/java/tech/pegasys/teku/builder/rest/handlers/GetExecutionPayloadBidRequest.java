@@ -17,7 +17,7 @@ import static tech.pegasys.teku.builder.rest.BuilderApiMethod.GET_EXECUTION_PAYL
 import static tech.pegasys.teku.ethereum.json.types.SharedApiTypes.withDataWrapper;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.HEADER_ACCEPT;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.HEADER_CONSENSUS_VERSION;
-import static tech.pegasys.teku.spec.config.Constants.BUILDER_PROPOSAL_DELAY_TOLERANCE;
+import static tech.pegasys.teku.spec.config.Constants.BUILDER_PROPOSAL_DELAY_TOLERANCE_GLOAS;
 
 import java.util.Map;
 import java.util.Optional;
@@ -27,6 +27,7 @@ import okhttp3.OkHttpClient;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.builder.rest.ResponseHandler;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.http.ContentTypes;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -44,11 +45,17 @@ public class GetExecutionPayloadBidRequest extends AbstractBuilderRequest {
   private static final String REQUEST_TIMEOUT_HEADER = "X-Timeout-Ms";
 
   public GetExecutionPayloadBidRequest(
-      final Spec spec, final HttpUrl baseEndpoint, final OkHttpClient httpClient) {
+      final Spec spec,
+      final HttpUrl baseEndpoint,
+      final OkHttpClient httpClient,
+      final AsyncRunner asyncRunner) {
     // A derived client scoped to bid requests only, still sharing the underlying
     // dispatcher/connection pool with other builder requests. An interceptor is used so the
     // "Date-Milliseconds" timestamp lines up with when the call's timeout starts counting.
-    super(baseEndpoint, httpClient.newBuilder().addInterceptor(createRequestInterceptor()).build());
+    super(
+        baseEndpoint,
+        httpClient.newBuilder().addInterceptor(createRequestInterceptor()).build(),
+        asyncRunner);
     this.spec = spec;
   }
 
@@ -90,7 +97,7 @@ public class GetExecutionPayloadBidRequest extends AbstractBuilderRequest {
             HEADER_CONSENSUS_VERSION,
             spec.atSlot(slot).getMilestone().lowerCaseName(),
             REQUEST_TIMEOUT_HEADER,
-            String.valueOf(BUILDER_PROPOSAL_DELAY_TOLERANCE.toMillis()));
+            String.valueOf(BUILDER_PROPOSAL_DELAY_TOLERANCE_GLOAS.toMillis()));
 
     return postJson(
         GET_EXECUTION_PAYLOAD_BID,
@@ -99,6 +106,6 @@ public class GetExecutionPayloadBidRequest extends AbstractBuilderRequest {
         auth,
         ApiSchemas.SIGNED_BUILDER_REQUEST_AUTH_SCHEMA.getJsonTypeDefinition(),
         responseHandler,
-        Optional.of(BUILDER_PROPOSAL_DELAY_TOLERANCE));
+        Optional.of(BUILDER_PROPOSAL_DELAY_TOLERANCE_GLOAS));
   }
 }

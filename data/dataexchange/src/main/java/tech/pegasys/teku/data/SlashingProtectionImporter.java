@@ -23,7 +23,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -46,22 +45,34 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
 public class SlashingProtectionImporter {
   private final Path slashingProtectionPath;
-  private List<SigningHistory> data = new ArrayList<>();
+  private final Optional<Bytes32> expectedGenesisValidatorsRoot;
+  private List<SigningHistory> data = List.of();
   // Problems found in the complete history, which summarising it into max values can hide
   private Map<BLSPublicKey, String> importErrors = new HashMap<>();
   private Metadata metadata;
   private final SyncDataAccessor syncDataAccessor;
 
-  public SlashingProtectionImporter(final Path slashingProtectionPath) {
+  /**
+   * @param expectedGenesisValidatorsRoot the root of the network the records are for. When present,
+   *     interchanges and existing records with another root are rejected, and imported records get
+   *     this root. When empty, imported records get the interchange's root, or keep their existing
+   *     one if the interchange has none, and are only checked against the interchange's root.
+   */
+  public SlashingProtectionImporter(
+      final Path slashingProtectionPath, final Optional<Bytes32> expectedGenesisValidatorsRoot) {
     this.slashingProtectionPath = slashingProtectionPath;
+    this.expectedGenesisValidatorsRoot = Objects.requireNonNull(expectedGenesisValidatorsRoot);
     syncDataAccessor = SyncDataAccessor.create(slashingProtectionPath);
   }
 
   public Optional<String> initialise(final File inputFile) throws IOException {
-    return initialise(new FileInputStream(inputFile));
+    try (final InputStream inputStream = new FileInputStream(inputFile)) {
+      return initialise(inputStream);
+    }
   }
 
   public Optional<String> initialise(final InputStream inputStream) throws IOException {
+    data = List.of();
     try {
       final SlashingProtectionInterchangeFormat interchangeFormat =
           JsonUtil.parse(inputStream, SlashingProtectionInterchangeFormat.getJsonTypeDefinition());
@@ -71,12 +82,20 @@ public class SlashingProtectionImporter {
         return Optional.of(
             "Import data does not appear to have metadata information, and cannot be loaded.");
       }
-      if (!INTERCHANGE_VERSION.equals(UInt64.valueOf(4))
-          && !INTERCHANGE_VERSION.equals(metadata.interchangeFormatVersion())) {
+      if (!INTERCHANGE_VERSION.equals(metadata.interchangeFormatVersion())) {
         return Optional.of(
             String.format(
-                "Import data has unsupported format version  %s. Required version is %s",
-                metadata.interchangeFormat(), INTERCHANGE_VERSION));
+                "Import data has unsupported format version %s. Required version is %s",
+                metadata.interchangeFormatVersion(), INTERCHANGE_VERSION));
+      }
+
+      if (metadata.genesisValidatorsRoot().isPresent()
+          && expectedGenesisValidatorsRoot.isPresent()
+          && !expectedGenesisValidatorsRoot.get().equals(metadata.genesisValidatorsRoot().get())) {
+        return Optional.of(
+            String.format(
+                "Interchange genesis validators root %s does not match the expected root %s.",
+                metadata.genesisValidatorsRoot().get(), expectedGenesisValidatorsRoot.get()));
       }
 
       importErrors = findImportErrors(interchangeFormat.data());
@@ -91,6 +110,11 @@ public class SlashingProtectionImporter {
       return Optional.of(String.format("Json does not appear valid. %s", cause));
     }
     return Optional.empty();
+  }
+
+  /** The genesis validators root in the metadata of the interchange given to initialise. */
+  public Optional<Bytes32> getInterchangeGenesisValidatorsRoot() {
+    return Optional.ofNullable(metadata).flatMap(Metadata::genesisValidatorsRoot);
   }
 
   private static Map<BLSPublicKey, String> findImportErrors(
@@ -200,14 +224,15 @@ public class SlashingProtectionImporter {
         return Optional.of("unable to load existing record.");
       }
     }
-    if (existingRecord.isPresent()
-        && existingRecord.get().genesisValidatorsRoot().isPresent()
-        && metadata.genesisValidatorsRoot().isPresent()
-        && metadata
-                .genesisValidatorsRoot()
-                .get()
-                .compareTo(existingRecord.get().genesisValidatorsRoot().get())
-            != 0) {
+    // initialise() rejected interchanges from another network, so the expected root, when there is
+    // one, also covers interchanges that have no root
+    final Optional<Bytes32> importGenesisValidatorsRoot =
+        expectedGenesisValidatorsRoot.or(metadata::genesisValidatorsRoot);
+    final Optional<Bytes32> existingGenesisValidatorsRoot =
+        existingRecord.flatMap(ValidatorSigningRecord::genesisValidatorsRoot);
+    if (existingGenesisValidatorsRoot.isPresent()
+        && importGenesisValidatorsRoot.isPresent()
+        && !importGenesisValidatorsRoot.get().equals(existingGenesisValidatorsRoot.get())) {
       statusConsumer.accept(
           "Validator "
               + hexValidatorPubkey
@@ -215,11 +240,9 @@ public class SlashingProtectionImporter {
       return Optional.of("Genesis validators root did not match what was expected.");
     }
 
-    // Keep the existing root if the import data has none, or the wrong chain check would be lost
-    final Optional<Bytes32> existingGenesisValidatorsRoot =
-        existingRecord.flatMap(ValidatorSigningRecord::genesisValidatorsRoot);
+    // Keep the existing root if there is no other, or the wrong chain check would be lost
     final Optional<Bytes32> genesisValidatorsRoot =
-        metadata.genesisValidatorsRoot().or(() -> existingGenesisValidatorsRoot);
+        importGenesisValidatorsRoot.or(() -> existingGenesisValidatorsRoot);
     try {
       syncDataAccessor.syncedWrite(
           outputFile,

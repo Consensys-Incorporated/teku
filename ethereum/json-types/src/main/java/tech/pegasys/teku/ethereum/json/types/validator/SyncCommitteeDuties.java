@@ -49,7 +49,7 @@ public class SyncCommitteeDuties {
 
   @Override
   public int hashCode() {
-    return Objects.hash(duties);
+    return Objects.hashCode(duties);
   }
 
   @Override

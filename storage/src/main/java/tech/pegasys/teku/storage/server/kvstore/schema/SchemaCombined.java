@@ -85,6 +85,24 @@ public interface SchemaCombined extends Schema {
 
   KvStoreColumn<UInt64, Bytes> getLightClientSyncCommitteesByPeriod();
 
+  /** Fixed-size state diff DAG node metadata by block root. */
+  KvStoreColumn<Bytes32, Bytes> getColumnStateDiffNodeMeta();
+
+  /** Encoded state diff DAG node payloads by block root. */
+  KvStoreColumn<Bytes32, Bytes> getColumnStateDiffNodePayloads();
+
+  /** Supernode hashes referenced by each state diff DAG node payload, by block root. */
+  KvStoreColumn<Bytes32, Bytes> getColumnStateDiffNodeRefs();
+
+  /** Block roots of finalized state diff DAG nodes by state slot. */
+  KvStoreColumn<UInt64, Bytes32> getColumnStateDiffFinalizedNodesBySlot();
+
+  /** Immutable supernode SSZ by supernode hash, shared by state diff DAG nodes. */
+  KvStoreColumn<Bytes32, Bytes> getColumnStateSupernodes();
+
+  /** Number of state diff DAG nodes referencing each supernode, by supernode hash. */
+  KvStoreColumn<Bytes32, UInt64> getColumnStateSupernodeRefCounts();
+
   // Variables
   KvStoreVariable<UInt64> getVariableGenesisTime();
 
@@ -123,6 +141,12 @@ public interface SchemaCombined extends Schema {
   KvStoreVariable<DepositTreeSnapshot> getVariableFinalizedDepositSnapshot();
 
   KvStoreVariable<UInt64> getVariableFirstCustodyIncompleteSlot();
+
+  /** Marker recording that hot states are stored in the state diff DAG. */
+  KvStoreVariable<Bytes> getVariableStateDiffMode();
+
+  /** Marker present while an offline prune of the state diff DAG is unfinished. */
+  KvStoreVariable<Bytes> getVariableStateDiffDraining();
 
   Map<String, KvStoreColumn<?, ?>> getColumnMap();
 

@@ -31,6 +31,7 @@ import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.collections.LimitedSet;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.kzg.KZGException;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.constants.Domain;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
@@ -161,6 +162,16 @@ public class BlobSidecarGossipValidator {
      */
 
     /*
+     * [REJECT] The sidecar's block's parent (defined by `block_header.parent_root`) passes validation.
+     *
+     * Checked before the parent-seen rule because invalid blocks are never imported, so they would
+     * otherwise be indistinguishable from unseen blocks.
+     */
+    if (invalidBlockRoots.containsKey(blockHeader.getParentRoot())) {
+      return completedFuture(reject("BlobSidecar block header has an invalid parent root"));
+    }
+
+    /*
      * [IGNORE] The sidecar's block's parent (defined by `block_header.parent_root`) has been seen (via both gossip and
      * non-gossip sources) (a client MAY queue sidecars for processing once the parent block is retrieved).
      */
@@ -176,13 +187,6 @@ public class BlobSidecarGossipValidator {
       return completedFuture(InternalValidationResult.SAVE_FOR_FUTURE);
     }
     final UInt64 parentBlockSlot = maybeParentBlockSlot.get();
-
-    /*
-     * [REJECT] The sidecar's block's parent (defined by `block_header.parent_root`) passes validation.
-     */
-    if (invalidBlockRoots.containsKey(blockHeader.getParentRoot())) {
-      return completedFuture(reject("BlobSidecar block header has an invalid parent root"));
-    }
 
     /*
      * [REJECT] The sidecar is from a higher slot than the sidecar's block's parent (defined by `block_header.parent_root`).
@@ -212,7 +216,7 @@ public class BlobSidecarGossipValidator {
      * [REJECT] The sidecar's blob is valid as verified by
      * `verify_blob_kzg_proof(blob_sidecar.blob, blob_sidecar.kzg_commitment, blob_sidecar.kzg_proof)`.
      */
-    if (!miscHelpersDeneb.verifyBlobKzgProof(blobSidecar)) {
+    if (!isBlobKzgProofValid(blobSidecar)) {
       return completedFuture(reject("BlobSidecar does not pass kzg validation"));
     }
 
@@ -294,7 +298,7 @@ public class BlobSidecarGossipValidator {
      * [REJECT] The sidecar's blob is valid as verified by
      * `verify_blob_kzg_proof(blob_sidecar.blob, blob_sidecar.kzg_commitment, blob_sidecar.kzg_proof)`.
      */
-    if (!miscHelpersDeneb.verifyBlobKzgProof(blobSidecar)) {
+    if (!isBlobKzgProofValid(blobSidecar)) {
       return completedFuture(reject("BlobSidecar does not pass kzg validation"));
     }
 
@@ -354,4 +358,14 @@ public class BlobSidecarGossipValidator {
   }
 
   record SlotProposerIndexAndBlobIndex(UInt64 slot, UInt64 proposerIndex, UInt64 blobIndex) {}
+
+  /** Malformed KZG inputs make {@code verify_blob_kzg_proof} raise, which gossip rejects. */
+  private boolean isBlobKzgProofValid(final BlobSidecar blobSidecar) {
+    try {
+      return miscHelpersDeneb.verifyBlobKzgProof(blobSidecar);
+    } catch (final KZGException e) {
+      LOG.debug("BlobSidecar has malformed KZG inputs", e);
+      return false;
+    }
+  }
 }

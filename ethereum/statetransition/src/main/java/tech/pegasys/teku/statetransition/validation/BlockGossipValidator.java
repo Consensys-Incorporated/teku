@@ -56,14 +56,17 @@ public class BlockGossipValidator {
   private final GossipValidationHelper gossipValidationHelper;
   private final ReceivedBlockEventsChannel receivedBlockEventsChannelPublisher;
   private final SigningRootUtil signingRootUtil;
+  private final AttesterSlashingRejection attesterSlashingRejection;
   private final Map<SlotAndProposer, Bytes32> receivedValidBlockRoots =
       LimitedMap.createNonSynchronized(VALID_BLOCK_SET_SIZE);
 
   public BlockGossipValidator(
       final Spec spec,
       final GossipValidationHelper gossipValidationHelper,
-      final ReceivedBlockEventsChannel receivedBlockEventsChannelPublisher) {
+      final ReceivedBlockEventsChannel receivedBlockEventsChannelPublisher,
+      final AttesterSlashingRejection attesterSlashingRejection) {
     this.spec = spec;
+    this.attesterSlashingRejection = attesterSlashingRejection;
     this.gossipValidationHelper = gossipValidationHelper;
     this.receivedBlockEventsChannelPublisher = receivedBlockEventsChannelPublisher;
     signingRootUtil = new SigningRootUtil(spec);
@@ -121,6 +124,13 @@ public class BlockGossipValidator {
 
     if (!intermediateValidationResult.isAccept()) {
       return completedFuture(intermediateValidationResult);
+    }
+
+    /*
+     * [REJECT] The block contains no attester slashing, from Gloas until Izar (EIP-8560)
+     */
+    if (attesterSlashingRejection.rejectsBlock(spec, block)) {
+      return completedFuture(reject(AttesterSlashingRejection.BLOCK_REJECTED));
     }
 
     /*
@@ -381,21 +391,31 @@ public class BlockGossipValidator {
    * before being fully validated, because its slot is in the future or its parent is not yet known.
    * Without this check any peer could fill the future and pending block queues with blocks nobody
    * signed, at no cost to its peer score.
+   */
+  private SafeFuture<InternalValidationResult> checkSignatureBeforeSavingForFuture(
+      final SignedBeaconBlock block) {
+    return validateProposerSignature(block)
+        .thenApply(result -> result.isAccept() ? InternalValidationResult.SAVE_FOR_FUTURE : result);
+  }
+
+  /**
+   * Verifies the proposer signature of a block without its parent state, so it can be checked
+   * before the block is processed.
    *
-   * <p>The parent state isn't available, so the signing domain is taken from the fork schedule and
-   * the proposer's pubkey from the latest finalized state, or from the head state for a validator
-   * that isn't finalized yet. Whether the block was proposed by the expected proposer depends on
-   * its branch's shuffling and is checked, along with the rest of the block, once it is processed.
+   * <p>The signing domain is taken from the fork schedule and the proposer's pubkey from the latest
+   * finalized state, or from the head state for a validator that isn't finalized yet. Whether the
+   * block was proposed by the expected proposer depends on its branch's shuffling and is checked,
+   * along with the rest of the block, once it is processed.
    *
    * <p>Matching Prysm, an invalid signature is rejected, and a proposer index that the head state
    * doesn't have is ignored rather than rejected.
    */
-  private SafeFuture<InternalValidationResult> checkSignatureBeforeSavingForFuture(
+  public SafeFuture<InternalValidationResult> validateProposerSignature(
       final SignedBeaconBlock block) {
     final Optional<ForkInfo> maybeForkInfo =
         gossipValidationHelper.getForkInfo(spec.computeEpochAtSlot(block.getSlot()));
     if (maybeForkInfo.isEmpty()) {
-      return completedFuture(InternalValidationResult.SAVE_FOR_FUTURE);
+      return completedFuture(ignore("Fork info for slot %s is not known", block.getSlot()));
     }
     final Optional<BLSPublicKey> maybeFinalizedProposerPublicKey =
         spec.getValidatorPubKey(
@@ -431,7 +451,7 @@ public class BlockGossipValidator {
     if (!BLS.verify(proposerPublicKey, signingRoot, block.getSignature())) {
       return reject("Block signature is invalid");
     }
-    return InternalValidationResult.SAVE_FOR_FUTURE;
+    return InternalValidationResult.ACCEPT;
   }
 
   private boolean blockSignatureIsValidWithRespectToProposerIndex(

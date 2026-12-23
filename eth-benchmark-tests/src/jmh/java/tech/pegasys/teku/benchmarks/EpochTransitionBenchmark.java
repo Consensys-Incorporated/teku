@@ -15,6 +15,7 @@ package tech.pegasys.teku.benchmarks;
 
 import static org.mockito.Mockito.mock;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.Iterator;
 import java.util.List;
@@ -60,6 +61,7 @@ import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
 import tech.pegasys.teku.statetransition.forkchoice.ForkChoice;
 import tech.pegasys.teku.statetransition.forkchoice.MergeTransitionBlockValidator;
 import tech.pegasys.teku.statetransition.forkchoice.NoopForkChoiceNotifier;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.storage.client.ChainUpdater;
 import tech.pegasys.teku.storage.client.MemoryOnlyRecentChainData;
 import tech.pegasys.teku.storage.client.RecentChainData;
@@ -122,6 +124,7 @@ public class EpochTransitionBenchmark {
     ForkChoice forkChoice =
         new ForkChoice(
             spec,
+            storeTimeProvider(recentChainData),
             new InlineEventThread(),
             recentChainData,
             new NoopForkChoiceNotifier(),
@@ -139,7 +142,8 @@ public class EpochTransitionBenchmark {
             recentChainData,
             forkChoice,
             wsValidator,
-            ExecutionLayerChannel.NOOP);
+            ExecutionLayerChannel.NOOP,
+            AttesterSlashingRejection.ENABLED);
     blockIterator = BlockIO.createResourceReader(spec, blocksFile).iterator();
     System.out.println("Importing 63 blocks from " + blocksFile);
 

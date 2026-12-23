@@ -198,7 +198,13 @@ public class ExecutionPayloadVerifierGloas implements ExecutionPayloadVerifier {
       final UInt64 validatorIndex = state.getLatestBlockHeader().getProposerIndex();
       pubkey = beaconStateAccessors.getValidatorPubKey(state, validatorIndex).orElseThrow();
     } else {
-      pubkey = beaconStateAccessors.getBuilderPubKey(state, builderIndex).orElseThrow();
+      final Optional<BLSPublicKey> builderPubkey =
+          beaconStateAccessors.getBuilderPubKey(state, builderIndex);
+      if (builderPubkey.isEmpty()) {
+        // An unknown builder can't have signed the envelope
+        return false;
+      }
+      pubkey = builderPubkey.get();
     }
     final Bytes32 domain =
         beaconStateAccessors.getDomain(

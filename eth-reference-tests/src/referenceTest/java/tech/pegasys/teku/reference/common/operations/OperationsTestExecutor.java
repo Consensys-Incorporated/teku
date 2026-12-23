@@ -14,7 +14,7 @@
 package tech.pegasys.teku.reference.common.operations;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static tech.pegasys.teku.reference.TestDataUtils.loadSsz;
 import static tech.pegasys.teku.reference.TestDataUtils.loadStateFromSsz;
 import static tech.pegasys.teku.reference.TestDataUtils.loadYaml;
@@ -31,8 +31,7 @@ import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
-import tech.pegasys.teku.infrastructure.ssz.sos.SszMaxLengthExceededException;
-import tech.pegasys.teku.infrastructure.time.SystemTimeProvider;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.reference.TestExecutor;
@@ -75,6 +74,7 @@ import tech.pegasys.teku.statetransition.attestation.PooledAttestation;
 import tech.pegasys.teku.statetransition.attestation.PooledAttestationWithData;
 import tech.pegasys.teku.statetransition.attestation.utils.RewardBasedAttestationSorter;
 import tech.pegasys.teku.statetransition.attestation.utils.RewardBasedAttestationSorter.PooledAttestationWithRewardInfo;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.AttesterSlashingValidator;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.OperationValidator;
@@ -298,13 +298,8 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
       final TestDefinition testDefinition,
       final OperationProcessor processor,
       final BeaconState preState) {
-    final Throwable failure =
-        catchThrowable(() -> applyOperation(testDefinition, processor, preState));
-    if (failure instanceof SszMaxLengthExceededException) {
-      // let it reach the SszMaxLengthFixtures interception instead of wrapping it in an assertion
-      throw (SszMaxLengthExceededException) failure;
-    }
-    assertThat(failure).isInstanceOf(BlockProcessingException.class);
+    assertThatThrownBy(() -> applyOperation(testDefinition, processor, preState))
+        .isInstanceOf(BlockProcessingException.class);
   }
 
   private BeaconState applyOperation(
@@ -548,11 +543,18 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
   public void checkBlockInclusionValidation(
       final TestDefinition testDefinition, final BeaconState state, final boolean expectInclusion) {
     final Spec spec = testDefinition.getSpec();
-    final TimeProvider timeProvider = new SystemTimeProvider();
+    final TimeProvider timeProvider =
+        StubTimeProvider.withTimeInSeconds(spec.computeTimeAtSlot(state, state.getSlot()));
     switch (operation) {
       case ATTESTER_SLASHING -> {
         final AttesterSlashing attesterSlashing = loadAttesterSlashing(testDefinition);
-        final AttesterSlashingValidator validator = new AttesterSlashingValidator(null, spec);
+        final AttesterSlashingValidator validator =
+            new AttesterSlashingValidator(
+                null,
+                spec,
+                null,
+                // process_attester_slashing still accepts slashings from Gloas
+                AttesterSlashingRejection.DISABLED);
         checkValidationForBlockInclusion(validator, state, attesterSlashing, expectInclusion);
       }
       case PROPOSER_SLASHING -> {
@@ -570,7 +572,10 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
                 null,
                 timeProvider,
                 new GossipValidationHelper(
-                    spec, MemoryOnlyRecentChainData.create(spec), new StubMetricsSystem()));
+                    spec,
+                    timeProvider,
+                    MemoryOnlyRecentChainData.create(spec),
+                    new StubMetricsSystem()));
         checkValidationForBlockInclusion(
             voluntaryExitValidator, state, voluntaryExit, expectInclusion);
       }

@@ -13,31 +13,31 @@
 
 package tech.pegasys.teku.services.chainstorage;
 
-import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.ARCHIVE_PATH;
-import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.DB_PATH;
-import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.DB_VERSION_FILENAME;
-import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.METADATA_FILENAME;
-import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.NETWORK_FILENAME;
 import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.SLASHING_PROTECTION_PATH;
-import static tech.pegasys.teku.storage.server.VersionedDatabaseFactory.STORAGE_MODE_FILENAME;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.service.serviceutils.ServiceConfig;
+import tech.pegasys.teku.storage.server.BeaconDatabaseFiles;
 import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.VersionedDatabaseFactory;
 
 public class BeaconDatabaseReset {
 
-  /** This method is called only on Ephemery network when reset is due. */
+  /**
+   * This method is called only on Ephemery network when reset is due. The whole database is
+   * deleted, as for {@code --force-clear-db}, so nothing of the previous period's chain is reused.
+   * The new database keeps the storage mode the node runs with, which was read before the reset.
+   *
+   * <p>The database goes last, and its network file, which is how a reset is detected, goes after
+   * its data: a reset that stops part way is detected and done again on the next start.
+   */
   Database resetStorageForEphemeryAndCreate(
       final ServiceConfig serviceConfig, final VersionedDatabaseFactory dbFactory) {
     try {
       final Path beaconDataDir = serviceConfig.getDataDirLayout().getBeaconDataDirectory();
-      final Path dbDataDir = beaconDataDir.resolve(DB_PATH);
-      final Path networkFile = beaconDataDir.resolve(NETWORK_FILENAME);
       final Path validatorDataDir = serviceConfig.getDataDirLayout().getValidatorDataDirectory();
       final Path slashProtectionDir;
       if (validatorDataDir.endsWith(SLASHING_PROTECTION_PATH)) {
@@ -45,9 +45,8 @@ public class BeaconDatabaseReset {
       } else {
         slashProtectionDir = validatorDataDir.resolve(SLASHING_PROTECTION_PATH);
       }
-      deleteDirectoryRecursively(dbDataDir);
-      deleteDirectoryRecursively(networkFile);
       deleteDirectoryRecursively(slashProtectionDir);
+      deleteDatabaseFiles(beaconDataDir);
       return dbFactory.createDatabase();
     } catch (final Exception ex) {
       throw new InvalidConfigurationException(
@@ -57,23 +56,15 @@ public class BeaconDatabaseReset {
 
   public void clearBeaconDatabase(final ServiceConfig serviceConfig) {
     try {
-      final Path beaconDataDir = serviceConfig.getDataDirLayout().getBeaconDataDirectory();
-      deleteDirectoryRecursively(beaconDataDir.resolve(DB_PATH));
-      deleteDirectoryRecursively(beaconDataDir.resolve(ARCHIVE_PATH));
-      deleteFileIfExists(beaconDataDir.resolve(NETWORK_FILENAME));
-      deleteFileIfExists(beaconDataDir.resolve(METADATA_FILENAME));
-      deleteFileIfExists(beaconDataDir.resolve(DB_VERSION_FILENAME));
-      deleteFileIfExists(beaconDataDir.resolve(STORAGE_MODE_FILENAME));
+      deleteDatabaseFiles(serviceConfig.getDataDirLayout().getBeaconDataDirectory());
     } catch (final Exception ex) {
       throw new InvalidConfigurationException(
           "Failed to clear beacon database with --force-clear-db flag.", ex);
     }
   }
 
-  private void deleteFileIfExists(final Path path) throws IOException {
-    if (Files.exists(path)) {
-      Files.delete(path);
-    }
+  void deleteDatabaseFiles(final Path beaconDataDir) throws IOException {
+    BeaconDatabaseFiles.forBeaconDataDirectory(beaconDataDir).delete();
   }
 
   void deleteDirectoryRecursively(final Path path) throws IOException {

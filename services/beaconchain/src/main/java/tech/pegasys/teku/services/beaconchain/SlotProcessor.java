@@ -57,6 +57,7 @@ public class SlotProcessor {
 
   private volatile UInt64 onTickSlotStart;
   private volatile UInt64 onTickSlotAttestation;
+  private volatile UInt64 onTickSlotPayload;
   private volatile UInt64 onTickSlotPayloadAttestation;
   private volatile UInt64 onTickEpochPrecompute;
   private volatile UInt64 onTickFutureBlockProductionPreparation;
@@ -155,6 +156,11 @@ public class SlotProcessor {
         nodeSlot.inc();
       }
       performanceRecord.ifPresent(TickProcessingPerformance::attestationsDueComplete);
+    }
+
+    if (isSlotPayloadDue(calculatedSlot, currentTimeMillis, nodeSlotStartTimeMillis)) {
+      onTickSlotPayload = nodeSlot.getValue();
+      syncService.getRecentExecutionPayloadsFetcher().onPayloadDue(onTickSlotPayload);
     }
 
     if (isSlotPayloadAttestationDue(calculatedSlot, currentTimeMillis, nodeSlotStartTimeMillis)) {
@@ -258,6 +264,17 @@ public class SlotProcessor {
         nodeSlotStartTimeMillis.plus(spec.getAttestationDueMillis(calculatedSlot));
 
     return spec.isTimeReached(currentTimeMillis, earliestTimeInMillis);
+  }
+
+  boolean isSlotPayloadDue(
+      final UInt64 calculatedSlot,
+      final UInt64 currentTimeMillis,
+      final UInt64 nodeSlotStartTimeMillis) {
+    return spec.getPayloadDueMillis(calculatedSlot)
+        .filter(__ -> isProcessingDueForSlot(calculatedSlot, onTickSlotPayload))
+        .map(nodeSlotStartTimeMillis::plus)
+        .map(earliestTimeMillis -> spec.isTimeReached(currentTimeMillis, earliestTimeMillis))
+        .orElse(false);
   }
 
   // Attestations are due 3/4 of the way through the slots time period

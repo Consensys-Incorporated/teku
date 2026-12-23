@@ -1284,6 +1284,13 @@ public class Spec {
             () -> new IllegalStateException("DataColumnSidecarUtil not available at slot " + slot));
   }
 
+  public boolean dataColumnSidecarsHaveSignedBlockHeader(final UInt64 slot) {
+    return atSlot(slot)
+        .getDataColumnSidecarUtil()
+        .map(DataColumnSidecarUtil::hasSignedBlockHeader)
+        .orElse(false);
+  }
+
   // Proposer Preferences Util
 
   public ProposerPreferencesUtil getProposerPreferencesUtil(final UInt64 epoch) {
@@ -1611,7 +1618,7 @@ public class Spec {
 
   @Override
   public int hashCode() {
-    return Objects.hash(forkSchedule);
+    return Objects.hashCode(forkSchedule);
   }
 
   public Optional<Integer> getMaxBlobsPerBlockAtSlot(final UInt64 slot) {

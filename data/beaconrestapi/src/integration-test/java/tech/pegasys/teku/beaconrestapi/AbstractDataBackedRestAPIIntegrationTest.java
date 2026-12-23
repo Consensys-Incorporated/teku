@@ -19,6 +19,7 @@ import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_BAD_REQUE
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_FORBIDDEN;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_NOT_FOUND;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.HEADER_CONSENSUS_VERSION;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -128,17 +129,10 @@ public abstract class AbstractDataBackedRestAPIIntegrationTest {
 
   private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
   private static final MediaType SSZ = MediaType.parse("application/octet-stream");
-  private static final BeaconRestApiConfig CONFIG =
-      BeaconRestApiConfig.builder()
-          .restApiPort(0)
-          .restApiEnabled(true)
-          .restApiLightClientEnabled(true)
-          .restApiDocsEnabled(true)
-          .restApiHostAllowlist(List.of("127.0.0.1", "localhost"))
-          .restApiCorsAllowedOrigins(new ArrayList<>())
-          .beaconLivenessTrackingEnabled(true)
-          .eth1DepositContractAddress(Eth1Address.ZERO)
-          .build();
+  // Building the OpenAPI docs takes seconds per REST API start for later milestones, so only
+  // tests that check the docs enable them
+  private static final BeaconRestApiConfig CONFIG = createConfig(false);
+  private static final BeaconRestApiConfig CONFIG_WITH_DOCS = createConfig(true);
 
   protected ActiveValidatorChannel activeValidatorChannel;
 
@@ -224,6 +218,18 @@ public abstract class AbstractDataBackedRestAPIIntegrationTest {
 
   protected ForkChoice forkChoice;
 
+  private static BeaconRestApiConfig createConfig(final boolean restApiDocsEnabled) {
+    return BeaconRestApiConfig.builder()
+        .restApiPort(0)
+        .restApiEnabled(true)
+        .restApiDocsEnabled(restApiDocsEnabled)
+        .restApiHostAllowlist(List.of("127.0.0.1", "localhost"))
+        .restApiCorsAllowedOrigins(new ArrayList<>())
+        .beaconLivenessTrackingEnabled(true)
+        .eth1DepositContractAddress(Eth1Address.ZERO)
+        .build();
+  }
+
   private void setupStorage(
       final StateStorageMode storageMode,
       final boolean useMockForkChoice,
@@ -265,6 +271,7 @@ public abstract class AbstractDataBackedRestAPIIntegrationTest {
             ? mock(ForkChoice.class)
             : new ForkChoice(
                 spec,
+                storeTimeProvider(recentChainData),
                 new InlineEventThread(),
                 recentChainData,
                 new NoopForkChoiceNotifier(),
@@ -321,6 +328,7 @@ public abstract class AbstractDataBackedRestAPIIntegrationTest {
             dataProvider,
             eth1DataProvider,
             config,
+            true,
             eventChannels,
             asyncRunner,
             StubTimeProvider.withTimeInMillis(1000),
@@ -331,6 +339,10 @@ public abstract class AbstractDataBackedRestAPIIntegrationTest {
 
   private void setupAndStartRestAPI() {
     setupAndStartRestAPI(CONFIG);
+  }
+
+  protected void startPreGenesisRestAPI() {
+    startPreGenesisRestAPIWithConfig(CONFIG);
   }
 
   protected void startPreGenesisRestAPIWithConfig(final BeaconRestApiConfig config) {
@@ -411,8 +423,8 @@ public abstract class AbstractDataBackedRestAPIIntegrationTest {
     startRestAPIAtGenesis(StateStorageMode.ARCHIVE, SpecMilestone.PHASE0, CONFIG);
   }
 
-  protected void startRestAPIAtGenesisWithHighestSupportedMilestone() {
-    startRestAPIAtGenesis(StateStorageMode.ARCHIVE, SpecMilestone.getHighestMilestone(), CONFIG);
+  protected void startRestAPIAtGenesisWithDocsEnabled(final SpecMilestone specMilestone) {
+    startRestAPIAtGenesis(StateStorageMode.ARCHIVE, specMilestone, CONFIG_WITH_DOCS);
   }
 
   protected void startRestApiAtGenesisStoringNonCanonicalBlocks(final SpecMilestone specMilestone) {

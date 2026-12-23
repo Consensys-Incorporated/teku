@@ -25,7 +25,10 @@ import static org.mockito.Mockito.when;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ExecutionException;
 import org.hyperledger.besu.metrics.noop.NoOpMetricsSystem;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,12 +36,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedConstruction;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunnerFactory;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.service.serviceutils.ServiceConfig;
 import tech.pegasys.teku.service.serviceutils.layout.DataDirLayout;
@@ -46,9 +51,12 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.storage.api.SidecarArchivePrunableChannel;
+import tech.pegasys.teku.storage.server.Database;
 import tech.pegasys.teku.storage.server.DatabaseVersion;
+import tech.pegasys.teku.storage.server.StateDiffDagConfig;
 import tech.pegasys.teku.storage.server.StateStorageMode;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
+import tech.pegasys.teku.storage.server.VersionedDatabaseFactory;
 import tech.pegasys.teku.storage.server.pruner.DataColumnSidecarPruner;
 import tech.pegasys.teku.storage.server.pruner.StatePruner;
 
@@ -80,6 +88,7 @@ class StorageServiceTest {
     when(storageConfiguration.getEth1DepositContract()).thenReturn(eth1DepositContract);
     when(storageConfiguration.isStoreNonCanonicalBlocksEnabled()).thenReturn(false);
     when(storageConfiguration.getSpec()).thenReturn(spec);
+    when(storageConfiguration.getStateDiffDagConfig()).thenReturn(StateDiffDagConfig.disabled());
 
     when(eventChannels.subscribe(any(), any())).thenReturn(eventChannels);
     when(serviceConfig.getEventChannels()).thenReturn(eventChannels);
@@ -92,7 +101,55 @@ class StorageServiceTest {
         .thenReturn(stubAsyncRunner);
 
     storageService =
-        new StorageService(serviceConfig, storageConfiguration, false, false, Optional.empty());
+        new StorageService(
+            serviceConfig, storageConfiguration, false, false, Optional.empty(), false);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void shouldOpenTheDatabaseWithTheHistoricStateReconstructionSetting(final boolean reconstruct) {
+    when(storageConfiguration.getDataStorageMode()).thenReturn(StateStorageMode.ARCHIVE);
+    final Database database = mock(Database.class);
+    final List<Object> settings = new ArrayList<>();
+    try (final MockedConstruction<VersionedDatabaseFactory> construction =
+        mockConstruction(
+            VersionedDatabaseFactory.class,
+            (factory, context) -> {
+              settings.add(context.arguments().getLast());
+              when(factory.createDatabase()).thenReturn(database);
+            })) {
+      final StorageService service =
+          reconstruct ? storageServiceReconstructingHistoricStates() : storageService;
+      assertThat(service.doStart()).isCompleted();
+      assertThat(construction.constructed()).hasSize(1);
+    }
+    // The database refuses the reconstruction with state diff storage when it is opened
+    assertThat(settings).containsExactly(reconstruct);
+  }
+
+  @Test
+  void shouldFailToStartWhenTheDatabaseRefusesTheHistoricStateReconstruction() {
+    when(storageConfiguration.getDataStorageMode()).thenReturn(StateStorageMode.ARCHIVE);
+    when(storageConfiguration.getStateDiffDagConfig()).thenReturn(new StateDiffDagConfig(true, 0));
+
+    assertThat(storageServiceReconstructingHistoricStates().doStart())
+        .failsWithin(Duration.ZERO)
+        .withThrowableOfType(ExecutionException.class)
+        .havingCause()
+        .isInstanceOf(InvalidConfigurationException.class)
+        .withMessage(StateDiffDagConfig.RECONSTRUCT_HISTORIC_STATES_MESSAGE);
+  }
+
+  @Test
+  void shouldReconstructHistoricStatesOnALegacyDatabase() {
+    when(storageConfiguration.getDataStorageMode()).thenReturn(StateStorageMode.ARCHIVE);
+
+    assertThat(storageServiceReconstructingHistoricStates().doStart()).isCompleted();
+  }
+
+  private StorageService storageServiceReconstructingHistoricStates() {
+    return new StorageService(
+        serviceConfig, storageConfiguration, false, false, Optional.empty(), true);
   }
 
   @Test

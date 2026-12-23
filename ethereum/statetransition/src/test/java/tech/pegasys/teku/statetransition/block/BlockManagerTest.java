@@ -47,6 +47,7 @@ import static tech.pegasys.teku.statetransition.block.BlockImportPerformance.TRA
 import static tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator.BroadcastValidationResult.SUCCESS;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.ValidationResultSubCode.IGNORE_ALREADY_SEEN;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.ValidationResultSubCode.IGNORE_EQUIVOCATION_DETECTED;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -122,6 +123,7 @@ import tech.pegasys.teku.statetransition.forkchoice.NoopForkChoiceNotifier;
 import tech.pegasys.teku.statetransition.util.PendingBlockPool;
 import tech.pegasys.teku.statetransition.util.PendingPool;
 import tech.pegasys.teku.statetransition.util.PoolFactory;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator.BroadcastValidationResult;
 import tech.pegasys.teku.statetransition.validation.BlockValidator;
@@ -211,6 +213,7 @@ public class BlockManagerTest {
     this.forkChoice =
         new ForkChoice(
             spec,
+            storeTimeProvider(localRecentChainData),
             new InlineEventThread(),
             localRecentChainData,
             forkChoiceNotifier,
@@ -225,7 +228,8 @@ public class BlockManagerTest {
             localRecentChainData,
             forkChoice,
             WeakSubjectivityFactory.lenientValidator(),
-            executionLayer);
+            executionLayer,
+            AttesterSlashingRejection.ENABLED);
     this.blockManager =
         new BlockManager(
             localRecentChainData,
@@ -248,6 +252,8 @@ public class BlockManagerTest {
         .thenReturn(AvailabilityChecker.NOOP_BLOB_SIDECAR);
     when(blockValidator.initiateBroadcastValidation(any(), any()))
         .thenReturn(blockBroadcastValidator);
+    when(blockValidator.validateProposerSignature(any()))
+        .thenReturn(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
     when(blockBroadcastValidator.getResult()).thenReturn(SafeFuture.completedFuture(SUCCESS));
   }
 
@@ -383,6 +389,21 @@ public class BlockManagerTest {
     assertThat(pendingBlocks.size()).isEqualTo(1);
     assertThat(futureBlocks.size()).isEqualTo(0);
     assertThat(pendingBlocks.contains(nextNextBlock)).isTrue();
+  }
+
+  @Test
+  void importBlock_shouldRejectFarFutureBlockBeforeDispatchingListeners() {
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(currentSlot.plus(3));
+    final BlockManager.PreImportBlockListener preImportListener =
+        mock(BlockManager.PreImportBlockListener.class);
+    blockManager.subscribePreImportBlocks(preImportListener);
+
+    assertImportBlockWithResult(block, BlockImportResult.FAILED_BLOCK_IS_FROM_FUTURE);
+
+    verifyNoInteractions(blockEventsListenerRouter, preImportListener);
+    assertThat(pendingBlocks.size()).isZero();
+    assertThat(futureBlocks.size()).isZero();
+    assertThat(invalidBlockRoots).isEmpty();
   }
 
   @Nested
@@ -779,7 +800,8 @@ public class BlockManagerTest {
 
     assertThatSafeFuture(blockManager.validateAndImportBlock(futureBlock, Optional.empty()))
         .isCompletedWithValue(InternalValidationResult.SAVE_FOR_FUTURE);
-    Waiter.waitFor(() -> assertThat(futureBlocksResultCount("dropped")).isEqualTo(1));
+    verify(blockEventsListenerRouter, never()).onNewBlock(eq(futureBlock), any());
+    assertThat(futureBlocksResultCount("dropped")).isZero();
     assertThat(futureBlocks.size()).isZero();
     assertThat(futureBlocks.contains(futureBlock)).isFalse();
 
@@ -835,6 +857,66 @@ public class BlockManagerTest {
     // Import next block, causing remaining blocks to be imported
     assertImportBlockSuccessfully(blocks.get(0));
     assertThat(pendingBlocks.size()).isEqualTo(0);
+  }
+
+  @Test
+  public void importBlock_withInvalidProposerSignature_shouldDropBlockWithoutMarkingItInvalid() {
+    final SignedBeaconBlock block =
+        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
+    final SignedBeaconBlock child =
+        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
+    final SignedBeaconBlock wronglySignedBlock =
+        SignedBeaconBlock.create(spec, block.getMessage(), dataStructureUtil.randomSignature());
+    when(blockValidator.validateProposerSignature(wronglySignedBlock))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                InternalValidationResult.reject("Block signature is invalid")));
+
+    assertImportBlockWithResult(child, BlockImportResult.FAILED_UNKNOWN_PARENT);
+    assertImportBlockWithResult(wronglySignedBlock, FailureReason.FAILED_STATE_TRANSITION);
+
+    // the wrongly signed copy isn't tracked and its root isn't marked as invalid
+    verify(blockEventsListenerRouter, never()).onNewBlock(eq(wronglySignedBlock), any());
+    assertThat(invalidBlockRoots).isEmpty();
+    assertThat(pendingBlocks.contains(child)).isTrue();
+
+    // so the correctly signed copy is imported, along with its child
+    assertThatBlockImport(block).isCompletedWithValueMatching(BlockImportResult::isSuccessful);
+    verify(blockValidator).validateProposerSignature(block);
+    assertThat(localRecentChainData.containsBlock(block.getRoot())).isTrue();
+    assertThat(localRecentChainData.containsBlock(child.getRoot())).isTrue();
+    assertThat(pendingBlocks.size()).isZero();
+  }
+
+  @Test
+  public void importBlock_withUnknownProposer_shouldDropBlockWithoutMarkingItInvalid() {
+    final SignedBeaconBlock block =
+        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
+    when(blockValidator.validateProposerSignature(block))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                InternalValidationResult.ignore(
+                    "Block proposer index %s is not a known validator", block.getProposerIndex())));
+
+    assertImportBlockWithResult(block, FailureReason.FAILED_STATE_TRANSITION);
+
+    verify(blockEventsListenerRouter, never()).onNewBlock(eq(block), any());
+    assertThat(invalidBlockRoots).isEmpty();
+    assertThat(localRecentChainData.containsBlock(block.getRoot())).isFalse();
+  }
+
+  @Test
+  public void validateAndImportBlock_shouldNotCheckProposerSignatureOfAcceptedBlockAgain() {
+    final SignedBeaconBlock block =
+        localChain.chainBuilder().generateBlockAtSlot(incrementSlot()).getBlock();
+    when(blockValidator.validateGossip(block))
+        .thenReturn(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
+
+    assertThatSafeFuture(blockManager.validateAndImportBlock(block, Optional.empty()))
+        .isCompletedWithValue(InternalValidationResult.ACCEPT);
+
+    assertThat(localRecentChainData.containsBlock(block.getRoot())).isTrue();
+    verify(blockValidator, never()).validateProposerSignature(any());
   }
 
   @Test

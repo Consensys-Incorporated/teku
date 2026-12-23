@@ -31,6 +31,7 @@ import tech.pegasys.teku.infrastructure.ssz.primitive.SszByte;
 import tech.pegasys.teku.infrastructure.ssz.schema.ProgressiveSchemaUtils;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchemas;
+import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveListSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszVectorSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszBitvectorSchema;
@@ -40,7 +41,6 @@ import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszUInt64VectorSc
 import tech.pegasys.teku.infrastructure.ssz.sos.SszField;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.spec.config.SpecConfig;
-import tech.pegasys.teku.spec.config.SpecConfigGloas;
 import tech.pegasys.teku.spec.datastructures.execution.versions.capella.Withdrawal;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
@@ -73,18 +73,17 @@ public class BeaconStateSchemaGloas
   private static final boolean[] ACTIVE_FIELDS =
       ProgressiveSchemaUtils.allActive(PTC_WINDOW_INDEX + 1);
 
-  // Inline (non-registry) BeaconState list fields converted to progressive here. Registry-backed
-  // list fields (pending_*, historical_summaries, builder_pending_withdrawals) become progressive
-  // via their GLOAS registry creators; common list fields (validators/balances/eth1_data_votes) via
-  // BeaconStateFields.getCommonFields; payload_expected_withdrawals is already progressive (it
-  // reuses
-  // the Gloas execution payload's withdrawals schema).
+  // Inherited inline (non-registry) BeaconState list fields converted to progressive here.
+  // Registry-backed list fields (pending_*, historical_summaries, builder_pending_withdrawals)
+  // become progressive via their GLOAS registry creators; common list fields
+  // (validators/balances/eth1_data_votes) via BeaconStateFields.getCommonFields; builders is
+  // created progressive in getUniqueFields; payload_expected_withdrawals is already progressive
+  // (it reuses the Gloas execution payload's withdrawals schema).
   private static final Set<String> PROGRESSIVE_INLINE_LIST_FIELD_NAMES =
       Stream.of(
               BeaconStateFields.PREVIOUS_EPOCH_PARTICIPATION,
               BeaconStateFields.CURRENT_EPOCH_PARTICIPATION,
-              BeaconStateFields.INACTIVITY_SCORES,
-              BeaconStateFields.BUILDERS)
+              BeaconStateFields.INACTIVITY_SCORES)
           .map(BeaconStateFields::getSszFieldName)
           .collect(Collectors.toSet());
 
@@ -92,6 +91,12 @@ public class BeaconStateSchemaGloas
   BeaconStateSchemaGloas(final SpecConfig specConfig, final SchemaRegistry schemaRegistry) {
     super(
         "BeaconStateGloas", ACTIVE_FIELDS, getUniqueFields(specConfig, schemaRegistry), specConfig);
+  }
+
+  /** For later milestones that remove fields, leaving gaps in {@code activeFields}. */
+  protected BeaconStateSchemaGloas(
+      final String schemaName, final boolean[] activeFields, final List<SszField> allFields) {
+    super(schemaName, activeFields, allFields);
   }
 
   private static SszField toProgressiveListFieldIfListed(final SszField field) {
@@ -103,17 +108,14 @@ public class BeaconStateSchemaGloas
     return new SszField(field.getIndex(), field.getName(), () -> progressiveSchema);
   }
 
-  private static List<SszField> getUniqueFields(
+  protected static List<SszField> getUniqueFields(
       final SpecConfig specConfig, final SchemaRegistry schemaRegistry) {
     final List<SszField> newFields =
         List.of(
             new SszField(
                 BUILDERS_FIELD_INDEX,
                 BeaconStateFields.BUILDERS,
-                () ->
-                    SszListSchema.create(
-                        Builder.SSZ_SCHEMA,
-                        SpecConfigGloas.required(specConfig).getBuilderRegistryLimit())),
+                () -> SszProgressiveListSchema.create(Builder.SSZ_SCHEMA)),
             new SszField(
                 NEXT_WITHDRAWAL_BUILDER_INDEX_FIELD_INDEX,
                 BeaconStateFields.NEXT_WITHDRAWAL_BUILDER_INDEX,
@@ -260,9 +262,12 @@ public class BeaconStateSchemaGloas
   }
 
   public BeaconStateGloas createEmptyWithTransitionCachesFrom(final BeaconState sourceState) {
+    // The validator caches are shared across state copies, which assumes the states agree on the
+    // validator at each index. Builder onboarding can break that between states upgraded from
+    // different pre-fork states, so each upgraded state gets its own validator caches.
     return new BeaconStateGloasImpl(
         this,
-        BeaconStateCache.getTransitionCaches(sourceState).copy(),
+        BeaconStateCache.getTransitionCaches(sourceState).copyWithNewValidatorCaches(),
         SlotCaches.createNewEmpty());
   }
 

@@ -5,6 +5,7 @@ dependencies {
 	implementation project(':infrastructure:json')
 	implementation project(':infrastructure:http')
 	implementation project(':infrastructure:logging')
+	implementation project(':infrastructure:version')
 	implementation 'com.squareup.okhttp3:okhttp'
 
 	integrationTestImplementation testFixtures(project(':ethereum:spec'))

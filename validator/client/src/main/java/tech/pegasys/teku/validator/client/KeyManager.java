@@ -16,6 +16,7 @@ package tech.pegasys.teku.validator.client;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.data.SlashingProtectionImporter;
 import tech.pegasys.teku.validator.client.doppelganger.DoppelgangerDetector;
@@ -37,10 +38,17 @@ public interface KeyManager {
 
   DeleteRemoteKeysResponse deleteExternalValidators(final List<BLSPublicKey> validators);
 
+  /**
+   * Imports local validators.
+   *
+   * @param slashingProtectionImporter supplies the slashing protection data to import with the
+   *     keys. It is only called once a key is about to be imported, before anything is written for
+   *     it, so if it throws no key from the request has been imported.
+   */
   List<PostKeyResult> importValidators(
       final List<String> keystores,
       final List<String> passwords,
-      final Optional<SlashingProtectionImporter> slashingProtectionImporter,
+      final Optional<Supplier<SlashingProtectionImporter>> slashingProtectionImporter,
       final Optional<DoppelgangerDetector> doppelgangerDetector,
       final SlashingRiskAction doppelgangerDetectionAction);
 

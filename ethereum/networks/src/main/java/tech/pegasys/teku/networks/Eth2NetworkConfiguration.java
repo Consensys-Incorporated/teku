@@ -60,7 +60,7 @@ public class Eth2NetworkConfiguration {
   private static final int DEFAULT_STARTUP_TIMEOUT_SECONDS = 30;
 
   public static final boolean DEFAULT_FORK_CHOICE_LATE_BLOCK_REORG_ENABLED = true;
-  public static final boolean DEFAULT_LIGHT_CLIENT_SERVER_ENABLED = false;
+  public static final boolean DEFAULT_LIGHT_CLIENT_SERVER_ENABLED = true;
 
   public static final boolean DEFAULT_FAST_CONFIRMATION_ENABLED = false;
 

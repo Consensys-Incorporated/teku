@@ -240,10 +240,7 @@ public class EndpointMetadata {
   @SuppressWarnings("unchecked")
   public <T> ResponseMetadata createResponseMetadata(
       final int statusCode, final Optional<String> acceptHeader, final T response) {
-    final OpenApiResponse openApiResponse = responses.get(Integer.toString(statusCode));
-    if (openApiResponse == null) {
-      throw new IllegalArgumentException("Status code " + statusCode + " not supported");
-    }
+    final OpenApiResponse openApiResponse = getDeclaredResponse(statusCode);
     final String selectedType = selectContentType(openApiResponse, acceptHeader);
     final ResponseContentTypeDefinition<T> typeDefinition =
         (ResponseContentTypeDefinition<T>) openApiResponse.getType(selectedType);
@@ -251,8 +248,15 @@ public class EndpointMetadata {
   }
 
   public String getContentType(final int statusCode, final Optional<String> acceptHeader) {
+    return selectContentType(getDeclaredResponse(statusCode), acceptHeader);
+  }
+
+  private OpenApiResponse getDeclaredResponse(final int statusCode) {
     final OpenApiResponse openApiResponse = responses.get(Integer.toString(statusCode));
-    return selectContentType(openApiResponse, acceptHeader);
+    if (openApiResponse == null) {
+      throw new IllegalArgumentException("Status code " + statusCode + " not supported");
+    }
+    return openApiResponse;
   }
 
   /**
@@ -286,14 +290,18 @@ public class EndpointMetadata {
   private String selectContentType(
       final OpenApiResponse openApiResponse, final Optional<String> acceptHeader) {
     final List<String> supportedTypes = openApiResponse.getSupportedContentTypes();
-    final String selectedType =
-        ContentTypes.getResponseContentType(supportedTypes, acceptHeader)
-            .orElse(defaultResponseContentType);
-    checkState(
-        supportedTypes.contains(selectedType),
-        "Response content type %s was selected but is not supported.",
-        selectedType);
-    return selectedType;
+    // Type matching the Accept header
+    return ContentTypes.getResponseContentType(supportedTypes, acceptHeader)
+        // Endpoint default, if this response supports it
+        .or(() -> Optional.of(defaultResponseContentType).filter(supportedTypes::contains))
+        // First type of this response (JSON for errors)
+        .or(() -> supportedTypes.stream().findFirst())
+        .orElseThrow(
+            () ->
+                new IllegalStateException(
+                    "Response has no content type, default type "
+                        + defaultResponseContentType
+                        + " cannot be selected."));
   }
 
   @SuppressWarnings("unchecked")
@@ -843,6 +851,17 @@ public class EndpointMetadata {
       checkState(
           requestBodyTypes.isEmpty() || requestBodyTypes.containsKey(defaultRequestType),
           "Default request body type is not a supported request type");
+      final List<String> okResponseTypes =
+          Optional.ofNullable(responses.get(Integer.toString(SC_OK)))
+              .map(OpenApiResponse::getSupportedContentTypes)
+              .orElse(emptyList());
+      // A 200 response without a body takes any default
+      final boolean okResponseSupportsDefaultType =
+          okResponseTypes.isEmpty() || okResponseTypes.contains(defaultResponseType);
+      checkState(
+          okResponseSupportsDefaultType,
+          "Default response type %s is not a content type of the 200 response",
+          defaultResponseType);
 
       if (!responses.containsKey(Integer.toString(SC_BAD_REQUEST))) {
         withBadRequestResponse(Optional.empty());

@@ -236,11 +236,13 @@ class MatchingDataAttestationGroupV2Test {
     final PooledAttestation attestation2 = addPooledAttestation(1, 2, 3);
 
     // These overlap but neither is a superset of the other. They should be returned separately.
-    verifyStreamForApiRequest(
-        Optional.empty(),
-        isElectra(specContext),
-        toPooledAttestationWithData(attestation1),
-        toPooledAttestationWithData(attestation2));
+    // The order is unspecified, so don't depend on it.
+    assertThat(
+            group
+                .streamForApiRequest(Optional.empty(), isElectra(specContext))
+                .map(this::toPooledAttestationWithDataWithSortedValidatorIndices))
+        .containsExactlyInAnyOrder(
+            toPooledAttestationWithData(attestation1), toPooledAttestationWithData(attestation2));
   }
 
   @TestTemplate

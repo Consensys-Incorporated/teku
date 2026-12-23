@@ -56,7 +56,7 @@ public abstract class AbstractSszPrimitive<C> implements SszPrimitive<C> {
 
   @Override
   public int hashCode() {
-    return Objects.hash(get());
+    return Objects.hashCode(get());
   }
 
   @Override

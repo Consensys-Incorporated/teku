@@ -22,7 +22,7 @@ public class Bootnode extends AbstractNode implements BootnodeFacade {
   private final BootnodeServiceController serviceController;
 
   public Bootnode(final TekuConfiguration tekuConfig) {
-    super(tekuConfig);
+    super(tekuConfig, "teku-bootnode");
 
     this.serviceController = new BootnodeServiceController(tekuConfig, serviceConfig);
   }

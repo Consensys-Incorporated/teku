@@ -292,7 +292,9 @@ public class Eth2P2PNetworkFactory {
             new DataColumnSidecarSubnetTopicProvider(
                 combinedChainDataClient.getRecentChainData(), gossipEncoding);
 
-        final MetadataMessagesFactory metadataMessagesFactory = new MetadataMessagesFactory();
+        final KeyValueStore<String, Bytes> keyValueStore = new MemKeyValueStore<>();
+        final MetadataMessagesFactory metadataMessagesFactory =
+            new MetadataMessagesFactory(keyValueStore);
         if (spec.isMilestoneSupported(SpecMilestone.FULU)) {
           eventChannels.subscribe(CustodyGroupCountChannel.class, metadataMessagesFactory);
         }
@@ -374,7 +376,6 @@ public class Eth2P2PNetworkFactory {
             new SyncCommitteeSubnetTopicProvider(recentChainData, gossipEncoding);
         final GossipTopicFilter gossipTopicsFilter =
             new Eth2GossipTopicFilter(recentChainData, gossipEncoding, spec, config);
-        final KeyValueStore<String, Bytes> keyValueStore = new MemKeyValueStore<>();
         final DiscoveryConfig discoConfig = config.getDiscoveryConfig();
         final TargetPeerRange targetPeerRange =
             new TargetPeerRange(
@@ -493,6 +494,7 @@ public class Eth2P2PNetworkFactory {
             new GossipForkSubscriptionsPhase0(
                 forkAndSpecMilestone.getFork(),
                 spec,
+                timeProvider,
                 asyncRunner,
                 metricsSystem,
                 network,
@@ -509,6 +511,7 @@ public class Eth2P2PNetworkFactory {
             new GossipForkSubscriptionsAltair(
                 forkAndSpecMilestone.getFork(),
                 spec,
+                timeProvider,
                 asyncRunner,
                 metricsSystem,
                 network,
@@ -529,6 +532,7 @@ public class Eth2P2PNetworkFactory {
             new GossipForkSubscriptionsBellatrix(
                 forkAndSpecMilestone.getFork(),
                 spec,
+                timeProvider,
                 asyncRunner,
                 metricsSystem,
                 network,
@@ -549,6 +553,7 @@ public class Eth2P2PNetworkFactory {
             new GossipForkSubscriptionsCapella(
                 forkAndSpecMilestone.getFork(),
                 spec,
+                timeProvider,
                 asyncRunner,
                 metricsSystem,
                 network,
@@ -570,6 +575,7 @@ public class Eth2P2PNetworkFactory {
             new GossipForkSubscriptionsDeneb(
                 forkAndSpecMilestone.getFork(),
                 spec,
+                timeProvider,
                 asyncRunner,
                 metricsSystem,
                 network,
@@ -592,6 +598,7 @@ public class Eth2P2PNetworkFactory {
             new GossipForkSubscriptionsElectra(
                 forkAndSpecMilestone.getFork(),
                 spec,
+                timeProvider,
                 asyncRunner,
                 metricsSystem,
                 network,
@@ -616,6 +623,7 @@ public class Eth2P2PNetworkFactory {
             new GossipForkSubscriptionsFulu(
                 forkAndSpecMilestone.getFork(),
                 spec,
+                timeProvider,
                 asyncRunner,
                 metricsSystem,
                 network,
@@ -643,6 +651,7 @@ public class Eth2P2PNetworkFactory {
             new GossipForkSubscriptionsGloas(
                 forkAndSpecMilestone.getFork(),
                 spec,
+                timeProvider,
                 asyncRunner,
                 metricsSystem,
                 network,

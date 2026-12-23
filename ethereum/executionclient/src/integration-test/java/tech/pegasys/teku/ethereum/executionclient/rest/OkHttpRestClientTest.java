@@ -24,11 +24,14 @@ import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.zip.GZIPOutputStream;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -52,6 +55,7 @@ import tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchemas;
 import tech.pegasys.teku.infrastructure.ssz.schema.impl.AbstractSszContainerSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.impl.AbstractSszContainerSchema.NamedSchema;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.SpecMilestone;
 
@@ -157,6 +161,55 @@ class OkHttpRestClientTest {
 
     assertThat(request.getPath()).isEqualTo("/" + TEST_PATH);
     assertThat(request.getMethod()).isEqualTo("GET");
+  }
+
+  @Test
+  void getAsyncReadsOnlyTheStartOfALargeErrorBody() {
+    final String errorBody = "e".repeat(5_000);
+    mockWebServer.enqueue(new MockResponse().setResponseCode(400).setBody(errorBody));
+
+    final SafeFuture<Response<BuilderApiResponse<ResponseContainer>>> responseFuture =
+        underTest.getAsync(TEST_PATH, TEST_HEADERS, responseTypeDefinition, TEST_TIMEOUT);
+
+    assertThat(responseFuture)
+        .succeedsWithin(Duration.ofSeconds(1))
+        .satisfies(
+            response ->
+                assertThat(response.errorMessage()).isEqualTo(errorBody.substring(0, 1024) + "…"));
+  }
+
+  @Test
+  void providedClientRejectsResponseThatInflatesBeyondTheSizeLimit() throws IOException {
+    // A small gzip body of JSON whitespace that inflates past the limit
+    final byte[] chunk = " ".repeat(1_000_000).getBytes(StandardCharsets.UTF_8);
+    final Buffer compressed = new Buffer();
+    try (final GZIPOutputStream gzip = new GZIPOutputStream(compressed.outputStream())) {
+      for (int i = 0; i <= OkHttpRestClientProvider.MAX_RESPONSE_SIZE_MEGABYTES; i++) {
+        gzip.write(chunk);
+      }
+    }
+    mockWebServer.enqueue(
+        new MockResponse()
+            .setResponseCode(200)
+            .addHeader("Content-Type", "application/json")
+            .addHeader("Content-Encoding", "gzip")
+            .setBody(compressed));
+    final RestClient providedClient =
+        new OkHttpRestClientProvider(
+                "http://localhost:" + mockWebServer.getPort(),
+                TEST_TIMEOUT,
+                Optional.empty(),
+                StubTimeProvider.withTimeInSeconds(0))
+            .getRestClient();
+
+    final SafeFuture<Response<BuilderApiResponse<ResponseContainer>>> responseFuture =
+        providedClient.getAsync(TEST_PATH, TEST_HEADERS, responseTypeDefinition, TEST_TIMEOUT);
+
+    assertThat(responseFuture)
+        .failsWithin(TEST_TIMEOUT)
+        .withThrowableThat()
+        .havingRootCause()
+        .withMessageContaining("Builder API response exceeds 64 MB");
   }
 
   @Test

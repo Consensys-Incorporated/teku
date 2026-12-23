@@ -20,13 +20,12 @@ import tech.pegasys.teku.spec.config.SpecConfigDeneb;
 public class BlobSidecarsByRootRequestMessageSchema
     extends AbstractSszListSchema<BlobIdentifier, BlobSidecarsByRootRequestMessage> {
 
-  // Size validation according to the spec (MAX_REQUEST_BLOCKS_DENEB * MAX_BLOBS_PER_BLOCK) is
-  // done in the RPC handler
+  // Bounded at the spec limit of the config's milestone (MAX_REQUEST_BLOB_SIDECARS, or
+  // MAX_REQUEST_BLOB_SIDECARS_ELECTRA from Electra) so an oversized request fails the length check
+  // before it is buffered and decoded. The limit of the current fork is still validated in the RPC
+  // handler, since a single schema serves the v1 protocol across forks.
   public BlobSidecarsByRootRequestMessageSchema(final SpecConfigDeneb specConfigDeneb) {
-    super(
-        BlobIdentifier.SSZ_SCHEMA,
-        (long) specConfigDeneb.getMaxRequestBlocksDeneb()
-            * specConfigDeneb.getMaxBlobCommitmentsPerBlock());
+    super(BlobIdentifier.SSZ_SCHEMA, specConfigDeneb.getMaxRequestBlobSidecars());
   }
 
   @Override

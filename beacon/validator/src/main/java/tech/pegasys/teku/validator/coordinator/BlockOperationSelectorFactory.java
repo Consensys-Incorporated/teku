@@ -18,6 +18,7 @@ import static tech.pegasys.teku.infrastructure.async.SafeFuture.COMPLETE;
 import static tech.pegasys.teku.kzg.KZG.CELLS_PER_EXT_BLOB;
 import static tech.pegasys.teku.statetransition.datacolumns.util.DataColumnSidecarELManagerImpl.DATA_COLUMN_SIDECAR_COMPUTATION_HISTOGRAM;
 
+import com.google.common.base.Suppliers;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -25,6 +26,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
@@ -161,6 +163,16 @@ public class BlockOperationSelectorFactory {
       final SchemaDefinitions schemaDefinitions =
           spec.atSlot(blockSlotState.getSlot()).getSchemaDefinitions();
 
+      // Post-Gloas: the parent execution requests are needed by both the bid and the voluntary
+      // exits, and must be the same requests the block carries
+      final Supplier<SafeFuture<ExecutionRequests>> parentExecutionRequestsFuture =
+          Suppliers.memoize(
+              () ->
+                  executionPayloadManager.getParentExecutionRequestsForBlock(
+                      blockSlotState.getSlot(),
+                      parentRoot,
+                      blockProductionContext.parentPayloadStatus()));
+
       final SafeFuture<Void> setExecutionData;
 
       // In `setExecutionData` the following fields are set:
@@ -196,14 +208,13 @@ public class BlockOperationSelectorFactory {
                         setExecutionPayloadBid(
                             parentRoot,
                             executionPayloadContext,
+                            parentExecutionRequestsFuture.get(),
                             bodyBuilder,
                             blockProductionContext));
 
       } else {
         setExecutionPayloadBid = COMPLETE;
       }
-
-      final Eth1Data eth1Data = eth1DataCache.getEth1Vote(blockSlotState);
 
       final BeaconState attestationRewardState =
           spec.getStateForAttestationRewardCalculation(
@@ -239,11 +250,8 @@ public class BlockOperationSelectorFactory {
       // in the same block.
       if (bodyBuilder.supportsParentExecutionRequests()) {
         setVoluntaryExitsAndParentExecutionRequests =
-            executionPayloadManager
-                .getParentExecutionRequestsForBlock(
-                    blockSlotState.getSlot(),
-                    parentRoot,
-                    blockProductionContext.parentPayloadStatus())
+            parentExecutionRequestsFuture
+                .get()
                 .thenAccept(
                     parentExecutionRequests -> {
                       final Set<UInt64> validatorsWithConflictingParentRequests = new HashSet<>();
@@ -292,12 +300,18 @@ public class BlockOperationSelectorFactory {
 
       bodyBuilder
           .randaoReveal(blockProductionContext.randaoReveal())
-          .eth1Data(eth1Data)
           .graffiti(graffitiBuilder.buildGraffiti(blockProductionContext.graffiti()))
           .attestations(attestations)
           .proposerSlashings(proposerSlashings)
-          .attesterSlashings(attesterSlashings)
-          .deposits(depositProvider.getDeposits(blockSlotState, eth1Data));
+          .attesterSlashings(attesterSlashings);
+
+      // Pre-Heze: Eth1 data vote and deposits (removed by EIP-8015)
+      if (bodyBuilder.supportsEth1DataAndDeposits()) {
+        final Eth1Data eth1Data = eth1DataCache.getEth1Vote(blockSlotState);
+        bodyBuilder
+            .eth1Data(eth1Data)
+            .deposits(depositProvider.getDeposits(blockSlotState, eth1Data));
+      }
 
       // Optional fields introduced in later forks
 
@@ -550,6 +564,7 @@ public class BlockOperationSelectorFactory {
   private SafeFuture<Void> setExecutionPayloadBid(
       final Bytes32 parentRoot,
       final Optional<ExecutionPayloadContext> executionPayloadContext,
+      final SafeFuture<ExecutionRequests> parentExecutionRequests,
       final BeaconBlockBodyBuilder bodyBuilder,
       final BlockProductionContext blockProductionContext) {
     final BeaconState blockSlotState = blockProductionContext.blockSlotState();
@@ -574,14 +589,17 @@ public class BlockOperationSelectorFactory {
                     new IllegalStateException(
                         "BuilderConfig is missing for production of block at slot "
                             + blockSlotState.getSlot()));
-    return executionPayloadBidManager
-        .getBidForBlock(
-            parentRoot,
-            blockProductionContext.parentExecutionBlockHash(),
-            blockSlotState,
-            executionPayloadResult.getPayloadResponseFutureFromLocalFlowRequired(),
-            builderConfig,
-            blockProductionContext.blockProductionPerformance())
+    return parentExecutionRequests
+        .thenCompose(
+            requests ->
+                executionPayloadBidManager.getBidForBlock(
+                    parentRoot,
+                    blockProductionContext.parentExecutionBlockHash(),
+                    requests,
+                    blockSlotState,
+                    executionPayloadResult.getPayloadResponseFutureFromLocalFlowRequired(),
+                    builderConfig,
+                    blockProductionContext.blockProductionPerformance()))
         .thenAccept(
             bidForBlock -> {
               bodyBuilder.signedExecutionPayloadBid(bidForBlock.bid());

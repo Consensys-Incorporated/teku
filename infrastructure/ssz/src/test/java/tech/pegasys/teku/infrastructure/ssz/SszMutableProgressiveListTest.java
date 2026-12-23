@@ -15,6 +15,7 @@ package tech.pegasys.teku.infrastructure.ssz;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -38,6 +39,26 @@ class SszMutableProgressiveListTest {
             .collect(Collectors.toList());
     final TreeNode tree = UINT64_LIST_SCHEMA.createTreeFromElements(elements);
     return UINT64_LIST_SCHEMA.createFromBackingNode(tree);
+  }
+
+  @Test
+  void commitsOutOfOrderWritesAcrossFullAndPartialChunks() {
+    final SszList<SszUInt64> original = createUInt64List(97);
+    final SszMutableList<SszUInt64> mutable = original.createWritableCopy();
+    final List<SszUInt64> expected = new ArrayList<>(original.asList());
+    for (int i = 96; i >= 0; i--) {
+      if (i % 9 != 0) {
+        final SszUInt64 updated = SszUInt64.of(UInt64.valueOf(i + 111));
+        mutable.set(i, updated);
+        expected.set(i, updated);
+      }
+    }
+    mutable.append(SszUInt64.of(UInt64.ONE));
+    expected.add(SszUInt64.of(UInt64.ONE));
+    final SszList<SszUInt64> result = mutable.commitChanges();
+    final SszList<SszUInt64> fresh = UINT64_LIST_SCHEMA.createFromElements(expected);
+    assertThat(result.hashTreeRoot()).isEqualTo(fresh.hashTreeRoot());
+    assertThat(result.sszSerialize()).isEqualTo(fresh.sszSerialize());
   }
 
   @Test

@@ -119,7 +119,7 @@ public class SingleProtocolEth2RpcMethod<
 
   @Override
   public int hashCode() {
-    return Objects.hash(protocolId);
+    return Objects.hashCode(protocolId);
   }
 
   @Override

@@ -36,6 +36,7 @@ import tech.pegasys.teku.beacon.sync.SyncService;
 import tech.pegasys.teku.beacon.sync.events.SyncState;
 import tech.pegasys.teku.beacon.sync.forward.ForwardSync;
 import tech.pegasys.teku.beacon.sync.forward.multipeer.Sync.SyncProgress;
+import tech.pegasys.teku.beacon.sync.gossip.executionpayloads.RecentExecutionPayloadsFetcher;
 import tech.pegasys.teku.ethereum.events.SlotEventsChannel;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.logging.EventLogger;
@@ -318,6 +319,37 @@ public class SlotProcessorTest {
             finalizedCheckpoint.getEpoch(),
             1);
     verify(forkChoiceTrigger).onAttestationsDueForSlot(slot);
+  }
+
+  @Test
+  void onTick_shouldNotifyExecutionPayloadsFetcherWhenPayloadIsDue() {
+    final Spec spec = TestSpecFactory.createMinimalGloas();
+    final SlotProcessor slotProcessor = createSlotProcessor(spec);
+    final RecentExecutionPayloadsFetcher recentExecutionPayloadsFetcher =
+        mock(RecentExecutionPayloadsFetcher.class);
+    when(syncService.getRecentExecutionPayloadsFetcher())
+        .thenReturn(recentExecutionPayloadsFetcher);
+    when(syncService.getCurrentSyncState()).thenReturn(SyncState.IN_SYNC);
+    final long payloadDueMillis = spec.getPayloadDueMillis(ZERO).orElseThrow();
+
+    slotProcessor.onTick(genesisTimeMillis.plus(payloadDueMillis - 1), Optional.empty());
+    verify(recentExecutionPayloadsFetcher, never()).onPayloadDue(any());
+
+    slotProcessor.onTick(genesisTimeMillis.plus(payloadDueMillis), Optional.empty());
+    verify(recentExecutionPayloadsFetcher).onPayloadDue(ZERO);
+
+    // only once per slot
+    slotProcessor.onTick(genesisTimeMillis.plus(payloadDueMillis + 1), Optional.empty());
+    verify(recentExecutionPayloadsFetcher).onPayloadDue(ZERO);
+  }
+
+  @Test
+  void onTick_shouldNotNotifyExecutionPayloadsFetcherBeforeGloas() {
+    when(syncService.getCurrentSyncState()).thenReturn(SyncState.IN_SYNC);
+
+    slotProcessor.onTick(genesisTimeMillis.plus(millisPerSlot - 1), Optional.empty());
+
+    verify(syncService, never()).getRecentExecutionPayloadsFetcher();
   }
 
   @Test

@@ -24,7 +24,6 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
-import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.config.SpecConfigDeneb;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsDeneb;
 
@@ -55,17 +54,31 @@ class BlobSidecarsByRootRequestMessageTest {
   }
 
   @Test
-  public void verifyMaxLengthOfContainerIsGreaterOrEqualToMaxRequestBlobSidecars() {
+  public void verifyMaxLengthOfContainerIsMaxRequestBlobSidecarsOfTheMilestone() {
     final List<SpecMilestone> shardingMilestones =
         SpecMilestone.getAllMilestonesFrom(SpecMilestone.DENEB);
 
     shardingMilestones.forEach(
         milestone -> {
           final Spec spec = TestSpecFactory.createMainnet(milestone);
-          final SpecConfig config = spec.forMilestone(milestone).getConfig();
-          final SpecConfigDeneb specConfigDeneb = SpecConfigDeneb.required(config);
-          final int maxRequestBlobSidecars = specConfigDeneb.getMaxRequestBlobSidecars();
-          assertThat(schema.getMaxLength()).isGreaterThanOrEqualTo(maxRequestBlobSidecars);
+          final SpecConfigDeneb specConfigDeneb =
+              SpecConfigDeneb.required(spec.forMilestone(milestone).getConfig());
+          final BlobSidecarsByRootRequestMessageSchema milestoneSchema =
+              SchemaDefinitionsDeneb.required(spec.forMilestone(milestone).getSchemaDefinitions())
+                  .getBlobSidecarsByRootRequestMessageSchema();
+          assertThat(milestoneSchema.getMaxLength())
+              .isEqualTo(specConfigDeneb.getMaxRequestBlobSidecars());
         });
+  }
+
+  @Test
+  public void shouldRejectLengthOverMaxRequestBlobSidecars() {
+    final long maxLength = schema.getMaxLength();
+    final long identifierSize = BlobIdentifier.SSZ_SCHEMA.getSszFixedPartSize();
+
+    assertThat(schema.getNetworkSszLengthBounds().isWithinBounds(maxLength * identifierSize))
+        .isTrue();
+    assertThat(schema.getNetworkSszLengthBounds().isWithinBounds((maxLength + 1) * identifierSize))
+        .isFalse();
   }
 }

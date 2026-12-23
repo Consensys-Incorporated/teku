@@ -2,6 +2,7 @@ dependencies {
 	api project(':infrastructure:time')
 
 	implementation project(':infrastructure:metrics')
+	api project(':infrastructure:telemetry')
 	implementation project(':infrastructure:events')
 	implementation project(':infrastructure:exceptions')
 	implementation project(':infrastructure:async')

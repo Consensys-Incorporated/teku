@@ -144,6 +144,6 @@ class AttestationBitsPhase0 implements AttestationBits {
 
   @Override
   public int hashCode() {
-    return Objects.hash(aggregationBits);
+    return Objects.hashCode(aggregationBits);
   }
 }

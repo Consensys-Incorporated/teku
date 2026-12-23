@@ -109,7 +109,7 @@ public class StorageBackedRecentChainDataTest {
     // Post a store response to complete initialization
     final OnDiskStoreData storeData =
         StoreBuilder.forkChoiceStoreBuilder(
-            spec, AnchorPoint.fromGenesisState(spec, initialState), UInt64.ZERO);
+            spec, AnchorPoint.fromGenesisState(spec, initialState), UInt64.ZERO, false);
     storeRequestFuture.complete(Optional.of(storeData));
     assertThat(client).isCompleted();
     assertStoreInitialized(client.get());
@@ -162,7 +162,7 @@ public class StorageBackedRecentChainDataTest {
         AnchorPoint.create(spec, checkpoint, anchorState, Optional.of(anchorBlock.getBlock()));
 
     storeRequestFuture.complete(
-        Optional.of(StoreBuilder.forkChoiceStoreBuilder(spec, anchorPoint, UInt64.ZERO)));
+        Optional.of(StoreBuilder.forkChoiceStoreBuilder(spec, anchorPoint, UInt64.ZERO, false)));
 
     assertThat(client).isCompleted();
     final RecentChainData initializedClient = client.get();
@@ -220,7 +220,7 @@ public class StorageBackedRecentChainDataTest {
         StoreBuilder.create()
             .onDiskStoreData(
                 StoreBuilder.forkChoiceStoreBuilder(
-                    spec, AnchorPoint.fromGenesisState(spec, initialState), UInt64.ZERO))
+                    spec, AnchorPoint.fromGenesisState(spec, initialState), UInt64.ZERO, false))
             .asyncRunner(SYNC_RUNNER)
             .metricsSystem(new StubMetricsSystem())
             .specProvider(spec)
@@ -271,7 +271,7 @@ public class StorageBackedRecentChainDataTest {
     // Now set the genesis state
     final OnDiskStoreData storeData =
         StoreBuilder.forkChoiceStoreBuilder(
-            spec, AnchorPoint.fromGenesisState(spec, initialState), UInt64.ZERO);
+            spec, AnchorPoint.fromGenesisState(spec, initialState), UInt64.ZERO, false);
     final StoreBuilder genesisStoreBuilder =
         StoreBuilder.create()
             .onDiskStoreData(storeData)

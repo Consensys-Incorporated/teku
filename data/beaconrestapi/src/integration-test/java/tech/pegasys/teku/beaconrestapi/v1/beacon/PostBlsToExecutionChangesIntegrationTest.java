@@ -21,6 +21,7 @@ import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.json.types.SerializableTypeDefinition.listOf;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.IntNode;
 import java.io.IOException;
 import java.util.List;
 import okhttp3.Response;
@@ -76,7 +77,7 @@ public class PostBlsToExecutionChangesIntegrationTest
 
     final JsonNode body = OBJECT_MAPPER.readTree(response.body().string());
     assertThat(response.code()).isEqualTo(SC_BAD_REQUEST);
-    assertThat(body.get("failures").get(0).get("index").asInt()).isZero();
+    assertThat(body.get("failures").get(0).get("index")).isEqualTo(IntNode.valueOf(0));
     assertThat(body.get("failures").get(0).get("message").asText()).isEqualTo("Invalid!");
   }
 }

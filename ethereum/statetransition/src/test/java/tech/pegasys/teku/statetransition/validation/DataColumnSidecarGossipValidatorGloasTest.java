@@ -39,6 +39,7 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.builder.SpecConfigBuilder;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.type.SszKZGCommitment;
+import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.spec.logic.common.util.GloasTrackingKey;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.datacolumns.BlobKzgCommitmentsProvider;
@@ -275,6 +276,54 @@ public class DataColumnSidecarGossipValidatorGloasTest
             reject(
                 "DataColumnSidecar's slot %s does not match the block slot %s for beacon_block_root %s",
                 slot, differentSlot, beaconBlockRoot));
+  }
+
+  @Test
+  void shouldRejectWhenBlockIsKnownInvalid() {
+    // invalid blocks are never imported, so the block is not available
+    invalidBlocks.put(beaconBlockRoot, BlockImportResult.FAILED_INVALID_ANCESTRY);
+    when(gossipValidationHelper.isBlockAvailable(beaconBlockRoot)).thenReturn(false);
+    when(gossipValidationHelper.getSlotForBlockRoot(beaconBlockRoot)).thenReturn(Optional.empty());
+
+    SafeFutureAssert.assertThatSafeFuture(
+            dataColumnSidecarGossipValidator.validate(dataColumnSidecar))
+        .isCompletedWithValue(
+            reject(
+                "DataColumnSidecar's beacon_block_root %s is an invalid block", beaconBlockRoot));
+  }
+
+  @Test
+  void shouldSaveForFutureWhenBlockIsUnknownAndNotInvalid() {
+    when(gossipValidationHelper.isBlockAvailable(beaconBlockRoot)).thenReturn(false);
+    when(gossipValidationHelper.getSlotForBlockRoot(beaconBlockRoot)).thenReturn(Optional.empty());
+
+    SafeFutureAssert.assertThatSafeFuture(
+            dataColumnSidecarGossipValidator.validate(dataColumnSidecar))
+        .isCompletedWithValue(SAVE_FOR_FUTURE);
+  }
+
+  @Test
+  void shouldNotRejectFutureSlotSidecarOnBlockSlotMismatch() {
+    // the future slot check comes before the block slot match check, so this must not be a REJECT
+    when(gossipValidationHelper.isSlotFromFuture(slot)).thenReturn(true);
+    when(gossipValidationHelper.getSlotForBlockRoot(beaconBlockRoot))
+        .thenReturn(Optional.of(slot.minus(1)));
+
+    SafeFutureAssert.assertThatSafeFuture(
+            dataColumnSidecarGossipValidator.validate(dataColumnSidecar))
+        .isCompletedWithValue(SAVE_FOR_FUTURE);
+    verify(gossipValidationHelper, never()).isBlockAvailable(any());
+  }
+
+  @Test
+  void shouldNotRejectFutureSlotSidecarForKnownInvalidBlock() {
+    // the future slot check comes before the invalid block check
+    when(gossipValidationHelper.isSlotFromFuture(slot)).thenReturn(true);
+    invalidBlocks.put(beaconBlockRoot, BlockImportResult.FAILED_INVALID_ANCESTRY);
+
+    SafeFutureAssert.assertThatSafeFuture(
+            dataColumnSidecarGossipValidator.validate(dataColumnSidecar))
+        .isCompletedWithValue(SAVE_FOR_FUTURE);
   }
 
   @Test

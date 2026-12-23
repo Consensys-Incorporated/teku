@@ -22,6 +22,7 @@ import static tech.pegasys.teku.spec.networks.Eth2Network.EPHEMERY;
 
 import com.google.common.collect.ImmutableList;
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.net.URL;
 import java.nio.file.Files;
@@ -29,12 +30,15 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
 import org.ethereum.beacon.discovery.schema.NodeRecord;
 import org.ethereum.beacon.discovery.schema.NodeRecordFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -206,15 +210,6 @@ public class Eth2NetworkConfigurationTest {
             "https://raw.githubusercontent.com/ethpandaops/glamsterdam-devnets/"
                 + "b2e909bb60ae9c1930a869134ebbaeb0a079022a/network-configs/devnet-8/"
                 + "metadata/genesis.ssz");
-    assertThat(
-            config
-                .getSpec()
-                .getSpecConfigAndParent()
-                .specConfig()
-                .toVersionHeze()
-                .orElseThrow()
-                .getMaxTransactionsBytesPerInclusionList())
-        .isEqualTo(8192);
     assertThat(parseBootnodes(config.getDiscoveryBootnodes())).hasSize(20);
   }
 
@@ -278,5 +273,23 @@ public class Eth2NetworkConfigurationTest {
     assertThat(networkBoostrapConfig.getGenesisState())
         .contains(checkpointSyncUrl + "/" + GENESIS_STATE_URL_PATH);
     assertThat(networkBoostrapConfig.isUsingCustomInitialState()).isFalse();
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({
+    "MAINNET, mainnet-genesis.ssz",
+    "LUKSO, lukso-genesis.ssz",
+    "GNOSIS, gnosis-genesis.ssz",
+    "CHIADO, chiado-genesis.ssz"
+  })
+  void genesisValidatorsRootShouldMatchBundledGenesisState(
+      final Eth2Network network, final String genesisStateFile) throws IOException {
+    try (final InputStream genesisState =
+        Eth2NetworkConfiguration.class.getResourceAsStream(genesisStateFile)) {
+      assertThat(genesisState).isNotNull();
+      // A BeaconState starts with genesis_time (uint64) followed by genesis_validators_root
+      final Bytes stateStart = Bytes.wrap(genesisState.readNBytes(40));
+      assertThat(network.genesisValidatorsRoot()).contains(Bytes32.wrap(stateStart.slice(8, 32)));
+    }
   }
 }

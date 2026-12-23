@@ -17,18 +17,28 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.spec.config.Constants.VALID_VALIDATOR_INDEX_SET_SIZE;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.versions.phase0.operations.validation.AttesterSlashingValidator.AttesterSlashingInvalidReason;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.statetransition.SimpleOperationPool;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
 public class AttesterSlashingValidatorTest {
@@ -36,6 +46,7 @@ public class AttesterSlashingValidatorTest {
   private final Spec mockSpec = mock(Spec.class);
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
   private final RecentChainData recentChainData = mock(RecentChainData.class);
+  private final GossipValidationHelper gossipValidationHelper = mock(GossipValidationHelper.class);
   private AttesterSlashingValidator attesterSlashingValidator;
   private final BeaconState bestState = dataStructureUtil.randomBeaconState();
 
@@ -43,7 +54,122 @@ public class AttesterSlashingValidatorTest {
   void beforeEach() {
     when(recentChainData.getBestState())
         .thenReturn(Optional.of(SafeFuture.completedFuture(bestState)));
-    attesterSlashingValidator = new AttesterSlashingValidator(recentChainData, mockSpec);
+    when(gossipValidationHelper.getMaxCurrentSlot()).thenReturn(UInt64.ZERO);
+    when(mockSpec.atSlot(any())).thenReturn(spec.getGenesisSpec());
+    when(mockSpec.getGenesisSpecConfig()).thenReturn(spec.getGenesisSpecConfig());
+    attesterSlashingValidator =
+        new AttesterSlashingValidator(
+            recentChainData, mockSpec, gossipValidationHelper, AttesterSlashingRejection.ENABLED);
+  }
+
+  @Test
+  void shouldIgnoreAttesterSlashingFromGloasBeforeOtherChecks() {
+    final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
+    final AttesterSlashing slashing = new DataStructureUtil(gloasSpec).randomAttesterSlashing();
+    final SimpleOperationPool<AttesterSlashing> pool =
+        createPool(gloasSpec, AttesterSlashingRejection.ENABLED);
+    final List<AttesterSlashing> added = new ArrayList<>();
+    pool.subscribeOperationAdded((operation, result, fromNetwork) -> added.add(operation));
+
+    final InternalValidationResult ignored =
+        InternalValidationResult.ignore(AttesterSlashingRejection.SLASHING_IGNORED);
+    assertThat(pool.addRemote(slashing, Optional.empty())).isCompletedWithValue(ignored);
+    assertThat(pool.addLocal(slashing)).isCompletedWithValue(ignored);
+
+    verify(recentChainData, never()).getBestState();
+    verify(mockSpec, never()).validateAttesterSlashing(any(), any());
+    assertThat(added).isEmpty();
+    assertThat(pool.getAll()).isEmpty();
+  }
+
+  @Test
+  void shouldIgnoreAttesterSlashingWithinClockDisparityOfGloas() {
+    final Spec transitionSpec = TestSpecFactory.createMinimalWithGloasForkEpoch(UInt64.ONE);
+    final UInt64 firstGloasSlot = transitionSpec.computeStartSlotAtEpoch(UInt64.ONE);
+    final UInt64 disparityStartMillis =
+        transitionSpec
+            .computeTimeMillisAtSlot(firstGloasSlot, UInt64.ZERO)
+            .minus(transitionSpec.getNetworkingConfig().getMaximumGossipClockDisparity());
+    final StubTimeProvider timeProvider =
+        StubTimeProvider.withTimeInMillis(disparityStartMillis.decrement());
+    when(recentChainData.getGenesisTimeMillis()).thenReturn(UInt64.ZERO);
+    when(mockSpec.atSlot(any()))
+        .thenAnswer(invocation -> transitionSpec.atSlot(invocation.getArgument(0)));
+    when(mockSpec.validateAttesterSlashing(any(), any())).thenReturn(Optional.empty());
+    final AttesterSlashingValidator validator =
+        new AttesterSlashingValidator(
+            recentChainData,
+            mockSpec,
+            new GossipValidationHelper(
+                transitionSpec, timeProvider, recentChainData, new StubMetricsSystem()),
+            AttesterSlashingRejection.ENABLED);
+    final DataStructureUtil transitionDataStructureUtil = new DataStructureUtil(transitionSpec);
+
+    assertThat(
+            validator.validateForGossip(
+                transitionDataStructureUtil.randomAttesterSlashingAtSlot(UInt64.ZERO)))
+        .isCompletedWithValue(InternalValidationResult.ACCEPT);
+
+    timeProvider.advanceTimeByMillis(1);
+    assertThat(
+            validator.validateForGossip(
+                transitionDataStructureUtil.randomAttesterSlashingAtSlot(UInt64.ZERO)))
+        .isCompletedWithValue(
+            InternalValidationResult.ignore(AttesterSlashingRejection.SLASHING_IGNORED));
+  }
+
+  @Test
+  void shouldAcceptAttesterSlashingFromGloasWhenDisabled() {
+    final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
+    final DataStructureUtil gloasDataStructureUtil = new DataStructureUtil(gloasSpec);
+    final AttesterSlashing slashing = gloasDataStructureUtil.randomAttesterSlashing();
+    final SimpleOperationPool<AttesterSlashing> pool =
+        createPool(gloasSpec, AttesterSlashingRejection.DISABLED);
+
+    assertThat(pool.addRemote(slashing, Optional.empty()))
+        .isCompletedWithValue(InternalValidationResult.ACCEPT);
+    assertThat(pool.getItemsForBlock(gloasDataStructureUtil.randomBeaconState(), 1))
+        .containsExactly(slashing);
+  }
+
+  @Test
+  void shouldExcludePooledAttesterSlashingFromBlocksFromGloas() {
+    final Spec transitionSpec = TestSpecFactory.createMinimalWithGloasForkEpoch(UInt64.ONE);
+    final UInt64 firstGloasSlot = transitionSpec.computeStartSlotAtEpoch(UInt64.ONE);
+    final UInt64 lastFuluSlot = firstGloasSlot.decrement();
+    final DataStructureUtil transitionDataStructureUtil = new DataStructureUtil(transitionSpec);
+    final AttesterSlashing slashing =
+        transitionDataStructureUtil.randomAttesterSlashingAtSlot(lastFuluSlot);
+    when(gossipValidationHelper.getMaxCurrentSlot()).thenReturn(lastFuluSlot);
+    final SimpleOperationPool<AttesterSlashing> pool =
+        createPool(transitionSpec, AttesterSlashingRejection.ENABLED);
+
+    assertThat(pool.addRemote(slashing, Optional.empty()))
+        .isCompletedWithValue(InternalValidationResult.ACCEPT);
+    assertThat(
+            pool.getItemsForBlock(transitionDataStructureUtil.randomBeaconState(lastFuluSlot), 1))
+        .containsExactly(slashing);
+    assertThat(
+            pool.getItemsForBlock(transitionDataStructureUtil.randomBeaconState(firstGloasSlot), 1))
+        .isEmpty();
+    assertThat(pool.getAll()).isEmpty();
+  }
+
+  private SimpleOperationPool<AttesterSlashing> createPool(
+      final Spec forkSpec, final AttesterSlashingRejection attesterSlashingRejection) {
+    when(mockSpec.atSlot(any()))
+        .thenAnswer(invocation -> forkSpec.atSlot(invocation.getArgument(0)));
+    return new SimpleOperationPool<>(
+        "AttesterSlashingPool",
+        new StubMetricsSystem(),
+        slot ->
+            forkSpec
+                .atSlot(slot)
+                .getSchemaDefinitions()
+                .getBeaconBlockBodySchema()
+                .getAttesterSlashingsSchema(),
+        new AttesterSlashingValidator(
+            recentChainData, mockSpec, gossipValidationHelper, attesterSlashingRejection));
   }
 
   @Test
@@ -72,6 +198,31 @@ public class AttesterSlashingValidatorTest {
     assertThat(attesterSlashingValidator.validateForGossip(slashing1))
         .isCompletedWithValueMatching(InternalValidationResult::isAccept);
     assertThat(attesterSlashingValidator.validateForGossip(slashing2))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+  }
+
+  @Test
+  public void shouldIgnoreLargeAttesterSlashingForTheSameAttesters() {
+    final Spec electraSpec = TestSpecFactory.createMainnetElectra();
+    final DataStructureUtil electraDataStructureUtil = new DataStructureUtil(electraSpec);
+    when(mockSpec.getGenesisSpecConfig()).thenReturn(electraSpec.getGenesisSpecConfig());
+    final AttesterSlashingValidator validator =
+        new AttesterSlashingValidator(
+            recentChainData, mockSpec, gossipValidationHelper, AttesterSlashingRejection.ENABLED);
+
+    // More attesters than the default size of a seen validator index set
+    final UInt64[] attestingIndices =
+        IntStream.rangeClosed(0, VALID_VALIDATOR_INDEX_SET_SIZE)
+            .mapToObj(UInt64::valueOf)
+            .toArray(UInt64[]::new);
+    final AttesterSlashing slashing1 =
+        electraDataStructureUtil.randomAttesterSlashing(attestingIndices);
+    final AttesterSlashing slashing2 =
+        slashing1.getSchema().create(slashing1.getAttestation1(), slashing1.getAttestation2());
+    when(mockSpec.validateAttesterSlashing(eq(bestState), any())).thenReturn(Optional.empty());
+    assertThat(validator.validateForGossip(slashing1))
+        .isCompletedWithValueMatching(InternalValidationResult::isAccept);
+    assertThat(validator.validateForGossip(slashing2))
         .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
   }
 }

@@ -125,6 +125,6 @@ public class DelegatingSpecConfigElectra extends DelegatingSpecConfigDeneb
 
   @Override
   public int hashCode() {
-    return Objects.hash(specConfigElectra);
+    return Objects.hashCode(specConfigElectra);
   }
 }

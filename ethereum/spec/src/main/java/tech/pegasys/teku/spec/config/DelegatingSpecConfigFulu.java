@@ -116,6 +116,6 @@ public class DelegatingSpecConfigFulu extends DelegatingSpecConfigElectra
 
   @Override
   public int hashCode() {
-    return Objects.hash(delegate);
+    return Objects.hashCode(delegate);
   }
 }
