@@ -13,23 +13,6 @@
 
 package tech.pegasys.teku.reference.pq;
 
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.ATTESTING_SET_UPDATE;
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.BUILDER_PENDING_PAYMENTS;
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.INACTIVITY_UPDATES;
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PENDING_CONSOLIDATIONS;
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PENDING_DEPOSITS;
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_EFFECTIVE_BALANCE_UPDATES;
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_HISTORICAL_SUMMARIES_UPDATE;
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_JUSTIFICATION_AND_FINALIZATION;
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_PARTICIPATION_FLAG_UPDATES;
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_RANDAO_MIXES_RESET;
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_REGISTRY_UPDATES;
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_REWARDS_AND_PENALTIES;
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_SLASHINGS;
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_SLASHINGS_RESET;
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROPOSER_LOOKAHEAD;
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PTC_WINDOW;
-
 import com.google.common.collect.ImmutableMap;
 import java.io.IOException;
 import java.io.InputStream;
@@ -47,7 +30,6 @@ import tech.pegasys.teku.ethtests.finder.TestDefinition;
 import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.reference.altair.fork.ForkUpgradeTestExecutor;
 import tech.pegasys.teku.reference.altair.fork.TransitionTestExecutor;
-import tech.pegasys.teku.reference.common.epoch_processing.EpochOperation;
 import tech.pegasys.teku.reference.common.operations.OperationsTestExecutor;
 import tech.pegasys.teku.reference.fulu.networking.NetworkingTests;
 import tech.pegasys.teku.reference.phase0.forkchoice.ForkChoiceTestExecutor;
@@ -77,7 +59,7 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 public class PqVectors {
 
   /** Suites Teku runs for PQ: a test type starting with one of these runs. */
-  private static final List<String> RUNNING_SUITES = List.of("ssz_static/");
+  private static final List<String> RUNNING_SUITES = List.of("ssz_static/", "epoch_processing/");
 
   /** The test types outside {@link #RUNNING_SUITES} that run with the common executors. */
   private static final Set<String> RUNNING_TYPES =
@@ -124,8 +106,8 @@ public class PqVectors {
 
   /**
    * Executors for PQ that replace the common ones: for the containers whose schema is a static
-   * constant rather than the registry's, for the PQ-only containers and operations, for PQ's epoch
-   * steps and for its rewards. The other types run with the common executors on the PQ spec.
+   * constant rather than the registry's, for the PQ-only containers and operations, and for its
+   * rewards. The other types run with the common executors on the PQ spec.
    */
   public static final ImmutableMap<String, TestExecutor> TEST_TYPES =
       ImmutableMap.<String, TestExecutor>builder()
@@ -178,31 +160,6 @@ public class PqVectors {
               "ssz_static/AttestingSetIndices",
               new SszTestExecutor<>(
                   schemas -> pq(schemas).getAttestingSetSchema().getIndicesSchema()))
-          .put("epoch_processing/attesting_set_update", epoch(ATTESTING_SET_UPDATE))
-          .put(
-              "epoch_processing/justification_and_finalization",
-              epoch(PROCESS_JUSTIFICATION_AND_FINALIZATION))
-          .put("epoch_processing/inactivity_updates", epoch(INACTIVITY_UPDATES))
-          .put("epoch_processing/rewards_and_penalties", epoch(PROCESS_REWARDS_AND_PENALTIES))
-          .put("epoch_processing/registry_updates", epoch(PROCESS_REGISTRY_UPDATES))
-          .put("epoch_processing/slashings", epoch(PROCESS_SLASHINGS))
-          .put("epoch_processing/pending_consolidations", epoch(PENDING_CONSOLIDATIONS))
-          .put("epoch_processing/builder_pending_payments", epoch(BUILDER_PENDING_PAYMENTS))
-          .put(
-              "epoch_processing/effective_balance_updates",
-              epoch(PROCESS_EFFECTIVE_BALANCE_UPDATES))
-          .put("epoch_processing/slashings_reset", epoch(PROCESS_SLASHINGS_RESET))
-          .put("epoch_processing/randao_mixes_reset", epoch(PROCESS_RANDAO_MIXES_RESET))
-          .put(
-              "epoch_processing/historical_summaries_update",
-              epoch(PROCESS_HISTORICAL_SUMMARIES_UPDATE))
-          .put(
-              "epoch_processing/participation_flag_updates",
-              epoch(PROCESS_PARTICIPATION_FLAG_UPDATES))
-          .put("epoch_processing/proposer_lookahead", epoch(PROPOSER_LOOKAHEAD))
-          .put("epoch_processing/ptc_window", epoch(PTC_WINDOW))
-          .put("epoch_processing/pending_deposits", epoch(PENDING_DEPOSITS))
-          .put("epoch_processing/pending_deposits_churn", epoch(PENDING_DEPOSITS))
           .put("operations/randao", OperationsTestExecutor.randao())
           .put("operations/voluntary_exit_request", OperationsTestExecutor.voluntaryExitRequest())
           .put("rewards/basic", new RewardsTestExecutorPq())
@@ -238,10 +195,6 @@ public class PqVectors {
               + " fork_choice/reorg case above");
 
   private PqVectors() {}
-
-  private static TestExecutor epoch(final EpochOperation operation) {
-    return new PqEpochProcessingTestExecutor(operation);
-  }
 
   private static SchemaDefinitionsPq pq(final SchemaDefinitions schemas) {
     return SchemaDefinitionsPq.required(schemas);

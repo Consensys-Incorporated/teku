@@ -117,6 +117,9 @@ public class EpochProcessingTestExecutor implements TestExecutor {
           .put(
               "epoch_processing/ptc_window",
               new EpochProcessingTestExecutor(EpochOperation.PTC_WINDOW))
+          .put(
+              "epoch_processing/attesting_set_update",
+              new EpochProcessingTestExecutor(EpochOperation.ATTESTING_SET_UPDATE))
           .build();
 
   private final EpochOperation operation;
@@ -127,9 +130,11 @@ public class EpochProcessingTestExecutor implements TestExecutor {
 
   @Override
   public void runTest(final TestDefinition testDefinition) throws Exception {
-    final SpecVersion genesisSpec = testDefinition.getSpec().getGenesisSpec();
-    final EpochProcessor epochProcessor = genesisSpec.getEpochProcessor();
-    final ValidatorStatusFactory validatorStatusFactory = genesisSpec.getValidatorStatusFactory();
+    // The test fork may be scheduled after genesis, while the state starts on it
+    final SpecVersion specVersion =
+        testDefinition.getSpec().forMilestone(testDefinition.getMilestone());
+    final EpochProcessor epochProcessor = specVersion.getEpochProcessor();
+    final ValidatorStatusFactory validatorStatusFactory = specVersion.getValidatorStatusFactory();
     final EpochProcessingExecutor processor =
         new EpochProcessingExecutor(epochProcessor, validatorStatusFactory);
 
