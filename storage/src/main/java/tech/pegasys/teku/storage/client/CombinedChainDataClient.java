@@ -900,14 +900,16 @@ public class CombinedChainDataClient {
    */
   public SafeFuture<Boolean> isCanonicalBlock(
       final UInt64 slot, final Bytes32 blockRoot, final Bytes32 chainHeadRoot) {
-    if (isCanonicalBlockCalculated(slot, blockRoot, chainHeadRoot)) {
-      return SafeFuture.completedFuture(true);
-    }
     if (!isFinalized(slot)) {
-      return SafeFuture.completedFuture(false);
+      return SafeFuture.completedFuture(isCanonicalBlockCalculated(slot, blockRoot, chainHeadRoot));
     }
-    // Fork choice doesn't track older finalized blocks, but storage indexes the canonical ones
-    return getFinalizedSlotByBlockRoot(blockRoot).thenApply(Optional::isPresent);
+    // Storage indexes the finalized canonical blocks, but it is updated asynchronously, so fork
+    // choice may still be the only one to know a block that was just finalized
+    return getFinalizedSlotByBlockRoot(blockRoot)
+        .thenApply(
+            maybeSlot ->
+                maybeSlot.isPresent()
+                    || isCanonicalBlockCalculated(slot, blockRoot, chainHeadRoot));
   }
 
   public boolean isOptimisticBlock(final Bytes32 blockRoot) {

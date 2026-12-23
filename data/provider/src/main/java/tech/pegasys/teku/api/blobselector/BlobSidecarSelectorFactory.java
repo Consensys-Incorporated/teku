@@ -164,8 +164,8 @@ public class BlobSidecarSelectorFactory extends AbstractSelectorFactory<BlobSide
                     blobSidecars.isEmpty()
                         ? Optional.empty()
                         : addMetaData(
-                            // We don't care about metadata since the api (teku only) that
-                            // consumes the return value doesn't use it
+                            // Placeholder metadata: the only consumer is a Teku-specific endpoint
+                            // that returns just the sidecars and never exposes it
                             Optional.of(blobSidecars), slot, false, false, false));
   }
 
