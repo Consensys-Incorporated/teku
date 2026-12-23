@@ -37,7 +37,7 @@ public class ReferenceTestFinder {
           TestFork.FULU,
           TestFork.GLOAS,
           TestFork.HEZE,
-          TestFork.PQ);
+          TestFork.IZAR);
 
   /** Finds every reference test in the location configured by system properties. */
   @MustBeClosed

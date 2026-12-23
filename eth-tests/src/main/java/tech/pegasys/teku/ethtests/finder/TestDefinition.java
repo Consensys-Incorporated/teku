@@ -20,8 +20,6 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -95,7 +93,7 @@ public class TestDefinition {
       case TestFork.FULU -> SpecMilestone.FULU;
       case TestFork.GLOAS -> SpecMilestone.GLOAS;
       case TestFork.HEZE -> SpecMilestone.HEZE;
-      case TestFork.PQ -> SpecMilestone.IZAR;
+      case TestFork.IZAR -> SpecMilestone.IZAR;
       default -> throw new IllegalArgumentException("Unknown fork: " + fork);
     };
   }
@@ -184,27 +182,10 @@ public class TestDefinition {
       return Map.of();
     }
     try (final InputStream in = Files.newInputStream(configOverridesYaml)) {
-      final Map<String, Object> overrides = new YamlConfigReader().readValues(in);
-      return dropLaterPriorForkEpochs(
-          fork.equals(TestFork.PQ) ? pqAsIzar(overrides) : overrides, milestone);
+      return dropLaterPriorForkEpochs(new YamlConfigReader().readValues(in), milestone);
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }
-  }
-
-  /**
-   * The PQ vectors' PQ is a feature fork after their Izar. Teku's Izar is that PQ, so it takes PQ's
-   * fork version and epoch.
-   */
-  private static Map<String, Object> pqAsIzar(final Map<String, Object> overrides) {
-    final Map<String, Object> renamed = new HashMap<>(overrides);
-    for (final String key : List.of("FORK_VERSION", "FORK_EPOCH")) {
-      final Object value = renamed.remove("PQ_" + key);
-      if (value != null) {
-        renamed.put("IZAR_" + key, value);
-      }
-    }
-    return renamed;
   }
 
   /**
@@ -213,9 +194,8 @@ public class TestDefinition {
    * fork either way. Teku requires an ordered fork schedule, so drop those overrides and keep the
    * earlier forks active from genesis.
    *
-   * <p>A vector may also leave its own fork at FAR_FUTURE_EPOCH, as the PQ vectors do: a feature
-   * fork is not scheduled in the configs they copy. Its state starts on that fork too, so that
-   * override is dropped and the fork starts at genesis.
+   * <p>A vector may also leave its own fork at FAR_FUTURE_EPOCH. Its state starts on that fork too,
+   * so that override is dropped and the fork starts at genesis.
    */
   private static Map<String, Object> dropLaterPriorForkEpochs(
       final Map<String, Object> overrides, final SpecMilestone milestone) {

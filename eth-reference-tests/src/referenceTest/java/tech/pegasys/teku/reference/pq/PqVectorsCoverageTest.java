@@ -41,11 +41,6 @@ class PqVectorsCoverageTest {
   }
 
   @Test
-  void pinsAFullCommit() {
-    assertThat(PqVectors.pinnedCommit()).matches("[0-9a-f]{40}");
-  }
-
-  @Test
   void everyPendingSszTypeHasVectors() {
     // Only judge the list when PQ ssz_static vectors were loaded: the release archives have none
     final Set<String> sszTypes =

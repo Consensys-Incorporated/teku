@@ -22,11 +22,9 @@ import tech.pegasys.teku.ethtests.finder.TestDefinition;
 import tech.pegasys.teku.reference.BlsSetting;
 import tech.pegasys.teku.reference.TestDataUtils;
 import tech.pegasys.teku.reference.TestExecutor;
-import tech.pegasys.teku.reference.pq.PqVectors;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.config.SpecConfigHeze;
-import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateSchema;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.altair.BeaconStateSchemaAltair;
@@ -48,9 +46,7 @@ public class ForkUpgradeTestExecutor implements TestExecutor {
   @Override
   public void runTest(final TestDefinition testDefinition) throws Throwable {
     final MetaData metadata = TestDataUtils.loadYaml(testDefinition, "meta.yaml", MetaData.class);
-    // The PQ vectors' fork is Teku's Izar
-    final SpecMilestone specMilestone =
-        PqVectors.isPq(testDefinition) ? SpecMilestone.IZAR : SpecMilestone.forName(metadata.fork);
+    final SpecMilestone specMilestone = SpecMilestone.forName(metadata.fork);
     final boolean blsEnabled = metadata.getBlsSetting() != BlsSetting.IGNORED;
     processUpgrade(testDefinition, specMilestone, blsEnabled);
   }
@@ -106,32 +102,13 @@ public class ForkUpgradeTestExecutor implements TestExecutor {
         TestDataUtils.loadSsz(testDefinition, "pre.ssz_snappy", fromMilestoneSchema);
     final BeaconState postState = TestDataUtils.loadStateFromSsz(testDefinition, "post.ssz_snappy");
 
-    // The upgraded fork may start after genesis, as some PQ vectors schedule it
+    // The upgraded fork may start after genesis, as some Izar vectors schedule it
     final SpecVersion specVersion = testDefinition.getSpec(blsEnabled).forMilestone(milestone);
     final StateUpgrade<?> stateUpgrade = specVersion.getStateUpgrade().orElseThrow();
 
     final BeaconState updated = stateUpgrade.upgrade(preState);
 
-    assertThatSszData(updated)
-        .isEqualByGettersTo(expectedPostState(specVersion, preState, postState));
-  }
-
-  /**
-   * The PQ vectors upgrade to their Izar and then to their PQ, so their fork is PQ's after Izar's.
-   * Teku's Izar is both, as in consensus-specs PR 6044: its fork is Izar's after Heze's.
-   */
-  private static BeaconState expectedPostState(
-      final SpecVersion specVersion, final BeaconState preState, final BeaconState postState) {
-    if (specVersion.getMilestone() != SpecMilestone.IZAR) {
-      return postState;
-    }
-    return postState.updated(
-        state ->
-            state.setFork(
-                new Fork(
-                    preState.getFork().getCurrentVersion(),
-                    specVersion.getConfig().getIzarForkVersion(),
-                    postState.getFork().getEpoch())));
+    assertThatSszData(updated).isEqualByGettersTo(postState);
   }
 
   private static class MetaData {

@@ -23,5 +23,5 @@ public class TestFork {
   public static final String FULU = "fulu";
   public static final String GLOAS = "gloas";
   public static final String HEZE = "heze";
-  public static final String PQ = "pq";
+  public static final String IZAR = "izar";
 }

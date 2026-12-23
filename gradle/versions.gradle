@@ -50,7 +50,7 @@ dependencyManagement {
 		dependency 'tech.pegasys:jblst:0.3.18'
 		dependency 'io.consensys.protocols:jc-kzg-4844:2.1.8'
 		dependency 'io.github.crate-crypto:java-eth-kzg:0.10.0'
-		// leanVM bindings-v0.25.0, orb-devnet-1's (the spec's py-lean-pq is 0.24.0)
+		// leanVM bindings-v0.25.0, orb-devnet-1's. v1.7.2's py-lean-pq 0.26.0 makes XMSS signatures and VRF proofs that 0.25 verifies
 		dependency 'io.github.crate-crypto:lean-pq:0.25.0'
 
 		dependency 'org.hdrhistogram:HdrHistogram:2.2.2'

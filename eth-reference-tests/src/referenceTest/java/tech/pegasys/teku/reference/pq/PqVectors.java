@@ -13,7 +13,6 @@
 
 package tech.pegasys.teku.reference.pq;
 
-import static java.nio.charset.StandardCharsets.UTF_8;
 import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.ATTESTING_SET_UPDATE;
 import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.BUILDER_PENDING_PAYMENTS;
 import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.INACTIVITY_UPDATES;
@@ -41,13 +40,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 import org.opentest4j.TestAbortedException;
 import tech.pegasys.teku.ethtests.TestFork;
-import tech.pegasys.teku.ethtests.finder.ReferenceTestRoot;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
-import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.reference.altair.fork.ForkUpgradeTestExecutor;
 import tech.pegasys.teku.reference.altair.fork.TransitionTestExecutor;
@@ -69,12 +65,9 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 
 /**
- * The rules for the PQ vectors, which come from consensus-specs branch {@code pq-orbit} and are
- * generated locally (see {@code eth-reference-tests/PQ.md}).
+ * The rules for the Izar vectors (see {@code eth-reference-tests/PQ.md}).
  *
  * <ul>
- *   <li>The vectors must come from the pinned commit: every PQ test fails when the vectors'
- *       directory names no commit or another one.
  *   <li>A suite Teku does not implement yet is ignored until the step that implements it.
  *   <li>A test that ships no data, only its config and manifest, is ignored: it checks the spec's
  *       own functions, and a Teku unit test checks the same rule.
@@ -82,9 +75,6 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
  * </ul>
  */
 public class PqVectors {
-
-  static final String SPEC_COMMIT_RESOURCE = "pq-spec-commit";
-  public static final String VECTORS_COMMIT_FILE = "consensus-specs-commit";
 
   /** Suites Teku runs for PQ: a test type starting with one of these runs. */
   private static final List<String> RUNNING_SUITES = List.of("ssz_static/");
@@ -232,19 +222,20 @@ public class PqVectors {
    */
   static final Set<String> PENDING_SSZ_TYPES = Set.of();
 
-  /** PQ tests that fail for reasons outside PQ, each with its reason. */
+  /**
+   * PQ tests that fail for reasons outside PQ, each with its reason, by test type and name: the
+   * failure is the same in both presets.
+   */
   private static final Map<String, String> KNOWN_FAILURES =
       Map.of(
-          "pq - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_previous_epoch",
+          "fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_previous_epoch",
           "Teku's proposer boost lacks Gloas's early-equivocation check of"
               + " should_apply_proposer_boost (issue 10608), as for the Gloas case of this test;"
               + " the spec without that check picks Teku's head",
-          "pq - minimal - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation",
+          "networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation",
           "Teku's is_bid_compatible_with_head accepts a bid on the head's parent only when the head"
               + " is late: the proposer-equivocation case is Gloas's issue 10608, as for the"
               + " fork_choice/reorg case above");
-
-  private static final Map<Path, String> VECTORS_COMMITS = new ConcurrentHashMap<>();
 
   private PqVectors() {}
 
@@ -261,7 +252,7 @@ public class PqVectors {
   }
 
   public static boolean isPq(final TestDefinition testDefinition) {
-    return testDefinition.getFork().equals(TestFork.PQ);
+    return testDefinition.getFork().equals(TestFork.IZAR);
   }
 
   /**
@@ -284,25 +275,15 @@ public class PqVectors {
     }
   }
 
-  /** PQ_FORK_VERSION of the pin's configs, which vectors without a config of their own use. */
-  public static Bytes4 pqForkVersion(final TestDefinition testDefinition) {
-    return Bytes4.fromHexString(
-        testDefinition.getConfigName().equals("minimal") ? "0xef000001" : "0xef000000");
-  }
-
-  /**
-   * Checks the vectors' commit, then aborts a test of a suite Teku does not run yet or a known
-   * failure.
-   */
+  /** Aborts a test of a suite Teku does not run yet or a known failure. */
   public static void checkRunnable(final TestDefinition testDefinition) {
-    checkVectorsCommit(testDefinition);
     final String testType = testDefinition.getTestType();
     if (!TEST_TYPES.containsKey(testType)
         && !RUNNING_TYPES.contains(testType)
         && (RUNNING_SUITES.stream().noneMatch(testType::startsWith)
             || PENDING_SSZ_TYPES.contains(testType))) {
       throw new TestAbortedException(
-          "Test " + testDefinition.getDisplayName() + " is not run for PQ yet");
+          "Test " + testDefinition.getDisplayName() + " is not run for Izar yet");
     }
     if (shipsNoData(testDefinition)) {
       throw new TestAbortedException(
@@ -311,7 +292,7 @@ public class PqVectors {
               + " ships no data: it checks the spec's own functions, and a Teku unit test checks"
               + " the same rule");
     }
-    final String knownFailure = KNOWN_FAILURES.get(testDefinition.getDisplayName());
+    final String knownFailure = KNOWN_FAILURES.get(testType + " - " + testDefinition.getTestName());
     if (knownFailure != null) {
       throw new TestAbortedException(
           "Test " + testDefinition.getDisplayName() + " is a known failure: " + knownFailure);
@@ -324,45 +305,6 @@ public class PqVectors {
       return files
           .map(file -> file.getFileName().toString())
           .allMatch(name -> name.equals("config.yaml") || name.equals("manifest.yaml"));
-    } catch (final IOException e) {
-      throw new UncheckedIOException(e);
-    }
-  }
-
-  static void checkVectorsCommit(final TestDefinition testDefinition) {
-    final String pinned = pinnedCommit();
-    final Path commitFile =
-        ReferenceTestRoot.fromSystemProperties()
-            .getSpecDirectory(testDefinition.getConfigName())
-            .resolveSibling(VECTORS_COMMIT_FILE);
-    final String vectorsCommit = VECTORS_COMMITS.computeIfAbsent(commitFile, PqVectors::readCommit);
-    if (!vectorsCommit.equals(pinned)) {
-      throw new AssertionError(
-          "The PQ vectors must come from consensus-specs commit "
-              + pinned
-              + ", but "
-              + commitFile
-              + (vectorsCommit.isEmpty() ? " is missing" : " names " + vectorsCommit));
-    }
-  }
-
-  static String pinnedCommit() {
-    try (InputStream in = PqVectors.class.getResourceAsStream(SPEC_COMMIT_RESOURCE)) {
-      if (in == null) {
-        throw new IllegalStateException("Resource " + SPEC_COMMIT_RESOURCE + " not found");
-      }
-      return new String(in.readAllBytes(), UTF_8).trim();
-    } catch (final IOException e) {
-      throw new UncheckedIOException(e);
-    }
-  }
-
-  private static String readCommit(final Path commitFile) {
-    if (!Files.isRegularFile(commitFile)) {
-      return "";
-    }
-    try {
-      return Files.readString(commitFile, UTF_8).trim();
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }

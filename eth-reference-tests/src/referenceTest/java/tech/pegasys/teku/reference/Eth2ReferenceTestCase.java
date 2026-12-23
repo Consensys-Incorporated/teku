@@ -143,7 +143,7 @@ public abstract class Eth2ReferenceTestCase {
           case TestFork.FULU -> FULU_TEST_TYPES.get(testDefinition.getTestType());
           case TestFork.GLOAS -> GLOAS_TEST_TYPES.get(testDefinition.getTestType());
           case TestFork.HEZE -> HEZE_TEST_TYPES.get(testDefinition.getTestType());
-          case TestFork.PQ -> PqVectors.TEST_TYPES.get(testDefinition.getTestType());
+          case TestFork.IZAR -> PqVectors.TEST_TYPES.get(testDefinition.getTestType());
           default -> null;
         };
 

@@ -11374,24 +11374,32 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/block/BlockProcessorHeze.java
       search: protected void processBodyDeposits(
   spec: |
-    <spec fn="process_operations" fork="heze" hash="d70acce9">
-    def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: Slot) -> None:
+    <spec fn="process_operations" fork="heze" hash="d3a6e772">
+    def process_operations(
+        state: BeaconState,
+        body: BeaconBlockBody,
+        # [New in Gloas:EIP7732]
+        parent_slot: Slot,
+    ) -> None:
+        # [Modified in Gloas:EIP7732]
         def for_ops(operations: Sequence[Any], fn: Callable[..., None], *args: Any) -> None:
             for operation in operations:
                 fn(state, operation, *args)
 
-        assert len(body.proposer_slashings) <= MAX_PROPOSER_SLASHINGS
-        assert len(body.attester_slashings) <= MAX_ATTESTER_SLASHINGS_ELECTRA
-        assert len(body.attestations) <= MAX_ATTESTATIONS_ELECTRA
-        assert len(body.voluntary_exits) <= MAX_VOLUNTARY_EXITS
-        assert len(body.bls_to_execution_changes) <= MAX_BLS_TO_EXECUTION_CHANGES
-        assert len(body.payload_attestations) <= MAX_PAYLOAD_ATTESTATIONS
-
+        # [Modified in Gloas:EIP7732]
         for_ops(body.proposer_slashings, process_proposer_slashing)
         for_ops(body.attester_slashings, process_attester_slashing)
+        # [Modified in Gloas:EIP7732]
         for_ops(body.attestations, process_attestation, parent_slot)
         for_ops(body.voluntary_exits, process_voluntary_exit)
         for_ops(body.bls_to_execution_changes, process_bls_to_execution_change)
+        # [Modified in Gloas:EIP7732]
+        # Removed `process_deposit_request`
+        # [Modified in Gloas:EIP7732]
+        # Removed `process_withdrawal_request`
+        # [Modified in Gloas:EIP7732]
+        # Removed `process_consolidation_request`
+        # [New in Gloas:EIP7732]
         for_ops(body.payload_attestations, process_payload_attestation)
     </spec>
 
@@ -14031,25 +14039,9 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/forktransition/HezeStateUpgrade.java
       search: public BeaconStateGloas upgrade(
   spec: |
-    <spec fn="upgrade_to_heze" fork="heze" hash="067dc7e0">
+    <spec fn="upgrade_to_heze" fork="heze" hash="f503ccfc">
     def upgrade_to_heze(pre: gloas.BeaconState) -> BeaconState:
         epoch = gloas.get_current_epoch(pre)
-        latest_execution_payload_bid = ExecutionPayloadBid(
-            parent_block_hash=pre.latest_execution_payload_bid.parent_block_hash,
-            parent_block_root=pre.latest_execution_payload_bid.parent_block_root,
-            block_hash=pre.latest_execution_payload_bid.block_hash,
-            prev_randao=pre.latest_execution_payload_bid.prev_randao,
-            fee_recipient=pre.latest_execution_payload_bid.fee_recipient,
-            gas_limit=pre.latest_execution_payload_bid.gas_limit,
-            builder_index=pre.latest_execution_payload_bid.builder_index,
-            slot=pre.latest_execution_payload_bid.slot,
-            value=pre.latest_execution_payload_bid.value,
-            execution_payment=pre.latest_execution_payload_bid.execution_payment,
-            blob_kzg_commitments=pre.latest_execution_payload_bid.blob_kzg_commitments,
-            execution_requests_root=pre.latest_execution_payload_bid.execution_requests_root,
-            # [New in Heze:EIP7805]
-            inclusion_list_bits=InclusionListBits(),
-        )
 
         post = BeaconState(
             genesis_time=pre.genesis_time,
@@ -14104,10 +14096,13 @@
             execution_payload_availability=pre.execution_payload_availability,
             builder_pending_payments=pre.builder_pending_payments,
             builder_pending_withdrawals=pre.builder_pending_withdrawals,
-            # [Modified in Heze:EIP7805]
-            latest_execution_payload_bid=latest_execution_payload_bid,
+            latest_execution_payload_bid=pre.latest_execution_payload_bid,
             payload_expected_withdrawals=pre.payload_expected_withdrawals,
             ptc_window=pre.ptc_window,
+            # [New in Heze:EIP8483]
+            validator_pq_registrations=ValidatorPQRegistrations(),
+            # [New in Heze:EIP8483]
+            builder_pq_registrations=BuilderPQRegistrations(),
         )
 
         return post
@@ -15746,7 +15741,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/BlockGossipValidator.java
       search: public SafeFuture<InternalValidationResult> validate(
   spec: |
-    <spec fn="validate_beacon_block_gossip" fork="gloas" hash="87909b03">
+    <spec fn="validate_beacon_block_gossip" fork="gloas" hash="ca9e479f">
     def validate_beacon_block_gossip(
         seen: Seen,
         store: Store,
@@ -15766,6 +15761,11 @@
         proposer_slot_key = (block.slot, block.proposer_index)
         if proposer_slot_key in seen.proposer_slots:
             raise GossipIgnore("block is not the first valid block for this slot and proposer")
+
+        # [New in Gloas:EIP8560]
+        # [REJECT] The block contains no attester slashings
+        if len(block.body.attester_slashings) > 0:
+            raise GossipReject("block contains attester slashings")
 
         # [IGNORE] The block is not from a future slot
         # (MAY be queued for processing at the appropriate slot)
@@ -15807,11 +15807,6 @@
         if is_parent_node_full(store, block):
             if not is_payload_verified(store, block.parent_root):
                 raise GossipIgnore("parent payload is not verified")
-
-        # [New in Gloas:EIP8560]
-        # [REJECT] The block contains no attester slashings
-        if len(block.body.attester_slashings) > 0:
-            raise GossipReject("block contains attester slashings")
 
         # [REJECT] The block is from a higher slot than its parent
         if block.slot <= store.blocks[block.parent_root].slot:
@@ -17788,82 +17783,6 @@
             index=gindex,
             root=blob_sidecar.signed_block_header.message.body_root,
         )
-    </spec>
-
-- name: verify_block_body_operation_limits#gloas
-  sources:
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/blocks/blockbody/versions/gloas/BeaconBlockBodySchemaGloasImpl.java
-      search: public static BeaconBlockBodySchemaGloasImpl create(
-  spec: |
-    <spec fn="verify_block_body_operation_limits" fork="gloas" hash="cc23d563">
-    def verify_block_body_operation_limits(body: BeaconBlockBody) -> None:
-        """
-        Verify that each block body operation count is within its limit.
-        Raises GossipReject on validation failure.
-        """
-        # [REJECT] The proposer slashing count is within the limit
-        if len(body.proposer_slashings) > MAX_PROPOSER_SLASHINGS:
-            raise GossipReject("too many proposer slashings")
-
-        # [REJECT] The attester slashing count is within the limit
-        if len(body.attester_slashings) > MAX_ATTESTER_SLASHINGS_ELECTRA:
-            raise GossipReject("too many attester slashings")
-
-        # [REJECT] The attestation count is within the limit
-        if len(body.attestations) > MAX_ATTESTATIONS_ELECTRA:
-            raise GossipReject("too many attestations")
-
-        # [REJECT] The block contains no deposits
-        if len(body.deposits) != 0:
-            raise GossipReject("block must not contain deposits")
-
-        # [REJECT] The voluntary exit count is within the limit
-        if len(body.voluntary_exits) > MAX_VOLUNTARY_EXITS:
-            raise GossipReject("too many voluntary exits")
-
-        # [REJECT] The BLS to execution change count is within the limit
-        if len(body.bls_to_execution_changes) > MAX_BLS_TO_EXECUTION_CHANGES:
-            raise GossipReject("too many bls to execution changes")
-
-        # [REJECT] The payload attestation count is within the limit
-        if len(body.payload_attestations) > MAX_PAYLOAD_ATTESTATIONS:
-            raise GossipReject("too many payload attestations")
-    </spec>
-
-- name: verify_block_body_operation_limits#heze
-  sources:
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/blocks/blockbody/versions/heze/BeaconBlockBodySchemaHezeImpl.java
-      search: public static BeaconBlockBodySchemaHezeImpl create(
-  spec: |
-    <spec fn="verify_block_body_operation_limits" fork="heze" hash="e26d062e">
-    def verify_block_body_operation_limits(body: BeaconBlockBody) -> None:
-        """
-        Verify that each block body operation count is within its limit.
-        Raises GossipReject on validation failure.
-        """
-        # [REJECT] The proposer slashing count is within the limit
-        if len(body.proposer_slashings) > MAX_PROPOSER_SLASHINGS:
-            raise GossipReject("too many proposer slashings")
-
-        # [REJECT] The attester slashing count is within the limit
-        if len(body.attester_slashings) > MAX_ATTESTER_SLASHINGS_ELECTRA:
-            raise GossipReject("too many attester slashings")
-
-        # [REJECT] The attestation count is within the limit
-        if len(body.attestations) > MAX_ATTESTATIONS_ELECTRA:
-            raise GossipReject("too many attestations")
-
-        # [REJECT] The voluntary exit count is within the limit
-        if len(body.voluntary_exits) > MAX_VOLUNTARY_EXITS:
-            raise GossipReject("too many voluntary exits")
-
-        # [REJECT] The BLS to execution change count is within the limit
-        if len(body.bls_to_execution_changes) > MAX_BLS_TO_EXECUTION_CHANGES:
-            raise GossipReject("too many bls to execution changes")
-
-        # [REJECT] The payload attestation count is within the limit
-        if len(body.payload_attestations) > MAX_PAYLOAD_ATTESTATIONS:
-            raise GossipReject("too many payload attestations")
     </spec>
 
 - name: verify_block_signature#phase0
