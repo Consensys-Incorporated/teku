@@ -13,13 +13,11 @@
 
 package tech.pegasys.teku.spec.logic.versions.pq.forktransition;
 
+import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_DEPOSIT_PREFIX;
 import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_PUBKEY_SIZE;
 
-import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
-import it.unimi.dsi.fastutil.ints.IntSet;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -31,7 +29,6 @@ import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.SszVector;
-import tech.pegasys.teku.infrastructure.ssz.collections.SszMutableUInt64List;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszUInt64Vector;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
@@ -41,14 +38,13 @@ import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.BeaconStateHeze;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.MutableBeaconStateHeze;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.MutableBeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingConsolidation;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
+import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingPartialWithdrawal;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.BuilderPendingPayment;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.BuilderPendingWithdrawal;
@@ -70,9 +66,9 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
- * upgrade_to_izar, with the attesting sets of EIP-8558. The Heze state is read with Heze's helpers:
- * Izar's take the active validators from the attesting sets and the maximum effective balance from
- * the validator.
+ * upgrade_to_izar of consensus-specs v1.7.2, with the attesting sets of EIP-8558. The Heze state is
+ * read with Heze's helpers: Izar's take the active validators from the attesting sets and the
+ * maximum effective balance from the validator.
  */
 public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
 
@@ -104,240 +100,86 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
 
   @Override
   public BeaconStatePq upgrade(final BeaconState preState) {
-    final UInt64 epoch = hezeBeaconStateAccessors.getCurrentEpoch(preState);
-    final MutableBeaconStateHeze pre = BeaconStateHeze.required(preState).createWritableCopy();
-
-    removeUnfinalizedPqRegistrations(pre);
-    final List<XmssPublicKey> legacyPubkeys =
-        pre.getValidators().stream()
-            .map(validator -> MiscHelpersPq.computeLegacyXmssPubkey(validator.getPubkeyBytes()))
-            .toList();
-    final Map<Integer, ValidatorPqRegistration> registrations =
-        getValidatorPqRegistrations(pre, new HashSet<>(legacyPubkeys));
-    final Map<Integer, UInt64> sweepThresholds =
-        processValidatorPqRegistrations(pre, epoch, registrations);
-    final List<Validator> validators =
-        computeValidators(pre, epoch, registrations, sweepThresholds, legacyPubkeys);
-    final Set<Bytes48> registeredBuilders = getBuilderPqRegistrations(pre).keySet();
-    // The consolidations changed the effective balances that the quorum is drawn from
-    BeaconStateCache.getTransitionCaches(pre).getTotalActiveBalance().invalidate(epoch);
+    final BeaconStateHeze pre = BeaconStateHeze.required(preState);
+    final UInt64 epoch = hezeBeaconStateAccessors.getCurrentEpoch(pre);
+    final List<ValidatorPq> validators = upgradeValidators(pre);
+    final List<UInt64> balances = new ArrayList<>(pre.getBalances().asListUnboxed());
+    final boolean[] legacy = new boolean[validators.size()];
+    for (int index = 0; index < validators.size(); index++) {
+      legacy[index] =
+          validators
+              .get(index)
+              .getXmssPublicKey()
+              .equals(
+                  MiscHelpersPq.computeLegacyXmssPubkey(
+                      pre.getValidators().get(index).getPubkeyBytes()));
+    }
+    processConsolidations(pre, epoch, validators, balances, legacy);
+    initiateLegacyValidatorExits(pre, epoch, validators, legacy);
+    processEffectiveBalanceUpdates(validators, balances);
+    final Map<Bytes48, Bytes> builderRegistrations = getEligibleBuilderPqRegistrations(pre);
     final UInt64 quorum = hezeBeaconStateAccessors.getBuilderPaymentQuorumThreshold(pre);
 
-    final BeaconStatePq post =
-        BeaconStatePq.required(schemaDefinitions.getBeaconStateSchema().createEmpty())
-            .updatedPq(
-                state -> {
-                  state.setGenesisTime(pre.getGenesisTime());
-                  state.setGenesisValidatorsRoot(pre.getGenesisValidatorsRoot());
-                  state.setSlot(pre.getSlot());
-                  state.setFork(
-                      new Fork(
-                          pre.getFork().getCurrentVersion(), config.getIzarForkVersion(), epoch));
-                  state.setLatestBlockHeader(pre.getLatestBlockHeader());
-                  state.setBlockRoots(pre.getBlockRoots());
-                  state.setStateRoots(pre.getStateRoots());
-                  state.setHistoricalRoots(pre.getHistoricalRoots());
-                  state.setValidators(
-                      state
-                          .getBeaconStateSchema()
-                          .getValidatorsSchema()
-                          .createFromElements(validators));
-                  state.setBalances(pre.getBalances());
-                  state.setRandaoMixes(pre.getRandaoMixes());
-                  state.setSlashings(pre.getSlashings());
-                  state.setPreviousEpochParticipation(pre.getPreviousEpochParticipation());
-                  state.setCurrentEpochParticipation(pre.getCurrentEpochParticipation());
-                  state.setJustificationBits(pre.getJustificationBits());
-                  state.setPreviousJustifiedCheckpoint(pre.getPreviousJustifiedCheckpoint());
-                  state.setCurrentJustifiedCheckpoint(pre.getCurrentJustifiedCheckpoint());
-                  state.setFinalizedCheckpoint(pre.getFinalizedCheckpoint());
-                  state.setInactivityScores(pre.getInactivityScores());
-                  state.setLatestBlockHash(pre.getLatestBlockHash());
-                  state.setNextWithdrawalIndex(pre.getNextWithdrawalIndex());
-                  state.setNextWithdrawalValidatorIndex(pre.getNextWithdrawalValidatorIndex());
-                  state.setHistoricalSummaries(pre.getHistoricalSummaries());
-                  state.setDepositBalanceToConsume(pre.getDepositBalanceToConsume());
-                  state.setExitBalanceToConsume(pre.getExitBalanceToConsume());
-                  state.setEarliestExitEpoch(pre.getEarliestExitEpoch());
-                  state.setConsolidationBalanceToConsume(pre.getConsolidationBalanceToConsume());
-                  state.setEarliestConsolidationEpoch(pre.getEarliestConsolidationEpoch());
-                  state.setPendingDeposits(computePendingDeposits(pre, validators));
-                  state.setPendingPartialWithdrawals(pre.getPendingPartialWithdrawals());
-                  state.setPendingConsolidations(pre.getPendingConsolidations());
-                  state.setBuilders(computeBuilders(pre, epoch, registeredBuilders));
-                  state.setNextWithdrawalBuilderIndex(pre.getNextWithdrawalBuilderIndex());
-                  state.setExecutionPayloadAvailability(pre.getExecutionPayloadAvailability());
-                  state.setBuilderPendingPayments(
-                      computeBuilderPendingPayments(pre, registeredBuilders));
-                  state.setBuilderPendingWithdrawals(
-                      computeBuilderPendingWithdrawals(pre, registeredBuilders, quorum));
-                  state.setLatestExecutionPayloadBid(pre.getLatestExecutionPayloadBid());
-                  state.setPayloadExpectedWithdrawals(pre.getPayloadExpectedWithdrawals());
-
-                  attestingSets.initializeAttestingSets(state);
-                  state.setProposerLookahead(computeProposerLookahead(state, epoch));
-                  state.setPtcWindow(computePtcWindow(state, pre, epoch));
-                });
-    return post;
-  }
-
-  /**
-   * remove_unfinalized_pq_registrations: drop every registration last written after the finalized
-   * slot.
-   */
-  private void removeUnfinalizedPqRegistrations(final MutableBeaconStateHeze pre) {
-    final UInt64 finalizedSlot =
-        hezeMiscHelpers.computeStartSlotAtEpoch(pre.getFinalizedCheckpoint().getEpoch());
-    pre.setValidatorPqRegistrations(
-        pre.getValidatorPqRegistrations().stream()
-            .filter(registration -> registration.getSlot().isLessThanOrEqualTo(finalizedSlot))
-            .collect(pre.getValidatorPqRegistrations().getSchema().collector()));
-    pre.setBuilderPqRegistrations(
-        pre.getBuilderPqRegistrations().stream()
-            .filter(registration -> registration.getSlot().isLessThanOrEqualTo(finalizedSlot))
-            .collect(pre.getBuilderPqRegistrations().getSchema().collector()));
-  }
-
-  /**
-   * get_validator_pq_registrations: the registrations of validators for themselves, by validator
-   * index, except those of a key derived from a validator's BLS key.
-   */
-  private static Map<Integer, ValidatorPqRegistration> getValidatorPqRegistrations(
-      final BeaconStateHeze pre, final Set<XmssPublicKey> legacyPubkeys) {
-    final Map<Integer, ValidatorPqRegistration> registrations = new HashMap<>();
-    for (final ValidatorPqRegistration registration : pre.getValidatorPqRegistrations()) {
-      if (registration.isSelfRegistration()
-          && !legacyPubkeys.contains(registration.getXmssPublicKey())) {
-        registrations.put(registration.getValidatorIndex().intValue(), registration);
-      }
-    }
-    return registrations;
-  }
-
-  /**
-   * get_builder_pq_registrations: the builder registrations, by builder key, except those of a key
-   * derived from a builder's BLS key.
-   */
-  private static Map<Bytes48, BuilderPqRegistration> getBuilderPqRegistrations(
-      final BeaconStateHeze pre) {
-    final Set<XmssPublicKey> legacyPubkeys = new HashSet<>();
-    for (final Builder builder : pre.getBuilders()) {
-      legacyPubkeys.add(
-          MiscHelpersPq.computeLegacyXmssPubkey(builder.getPublicKey().toBytesCompressed()));
-    }
-    final Map<Bytes48, BuilderPqRegistration> registrations = new HashMap<>();
-    for (final BuilderPqRegistration registration : pre.getBuilderPqRegistrations()) {
-      if (!legacyPubkeys.contains(XmssPublicKey.fromBytes(registration.getPqData()))) {
-        registrations.put(registration.getBuilderPubkey().toBytesCompressed(), registration);
-      }
-    }
-    return registrations;
-  }
-
-  /**
-   * process_validator_pq_registrations: fix the sweep threshold of each registered validator, then
-   * consolidate into it up to that threshold. Returns the thresholds.
-   */
-  private Map<Integer, UInt64> processValidatorPqRegistrations(
-      final MutableBeaconStateHeze pre,
-      final UInt64 epoch,
-      final Map<Integer, ValidatorPqRegistration> registrations) {
-    final Map<Integer, UInt64> sweepThresholds = new HashMap<>();
-    registrations.forEach(
-        (index, registration) ->
-            sweepThresholds.put(index, getUpgradeSweepThreshold(pre, registration)));
-
-    final SszMutableUInt64List balances = pre.getBalances();
-    final IntSet sources = new IntOpenHashSet();
-    final IntSet targets = new IntOpenHashSet();
-    for (final Consolidation consolidation : getConsolidationTargets(pre, epoch, registrations)) {
-      final int source = consolidation.source();
-      final int target = consolidation.target();
-      sources.add(source);
-      final UInt64 sweepThreshold = sweepThresholds.get(target);
-      final UInt64 targetBalance = balances.getElement(target);
-      if (targetBalance.isGreaterThanOrEqualTo(sweepThreshold)) {
-        continue;
-      }
-      final UInt64 amount = balances.getElement(source).min(sweepThreshold.minus(targetBalance));
-      applyUpgradeConsolidation(pre, source, target, amount);
-      targets.add(target);
-    }
-
-    pre.setPendingConsolidations(
-        pre.getPendingConsolidations().stream()
-            .filter(consolidation -> !sources.contains(consolidation.getSourceIndex()))
-            .collect(pre.getPendingConsolidations().getSchema().collector()));
-
-    // A target counts its consolidated balance at once
-    targets
-        .intStream()
-        .sorted()
-        .forEach(
-            target ->
-                pre.getValidators()
-                    .update(
-                        target,
-                        validator ->
-                            validator.withEffectiveBalance(
-                                flooredBalance(balances.getElement(target)))));
-    return sweepThresholds;
-  }
-
-  private record Consolidation(int source, int target) {}
-
-  /**
-   * get_consolidation_targets: the consolidations into a registered validator. Those via PQ
-   * registration whose source has activated come first, by slot and then source index, then the
-   * pending consolidations whose source is not slashed, in queue order.
-   */
-  private static List<Consolidation> getConsolidationTargets(
-      final BeaconStateHeze pre,
-      final UInt64 epoch,
-      final Map<Integer, ValidatorPqRegistration> registrations) {
-    final SszList<Validator> validators = pre.getValidators();
-    final List<Consolidation> consolidations = new ArrayList<>();
-    pre.getValidatorPqRegistrations().stream()
-        .sorted(
-            Comparator.comparing(ValidatorPqRegistration::getSlot)
-                .thenComparing(ValidatorPqRegistration::getValidatorIndex))
-        .forEach(
-            registration -> {
-              final int source = registration.getValidatorIndex().intValue();
-              final int target = registration.getTargetIndex().intValue();
-              if (source != target
-                  && registrations.containsKey(target)
-                  && validators.get(source).getActivationEpoch().isLessThanOrEqualTo(epoch)) {
-                consolidations.add(new Consolidation(source, target));
+    return BeaconStatePq.required(schemaDefinitions.getBeaconStateSchema().createEmpty())
+        .updatedPq(
+            state -> {
+              state.setGenesisTime(pre.getGenesisTime());
+              state.setGenesisValidatorsRoot(pre.getGenesisValidatorsRoot());
+              state.setSlot(pre.getSlot());
+              state.setFork(
+                  new Fork(pre.getFork().getCurrentVersion(), config.getIzarForkVersion(), epoch));
+              state.setLatestBlockHeader(pre.getLatestBlockHeader());
+              state.setBlockRoots(pre.getBlockRoots());
+              state.setStateRoots(pre.getStateRoots());
+              state.setHistoricalRoots(pre.getHistoricalRoots());
+              state.setValidators(
+                  state
+                      .getBeaconStateSchema()
+                      .getValidatorsSchema()
+                      .createFromElements(validators));
+              state.setBalances(pre.getBalances());
+              for (int index = 0; index < balances.size(); index++) {
+                if (!balances.get(index).equals(pre.getBalances().getElement(index))) {
+                  state.getBalances().setElement(index, balances.get(index));
+                }
               }
+              state.setRandaoMixes(pre.getRandaoMixes());
+              state.setSlashings(pre.getSlashings());
+              state.setPreviousEpochParticipation(pre.getPreviousEpochParticipation());
+              state.setCurrentEpochParticipation(pre.getCurrentEpochParticipation());
+              state.setJustificationBits(pre.getJustificationBits());
+              state.setPreviousJustifiedCheckpoint(pre.getPreviousJustifiedCheckpoint());
+              state.setCurrentJustifiedCheckpoint(pre.getCurrentJustifiedCheckpoint());
+              state.setFinalizedCheckpoint(pre.getFinalizedCheckpoint());
+              state.setInactivityScores(pre.getInactivityScores());
+              state.setLatestBlockHash(pre.getLatestBlockHash());
+              state.setNextWithdrawalIndex(pre.getNextWithdrawalIndex());
+              state.setNextWithdrawalValidatorIndex(pre.getNextWithdrawalValidatorIndex());
+              state.setHistoricalSummaries(pre.getHistoricalSummaries());
+              state.setDepositBalanceToConsume(pre.getDepositBalanceToConsume());
+              state.setExitBalanceToConsume(pre.getExitBalanceToConsume());
+              state.setEarliestExitEpoch(pre.getEarliestExitEpoch());
+              state.setConsolidationBalanceToConsume(pre.getConsolidationBalanceToConsume());
+              state.setEarliestConsolidationEpoch(pre.getEarliestConsolidationEpoch());
+              state.setPendingDeposits(processLegacyDeposits(pre, validators));
+              state.setPendingPartialWithdrawals(
+                  pre.getPendingPartialWithdrawals().stream()
+                      .filter(withdrawal -> !legacy[withdrawal.getValidatorIndex().intValue()])
+                      .collect(pre.getPendingPartialWithdrawals().getSchema().collector()));
+              state.setBuilders(upgradeBuilders(pre, epoch, builderRegistrations));
+              state.setNextWithdrawalBuilderIndex(pre.getNextWithdrawalBuilderIndex());
+              state.setExecutionPayloadAvailability(pre.getExecutionPayloadAvailability());
+              state.setBuilderPendingPayments(
+                  computeBuilderPendingPayments(pre, builderRegistrations.keySet()));
+              state.setBuilderPendingWithdrawals(
+                  computeBuilderPendingWithdrawals(pre, builderRegistrations.keySet(), quorum));
+              state.setLatestExecutionPayloadBid(pre.getLatestExecutionPayloadBid());
+              state.setPayloadExpectedWithdrawals(pre.getPayloadExpectedWithdrawals());
+
+              attestingSets.initializeAttestingSets(state);
+              state.setProposerLookahead(computeProposerLookahead(state, epoch));
+              state.setPtcWindow(computePtcWindow(state, pre, epoch));
             });
-    for (final PendingConsolidation pendingConsolidation : pre.getPendingConsolidations()) {
-      final int source = pendingConsolidation.getSourceIndex();
-      final int target = pendingConsolidation.getTargetIndex();
-      if (!validators.get(source).isSlashed() && registrations.containsKey(target)) {
-        consolidations.add(new Consolidation(source, target));
-      }
-    }
-    return consolidations;
-  }
-
-  /** apply_upgrade_consolidation: move {@code amount} of the source's balance into the target. */
-  private void applyUpgradeConsolidation(
-      final MutableBeaconStateHeze pre, final int source, final int target, final UInt64 amount) {
-    final SszMutableUInt64List balances = pre.getBalances();
-    balances.setElement(target, balances.getElement(target).plus(amount));
-    balances.setElement(source, balances.getElement(source).minusMinZero(amount));
-    final UInt64 flooredBalance = flooredBalance(balances.getElement(source));
-    pre.getValidators()
-        .update(
-            source,
-            validator ->
-                validator.withEffectiveBalance(
-                    validator.getEffectiveBalance().min(flooredBalance)));
-  }
-
-  private UInt64 flooredBalance(final UInt64 balance) {
-    return balance.minus(balance.mod(config.getEffectiveBalanceIncrement()));
   }
 
   /**
@@ -358,84 +200,218 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
   }
 
   /**
-   * compute_validators: a registered validator takes its keys from its registration and its maximum
-   * effective balance from its sweep threshold; any other gets keys derived from its BLS key and is
-   * exited.
+   * upgrade_validators_to_izar: every validator gets keys derived from its BLS key, then one with a
+   * finalized registration for itself takes its keys and sweep threshold from it.
    */
-  private List<Validator> computeValidators(
-      final BeaconStateHeze pre,
-      final UInt64 epoch,
-      final Map<Integer, ValidatorPqRegistration> registrations,
-      final Map<Integer, UInt64> sweepThresholds,
-      final List<XmssPublicKey> legacyPubkeys) {
-    final UInt64 withdrawableEpoch =
-        epoch.plus(config.getUnregisteredValidatorWithdrawabilityDelay());
+  private List<ValidatorPq> upgradeValidators(final BeaconStateHeze pre) {
     final SszList<Validator> preValidators = pre.getValidators();
-    final List<Validator> validators = new ArrayList<>(preValidators.size());
-    for (int index = 0; index < preValidators.size(); index++) {
-      final Validator validator = preValidators.get(index);
-      final ValidatorPqRegistration registration = registrations.get(index);
+    final List<ValidatorPq> validators = new ArrayList<>(preValidators.size());
+    for (final Validator validator : preValidators) {
       final Eth1Address executionAddress =
           hezePredicates.hasExecutionWithdrawalCredential(validator)
               ? Eth1Address.fromBytes(validator.getWithdrawalCredentials().slice(12))
               : Eth1Address.ZERO;
-      if (registration != null) {
-        validators.add(
-            new ValidatorPq(
-                0,
-                registration.getXmssPublicKey(),
-                registration.getPqData().slice(XMSS_PUBKEY_SIZE),
-                executionAddress,
-                sweepThresholds.get(index),
-                validator.getEffectiveBalance(),
-                validator.isSlashed(),
-                validator.getActivationEligibilityEpoch(),
-                validator.getActivationEpoch(),
-                validator.getExitEpoch(),
-                validator.getWithdrawableEpoch()));
-      } else {
-        validators.add(
-            new ValidatorPq(
-                0,
-                legacyPubkeys.get(index),
-                MiscHelpersPq.computeLegacyVrfRoot(validator.getPubkeyBytes()),
-                executionAddress,
-                hezeMiscHelpers.getMaxEffectiveBalance(validator),
-                validator.getEffectiveBalance(),
-                validator.isSlashed(),
-                validator.getActivationEligibilityEpoch(),
-                validator.getActivationEpoch(),
-                validator.getExitEpoch().min(epoch),
-                // A slashed validator keeps its withdrawable epoch for process_slashings
-                validator.isSlashed()
-                    ? validator.getWithdrawableEpoch()
-                    : validator.getWithdrawableEpoch().min(withdrawableEpoch)));
+      validators.add(
+          new ValidatorPq(
+              0,
+              MiscHelpersPq.computeLegacyXmssPubkey(validator.getPubkeyBytes()),
+              MiscHelpersPq.computeLegacyVrfRoot(validator.getPubkeyBytes()),
+              executionAddress,
+              hezeMiscHelpers.getMaxEffectiveBalance(validator),
+              validator.getEffectiveBalance(),
+              validator.isSlashed(),
+              validator.getActivationEligibilityEpoch(),
+              validator.getActivationEpoch(),
+              validator.getExitEpoch(),
+              validator.getWithdrawableEpoch()));
+    }
+    final UInt64 finalizedSlot = getFinalizedSlot(pre);
+    for (final ValidatorPqRegistration registration : pre.getValidatorPqRegistrations()) {
+      if (registration.getSlot().isGreaterThan(finalizedSlot)
+          || !registration.isSelfRegistration()) {
+        continue;
       }
+      final int index = registration.getValidatorIndex().intValue();
+      final ValidatorPq validator = validators.get(index);
+      validators.set(
+          index,
+          new ValidatorPq(
+              validator.getVersion(),
+              registration.getXmssPublicKey(),
+              registration.getPqData().slice(XMSS_PUBKEY_SIZE),
+              validator.getExecutionAddress(),
+              getUpgradeSweepThreshold(pre, registration),
+              validator.getEffectiveBalance(),
+              validator.isSlashed(),
+              validator.getActivationEligibilityEpoch(),
+              validator.getActivationEpoch(),
+              validator.getExitEpoch(),
+              validator.getWithdrawableEpoch()));
     }
     return validators;
   }
 
+  private UInt64 getFinalizedSlot(final BeaconStateHeze pre) {
+    return hezeMiscHelpers.computeStartSlotAtEpoch(pre.getFinalizedCheckpoint().getEpoch());
+  }
+
+  private record Consolidation(int source, int target) {}
+
   /**
-   * compute_builders: a registered builder takes its key from its registration; any other gets a
-   * key derived from its BLS key and is exited.
+   * process_consolidations: the pending consolidations in queue order, then the finalized
+   * registrations of non-exiting validators for another, in list order. Each valid one moves as
+   * much as fits below the target's sweep threshold.
    */
-  private SszList<Builder> computeBuilders(
-      final BeaconStateHeze pre, final UInt64 epoch, final Set<Bytes48> registeredBuilders) {
-    final Map<Bytes48, BuilderPqRegistration> registrations = getBuilderPqRegistrations(pre);
+  private void processConsolidations(
+      final BeaconStateHeze pre,
+      final UInt64 epoch,
+      final List<ValidatorPq> validators,
+      final List<UInt64> balances,
+      final boolean[] legacy) {
+    final List<Consolidation> consolidations = new ArrayList<>();
+    for (final PendingConsolidation consolidation : pre.getPendingConsolidations()) {
+      consolidations.add(
+          new Consolidation(consolidation.getSourceIndex(), consolidation.getTargetIndex()));
+    }
+    final UInt64 finalizedSlot = getFinalizedSlot(pre);
+    for (final ValidatorPqRegistration registration : pre.getValidatorPqRegistrations()) {
+      final int source = registration.getValidatorIndex().intValue();
+      if (registration.getSlot().isGreaterThan(finalizedSlot)
+          || registration.isSelfRegistration()
+          || !pre.getValidators().get(source).getExitEpoch().equals(FAR_FUTURE_EPOCH)) {
+        continue;
+      }
+      consolidations.add(new Consolidation(source, registration.getTargetIndex().intValue()));
+    }
+    if (consolidations.isEmpty()) {
+      return;
+    }
+
+    final Map<Integer, UInt64> lockedBalances = new HashMap<>();
+    for (final PendingPartialWithdrawal withdrawal : pre.getPendingPartialWithdrawals()) {
+      lockedBalances.merge(
+          withdrawal.getValidatorIndex().intValue(), withdrawal.getAmount(), UInt64::plus);
+    }
+    for (final Consolidation consolidation : consolidations) {
+      final int source = consolidation.source();
+      final int target = consolidation.target();
+      final ValidatorPq sourceValidator = validators.get(source);
+      final ValidatorPq targetValidator = validators.get(target);
+      // is_valid_consolidation
+      if (sourceValidator.getActivationEpoch().isGreaterThan(epoch)
+          || sourceValidator.isSlashed()
+          || !targetValidator.getExitEpoch().equals(FAR_FUTURE_EPOCH)
+          || legacy[target]) {
+        continue;
+      }
+      // apply_consolidation
+      final UInt64 targetCapacity =
+          targetValidator.getMaxEffectiveBalance().minusMinZero(balances.get(target));
+      final UInt64 unlockedBalance =
+          balances.get(source).minusMinZero(lockedBalances.getOrDefault(source, UInt64.ZERO));
+      final UInt64 amount = targetCapacity.min(unlockedBalance);
+      balances.set(source, balances.get(source).minusMinZero(amount));
+      balances.set(target, balances.get(target).plus(amount));
+    }
+  }
+
+  /**
+   * initiate_legacy_validator_exits: a legacy validator that is neither slashed nor withdrawable
+   * exits at the upgrade epoch at the latest and is withdrawable no earlier than
+   * UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY epochs later.
+   */
+  private void initiateLegacyValidatorExits(
+      final BeaconStateHeze pre,
+      final UInt64 epoch,
+      final List<ValidatorPq> validators,
+      final boolean[] legacy) {
+    final UInt64 withdrawableEpoch =
+        epoch.plus(config.getUnregisteredValidatorWithdrawabilityDelay());
+    for (int index = 0; index < validators.size(); index++) {
+      final Validator preValidator = pre.getValidators().get(index);
+      if (!legacy[index]
+          || preValidator.isSlashed()
+          || preValidator.getWithdrawableEpoch().isLessThan(epoch)) {
+        continue;
+      }
+      validators.set(
+          index,
+          validators
+              .get(index)
+              .withExitEpoch(preValidator.getExitEpoch().min(epoch))
+              .withWithdrawableEpoch(
+                  preValidator.getExitEpoch().equals(FAR_FUTURE_EPOCH)
+                      ? withdrawableEpoch
+                      : preValidator.getWithdrawableEpoch().max(withdrawableEpoch)));
+    }
+  }
+
+  /** process_effective_balance_updates of Izar, capped at the validator's maximum. */
+  private void processEffectiveBalanceUpdates(
+      final List<ValidatorPq> validators, final List<UInt64> balances) {
+    final UInt64 hysteresisIncrement =
+        config.getEffectiveBalanceIncrement().dividedBy(config.getHysteresisQuotient());
+    final UInt64 downwardThreshold =
+        hysteresisIncrement.times(config.getHysteresisDownwardMultiplier());
+    final UInt64 upwardThreshold =
+        hysteresisIncrement.times(config.getHysteresisUpwardMultiplier());
+    for (int index = 0; index < validators.size(); index++) {
+      final ValidatorPq validator = validators.get(index);
+      final UInt64 balance = balances.get(index);
+      final UInt64 effectiveBalance = validator.getEffectiveBalance();
+      if (balance.plus(downwardThreshold).isLessThan(effectiveBalance)
+          || effectiveBalance.plus(upwardThreshold).isLessThan(balance)) {
+        validators.set(
+            index,
+            validator.withEffectiveBalance(
+                balance
+                    .minus(balance.mod(config.getEffectiveBalanceIncrement()))
+                    .min(validator.getMaxEffectiveBalance())));
+      }
+    }
+  }
+
+  /**
+   * get_eligible_builder_pq_registrations: the PQ data of the registrations of builders that have
+   * not initiated an exit, by builder key.
+   */
+  private static Map<Bytes48, Bytes> getEligibleBuilderPqRegistrations(final BeaconStateHeze pre) {
+    final Set<Bytes48> notExitingBuilders = new HashSet<>();
+    for (final Builder builder : pre.getBuilders()) {
+      if (builder.getWithdrawableEpoch().equals(FAR_FUTURE_EPOCH)) {
+        notExitingBuilders.add(builder.getPublicKey().toBytesCompressed());
+      }
+    }
+    final Map<Bytes48, Bytes> registrations = new HashMap<>();
+    for (final BuilderPqRegistration registration : pre.getBuilderPqRegistrations()) {
+      final Bytes48 pubkey = registration.getBuilderPubkey().toBytesCompressed();
+      if (notExitingBuilders.contains(pubkey)) {
+        registrations.put(pubkey, registration.getPqData());
+      }
+    }
+    return registrations;
+  }
+
+  /**
+   * upgrade_builders_to_izar: a registered builder takes its key from its registration; any other
+   * gets a key derived from its BLS key and is exited.
+   */
+  private SszList<Builder> upgradeBuilders(
+      final BeaconStateHeze pre, final UInt64 epoch, final Map<Bytes48, Bytes> registrations) {
     final List<Builder> builders = new ArrayList<>(pre.getBuilders().size());
     for (final Builder builder : pre.getBuilders()) {
       final Bytes48 pubkey = builder.getPublicKey().toBytesCompressed();
-      final boolean registered = registeredBuilders.contains(pubkey);
+      final Bytes pqData = registrations.get(pubkey);
       builders.add(
           new BuilderPq(
-              registered
-                  ? XmssPublicKey.fromBytes(registrations.get(pubkey).getPqData())
+              pqData != null
+                  ? XmssPublicKey.fromBytes(pqData)
                   : MiscHelpersPq.computeLegacyXmssPubkey(pubkey),
               builder.getVersion(),
               builder.getExecutionAddress(),
               builder.getBalance(),
               builder.getDepositEpoch(),
-              registered
+              pqData != null
                   ? builder.getWithdrawableEpoch()
                   : builder.getWithdrawableEpoch().min(epoch)));
     }
@@ -445,11 +421,11 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
   }
 
   /**
-   * compute_pending_deposits: a deposit for an existing validator names its XMSS key, one naming a
+   * process_legacy_deposits: a deposit for an existing validator names its XMSS key, one naming a
    * new legacy key is kept, and one naming an XMSS key is removed.
    */
-  private SszList<PendingDeposit> computePendingDeposits(
-      final BeaconStateHeze pre, final List<Validator> validators) {
+  private SszList<PendingDeposit> processLegacyDeposits(
+      final BeaconStateHeze pre, final List<ValidatorPq> validators) {
     final Map<Bytes48, Integer> validatorIndices = new HashMap<>();
     final SszList<Validator> preValidators = pre.getValidators();
     for (int index = preValidators.size() - 1; index >= 0; index--) {

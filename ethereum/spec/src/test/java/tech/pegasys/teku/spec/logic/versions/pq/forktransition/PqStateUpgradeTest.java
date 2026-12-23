@@ -41,7 +41,10 @@ import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.MutableBeaconStateHeze;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
+import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingConsolidation;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
+import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingPartialWithdrawal;
+import tech.pegasys.teku.spec.datastructures.state.versions.gloas.BuilderGloas;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 import tech.pegasys.teku.spec.datastructures.type.SszSignature;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
@@ -167,6 +170,161 @@ class PqStateUpgradeTest {
             newLegacyKey);
   }
 
+  @Test
+  void pendingConsolidationsComeFirstAndNoneSurvives() {
+    final BeaconStatePq post =
+        upgrade(
+            state -> {
+              register(state, 0, 0, 40, UInt64.ZERO);
+              // Registrations of 1 for 0 and of 2 for 3, an unregistered target
+              register(state, 1, 0, 0, UInt64.ZERO);
+              register(state, 2, 3, 0, UInt64.ZERO);
+              for (int index = 4; index < VALIDATOR_COUNT; index++) {
+                register(state, index, index, 0, UInt64.ZERO);
+              }
+              state
+                  .getPendingConsolidations()
+                  .appendAll(List.of(pendingConsolidation(4, 0), pendingConsolidation(5, 6)));
+            });
+
+    // 4's pending consolidation fills the 8 ETH below 0's threshold before 1's registration
+    assertThat(post.getBalances().getElement(0)).isEqualTo(ETH.times(40));
+    assertThat(post.getBalances().getElement(4)).isEqualTo(ETH.times(24));
+    assertThat(post.getBalances().getElement(1)).isEqualTo(ETH.times(32));
+    // 6 has the maximum threshold, so all of 5's balance fits
+    assertThat(post.getBalances().getElement(5)).isEqualTo(UInt64.ZERO);
+    assertThat(post.getBalances().getElement(6)).isEqualTo(ETH.times(64));
+    // A legacy target takes nothing
+    assertThat(post.getBalances().getElement(2)).isEqualTo(ETH.times(32));
+    assertThat(post.getPendingConsolidations()).isEmpty();
+    // A consolidation raises no threshold
+    assertThat(post.getValidators().get(0).getMaxEffectiveBalance()).isEqualTo(ETH.times(40));
+  }
+
+  @Test
+  void consolidationLeavesPendingWithdrawalsWithTheSource() {
+    final BeaconStatePq post =
+        upgrade(
+            state -> {
+              register(state, 0, 0, 64, UInt64.ZERO);
+              register(state, 1, 0, 0, UInt64.ZERO);
+              for (int index = 2; index < VALIDATOR_COUNT; index++) {
+                register(state, index, index, 0, UInt64.ZERO);
+              }
+              state.getPendingPartialWithdrawals().append(pendingPartialWithdrawal(1, 5));
+            });
+
+    assertThat(post.getBalances().getElement(0)).isEqualTo(ETH.times(59));
+    assertThat(post.getBalances().getElement(1)).isEqualTo(ETH.times(5));
+    // 1 is legacy, so its pending withdrawal goes
+    assertThat(post.getPendingPartialWithdrawals()).isEmpty();
+  }
+
+  @Test
+  void registrationOfAnExitingSourceOrForAnExitingTargetIsNoConsolidation() {
+    final BeaconStatePq post =
+        upgrade(
+            state -> {
+              register(state, 0, 0, 64, UInt64.ZERO);
+              register(state, 1, 0, 0, UInt64.ZERO);
+              register(state, 2, 2, 64, UInt64.ZERO);
+              register(state, 3, 2, 0, UInt64.ZERO);
+              for (int index = 4; index < VALIDATOR_COUNT; index++) {
+                register(state, index, index, 0, UInt64.ZERO);
+              }
+              exit(state, 1, UInt64.valueOf(10));
+              exit(state, 2, UInt64.valueOf(10));
+            });
+
+    assertThat(post.getBalances().getElement(0)).isEqualTo(ETH.times(32));
+    assertThat(post.getBalances().getElement(1)).isEqualTo(ETH.times(32));
+    assertThat(post.getBalances().getElement(2)).isEqualTo(ETH.times(32));
+    assertThat(post.getBalances().getElement(3)).isEqualTo(ETH.times(32));
+    // 2 keeps its registration while exiting
+    assertThat(post.getValidators().get(2).getXmssPublicKey()).isEqualTo(xmssPubkey(2));
+    assertThat(post.getValidators().get(2).getExitEpoch()).isEqualTo(UInt64.valueOf(10));
+  }
+
+  @Test
+  void legacyExitsComeForwardAndKeepALaterWithdrawableEpoch() {
+    final UInt64 delayedWithdrawableEpoch =
+        IZAR_EPOCH.plus(config.getUnregisteredValidatorWithdrawabilityDelay());
+    final BeaconStatePq post =
+        upgrade(
+            state -> {
+              for (int index = 5; index < VALIDATOR_COUNT; index++) {
+                register(state, index, index, 0, UInt64.ZERO);
+              }
+              exit(state, 0, UInt64.valueOf(10));
+              exit(state, 1, IZAR_EPOCH);
+              exit(state, 4, UInt64.ZERO);
+              state
+                  .getValidators()
+                  .update(4, validator -> validator.withWithdrawableEpoch(UInt64.ONE));
+              state
+                  .getValidators()
+                  .update(
+                      1,
+                      validator ->
+                          validator.withWithdrawableEpoch(delayedWithdrawableEpoch.plus(5)));
+              state.getValidators().update(2, validator -> validator.withSlashed(true));
+            });
+
+    assertThat(post.getValidators().get(0).getExitEpoch()).isEqualTo(IZAR_EPOCH);
+    assertThat(post.getValidators().get(0).getWithdrawableEpoch())
+        .isEqualTo(delayedWithdrawableEpoch);
+    assertThat(post.getValidators().get(1).getExitEpoch()).isEqualTo(IZAR_EPOCH);
+    assertThat(post.getValidators().get(1).getWithdrawableEpoch())
+        .isEqualTo(delayedWithdrawableEpoch.plus(5));
+    assertThat(post.getValidators().get(2).getExitEpoch()).isEqualTo(FAR_FUTURE_EPOCH);
+    assertThat(post.getValidators().get(3).getExitEpoch()).isEqualTo(IZAR_EPOCH);
+    assertThat(post.getValidators().get(3).getWithdrawableEpoch())
+        .isEqualTo(delayedWithdrawableEpoch);
+    // Already withdrawable
+    assertThat(post.getValidators().get(4).getExitEpoch()).isEqualTo(UInt64.ZERO);
+    assertThat(post.getValidators().get(4).getWithdrawableEpoch()).isEqualTo(UInt64.ONE);
+  }
+
+  @Test
+  void onlyBuildersNotExitingKeepTheirRegistration() {
+    final BeaconStatePq post =
+        upgrade(
+            state -> {
+              for (int index = 0; index < VALIDATOR_COUNT; index++) {
+                register(state, index, index, 0, UInt64.ZERO);
+              }
+              for (int index = 0; index < 3; index++) {
+                state
+                    .getBuilders()
+                    .append(
+                        new BuilderGloas(
+                            KEYS.get(index).getPublicKey(),
+                            0,
+                            executionAddress(index),
+                            ETH,
+                            UInt64.ZERO,
+                            index == 1 ? UInt64.valueOf(10) : FAR_FUTURE_EPOCH));
+                // Written after the finalized slot, which builder registrations ignore
+                state
+                    .getBuilderPqRegistrations()
+                    .append(
+                        hezeSchemas
+                            .getBuilderPqRegistrationSchema()
+                            .create(
+                                KEYS.get(index).getPublicKey(),
+                                pqData(index).slice(0, 40),
+                                UInt64.ONE));
+              }
+            });
+
+    assertThat(post.getBuilders().get(0).getXmssPublicKey()).isEqualTo(xmssPubkey(0));
+    assertThat(post.getBuilders().get(0).getWithdrawableEpoch()).isEqualTo(FAR_FUTURE_EPOCH);
+    assertThat(post.getBuilders().get(1).getXmssPublicKey())
+        .isEqualTo(
+            MiscHelpersPq.computeLegacyXmssPubkey(KEYS.get(1).getPublicKey().toBytesCompressed()));
+    assertThat(post.getBuilders().get(1).getWithdrawableEpoch()).isEqualTo(IZAR_EPOCH);
+  }
+
   private BeaconStatePq upgrade(final Consumer<MutableBeaconStateHeze> preUpgrade) {
     final GenesisStateBuilder genesis = new GenesisStateBuilder().spec(spec).signDeposits(true);
     for (int index = 0; index < VALIDATOR_COUNT; index++) {
@@ -205,6 +363,33 @@ class PqStateUpgradeTest {
                     UInt64.valueOf(target),
                     sweepThreshold,
                     slot));
+  }
+
+  private void exit(final MutableBeaconStateHeze state, final int index, final UInt64 exitEpoch) {
+    state
+        .getValidators()
+        .update(
+            index,
+            validator ->
+                validator
+                    .withExitEpoch(exitEpoch)
+                    .withWithdrawableEpoch(
+                        exitEpoch.plus(config.getMinValidatorWithdrawabilityDelay())));
+  }
+
+  private PendingConsolidation pendingConsolidation(final int source, final int target) {
+    return hezeSchemas
+        .getPendingConsolidationSchema()
+        .create(SszUInt64.of(UInt64.valueOf(source)), SszUInt64.of(UInt64.valueOf(target)));
+  }
+
+  private PendingPartialWithdrawal pendingPartialWithdrawal(final int index, final int eth) {
+    return hezeSchemas
+        .getPendingPartialWithdrawalSchema()
+        .create(
+            SszUInt64.of(UInt64.valueOf(index)),
+            SszUInt64.of(ETH.times(eth)),
+            SszUInt64.of(UInt64.valueOf(100)));
   }
 
   private PendingDeposit pendingDeposit(final Bytes48 pubkey) {
