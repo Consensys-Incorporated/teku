@@ -957,13 +957,14 @@ public class CombinedChainDataClient {
                 optionalBlocks.stream()
                     .flatMap(Optional::stream)
                     .map(
-                        block ->
-                            toBlockAndMetaData(
-                                block,
-                                chainHead,
-                                isCanonicalBlockCalculated(
-                                    block.getSlot(), block.getRoot(), chainHead.getRoot()),
-                                isFinalized(block.getSlot())))
+                        block -> {
+                          final UInt64 slot = block.getSlot();
+                          final boolean canonical =
+                              isCanonicalBlockCalculated(
+                                  slot, block.getRoot(), chainHead.getRoot());
+                          return toBlockAndMetaData(
+                              block, chainHead, canonical, canonical && isFinalized(slot));
+                        })
                     .toList());
   }
 

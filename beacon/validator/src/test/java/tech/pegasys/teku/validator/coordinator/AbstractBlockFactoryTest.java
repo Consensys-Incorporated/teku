@@ -316,8 +316,11 @@ public abstract class AbstractBlockFactoryTest {
     assertThat(block).isNotNull();
     assertThat(block.getSlot()).isEqualTo(newSlot);
     assertThat(block.getBody().getRandaoReveal()).isEqualTo(randaoReveal);
-    assertThat(block.getBody().getEth1Data()).isEqualTo(ETH1_DATA);
-    assertThat(block.getBody().getDeposits()).isEqualTo(deposits);
+    // Heze removes eth1_data and deposits (EIP-8015)
+    if (milestone.isLessThan(SpecMilestone.HEZE)) {
+      assertThat(block.getBody().getEth1Data()).isEqualTo(ETH1_DATA);
+      assertThat(block.getBody().getDeposits()).isEqualTo(deposits);
+    }
     assertThat(block.getBody().getAttestations()).isEqualTo(attestations);
     assertThat(block.getBody().getAttesterSlashings()).isEqualTo(attesterSlashings);
     assertThat(block.getBody().getProposerSlashings()).isEqualTo(proposerSlashings);

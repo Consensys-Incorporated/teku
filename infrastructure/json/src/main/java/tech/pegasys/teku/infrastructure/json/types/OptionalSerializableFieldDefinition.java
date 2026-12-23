@@ -24,7 +24,7 @@ class OptionalSerializableFieldDefinition<TObject, TField>
     implements SerializableFieldDefinition<TObject> {
   private final String name;
   private final Function<TObject, Optional<TField>> getter;
-  private final SerializableTypeDefinition<TField> type;
+  protected final SerializableTypeDefinition<TField> type;
 
   OptionalSerializableFieldDefinition(
       final String name,

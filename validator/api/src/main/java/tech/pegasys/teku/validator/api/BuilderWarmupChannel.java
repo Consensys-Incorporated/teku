@@ -11,15 +11,13 @@
  * specific language governing permissions and limitations under the License.
  */
 
-package tech.pegasys.teku.spec.datastructures.execution.versions.heze;
+package tech.pegasys.teku.validator.api;
 
-import tech.pegasys.teku.spec.SpecMilestone;
-import tech.pegasys.teku.spec.propertytest.suppliers.DataStructureUtilSupplier;
-import tech.pegasys.teku.spec.util.DataStructureUtil;
+import java.util.List;
+import tech.pegasys.teku.infrastructure.events.VoidReturningChannelInterface;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
-public class InclusionListSupplier extends DataStructureUtilSupplier<InclusionList> {
-
-  public InclusionListSupplier() {
-    super(DataStructureUtil::randomInclusionList, SpecMilestone.HEZE);
-  }
+/** Publishes future Gloas builder endpoints so the beacon node can warm their connections. */
+public interface BuilderWarmupChannel extends VoidReturningChannelInterface {
+  void onBuilderWarmup(UInt64 slot, List<String> builderUrls);
 }
