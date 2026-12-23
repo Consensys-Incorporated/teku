@@ -57,7 +57,6 @@ import tech.pegasys.teku.spec.logic.versions.gloas.withdrawals.WithdrawalsHelper
 import tech.pegasys.teku.spec.logic.versions.heze.block.BlockProcessorHeze;
 import tech.pegasys.teku.spec.logic.versions.heze.execution.ExecutionRequestsProcessorHeze;
 import tech.pegasys.teku.spec.logic.versions.heze.forktransition.HezeStateUpgrade;
-import tech.pegasys.teku.spec.logic.versions.heze.helpers.BeaconStateMutatorsHeze;
 import tech.pegasys.teku.spec.logic.versions.heze.statetransition.epoch.EpochProcessorHeze;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 
@@ -138,8 +137,8 @@ public class SpecLogicHeze extends AbstractSpecLogic {
         new MiscHelpersGloas(config, predicates, schemaDefinitions);
     final BeaconStateAccessorsGloas beaconStateAccessors =
         new BeaconStateAccessorsGloas(config, schemaDefinitions, predicates, miscHelpers);
-    final BeaconStateMutatorsHeze beaconStateMutators =
-        new BeaconStateMutatorsHeze(config, miscHelpers, beaconStateAccessors, schemaDefinitions);
+    final BeaconStateMutatorsGloas beaconStateMutators =
+        new BeaconStateMutatorsGloas(config, miscHelpers, beaconStateAccessors, schemaDefinitions);
 
     // Operation validation
     final OperationSignatureVerifierGloas operationSignatureVerifier =

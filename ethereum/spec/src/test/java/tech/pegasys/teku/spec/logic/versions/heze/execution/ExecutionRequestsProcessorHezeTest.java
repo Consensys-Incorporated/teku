@@ -14,11 +14,6 @@
 package tech.pegasys.teku.spec.logic.versions.heze.execution;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.verify;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 
 import java.util.Arrays;
@@ -30,7 +25,6 @@ import org.junit.jupiter.api.Test;
 import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.bytes.Bytes20;
-import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -40,7 +34,6 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRe
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.BeaconStateHeze;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.MutableBeaconStateHeze;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
@@ -195,7 +188,7 @@ class ExecutionRequestsProcessorHezeTest {
   }
 
   @Test
-  void builderExitReleasesKeyBeforeRegistrationRequests() {
+  void builderExitKeepsRegistrationAndItsKey() {
     processBuilder(builderRequest(0, repeat40(0x22)));
     state =
         BeaconStateHeze.required(
@@ -232,13 +225,15 @@ class ExecutionRequestsProcessorHezeTest {
             .builderPqRegistrations(
                 () -> List.of(builderRequest(0, repeat40(0x33)), builderRequest(1, repeat40(0x22))))
             .build();
+    final List<BuilderPqRegistration> registrations = state.getBuilderPqRegistrations().asList();
+    assertThat(registrations).hasSize(1);
+    assertThat(registrations.getFirst().getBuilderPubkey()).isEqualTo(builderPubkey(0));
     applyParentRequests(requests);
-    assertThat(state.getBuilderPqRegistrations().asList())
-        .containsExactly(builderRegistration(builderPubkey(1), repeat40(0x22)));
+    assertThat(state.getBuilderPqRegistrations().asList()).isEqualTo(registrations);
   }
 
   @Test
-  void consolidationRemovesOnlyTheSourcesRegistration() {
+  void consolidationKeepsRegistrations() {
     prepareConsolidation();
     processValidator(validatorRequest(0, repeat(0x22, 80)));
     processValidator(validatorRequest(1, repeat(0x33, 80)));
@@ -248,7 +243,8 @@ class ExecutionRequestsProcessorHezeTest {
     assertThat(state.getValidators().get(0).getExitEpoch()).isNotEqualTo(FAR_FUTURE_EPOCH);
     assertThat(state.getPendingConsolidations()).hasSize(1);
     assertThat(state.getValidatorPqRegistrations().asList())
-        .containsExactly(validatorRegistration(1, repeat(0x33, 80)));
+        .containsExactly(
+            validatorRegistration(0, repeat(0x22, 80)), validatorRegistration(1, repeat(0x33, 80)));
   }
 
   @Test
@@ -269,7 +265,7 @@ class ExecutionRequestsProcessorHezeTest {
   }
 
   @Test
-  void consolidationReleasesKeyBeforeRegistrationRequests() {
+  void consolidationKeepsSourceKeyRegistered() {
     prepareConsolidation();
     processValidator(validatorRequest(0, repeat(0x22, 80)));
     processValidator(validatorRequest(1, repeat(0x33, 80)));
@@ -287,10 +283,11 @@ class ExecutionRequestsProcessorHezeTest {
 
     applyParentRequests(requests);
 
+    // The exiting source cannot register again, and its key stays taken.
     assertThat(state.getPendingConsolidations()).hasSize(1);
     assertThat(state.getValidatorPqRegistrations().asList())
         .containsExactly(
-            validatorRegistration(1, repeat(0x33, 80)), validatorRegistration(2, repeat(0x22, 80)));
+            validatorRegistration(0, repeat(0x22, 80)), validatorRegistration(1, repeat(0x33, 80)));
   }
 
   private void prepareConsolidation() {
@@ -737,72 +734,7 @@ class ExecutionRequestsProcessorHezeTest {
   }
 
   @Test
-  void validator_updatesCachedPositionsAfterAppendAndOverwrite() {
-    setCompoundingWithdrawalAddress(0, ADDRESS_11);
-    setCompoundingWithdrawalAddress(1, ADDRESS_44);
-    processValidator(validatorRequest(0, repeat(0x22, 80)));
-    final BeaconStateHeze original = state;
-    processValidator(validatorRequest(0, repeat(0x33, 80)));
-    processValidator(validatorRequest(1, repeat(0x44, 80)));
-
-    final BeaconStateHeze current = spy(state);
-    final SszList<ValidatorPqRegistration> registrations = spy(state.getValidatorPqRegistrations());
-    doReturn(registrations).when(current).getValidatorPqRegistrations();
-    assertThat(
-            BeaconStateCache.getTransitionCaches(state)
-                .getValidatorPqRegistrationPositionCache()
-                .getPosition(current, UInt64.ZERO))
-        .contains(0);
-    assertThat(
-            BeaconStateCache.getTransitionCaches(state)
-                .getValidatorPqRegistrationPositionCache()
-                .getPosition(current, UInt64.ONE))
-        .contains(1);
-    verify(registrations, never()).get(anyInt());
-    assertThat(
-            BeaconStateCache.getTransitionCaches(original)
-                .getValidatorPqRegistrationPositionCache()
-                .getPosition(original, UInt64.ONE))
-        .isEmpty();
-    assertThat(state.getValidatorPqRegistrations().asList())
-        .containsExactly(
-            validatorRegistration(0, repeat(0x33, 80)), validatorRegistration(1, repeat(0x44, 80)));
-  }
-
-  @Test
-  void builder_updatesCachedPositionsAfterAppendAndOverwrite() {
-    processBuilder(builderRequest(0, repeat40(0x22)));
-    final BeaconStateHeze original = state;
-    processBuilder(builderRequest(0, repeat40(0x33)));
-    processBuilder(builderRequest(1, repeat40(0x44)));
-
-    final BeaconStateHeze current = spy(state);
-    final SszList<BuilderPqRegistration> registrations = spy(state.getBuilderPqRegistrations());
-    doReturn(registrations).when(current).getBuilderPqRegistrations();
-    assertThat(
-            BeaconStateCache.getTransitionCaches(state)
-                .getBuilderPqRegistrationPositionCache()
-                .getPosition(current, builderPubkey(0)))
-        .contains(0);
-    assertThat(
-            BeaconStateCache.getTransitionCaches(state)
-                .getBuilderPqRegistrationPositionCache()
-                .getPosition(current, builderPubkey(1)))
-        .contains(1);
-    verify(registrations, never()).get(anyInt());
-    assertThat(
-            BeaconStateCache.getTransitionCaches(original)
-                .getBuilderPqRegistrationPositionCache()
-                .getPosition(original, builderPubkey(1)))
-        .isEmpty();
-    assertThat(state.getBuilderPqRegistrations().asList())
-        .containsExactly(
-            builderRegistration(builderPubkey(0), repeat40(0x33)),
-            builderRegistration(builderPubkey(1), repeat40(0x44)));
-  }
-
-  @Test
-  void validator_removeFirstFromThreeUsesSwapWithLast() {
+  void validator_exitKeepsRegistrations() {
     setCompoundingWithdrawalAddress(0, ADDRESS_11);
     setCompoundingWithdrawalAddress(1, ADDRESS_44);
     setCompoundingWithdrawalAddress(2, ADDRESS_11);
@@ -823,9 +755,33 @@ class ExecutionRequestsProcessorHezeTest {
                                 .beaconStateMutators()
                                 .createValidatorExitContextSupplier(s))));
 
+    assertThat(state.getValidators().get(0).getExitEpoch()).isNotEqualTo(FAR_FUTURE_EPOCH);
     assertThat(state.getValidatorPqRegistrations().asList())
         .containsExactly(
-            validatorRegistration(2, repeat(0x44, 80)), validatorRegistration(1, repeat(0x33, 80)));
+            validatorRegistration(0, repeat(0x22, 80)),
+            validatorRegistration(1, repeat(0x33, 80)),
+            validatorRegistration(2, repeat(0x44, 80)));
+  }
+
+  @Test
+  void validator_consolidationToExitingTargetIgnored() {
+    setCompoundingWithdrawalAddress(0, ADDRESS_11);
+    setCompoundingWithdrawalAddress(1, ADDRESS_44);
+    state =
+        BeaconStateHeze.required(
+            state.updated(
+                s -> s.getValidators().update(1, v -> v.withActivationEpoch(UInt64.ZERO))));
+    processValidator(validatorRequest(1, repeat(0x33, 80)));
+    state =
+        BeaconStateHeze.required(
+            state.updated(
+                s -> s.getValidators().update(1, v -> v.withExitEpoch(UInt64.valueOf(1000)))));
+
+    assertIgnored(
+        () ->
+            processValidator(
+                validatorRequest(
+                    0, Bytes.concatenate(Bytes32.ZERO, validatorPubkey(1).toBytesCompressed()))));
   }
 
   // ---- helpers ----

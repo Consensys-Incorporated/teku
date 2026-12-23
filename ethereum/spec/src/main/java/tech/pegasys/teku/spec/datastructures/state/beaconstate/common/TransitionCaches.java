@@ -25,9 +25,6 @@ import tech.pegasys.teku.infrastructure.collections.cache.Cache;
 import tech.pegasys.teku.infrastructure.collections.cache.LRUCache;
 import tech.pegasys.teku.infrastructure.collections.cache.NoOpCache;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.BeaconStateHeze;
-import tech.pegasys.teku.spec.datastructures.state.versions.heze.BuilderPqRegistration;
-import tech.pegasys.teku.spec.datastructures.state.versions.heze.ValidatorPqRegistration;
 import tech.pegasys.teku.spec.datastructures.util.SyncSubcommitteeAssignments;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.status.ProgressiveTotalBalancesUpdates;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.status.TotalBalances;
@@ -64,21 +61,10 @@ public class TransitionCaches {
           ProgressiveTotalBalancesUpdates.NOOP,
           NoOpCache.getNoOpCache(),
           BuilderIndexCache.NO_OP_INSTANCE,
-          XmssValidatorIndexCache.NO_OP_INSTANCE,
-          PqRegistrationPositionCache.createNoOp(
-              state -> BeaconStateHeze.required(state).getValidatorPqRegistrations(),
-              ValidatorPqRegistration::getValidatorIndex),
-          PqRegistrationPositionCache.createNoOp(
-              state -> BeaconStateHeze.required(state).getBuilderPqRegistrations(),
-              BuilderPqRegistration::getBuilderPubkey)) {
+          XmssValidatorIndexCache.NO_OP_INSTANCE) {
 
         @Override
         public TransitionCaches copy() {
-          return this;
-        }
-
-        @Override
-        public TransitionCaches copyForStateSnapshot() {
           return this;
         }
 
@@ -113,10 +99,6 @@ public class TransitionCaches {
   private final Cache<UInt64, BLSPublicKey> buildersPubKeys;
   private final BuilderIndexCache builderIndexCache;
   private final XmssValidatorIndexCache xmssValidatorIndexCache;
-  private final PqRegistrationPositionCache<UInt64, ValidatorPqRegistration>
-      validatorPqRegistrationPositionCache;
-  private final PqRegistrationPositionCache<BLSPublicKey, BuilderPqRegistration>
-      builderPqRegistrationPositionCache;
 
   private final Cache<UInt64, Map<UInt64, SyncSubcommitteeAssignments>> syncCommitteeCache;
 
@@ -141,14 +123,6 @@ public class TransitionCaches {
     buildersPubKeys = LRUCache.create(Integer.MAX_VALUE - 1);
     builderIndexCache = new BuilderIndexCache();
     xmssValidatorIndexCache = new XmssValidatorIndexCache();
-    validatorPqRegistrationPositionCache =
-        new PqRegistrationPositionCache<>(
-            state -> BeaconStateHeze.required(state).getValidatorPqRegistrations(),
-            ValidatorPqRegistration::getValidatorIndex);
-    builderPqRegistrationPositionCache =
-        new PqRegistrationPositionCache<>(
-            state -> BeaconStateHeze.required(state).getBuilderPqRegistrations(),
-            BuilderPqRegistration::getBuilderPubkey);
   }
 
   private TransitionCaches(
@@ -168,11 +142,7 @@ public class TransitionCaches {
       final ProgressiveTotalBalancesUpdates progressiveTotalBalances,
       final Cache<UInt64, BLSPublicKey> buildersPubKeys,
       final BuilderIndexCache builderIndexCache,
-      final XmssValidatorIndexCache xmssValidatorIndexCache,
-      final PqRegistrationPositionCache<UInt64, ValidatorPqRegistration>
-          validatorPqRegistrationPositionCache,
-      final PqRegistrationPositionCache<BLSPublicKey, BuilderPqRegistration>
-          builderPqRegistrationPositionCache) {
+      final XmssValidatorIndexCache xmssValidatorIndexCache) {
     this.activeValidators = activeValidators;
     this.beaconProposerIndex = beaconProposerIndex;
     this.beaconCommittee = beaconCommittee;
@@ -190,8 +160,6 @@ public class TransitionCaches {
     this.buildersPubKeys = buildersPubKeys;
     this.builderIndexCache = builderIndexCache;
     this.xmssValidatorIndexCache = xmssValidatorIndexCache;
-    this.validatorPqRegistrationPositionCache = validatorPqRegistrationPositionCache;
-    this.builderPqRegistrationPositionCache = builderPqRegistrationPositionCache;
   }
 
   public void setLatestTotalBalances(final TotalBalances totalBalances) {
@@ -301,45 +269,6 @@ public class TransitionCaches {
     return builderIndexCache;
   }
 
-  /** (validator index) -> (PQ registration position) cache */
-  public PqRegistrationPositionCache<UInt64, ValidatorPqRegistration>
-      getValidatorPqRegistrationPositionCache() {
-    return validatorPqRegistrationPositionCache;
-  }
-
-  /** (builder pub key) -> (PQ registration position) cache */
-  public PqRegistrationPositionCache<BLSPublicKey, BuilderPqRegistration>
-      getBuilderPqRegistrationPositionCache() {
-    return builderPqRegistrationPositionCache;
-  }
-
-  /** Shares existing transition caches while isolating the mutable PQ position-cache holders. */
-  public TransitionCaches copyForStateSnapshot() {
-    final TransitionCaches snapshot =
-        new TransitionCaches(
-            activeValidators,
-            beaconProposerIndex,
-            beaconCommittee,
-            beaconCommitteesSize,
-            attestersTotalBalance,
-            totalActiveBalance,
-            totalActiveUnslashedBalance,
-            validatorsPubKeys,
-            validatorIndexCache,
-            committeeShuffle,
-            effectiveBalances,
-            syncCommitteeCache,
-            baseRewardPerIncrement,
-            progressiveTotalBalances,
-            buildersPubKeys,
-            builderIndexCache,
-            xmssValidatorIndexCache,
-            validatorPqRegistrationPositionCache.copy(),
-            builderPqRegistrationPositionCache.copy());
-    snapshot.latestTotalBalances = latestTotalBalances;
-    return snapshot;
-  }
-
   /**
    * Makes a copy which contains all the data in this instance. Modifications to the returned caches
    * don't affect caches from this instance, except for the validator pubkey and index caches, which
@@ -381,9 +310,6 @@ public class TransitionCaches {
         buildersPubKeys.copy(),
         builderIndexCache.copy(),
         // Like validatorIndexCache: a validator's index never changes
-        xmssValidatorIndexCache,
-        // Position maps are immutable, so copies can share them but not cache invalidations.
-        validatorPqRegistrationPositionCache.copy(),
-        builderPqRegistrationPositionCache.copy());
+        xmssValidatorIndexCache);
   }
 }

@@ -33,7 +33,6 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRe
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequestSchema;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.MutableBeaconStateHeze;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
@@ -41,10 +40,10 @@ import tech.pegasys.teku.spec.datastructures.state.versions.heze.BuilderPqRegist
 import tech.pegasys.teku.spec.datastructures.state.versions.heze.ValidatorPqRegistration;
 import tech.pegasys.teku.spec.logic.versions.gloas.execution.ExecutionRequestsProcessorGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateAccessorsGloas;
+import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateMutatorsGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.MiscHelpersGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.ValidatorsUtilGloas;
-import tech.pegasys.teku.spec.logic.versions.heze.helpers.BeaconStateMutatorsHeze;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 
 /**
@@ -64,7 +63,6 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
   private final SchemaDefinitionsHeze schemaDefinitionsHeze;
   private final BeaconStateAccessorsGloas beaconStateAccessorsHeze;
   private final PredicatesGloas predicatesHeze;
-  private final BeaconStateMutatorsHeze beaconStateMutatorsHeze;
 
   public ExecutionRequestsProcessorHeze(
       final SchemaDefinitionsHeze schemaDefinitions,
@@ -72,7 +70,7 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
       final SpecConfigHeze specConfig,
       final PredicatesGloas predicates,
       final ValidatorsUtilGloas validatorsUtil,
-      final BeaconStateMutatorsHeze beaconStateMutators,
+      final BeaconStateMutatorsGloas beaconStateMutators,
       final BeaconStateAccessorsGloas beaconStateAccessors) {
     super(
         schemaDefinitions,
@@ -85,13 +83,6 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
     this.schemaDefinitionsHeze = schemaDefinitions;
     this.beaconStateAccessorsHeze = beaconStateAccessors;
     this.predicatesHeze = predicates;
-    this.beaconStateMutatorsHeze = beaconStateMutators;
-  }
-
-  @Override
-  protected void onValidatorConsolidationInitiated(
-      final MutableBeaconState state, final int sourceIndex) {
-    beaconStateMutatorsHeze.removeValidatorPqRegistration(state, UInt64.valueOf(sourceIndex));
   }
 
   // process_validator_pq_registration_request
@@ -163,6 +154,9 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
             target, beaconStateAccessorsHeze.getCurrentEpoch(state))) {
           continue;
         }
+        if (!target.getExitEpoch().equals(FAR_FUTURE_EPOCH)) {
+          continue;
+        }
         final Integer targetPosition = registrationPositionByValidator.get(targetIndex);
         if (targetPosition == null || !registrations.get(targetPosition).isSelfRegistration()) {
           continue;
@@ -204,9 +198,6 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
         registeredXmssPubkeys.put(xmssPubkey(registrationPqData), validatorIndex);
       }
     }
-    BeaconStateCache.getTransitionCaches(state)
-        .getValidatorPqRegistrationPositionCache()
-        .setPositions(registrationPositionByValidator);
   }
 
   // process_builder_pq_registration_request
@@ -273,9 +264,6 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
       }
       registeredXmssPubkeys.add(xmssPubkey);
     }
-    BeaconStateCache.getTransitionCaches(state)
-        .getBuilderPqRegistrationPositionCache()
-        .setPositions(registrationPositionByBuilder);
   }
 
   private static Bytes xmssPubkey(final Bytes pqData) {
