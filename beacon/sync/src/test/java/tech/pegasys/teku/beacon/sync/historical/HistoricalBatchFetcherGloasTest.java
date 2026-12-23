@@ -72,12 +72,14 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionP
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionPayloadHeaderGloas;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.signatures.LocalSigner;
 import tech.pegasys.teku.spec.signatures.Signer;
+import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.statetransition.blobs.BlobSidecarManager;
 import tech.pegasys.teku.storage.api.StorageQueryChannel;
 import tech.pegasys.teku.storage.api.StorageUpdateChannel;
@@ -334,21 +336,28 @@ public class HistoricalBatchFetcherGloasTest {
         spec.getValidatorPubKey(
                 bestStateWithBuilder, blockWithBuilder.getMessage().getProposerIndex())
             .orElseThrow();
-    assertThat(captured.publicKeys())
-        .containsExactlyInAnyOrder(List.of(proposerPubKey), List.of(builderKeyPair.getPublicKey()));
-    assertThat(captured.signatures())
-        .containsExactlyInAnyOrder(blockWithBuilder.getSignature(), signedEnvelope.getSignature());
-
     final SchemaDefinitionsGloas schemaDefinitions =
         SchemaDefinitionsGloas.required(
             spec.atSlot(blockWithBuilder.getSlot()).getSchemaDefinitions());
+    final SignedBlindedExecutionPayloadEnvelope blindedEnvelope =
+        signedEnvelope.blind(schemaDefinitions);
+    final Bytes expectedSigningRoot =
+        new SigningRootUtil(spec)
+            .signingRootForSignExecutionPayloadEnvelope(
+                blindedEnvelope.getMessage(), bestStateWithBuilder.getForkInfo());
+
+    assertThat(captured.publicKeys())
+        .containsExactlyInAnyOrder(List.of(proposerPubKey), List.of(builderKeyPair.getPublicKey()));
+    assertThat(captured.signingRoots()).contains(expectedSigningRoot);
+    assertThat(captured.signatures())
+        .containsExactlyInAnyOrder(blockWithBuilder.getSignature(), signedEnvelope.getSignature());
+
     verify(storageUpdateChannel)
         .onFinalizedBlocks(
             blockCaptor.capture(), any(), blindedExecutionPayloadsCaptor.capture(), any());
     assertThat(blockCaptor.getValue()).containsExactly(blockWithBuilder);
     assertThat(blindedExecutionPayloadsCaptor.getValue())
-        .containsExactlyEntriesOf(
-            Map.of(blockWithBuilder.getRoot(), signedEnvelope.blind(schemaDefinitions)));
+        .containsExactlyEntriesOf(Map.of(blockWithBuilder.getRoot(), blindedEnvelope));
   }
 
   @TestTemplate
@@ -482,6 +491,167 @@ public class HistoricalBatchFetcherGloasTest {
     assertThat(blindedExecutionPayloadsCaptor.getValue())
         .containsExactlyEntriesOf(
             Map.of(blockWithBuilder.getRoot(), signedEnvelope.blind(schemaDefinitions)));
+  }
+
+  @TestTemplate
+  public void run_skipsSignatureVerificationForInvalidBuilderIndex() {
+    final BLSKeyPair registeredBuilderKeyPair = BLSTestUtil.randomKeyPair(1234);
+    final BLSKeyPair arbitraryKeyPair = BLSTestUtil.randomKeyPair(7777);
+    final SignedBeaconBlock originalBlock = chainBuilder.getBlockAtSlot(10);
+
+    final BeaconState bestStateWithBuilder =
+        stateWithBuilder(
+            chainBuilder.getLatestBlockAndState().getState(),
+            registeredBuilderKeyPair.getPublicKey(),
+            UInt64.ZERO);
+    final UInt64 invalidBuilderIndex =
+        UInt64.valueOf(BeaconStateGloas.required(bestStateWithBuilder).getBuilders().size());
+
+    final SignedBeaconBlock blockWithBuilder = withBuilderIndex(originalBlock, invalidBuilderIndex);
+    final SignedExecutionPayloadEnvelope signedEnvelope =
+        createSignedEnvelopeForBlock(
+            chainBuilder.getExecutionPayload(originalBlock.getRoot()).orElseThrow(),
+            blockWithBuilder,
+            invalidBuilderIndex,
+            arbitraryKeyPair);
+
+    final CombinedChainDataClient mockedChainDataClient = mock(CombinedChainDataClient.class);
+    when(mockedChainDataClient.getBestState())
+        .thenReturn(Optional.of(SafeFuture.completedFuture(bestStateWithBuilder)));
+
+    final AsyncBLSSignatureVerifier realVerifier =
+        spy(AsyncBLSSignatureVerifier.wrap(BLSSignatureVerifier.SIMPLE));
+    final RespondingEth2Peer customPeer = createSingleBlockPeer(blockWithBuilder, signedEnvelope);
+    final HistoricalBatchFetcher builderFetcher =
+        new HistoricalBatchFetcher(
+            storageUpdateChannel,
+            realVerifier,
+            mockedChainDataClient,
+            spec,
+            blobSidecarManager,
+            customPeer,
+            blockWithBuilder.getSlot(),
+            blockWithBuilder.getRoot(),
+            UInt64.ONE,
+            Optional.empty(),
+            maxRequests);
+
+    final SafeFuture<SignedBeaconBlock> future = builderFetcher.run();
+    customPeer.completePendingRequests();
+    assertThat(future).isCompletedWithValue(blockWithBuilder);
+
+    final VerificationBatch captured = captureSingleVerificationBatch(realVerifier);
+    final BLSPublicKey proposerPubKey =
+        spec.getValidatorPubKey(
+                bestStateWithBuilder, blockWithBuilder.getMessage().getProposerIndex())
+            .orElseThrow();
+    assertThat(captured.publicKeys()).containsExactly(List.of(proposerPubKey));
+    assertThat(captured.publicKeys())
+        .doesNotContain(
+            List.of(registeredBuilderKeyPair.getPublicKey()),
+            List.of(arbitraryKeyPair.getPublicKey()));
+    assertThat(captured.signatures()).containsExactly(blockWithBuilder.getSignature());
+    assertThat(captured.signatures()).doesNotContain(signedEnvelope.getSignature());
+
+    final SchemaDefinitionsGloas schemaDefinitions =
+        SchemaDefinitionsGloas.required(
+            spec.atSlot(blockWithBuilder.getSlot()).getSchemaDefinitions());
+    verify(storageUpdateChannel)
+        .onFinalizedBlocks(
+            blockCaptor.capture(), any(), blindedExecutionPayloadsCaptor.capture(), any());
+    assertThat(blockCaptor.getValue()).containsExactly(blockWithBuilder);
+    assertThat(blindedExecutionPayloadsCaptor.getValue())
+        .containsExactlyEntriesOf(
+            Map.of(blockWithBuilder.getRoot(), signedEnvelope.blind(schemaDefinitions)));
+  }
+
+  @TestTemplate
+  public void run_rejectsInconsistentEnvelopeWhenSignatureVerificationIsSkipped() {
+    final BLSKeyPair originalBuilderKeyPair = BLSTestUtil.randomKeyPair(1234);
+    final BLSKeyPair reusedBuilderKeyPair = BLSTestUtil.randomKeyPair(9999);
+    final UInt64 builderIndex = UInt64.ZERO;
+    final SignedBeaconBlock originalBlock = chainBuilder.getBlockAtSlot(10);
+    final UInt64 envelopeEpoch = spec.computeEpochAtSlot(originalBlock.getSlot());
+
+    final SignedBeaconBlock blockWithBuilder = withBuilderIndex(originalBlock, builderIndex);
+    final SignedExecutionPayloadEnvelope signedEnvelope =
+        createSignedEnvelopeForBlock(
+            chainBuilder.getExecutionPayload(originalBlock.getRoot()).orElseThrow(),
+            blockWithBuilder,
+            builderIndex,
+            originalBuilderKeyPair);
+    final SchemaDefinitionsGloas schemaDefinitions =
+        SchemaDefinitionsGloas.required(
+            spec.atSlot(blockWithBuilder.getSlot()).getSchemaDefinitions());
+    final ExecutionPayloadEnvelope originalEnvelopeMessage = signedEnvelope.getMessage();
+    final Bytes32 tamperedParentBeaconBlockRoot = blockWithBuilder.getParentRoot().not();
+    final ExecutionPayloadEnvelope envelopeWithTamperedParentRoot =
+        schemaDefinitions
+            .getExecutionPayloadEnvelopeSchema()
+            .create(
+                originalEnvelopeMessage.getPayload(),
+                originalEnvelopeMessage.getExecutionRequests(),
+                originalEnvelopeMessage.getBuilderIndex(),
+                originalEnvelopeMessage.getBeaconBlockRoot(),
+                tamperedParentBeaconBlockRoot);
+    // Recompute blockHash so processExecutionPayload passes EIP-4788 block hash validation
+    // and importBatch reaches envelope consistency validation after skipping signature verification
+    final Bytes32 recomputedBlockHash =
+        spec.computeExecutionPayloadBlockHash(envelopeWithTamperedParentRoot);
+    final ExecutionPayloadEnvelope tamperedEnvelopeMessage =
+        schemaDefinitions
+            .getExecutionPayloadEnvelopeSchema()
+            .create(
+                copyPayloadWithBlockHash(originalEnvelopeMessage.getPayload(), recomputedBlockHash),
+                originalEnvelopeMessage.getExecutionRequests(),
+                originalEnvelopeMessage.getBuilderIndex(),
+                originalEnvelopeMessage.getBeaconBlockRoot(),
+                tamperedParentBeaconBlockRoot);
+    final SignedExecutionPayloadEnvelope tamperedEnvelope =
+        schemaDefinitions
+            .getSignedExecutionPayloadEnvelopeSchema()
+            .create(tamperedEnvelopeMessage, signedEnvelope.getSignature());
+
+    final BeaconState bestStateWithReusedBuilder =
+        stateWithBuilder(
+            chainBuilder.getLatestBlockAndState().getState(),
+            reusedBuilderKeyPair.getPublicKey(),
+            envelopeEpoch);
+    final CombinedChainDataClient mockedChainDataClient = mock(CombinedChainDataClient.class);
+    when(mockedChainDataClient.getBestState())
+        .thenReturn(Optional.of(SafeFuture.completedFuture(bestStateWithReusedBuilder)));
+
+    final AsyncBLSSignatureVerifier realVerifier =
+        spy(AsyncBLSSignatureVerifier.wrap(BLSSignatureVerifier.SIMPLE));
+    final RespondingEth2Peer customPeer = createSingleBlockPeer(blockWithBuilder, tamperedEnvelope);
+    final HistoricalBatchFetcher builderFetcher =
+        new HistoricalBatchFetcher(
+            storageUpdateChannel,
+            realVerifier,
+            mockedChainDataClient,
+            spec,
+            blobSidecarManager,
+            customPeer,
+            blockWithBuilder.getSlot(),
+            blockWithBuilder.getRoot(),
+            UInt64.ONE,
+            Optional.empty(),
+            maxRequests);
+
+    final SafeFuture<SignedBeaconBlock> future = builderFetcher.run();
+    customPeer.completePendingRequests();
+
+    assertThat(future)
+        .isCompletedExceptionally()
+        .failsWithin(Duration.ZERO)
+        .withThrowableThat()
+        .withRootCauseInstanceOf(IllegalArgumentException.class)
+        .withMessageContaining("parent beacon block root")
+        .withMessageContaining(blockWithBuilder.getRoot().toHexString());
+
+    final VerificationBatch captured = captureSingleVerificationBatch(realVerifier);
+    assertThat(captured.signatures()).containsExactly(blockWithBuilder.getSignature());
+    verify(storageUpdateChannel, never()).onFinalizedBlocks(any(), any(), any(), any());
   }
 
   @TestTemplate
@@ -707,6 +877,16 @@ public class HistoricalBatchFetcherGloasTest {
 
   private ExecutionPayload copyPayloadWithStateRoot(
       final ExecutionPayload payload, final Bytes32 stateRoot) {
+    return copyPayload(payload, stateRoot, payload.getBlockHash());
+  }
+
+  private ExecutionPayload copyPayloadWithBlockHash(
+      final ExecutionPayload payload, final Bytes32 blockHash) {
+    return copyPayload(payload, payload.getStateRoot(), blockHash);
+  }
+
+  private ExecutionPayload copyPayload(
+      final ExecutionPayload payload, final Bytes32 stateRoot, final Bytes32 blockHash) {
     final ExecutionPayloadGloas gloasPayload = ExecutionPayloadGloas.required(payload);
     return gloasPayload
         .getSchema()
@@ -725,7 +905,7 @@ public class HistoricalBatchFetcherGloasTest {
                     .timestamp(gloasPayload.getTimestamp())
                     .extraData(gloasPayload.getExtraData())
                     .baseFeePerGas(gloasPayload.getBaseFeePerGas())
-                    .blockHash(gloasPayload.getBlockHash())
+                    .blockHash(blockHash)
                     .transactions(
                         gloasPayload.getTransactions().stream().map(Transaction::getBytes).toList())
                     .withdrawals(gloasPayload.getWithdrawals()::asList)

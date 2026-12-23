@@ -8001,7 +8001,9 @@
     </spec>
 
 - name: is_original_builder#gloas
-  sources: []
+  sources:
+    - file: beacon/sync/src/main/java/tech/pegasys/teku/beacon/sync/historical/HistoricalBatchFetcher.java
+      search: private boolean isOriginalBuilder(
   spec: |
     <spec fn="is_original_builder" fork="gloas" hash="459133e9">
     def is_original_builder(
@@ -17739,7 +17741,11 @@
     </spec>
 
 - name: verify_backfilled_execution_payload_envelope_signature#gloas
-  sources: []
+  sources:
+    - file: beacon/sync/src/main/java/tech/pegasys/teku/beacon/sync/historical/HistoricalBatchFetcher.java
+      search: private void addExecutionPayloadEnvelopeSignature(
+    - file: beacon/sync/src/main/java/tech/pegasys/teku/beacon/sync/historical/HistoricalBatchFetcher.java
+      search: private SafeFuture<Void> batchVerifyHistoricalSignatures(
   spec: |
     <spec fn="verify_backfilled_execution_payload_envelope_signature" fork="gloas" hash="ccedebe6">
     def verify_backfilled_execution_payload_envelope_signature(

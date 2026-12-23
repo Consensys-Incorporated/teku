@@ -62,12 +62,14 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadHeader;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.BlobIdentifier;
 import tech.pegasys.teku.spec.datastructures.state.Fork;
+import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.logic.common.statetransition.availability.DataAndValidationResult;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.statetransition.blobs.BlobSidecarManager;
 import tech.pegasys.teku.storage.api.StorageUpdateChannel;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
@@ -476,16 +478,19 @@ public class HistoricalBatchFetcher {
       envelopesByBlockRoot.forEach(
           (blockRoot, signedEnvelope) -> {
             final SignedBeaconBlock block = blocksByRoot.get(blockRoot);
-            if (block != null) {
-              addExecutionPayloadEnvelopeSignature(
-                  signedEnvelope,
-                  block,
-                  bestState,
-                  genesisValidatorsRoot,
-                  signatures,
-                  signingRoots,
-                  publicKeys);
+            if (block == null) {
+              throw new IllegalStateException(
+                  String.format(
+                      "Execution payload envelope references unknown block root %s", blockRoot));
             }
+            addExecutionPayloadEnvelopeSignature(
+                signedEnvelope,
+                block,
+                bestState,
+                genesisValidatorsRoot,
+                signatures,
+                signingRoots,
+                publicKeys);
           });
     }
 
@@ -537,11 +542,9 @@ public class HistoricalBatchFetcher {
       return;
     }
 
-    final Fork fork = spec.fork(epoch);
-    final Bytes32 domain =
-        spec.getDomain(Domain.BEACON_BUILDER, epoch, fork, genesisValidatorsRoot);
+    final ForkInfo forkInfo = new ForkInfo(spec.fork(epoch), genesisValidatorsRoot);
     final Bytes signingRoot =
-        spec.atSlot(envelope.getSlot()).miscHelpers().computeSigningRoot(envelope, domain);
+        new SigningRootUtil(spec).signingRootForSignExecutionPayloadEnvelope(envelope, forkInfo);
     signatures.add(signedEnvelope.getSignature());
     signingRoots.add(signingRoot);
     publicKeys.add(List.of(signerPublicKey));
