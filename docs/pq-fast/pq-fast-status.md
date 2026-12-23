@@ -1,4 +1,4 @@
-# PQ fast path status (2026-12-22)
+# PQ fast path status (2026-12-23)
 
 The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
@@ -12,7 +12,21 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
 **orb-devnet-1 (branch `orb-devnet-1`, from 2026-12-22)**
 
-- Network: genesis at Gloas, Heze at epoch 1, Izar at epoch 10. Izar is PQ with orbit: consensus-specs PR 6044 folds orbit (EIP-8558) into Izar. Tentative pin `pq-orbit` at `9954c20c`, leanVM 0.25 (`lean-pq` 0.25.0). One Teku node runs from Gloas through Heze to Izar and finalizes the upgrade epoch (`PqUpgradeNodeTest`). Teku and Lodestar's `ethpandaops/lodestar:orb-devnet-1` finalize together through both upgrades (V8, below).
+- Network: genesis at Gloas, Heze at epoch 1, Izar at epoch 10. Izar is PQ with orbit: consensus-specs PR 6044 folds orbit (EIP-8558) into Izar. Pin consensus-specs v1.7.2 since 2026-12-23 (before: `pq-orbit` at `9954c20c`), leanVM 0.25 (`lean-pq` 0.25.0). One Teku node runs from Gloas through Heze to Izar and finalizes the upgrade epoch (`PqUpgradeNodeTest`). Teku and Lodestar's `ethpandaops/lodestar:orb-devnet-1` finalize together through both upgrades (V8, below). At v1.7.2, pq-silver follows Teku through both upgrades and finalizes with it (V11, below).
+- consensus-specs v1.7.2 (2026-12-23), orb-devnet-1's release. Everything PQ is in `specs/izar`, and the release vectors have it under fork `izar`. One commit each:
+  - `086697c697`, `899a270c41`, `6b7dccfa35`, `974e55e4b0`, `05f799387c`: master's moves to v1.7.0 and v1.7.1, with #11996, which v1.7.0 needs, and EIP-8560 (#6043): blocks with attester slashings are invalid from Gloas until Izar, with its clock-disparity fix.
+  - `c8320af32a`: Heze keeps PQ registrations on exit and consolidation (#6050). The commit also deletes preregistration files, which the next commit completes.
+  - `97e7c0ecff`: no EIP-8205 preregistrations (#6056). Izar has 9 execution request types, with voluntary exits at 0x07 and sweep thresholds at 0x08, and its state drops the preregistration lists.
+  - `3cd52678dd`: the revised `upgrade_to_izar` (#6050). Validators start with legacy keys and take their final registration. Pending consolidations, then the finalized registrations that name another validator, consolidate into registered targets. Legacy validators exit at the upgrade, and their pending partial withdrawals are dropped. Effective balances are capped at each validator's maximum, and only builders that are not exiting keep their registration.
+  - `4e2076d39c`: a slashed orbit validator's flag deltas are not scaled.
+  - `e0a9fb473b`: the reference tests run the release's `izar` vectors, with no pin file or fork-version overrides, and specrefs are at v1.7.2.
+- Checks at v1.7.2: Gloas, Heze and Izar release vectors, 34,305 tests. The one failure was the mainnet copy of a known Izar failure, now listed for both presets. Izar's `fast_confirmation` (196) is not run: Izar changes four of its functions, which Teku has not implemented, and Teku refuses the rule on PQ networks.
+- Interop with pq-silver (2026-12-23), run locally because silver's orb-devnet-1 Kurtosis flow needs Kurtosis 1.22.2 or later:
+  - Setup: Teku at `e0a9fb473b` and silver's `orb-devnet-1` at `ce612381` (v1.7.2), built from its Dockerfile's `kurtosis` target and run with `--unsafe-no-el`. Mainnet preset, as silver is built, 6-second slots, Heze at epoch 1 and Izar at epoch 5. `teku genesis mock` writes the Gloas genesis with 64 interop validators, all run by Teku with the stub execution layer's `pq-registrations`. Silver runs no validators and peers with Teku over QUIC, its only transport.
+  - Silver follows Teku's chain through both upgrades: 279 samples of the two heads at the same slot all have the same root. After Izar both have all 64 validators active with XMSS keys, and both finalize epoch 7 on the same checkpoint. Since Izar, Teku logged no warning.
+  - Found and fixed: `c870e804ed`. Izar's topics, subscribed two epochs before the fork, took Heze's duty subnets (1–31, 49, 50), and silver flagged each as an invalid topic. Izar has subnet 0 only.
+  - Seen, not Teku's: silver warns for each topic Teku leaves two epochs after a fork, as the spec says to. The `kurtosis` image binds silver's API to loopback, since only its other targets set `SILVER_BEACON_API_BIND`. Silver cannot persist checkpoints on a macOS bind mount (os error 95).
+- leanVM: the release vectors come from py-lean-pq 0.26 (protocol 13), and orb-devnet-1 uses bindings 0.25. XMSS signatures and VRF proofs verify across both, and Izar uses no leanVM aggregates, so every signed vector passes with 0.25. Aggregates do not cross-verify, which matters only when a fork adopts them.
 - Done, one commit each:
   - `9405ee48d3`: the milestone, fork keys, presets and flags take Izar's names. Java classes keep their `Pq` names.
   - `5e8a53c885`: leanVM 0.25. A public key is the parameter then the root, the reverse of 0.24, and a signature's leaf index is big-endian.
@@ -70,7 +84,7 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - Attestation performance for the epoch before Izar is not reported: the tracker reads it from an Izar state, which has no attesting set for it.
   - The stub execution layer derives every registration's keys at the first Heze payload. Over Lodestar's interop ranges that took about 5 seconds, so V8's slot-8 block came late and was orphaned.
 - Checks for the Izar rules: every PQ vector Teku runs at `9954c20c`: 8,680 tests, 0 failures, 910 skipped. The module tests that touch PQ pass, including `PqSingleNodeTest` and `PqTwoNodesTest`. No vector covers sweep thresholds or the consolidation cap, so `ExecutionRequestsProcessorPqTest` does.
-- Skipped: `pq-orbit` `10d58b56` (no flag deltas multiplied for slashed orbit validators), which comes after the pin. Also master's EIP-8560 (#6043).
+- Skipped at `9954c20c`, done with v1.7.2 (above): `pq-orbit` `10d58b56` (no flag deltas multiplied for slashed orbit validators) and master's EIP-8560 (#6043).
 - Found on the way:
   - At `9954c20c`, PQ is a feature fork after Izar. Its vectors and test genesis have the fork (Izar, PQ `0xef000001`). Teku's Izar is that fork with (Heze, Izar), so `GenesisStateBuilderPqTest` keeps the spec's root with Teku's fork, and the reference tests give Izar the vectors' `PQ_FORK_VERSION` and `PQ_FORK_EPOCH`.
   - A registration's `sweep_threshold` is a `Uint16`, a number in YAML and JSON. Teku had no such SSZ type, so it is two little-endian bytes with a decimal JSON form.

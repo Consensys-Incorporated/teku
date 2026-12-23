@@ -1349,7 +1349,7 @@ Ordered after M by default (decision b), but U3, which version 1 needs (3.7), ru
 
 ### Phase V. orb-devnet-1
 
-orb-devnet-1 starts at Gloas, upgrades to Heze at epoch 1 and to Izar (PQ with orbit, consensus-specs PR 6044) at epoch 10. The pin is `pq-orbit` `9954c20c`, with leanVM 0.25. Branch `orb-devnet-1`, one commit per entry.
+orb-devnet-1 starts at Gloas, upgrades to Heze at epoch 1 and to Izar (PQ with orbit, consensus-specs PR 6044) at epoch 10. The pin was `pq-orbit` `9954c20c` until V10 moved it to consensus-specs v1.7.2, with leanVM 0.25. Branch `orb-devnet-1`, one commit per entry.
 
 **V1 · Rename the PQ milestone to Izar.** Done, `9405ee48d3`.
 **V2 · leanVM 0.25.** Done, `5e8a53c885`.
@@ -1360,6 +1360,8 @@ orb-devnet-1 starts at Gloas, upgrades to Heze at epoch 1 and to Izar (PQ with o
 **V7 · A fast Gloas → Heze → Izar integration test.** Done, `867f726cb8`: `PqUpgradeNodeTest`, about 2 minutes 15 seconds.
 **V8 · Interop.** Done on 2026-12-22, locally without Kurtosis: Teku and Lodestar's `ethpandaops/lodestar:orb-devnet-1` finalize together through both upgrades, each with a mock execution layer (status page). It found `0a5f8fc801`, `c6ce3c6f2f` and `dd48c43078`. With geth's `hegota-devnet-1`, orb-devnet-1's Bogota, and registrations sent from `eth2-val-tools`, one Teku node finalizes past Izar too (status page).
 **V9 · The Heze and Izar vectors at the pin.** Done on 2026-12-22 after V7: all pass (status page).
+**V10 · consensus-specs v1.7.2.** Done on 2026-12-23: master's v1.7.0 and v1.7.1 with EIP-8560, Heze registrations kept on exit and consolidation, no preregistrations, the revised `upgrade_to_izar` (#6050), unscaled flag deltas for slashed orbit validators, and the release's `izar` vectors (status page).
+**V11 · Interop with pq-silver.** Done on 2026-12-23, locally without Kurtosis: silver's `orb-devnet-1` follows Teku through Heze and Izar and both finalize epoch 7 on the same checkpoint (status page). It found `c870e804ed`.
 
 ### Phase O. Deferred
 
