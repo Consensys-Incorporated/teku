@@ -1042,10 +1042,10 @@ class KvStoreDatabaseTest {
   void stateDiffs_databaseOfAnotherFormatFailsAtOpen() {
     final StateDiffFixture fixture = new StateDiffFixture();
     fixture.open(STATE_DIFFS_ENABLED).storeInitialAnchor(fixture.genesis);
-    assertThat(fixture.dao().getStateDiffMode()).contains(Bytes.of(3));
+    assertThat(fixture.dao().getStateDiffMode()).contains(Bytes.of(4));
 
-    // Markers 1 and 2, as earlier experimental builds wrote them, and one no build wrote yet
-    for (final Bytes marker : List.of(Bytes.of(1), Bytes.of(2), Bytes.of(4))) {
+    // Markers 1 to 3, as earlier experimental builds wrote them, and one no build wrote yet
+    for (final Bytes marker : List.of(Bytes.of(1), Bytes.of(2), Bytes.of(3), Bytes.of(5))) {
       try (final HotUpdater updater = fixture.dao().hotUpdater()) {
         updater.setStateDiffMode(marker);
         updater.commit();
@@ -1056,7 +1056,9 @@ class KvStoreDatabaseTest {
         assertThatThrownBy(() -> fixture.open(config))
             .isInstanceOfSatisfying(
                 DatabaseStorageException.class, e -> assertThat(e.isUnrecoverable()).isTrue())
-            .hasMessageContaining("Unknown state diff storage format " + marker);
+            .hasMessageContaining("Unknown state diff storage format " + marker)
+            .hasMessageContaining("this build reads format " + Bytes.of(4) + " only")
+            .hasMessageContaining("Sync again into a fresh data directory");
         fixture.assertClosedByRefusedOpen();
         fixture.reopenAfterRefusedOpen();
       }
@@ -1079,10 +1081,10 @@ class KvStoreDatabaseTest {
   }
 
   @Test
-  void startWithFormatMarkerThreeUsesStateDiffs() {
+  void startWithFormatMarkerFourUsesStateDiffs() {
     final StateDiffFixture fixture = new StateDiffFixture();
     fixture.open(STATE_DIFFS_ENABLED).storeInitialAnchor(fixture.genesis);
-    assertThat(fixture.dao().getStateDiffMode()).contains(Bytes.of(3));
+    assertThat(fixture.dao().getStateDiffMode()).contains(Bytes.of(4));
 
     // Whatever the configuration: the marker selects the storage
     for (final StateDiffDagConfig config :
@@ -1099,7 +1101,7 @@ class KvStoreDatabaseTest {
   void startWithFormatMarkerTwoIsRefusedAsAnotherBuilds() {
     final StateDiffFixture fixture = new StateDiffFixture();
     fixture.open(STATE_DIFFS_ENABLED).storeInitialAnchor(fixture.genesis);
-    // As the previous build left it: marker 2 and the anchor's whole record in column 14
+    // As an older build left it: marker 2 and the anchor's whole record in column 14
     final Bytes record = Bytes.concatenate(Bytes.of(2), Bytes.random(90), Bytes.of(1, 2, 3));
     try (final KvStoreTransaction transaction = fixture.db.startTransaction()) {
       transaction.put(

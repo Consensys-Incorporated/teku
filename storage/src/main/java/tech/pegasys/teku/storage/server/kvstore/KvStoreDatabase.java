@@ -241,7 +241,7 @@ public class KvStoreDatabase implements Database {
       final StateDiffDagConfig stateDiffDagConfig,
       final MetricsSystem metricsSystem) {
     final Optional<Bytes> marker = dao.getStateDiffMode();
-    marker.ifPresent(StateDiffHotStateStorage::checkStateDiffMode);
+    marker.ifPresent(StateDiffHotStateStorage::checkStateDiffFormatVersion);
     final boolean marked = marker.isPresent();
     if (!stateDiffDagConfig.enabled() && !marked) {
       return new FullHotStateStorage(dao, Optional.empty());
