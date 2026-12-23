@@ -5,6 +5,7 @@ name: ci
 # https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 # ubuntu-24.04 = 4cpu, 16GB
 # ubuntu-latest-128 = 32, 128GB
+# ubuntu-latest-32 = 8cpu, 32GB
 # ubuntu-24.04-arm = 4cpu, 16GB
 # macos-13 = 4cpu, 14GB
 # macos-15 = 3cpu(M1), 7GB
@@ -12,6 +13,9 @@ name: ci
 # gha-runner-scale-set-ubuntu-24-amd64-large = 8 , 32G
 # gha-runner-scale-set-ubuntu-24-amd64-xl = 16 , 64G
 # gha-runner-scale-set-ubuntu-24-amd64-xxl = 32 , 128G
+# The gha-runner-scale-set-* runners are self-hosted (ARC) on spot instances and can be preempted
+# mid-job. Only use them for short jobs that are cheap to rerun and that nothing else waits on.
+# They run Docker as a dind sidecar, so steps that reconfigure the host daemon (systemctl) fail.
 
 on:
   push:
@@ -336,7 +340,7 @@ jobs:
   prDistributions:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest-32
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-large
     steps:
       - name: Checkout PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -596,7 +600,7 @@ jobs:
       gradle_task: propertyTest
       src_pattern: "*/src/property-test/java/*"
       src_root: "src/property-test/java"
-      runner: "ubuntu-latest-128"
+      runner: "gha-runner-scale-set-ubuntu-24-amd64-xxl"
       gradle_args: ${{ (inputs.gradle_log_level == 'info' && '--info') || (inputs.gradle_log_level == 'debug' && '--debug') || '' }}
 
   propertyTestsResult:
@@ -684,7 +688,7 @@ jobs:
 
   referenceTests:
     needs: assemble
-    runs-on: "ubuntu-latest-128"
+    runs-on: "gha-runner-scale-set-ubuntu-24-amd64-xxl"
     strategy:
       fail-fast: false
       matrix:

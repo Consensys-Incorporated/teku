@@ -46,8 +46,8 @@ jobs:
   analyze:
     name: Analyze
     # Compiling under the CodeQL tracer is the slow part (18 of the 21 minutes on a 4-cpu
-    # runner), so use the same 32-cpu runner as assemble.
-    runs-on: ubuntu-latest-128
+    # runner), so use a 32-cpu runner (self-hosted spot; a preempted run is just rerun).
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-xxl
     permissions:
       actions: read
       contents: read
