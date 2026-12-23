@@ -135,10 +135,11 @@ class ReferenceTestFinderTest {
   }
 
   @Test
-  void shouldFindPqTestsInALocalDirectory() throws IOException {
+  void shouldFindIzarTestsInALocalDirectory() throws IOException {
     final Path vectors = tmp.resolve("vectors");
     final Path testCase =
-        vectors.resolve("minimal/pq/ssz_static/Checkpoint/ssz_random/case_0/serialized.ssz_snappy");
+        vectors.resolve(
+            "minimal/izar/ssz_static/Checkpoint/ssz_random/case_0/serialized.ssz_snappy");
     Files.createDirectories(testCase.getParent());
     Files.writeString(testCase, "{}");
     Files.writeString(vectors.resolve("consensus-specs-commit"), "abc\n");
@@ -158,7 +159,11 @@ class ReferenceTestFinderTest {
             TestDefinition::getTestName)
         .containsExactly(
             tuple(
-                "pq", SpecMilestone.IZAR, "minimal", "ssz_static/Checkpoint", "ssz_random/case_0"));
+                "izar",
+                SpecMilestone.IZAR,
+                "minimal",
+                "ssz_static/Checkpoint",
+                "ssz_random/case_0"));
   }
 
   @Test
