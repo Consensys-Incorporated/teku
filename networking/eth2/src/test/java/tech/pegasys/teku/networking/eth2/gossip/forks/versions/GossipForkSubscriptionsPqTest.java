@@ -96,6 +96,15 @@ class GossipForkSubscriptionsPqTest {
   }
 
   @Test
+  void shouldIgnoreSubnetsIzarDoesNotHave() {
+    start();
+    subscriptions.subscribeToAttestationSubnetId(29);
+    subscriptions.unsubscribeFromAttestationSubnetId(29);
+
+    assertThat(subscribedTopics()).doesNotContain(topic("beacon_attestation_29")).hasSize(7);
+  }
+
+  @Test
   void shouldNotPublishToRemovedTopics() {
     start();
     final ValidatableAttestation aggregate = mock(ValidatableAttestation.class);

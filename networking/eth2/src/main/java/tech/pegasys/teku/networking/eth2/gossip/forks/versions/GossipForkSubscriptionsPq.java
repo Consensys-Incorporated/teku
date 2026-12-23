@@ -23,6 +23,8 @@ import tech.pegasys.teku.networking.eth2.gossip.encoding.GossipEncoding;
 import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
 import tech.pegasys.teku.networking.p2p.discovery.DiscoveryNetwork;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
@@ -49,6 +51,8 @@ import tech.pegasys.teku.storage.client.RecentChainData;
  * for a removed topic are not published.
  */
 public class GossipForkSubscriptionsPq extends GossipForkSubscriptionsGloas {
+
+  private final int attestationSubnetCount;
 
   public GossipForkSubscriptionsPq(
       final Fork fork,
@@ -105,6 +109,9 @@ public class GossipForkSubscriptionsPq extends GossipForkSubscriptionsGloas {
         executionProofOperationProcessor,
         isExecutionProofTopicEnabled,
         isSuperNodeSupplier);
+    this.attestationSubnetCount =
+        SpecConfigPq.required(spec.forMilestone(SpecMilestone.IZAR).getConfig())
+            .getAttestationSubnetCountIzar();
   }
 
   @Override
@@ -136,6 +143,24 @@ public class GossipForkSubscriptionsPq extends GossipForkSubscriptionsGloas {
 
   @Override
   public void publishSyncCommitteeContribution(final SignedContributionAndProof message) {}
+
+  /**
+   * Izar has {@code ATTESTATION_SUBNET_COUNT_IZAR} attestation subnets. A higher subnet comes from
+   * duties before Izar, while these topics are subscribed ahead of the fork.
+   */
+  @Override
+  public void subscribeToAttestationSubnetId(final int subnetId) {
+    if (subnetId < attestationSubnetCount) {
+      super.subscribeToAttestationSubnetId(subnetId);
+    }
+  }
+
+  @Override
+  public void unsubscribeFromAttestationSubnetId(final int subnetId) {
+    if (subnetId < attestationSubnetCount) {
+      super.unsubscribeFromAttestationSubnetId(subnetId);
+    }
+  }
 
   @Override
   public void subscribeToSyncCommitteeSubnet(final int subnetId) {}
