@@ -15,6 +15,8 @@ package tech.pegasys.teku.spec.logic.versions.heze.execution;
 
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 
+import com.google.common.base.Supplier;
+import com.google.common.base.Suppliers;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -25,6 +27,7 @@ import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.bls.BLSPublicKey;
+import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.SszMutableList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigHeze;
@@ -50,9 +53,10 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
  * Processes the PQ registration requests added in Heze.
  *
  * <p>The spec checks each request against every existing registration with linear scans. To avoid
- * an O(requests * registrations) cost per payload, each batch builds lookup sets over the existing
- * registrations once and keeps them up to date as requests are applied. The order and outcome of
- * every check match the spec.
+ * an O(requests * registrations) cost per payload, each batch builds lookups over the existing
+ * registrations once and keeps them up to date as requests are applied. They are only built when a
+ * request passes the checks that don't need them, so a batch of unauthorized requests doesn't read
+ * the registrations. The outcome of every request matches the spec.
  */
 public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGloas {
 
@@ -95,16 +99,8 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
     final SszMutableList<ValidatorPqRegistration> registrations =
         MutableBeaconStateHeze.required(state).getValidatorPqRegistrations();
 
-    final Map<Bytes, UInt64> registeredXmssPubkeys = new HashMap<>();
-    final Map<UInt64, Integer> registrationPositionByValidator = new HashMap<>();
-    for (int i = 0; i < registrations.size(); i++) {
-      final ValidatorPqRegistration registration = registrations.get(i);
-      if (registration.isSelfRegistration()) {
-        registeredXmssPubkeys.put(
-            xmssPubkey(registration.getPqData()), registration.getValidatorIndex());
-      }
-      registrationPositionByValidator.put(registration.getValidatorIndex(), i);
-    }
+    final Supplier<ValidatorRegistrationLookups> lookupsSupplier =
+        Suppliers.memoize(() -> ValidatorRegistrationLookups.create(registrations));
 
     for (final ValidatorPqRegistrationRequest request : requests) {
       // Verify the validator exists
@@ -133,6 +129,10 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
           .equals(request.getSourceAddress().getWrappedBytes())) {
         continue;
       }
+
+      final ValidatorRegistrationLookups lookups = lookupsSupplier.get();
+      final Map<Bytes, UInt64> registeredXmssPubkeys = lookups.ownerByXmssPubkey();
+      final Map<UInt64, Integer> registrationPositionByValidator = lookups.positionByValidator();
 
       final Bytes requestPqData = request.getPqData();
       final UInt64 targetIndex;
@@ -210,13 +210,8 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
     final SszMutableList<BuilderPqRegistration> registrations =
         stateHeze.getBuilderPqRegistrations();
 
-    final Set<Bytes> registeredXmssPubkeys = new HashSet<>();
-    final Map<BLSPublicKey, Integer> registrationPositionByBuilder = new HashMap<>();
-    for (int i = 0; i < registrations.size(); i++) {
-      final BuilderPqRegistration registration = registrations.get(i);
-      registeredXmssPubkeys.add(registration.getPqData());
-      registrationPositionByBuilder.put(registration.getBuilderPubkey(), i);
-    }
+    final Supplier<BuilderRegistrationLookups> lookupsSupplier =
+        Suppliers.memoize(() -> BuilderRegistrationLookups.create(registrations));
 
     for (final BuilderPqRegistrationRequest request : requests) {
       // Verify the builder exists
@@ -240,6 +235,10 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
           .equals(request.getSourceAddress().getWrappedBytes())) {
         continue;
       }
+
+      final BuilderRegistrationLookups lookups = lookupsSupplier.get();
+      final Set<Bytes> registeredXmssPubkeys = lookups.xmssPubkeys();
+      final Map<BLSPublicKey, Integer> registrationPositionByBuilder = lookups.positionByBuilder();
 
       // Verify the PQ data is not already registered
       final Bytes xmssPubkey = request.getPqData();
@@ -267,5 +266,39 @@ public class ExecutionRequestsProcessorHeze extends ExecutionRequestsProcessorGl
 
   private static Bytes xmssPubkey(final Bytes pqData) {
     return pqData.slice(0, XMSS_PUBKEY_SIZE);
+  }
+
+  private record ValidatorRegistrationLookups(
+      Map<Bytes, UInt64> ownerByXmssPubkey, Map<UInt64, Integer> positionByValidator) {
+
+    static ValidatorRegistrationLookups create(
+        final SszList<ValidatorPqRegistration> registrations) {
+      final Map<Bytes, UInt64> ownerByXmssPubkey = new HashMap<>();
+      final Map<UInt64, Integer> positionByValidator = new HashMap<>();
+      for (int i = 0; i < registrations.size(); i++) {
+        final ValidatorPqRegistration registration = registrations.get(i);
+        if (registration.isSelfRegistration()) {
+          ownerByXmssPubkey.put(
+              xmssPubkey(registration.getPqData()), registration.getValidatorIndex());
+        }
+        positionByValidator.put(registration.getValidatorIndex(), i);
+      }
+      return new ValidatorRegistrationLookups(ownerByXmssPubkey, positionByValidator);
+    }
+  }
+
+  private record BuilderRegistrationLookups(
+      Set<Bytes> xmssPubkeys, Map<BLSPublicKey, Integer> positionByBuilder) {
+
+    static BuilderRegistrationLookups create(final SszList<BuilderPqRegistration> registrations) {
+      final Set<Bytes> xmssPubkeys = new HashSet<>();
+      final Map<BLSPublicKey, Integer> positionByBuilder = new HashMap<>();
+      for (int i = 0; i < registrations.size(); i++) {
+        final BuilderPqRegistration registration = registrations.get(i);
+        xmssPubkeys.add(registration.getPqData());
+        positionByBuilder.put(registration.getBuilderPubkey(), i);
+      }
+      return new BuilderRegistrationLookups(xmssPubkeys, positionByBuilder);
+    }
   }
 }

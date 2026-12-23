@@ -14,6 +14,12 @@
 package tech.pegasys.teku.spec.logic.versions.heze.execution;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 
 import java.util.Arrays;
@@ -25,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.bytes.Bytes20;
+import tech.pegasys.teku.infrastructure.ssz.SszMutableList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -773,6 +780,55 @@ class ExecutionRequestsProcessorHezeTest {
             processValidator(
                 validatorRequest(
                     0, Bytes.concatenate(Bytes32.ZERO, validatorPubkey(1).toBytesCompressed()))));
+  }
+
+  @Test
+  void validator_unauthorizedRequestDoesNotReadRegistrations() {
+    setCompoundingWithdrawalAddress(0, ADDRESS_11);
+    processValidator(validatorRequest(0, repeat(0x22, 80)));
+    final ValidatorPqRegistrationRequest unauthorizedRequest =
+        schemaDefinitions
+            .getValidatorPqRegistrationRequestSchema()
+            .create(address(0x99), validatorPubkey(0), repeat(0x33, 80), 0);
+
+    state.updated(
+        s -> {
+          final MutableBeaconStateHeze spyState = spy(MutableBeaconStateHeze.required(s));
+          final SszMutableList<ValidatorPqRegistration> registrations =
+              spy(spyState.getValidatorPqRegistrations());
+          doReturn(registrations).when(spyState).getValidatorPqRegistrations();
+
+          processor.processValidatorPqRegistrationRequests(spyState, List.of(unauthorizedRequest));
+          verify(registrations, never()).get(anyInt());
+
+          processor.processValidatorPqRegistrationRequests(
+              spyState, List.of(validatorRequest(0, repeat(0x33, 80))));
+          verify(registrations, atLeastOnce()).get(anyInt());
+        });
+  }
+
+  @Test
+  void builder_unauthorizedRequestDoesNotReadRegistrations() {
+    processBuilder(builderRequest(0, repeat40(0x22)));
+    final BuilderPqRegistrationRequest unauthorizedRequest =
+        schemaDefinitions
+            .getBuilderPqRegistrationRequestSchema()
+            .create(address(0x99), builderPubkey(1), repeat40(0x33));
+
+    state.updated(
+        s -> {
+          final MutableBeaconStateHeze spyState = spy(MutableBeaconStateHeze.required(s));
+          final SszMutableList<BuilderPqRegistration> registrations =
+              spy(spyState.getBuilderPqRegistrations());
+          doReturn(registrations).when(spyState).getBuilderPqRegistrations();
+
+          processor.processBuilderPqRegistrationRequests(spyState, List.of(unauthorizedRequest));
+          verify(registrations, never()).get(anyInt());
+
+          processor.processBuilderPqRegistrationRequests(
+              spyState, List.of(builderRequest(1, repeat40(0x33))));
+          verify(registrations, atLeastOnce()).get(anyInt());
+        });
   }
 
   // ---- helpers ----
