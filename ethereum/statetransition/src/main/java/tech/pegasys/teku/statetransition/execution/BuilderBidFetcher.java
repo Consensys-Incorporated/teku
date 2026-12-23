@@ -14,7 +14,7 @@
 package tech.pegasys.teku.statetransition.execution;
 
 import static tech.pegasys.teku.infrastructure.logging.Converter.gweiToEth;
-import static tech.pegasys.teku.spec.config.Constants.BUILDER_PROPOSAL_DELAY_TOLERANCE;
+import static tech.pegasys.teku.spec.config.Constants.BUILDER_PROPOSAL_DELAY_TOLERANCE_GLOAS;
 
 import java.util.Collections;
 import java.util.List;
@@ -128,7 +128,7 @@ public class BuilderBidFetcher {
                                 LOG.warn(
                                     "No bid from {} within {} ms for block at slot {}",
                                     builderEntry.getUrl(),
-                                    BUILDER_PROPOSAL_DELAY_TOLERANCE.toMillis(),
+                                    BUILDER_PROPOSAL_DELAY_TOLERANCE_GLOAS.toMillis(),
                                     slot);
                                 return;
                               }

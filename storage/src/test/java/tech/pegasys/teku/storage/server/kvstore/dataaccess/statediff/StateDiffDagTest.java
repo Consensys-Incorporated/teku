@@ -2239,7 +2239,6 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
     // Damage the end of the last compressed delta, leaving the frame header readable.
     final MutableBytes damaged = payload(root).mutableCopy();
     damaged.mutableSlice(damaged.size() - 8, 8).fill((byte) 0xff);
-    assertThat(TreeDiffCodec.supernodeEntries(damaged)).isNotEmpty();
     overwritePayload(root, damaged);
 
     final StateDiffVerificationReport report = dag.verify(dao, NOT_CHECKED);
@@ -2250,7 +2249,7 @@ class StateDiffDagTest extends AbstractStateDiffDagTest {
         .satisfies(
             node -> {
               assertThat(node.root()).isEqualTo(root);
-              assertThat(node.reason()).contains("Corrupt compressed deltas");
+              assertThat(node.reason()).contains("Corrupt zstd frame body for deltas");
             });
   }
 

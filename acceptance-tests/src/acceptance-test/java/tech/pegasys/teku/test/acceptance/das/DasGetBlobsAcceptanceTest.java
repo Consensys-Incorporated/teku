@@ -28,8 +28,9 @@ import tech.pegasys.teku.test.acceptance.dsl.AcceptanceTestBase;
 import tech.pegasys.teku.test.acceptance.dsl.TekuBeaconNode;
 import tech.pegasys.teku.test.acceptance.dsl.TekuNodeConfigBuilder;
 
-// Kept separate from DasCheckpointSyncAcceptanceTest so CI can run the two slow
-// checkpoint-sync scenarios in different shards.
+// Kept as its own class, like DasCheckpointSyncCustodyBackfillAcceptanceTest and
+// DasSupernodeArchivalBackfillAcceptanceTest, so CI can run each slow checkpoint-sync
+// scenario on a different shard.
 public class DasGetBlobsAcceptanceTest extends AcceptanceTestBase {
 
   @Test

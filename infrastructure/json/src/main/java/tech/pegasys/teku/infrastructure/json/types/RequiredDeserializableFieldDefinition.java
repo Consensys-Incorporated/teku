@@ -15,7 +15,6 @@ package tech.pegasys.teku.infrastructure.json.types;
 
 import com.fasterxml.jackson.core.JsonParser;
 import java.io.IOException;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
@@ -25,7 +24,6 @@ class RequiredDeserializableFieldDefinition<TObject, TBuilder, TField>
     implements DeserializableFieldDefinition<TObject, TBuilder> {
 
   private final BiConsumer<TBuilder, TField> setter;
-  private final DeserializableTypeDefinition<TField> deserializableType;
 
   RequiredDeserializableFieldDefinition(
       final String name,
@@ -34,12 +32,11 @@ class RequiredDeserializableFieldDefinition<TObject, TBuilder, TField>
       final DeserializableTypeDefinition<TField> type) {
     super(name, getter, type);
     this.setter = setter;
-    this.deserializableType = type;
   }
 
   @Override
   public void readField(final TBuilder target, final JsonParser parser) throws IOException {
-    final TField value = deserializableType.deserialize(parser);
+    final TField value = deserializableType().deserialize(parser);
     setter.accept(target, value);
   }
 
@@ -48,24 +45,10 @@ class RequiredDeserializableFieldDefinition<TObject, TBuilder, TField>
     return Optional.of(this);
   }
 
-  @Override
-  public boolean equals(final Object o) {
-    if (this == o) {
-      return true;
-    }
-    if (o == null || getClass() != o.getClass()) {
-      return false;
-    }
-    if (!super.equals(o)) {
-      return false;
-    }
-    final RequiredDeserializableFieldDefinition<?, ?, ?> that =
-        (RequiredDeserializableFieldDefinition<?, ?, ?>) o;
-    return Objects.equals(deserializableType, that.deserializableType);
-  }
-
-  @Override
-  public int hashCode() {
-    return Objects.hash(super.hashCode(), deserializableType);
+  // Reads the superclass type rather than keeping a second reference, so the inherited
+  // equals/hashCode always cover it. Safe because the constructor only accepts this type.
+  @SuppressWarnings("unchecked")
+  private DeserializableTypeDefinition<TField> deserializableType() {
+    return (DeserializableTypeDefinition<TField>) type;
   }
 }

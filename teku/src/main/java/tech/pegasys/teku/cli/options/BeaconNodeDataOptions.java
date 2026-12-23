@@ -61,7 +61,9 @@ public class BeaconNodeDataOptions extends ValidatorClientDataOptions {
       paramLabel = "<INTEGER>",
       description =
           "Sets the period of retained finalized states in disk, in slots. "
-              + "This option is ignored if --data-storage-mode is set to PRUNE or MINIMAL",
+              + "This option is ignored if --data-storage-mode is set to PRUNE or MINIMAL, and "
+              + "refused with state diff storage, which keeps every finalized state in ARCHIVE "
+              + "mode",
       arity = "1",
       hidden = true)
   private long dataStorageRetainedSlots = StorageConfiguration.DEFAULT_STORAGE_RETAINED_SLOTS;
@@ -262,6 +264,22 @@ public class BeaconNodeDataOptions extends ValidatorClientDataOptions {
   private boolean prunedSlotCompactionEnabled = DEFAULT_PRUNED_SLOT_COMPACTION_ENABLED;
 
   @CommandLine.Option(
+      names = {"--Xdata-storage-state-diffs"},
+      hidden = true,
+      paramLabel = "<BOOLEAN>",
+      showDefaultValue = Visibility.ALWAYS,
+      description =
+          "Store hot states and the latest finalized state as a DAG of state diffs. In ARCHIVE "
+              + "mode, also every finalized state from the database's first anchor, from the "
+              + "switch to ARCHIVE mode, or, for an existing archive, from the switch to state "
+              + "diffs, on: the finalized states it stored before are no longer served. "
+              + "Requires a V6 database (rocksdb or leveldb2). Once enabled, the database keeps "
+              + "using state diffs even when this option is removed.",
+      fallbackValue = "true",
+      arity = "0..1")
+  private boolean stateDiffsEnabled = false;
+
+  @CommandLine.Option(
       names = {"--force-clear-db"},
       paramLabel = "<BOOLEAN>",
       showDefaultValue = Visibility.ALWAYS,
@@ -304,6 +322,7 @@ public class BeaconNodeDataOptions extends ValidatorClientDataOptions {
                 .forceClearDb(forceClearDb)
                 .rocksdbBlobDbEnabled(rocksdbBlobDbEnabled)
                 .prunedSlotCompactionEnabled(prunedSlotCompactionEnabled)
+                .stateDiffsEnabled(stateDiffsEnabled)
                 .pruningWarnTimeout(Duration.ofSeconds(pruningWarnTimeoutSeconds)));
     builder.sync(
         b ->

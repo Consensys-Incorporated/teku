@@ -19,6 +19,7 @@ import okhttp3.OkHttpClient;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.builder.rest.handlers.GetExecutionPayloadBidRequest;
+import tech.pegasys.teku.builder.rest.handlers.GetStatusRequest;
 import tech.pegasys.teku.builder.rest.handlers.SubmitBuilderPreferencesRequest;
 import tech.pegasys.teku.builder.rest.handlers.SubmitSignedBeaconBlockRequest;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
@@ -33,6 +34,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 class OkHttpStakedBuilderClient implements StakedBuilderClient {
 
   private final GetExecutionPayloadBidRequest getExecutionPayloadBidRequest;
+  private final GetStatusRequest getStatusRequest;
   private final SubmitBuilderPreferencesRequest submitBuilderPreferencesRequest;
   private final SubmitSignedBeaconBlockRequest submitSignedBeaconBlockRequest;
 
@@ -43,10 +45,16 @@ class OkHttpStakedBuilderClient implements StakedBuilderClient {
       final AsyncRunner asyncRunner) {
     this.getExecutionPayloadBidRequest =
         new GetExecutionPayloadBidRequest(spec, baseEndpoint, httpClient, asyncRunner);
+    this.getStatusRequest = new GetStatusRequest(baseEndpoint, httpClient, asyncRunner);
     this.submitBuilderPreferencesRequest =
         new SubmitBuilderPreferencesRequest(spec, baseEndpoint, httpClient, asyncRunner);
     this.submitSignedBeaconBlockRequest =
         new SubmitSignedBeaconBlockRequest(spec, baseEndpoint, httpClient, asyncRunner);
+  }
+
+  @Override
+  public SafeFuture<Void> status() {
+    return getStatusRequest.submit();
   }
 
   @Override
