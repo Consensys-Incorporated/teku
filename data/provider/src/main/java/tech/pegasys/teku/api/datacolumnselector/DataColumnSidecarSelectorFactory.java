@@ -50,13 +50,12 @@ public class DataColumnSidecarSelectorFactory
             .thenCompose(
                 maybeSlot -> {
                   if (maybeSlot.isPresent()) {
-                    return getDataColumnSidecars(maybeSlot.get(), indices)
+                    final UInt64 slot = maybeSlot.get();
+                    return getDataColumnSidecars(new SlotAndBlockRoot(slot, blockRoot), indices)
                         .thenApply(
                             dataColumnSidecars ->
                                 addMetaData(
-                                    dataColumnSidecars,
-                                    maybeSlot.get(),
-                                    client.isOptimisticBlock(blockRoot)));
+                                    dataColumnSidecars, slot, client.isOptimisticBlock(blockRoot)));
                   }
                   return client
                       .getBlockByBlockRoot(blockRoot)
@@ -83,7 +82,7 @@ public class DataColumnSidecarSelectorFactory
             .getChainHead()
             .map(
                 head ->
-                    getDataColumnSidecars(head.getSlot(), indices)
+                    getDataColumnSidecars(head.getSlotAndBlockRoot(), indices)
                         .thenApply(
                             dataColumnSidecars ->
                                 addMetaData(
@@ -116,7 +115,7 @@ public class DataColumnSidecarSelectorFactory
             .getLatestFinalized()
             .map(
                 anchorPoint ->
-                    getDataColumnSidecars(anchorPoint.getSlot(), indices)
+                    getDataColumnSidecars(anchorPoint.getSlotAndBlockRoot(), indices)
                         .thenApply(
                             dataColumnSidecars ->
                                 addMetaData(
@@ -157,7 +156,15 @@ public class DataColumnSidecarSelectorFactory
       return SafeFuture.completedFuture(Optional.of(Collections.emptyList()));
     }
 
-    return client.getDataColumnSidecars(slot, indices).thenApply(Optional::of);
+    return getDataColumnSidecars(maybeBlock.get().getSlotAndBlockRoot(), indices);
+  }
+
+  private SafeFuture<Optional<List<DataColumnSidecar>>> getDataColumnSidecars(
+      final SlotAndBlockRoot slotAndBlockRoot, final List<UInt64> indices) {
+    if (spec.atSlot(slotAndBlockRoot.getSlot()).getMilestone().isLessThan(SpecMilestone.FULU)) {
+      return SafeFuture.completedFuture(Optional.empty());
+    }
+    return client.getDataColumnSidecars(slotAndBlockRoot, indices).thenApply(Optional::of);
   }
 
   private SafeFuture<Optional<List<DataColumnSidecar>>> getDataColumnSidecars(
