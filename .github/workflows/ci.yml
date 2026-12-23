@@ -10,10 +10,6 @@ name: ci
 #   ubuntu-latest-32           8  32GB   gha-runner-scale-set-ubuntu-24-amd64-large       8  32GB
 #   ubuntu-latest-128         32 128GB   gha-runner-scale-set-ubuntu-24-amd64-xxl        32 128GB
 #
-# Test shards (unit, integration, property, acceptance, reference) use -xl (16cpu, 64GB) instead of
-# -xxl: a run starts ~48 shards at once, and smaller pods let more of them run concurrently in the
-# shared runner node pool. assemble stays on -xxl because every other job waits for it.
-#
 # Other self-hosted sizes: -small, -xl (16cpu, 64GB), and on-demand (non-spot) -med-od and -xl-od.
 # Runner definitions: Consensys-Incorporated/ci-shared-services-argo, values/runners/
 # GitHub-hosted sizes: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
@@ -504,7 +500,7 @@ jobs:
       shard_count: 8
       src_pattern: "*/src/test/java/*"
       src_root: "src/test/java"
-      runner: "gha-runner-scale-set-ubuntu-24-amd64-xl"
+      runner: "gha-runner-scale-set-ubuntu-24-amd64-xxl"
       gradle_args: ${{ (inputs.gradle_log_level == 'info' && '--info') || (inputs.gradle_log_level == 'debug' && '--debug') || '' }}
 
   unitTestsResult:
@@ -564,7 +560,7 @@ jobs:
       shard_count: 8
       src_pattern: "*/src/integration-test/java/*"
       src_root: "src/integration-test/java"
-      runner: "gha-runner-scale-set-ubuntu-24-amd64-xl"
+      runner: "gha-runner-scale-set-ubuntu-24-amd64-xxl"
       gradle_args: ${{ (inputs.gradle_log_level == 'info' && '--info') || (inputs.gradle_log_level == 'debug' && '--debug') || '' }}
       retry_attempts: 3
 
@@ -614,7 +610,7 @@ jobs:
       gradle_task: propertyTest
       src_pattern: "*/src/property-test/java/*"
       src_root: "src/property-test/java"
-      runner: "gha-runner-scale-set-ubuntu-24-amd64-xl"
+      runner: "gha-runner-scale-set-ubuntu-24-amd64-xxl"
       gradle_args: ${{ (inputs.gradle_log_level == 'info' && '--info') || (inputs.gradle_log_level == 'debug' && '--debug') || '' }}
 
   propertyTestsResult:
@@ -663,7 +659,7 @@ jobs:
       gradle_task: acceptanceTest
       src_pattern: "*/src/acceptance-test/java/*"
       src_root: "src/acceptance-test/java"
-      runner: "gha-runner-scale-set-ubuntu-24-amd64-xl"
+      runner: "gha-runner-scale-set-ubuntu-24-amd64-xxl"
       gradle_args: ${{ (inputs.gradle_log_level == 'info' && '--info') || (inputs.gradle_log_level == 'debug' && '--debug') || '' }} -x distDocker
       retry_attempts: 3
 
@@ -702,7 +698,7 @@ jobs:
 
   referenceTests:
     needs: assemble
-    runs-on: "gha-runner-scale-set-ubuntu-24-amd64-xl"
+    runs-on: "gha-runner-scale-set-ubuntu-24-amd64-xxl"
     strategy:
       fail-fast: false
       matrix:
