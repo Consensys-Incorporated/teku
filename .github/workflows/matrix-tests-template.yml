@@ -226,6 +226,11 @@ jobs:
 
       - name: Run ${{ inputs.stage_name }} (shard)
         if: steps.shard.outputs.args != ''
+        # Acceptance tests bind-mount @TempDir paths into Teku containers. On self-hosted runners
+        # dockerd runs in a dind sidecar that only shares /home/runner/_work with the job, so a
+        # /tmp path would mount as an empty directory. Keep temp files under RUNNER_TEMP instead.
+        env:
+          JAVA_TOOL_OPTIONS: ${{ inputs.stage_key == 'acceptance' && format('-Djava.io.tmpdir={0}', runner.temp) || '' }}
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         with:
           timeout_minutes: 30

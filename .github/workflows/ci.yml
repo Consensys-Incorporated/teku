@@ -2,21 +2,22 @@
 name: ci
 
 ## RUNNERS
-# https://docs.github.com/en/actions/reference/runners/github-hosted-runners
-# ubuntu-24.04 = 4cpu, 16GB
-# ubuntu-latest-128 = 32, 128GB
-# ubuntu-latest-32 = 8cpu, 32GB
-# ubuntu-24.04-arm = 4cpu, 16GB
-# macos-13 = 4cpu, 14GB
-# macos-15 = 3cpu(M1), 7GB
-# gha-runner-scale-set-ubuntu-24-amd64-med   = 4 , 16G
-# gha-runner-scale-set-ubuntu-24-amd64-large = 8 , 32G
-# gha-runner-scale-set-ubuntu-24-amd64-xl = 16 , 64G
-# gha-runner-scale-set-ubuntu-24-amd64-xxl = 32 , 128G
-# All jobs run on the self-hosted gha-runner-scale-set-* (ARC) runners, sized to match the
-# GitHub-hosted runners they replaced (ubuntu-24.04 -> med, ubuntu-latest-32 -> large,
-# ubuntu-latest-128 -> xxl). They are spot instances and can be preempted mid-job: rerun the job.
-# They run Docker as a dind sidecar, so steps cannot reconfigure the daemon (systemctl).
+# All jobs run on self-hosted gha-runner-scale-set-* (ARC) runners, sized to match the
+# GitHub-hosted runners they replaced:
+#
+#   was (GitHub-hosted)      cpu  mem    now (self-hosted ARC)                          cpu  mem
+#   ubuntu-24.04               4  16GB   gha-runner-scale-set-ubuntu-24-amd64-med         4  16GB
+#   ubuntu-latest-32           8  32GB   gha-runner-scale-set-ubuntu-24-amd64-large       8  32GB
+#   ubuntu-latest-128         32 128GB   gha-runner-scale-set-ubuntu-24-amd64-xxl        32 128GB
+#
+# Other self-hosted sizes: -small, -xl (16cpu, 64GB), and on-demand (non-spot) -med-od and -xl-od.
+# Runner definitions: Consensys-Incorporated/ci-shared-services-argo, values/runners/
+# GitHub-hosted sizes: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+# (ubuntu-latest-32 and ubuntu-latest-128 are org-defined larger-runner labels.)
+#
+# The self-hosted runners are spot instances and can be preempted mid-job: rerun the job. They run
+# Docker in a dind sidecar container, so steps cannot reconfigure the daemon (systemctl).
+# Every runner pod also gets the dind sidecar (2cpu, 2GB) on top of the sizes above.
 
 on:
   push:
