@@ -1,0 +1,62 @@
+name: rerun-preempted
+
+# Reruns the failed jobs of a ci run when any of them died because its self-hosted runner was
+# shut down mid-job. The gha-runner-scale-set-* runners run on spot instances, and AWS reclaims
+# a few of them every day; the job log then ends with "The runner has received a shutdown signal".
+#
+# `gh run rerun --failed` reruns every failed job and the jobs that depend on them, so a genuine
+# test failure in the same run is retried as well. The attempt cap stops a real failure, or a
+# run that keeps losing runners, from being retried forever.
+#
+# Runs on a GitHub-hosted runner so it does not depend on the self-hosted pool it is recovering from.
+#
+# NOTE: workflow_run always executes the version of this file on the default branch, so it
+# only takes effect after it is merged to master.
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions: read-all
+
+jobs:
+  rerun:
+    runs-on: ubuntu-24.04
+    # Attempt 1 and 2 may be rerun; attempt 3 is final.
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    permissions:
+      actions: write   # rerun the failed jobs
+    steps:
+      - name: Rerun failed jobs if a runner was shut down
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          failed_jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            -q '.jobs[] | select(.conclusion == "failure") | "\(.id)\t\(.name)"')
+          if [ -z "$failed_jobs" ]; then
+            echo "No failed jobs in run $RUN_ID attempt $ATTEMPT"
+            exit 0
+          fi
+
+          preempted=""
+          while IFS=$'\t' read -r job_id job_name; do
+            # gh run view, not gh api .../logs: gh api refuses logs containing terminal escapes.
+            if gh run view --repo "$REPO" --job "$job_id" --log 2>/dev/null \
+                | grep -q "The runner has received a shutdown signal"; then
+              preempted+="  $job_name"$'\n'
+            fi
+          done <<< "$failed_jobs"
+
+          if [ -z "$preempted" ]; then
+            echo "No failed job lost its runner; leaving run $RUN_ID attempt $ATTEMPT as failed"
+            exit 0
+          fi
+
+          echo "Jobs whose runner was shut down:"
+          printf '%s' "$preempted"
+          echo "Rerunning failed jobs of run $RUN_ID (attempt $ATTEMPT)"
+          gh run rerun "$RUN_ID" --repo "$REPO" --failed

@@ -2,11 +2,12 @@
 name: ci
 
 ## RUNNERS
-# All jobs run on self-hosted gha-runner-scale-set-* (ARC) runners, sized to match the
-# GitHub-hosted runners they replaced:
+# Jobs that need large runners run on self-hosted gha-runner-scale-set-* (ARC) runners, sized to
+# match the GitHub-hosted runners they replaced. Small jobs stay on GitHub's ubuntu-24.04, which is
+# free for public repositories.
 #
-#   was (GitHub-hosted)      cpu  mem    now (self-hosted ARC)                          cpu  mem
-#   ubuntu-24.04               4  16GB   gha-runner-scale-set-ubuntu-24-amd64-med         4  16GB
+#   was (GitHub-hosted)      cpu  mem    now                                            cpu  mem
+#   ubuntu-24.04               4  16GB   ubuntu-24.04 (unchanged, GitHub-hosted)          4  16GB
 #   ubuntu-latest-32           8  32GB   gha-runner-scale-set-ubuntu-24-amd64-large       8  32GB
 #   ubuntu-latest-128         32 128GB   gha-runner-scale-set-ubuntu-24-amd64-xxl        32 128GB
 #
@@ -15,7 +16,8 @@ name: ci
 # GitHub-hosted sizes: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 # (ubuntu-latest-32 and ubuntu-latest-128 are org-defined larger-runner labels.)
 #
-# The self-hosted runners are spot instances and can be preempted mid-job: rerun the job. They run
+# The self-hosted runners are spot instances and can be preempted mid-job; rerun-preempted.yml
+# reruns the failed jobs when that happens. They run
 # Docker in a dind sidecar container, so steps cannot reconfigure the daemon (systemctl).
 # Every runner pod also gets the dind sidecar (2cpu, 2GB) on top of the sizes above.
 
@@ -91,7 +93,7 @@ jobs:
   # leaves its required checks stuck on "Expected" forever and blocks merge.
   # ============================================================================
   changes:
-    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
+    runs-on: ubuntu-24.04
     outputs:
       code: ${{ steps.detect.outputs.code }}
     steps:
@@ -169,7 +171,7 @@ jobs:
   spotless:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -187,7 +189,7 @@ jobs:
   moduleChecks:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -380,7 +382,7 @@ jobs:
   ## OpenAPI spec
   extractAPISpec:
     needs: assemble
-    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -439,7 +441,7 @@ jobs:
   publishAPISpec:
     if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/')
     needs: extractAPISpec
-    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
+    runs-on: ubuntu-24.04
     permissions:
       actions: read
       contents: write
@@ -505,7 +507,7 @@ jobs:
 
   unitTestsResult:
     name: unitTests
-    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
+    runs-on: ubuntu-24.04
     needs: [changes, unitTestsSuite]
     if: always()
     steps:
@@ -530,7 +532,7 @@ jobs:
   # The capture jobs run on master only: the action saves timings only on the default
   # branch, and shard planning only reads master's cache, so a PR run would be wasted work.
   unitTestsCaptureTimings:
-    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
+    runs-on: ubuntu-24.04
     needs: [changes, unitTestsSuite]
     if: always() && needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/master'
     permissions:
@@ -566,7 +568,7 @@ jobs:
 
   integrationTestsResult:
     name: integrationTests
-    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
+    runs-on: ubuntu-24.04
     needs: [changes, integrationTestsSuite]
     if: always()
     steps:
@@ -583,7 +585,7 @@ jobs:
           echo "✅ All integrationTests matrix jobs passed."
 
   integrationTestsCaptureTimings:
-    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
+    runs-on: ubuntu-24.04
     needs: [changes, integrationTestsSuite]
     if: always() && needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/master'
     permissions:
@@ -615,7 +617,7 @@ jobs:
 
   propertyTestsResult:
     name: propertyTests
-    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
+    runs-on: ubuntu-24.04
     needs: [changes, propertyTestsSuite]
     if: always()
     steps:
@@ -632,7 +634,7 @@ jobs:
           echo "✅ All propertyTests matrix jobs passed."
 
   propertyTestsCaptureTimings:
-    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
+    runs-on: ubuntu-24.04
     needs: [changes, propertyTestsSuite]
     if: always() && needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/master'
     permissions:
@@ -665,7 +667,7 @@ jobs:
 
   acceptanceTestsResult:
     name: acceptanceTests
-    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
+    runs-on: ubuntu-24.04
     needs: [changes, acceptanceTestsSuite]
     if: always()
     steps:
@@ -682,7 +684,7 @@ jobs:
           echo "✅ All acceptanceTests matrix jobs passed."
 
   acceptanceTestsCaptureTimings:
-    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
+    runs-on: ubuntu-24.04
     needs: [changes, acceptanceTestsSuite]
     if: always() && needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/master'
     permissions:
@@ -790,7 +792,7 @@ jobs:
 
   referenceTestsResult:
     name: referenceTests
-    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
+    runs-on: ubuntu-24.04
     needs: [changes, referenceTests]
     if: always()
     steps:

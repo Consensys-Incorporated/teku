@@ -46,7 +46,7 @@ permissions:
 
 jobs:
   planShards:
-    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
+    runs-on: ubuntu-24.04
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
     steps:
