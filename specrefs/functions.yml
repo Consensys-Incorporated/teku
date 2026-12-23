@@ -7177,24 +7177,6 @@
         builder.withdrawable_epoch = get_current_epoch(state) + MIN_BUILDER_WITHDRAWABILITY_DELAY
     </spec>
 
-- name: initiate_builder_exit#heze
-  sources:
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/helpers/BeaconStateMutatorsHeze.java
-      search: public void initiateBuilderExit(
-  spec: |
-    <spec fn="initiate_builder_exit" fork="heze" hash="e398760b">
-    def initiate_builder_exit(state: BeaconState, builder_index: BuilderIndex) -> None:
-        """
-        Initiate the exit of the builder with index ``index``.
-        """
-        # Set builder exit epoch
-        builder = state.builders[builder_index]
-        builder.withdrawable_epoch = get_current_epoch(state) + MIN_BUILDER_WITHDRAWABILITY_DELAY
-
-        # [New in Heze:EIP8483]
-        remove_builder_pq_registration(state, builder.pubkey)
-    </spec>
-
 - name: initiate_validator_consolidation#electra
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/electra/execution/ExecutionRequestsProcessorElectra.java
@@ -7218,36 +7200,6 @@
         state.pending_consolidations.append(
             PendingConsolidation(source_index=source_index, target_index=target_index)
         )
-    </spec>
-
-- name: initiate_validator_consolidation#heze
-  sources:
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/electra/execution/ExecutionRequestsProcessorElectra.java
-      search: private void processConsolidationRequest(
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/execution/ExecutionRequestsProcessorHeze.java
-      search: protected void onValidatorConsolidationInitiated(
-  spec: |
-    <spec fn="initiate_validator_consolidation" fork="heze" hash="fecfd256">
-    def initiate_validator_consolidation(
-        state: BeaconState, source_index: ValidatorIndex, target_index: ValidatorIndex
-    ) -> None:
-        """
-        Initiate the consolidation of the validator with index ``source_index`` into
-        the validator with index ``target_index``.
-        """
-        source_validator = state.validators[source_index]
-        source_validator.exit_epoch = compute_consolidation_epoch_and_update_churn(
-            state, source_validator.effective_balance
-        )
-        source_validator.withdrawable_epoch = (
-            source_validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
-        )
-        state.pending_consolidations.append(
-            PendingConsolidation(source_index=source_index, target_index=target_index)
-        )
-
-        # [New in Heze:EIP8483]
-        remove_validator_pq_registration(state, source_index)
     </spec>
 
 - name: initiate_validator_exit#phase0
@@ -7304,32 +7256,6 @@
         # Set validator exit epoch and withdrawable epoch
         validator.exit_epoch = exit_queue_epoch
         validator.withdrawable_epoch = validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
-    </spec>
-
-- name: initiate_validator_exit#heze
-  sources:
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/helpers/BeaconStateMutatorsHeze.java
-      search: public void initiateValidatorExit(
-  spec: |
-    <spec fn="initiate_validator_exit" fork="heze" hash="2dccf5b9">
-    def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
-        """
-        Initiate the exit of the validator with index ``index``.
-        """
-        # Return if validator already initiated exit
-        validator = state.validators[index]
-        if validator.exit_epoch != FAR_FUTURE_EPOCH:
-            return
-
-        # Compute exit queue epoch
-        exit_queue_epoch = compute_exit_epoch_and_update_churn(state, validator.effective_balance)
-
-        # Set validator exit epoch and withdrawable epoch
-        validator.exit_epoch = exit_queue_epoch
-        validator.withdrawable_epoch = validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
-
-        # [New in Heze:EIP8483]
-        remove_validator_pq_registration(state, index)
     </spec>
 
 - name: integer_squareroot#phase0
@@ -12515,7 +12441,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/execution/ExecutionRequestsProcessorHeze.java
       search: public void processValidatorPqRegistrationRequests(
   spec: |
-    <spec fn="process_validator_pq_registration_request" fork="heze" hash="bf1a1832">
+    <spec fn="process_validator_pq_registration_request" fork="heze" hash="08c89ba4">
     def process_validator_pq_registration_request(
         state: BeaconState, request: ValidatorPQRegistrationRequest
     ) -> None:
@@ -12564,9 +12490,11 @@
             if request.sweep_threshold != 0:
                 return
 
-            # Verify the target is active
+            # Verify the target is active and has not initiated an exit
             target_validator = state.validators[target_index]
             if not is_active_validator(target_validator, get_current_epoch(state)):
+                return
+            if target_validator.exit_epoch != FAR_FUTURE_EPOCH:
                 return
 
             # Verify the target has registered for itself
@@ -12915,36 +12843,6 @@
                     )
                 )
         return matrix
-    </spec>
-
-- name: remove_builder_pq_registration#heze
-  sources:
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/helpers/BeaconStateMutatorsHeze.java
-      search: public void removeBuilderPqRegistration(
-  spec: |
-    <spec fn="remove_builder_pq_registration" fork="heze" hash="66942246">
-    def remove_builder_pq_registration(state: BeaconState, builder_pubkey: BLSPubkey) -> None:
-        registrations = state.builder_pq_registrations
-        for i, registration in enumerate(registrations):
-            if registration.builder_pubkey == builder_pubkey:
-                registrations[i] = registrations[len(registrations) - 1]
-                registrations.pop()
-                return
-    </spec>
-
-- name: remove_validator_pq_registration#heze
-  sources:
-    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/helpers/BeaconStateMutatorsHeze.java
-      search: public void removeValidatorPqRegistration(
-  spec: |
-    <spec fn="remove_validator_pq_registration" fork="heze" hash="769aeb15">
-    def remove_validator_pq_registration(state: BeaconState, validator_index: ValidatorIndex) -> None:
-        registrations = state.validator_pq_registrations
-        for i, registration in enumerate(registrations):
-            if registration.validator_index == validator_index:
-                registrations[i] = registrations[len(registrations) - 1]
-                registrations.pop()
-                return
     </spec>
 
 - name: saturating_sub#phase0

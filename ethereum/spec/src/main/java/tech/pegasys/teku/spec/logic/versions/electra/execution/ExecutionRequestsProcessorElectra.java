@@ -427,12 +427,6 @@ public class ExecutionRequestsProcessorElectra implements ExecutionRequestsProce
     state.getPendingConsolidations().append(pendingConsolidation);
 
     LOG.debug("process_consolidation_request: created {}", pendingConsolidation);
-    onValidatorConsolidationInitiated(state, sourceValidatorIndex);
-  }
-
-  protected void onValidatorConsolidationInitiated(
-      final MutableBeaconState state, final int sourceIndex) {
-    // NO-OP (until Heze)
   }
 
   /**
