@@ -84,10 +84,10 @@ public class RocksDbInstanceFactory {
   /**
    * Opens a RocksDB instance.
    *
-   * @param columnsWithoutBlobGarbageCollection static-data columns whose values are never deleted
-   *     or overwritten. When BlobDB is enabled they keep their values in blob files but skip blob
-   *     garbage collection, which would otherwise copy live values out of the oldest blob files at
-   *     every compaction that reaches them, without ever freeing any space.
+   * @param columnsWithoutBlobGarbageCollection static-data columns, out of {@code columns}, whose
+   *     values are not deleted or overwritten. When BlobDB is enabled they keep their values in
+   *     blob files but skip blob garbage collection, which would otherwise copy live values out of
+   *     the oldest blob files at every compaction that reaches them, without freeing any space.
    */
   public static KvStoreAccessor create(
       final MetricsSystem metricsSystem,
@@ -113,6 +113,12 @@ public class RocksDbInstanceFactory {
                 .count()
             == variables.size() + deletedVariables.size(),
         "Variable IDs are not distinct");
+
+    checkArgument(
+        columns.containsAll(columnsWithoutBlobGarbageCollection)
+            && columnsWithoutBlobGarbageCollection.stream()
+                .allMatch(KvStoreColumn::containsStaticData),
+        "Columns without blob garbage collection must be static data columns of the database");
 
     // Create options
     final TransactionDBOptions txOptions = new TransactionDBOptions();
@@ -259,7 +265,7 @@ public class RocksDbInstanceFactory {
     final Map<KvStoreColumn<?, ?>, ColumnFamilyDescriptor> descriptorsByColumn = new HashMap<>();
     for (KvStoreColumn<?, ?> column : columns) {
       final ColumnFamilyOptions options;
-      if (!column.containsStaticData()) {
+      if (!configuration.blobDbEnabled() || !column.containsStaticData()) {
         options = columnFamilyOptions;
       } else if (columnsWithoutBlobGarbageCollection.contains(column)) {
         options = columnFamilyOptionsWithoutBlobGc;

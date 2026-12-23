@@ -14,38 +14,79 @@
 package tech.pegasys.teku.storage.server.rocksdb;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static tech.pegasys.teku.storage.server.kvstore.serialization.KvStoreSerializer.BYTES_SERIALIZER;
-import static tech.pegasys.teku.storage.server.kvstore.serialization.KvStoreSerializer.UINT64_SERIALIZER;
 
-import org.apache.tuweni.bytes.Bytes;
-import org.junit.jupiter.api.Test;
+import java.nio.file.Path;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.CsvSource;
+import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.storage.server.Database;
+import tech.pegasys.teku.storage.server.StateDiffDagConfig;
 import tech.pegasys.teku.storage.server.StateStorageMode;
-import tech.pegasys.teku.storage.server.kvstore.schema.KvStoreColumn;
+import tech.pegasys.teku.storage.server.kvstore.KvStoreConfiguration;
+import tech.pegasys.teku.storage.server.kvstore.schema.V6SchemaCombinedSnapshot;
 
 class RocksDbDatabaseFactoryTest {
 
-  private final KvStoreColumn<UInt64, Bytes> finalizedBlocksBySlot =
-      KvStoreColumn.create(130, UINT64_SERIALIZER, BYTES_SERIALIZER, true);
+  private final Spec spec = TestSpecFactory.createMinimalPhase0();
+  private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
+
+  @TempDir Path hotDir;
+  @TempDir Path finalizedDir;
 
   @ParameterizedTest
-  @EnumSource(
-      value = StateStorageMode.class,
-      names = {"ARCHIVE", "PRUNE"})
-  void shouldSkipBlobGarbageCollectionForFinalizedBlocksWhenAllBlocksAreKept(
-      final StateStorageMode mode) {
+  @CsvSource({"ARCHIVE,false", "PRUNE,false", "MINIMAL,true"})
+  void createV4_shouldCollectBlobGarbageOfFinalizedBlocksOnlyWhenTheyArePruned(
+      final StateStorageMode mode, final boolean garbageCollection) throws Exception {
+    try (final Database database =
+        RocksDbDatabaseFactory.createV4(
+            new StubMetricsSystem(),
+            KvStoreConfiguration.v5HotDefaults().withDatabaseDir(hotDir).withBlobDbEnabled(true),
+            KvStoreConfiguration.v5ArchiveDefaults()
+                .withDatabaseDir(finalizedDir)
+                .withBlobDbEnabled(true),
+            mode,
+            1,
+            false,
+            spec)) {
+      storeFinalizedBlock(database);
+    }
+
     assertThat(
-            RocksDbDatabaseFactory.columnsWithoutBlobGarbageCollection(mode, finalizedBlocksBySlot))
-        .containsExactly(finalizedBlocksBySlot);
+            PersistedBlobOptions.load(
+                finalizedDir,
+                V6SchemaCombinedSnapshot.createV4(spec).getColumnFinalizedBlocksBySlot()))
+        .isEqualTo(new PersistedBlobOptions(true, garbageCollection));
   }
 
-  @Test
-  void shouldKeepBlobGarbageCollectionWhenBlocksArePruned() {
-    assertThat(
-            RocksDbDatabaseFactory.columnsWithoutBlobGarbageCollection(
-                StateStorageMode.MINIMAL, finalizedBlocksBySlot))
-        .isEmpty();
+  @ParameterizedTest
+  @CsvSource({"ARCHIVE,false", "PRUNE,false", "MINIMAL,true"})
+  void createV6_shouldCollectBlobGarbageOfFinalizedBlocksOnlyWhenTheyArePruned(
+      final StateStorageMode mode, final boolean garbageCollection) throws Exception {
+    final V6SchemaCombinedSnapshot schema = V6SchemaCombinedSnapshot.createV6(spec);
+    try (final Database database =
+        RocksDbDatabaseFactory.createV6(
+            new StubMetricsSystem(),
+            KvStoreConfiguration.v6SingleDefaults().withDatabaseDir(hotDir).withBlobDbEnabled(true),
+            schema,
+            mode,
+            1,
+            false,
+            spec,
+            StateDiffDagConfig.disabled())) {
+      storeFinalizedBlock(database);
+    }
+
+    assertThat(PersistedBlobOptions.load(hotDir, schema.getColumnFinalizedBlocksBySlot()))
+        .isEqualTo(new PersistedBlobOptions(true, garbageCollection));
+  }
+
+  /** The column is only created with its first write. */
+  private void storeFinalizedBlock(final Database database) {
+    database.storeInitialAnchor(dataStructureUtil.randomAnchorPoint(UInt64.ZERO));
   }
 }

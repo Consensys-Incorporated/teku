@@ -36,11 +36,12 @@ import tech.pegasys.teku.storage.server.kvstore.schema.V6SchemaCombinedTreeState
 public class RocksDbDatabaseFactory {
 
   /**
-   * Finalized blocks are only ever deleted by block pruning, which runs only in modes that do not
-   * store all blocks. In the other modes, blob garbage collection on that column finds no garbage
-   * and only rewrites live blocks.
+   * Finalized blocks are only deleted by block pruning, which runs only in modes that do not store
+   * all blocks. The other modes create no new garbage in that column, so blob garbage collection
+   * would only rewrite live blocks. After a switch from a pruning mode, the few pruned blocks that
+   * share a blob file with live ones keep their space.
    */
-  static Set<KvStoreColumn<?, ?>> columnsWithoutBlobGarbageCollection(
+  private static Set<KvStoreColumn<?, ?>> columnsWithoutBlobGarbageCollection(
       final StateStorageMode stateStorageMode, final KvStoreColumn<?, ?> finalizedBlocksBySlot) {
     return stateStorageMode.storesAllBlocks() ? Set.of(finalizedBlocksBySlot) : Set.of();
   }
