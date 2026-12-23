@@ -394,6 +394,36 @@ class CombinedChainDataClientTest {
   }
 
   @Test
+  void getsNonCanonicalDataColumnSidecarsWhenBlockHasNoCanonicalOnes() {
+    final SlotAndBlockRoot block =
+        new SlotAndBlockRoot(UInt64.valueOf(42), dataStructureUtil.randomBytes32());
+    final DataColumnSlotAndIdentifier requestedIdentifier =
+        new DataColumnSlotAndIdentifier(block.getSlot(), block.getBlockRoot(), UInt64.ZERO);
+    final DataColumnSlotAndIdentifier otherIndexIdentifier =
+        new DataColumnSlotAndIdentifier(block.getSlot(), block.getBlockRoot(), UInt64.ONE);
+    final DataColumnSlotAndIdentifier otherBlockIdentifier =
+        new DataColumnSlotAndIdentifier(
+            block.getSlot(), dataStructureUtil.randomBytes32(), UInt64.ZERO);
+    final DataColumnSlotAndIdentifier otherNonCanonicalIdentifier =
+        new DataColumnSlotAndIdentifier(
+            block.getSlot(), dataStructureUtil.randomBytes32(), UInt64.ZERO);
+    final DataColumnSidecar sidecar = mock(DataColumnSidecar.class);
+    when(historicalChainData.getDataColumnIdentifiers(block.getSlot()))
+        .thenReturn(SafeFuture.completedFuture(List.of(otherBlockIdentifier)));
+    when(historicalChainData.getSidecars(List.of()))
+        .thenReturn(SafeFuture.completedFuture(List.of()));
+    when(historicalChainData.getNonCanonicalDataColumnIdentifiers(block.getSlot()))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                List.of(requestedIdentifier, otherIndexIdentifier, otherNonCanonicalIdentifier)));
+    when(historicalChainData.getNonCanonicalSidecar(requestedIdentifier))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(sidecar)));
+
+    assertThat(client.getDataColumnSidecars(block, List.of(UInt64.ZERO)))
+        .isCompletedWithValue(List.of(sidecar));
+  }
+
+  @Test
   void getDataColumnSidecarProofs_returnsStoredProofs() {
     final UInt64 slot = UInt64.valueOf(42);
     final List<List<KZGProof>> proofs =
