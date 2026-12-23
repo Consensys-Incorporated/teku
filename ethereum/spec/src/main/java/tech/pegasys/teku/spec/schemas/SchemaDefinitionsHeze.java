@@ -16,6 +16,9 @@ package tech.pegasys.teku.spec.schemas;
 import static com.google.common.base.Preconditions.checkArgument;
 
 import java.util.Optional;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBodyBuilder;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.heze.BeaconBlockBodyBuilderHeze;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.heze.BeaconBlockBodySchemaHezeImpl;
 import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
 
 public class SchemaDefinitionsHeze extends SchemaDefinitionsGloas {
@@ -31,6 +34,12 @@ public class SchemaDefinitionsHeze extends SchemaDefinitionsGloas {
         SchemaDefinitionsHeze.class,
         schemaDefinitions.getClass());
     return (SchemaDefinitionsHeze) schemaDefinitions;
+  }
+
+  @Override
+  public BeaconBlockBodyBuilder createBeaconBlockBodyBuilder() {
+    return new BeaconBlockBodyBuilderHeze(
+        (BeaconBlockBodySchemaHezeImpl) getBeaconBlockBodySchema());
   }
 
   @Override
