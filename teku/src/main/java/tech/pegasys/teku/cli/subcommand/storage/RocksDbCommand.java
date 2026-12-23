@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import org.bouncycastle.util.Arrays;
 import org.rocksdb.RocksDBException;
@@ -60,14 +61,21 @@ public class RocksDbCommand implements Runnable {
       versionProvider = PicoCliVersionProvider.class)
   public int usage(
       @Mixin final BeaconNodeDataOptions beaconNodeDataOptions,
-      @Mixin final Eth2NetworkOptions eth2NetworkOptions) {
+      @Mixin final Eth2NetworkOptions eth2NetworkOptions,
+      @CommandLine.Option(
+              names = {"--filter"},
+              description =
+                  "Only show the columns whose name contains the specified filter, ignoring case.")
+          final String filter) {
+    final Optional<String> maybeFilter = Optional.ofNullable(filter);
     final DatabaseVersion dbVersion = beaconNodeDataOptions.parseDatabaseVersion();
     switch (dbVersion) {
       case V4, V5 -> {
-        getUsage(beaconNodeDataOptions, eth2NetworkOptions, "archive");
-        getUsage(beaconNodeDataOptions, eth2NetworkOptions, "db");
+        getUsage(beaconNodeDataOptions, eth2NetworkOptions, maybeFilter, "archive");
+        getUsage(beaconNodeDataOptions, eth2NetworkOptions, maybeFilter, "db");
       }
-      case V6, ROCKSDB_TREE -> getUsage(beaconNodeDataOptions, eth2NetworkOptions, "db");
+      case V6, ROCKSDB_TREE ->
+          getUsage(beaconNodeDataOptions, eth2NetworkOptions, maybeFilter, "db");
       default -> {
         SUB_COMMAND_LOG.error("LevelDB is not supported in this command");
         return 1;
@@ -79,33 +87,43 @@ public class RocksDbCommand implements Runnable {
   private void getUsage(
       final BeaconNodeDataOptions beaconNodeDataOptions,
       final Eth2NetworkOptions eth2NetworkOptions,
+      final Optional<String> maybeFilter,
       final String folder) {
     SUB_COMMAND_LOG.display("\nDisplaying column usage from RocksDB folder /" + folder);
     final DataConfig dataConfig = beaconNodeDataOptions.getDataConfig();
     final String dbPath =
         DataDirLayout.createFrom(dataConfig).getBeaconDataDirectory() + "/" + folder;
     final DatabaseVersion dbVersion = beaconNodeDataOptions.parseDatabaseVersion();
-    RocksDbHelper.printTableHeader(SUB_COMMAND_LOG);
     final Eth2NetworkConfiguration networkConfiguration =
         eth2NetworkOptions.getNetworkConfiguration();
 
     final Spec spec = networkConfiguration.getSpec();
     final List<RocksDbHelper.ColumnFamilyUsage> columnFamilyUsages = new ArrayList<>();
+    final Function<byte[], String> columnName =
+        findColumnNameInDatabaseColumns(folder, dbVersion, spec);
     RocksDbHelper.forEachColumnFamily(
         dbPath,
         networkConfiguration,
         (rocksdb, cfHandle) -> {
           try {
+            if (!RocksDbHelper.matchesColumnFilter(
+                columnName.apply(cfHandle.getName()), maybeFilter)) {
+              return;
+            }
+            if (columnFamilyUsages.isEmpty()) {
+              RocksDbHelper.printTableHeader(SUB_COMMAND_LOG);
+            }
             columnFamilyUsages.add(
                 RocksDbHelper.getAndPrintUsageForColumnFamily(
-                    rocksdb,
-                    cfHandle,
-                    SUB_COMMAND_LOG,
-                    findColumnNameInDatabaseColumns(folder, dbVersion, spec)));
+                    rocksdb, cfHandle, SUB_COMMAND_LOG, columnName));
           } catch (final RocksDBException e) {
             throw new RuntimeException(e);
           }
         });
+    if (columnFamilyUsages.isEmpty()) {
+      displayNoColumnsMatch(maybeFilter);
+      return;
+    }
     RocksDbHelper.printTotals(SUB_COMMAND_LOG, columnFamilyUsages);
   }
 
@@ -119,7 +137,8 @@ public class RocksDbCommand implements Runnable {
       @Mixin final Eth2NetworkOptions eth2NetworkOptions,
       @CommandLine.Option(
               names = {"--filter"},
-              description = "Only count the columns that contain the specified filter.")
+              description =
+                  "Only show the columns whose name contains the specified filter, ignoring case.")
           final String filter) {
 
     final Optional<String> maybeFilter = Optional.ofNullable(filter);
@@ -153,21 +172,31 @@ public class RocksDbCommand implements Runnable {
         eth2NetworkOptions.getNetworkConfiguration();
     final Spec spec = networkConfiguration.getSpec();
     SUB_COMMAND_LOG.display("Column Family Stats...");
+    final Function<byte[], String> columnName =
+        findColumnNameInDatabaseColumns(folder, dbVersion, spec);
+    final AtomicBoolean anyColumnMatches = new AtomicBoolean(false);
     RocksDbHelper.forEachColumnFamily(
         dbPath,
         networkConfiguration,
         (rocksdb, cfHandle) -> {
           try {
-            RocksDbHelper.printStatsForColumnFamily(
-                rocksdb,
-                cfHandle,
-                SUB_COMMAND_LOG,
-                maybeFilter,
-                findColumnNameInDatabaseColumns(folder, dbVersion, spec));
+            if (!RocksDbHelper.matchesColumnFilter(
+                columnName.apply(cfHandle.getName()), maybeFilter)) {
+              return;
+            }
+            anyColumnMatches.set(true);
+            RocksDbHelper.printStatsForColumnFamily(rocksdb, cfHandle, SUB_COMMAND_LOG, columnName);
           } catch (final RocksDBException e) {
             throw new RuntimeException(e);
           }
         });
+    if (!anyColumnMatches.get()) {
+      displayNoColumnsMatch(maybeFilter);
+    }
+  }
+
+  private static void displayNoColumnsMatch(final Optional<String> maybeFilter) {
+    SUB_COMMAND_LOG.display("No columns match the filter \"" + maybeFilter.orElse("") + "\"");
   }
 
   private Function<byte[], String> findColumnNameInDatabaseColumns(

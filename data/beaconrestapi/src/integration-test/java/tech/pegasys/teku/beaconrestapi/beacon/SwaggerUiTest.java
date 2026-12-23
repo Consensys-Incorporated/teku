@@ -30,6 +30,7 @@ import org.jsoup.select.Elements;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.beaconrestapi.AbstractDataBackedRestAPIIntegrationTest;
+import tech.pegasys.teku.spec.SpecMilestone;
 
 public class SwaggerUiTest extends AbstractDataBackedRestAPIIntegrationTest {
   private static final String SWAGGER_PATH = "/swagger-ui";
@@ -37,7 +38,7 @@ public class SwaggerUiTest extends AbstractDataBackedRestAPIIntegrationTest {
 
   @BeforeEach
   public void setup() {
-    startRestAPIAtGenesis();
+    startRestAPIAtGenesisWithDocsEnabled(SpecMilestone.PHASE0);
   }
 
   @Test

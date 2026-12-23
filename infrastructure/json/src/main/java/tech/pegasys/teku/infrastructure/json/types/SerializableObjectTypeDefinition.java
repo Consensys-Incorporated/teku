@@ -28,7 +28,7 @@ class SerializableObjectTypeDefinition<TObject> implements SerializableTypeDefin
   private final Optional<String> name;
   private final Optional<String> title;
   private final Optional<String> description;
-  private final Map<String, ? extends SerializableFieldDefinition<TObject>> fields;
+  protected final Map<String, ? extends SerializableFieldDefinition<TObject>> fields;
 
   SerializableObjectTypeDefinition(
       final Optional<String> name,

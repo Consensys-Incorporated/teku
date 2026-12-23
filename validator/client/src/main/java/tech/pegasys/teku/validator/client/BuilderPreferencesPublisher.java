@@ -29,8 +29,10 @@ import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfig;
+import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderEntry;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderPreferencesEntry;
 import tech.pegasys.teku.spec.schemas.ApiSchemas;
+import tech.pegasys.teku.validator.api.BuilderWarmupChannel;
 import tech.pegasys.teku.validator.api.SubmitDataError;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.client.loader.OwnedValidators;
@@ -41,16 +43,19 @@ public class BuilderPreferencesPublisher extends AbstractPreferencesPublisher {
 
   private final ValidatorApiChannel validatorApiChannel;
   private final BuilderConfigProvider builderConfigProvider;
+  private final BuilderWarmupChannel builderWarmupChannel;
 
   public BuilderPreferencesPublisher(
       final OwnedValidators ownedValidators,
       final Spec spec,
       final ValidatorApiChannel validatorApiChannel,
       final ProposerConfigPropertiesProvider proposerConfigPropertiesProvider,
-      final BuilderConfigProvider builderConfigProvider) {
+      final BuilderConfigProvider builderConfigProvider,
+      final BuilderWarmupChannel builderWarmupChannel) {
     super(ownedValidators, spec, proposerConfigPropertiesProvider);
     this.validatorApiChannel = validatorApiChannel;
     this.builderConfigProvider = builderConfigProvider;
+    this.builderWarmupChannel = builderWarmupChannel;
   }
 
   @Override
@@ -76,6 +81,13 @@ public class BuilderPreferencesPublisher extends AbstractPreferencesPublisher {
                               return List.<BuilderPreferencesEntry>of();
                             }
                             final BuilderConfig builderConfig = maybeBuilderConfig.get();
+                            if (!builderConfig.getBuilders().isEmpty()) {
+                              builderWarmupChannel.onBuilderWarmup(
+                                  duty.getSlot(),
+                                  builderConfig.getBuilders().stream()
+                                      .map(BuilderEntry::getUrl)
+                                      .toList());
+                            }
                             return createBuilderPreferences(builderConfig, proposerPubkey);
                           })
                       .exceptionally(

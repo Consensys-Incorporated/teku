@@ -26,6 +26,7 @@ import static tech.pegasys.teku.spec.SpecMilestone.GLOAS;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -310,6 +311,71 @@ public class HistoricalBatchFetcherGloasTest {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("parent block hash")
         .hasMessageContaining(block.getRoot().toHexString());
+  }
+
+  @TestTemplate
+  public void validateExecutionPayloadEnvelope_throwsWhenParentBeaconBlockRootDoesNotMatchBlock() {
+    final SignedBeaconBlock block = chainBuilder.getBlockAtSlot(15);
+    final SchemaDefinitionsGloas schemaDefinitions =
+        SchemaDefinitionsGloas.required(spec.atSlot(block.getSlot()).getSchemaDefinitions());
+    final SignedBlindedExecutionPayloadEnvelope original =
+        chainBuilder.getExecutionPayload(block.getRoot()).orElseThrow().blind(schemaDefinitions);
+    final BlindedExecutionPayloadEnvelope tamperedEnvelope =
+        schemaDefinitions
+            .getBlindedExecutionPayloadEnvelopeSchema()
+            .create(
+                original.getMessage().getPayloadHeader(),
+                original.getMessage().getExecutionRequests(),
+                original.getMessage().getBuilderIndex(),
+                block.getRoot(),
+                block.getParentRoot().not());
+    final SignedBlindedExecutionPayloadEnvelope signedTampered =
+        schemaDefinitions
+            .getSignedBlindedExecutionPayloadEnvelopeSchema()
+            .create(tamperedEnvelope, original.getSignature());
+
+    assertThatThrownBy(() -> fetcher.validateExecutionPayloadEnvelope(signedTampered, block))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("parent beacon block root")
+        .hasMessageContaining(block.getRoot().toHexString());
+  }
+
+  @TestTemplate
+  public void run_dropsEnvelopeOfLastBlockWhenSuccessorBuiltOnEmptyParent() {
+    // built on a fork, so the peer serving this chain does not return the successor's envelope
+    final ChainBuilder successorChain = chainBuilder.fork();
+    final UInt64 successorSlot = UInt64.valueOf(21);
+    successorChain.generateBlockAtSlot(
+        successorSlot, successorChain.createBlockOptionsBuildingOnEmptyParent(successorSlot));
+    final SignedBeaconBlock successor = successorChain.getBlockAtSlot(successorSlot);
+    // the envelope of the last block is still served, but the chain did not build on it
+    assertThat(expectedBlindedPayloads).containsKey(lastBlockInBatch.getRoot());
+    fetcher =
+        new HistoricalBatchFetcher(
+            storageUpdateChannel,
+            signatureVerifier,
+            chainDataClient,
+            spec,
+            blobSidecarManager,
+            peer,
+            lastBlockInBatch.getSlot(),
+            lastBlockInBatch.getRoot(),
+            UInt64.valueOf(blockBatch.size()),
+            Optional.of(successor),
+            maxRequests);
+
+    final SafeFuture<SignedBeaconBlock> future = fetcher.run();
+    peer.completePendingRequests();
+
+    assertThat(future).isCompletedWithValue(firstBlockInBatch);
+    verify(storageUpdateChannel)
+        .onFinalizedBlocks(
+            blockCaptor.capture(), any(), blindedExecutionPayloadsCaptor.capture(), any());
+    assertThat(blockCaptor.getValue()).containsExactlyElementsOf(blockBatch);
+    final Map<Bytes32, SignedBlindedExecutionPayloadEnvelope> expectedWithoutLast =
+        new HashMap<>(expectedBlindedPayloads);
+    expectedWithoutLast.remove(lastBlockInBatch.getRoot());
+    assertThat(blindedExecutionPayloadsCaptor.getValue()).isEqualTo(expectedWithoutLast);
   }
 
   private ExecutionPayloadBid getExecutionPayloadBid(final SignedBeaconBlock block) {

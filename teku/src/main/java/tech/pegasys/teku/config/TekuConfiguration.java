@@ -37,6 +37,8 @@ import tech.pegasys.teku.services.zkchain.ZkChainConfiguration;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.config.NetworkingSpecConfigDeneb;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidCircuitBreakerFactory;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
+import tech.pegasys.teku.storage.server.StateDiffDagConfig;
 import tech.pegasys.teku.storage.server.StorageConfiguration;
 import tech.pegasys.teku.storage.store.StoreConfig;
 import tech.pegasys.teku.validator.api.InteropConfig;
@@ -104,7 +106,10 @@ public class TekuConfiguration {
             spec,
             beaconChainControllerFactory,
             metricsConfig,
-            zkChainConfiguration);
+            zkChainConfiguration,
+            beaconNodeConfig.rejectAttesterSlashingsEnabled()
+                ? AttesterSlashingRejection.ENABLED
+                : AttesterSlashingRejection.DISABLED);
     this.validatorClientConfig =
         new ValidatorClientConfiguration(
             validatorConfig, interopConfig, validatorRestApiConfig, spec);
@@ -264,6 +269,9 @@ public class TekuConfiguration {
       syncConfigBuilder.isSyncEnabledDefault(p2PConfig.getNetworkConfig().isEnabled());
 
       final StorageConfiguration storageConfiguration = storageConfigurationBuilder.build();
+      // A chain started from an anchor creates its store before the new database stores the
+      // anchor, so the store is told here; a loaded database tells the store what it resolved
+      storeConfigBuilder.stateDiffsEnabled(storageConfiguration.getStateDiffDagConfig().enabled());
       // the storageConfiguration may change the dataStorage mode, so make sure any change is
       // reflected in the sync config builder
       syncConfigBuilder.fetchAllHistoricBlocks(
@@ -308,6 +316,22 @@ public class TekuConfiguration {
           throw new InvalidConfigurationException(
               "Cannot reconstruct historic states with state pruning enabled");
         }
+      }
+
+      // A database that uses state diff storage by its marker alone is not known here: it is
+      // refused when it is opened
+      if (syncConfig.isReconstructHistoricStatesEnabled()
+          && storageConfiguration.getStateDiffDagConfig().enabled()) {
+        throw new InvalidConfigurationException(
+            StateDiffDagConfig.RECONSTRUCT_HISTORIC_STATES_MESSAGE);
+      }
+
+      // State diff storage keeps every finalized state from the start of its history. The storage
+      // refuses the same at the database's open, also for a database switched by its marker alone
+      if (storageConfiguration.getStateDiffDagConfig().enabled()
+          && storageConfiguration.getDataStorageMode().storesFinalizedStates()
+          && storageConfiguration.getRetainedSlots() > 0) {
+        throw new InvalidConfigurationException(StateDiffDagConfig.RETAINED_SLOTS_MESSAGE);
       }
 
       if (storageConfiguration.getRetainedSlots() > 0) {
