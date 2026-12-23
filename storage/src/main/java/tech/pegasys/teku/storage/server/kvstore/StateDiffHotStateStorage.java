@@ -349,7 +349,10 @@ class StateDiffHotStateStorage implements HotStateStorage {
       throw DatabaseStorageException.unrecoverable(
           "Unknown state diff storage format "
               + version
-              + ": the database was written by another build of Teku");
+              + ": the database was written by another build of Teku, and this build reads format "
+              + STATE_DIFF_FORMAT_VERSION
+              + " only. Sync again into a fresh data directory, or go back to the build that wrote"
+              + " the database.");
     }
   }
 

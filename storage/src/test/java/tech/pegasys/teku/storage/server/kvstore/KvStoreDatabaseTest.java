@@ -1056,7 +1056,9 @@ class KvStoreDatabaseTest {
         assertThatThrownBy(() -> fixture.open(config))
             .isInstanceOfSatisfying(
                 DatabaseStorageException.class, e -> assertThat(e.isUnrecoverable()).isTrue())
-            .hasMessageContaining("Unknown state diff storage format " + marker);
+            .hasMessageContaining("Unknown state diff storage format " + marker)
+            .hasMessageContaining("this build reads format " + Bytes.of(4) + " only")
+            .hasMessageContaining("Sync again into a fresh data directory");
         fixture.assertClosedByRefusedOpen();
         fixture.reopenAfterRefusedOpen();
       }
