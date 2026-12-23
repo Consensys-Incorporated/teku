@@ -39,7 +39,7 @@ public class MutableBeaconStateHezeImpl extends MutableBeaconStateGloasImpl
       final TransitionCaches transitionCaches,
       final SlotCaches slotCaches) {
     return new BeaconStateHezeImpl(
-        getSchema(), backingNode, viewCache, transitionCaches, slotCaches);
+        getSchema(), backingNode, viewCache, transitionCaches.copyForStateSnapshot(), slotCaches);
   }
 
   @Override

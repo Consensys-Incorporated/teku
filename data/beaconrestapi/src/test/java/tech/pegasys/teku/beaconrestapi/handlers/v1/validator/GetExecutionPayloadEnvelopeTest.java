@@ -23,6 +23,7 @@ import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.BEACON_BLOCK_ROOT;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.HEADER_CONSENSUS_VERSION;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.SLOT;
+import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.getResponseSszFromMetadata;
 import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.getResponseStringFromMetadata;
 import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.verifyMetadataErrorResponse;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ONE;
@@ -31,12 +32,16 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import tech.pegasys.teku.beaconrestapi.AbstractMigratedBeaconHandlerTest;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.json.JsonUtil;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.metadata.ObjectAndMetaData;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 
 class GetExecutionPayloadEnvelopeTest extends AbstractMigratedBeaconHandlerTest {
 
@@ -106,5 +111,33 @@ class GetExecutionPayloadEnvelopeTest extends AbstractMigratedBeaconHandlerTest 
     final String data = getResponseStringFromMetadata(handler, SC_OK, envelopeResponse);
 
     assertThat(data).contains("\"version\":\"gloas\"", "\"data\":");
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = SpecMilestone.class,
+      names = {"GLOAS", "HEZE"})
+  void metadataShouldPreserveAllRequests(final SpecMilestone milestone) throws Exception {
+    setSpec(
+        milestone == SpecMilestone.HEZE
+            ? TestSpecFactory.createMinimalHeze()
+            : TestSpecFactory.createMinimalGloas());
+    setHandler(new GetExecutionPayloadEnvelope(validatorDataProvider, schemaDefinitionCache));
+    final ExecutionPayloadEnvelope payload = dataStructureUtil.randomExecutionPayloadEnvelope(ONE);
+    final String json =
+        getResponseStringFromMetadata(
+            handler, SC_OK, new ObjectAndMetaData<>(payload, milestone, false, true, false));
+    final String expected =
+        JsonUtil.serialize(
+            payload,
+            SchemaDefinitionsGloas.required(spec.getGenesisSchemaDefinitions())
+                .getExecutionPayloadEnvelopeSchema()
+                .getJsonTypeDefinition());
+    assertThat(json)
+        .contains("\"version\":\"" + milestone.lowerCaseName() + "\"", "\"data\":" + expected);
+    assertThat(
+            getResponseSszFromMetadata(
+                handler, SC_OK, new ObjectAndMetaData<>(payload, milestone, false, true, false)))
+        .containsExactly(payload.sszSerialize().toArray());
   }
 }

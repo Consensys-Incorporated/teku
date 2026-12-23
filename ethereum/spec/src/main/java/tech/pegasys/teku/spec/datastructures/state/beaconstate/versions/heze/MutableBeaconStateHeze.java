@@ -17,12 +17,40 @@ import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.SszMutableList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
+import tech.pegasys.teku.spec.datastructures.state.versions.heze.BuilderPqRegistration;
+import tech.pegasys.teku.spec.datastructures.state.versions.heze.ValidatorPqRegistration;
 import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
 
 /** Writes to the fields removed by EIP-8015 do nothing and log an error. */
 public interface MutableBeaconStateHeze extends MutableBeaconStateGloas, BeaconStateHeze {
+  static MutableBeaconStateHeze required(final MutableBeaconState state) {
+    if (state instanceof MutableBeaconStateHeze heze) {
+      return heze;
+    }
+    throw new IllegalArgumentException(
+        "Expected a mutable Heze state but got: " + state.getClass());
+  }
+
+  @Override
+  default SszMutableList<ValidatorPqRegistration> getValidatorPqRegistrations() {
+    return getAnyByRef(getSchema().getFieldIndex(BeaconStateFields.VALIDATOR_PQ_REGISTRATIONS));
+  }
+
+  default void setValidatorPqRegistrations(final SszList<ValidatorPqRegistration> registrations) {
+    set(getSchema().getFieldIndex(BeaconStateFields.VALIDATOR_PQ_REGISTRATIONS), registrations);
+  }
+
+  @Override
+  default SszMutableList<BuilderPqRegistration> getBuilderPqRegistrations() {
+    return getAnyByRef(getSchema().getFieldIndex(BeaconStateFields.BUILDER_PQ_REGISTRATIONS));
+  }
+
+  default void setBuilderPqRegistrations(final SszList<BuilderPqRegistration> registrations) {
+    set(getSchema().getFieldIndex(BeaconStateFields.BUILDER_PQ_REGISTRATIONS), registrations);
+  }
 
   @Override
   default void setEth1Data(final Eth1Data eth1Data) {

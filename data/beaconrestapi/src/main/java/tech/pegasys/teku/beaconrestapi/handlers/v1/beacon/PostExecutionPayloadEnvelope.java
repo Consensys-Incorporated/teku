@@ -28,6 +28,7 @@ import static tech.pegasys.teku.infrastructure.http.RestApiConstants.TAG_VALIDAT
 import static tech.pegasys.teku.infrastructure.json.types.CoreTypes.HTTP_ERROR_RESPONSE_TYPE;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
@@ -35,6 +36,7 @@ import tech.pegasys.teku.api.ValidatorDataProvider;
 import tech.pegasys.teku.api.exceptions.BadRequestException;
 import tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.BroadcastValidationParameter;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.json.JsonUtil;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.json.types.SerializableOneOfTypeDefinition;
 import tech.pegasys.teku.infrastructure.json.types.SerializableOneOfTypeDefinitionBuilder;
@@ -64,28 +66,24 @@ public class PostExecutionPayloadEnvelope extends RestApiEndpoint {
   }
 
   private static EndpointMetadata createEndpointMetadata(final SchemaDefinitionCache schemaCache) {
-    final SchemaDefinitionsGloas schemaDefinitionsGloas =
-        schemaCache.getSchemaDefinition(SpecMilestone.GLOAS).toVersionGloas().orElseThrow();
-    final DeserializableTypeDefinition<SignedExecutionPayloadEnvelopeContents>
-        signedExecutionPayloadEnvelopeContentsType =
-            schemaDefinitionsGloas
-                .getSignedExecutionPayloadEnvelopeContentsSchema()
-                .getJsonTypeDefinition();
-    final DeserializableTypeDefinition<SignedExecutionPayloadEnvelope>
-        signedExecutionPayloadEnvelopeType =
-            schemaDefinitionsGloas
-                .getSignedExecutionPayloadEnvelopeSchema()
-                .getJsonTypeDefinition();
-    final SerializableOneOfTypeDefinition<SszData> requestType =
+    final SerializableOneOfTypeDefinitionBuilder<SszData> requestTypeBuilder =
         new SerializableOneOfTypeDefinitionBuilder<SszData>()
-            .title("SignedExecutionPayloadEnvelopeRequest")
-            .withType(
-                value -> value instanceof SignedExecutionPayloadEnvelopeContents,
-                signedExecutionPayloadEnvelopeContentsType)
-            .withType(
-                value -> value instanceof SignedExecutionPayloadEnvelope,
-                signedExecutionPayloadEnvelopeType)
-            .build();
+            .title("SignedExecutionPayloadEnvelopeRequest");
+    for (final SpecMilestone milestone : schemaCache.getSupportedMilestones()) {
+      if (milestone.isLessThan(SpecMilestone.GLOAS)) {
+        continue;
+      }
+      final SchemaDefinitionsGloas schemas =
+          SchemaDefinitionsGloas.required(schemaCache.getSchemaDefinition(milestone));
+      requestTypeBuilder.withType(
+          value ->
+              value.getSchema().equals(schemas.getSignedExecutionPayloadEnvelopeContentsSchema()),
+          schemas.getSignedExecutionPayloadEnvelopeContentsSchema().getJsonTypeDefinition());
+      requestTypeBuilder.withType(
+          value -> value.getSchema().equals(schemas.getSignedExecutionPayloadEnvelopeSchema()),
+          schemas.getSignedExecutionPayloadEnvelopeSchema().getJsonTypeDefinition());
+    }
+    final SerializableOneOfTypeDefinition<SszData> requestType = requestTypeBuilder.build();
 
     return EndpointMetadata.post(ROUTE)
         .operationId("publishExecutionPayloadEnvelope")
@@ -108,9 +106,7 @@ public class PostExecutionPayloadEnvelope extends RestApiEndpoint {
         .requestBodyType(
             requestType,
             context ->
-                isBlobDataIncluded(context.getHeaders())
-                    ? signedExecutionPayloadEnvelopeContentsType
-                    : signedExecutionPayloadEnvelopeType,
+                selectJsonRequestBodyType(context.getBody(), context.getHeaders(), schemaCache),
             HeaderBasedOctetStreamRequestContentTypeDefinition.parseBytes(
                 (bytes, headers) -> deserializeRequestBody(bytes, headers, schemaCache)))
         .response(
@@ -165,6 +161,52 @@ public class PostExecutionPayloadEnvelope extends RestApiEndpoint {
           signedExecutionPayloadEnvelope, broadcastValidationLevel);
     }
     throw new BadRequestException("Invalid signed execution payload envelope request body");
+  }
+
+  // ExecutionRequests changes in Heze, so JSON and SSZ must select the same fork schema.
+  private static DeserializableTypeDefinition<? extends SszData> selectJsonRequestBodyType(
+      final String json,
+      final Map<String, String> headers,
+      final SchemaDefinitionCache schemaCache) {
+    final SchemaDefinitionsGloas schemaDefinitionsGloas =
+        headerBasedSelector(
+            schemaCache,
+            Optional.ofNullable(headers.get(HEADER_CONSENSUS_VERSION)),
+            (__, schemaDefinitions) -> SchemaDefinitionsGloas.required(schemaDefinitions));
+    final boolean blobDataIncluded = isBlobDataIncluded(headers);
+    if (schemaDefinitionsGloas.toVersionHeze().isEmpty()) {
+      rejectUnsupportedPqRequests(json, blobDataIncluded);
+    }
+    if (blobDataIncluded) {
+      return schemaDefinitionsGloas
+          .getSignedExecutionPayloadEnvelopeContentsSchema()
+          .getJsonTypeDefinition();
+    }
+    return schemaDefinitionsGloas.getSignedExecutionPayloadEnvelopeSchema().getJsonTypeDefinition();
+  }
+
+  private static void rejectUnsupportedPqRequests(
+      final String json, final boolean blobDataIncluded) {
+    for (final String field : List.of("validator_pq_registrations", "builder_pq_registrations")) {
+      final String[] path =
+          blobDataIncluded
+              ? new String[] {
+                "signed_execution_payload_envelope", "message", "execution_requests", field
+              }
+              : new String[] {"message", "execution_requests", field};
+      try {
+        if (JsonUtil.getAttribute(
+                json,
+                DeserializableTypeDefinition.listOf(DeserializableTypeDefinition.configMap()),
+                path)
+            .filter(requests -> !requests.isEmpty())
+            .isPresent()) {
+          throw new BadRequestException("PQ registration requests are not supported before Heze");
+        }
+      } catch (final JsonProcessingException e) {
+        throw new BadRequestException(e.getMessage());
+      }
+    }
   }
 
   private static SszData deserializeRequestBody(

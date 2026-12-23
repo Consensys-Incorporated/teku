@@ -13,13 +13,23 @@
 
 package tech.pegasys.teku.spec.config;
 
+import java.util.Objects;
 import java.util.Optional;
 import tech.pegasys.teku.spec.SpecMilestone;
 
 public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements SpecConfigHeze {
 
-  public SpecConfigHezeImpl(final SpecConfigGloas specConfig) {
+  private final int maxValidatorPqRegistrationRequestsPerPayload;
+  private final int maxBuilderPqRegistrationRequestsPerPayload;
+
+  public SpecConfigHezeImpl(
+      final SpecConfigGloas specConfig,
+      final int maxValidatorPqRegistrationRequestsPerPayload,
+      final int maxBuilderPqRegistrationRequestsPerPayload) {
     super(specConfig);
+    this.maxValidatorPqRegistrationRequestsPerPayload =
+        maxValidatorPqRegistrationRequestsPerPayload;
+    this.maxBuilderPqRegistrationRequestsPerPayload = maxBuilderPqRegistrationRequestsPerPayload;
   }
 
   @Override
@@ -28,7 +38,40 @@ public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements Spe
   }
 
   @Override
+  public int getMaxValidatorPqRegistrationRequestsPerPayload() {
+    return maxValidatorPqRegistrationRequestsPerPayload;
+  }
+
+  @Override
+  public int getMaxBuilderPqRegistrationRequestsPerPayload() {
+    return maxBuilderPqRegistrationRequestsPerPayload;
+  }
+
+  @Override
   public Optional<SpecConfigHeze> toVersionHeze() {
     return Optional.of(this);
+  }
+
+  @Override
+  public boolean equals(final Object o) {
+    if (o == null || getClass() != o.getClass()) {
+      return false;
+    }
+    if (!super.equals(o)) {
+      return false;
+    }
+    final SpecConfigHezeImpl that = (SpecConfigHezeImpl) o;
+    return maxValidatorPqRegistrationRequestsPerPayload
+            == that.maxValidatorPqRegistrationRequestsPerPayload
+        && maxBuilderPqRegistrationRequestsPerPayload
+            == that.maxBuilderPqRegistrationRequestsPerPayload;
+  }
+
+  @Override
+  public int hashCode() {
+    return Objects.hash(
+        super.hashCode(),
+        maxValidatorPqRegistrationRequestsPerPayload,
+        maxBuilderPqRegistrationRequestsPerPayload);
   }
 }

@@ -42,10 +42,12 @@ class GenesisGeneratorHezeTest {
     final Bytes32 blockHash = Bytes32.repeat((byte) 0x42);
     try (final LogCaptor logs = LogCaptor.forClass(Eip8015RemovedFields.class)) {
       final BeaconStateHeze state =
-          (BeaconStateHeze)
+          BeaconStateHeze.required(
               spec.initializeBeaconStateFromEth1(
-                  blockHash, UInt64.ZERO, deposits, Optional.empty());
+                  blockHash, UInt64.ZERO, deposits, Optional.empty()));
       assertThat(state.getValidators()).hasSize(16);
+      assertThat(state.getValidatorPqRegistrations()).isEmpty();
+      assertThat(state.getBuilderPqRegistrations()).isEmpty();
       assertThat(state.getRandaoMixes())
           .allSatisfy(mix -> assertThat(mix.get()).isEqualTo(blockHash));
       assertThat(state.getLatestBlockHeader().getBodyRoot())

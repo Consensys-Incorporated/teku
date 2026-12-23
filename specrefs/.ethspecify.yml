@@ -35,10 +35,6 @@ specrefs:
       - NUM_BLOCK_TIMELINESS_DEADLINES#gloas
       - ATTESTATION_TIMELINESS_INDEX#gloas
 
-      # Not implemented: heze
-      - BUILDER_PQ_REGISTRATION_REQUEST_TYPE#heze
-      - VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE#heze
-
       # Not implemented: izar
       - BUILDER_PREREGISTRATION_REQUEST_TYPE#izar
       - LEGACY_DEPOSIT_PUBKEY_DOMAIN#izar
@@ -78,19 +74,6 @@ specrefs:
       # Not implemented yet: EIP-7688 progressive SSZ transition
       - Attestation#gloas
       - IndexedAttestation#gloas
-
-      # Not implemented: heze
-      - ExecutionPayloadBid#heze
-      - SignedExecutionPayloadBid#heze
-      - BuilderPQRegistration#heze
-      - BuilderPQRegistrationRequest#heze
-      - BuilderPQRegistrationRequests#heze
-      - BuilderPQRegistrations#heze
-      - ExecutionRequests#heze
-      - ValidatorPQRegistration#heze
-      - ValidatorPQRegistrationRequest#heze
-      - ValidatorPQRegistrationRequests#heze
-      - ValidatorPQRegistrations#heze
 
       # alpha.14 promoted pyspec List/Vector/BitList/BitVector/ByteList/Progressive*
       # type aliases to named ssz_objects. Teku models these as generic SSZ schema
@@ -362,17 +345,6 @@ specrefs:
       - prepare_execution_payload#heze
       - should_extend_payload#heze
       - validate_execution_payload_bid_gossip#heze
-      - apply_parent_execution_payload#heze
-      - get_execution_requests#heze
-      - get_execution_requests_list#heze
-      - initiate_builder_exit#heze
-      - initiate_validator_consolidation#heze
-      - initiate_validator_exit#heze
-      - process_builder_pq_registration_request#heze
-      - process_parent_execution_payload#heze
-      - process_validator_pq_registration_request#heze
-      - remove_builder_pq_registration#heze
-      - remove_validator_pq_registration#heze
 
       # Not implemented: izar
       - add_builder_to_registry#izar
@@ -476,10 +448,6 @@ specrefs:
       - xmss_verify#izar
 
     presets:
-      # Not implemented: heze
-      - MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
-      - MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
-
       # Not implemented: izar
       - MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD#izar
       - MAX_EFFECTIVE_BALANCE_IZAR#izar
