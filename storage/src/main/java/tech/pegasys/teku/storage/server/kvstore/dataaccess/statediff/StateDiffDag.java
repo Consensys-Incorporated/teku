@@ -17,6 +17,7 @@ import static com.google.common.base.Preconditions.checkState;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Lists;
+import com.google.common.collect.Maps;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -53,6 +54,7 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.storage.server.DatabaseInconsistencyException;
+import tech.pegasys.teku.storage.server.DatabaseStorageException;
 import tech.pegasys.teku.storage.server.StateDiffPruneReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport;
 import tech.pegasys.teku.storage.server.StateDiffVerificationReport.CorruptNode;
@@ -481,8 +483,9 @@ public class StateDiffDag {
    * <ol>
    *   <li>Before anything is written, rebuilds the anchor's state from its snapshot up, whatever
    *       the base cache holds, and checks its state root.
-   *   <li>Computes the retained set as a finalization in prune mode does ({@link #retainedRoots})
-   *       and puts the draining marker.
+   *   <li>Computes the retained set as a finalization in prune mode does ({@link #retainedRoots}),
+   *       checks that every node outside it can be deleted ({@link
+   *       StateDiffDagTransaction#checkDeletable}), and puts the draining marker.
    *   <li>Deletes every node outside the retained set, {@value #DELETION_BATCH_NODES} nodes per
    *       transaction.
    *   <li>Deletes every entry of the slot index, {@value #INDEX_DELETION_BATCH_ENTRIES} entries per
@@ -498,10 +501,10 @@ public class StateDiffDag {
    * @param progress told the totals so far after each committed batch of node or index deletions
    * @throws StateDiffVerificationException when the anchor has no node or its state cannot be
    *     rebuilt; nothing is written in that case
-   * @throws DatabaseInconsistencyException when a node fails the delete rule or a batch would
-   *     delete a supernode needed to reconstruct the finalized anchor: that batch is not committed,
-   *     the batches before it stay committed and the draining marker stays set. A run against the
-   *     same damage stops at the same node
+   * @throws DatabaseInconsistencyException when a node to delete is damaged, a supernode count does
+   *     not cover the references to release, or a supernode that a retained node references would
+   *     be deleted: this run writes nothing, and the draining marker is set only if an earlier run
+   *     left it. A run against the same damage stops at the same place
    */
   public StateDiffPruneReport drain(
       final KvStoreCombinedDao dao,
@@ -509,29 +512,25 @@ public class StateDiffDag {
       final Bytes32 anchorRoot,
       final Set<Bytes32> hotRoots,
       final Consumer<StateDiffPruneReport> progress) {
-    // Protect every hash needed during replay, including those only used by intermediate states.
-    final Set<Bytes32> anchorSupernodes = new HashSet<>();
-    final SupernodeSource source =
-        hashes -> {
-          anchorSupernodes.addAll(hashes);
-          return dao.getStateSupernodes(hashes);
-        };
-    rebuildAnchorFromSnapshot(new CommittedNodeReader(dao, source), anchorRoot);
+    rebuildAnchorFromSnapshot(new CommittedNodeReader(dao), anchorRoot);
 
     final Map<Bytes32, Bytes> nodes;
-    final Set<Bytes32> retained;
+    final List<Map.Entry<Bytes32, Bytes>> deletable;
     try (final KvStoreCombinedDao.HotUpdater updater = hotUpdaters.hotUpdater()) {
       final StateDiffDagTransaction transaction = begin(dao, updater);
       nodes = transaction.scanNodes();
-      retained = retainedRoots(nodes, anchorRoot, hotRoots);
+      final Set<Bytes32> retained = retainedRoots(nodes, anchorRoot, hotRoots);
+      deletable =
+          nodes.entrySet().stream().filter(node -> !retained.contains(node.getKey())).toList();
+      // Before the marker: damage found after it would leave a database that no node starts on and
+      // that no other run can finish
+      transaction.checkDeletable(deletable, Maps.filterKeys(nodes, retained::contains));
       updater.setStateDiffDraining();
       transaction.flushToUpdater();
       updater.commit();
       transaction.publishAfterCommit();
     }
 
-    final List<Map.Entry<Bytes32, Bytes>> deletable =
-        nodes.entrySet().stream().filter(node -> !retained.contains(node.getKey())).toList();
     long deletedNodes = 0;
     for (final List<Map.Entry<Bytes32, Bytes>> batch :
         Lists.partition(deletable, DELETION_BATCH_NODES)) {
@@ -542,7 +541,7 @@ public class StateDiffDag {
             deletedNodes++;
           }
         }
-        transaction.flushToUpdater(anchorSupernodes);
+        transaction.flushToUpdater();
         updater.commit();
         transaction.publishAfterCommit();
       }
@@ -608,6 +607,7 @@ public class StateDiffDag {
    *
    * @throws StateDiffVerificationException when the anchor has no node or its state cannot be
    *     rebuilt, whatever the type of the failure
+   * @throws DatabaseStorageException when the store fails to read, which says nothing of the anchor
    */
   private void rebuildAnchorFromSnapshot(final NodeReader reader, final Bytes32 anchorRoot) {
     final long start = System.nanoTime();
@@ -620,6 +620,8 @@ public class StateDiffDag {
       applyChain(reader, anchorRoot, chain, Optional.empty(), start);
     } catch (final StateDiffVerificationException e) {
       metrics.onVerificationFailure();
+      throw e;
+    } catch (final DatabaseStorageException e) {
       throw e;
     } catch (final RuntimeException e) {
       metrics.onVerificationFailure();
@@ -1070,12 +1072,7 @@ public class StateDiffDag {
     }
   }
 
-  private record CommittedNodeReader(KvStoreCombinedDao dao, SupernodeSource source)
-      implements NodeReader {
-
-    private CommittedNodeReader(final KvStoreCombinedDao dao) {
-      this(dao, dao::getStateSupernodes);
-    }
+  private record CommittedNodeReader(KvStoreCombinedDao dao) implements NodeReader {
 
     @Override
     public Optional<Bytes> getEncodedMeta(final Bytes32 blockRoot) {
@@ -1089,7 +1086,7 @@ public class StateDiffDag {
 
     @Override
     public Map<Bytes32, Bytes> loadAll(final Collection<Bytes32> hashes) {
-      return source.loadAll(hashes);
+      return dao.getStateSupernodes(hashes);
     }
   }
 }

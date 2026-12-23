@@ -28,6 +28,7 @@ import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.hyperledger.besu.plugin.services.metrics.Counter;
 import org.hyperledger.besu.plugin.services.metrics.LabelledMetric;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.io.SyncDataAccessor;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.version.VersionProvider;
@@ -75,12 +76,26 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
   private final SyncDataAccessor dbSettingFileSyncDataAccessor;
   private final Optional<Eth2Network> maybeNetwork;
   private final StateDiffDagConfig stateDiffDagConfig;
+  private final boolean reconstructHistoricStatesEnabled;
 
   public VersionedDatabaseFactory(
       final MetricsSystem metricsSystem,
       final Path dataPath,
       final StorageConfiguration config,
       final Optional<Eth2Network> maybeNetwork) {
+    this(metricsSystem, dataPath, config, maybeNetwork, false);
+  }
+
+  /**
+   * @param reconstructHistoricStatesEnabled whether the node is to reconstruct historic states,
+   *     which a database that uses state diff storage refuses when it is opened
+   */
+  public VersionedDatabaseFactory(
+      final MetricsSystem metricsSystem,
+      final Path dataPath,
+      final StorageConfiguration config,
+      final Optional<Eth2Network> maybeNetwork,
+      final boolean reconstructHistoricStatesEnabled) {
 
     this.metricsSystem = metricsSystem;
     this.dataDirectory = dataPath.toFile();
@@ -94,6 +109,7 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
     this.rocksdbBlobDbEnabled = config.isRocksdbBlobDbEnabled();
     this.prunedSlotCompactionEnabled = config.isPrunedSlotCompactionEnabled();
     this.stateDiffDagConfig = config.getStateDiffDagConfig();
+    this.reconstructHistoricStatesEnabled = reconstructHistoricStatesEnabled;
     this.spec = config.getSpec();
 
     this.dbDirectory = this.dataDirectory.toPath().resolve(DB_PATH).toFile();
@@ -198,9 +214,12 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
     }
     // The caller never gets a database that fails here, so it has to be closed to release its locks
     try {
-      if (stateStorageMode.storesFinalizedStates()
+      // The reconstruction writes legacy finalized states, which state diff storage never reads. A
+      // database that uses state diff storage by its marker alone is known only once it is open
+      if (reconstructHistoricStatesEnabled
           && (stateDiffDagConfig.enabled() || database.isStateDiffStorageActive())) {
-        throw DatabaseStorageException.unrecoverable("Archive state diff storage is not supported");
+        throw new InvalidConfigurationException(
+            StateDiffDagConfig.RECONSTRUCT_HISTORIC_STATES_MESSAGE);
       }
       initDatabaseVersionMetrics(metricsSystem, dbVersion, stateStorageMode);
       // Last, so that a failure in any other step leaves the previous mode recorded
