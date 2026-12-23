@@ -13,9 +13,10 @@ name: ci
 # gha-runner-scale-set-ubuntu-24-amd64-large = 8 , 32G
 # gha-runner-scale-set-ubuntu-24-amd64-xl = 16 , 64G
 # gha-runner-scale-set-ubuntu-24-amd64-xxl = 32 , 128G
-# The gha-runner-scale-set-* runners are self-hosted (ARC) on spot instances and can be preempted
-# mid-job. Only use them for short jobs that are cheap to rerun and that nothing else waits on.
-# They run Docker as a dind sidecar, so steps that reconfigure the host daemon (systemctl) fail.
+# All jobs run on the self-hosted gha-runner-scale-set-* (ARC) runners, sized to match the
+# GitHub-hosted runners they replaced (ubuntu-24.04 -> med, ubuntu-latest-32 -> large,
+# ubuntu-latest-128 -> xxl). They are spot instances and can be preempted mid-job: rerun the job.
+# They run Docker as a dind sidecar, so steps cannot reconfigure the daemon (systemctl).
 
 on:
   push:
@@ -89,7 +90,7 @@ jobs:
   # leaves its required checks stuck on "Expected" forever and blocks merge.
   # ============================================================================
   changes:
-    runs-on: ubuntu-24.04
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
     outputs:
       code: ${{ steps.detect.outputs.code }}
     steps:
@@ -167,7 +168,7 @@ jobs:
   spotless:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -185,7 +186,7 @@ jobs:
   moduleChecks:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -204,7 +205,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     # assemble is in our critical path so we want it to finish as quick as possible
-    runs-on: ubuntu-latest-128
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-xxl
     outputs:
       workflow-run-id: ${{ steps.workflowdetails.outputs.run_id }}
       publish-version: ${{ steps.projectDetails.outputs.publish-version }}
@@ -282,6 +283,10 @@ jobs:
         with:
           path: build/refTests/*/archives/
           key: ${{ steps.ref-cache-key.outputs.key }}
+      # Self-hosted runner images may not ship zstd.
+      - name: Ensure zstd
+        shell: bash
+        run: command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
       - name: Save Teku docker image
         shell: bash
         run: |
@@ -374,7 +379,7 @@ jobs:
   ## OpenAPI spec
   extractAPISpec:
     needs: assemble
-    runs-on: ubuntu-24.04
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -393,6 +398,10 @@ jobs:
           run-id: ${{ github.run_id }}
           name: assemble-output
           path: ${{ runner.temp }}
+      # Self-hosted runner images may not ship zstd.
+      - name: Ensure zstd
+        shell: bash
+        run: command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
       - name: Unpack assemble-output
         shell: bash
         run: |
@@ -429,7 +438,7 @@ jobs:
   publishAPISpec:
     if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/')
     needs: extractAPISpec
-    runs-on: ubuntu-24.04
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
     permissions:
       actions: read
       contents: write
@@ -490,12 +499,12 @@ jobs:
       shard_count: 8
       src_pattern: "*/src/test/java/*"
       src_root: "src/test/java"
-      runner: "ubuntu-latest-128"
+      runner: "gha-runner-scale-set-ubuntu-24-amd64-xxl"
       gradle_args: ${{ (inputs.gradle_log_level == 'info' && '--info') || (inputs.gradle_log_level == 'debug' && '--debug') || '' }}
 
   unitTestsResult:
     name: unitTests
-    runs-on: ubuntu-24.04
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
     needs: [changes, unitTestsSuite]
     if: always()
     steps:
@@ -520,7 +529,7 @@ jobs:
   # The capture jobs run on master only: the action saves timings only on the default
   # branch, and shard planning only reads master's cache, so a PR run would be wasted work.
   unitTestsCaptureTimings:
-    runs-on: ubuntu-24.04
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
     needs: [changes, unitTestsSuite]
     if: always() && needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/master'
     permissions:
@@ -550,13 +559,13 @@ jobs:
       shard_count: 8
       src_pattern: "*/src/integration-test/java/*"
       src_root: "src/integration-test/java"
-      runner: "ubuntu-latest-128"
+      runner: "gha-runner-scale-set-ubuntu-24-amd64-xxl"
       gradle_args: ${{ (inputs.gradle_log_level == 'info' && '--info') || (inputs.gradle_log_level == 'debug' && '--debug') || '' }}
       retry_attempts: 3
 
   integrationTestsResult:
     name: integrationTests
-    runs-on: ubuntu-24.04
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
     needs: [changes, integrationTestsSuite]
     if: always()
     steps:
@@ -573,7 +582,7 @@ jobs:
           echo "✅ All integrationTests matrix jobs passed."
 
   integrationTestsCaptureTimings:
-    runs-on: ubuntu-24.04
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
     needs: [changes, integrationTestsSuite]
     if: always() && needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/master'
     permissions:
@@ -605,7 +614,7 @@ jobs:
 
   propertyTestsResult:
     name: propertyTests
-    runs-on: ubuntu-24.04
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
     needs: [changes, propertyTestsSuite]
     if: always()
     steps:
@@ -622,7 +631,7 @@ jobs:
           echo "✅ All propertyTests matrix jobs passed."
 
   propertyTestsCaptureTimings:
-    runs-on: ubuntu-24.04
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
     needs: [changes, propertyTestsSuite]
     if: always() && needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/master'
     permissions:
@@ -649,13 +658,13 @@ jobs:
       gradle_task: acceptanceTest
       src_pattern: "*/src/acceptance-test/java/*"
       src_root: "src/acceptance-test/java"
-      runner: "ubuntu-latest-128"
+      runner: "gha-runner-scale-set-ubuntu-24-amd64-xxl"
       gradle_args: ${{ (inputs.gradle_log_level == 'info' && '--info') || (inputs.gradle_log_level == 'debug' && '--debug') || '' }} -x distDocker
       retry_attempts: 3
 
   acceptanceTestsResult:
     name: acceptanceTests
-    runs-on: ubuntu-24.04
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
     needs: [changes, acceptanceTestsSuite]
     if: always()
     steps:
@@ -672,7 +681,7 @@ jobs:
           echo "✅ All acceptanceTests matrix jobs passed."
 
   acceptanceTestsCaptureTimings:
-    runs-on: ubuntu-24.04
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
     needs: [changes, acceptanceTestsSuite]
     if: always() && needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/master'
     permissions:
@@ -712,6 +721,10 @@ jobs:
           run-id: ${{ github.run_id }}
           name: assemble-output
           path: ${{ runner.temp }}
+      # Self-hosted runner images may not ship zstd.
+      - name: Ensure zstd
+        shell: bash
+        run: command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
       - name: Unpack assemble-output
         shell: bash
         run: |
@@ -776,7 +789,7 @@ jobs:
 
   referenceTestsResult:
     name: referenceTests
-    runs-on: ubuntu-24.04
+    runs-on: gha-runner-scale-set-ubuntu-24-amd64-med
     needs: [changes, referenceTests]
     if: always()
     steps:
