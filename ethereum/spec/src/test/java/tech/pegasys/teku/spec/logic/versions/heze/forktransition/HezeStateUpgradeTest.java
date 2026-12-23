@@ -23,6 +23,9 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.SpecConfigHeze;
+import tech.pegasys.teku.spec.datastructures.interop.GenesisStateBuilder;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.BeaconStateHeze;
@@ -79,6 +82,22 @@ class HezeStateUpgradeTest {
       assertThat(postState.getPendingDeposits()).isEqualTo(preState.getPendingDeposits());
       assertThat(logCaptor.getErrorLogs()).isEmpty();
     }
+  }
+
+  @Test
+  void shouldKeepProgressiveTotalBalancesAcrossTheFork() throws Exception {
+    final BeaconState genesisState =
+        new GenesisStateBuilder().spec(spec).addMockValidators(64).build();
+
+    final BeaconState postState =
+        spec.processSlots(genesisState, spec.computeStartSlotAtEpoch(HEZE_FORK_EPOCH));
+
+    assertThat(postState).isInstanceOf(BeaconStateHeze.class);
+    assertThat(
+            BeaconStateCache.getTransitionCaches(postState)
+                .getProgressiveTotalBalances()
+                .getTotalBalances(hezeSpecVersion.getConfig()))
+        .isPresent();
   }
 
   private BeaconStateGloas createPreState(

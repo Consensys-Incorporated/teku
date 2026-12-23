@@ -36,6 +36,8 @@ import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
  * {@code deposit_requests_start_index} (EIP-8015). Their slots are gaps, so the remaining fields
  * keep their tree positions: {@code active_fields(width=46, gaps=(8, 9, 10, 28))}.
  */
+// TODO EIP-8483: add validator_pq_registrations and builder_pq_registrations, which make the spec's
+// width 48
 public class BeaconStateSchemaHeze extends BeaconStateSchemaGloas {
 
   private static final Set<String> REMOVED_FIELD_NAMES =
