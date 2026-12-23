@@ -40,10 +40,6 @@ public class PqBuilder extends BaseForkBuilder
   private UInt64 maxEffectiveBalanceIzar;
   private Integer maxVoluntaryExitRequestsPerPayload;
   private Integer maxSetSweepThresholdRequestsPerPayload;
-  private Integer maxValidatorPreregistrationRequestsPerPayload;
-  private Integer maxBuilderPreregistrationRequestsPerPayload;
-  private Integer preregistrationsLimit;
-  private Integer preregistrationExpiryEpochs;
   private Integer unregisteredValidatorWithdrawabilityDelay;
   private Integer coreSize;
   private Integer orbitSize;
@@ -72,10 +68,6 @@ public class PqBuilder extends BaseForkBuilder
             maxEffectiveBalanceIzar,
             maxVoluntaryExitRequestsPerPayload,
             maxSetSweepThresholdRequestsPerPayload,
-            maxValidatorPreregistrationRequestsPerPayload,
-            maxBuilderPreregistrationRequestsPerPayload,
-            preregistrationsLimit,
-            preregistrationExpiryEpochs,
             unregisteredValidatorWithdrawabilityDelay,
             coreSize,
             orbitSize,
@@ -155,33 +147,6 @@ public class PqBuilder extends BaseForkBuilder
     return this;
   }
 
-  public PqBuilder maxValidatorPreregistrationRequestsPerPayload(
-      final Integer maxValidatorPreregistrationRequestsPerPayload) {
-    checkNotNull(maxValidatorPreregistrationRequestsPerPayload);
-    this.maxValidatorPreregistrationRequestsPerPayload =
-        maxValidatorPreregistrationRequestsPerPayload;
-    return this;
-  }
-
-  public PqBuilder maxBuilderPreregistrationRequestsPerPayload(
-      final Integer maxBuilderPreregistrationRequestsPerPayload) {
-    checkNotNull(maxBuilderPreregistrationRequestsPerPayload);
-    this.maxBuilderPreregistrationRequestsPerPayload = maxBuilderPreregistrationRequestsPerPayload;
-    return this;
-  }
-
-  public PqBuilder preregistrationsLimit(final Integer preregistrationsLimit) {
-    checkNotNull(preregistrationsLimit);
-    this.preregistrationsLimit = preregistrationsLimit;
-    return this;
-  }
-
-  public PqBuilder preregistrationExpiryEpochs(final Integer preregistrationExpiryEpochs) {
-    checkNotNull(preregistrationExpiryEpochs);
-    this.preregistrationExpiryEpochs = preregistrationExpiryEpochs;
-    return this;
-  }
-
   public PqBuilder unregisteredValidatorWithdrawabilityDelay(
       final Integer unregisteredValidatorWithdrawabilityDelay) {
     checkNotNull(unregisteredValidatorWithdrawabilityDelay);
@@ -247,13 +212,6 @@ public class PqBuilder extends BaseForkBuilder
     constants.put("maxEffectiveBalanceIzar", maxEffectiveBalanceIzar);
     constants.put("maxVoluntaryExitRequestsPerPayload", maxVoluntaryExitRequestsPerPayload);
     constants.put("maxSetSweepThresholdRequestsPerPayload", maxSetSweepThresholdRequestsPerPayload);
-    constants.put(
-        "maxValidatorPreregistrationRequestsPerPayload",
-        maxValidatorPreregistrationRequestsPerPayload);
-    constants.put(
-        "maxBuilderPreregistrationRequestsPerPayload", maxBuilderPreregistrationRequestsPerPayload);
-    constants.put("preregistrationsLimit", preregistrationsLimit);
-    constants.put("preregistrationExpiryEpochs", preregistrationExpiryEpochs);
     constants.put(
         "unregisteredValidatorWithdrawabilityDelay", unregisteredValidatorWithdrawabilityDelay);
     constants.put("coreSize", coreSize);

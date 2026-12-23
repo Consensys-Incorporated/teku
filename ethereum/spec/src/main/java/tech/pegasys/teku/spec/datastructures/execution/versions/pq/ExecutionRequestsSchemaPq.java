@@ -17,12 +17,10 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.BUILDER_DEPOSITS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.BUILDER_EXITS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.BUILDER_PQ_REGISTRATIONS;
-import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.BUILDER_PREREGISTRATIONS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.CONSOLIDATIONS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.DEPOSITS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.SWEEP_THRESHOLDS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.VALIDATOR_PQ_REGISTRATIONS;
-import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.VALIDATOR_PREREGISTRATIONS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.VOLUNTARY_EXITS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsFieldsPq.WITHDRAWALS;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.BUILDER_DEPOSIT_REQUESTS_SCHEMA;
@@ -40,7 +38,7 @@ import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.ssz.SszContainer;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
-import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema11;
+import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema9;
 import tech.pegasys.teku.infrastructure.ssz.schema.ProgressiveSchemaUtils;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszContainerSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
@@ -60,12 +58,12 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPq
 import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
 
 /**
- * Izar's {@code ExecutionRequests}: a progressive container of eleven request lists. The fields
- * keep the positions they have in the spec's {@code ExecutionRequests}, and a request's type is the
+ * Izar's {@code ExecutionRequests}: a progressive container of nine request lists. The fields keep
+ * the positions they have in the spec's {@code ExecutionRequests}, and a request's type is the
  * index of its field, which {@link #decodeRequests} and {@link #encodeRequests} rely on.
  */
 public class ExecutionRequestsSchemaPq
-    extends ContainerSchema11<
+    extends ContainerSchema9<
         ExecutionRequestsPq,
         SszList<DepositRequest>,
         SszList<WithdrawalRequest>,
@@ -74,8 +72,6 @@ public class ExecutionRequestsSchemaPq
         SszList<BuilderExitRequest>,
         SszList<ValidatorPqRegistrationRequest>,
         SszList<BuilderPqRegistrationRequest>,
-        SszList<ValidatorPreregistrationRequest>,
-        SszList<BuilderPreregistrationRequest>,
         SszList<VoluntaryExitRequest>,
         SszList<SetSweepThresholdRequest>>
     implements ExecutionRequestsSchema<ExecutionRequestsPq> {
@@ -138,16 +134,6 @@ public class ExecutionRequestsSchemaPq
             (SszListSchema<BuilderPqRegistrationRequest, SszList<BuilderPqRegistrationRequest>>)
                 schemaRegistry.get(BUILDER_PQ_REGISTRATION_REQUESTS_SCHEMA)),
         namedSchema(
-            VALIDATOR_PREREGISTRATIONS,
-            SszProgressiveListSchema.create(
-                ValidatorPreregistrationRequest.SSZ_SCHEMA,
-                specConfig.getMaxValidatorPreregistrationRequestsPerPayload())),
-        namedSchema(
-            BUILDER_PREREGISTRATIONS,
-            SszProgressiveListSchema.create(
-                BuilderPreregistrationRequest.SSZ_SCHEMA,
-                specConfig.getMaxBuilderPreregistrationRequestsPerPayload())),
-        namedSchema(
             VOLUNTARY_EXITS,
             SszProgressiveListSchema.create(
                 VoluntaryExitRequest.SSZ_SCHEMA,
@@ -182,8 +168,8 @@ public class ExecutionRequestsSchemaPq
   }
 
   /**
-   * Heze's requests of a full parent from before the upgrade as Izar's, with no preregistration,
-   * voluntary exit or sweep threshold requests.
+   * Heze's requests of a full parent from before the upgrade as Izar's, with no voluntary exit or
+   * sweep threshold requests.
    */
   public ExecutionRequestsPq fromPreFork(final ExecutionRequests requests) {
     return createBuilder()
@@ -306,19 +292,6 @@ public class ExecutionRequestsSchemaPq
   public SszListSchema<BuilderPqRegistrationRequest, ?> getBuilderPqRegistrationRequestsSchema() {
     return (SszListSchema<BuilderPqRegistrationRequest, ?>)
         getChildSchema(getFieldIndex(BUILDER_PQ_REGISTRATIONS));
-  }
-
-  @SuppressWarnings("unchecked")
-  public SszListSchema<ValidatorPreregistrationRequest, ?>
-      getValidatorPreregistrationRequestsSchema() {
-    return (SszListSchema<ValidatorPreregistrationRequest, ?>)
-        getChildSchema(getFieldIndex(VALIDATOR_PREREGISTRATIONS));
-  }
-
-  @SuppressWarnings("unchecked")
-  public SszListSchema<BuilderPreregistrationRequest, ?> getBuilderPreregistrationRequestsSchema() {
-    return (SszListSchema<BuilderPreregistrationRequest, ?>)
-        getChildSchema(getFieldIndex(BUILDER_PREREGISTRATIONS));
   }
 
   @SuppressWarnings("unchecked")

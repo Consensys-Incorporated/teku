@@ -31,10 +31,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   private final UInt64 maxEffectiveBalanceIzar;
   private final int maxVoluntaryExitRequestsPerPayload;
   private final int maxSetSweepThresholdRequestsPerPayload;
-  private final int maxValidatorPreregistrationRequestsPerPayload;
-  private final int maxBuilderPreregistrationRequestsPerPayload;
-  private final int preregistrationsLimit;
-  private final int preregistrationExpiryEpochs;
   private final int unregisteredValidatorWithdrawabilityDelay;
   private final int coreSize;
   private final int orbitSize;
@@ -54,10 +50,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
       final UInt64 maxEffectiveBalanceIzar,
       final int maxVoluntaryExitRequestsPerPayload,
       final int maxSetSweepThresholdRequestsPerPayload,
-      final int maxValidatorPreregistrationRequestsPerPayload,
-      final int maxBuilderPreregistrationRequestsPerPayload,
-      final int preregistrationsLimit,
-      final int preregistrationExpiryEpochs,
       final int unregisteredValidatorWithdrawabilityDelay,
       final int coreSize,
       final int orbitSize,
@@ -75,11 +67,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
     this.maxEffectiveBalanceIzar = maxEffectiveBalanceIzar;
     this.maxVoluntaryExitRequestsPerPayload = maxVoluntaryExitRequestsPerPayload;
     this.maxSetSweepThresholdRequestsPerPayload = maxSetSweepThresholdRequestsPerPayload;
-    this.maxValidatorPreregistrationRequestsPerPayload =
-        maxValidatorPreregistrationRequestsPerPayload;
-    this.maxBuilderPreregistrationRequestsPerPayload = maxBuilderPreregistrationRequestsPerPayload;
-    this.preregistrationsLimit = preregistrationsLimit;
-    this.preregistrationExpiryEpochs = preregistrationExpiryEpochs;
     this.unregisteredValidatorWithdrawabilityDelay = unregisteredValidatorWithdrawabilityDelay;
     this.coreSize = coreSize;
     this.orbitSize = orbitSize;
@@ -148,26 +135,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   }
 
   @Override
-  public int getMaxValidatorPreregistrationRequestsPerPayload() {
-    return maxValidatorPreregistrationRequestsPerPayload;
-  }
-
-  @Override
-  public int getMaxBuilderPreregistrationRequestsPerPayload() {
-    return maxBuilderPreregistrationRequestsPerPayload;
-  }
-
-  @Override
-  public int getPreregistrationsLimit() {
-    return preregistrationsLimit;
-  }
-
-  @Override
-  public int getPreregistrationExpiryEpochs() {
-    return preregistrationExpiryEpochs;
-  }
-
-  @Override
   public int getUnregisteredValidatorWithdrawabilityDelay() {
     return unregisteredValidatorWithdrawabilityDelay;
   }
@@ -217,12 +184,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         && maxEffectiveBalanceIzar.equals(that.maxEffectiveBalanceIzar)
         && maxVoluntaryExitRequestsPerPayload == that.maxVoluntaryExitRequestsPerPayload
         && maxSetSweepThresholdRequestsPerPayload == that.maxSetSweepThresholdRequestsPerPayload
-        && maxValidatorPreregistrationRequestsPerPayload
-            == that.maxValidatorPreregistrationRequestsPerPayload
-        && maxBuilderPreregistrationRequestsPerPayload
-            == that.maxBuilderPreregistrationRequestsPerPayload
-        && preregistrationsLimit == that.preregistrationsLimit
-        && preregistrationExpiryEpochs == that.preregistrationExpiryEpochs
         && unregisteredValidatorWithdrawabilityDelay
             == that.unregisteredValidatorWithdrawabilityDelay
         && coreSize == that.coreSize
@@ -246,10 +207,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         maxEffectiveBalanceIzar,
         maxVoluntaryExitRequestsPerPayload,
         maxSetSweepThresholdRequestsPerPayload,
-        maxValidatorPreregistrationRequestsPerPayload,
-        maxBuilderPreregistrationRequestsPerPayload,
-        preregistrationsLimit,
-        preregistrationExpiryEpochs,
         unregisteredValidatorWithdrawabilityDelay,
         coreSize,
         orbitSize,

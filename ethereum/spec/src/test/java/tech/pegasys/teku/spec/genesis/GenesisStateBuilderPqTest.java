@@ -38,10 +38,9 @@ import tech.pegasys.teku.xmss.Xmss;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
- * Known answers from create_genesis_state of consensus-specs {@code pq-orbit} 9954c20c, its test
- * XMSS keys generated with leanVM 0.25: minimal Izar, 64 validators of MIN_ACTIVATION_BALANCE and 8
- * builders. That commit's PQ is a feature fork after Izar, so its genesis fork is (Izar, PQ); the
- * root here is the spec's with Teku's (Heze, Izar).
+ * Known answers from create_genesis_state of consensus-specs v1.7.2 with Teku's test XMSS keys
+ * ({@link PqTestKeys}, leanVM 0.25; the spec's are leanVM 0.26's): minimal Izar, 64 validators of
+ * MIN_ACTIVATION_BALANCE and 8 builders.
  */
 class GenesisStateBuilderPqTest {
   private static final Spec SPEC = TestSpecFactory.createMinimalPq();
@@ -62,7 +61,7 @@ class GenesisStateBuilderPqTest {
     assertThat(genesis.hashTreeRoot())
         .isEqualTo(
             Bytes32.fromHexString(
-                "0xa2dcd94631f31987ce247e9ec6eb6f01835bf8f4a03d1e43e54122fd81464ec6"));
+                "0xca98e88575e6b93a9c6176b94d20cf665cdacb9f62b047466b6dba48cc332e9b"));
   }
 
   @Test
@@ -111,7 +110,7 @@ class GenesisStateBuilderPqTest {
     assertThat(genesis.getLatestBlockHeader().getBodyRoot())
         .isEqualTo(
             Bytes32.fromHexString(
-                "0x0c5962aa4a19ee4387f289d1c8f733ac5bdf7265a0e726b793d4be136f70519a"));
+                "0x4300be756c88a7506d939237ca264f685a8d50d406ffe17db3e18a4f0dcdd9c7"));
     assertThat(genesis.getRandaoMixes().getElement(0)).isEqualTo(PqTestGenesis.RANDAO_MIX);
   }
 

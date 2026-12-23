@@ -38,8 +38,8 @@ import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSet;
 
 /**
  * Random PQ states: Gloas's fields without the eth1 fields, sync committees and deposit request
- * start index, and with PQ's preregistrations, attesting sets and core entry balance. Unless set,
- * every validator is in the core of the previous, current and next epochs of the state's slot.
+ * start index, and with Izar's attesting sets and core entry balance. Unless set, every validator
+ * is in the core of the previous, current and next epochs of the state's slot.
  */
 public class BeaconStateBuilderPq
     extends AbstractBeaconStateBuilder<BeaconStatePq, MutableBeaconStatePq, BeaconStateBuilderPq> {

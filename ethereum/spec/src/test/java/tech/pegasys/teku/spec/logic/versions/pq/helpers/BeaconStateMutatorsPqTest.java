@@ -35,9 +35,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.Beaco
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
@@ -159,46 +157,6 @@ class BeaconStateMutatorsPqTest {
   }
 
   @Test
-  void preregistrationsAreRemovedByKey() {
-    final BeaconStatePq state =
-        schema
-            .createEmpty()
-            .updatedPq(
-                mutable -> {
-                  mutable.getValidatorPreregistrations().append(validatorPreregistration(1));
-                  mutable.getValidatorPreregistrations().append(validatorPreregistration(2));
-                  mutable.getBuilderPreregistrations().append(builderPreregistration(3));
-                });
-    final BeaconStatePq updated =
-        state.updatedPq(
-            mutable -> {
-              mutators.removeValidatorPreregistration(mutable, key(1));
-              mutators.removeBuilderPreregistration(mutable, key(3));
-              mutators.removeValidatorPreregistration(mutable, key(9));
-            });
-    assertThat(updated.getValidatorPreregistrations()).containsExactly(validatorPreregistration(2));
-    assertThat(updated.getBuilderPreregistrations()).isEmpty();
-    assertThat(accessors.getValidatorPreregistration(updated, key(2))).isPresent();
-    assertThat(accessors.getValidatorPreregistration(updated, key(1))).isEmpty();
-  }
-
-  @Test
-  void exitsLeavePreregistrationsAlone() {
-    final BeaconStatePq state =
-        stateWithValidator(UInt64.valueOf(32 * ETH), UInt64.valueOf(32 * ETH))
-            .updatedPq(
-                mutable ->
-                    mutable.getValidatorPreregistrations().append(validatorPreregistration(0)));
-    final BeaconStatePq exited =
-        state.updatedPq(
-            mutable ->
-                mutators.initiateValidatorExit(
-                    mutable, 0, mutators.createValidatorExitContextSupplier(mutable)));
-    assertThat(exited.getValidators().get(0).getExitEpoch()).isNotEqualTo(FAR_FUTURE_EPOCH);
-    assertThat(exited.getValidatorPreregistrations()).containsExactly(validatorPreregistration(0));
-  }
-
-  @Test
   void blsKeyedAdditionsAreRefused() {
     final BeaconStatePq state = schema.createEmpty();
     assertThatThrownBy(
@@ -239,15 +197,6 @@ class BeaconStateMutatorsPqTest {
               mutable.getCurrentEpochParticipation().append(SszByte.ZERO);
               mutable.getInactivityScores().append(SszUInt64.ZERO);
             });
-  }
-
-  private static ValidatorPreregistration validatorPreregistration(final int index) {
-    return new ValidatorPreregistration(
-        key(index), credentials(index), VRF_ROOT, UInt64.valueOf(9));
-  }
-
-  private static BuilderPreregistration builderPreregistration(final int index) {
-    return new BuilderPreregistration(key(index), credentials(index), UInt64.valueOf(9));
   }
 
   private static Bytes32 credentials(final int index) {

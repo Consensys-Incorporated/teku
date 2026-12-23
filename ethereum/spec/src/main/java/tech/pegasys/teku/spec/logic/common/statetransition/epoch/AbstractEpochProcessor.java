@@ -146,7 +146,6 @@ public abstract class AbstractEpochProcessor implements EpochProcessor {
     // Fixes the committees of the epoch after next, which the PTC window reads
     processAttestingSetUpdate(state);
     processPtcWindow(state);
-    processPreregistrationExpiry(state);
 
     if (beaconStateAccessors.isInactivityLeak(state)) {
       loggerThrottler.invoke(

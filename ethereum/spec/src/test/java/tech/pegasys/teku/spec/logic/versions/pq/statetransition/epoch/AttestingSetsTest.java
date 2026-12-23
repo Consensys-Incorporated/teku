@@ -69,7 +69,7 @@ class AttestingSetsTest {
   void entrantWaitsAndTheBudgetCarries() {
     final BeaconStatePq state = createState(3, UInt64.ZERO, Optional.empty());
     assertThat(state.hashTreeRoot())
-        .isEqualTo(root("0x426ababaa42b4160e802d2e5825b0133e09332cc0de59a977ad6bde117cb53be"));
+        .isEqualTo(root("0xe21c31f08e6a0288ef2806c4834800c1360ef3893ee6904c502171965bc9bed3"));
     assertThat(accessors.isInactivityLeak(state)).isFalse();
 
     final BeaconStatePq post = update(state);
@@ -85,7 +85,7 @@ class AttestingSetsTest {
         15);
     assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(188 * ETH));
     assertThat(post.hashTreeRoot())
-        .isEqualTo(root("0x26cb611aad5125cbdefbfd25e14d2f80f5979d718686fa94bf113861cfc2002f"));
+        .isEqualTo(root("0x98d8062be6bfbe27aa31da7c390aab907c8d4299b321a6a4652299c9da57a23d"));
   }
 
   @Test
@@ -105,7 +105,7 @@ class AttestingSetsTest {
         13);
     assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.ZERO);
     assertThat(post.hashTreeRoot())
-        .isEqualTo(root("0xabb666713f3b60e2da5c3228835c96adbba1a90d40f0d239cd521763464b21c2"));
+        .isEqualTo(root("0x6486a8f9a23c197f456478bb82ea25d4c6e8b40137633dc3258c918db388425e"));
   }
 
   @Test
@@ -126,7 +126,7 @@ class AttestingSetsTest {
         16);
     assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(100 * ETH));
     assertThat(post.hashTreeRoot())
-        .isEqualTo(root("0xdb043fd84b6e96c24533ce0dd0081340e7338c90b0a720b1f5ab4ed2e22f89a9"));
+        .isEqualTo(root("0x170dfec59e45ccfb4fda07b3d6f21a95a1c71e8931e8d75eaf2f8940b55f0308"));
   }
 
   @Test
@@ -139,7 +139,7 @@ class AttestingSetsTest {
     assertAttestingSet(post, 11, List.of(61, 46, 31), List.of(10, 13, 17, 24, 27, 51), 57);
     assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(266 * ETH));
     assertThat(post.hashTreeRoot())
-        .isEqualTo(root("0x19d58560bc6abd8c6026da8fbc1603c2963f1444c5aa09b33fd9d92ac5508159"));
+        .isEqualTo(root("0x926fbd34efefc3e56fd43556b0d28823360e97ef0112406c484c8364f92b35f8"));
   }
 
   private BeaconStatePq update(final BeaconStatePq state) {

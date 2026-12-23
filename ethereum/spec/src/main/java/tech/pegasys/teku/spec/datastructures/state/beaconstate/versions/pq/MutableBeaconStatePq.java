@@ -14,9 +14,7 @@
 package tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq;
 
 import static tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields.ATTESTING_SETS;
-import static tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields.BUILDER_PREREGISTRATIONS;
 import static tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields.CORE_ENTRY_BALANCE;
-import static tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields.VALIDATOR_PREREGISTRATIONS;
 import static tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq.removedInPq;
 
 import java.util.Optional;
@@ -31,8 +29,6 @@ import tech.pegasys.teku.spec.datastructures.state.SyncCommittee;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSet;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
 
 public interface MutableBeaconStatePq extends MutableBeaconStateGloas, BeaconStatePq {
   static MutableBeaconStatePq required(final MutableBeaconState state) {
@@ -50,30 +46,6 @@ public interface MutableBeaconStatePq extends MutableBeaconStateGloas, BeaconSta
   @Override
   default Optional<MutableBeaconStatePq> toMutableVersionPq() {
     return Optional.of(this);
-  }
-
-  @Override
-  default SszMutableList<ValidatorPreregistration> getValidatorPreregistrations() {
-    final int index = getSchema().getFieldIndex(VALIDATOR_PREREGISTRATIONS);
-    return getAnyByRef(index);
-  }
-
-  default void setValidatorPreregistrations(
-      final SszList<ValidatorPreregistration> validatorPreregistrations) {
-    final int index = getSchema().getFieldIndex(VALIDATOR_PREREGISTRATIONS);
-    set(index, validatorPreregistrations);
-  }
-
-  @Override
-  default SszMutableList<BuilderPreregistration> getBuilderPreregistrations() {
-    final int index = getSchema().getFieldIndex(BUILDER_PREREGISTRATIONS);
-    return getAnyByRef(index);
-  }
-
-  default void setBuilderPreregistrations(
-      final SszList<BuilderPreregistration> builderPreregistrations) {
-    final int index = getSchema().getFieldIndex(BUILDER_PREREGISTRATIONS);
-    set(index, builderPreregistrations);
   }
 
   @Override

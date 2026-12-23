@@ -45,8 +45,6 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSet;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
 import tech.pegasys.teku.spec.logic.common.helpers.BeaconStateAccessors;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateAccessorsGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
@@ -332,22 +330,6 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
       return baseReward;
     }
     return baseReward.times(attestingSet.getOrbitCandidateCount()).dividedBy(orbit.size());
-  }
-
-  /** get_validator_preregistration */
-  public Optional<ValidatorPreregistration> getValidatorPreregistration(
-      final BeaconState state, final XmssPublicKey pubkey) {
-    return BeaconStatePq.required(state).getValidatorPreregistrations().stream()
-        .filter(preregistration -> preregistration.getXmssPublicKey().equals(pubkey))
-        .findFirst();
-  }
-
-  /** get_builder_preregistration */
-  public Optional<BuilderPreregistration> getBuilderPreregistration(
-      final BeaconState state, final XmssPublicKey pubkey) {
-    return BeaconStatePq.required(state).getBuilderPreregistrations().stream()
-        .filter(preregistration -> preregistration.getXmssPublicKey().equals(pubkey))
-        .findFirst();
   }
 
   /** The index of the validator with XMSS key {@code pubkey}, if any. */

@@ -31,7 +31,7 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
 public class SetSweepThresholdRequest
     extends Container3<SetSweepThresholdRequest, SszByteVector, SszXmssPublicKey, SszUInt64> {
 
-  public static final byte REQUEST_TYPE = 0xa;
+  public static final byte REQUEST_TYPE = 0x8;
   public static final Bytes REQUEST_TYPE_PREFIX = Bytes.of(REQUEST_TYPE);
 
   public static class SetSweepThresholdRequestSchema

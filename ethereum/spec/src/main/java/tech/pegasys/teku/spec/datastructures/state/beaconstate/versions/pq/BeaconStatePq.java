@@ -14,9 +14,7 @@
 package tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq;
 
 import static tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields.ATTESTING_SETS;
-import static tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields.BUILDER_PREREGISTRATIONS;
 import static tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields.CORE_ENTRY_BALANCE;
-import static tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields.VALIDATOR_PREREGISTRATIONS;
 
 import com.google.common.base.MoreObjects;
 import java.util.List;
@@ -31,8 +29,6 @@ import tech.pegasys.teku.spec.datastructures.state.SyncCommittee;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSet;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
 
 /**
  * The PQ state. The eth1 fields, the sync committees and {@code deposit_requests_start_index} are
@@ -76,16 +72,6 @@ public interface BeaconStatePq extends BeaconStateGloas {
   @Override
   default Optional<BeaconStatePq> toVersionPq() {
     return Optional.of(this);
-  }
-
-  default SszList<ValidatorPreregistration> getValidatorPreregistrations() {
-    final int index = getSchema().getFieldIndex(VALIDATOR_PREREGISTRATIONS);
-    return getAny(index);
-  }
-
-  default SszList<BuilderPreregistration> getBuilderPreregistrations() {
-    final int index = getSchema().getFieldIndex(BUILDER_PREREGISTRATIONS);
-    return getAny(index);
   }
 
   default SszVector<AttestingSet> getAttestingSets() {

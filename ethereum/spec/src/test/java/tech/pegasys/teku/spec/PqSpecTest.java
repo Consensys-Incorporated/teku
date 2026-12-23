@@ -110,8 +110,6 @@ class PqSpecTest {
         .isEqualTo(hezeRequests.hashTreeRoot());
     assertThat(izarRequests.getValidatorPqRegistrations())
         .isEqualTo(hezeRequests.getValidatorPqRegistrations());
-    assertThat(izarRequests.getValidatorPreregistrations()).isEmpty();
-    assertThat(izarRequests.getBuilderPreregistrations()).isEmpty();
     assertThat(izarRequests.getVoluntaryExits()).isEmpty();
     assertThat(izarRequests.getSweepThresholds()).isEmpty();
     assertThat(spec.getParentExecutionRequestsForSlot(izarSlot, izarRequests))

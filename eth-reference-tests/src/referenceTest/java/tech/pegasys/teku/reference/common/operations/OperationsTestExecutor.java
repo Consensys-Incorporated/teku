@@ -112,8 +112,6 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
     BUILDER_DEPOSIT_REQUEST,
     BUILDER_EXIT_REQUEST,
     RANDAO,
-    VALIDATOR_PREREGISTRATION_REQUEST,
-    BUILDER_PREREGISTRATION_REQUEST,
     VOLUNTARY_EXIT_REQUEST,
     VALIDATOR_PQ_REGISTRATION_REQUEST,
     BUILDER_PQ_REGISTRATION_REQUEST;
@@ -122,19 +120,6 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
   /** PQ's process_randao, which checks the VRF proof in the block body. */
   public static TestExecutor randao() {
     return new OperationsTestExecutor<>("body.ssz_snappy", Operation.RANDAO);
-  }
-
-  /** PQ's process_validator_preregistration_request. */
-  public static TestExecutor validatorPreregistrationRequest() {
-    return new OperationsTestExecutor<>(
-        "validator_preregistration_request.ssz_snappy",
-        Operation.VALIDATOR_PREREGISTRATION_REQUEST);
-  }
-
-  /** PQ's process_builder_preregistration_request. */
-  public static TestExecutor builderPreregistrationRequest() {
-    return new OperationsTestExecutor<>(
-        "builder_preregistration_request.ssz_snappy", Operation.BUILDER_PREREGISTRATION_REQUEST);
   }
 
   /** PQ's process_voluntary_exit_request. */
@@ -461,24 +446,6 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
           processBuilderDepositRequest(testDefinition, state, processor);
       case BUILDER_EXIT_REQUEST -> processBuilderExitRequest(testDefinition, state, processor);
       // A request file holds one fixed-size request, which is also the SSZ of a list of it
-      case VALIDATOR_PREREGISTRATION_REQUEST ->
-          processor.processValidatorPreregistrationRequest(
-              state,
-              loadSsz(
-                      testDefinition,
-                      dataFileName,
-                      pqExecutionRequestsSchema(testDefinition)
-                          .getValidatorPreregistrationRequestsSchema())
-                  .asList());
-      case BUILDER_PREREGISTRATION_REQUEST ->
-          processor.processBuilderPreregistrationRequest(
-              state,
-              loadSsz(
-                      testDefinition,
-                      dataFileName,
-                      pqExecutionRequestsSchema(testDefinition)
-                          .getBuilderPreregistrationRequestsSchema())
-                  .asList());
       case VOLUNTARY_EXIT_REQUEST ->
           processor.processVoluntaryExitRequest(
               state,
@@ -719,8 +686,6 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
           BUILDER_DEPOSIT_REQUEST,
           BUILDER_EXIT_REQUEST,
           RANDAO,
-          VALIDATOR_PREREGISTRATION_REQUEST,
-          BUILDER_PREREGISTRATION_REQUEST,
           VOLUNTARY_EXIT_REQUEST,
           VALIDATOR_PQ_REGISTRATION_REQUEST,
           BUILDER_PQ_REGISTRATION_REQUEST -> {}

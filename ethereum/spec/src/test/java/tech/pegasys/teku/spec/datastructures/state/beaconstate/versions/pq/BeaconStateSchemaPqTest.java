@@ -21,7 +21,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.ssz.SszVector;
@@ -34,9 +33,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateSchemaGloas;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSet;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 class BeaconStateSchemaPqTest {
@@ -97,8 +94,6 @@ class BeaconStateSchemaPqTest {
             "latest_execution_payload_bid",
             "payload_expected_withdrawals",
             "ptc_window",
-            "validator_preregistrations",
-            "builder_preregistrations",
             "attesting_sets",
             "core_entry_balance");
     final List<Integer> gaps = List.of(8, 9, 10, 22, 23, 28, 46, 47);
@@ -113,7 +108,7 @@ class BeaconStateSchemaPqTest {
 
   @Test
   void putsEveryFieldInItsSpecSlot() {
-    assertThat(SLOTS).hasSize(44).containsEntry(51, "core_entry_balance");
+    assertThat(SLOTS).hasSize(42).containsEntry(49, "core_entry_balance");
     assertThat(schema.getFieldNames()).containsExactlyElementsOf(SLOTS.values());
     SLOTS.forEach(
         (slot, name) ->
@@ -171,24 +166,12 @@ class BeaconStateSchemaPqTest {
                               UInt64.ZERO,
                               UInt64.MAX_VALUE,
                               UInt64.MAX_VALUE));
-                  mutable
-                      .getValidatorPreregistrations()
-                      .append(
-                          new ValidatorPreregistration(
-                              KEY, Bytes32.ZERO, VRF_ROOT, UInt64.valueOf(5)));
-                  mutable
-                      .getBuilderPreregistrations()
-                      .append(new BuilderPreregistration(KEY, Bytes32.ZERO, UInt64.valueOf(6)));
                   mutable.getAttestingSets().set(1, attestingSet);
                   mutable.setCoreEntryBalance(UInt64.valueOf(1234));
                 });
 
     assertThat(state.getSlot()).isEqualTo(UInt64.valueOf(9));
     assertThat(state.getValidators().get(0).getXmssPublicKey()).isEqualTo(KEY);
-    assertThat(state.getValidatorPreregistrations().get(0).getExpiryEpoch())
-        .isEqualTo(UInt64.valueOf(5));
-    assertThat(state.getBuilderPreregistrations().get(0).getExpiryEpoch())
-        .isEqualTo(UInt64.valueOf(6));
     assertThat(state.getAttestingSets().get(1)).isEqualTo(attestingSet);
     assertThat(state.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(1234));
 
@@ -237,10 +220,6 @@ class BeaconStateSchemaPqTest {
 
   @Test
   void settersReplaceEachPqField() {
-    final ValidatorPreregistration validatorPreregistration =
-        new ValidatorPreregistration(KEY, Bytes32.ZERO, VRF_ROOT, UInt64.valueOf(5));
-    final BuilderPreregistration builderPreregistration =
-        new BuilderPreregistration(KEY, Bytes32.ZERO, UInt64.valueOf(6));
     final SszVector<AttestingSet> attestingSets =
         schema
             .getAttestingSetsSchema()
@@ -257,17 +236,10 @@ class BeaconStateSchemaPqTest {
             .createEmpty()
             .updatedPq(
                 mutable -> {
-                  mutable.setValidatorPreregistrations(
-                      schema.getValidatorPreregistrationsSchema().of(validatorPreregistration));
-                  mutable.setBuilderPreregistrations(
-                      schema.getBuilderPreregistrationsSchema().of(builderPreregistration));
                   mutable.setAttestingSets(attestingSets);
                   mutable.setCoreEntryBalance(UInt64.valueOf(77));
                 });
 
-    assertThat(state.getValidatorPreregistrations().asList())
-        .containsExactly(validatorPreregistration);
-    assertThat(state.getBuilderPreregistrations().asList()).containsExactly(builderPreregistration);
     assertThat(state.getAttestingSets()).isEqualTo(attestingSets);
     assertThat(state.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(77));
   }

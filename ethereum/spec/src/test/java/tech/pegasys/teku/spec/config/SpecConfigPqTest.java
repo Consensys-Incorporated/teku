@@ -43,8 +43,6 @@ class SpecConfigPqTest {
     assertThat(config.getMaxAttesterSlashingSignaturesPerBlock()).isEqualTo(128);
     assertThat(config.getMaxOrbitAttestationSignaturesPerBlock()).isEqualTo(128);
     assertThat(config.getMaxAttesterSlashingsIzar()).isEqualTo(64);
-    assertThat(config.getPreregistrationsLimit()).isEqualTo(524288);
-    assertThat(config.getPreregistrationExpiryEpochs()).isEqualTo(8192);
     assertValuesSharedByThePresets(config);
   }
 
@@ -59,8 +57,6 @@ class SpecConfigPqTest {
     assertThat(config.getMaxAttesterSlashingSignaturesPerBlock()).isEqualTo(64);
     assertThat(config.getMaxOrbitAttestationSignaturesPerBlock()).isEqualTo(16);
     assertThat(config.getMaxAttesterSlashingsIzar()).isEqualTo(32);
-    assertThat(config.getPreregistrationsLimit()).isEqualTo(64);
-    assertThat(config.getPreregistrationExpiryEpochs()).isEqualTo(8);
     assertValuesSharedByThePresets(config);
   }
 
@@ -175,8 +171,6 @@ class SpecConfigPqTest {
     assertThat(config.getAttestingSetLimit()).isEqualTo(16384);
     assertThat(config.getMaxAttestationsIzar()).isEqualTo(16);
     assertThat(config.getMaxVoluntaryExitRequestsPerPayload()).isEqualTo(16);
-    assertThat(config.getMaxValidatorPreregistrationRequestsPerPayload()).isEqualTo(64);
-    assertThat(config.getMaxBuilderPreregistrationRequestsPerPayload()).isEqualTo(4);
     assertThat(config.getMaxValidatorPqRegistrationRequestsPerPayload()).isEqualTo(1024);
     assertThat(config.getMaxBuilderPqRegistrationRequestsPerPayload()).isEqualTo(1024);
     // Configs, the same in both
@@ -198,10 +192,6 @@ class SpecConfigPqTest {
         config.getMaxOrbitAttestationSignaturesPerBlock(),
         config.getMaxAttesterSlashingsIzar(),
         config.getMaxVoluntaryExitRequestsPerPayload(),
-        config.getMaxValidatorPreregistrationRequestsPerPayload(),
-        config.getMaxBuilderPreregistrationRequestsPerPayload(),
-        config.getPreregistrationsLimit(),
-        config.getPreregistrationExpiryEpochs(),
         config.getMaxValidatorPqRegistrationRequestsPerPayload(),
         config.getMaxBuilderPqRegistrationRequestsPerPayload());
   }

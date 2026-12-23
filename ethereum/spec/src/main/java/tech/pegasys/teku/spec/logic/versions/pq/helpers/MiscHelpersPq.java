@@ -182,17 +182,6 @@ public class MiscHelpersPq extends MiscHelpersGloas {
     return deposit.getSignatureBytes().slice(0, VRF_NODE_SIZE);
   }
 
-  /** is_pending_validator: whether a pending deposit for {@code pubkey} is in the queue. */
-  public boolean isPendingValidator(
-      final List<PendingDeposit> pendingDeposits, final XmssPublicKey pubkey) {
-    return pendingDeposits.stream()
-        .anyMatch(
-            deposit ->
-                computeDepositPubkey(
-                        deposit.getPublicKeyBytes(), deposit.getWithdrawalCredentials())
-                    .equals(pubkey));
-  }
-
   /** SUBNETS_PER_NODE_IZAR (compute_subscribed_subnets) */
   @Override
   public int getSubnetsPerNode() {

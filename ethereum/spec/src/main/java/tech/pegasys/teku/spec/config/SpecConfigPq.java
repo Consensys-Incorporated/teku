@@ -53,14 +53,6 @@ public interface SpecConfigPq extends SpecConfigHeze, NetworkingSpecConfigPq {
 
   int getMaxSetSweepThresholdRequestsPerPayload();
 
-  int getMaxValidatorPreregistrationRequestsPerPayload();
-
-  int getMaxBuilderPreregistrationRequestsPerPayload();
-
-  int getPreregistrationsLimit();
-
-  int getPreregistrationExpiryEpochs();
-
   // Config
   int getUnregisteredValidatorWithdrawabilityDelay();
 

@@ -18,7 +18,7 @@ import static com.google.common.base.Preconditions.checkArgument;
 import java.util.List;
 import java.util.Optional;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
-import tech.pegasys.teku.infrastructure.ssz.containers.Container11;
+import tech.pegasys.teku.infrastructure.ssz.containers.Container9;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.ConsolidationRequest;
@@ -30,7 +30,7 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRe
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 
 public class ExecutionRequestsPq
-    extends Container11<
+    extends Container9<
         ExecutionRequestsPq,
         SszList<DepositRequest>,
         SszList<WithdrawalRequest>,
@@ -39,8 +39,6 @@ public class ExecutionRequestsPq
         SszList<BuilderExitRequest>,
         SszList<ValidatorPqRegistrationRequest>,
         SszList<BuilderPqRegistrationRequest>,
-        SszList<ValidatorPreregistrationRequest>,
-        SszList<BuilderPreregistrationRequest>,
         SszList<VoluntaryExitRequest>,
         SszList<SetSweepThresholdRequest>>
     implements ExecutionRequests {
@@ -62,8 +60,6 @@ public class ExecutionRequestsPq
       final List<BuilderExitRequest> builderExits,
       final List<ValidatorPqRegistrationRequest> validatorPqRegistrations,
       final List<BuilderPqRegistrationRequest> builderPqRegistrations,
-      final List<ValidatorPreregistrationRequest> validatorPreregistrations,
-      final List<BuilderPreregistrationRequest> builderPreregistrations,
       final List<VoluntaryExitRequest> voluntaryExits,
       final List<SetSweepThresholdRequest> sweepThresholds) {
     super(
@@ -77,12 +73,6 @@ public class ExecutionRequestsPq
             .getValidatorPqRegistrationRequestsSchema()
             .createFromElements(validatorPqRegistrations),
         schema.getBuilderPqRegistrationRequestsSchema().createFromElements(builderPqRegistrations),
-        schema
-            .getValidatorPreregistrationRequestsSchema()
-            .createFromElements(validatorPreregistrations),
-        schema
-            .getBuilderPreregistrationRequestsSchema()
-            .createFromElements(builderPreregistrations),
         schema.getVoluntaryExitRequestsSchema().createFromElements(voluntaryExits),
         schema.getSweepThresholdRequestsSchema().createFromElements(sweepThresholds));
   }
@@ -126,20 +116,12 @@ public class ExecutionRequestsPq
     return getField6().asList();
   }
 
-  public List<ValidatorPreregistrationRequest> getValidatorPreregistrations() {
+  public List<VoluntaryExitRequest> getVoluntaryExits() {
     return getField7().asList();
   }
 
-  public List<BuilderPreregistrationRequest> getBuilderPreregistrations() {
-    return getField8().asList();
-  }
-
-  public List<VoluntaryExitRequest> getVoluntaryExits() {
-    return getField9().asList();
-  }
-
   public List<SetSweepThresholdRequest> getSweepThresholds() {
-    return getField10().asList();
+    return getField8().asList();
   }
 
   @Override

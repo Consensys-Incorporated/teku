@@ -24,7 +24,7 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
 /** An execution layer request to exit the validator with this key (EIP-8531). */
 public class VoluntaryExitRequest extends Container1<VoluntaryExitRequest, SszXmssPublicKey> {
 
-  public static final byte REQUEST_TYPE = 0x9;
+  public static final byte REQUEST_TYPE = 0x7;
   public static final Bytes REQUEST_TYPE_PREFIX = Bytes.of(REQUEST_TYPE);
 
   public static class VoluntaryExitRequestSchema

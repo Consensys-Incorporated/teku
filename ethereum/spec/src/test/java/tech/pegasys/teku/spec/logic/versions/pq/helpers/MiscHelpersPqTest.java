@@ -125,26 +125,6 @@ class MiscHelpersPqTest {
         .isEqualTo(LEGACY_VRF_ROOT);
   }
 
-  @Test
-  void pendingValidatorMatchesByDepositPubkey() {
-    final List<PendingDeposit> deposits =
-        List.of(
-            deposit(BLS_PUBKEY, Bytes.wrap(new byte[96])),
-            deposit(prefixed(XMSS_KEY), Bytes.wrap(new byte[96])));
-    assertThat(miscHelpers.isPendingValidator(deposits, XmssPublicKey.fromBytes(XMSS_KEY)))
-        .isTrue();
-    // A legacy deposit's key is bound to its credentials, all zero here
-    assertThat(
-            miscHelpers.isPendingValidator(
-                deposits, MiscHelpersPq.computeDepositPubkey(BLS_PUBKEY, Bytes32.ZERO)))
-        .isTrue();
-    assertThat(miscHelpers.isPendingValidator(deposits, LEGACY_XMSS_PUBKEY)).isFalse();
-    assertThat(
-            miscHelpers.isPendingValidator(
-                deposits, XmssPublicKey.fromBytes(Bytes.repeat((byte) 0x07, 40))))
-        .isFalse();
-  }
-
   // compute_balance_weighted_selection against the executable spec, which draws by balances up to
   // MAX_EFFECTIVE_BALANCE_IZAR
   @Test

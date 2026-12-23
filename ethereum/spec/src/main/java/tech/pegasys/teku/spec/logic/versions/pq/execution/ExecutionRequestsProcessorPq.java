@@ -16,7 +16,6 @@ package tech.pegasys.teku.spec.logic.versions.pq.execution;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 import static tech.pegasys.teku.spec.config.SpecConfigElectra.FULL_EXIT_REQUEST_AMOUNT;
 import static tech.pegasys.teku.spec.config.SpecConfigGloas.PAYLOAD_BUILDER_VERSION;
-import static tech.pegasys.teku.spec.constants.PqConstants.VRF_NODE_SIZE;
 import static tech.pegasys.teku.spec.logic.common.helpers.Predicates.getExecutionAddressUnchecked;
 
 import java.util.List;
@@ -34,9 +33,7 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositR
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.SetSweepThresholdRequest;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -44,8 +41,6 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconStat
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.MutableBeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingConsolidation;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
 import tech.pegasys.teku.spec.logic.common.helpers.BeaconStateMutators.ValidatorExitContext;
 import tech.pegasys.teku.spec.logic.versions.gloas.execution.ExecutionRequestsProcessorGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.ValidatorsUtilGloas;
@@ -57,16 +52,15 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
- * Izar's execution requests (EIP-8148, EIP-8205, EIP-8530, EIP-8531). A request names a validator
- * or builder by 48 bytes: {@code XMSS_DEPOSIT_PREFIX} and an XMSS key, or a legacy BLS key.
- * Deposits may be preregistered, and the preregistrations, voluntary exits and sweep thresholds
- * come as requests too. A validator authorizes requests by its execution address.
+ * Izar's execution requests (EIP-8148, EIP-8530, EIP-8531). A request names a validator or builder
+ * by 48 bytes: {@code XMSS_DEPOSIT_PREFIX} and an XMSS key, or a legacy BLS key. Voluntary exits
+ * and sweep thresholds come as requests too. A validator authorizes requests by its execution
+ * address.
  */
 public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloas {
 
   private final SpecConfigPq specConfigPq;
   private final PredicatesPq predicatesPq;
-  private final MiscHelpersPq miscHelpersPq;
   private final BeaconStateMutatorsPq beaconStateMutatorsPq;
   private final BeaconStateAccessorsPq beaconStateAccessorsPq;
 
@@ -88,7 +82,6 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
         beaconStateAccessors);
     this.specConfigPq = specConfig;
     this.predicatesPq = predicates;
-    this.miscHelpersPq = miscHelpers;
     this.beaconStateMutatorsPq = beaconStateMutators;
     this.beaconStateAccessorsPq = beaconStateAccessors;
   }
@@ -101,25 +94,6 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
     for (final DepositRequest depositRequest : depositRequests) {
       if (PredicatesPq.isLegacyPubkey(depositRequest.getPubkeyBytes())) {
         continue;
-      }
-      final XmssPublicKey pubkey =
-          MiscHelpersPq.computeDepositPubkey(
-              depositRequest.getPubkeyBytes(), depositRequest.getWithdrawalCredentials());
-      final Optional<ValidatorPreregistration> preregistration =
-          beaconStateAccessorsPq.getValidatorPreregistration(state, pubkey);
-      if (preregistration.isPresent()) {
-        if (!depositRequest
-            .getWithdrawalCredentials()
-            .equals(preregistration.get().getWithdrawalCredentials())) {
-          continue;
-        }
-        if (!depositRequest
-            .getSignatureBytes()
-            .slice(0, VRF_NODE_SIZE)
-            .equals(preregistration.get().getVrfRoot())) {
-          continue;
-        }
-        beaconStateMutatorsPq.removeValidatorPreregistration(state, pubkey);
       }
       statePq
           .getPendingDeposits()
@@ -321,17 +295,6 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
       final Bytes48 pubkeyBytes = request.getPubkey().toBytesCompressed();
       final XmssPublicKey pubkey =
           MiscHelpersPq.computeDepositPubkey(pubkeyBytes, request.getWithdrawalCredentials());
-      final Optional<BuilderPreregistration> preregistration =
-          beaconStateAccessorsPq.getBuilderPreregistration(state, pubkey);
-      if (preregistration.isPresent()) {
-        if (!request
-            .getWithdrawalCredentials()
-            .equals(preregistration.get().getWithdrawalCredentials())) {
-          continue;
-        }
-        beaconStateMutatorsPq.removeBuilderPreregistration(state, pubkey);
-      }
-
       final Optional<Integer> existingIndex = beaconStateAccessorsPq.getBuilderIndex(state, pubkey);
       if (existingIndex.isEmpty()) {
         final UInt64 builderIndex = beaconStateAccessorsPq.getIndexForNewBuilder(state);
@@ -406,67 +369,6 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
       }
       beaconStateMutatorsPq.initiateBuilderExit(state, builderIndex);
     }
-  }
-
-  // process_validator_preregistration_request
-  public void processValidatorPreregistrationRequests(
-      final MutableBeaconState state, final List<ValidatorPreregistrationRequest> requests) {
-    final MutableBeaconStatePq statePq = MutableBeaconStatePq.required(state);
-    for (final ValidatorPreregistrationRequest request : requests) {
-      final XmssPublicKey pubkey = request.getXmssPublicKey();
-      if (statePq.getValidatorPreregistrations().size()
-          >= specConfigPq.getPreregistrationsLimit()) {
-        continue;
-      }
-      if (beaconStateAccessorsPq.getValidatorPreregistration(state, pubkey).isPresent()) {
-        continue;
-      }
-      if (beaconStateAccessorsPq.getValidatorIndex(state, pubkey).isPresent()) {
-        continue;
-      }
-      if (miscHelpersPq.isPendingValidator(statePq.getPendingDeposits().asList(), pubkey)) {
-        continue;
-      }
-      statePq
-          .getValidatorPreregistrations()
-          .append(
-              new ValidatorPreregistration(
-                  pubkey,
-                  request.getWithdrawalCredentials(),
-                  request.getVrfRoot(),
-                  getPreregistrationExpiryEpoch(state)));
-    }
-  }
-
-  // process_builder_preregistration_request
-  public void processBuilderPreregistrationRequests(
-      final MutableBeaconState state, final List<BuilderPreregistrationRequest> requests) {
-    final MutableBeaconStatePq statePq = MutableBeaconStatePq.required(state);
-    for (final BuilderPreregistrationRequest request : requests) {
-      final XmssPublicKey pubkey = request.getXmssPublicKey();
-      if (statePq.getBuilderPreregistrations().size() >= specConfigPq.getPreregistrationsLimit()) {
-        continue;
-      }
-      if (beaconStateAccessorsPq.getBuilderPreregistration(state, pubkey).isPresent()) {
-        continue;
-      }
-      if (beaconStateAccessorsPq.getBuilderIndex(state, pubkey).isPresent()) {
-        continue;
-      }
-      statePq
-          .getBuilderPreregistrations()
-          .append(
-              new BuilderPreregistration(
-                  pubkey,
-                  request.getWithdrawalCredentials(),
-                  getPreregistrationExpiryEpoch(state)));
-    }
-  }
-
-  private UInt64 getPreregistrationExpiryEpoch(final BeaconState state) {
-    return beaconStateAccessorsPq
-        .getCurrentEpoch(state)
-        .plus(specConfigPq.getPreregistrationExpiryEpochs());
   }
 
   // process_voluntary_exit_request

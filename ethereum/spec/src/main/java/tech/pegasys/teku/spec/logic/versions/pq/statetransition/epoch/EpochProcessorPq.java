@@ -15,7 +15,6 @@ package tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch;
 
 import java.util.Optional;
 import java.util.function.Function;
-import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
@@ -25,8 +24,6 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconStat
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.MutableBeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.RewardAndPenaltyDeltas;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.RewardsAndPenaltiesCalculator;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.status.TotalBalances;
@@ -175,30 +172,5 @@ public class EpochProcessorPq extends EpochProcessorGloas {
                       .withWithdrawableEpoch(
                           epoch.plus(specConfigPq.getMinValidatorWithdrawabilityDelay())));
     }
-  }
-
-  /**
-   * process_preregistration_expiry: drop the preregistrations that expired by the epoch of the
-   * latest payload bid, whose execution requests the next block applies.
-   */
-  @Override
-  public void processPreregistrationExpiry(final MutableBeaconState state) {
-    final MutableBeaconStatePq statePq = MutableBeaconStatePq.required(state);
-    final UInt64 latestPayloadEpoch =
-        miscHelpers.computeEpochAtSlot(statePq.getLatestExecutionPayloadBid().getSlot());
-    final SszList<ValidatorPreregistration> validatorPreregistrations =
-        statePq.getValidatorPreregistrations();
-    statePq.setValidatorPreregistrations(
-        validatorPreregistrations.stream()
-            .filter(
-                preregistration -> latestPayloadEpoch.isLessThan(preregistration.getExpiryEpoch()))
-            .collect(validatorPreregistrations.getSchema().collector()));
-    final SszList<BuilderPreregistration> builderPreregistrations =
-        statePq.getBuilderPreregistrations();
-    statePq.setBuilderPreregistrations(
-        builderPreregistrations.stream()
-            .filter(
-                preregistration -> latestPayloadEpoch.isLessThan(preregistration.getExpiryEpoch()))
-            .collect(builderPreregistrations.getSchema().collector()));
   }
 }

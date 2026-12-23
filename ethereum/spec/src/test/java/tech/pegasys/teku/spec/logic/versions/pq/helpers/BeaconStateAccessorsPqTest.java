@@ -57,9 +57,9 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
 import tech.pegasys.teku.xmss.XmssSignature;
 
 /**
- * Checks the accessors against the executable spec (consensus-specs {@code pq-orbit}, minimal) on a
- * state built the same way on both sides: 64 validators with tied and varied balances, one slashed,
- * one exiting, one inactive, and attesting sets with an orbit.
+ * Checks the accessors against the executable spec (consensus-specs v1.7.2, minimal) on a state
+ * built the same way on both sides: 64 validators with tied and varied balances, one slashed, one
+ * exiting, one inactive, and attesting sets with an orbit.
  */
 class BeaconStateAccessorsPqTest {
   private static final long ETH = 1_000_000_000L;
@@ -90,7 +90,7 @@ class BeaconStateAccessorsPqTest {
     assertThat(state.hashTreeRoot())
         .isEqualTo(
             Bytes32.fromHexString(
-                "0x426ababaa42b4160e802d2e5825b0133e09332cc0de59a977ad6bde117cb53be"));
+                "0xe21c31f08e6a0288ef2806c4834800c1360ef3893ee6904c502171965bc9bed3"));
   }
 
   @Test

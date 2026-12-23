@@ -37,8 +37,6 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDep
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPreregistrationRequest;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
@@ -236,18 +234,6 @@ public class DefaultOperationProcessor implements OperationProcessor {
   }
 
   @Override
-  public void processValidatorPreregistrationRequest(
-      final MutableBeaconState state, final List<ValidatorPreregistrationRequest> requests) {
-    pqExecutionRequestsProcessor().processValidatorPreregistrationRequests(state, requests);
-  }
-
-  @Override
-  public void processBuilderPreregistrationRequest(
-      final MutableBeaconState state, final List<BuilderPreregistrationRequest> requests) {
-    pqExecutionRequestsProcessor().processBuilderPreregistrationRequests(state, requests);
-  }
-
-  @Override
   public void processVoluntaryExitRequest(
       final MutableBeaconState state, final List<VoluntaryExitRequest> requests) {
     final Supplier<ValidatorExitContext> validatorExitContextSupplier =
@@ -258,8 +244,7 @@ public class DefaultOperationProcessor implements OperationProcessor {
 
   private ExecutionRequestsProcessorPq pqExecutionRequestsProcessor() {
     if (!(executionRequestsProcessor() instanceof ExecutionRequestsProcessorPq processor)) {
-      throw new UnsupportedOperationException(
-          "Preregistration and voluntary exit requests are PQ's");
+      throw new UnsupportedOperationException("Voluntary exit requests are Izar's");
     }
     return processor;
   }

@@ -22,7 +22,6 @@ import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
-import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.SszMutableList;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszByte;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
@@ -35,8 +34,6 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.Mutab
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 import tech.pegasys.teku.spec.datastructures.type.SszSignature;
 import tech.pegasys.teku.spec.logic.common.helpers.BeaconStateMutators;
@@ -148,28 +145,6 @@ public class BeaconStateMutatorsPq extends BeaconStateMutatorsGloas {
       final UInt64 amount,
       final UInt64 slot) {
     throw new UnsupportedOperationException("A PQ builder is added with an XMSS key");
-  }
-
-  /** remove_validator_preregistration */
-  public void removeValidatorPreregistration(
-      final MutableBeaconState state, final XmssPublicKey pubkey) {
-    final MutableBeaconStatePq statePq = MutableBeaconStatePq.required(state);
-    final SszList<ValidatorPreregistration> remaining =
-        statePq.getValidatorPreregistrations().stream()
-            .filter(preregistration -> !preregistration.getXmssPublicKey().equals(pubkey))
-            .collect(statePq.getValidatorPreregistrations().getSchema().collector());
-    statePq.setValidatorPreregistrations(remaining);
-  }
-
-  /** remove_builder_preregistration */
-  public void removeBuilderPreregistration(
-      final MutableBeaconState state, final XmssPublicKey pubkey) {
-    final MutableBeaconStatePq statePq = MutableBeaconStatePq.required(state);
-    final SszList<BuilderPreregistration> remaining =
-        statePq.getBuilderPreregistrations().stream()
-            .filter(preregistration -> !preregistration.getXmssPublicKey().equals(pubkey))
-            .collect(statePq.getBuilderPreregistrations().getSchema().collector());
-    statePq.setBuilderPreregistrations(remaining);
   }
 
   /** A pending deposit with raw key and signature bytes, as PQ's deposits carry them. */

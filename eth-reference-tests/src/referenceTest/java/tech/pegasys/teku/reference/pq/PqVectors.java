@@ -19,7 +19,6 @@ import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation
 import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.INACTIVITY_UPDATES;
 import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PENDING_CONSOLIDATIONS;
 import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PENDING_DEPOSITS;
-import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PREREGISTRATION_EXPIRY;
 import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_EFFECTIVE_BALANCE_UPDATES;
 import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_HISTORICAL_SUMMARIES_UPDATE;
 import static tech.pegasys.teku.reference.common.epoch_processing.EpochOperation.PROCESS_JUSTIFICATION_AND_FINALIZATION;
@@ -59,16 +58,12 @@ import tech.pegasys.teku.reference.phase0.forkchoice.ForkChoiceTestExecutor;
 import tech.pegasys.teku.reference.phase0.ssz_static.SszTestExecutor;
 import tech.pegasys.teku.spec.config.YamlConfigReader;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.SetSweepThresholdRequest;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorPreregistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPreregistration;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
-import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPreregistration;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
@@ -153,27 +148,6 @@ public class PqVectors {
               "ssz_static/ProposerSlashing",
               new SszTestExecutor<>(schemas -> ProposerSlashing.SSZ_SCHEMA_PQ))
           .put(
-              "ssz_static/ValidatorPreregistration",
-              new SszTestExecutor<>(schemas -> ValidatorPreregistration.SSZ_SCHEMA))
-          .put(
-              "ssz_static/BuilderPreregistration",
-              new SszTestExecutor<>(schemas -> BuilderPreregistration.SSZ_SCHEMA))
-          .put(
-              "ssz_static/ValidatorPreregistrationRequest",
-              new SszTestExecutor<>(schemas -> ValidatorPreregistrationRequest.SSZ_SCHEMA))
-          .put(
-              "ssz_static/ValidatorPreregistrationRequests",
-              new SszTestExecutor<>(
-                  schemas ->
-                      executionRequests(schemas).getValidatorPreregistrationRequestsSchema()))
-          .put(
-              "ssz_static/BuilderPreregistrationRequest",
-              new SszTestExecutor<>(schemas -> BuilderPreregistrationRequest.SSZ_SCHEMA))
-          .put(
-              "ssz_static/BuilderPreregistrationRequests",
-              new SszTestExecutor<>(
-                  schemas -> executionRequests(schemas).getBuilderPreregistrationRequestsSchema()))
-          .put(
               "ssz_static/VoluntaryExitRequest",
               new SszTestExecutor<>(schemas -> VoluntaryExitRequest.SSZ_SCHEMA))
           .put(
@@ -239,14 +213,7 @@ public class PqVectors {
           .put("epoch_processing/ptc_window", epoch(PTC_WINDOW))
           .put("epoch_processing/pending_deposits", epoch(PENDING_DEPOSITS))
           .put("epoch_processing/pending_deposits_churn", epoch(PENDING_DEPOSITS))
-          .put("epoch_processing/preregistration_expiry", epoch(PREREGISTRATION_EXPIRY))
           .put("operations/randao", OperationsTestExecutor.randao())
-          .put(
-              "operations/validator_preregistration_request",
-              OperationsTestExecutor.validatorPreregistrationRequest())
-          .put(
-              "operations/builder_preregistration_request",
-              OperationsTestExecutor.builderPreregistrationRequest())
           .put("operations/voluntary_exit_request", OperationsTestExecutor.voluntaryExitRequest())
           .put("rewards/basic", new RewardsTestExecutorPq())
           .put("rewards/leak", new RewardsTestExecutorPq())
