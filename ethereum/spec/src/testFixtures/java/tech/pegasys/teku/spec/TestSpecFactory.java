@@ -187,6 +187,27 @@ public class TestSpecFactory {
   }
 
   /**
+   * Create a spec with the milestone active from genesis, disabling attester slashings (EIP-8560)
+   * from the provided epoch
+   *
+   * @param specMilestone Fulu or a later milestone
+   * @param disabledEpoch The first epoch at which attester slashings are disabled
+   */
+  public static Spec createMinimalWithAttesterSlashingsDisabledEpoch(
+      final SpecMilestone specMilestone, final UInt64 disabledEpoch) {
+    final Consumer<SpecConfigBuilder> configAdapter =
+        builder -> builder.fuluBuilder(b -> b.attesterSlashingsDisabledEpoch(disabledEpoch));
+    return switch (specMilestone) {
+      case FULU -> createMinimalFulu(configAdapter);
+      case GLOAS -> createMinimalGloas(configAdapter);
+      case HEZE -> createMinimalHeze(configAdapter);
+      default ->
+          throw new IllegalArgumentException(
+              "Attester slashings can't be disabled at " + specMilestone);
+    };
+  }
+
+  /**
    * Create a spec that forks to altair at the provided slot
    *
    * @param altairForkEpoch The altair fork epoch

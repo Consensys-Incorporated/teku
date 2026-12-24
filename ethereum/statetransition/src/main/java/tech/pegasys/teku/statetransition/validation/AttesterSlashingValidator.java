@@ -69,8 +69,7 @@ public class AttesterSlashingValidator implements OperationValidator<AttesterSla
   public SafeFuture<InternalValidationResult> validateForGossip(final AttesterSlashing slashing) {
     // Checked first, at the current slot with clock disparity, so that the slashing is neither
     // recorded as seen, verified, added to the pool, broadcast nor applied to fork choice.
-    if (attesterSlashingRejection.appliesTo(
-        spec.atSlot(gossipValidationHelper.getMaxCurrentSlot()).getMilestone())) {
+    if (attesterSlashingRejection.appliesAt(spec, gossipValidationHelper.getMaxCurrentSlot())) {
       return SafeFuture.completedFuture(
           InternalValidationResult.ignore(AttesterSlashingRejection.SLASHING_IGNORED));
     }
@@ -109,8 +108,7 @@ public class AttesterSlashingValidator implements OperationValidator<AttesterSla
   public Optional<OperationInvalidReason> validateForBlockInclusion(
       final BeaconState stateAtBlockSlot, final AttesterSlashing slashing) {
     // Also drops slashings pooled before activation, from the first block the rule applies to
-    if (attesterSlashingRejection.appliesTo(
-        spec.atSlot(stateAtBlockSlot.getSlot()).getMilestone())) {
+    if (attesterSlashingRejection.appliesAt(spec, stateAtBlockSlot.getSlot())) {
       return Optional.of(() -> AttesterSlashingRejection.SLASHING_IGNORED);
     }
     // The signature *is* verified during the state checks as part of isValidIndexedAttestation

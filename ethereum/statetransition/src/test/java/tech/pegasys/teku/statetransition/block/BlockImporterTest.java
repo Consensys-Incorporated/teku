@@ -31,6 +31,8 @@ import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import tech.pegasys.teku.bls.BLSKeyGenerator;
 import tech.pegasys.teku.bls.BLSKeyPair;
@@ -44,6 +46,7 @@ import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
@@ -135,33 +138,53 @@ public class BlockImporterTest {
     when(weakSubjectivityValidator.isBlockValid(any(), any())).thenReturn(true);
   }
 
-  @Test
-  void importBlock_shouldRejectBlockWithAttesterSlashingFromFirstGloasSlot() {
-    final Spec transitionSpec = TestSpecFactory.createMinimalWithGloasForkEpoch(UInt64.ONE);
-    final UInt64 firstGloasSlot = transitionSpec.computeStartSlotAtEpoch(UInt64.ONE);
-    final UInt64 lastFuluSlot = firstGloasSlot.decrement();
+  @ParameterizedTest
+  @EnumSource(
+      value = SpecMilestone.class,
+      names = {"FULU", "GLOAS"})
+  void importBlock_shouldRejectBlockWithAttesterSlashingFromDisabledEpoch(
+      final SpecMilestone milestone) {
+    final Spec transitionSpec =
+        TestSpecFactory.createMinimalWithAttesterSlashingsDisabledEpoch(milestone, UInt64.ONE);
+    final UInt64 firstDisabledSlot = transitionSpec.computeStartSlotAtEpoch(UInt64.ONE);
+    final UInt64 lastEnabledSlot = firstDisabledSlot.decrement();
     final DataStructureUtil transitionDataStructureUtil = new DataStructureUtil(transitionSpec);
     final BlockImporter importer =
         createBlockImporter(transitionSpec, recentChainData, forkChoice, weakSubjectivityValidator);
-    // Applies by block slot, not by current slot, so later sync of pre-Gloas blocks still works
-    localChainUpdater.setCurrentSlot(firstGloasSlot.plus(10));
+    // Applies by block slot, not by current slot, so later sync of earlier blocks still works
+    localChainUpdater.setCurrentSlot(firstDisabledSlot.plus(10));
     // Stops a block that passes the rule at the next check
     when(weakSubjectivityValidator.isBlockValid(any(), any())).thenReturn(false);
 
     assertImportFailed(
         safeJoin(
             importer.importBlock(
-                blockWithAttesterSlashing(transitionDataStructureUtil, lastFuluSlot))),
+                blockWithAttesterSlashing(transitionDataStructureUtil, lastEnabledSlot))),
         FailureReason.FAILED_WEAK_SUBJECTIVITY_CHECKS);
 
-    final SignedBeaconBlock gloasBlock =
-        blockWithAttesterSlashing(transitionDataStructureUtil, firstGloasSlot);
-    final BlockImportResult result = safeJoin(importer.importBlock(gloasBlock));
+    final SignedBeaconBlock rejectedBlock =
+        blockWithAttesterSlashing(transitionDataStructureUtil, firstDisabledSlot);
+    final BlockImportResult result = safeJoin(importer.importBlock(rejectedBlock));
     assertImportFailed(result, FailureReason.FAILED_STATE_TRANSITION);
     assertThat(result.getFailureCause())
         .hasValueSatisfying(
             cause -> assertThat(cause).hasMessage(AttesterSlashingRejection.BLOCK_REJECTED));
-    verify(weakSubjectivityValidator, never()).isBlockValid(eq(gloasBlock), any());
+    verify(weakSubjectivityValidator, never()).isBlockValid(eq(rejectedBlock), any());
+  }
+
+  @Test
+  void importBlock_shouldNotRejectGloasAttesterSlashingWhenDisabledEpochIsNotConfigured() {
+    final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
+    final BlockImporter importer =
+        createBlockImporter(gloasSpec, recentChainData, forkChoice, weakSubjectivityValidator);
+    // Stops a block that passes the rule at the next check
+    when(weakSubjectivityValidator.isBlockValid(any(), any())).thenReturn(false);
+
+    assertImportFailed(
+        safeJoin(
+            importer.importBlock(
+                blockWithAttesterSlashing(new DataStructureUtil(gloasSpec), UInt64.ONE))),
+        FailureReason.FAILED_WEAK_SUBJECTIVITY_CHECKS);
   }
 
   private SignedBeaconBlock blockWithAttesterSlashing(

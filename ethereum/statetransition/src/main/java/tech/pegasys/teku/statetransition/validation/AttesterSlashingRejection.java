@@ -13,40 +13,53 @@
 
 package tech.pegasys.teku.statetransition.validation;
 
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.SpecVersion;
+import tech.pegasys.teku.spec.config.SpecConfigFulu;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 
 /**
- * Disables attester slashings from Gloas until Izar (EIP-8560): a block that contains an attester
- * slashing is invalid, and attester slashings outside blocks are ignored.
+ * Disables attester slashings from ATTESTER_SLASHINGS_DISABLED_EPOCH until Izar (EIP-8560): a block
+ * that contains an attester slashing is invalid, and attester slashings outside blocks are ignored.
+ * A network that does not set the epoch never disables them.
  */
 public enum AttesterSlashingRejection {
   ENABLED,
   DISABLED;
 
   public static final String BLOCK_REJECTED =
-      "Block contains an attester slashing (disabled from Gloas by EIP-8560)";
-  public static final String SLASHING_IGNORED =
-      "Attester slashings are disabled from Gloas (EIP-8560)";
+      "Block contains an attester slashing (disabled by EIP-8560)";
+  public static final String SLASHING_IGNORED = "Attester slashings are disabled (EIP-8560)";
 
-  /** Whether attester slashings are disabled at the given milestone. */
-  public boolean appliesTo(final SpecMilestone milestone) {
-    return this == ENABLED && isDisabledAt(milestone);
+  /** Whether attester slashings are disabled at the given slot. */
+  public boolean appliesAt(final Spec spec, final UInt64 slot) {
+    if (this == DISABLED) {
+      return false;
+    }
+    final SpecVersion specVersion = spec.atSlot(slot);
+    return supportsDisabling(specVersion.getMilestone())
+        && specVersion
+            .miscHelpers()
+            .computeEpochAtSlot(slot)
+            .isGreaterThanOrEqualTo(
+                SpecConfigFulu.required(specVersion.getConfig())
+                    .getAttesterSlashingsDisabledEpoch());
   }
 
   /** Whether the block is invalid because it contains an attester slashing. */
   public boolean rejectsBlock(final Spec spec, final SignedBeaconBlock block) {
     return !block.getMessage().getBody().getAttesterSlashings().isEmpty()
-        && appliesTo(spec.atSlot(block.getSlot()).getMilestone());
+        && appliesAt(spec, block.getSlot());
   }
 
   // The rule ends at Izar, where EIP-8530 replaces the BLS signatures of validators. The switch
   // is exhaustive so that adding a milestone fails to compile until it is classified here.
-  private static boolean isDisabledAt(final SpecMilestone milestone) {
+  private static boolean supportsDisabling(final SpecMilestone milestone) {
     return switch (milestone) {
-      case PHASE0, ALTAIR, BELLATRIX, CAPELLA, DENEB, ELECTRA, FULU -> false;
-      case GLOAS, HEZE -> true;
+      case PHASE0, ALTAIR, BELLATRIX, CAPELLA, DENEB, ELECTRA -> false;
+      case FULU, GLOAS, HEZE -> true;
       case IZAR -> false;
     };
   }

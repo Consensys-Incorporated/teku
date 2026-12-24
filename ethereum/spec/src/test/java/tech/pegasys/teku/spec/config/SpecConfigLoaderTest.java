@@ -40,6 +40,7 @@ import org.assertj.core.api.AssertionsForInterfaceTypes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.yaml.snakeyaml.Yaml;
@@ -79,6 +80,39 @@ public class SpecConfigLoaderTest {
   public void shouldMaintainConfigNameBackwardsCompatibility(final String name) {
     final SpecConfig config = SpecConfigLoader.loadConfig(name).specConfig();
     assertThat(config.getRawConfig().get("CONFIG_NAME")).isEqualTo(name);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({
+    "mainnet,501248",
+    "hoodi,148672",
+    "sepolia,373880",
+    // far future: these networks have not set an epoch
+    "minimal,18446744073709551615",
+    "gnosis,18446744073709551615",
+    "plataberget,18446744073709551615"
+  })
+  public void shouldSetAttesterSlashingsDisabledEpoch(final String network, final String epoch) {
+    final SpecConfig config = SpecConfigLoader.loadConfigStrict(network).specConfig();
+
+    assertThat(SpecConfigFulu.required(config).getAttesterSlashingsDisabledEpoch())
+        .isEqualTo(UInt64.valueOf(epoch));
+    // config/spec publishes the raw config, so it needs the value even when it is the default
+    assertThat(config.getRawConfig().get("ATTESTER_SLASHINGS_DISABLED_EPOCH")).hasToString(epoch);
+  }
+
+  @Test
+  public void shouldNotDisableAttesterSlashingsWhenEpochIsNotConfigured(@TempDir final Path tempDir)
+      throws Exception {
+    // Strict loading stops the missing value being defaulted from the builtin mainnet config
+    final Path configFile =
+        writeMainnetConfigWithout(tempDir, "ATTESTER_SLASHINGS_DISABLED_EPOCH:");
+
+    final SpecConfig config =
+        SpecConfigLoader.loadConfig(configFile.toString(), true, __ -> {}).specConfig();
+
+    assertThat(SpecConfigFulu.required(config).getAttesterSlashingsDisabledEpoch())
+        .isEqualTo(SpecConfig.FAR_FUTURE_EPOCH);
   }
 
   @Test
