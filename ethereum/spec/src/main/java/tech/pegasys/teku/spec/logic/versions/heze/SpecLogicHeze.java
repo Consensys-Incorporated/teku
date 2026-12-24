@@ -55,6 +55,7 @@ import tech.pegasys.teku.spec.logic.versions.gloas.util.ValidatorsUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.weaksubjectivity.WeakSubjectivityCalculatorGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.withdrawals.WithdrawalsHelpersGloas;
 import tech.pegasys.teku.spec.logic.versions.heze.block.BlockProcessorHeze;
+import tech.pegasys.teku.spec.logic.versions.heze.execution.ExecutionRequestsProcessorHeze;
 import tech.pegasys.teku.spec.logic.versions.heze.forktransition.HezeStateUpgrade;
 import tech.pegasys.teku.spec.logic.versions.heze.statetransition.epoch.EpochProcessorHeze;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
@@ -196,7 +197,7 @@ public class SpecLogicHeze extends AbstractSpecLogic {
         new WithdrawalsHelpersGloas(
             schemaDefinitions, miscHelpers, config, predicates, beaconStateMutators);
     final ExecutionRequestsProcessorGloas executionRequestsProcessor =
-        new ExecutionRequestsProcessorGloas(
+        new ExecutionRequestsProcessorHeze(
             schemaDefinitions,
             miscHelpers,
             config,

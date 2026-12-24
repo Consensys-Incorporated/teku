@@ -16,6 +16,7 @@ package tech.pegasys.teku.infrastructure.ssz.schema;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
 import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
@@ -25,9 +26,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import tech.pegasys.teku.infrastructure.ssz.SszDataAssert;
 import tech.pegasys.teku.infrastructure.ssz.SszPrimitive;
+import tech.pegasys.teku.infrastructure.ssz.collections.SszPrimitiveVector;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBit;
+import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt16;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt256;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
+import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszPrimitiveVectorSchema;
 import tech.pegasys.teku.infrastructure.ssz.sos.SszDeserializeException;
 import tech.pegasys.teku.infrastructure.ssz.tree.LeafNode;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -96,6 +100,26 @@ public class SszPrimitiveSchemaTest extends SszSchemaTestBase {
         .isSameAs(SszBit.of(true));
     assertThat(SszPrimitiveSchemas.BIT_SCHEMA.sszDeserialize(Bytes.fromHexString("0x00")))
         .isSameAs(SszBit.of(false));
+  }
+
+  @Test
+  void sszUInt16_shouldPackValuesInLittleEndianOrder() {
+    final SszPrimitiveVectorSchema<Integer, SszUInt16, ?> schema =
+        SszPrimitiveVectorSchema.create(SszPrimitiveSchemas.UINT16_SCHEMA, 3);
+    final SszPrimitiveVector<Integer, SszUInt16> vector =
+        schema.createFromElements(
+            List.of(SszUInt16.of(0x1234), SszUInt16.of(0), SszUInt16.of(0xFFFF)));
+    final Bytes serialized = Bytes.fromHexString("0x34120000ffff");
+
+    assertThat(vector.sszSerialize()).isEqualTo(serialized);
+    assertThat(vector.hashTreeRoot()).isEqualTo(Bytes32.rightPad(serialized));
+    SszDataAssert.assertThatSszData(schema.sszDeserialize(serialized)).isEqualByAllMeansTo(vector);
+  }
+
+  @Test
+  void sszUInt16_shouldRejectOutOfRangeValues() {
+    assertThatThrownBy(() -> SszUInt16.of(-1)).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> SszUInt16.of(0x10000)).isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test

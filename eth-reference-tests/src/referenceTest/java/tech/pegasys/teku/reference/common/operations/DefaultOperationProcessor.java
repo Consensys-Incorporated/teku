@@ -34,6 +34,8 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositR
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.Deposit;
@@ -218,5 +220,19 @@ public class DefaultOperationProcessor implements OperationProcessor {
       final MutableBeaconState state, final List<BuilderExitRequest> builderExitRequests) {
     spec.getExecutionRequestsProcessor(state.getSlot())
         .processBuilderExitRequests(state, builderExitRequests);
+  }
+
+  @Override
+  public void processValidatorPqRegistrationRequest(
+      final MutableBeaconState state, final ValidatorPqRegistrationRequest request) {
+    spec.getExecutionRequestsProcessor(state.getSlot())
+        .processValidatorPqRegistrationRequests(state, List.of(request));
+  }
+
+  @Override
+  public void processBuilderPqRegistrationRequest(
+      final MutableBeaconState state, final BuilderPqRegistrationRequest request) {
+    spec.getExecutionRequestsProcessor(state.getSlot())
+        .processBuilderPqRegistrationRequests(state, List.of(request));
   }
 }

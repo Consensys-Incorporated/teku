@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.units.bigints.UInt256;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.ethereum.executionclient.ExecutionEngineClient;
 import tech.pegasys.teku.ethereum.executionclient.response.InvalidRemoteResponseException;
 import tech.pegasys.teku.ethereum.executionclient.schema.BlobsBundleV2;
@@ -39,7 +39,9 @@ import tech.pegasys.teku.ethereum.executionclient.schema.Response;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
-import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.TestSpecContext;
+import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.execution.BlobsBundle;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadContext;
@@ -48,26 +50,29 @@ import tech.pegasys.teku.spec.datastructures.execution.GetPayloadResponse;
 import tech.pegasys.teku.spec.datastructures.execution.versions.deneb.ExecutionPayloadDeneb;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
+@TestSpecContext(milestone = {SpecMilestone.GLOAS, SpecMilestone.HEZE})
 class EngineGetPayloadV6Test {
 
-  private final Spec spec = TestSpecFactory.createMinimalGloas();
-  private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
+  private Spec spec;
+  private DataStructureUtil dataStructureUtil;
   private final ExecutionEngineClient executionEngineClient = mock(ExecutionEngineClient.class);
   private EngineGetPayloadV6 jsonRpcMethod;
 
   @BeforeEach
-  public void setUp() {
+  public void setUp(final SpecContext context) {
+    spec = context.getSpec();
+    dataStructureUtil = context.getDataStructureUtil();
     jsonRpcMethod = new EngineGetPayloadV6(executionEngineClient, spec);
   }
 
-  @Test
+  @TestTemplate
   public void shouldReturnExpectedNameAndVersion() {
     assertThat(jsonRpcMethod.getName()).isEqualTo("engine_getPayload");
     assertThat(jsonRpcMethod.getVersion()).isEqualTo(6);
     assertThat(jsonRpcMethod.getVersionedName()).isEqualTo("engine_getPayloadV6");
   }
 
-  @Test
+  @TestTemplate
   public void executionPayloadContextParamIsRequired() {
     final JsonRpcRequestParams params = new JsonRpcRequestParams.Builder().build();
 
@@ -78,7 +83,7 @@ class EngineGetPayloadV6Test {
     verifyNoInteractions(executionEngineClient);
   }
 
-  @Test
+  @TestTemplate
   public void slotParamIsRequired() {
     final ExecutionPayloadContext executionPayloadContext =
         dataStructureUtil.randomPayloadExecutionContext(false);
@@ -93,7 +98,7 @@ class EngineGetPayloadV6Test {
     verifyNoInteractions(executionEngineClient);
   }
 
-  @Test
+  @TestTemplate
   public void shouldReturnFailedExecutionWhenEngineClientRequestFails() {
     final ExecutionPayloadContext executionPayloadContext =
         dataStructureUtil.randomPayloadExecutionContext(false);
@@ -113,7 +118,7 @@ class EngineGetPayloadV6Test {
             "Invalid remote response from the execution client: %s", errorResponseFromClient);
   }
 
-  @Test
+  @TestTemplate
   public void shouldCallGetPayloadV6AndParseResponseSuccessfully() {
     final ExecutionPayloadContext executionPayloadContext =
         dataStructureUtil.randomPayloadExecutionContext(false);

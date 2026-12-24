@@ -28,41 +28,43 @@ import java.util.concurrent.TimeUnit;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.ethereum.executionclient.ExecutionEngineClient;
 import tech.pegasys.teku.ethereum.executionclient.schema.ExecutionPayloadV4;
 import tech.pegasys.teku.ethereum.executionclient.schema.PayloadStatusV1;
 import tech.pegasys.teku.ethereum.executionclient.schema.Response;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
-import tech.pegasys.teku.spec.Spec;
-import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.TestSpecContext;
+import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayload;
 import tech.pegasys.teku.spec.executionlayer.ExecutionPayloadStatus;
 import tech.pegasys.teku.spec.executionlayer.PayloadStatus;
 import tech.pegasys.teku.spec.logic.versions.deneb.types.VersionedHash;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
+@TestSpecContext(milestone = {SpecMilestone.GLOAS, SpecMilestone.HEZE})
 class EngineNewPayloadV5Test {
 
-  private final Spec spec = TestSpecFactory.createMinimalGloas();
-  private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
+  private DataStructureUtil dataStructureUtil;
   private final ExecutionEngineClient executionEngineClient = mock(ExecutionEngineClient.class);
   private EngineNewPayloadV5 jsonRpcMethod;
 
   @BeforeEach
-  public void setUp() {
+  public void setUp(final SpecContext context) {
+    dataStructureUtil = context.getDataStructureUtil();
     jsonRpcMethod = new EngineNewPayloadV5(executionEngineClient);
   }
 
-  @Test
+  @TestTemplate
   public void shouldReturnExpectedNameAndVersion() {
     assertThat(jsonRpcMethod.getName()).isEqualTo("engine_newPayload");
     assertThat(jsonRpcMethod.getVersion()).isEqualTo(5);
     assertThat(jsonRpcMethod.getVersionedName()).isEqualTo("engine_newPayloadV5");
   }
 
-  @Test
+  @TestTemplate
   public void executionPayloadParamIsRequired() {
     final JsonRpcRequestParams params = new JsonRpcRequestParams.Builder().build();
 
@@ -73,7 +75,7 @@ class EngineNewPayloadV5Test {
     verifyNoInteractions(executionEngineClient);
   }
 
-  @Test
+  @TestTemplate
   public void blobVersionedHashesParamIsRequired() {
     final JsonRpcRequestParams params =
         new JsonRpcRequestParams.Builder().add(dataStructureUtil.randomExecutionPayload()).build();
@@ -85,7 +87,7 @@ class EngineNewPayloadV5Test {
     verifyNoInteractions(executionEngineClient);
   }
 
-  @Test
+  @TestTemplate
   public void parentBeaconBlockRootParamIsRequired() {
     final JsonRpcRequestParams params =
         new JsonRpcRequestParams.Builder()
@@ -100,7 +102,7 @@ class EngineNewPayloadV5Test {
     verifyNoInteractions(executionEngineClient);
   }
 
-  @Test
+  @TestTemplate
   public void executionRequestHashParamIsRequired() {
     final JsonRpcRequestParams params =
         new JsonRpcRequestParams.Builder()
@@ -116,7 +118,7 @@ class EngineNewPayloadV5Test {
     verifyNoInteractions(executionEngineClient);
   }
 
-  @Test
+  @TestTemplate
   public void shouldReturnFailedExecutionWhenEngineClientRequestFails() {
     final UInt64 slot = dataStructureUtil.randomSlot();
     final ExecutionPayload executionPayload = dataStructureUtil.randomExecutionPayload(slot);
@@ -142,7 +144,7 @@ class EngineNewPayloadV5Test {
         .matches(PayloadStatus::hasFailedExecution);
   }
 
-  @Test
+  @TestTemplate
   public void shouldCallNewPayloadV5WithExecutionPayloadV4AndCorrectParameters() {
     final UInt64 slot = UInt64.ONE;
     final ExecutionPayload executionPayload = dataStructureUtil.randomExecutionPayload(slot);
