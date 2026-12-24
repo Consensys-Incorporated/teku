@@ -87,6 +87,19 @@ public class SpecConfigReaderTest {
   }
 
   @Test
+  void read_ignoresRemovedInclusionListValues() {
+    final Map<String, Object> data =
+        Map.of(
+            "INCLUSION_LIST_DUE_BPS", "6667",
+            "INCLUSION_LIST_COMMITTEE_SIZE", "16",
+            "MAX_REQUEST_INCLUSION_LIST", "16",
+            "MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST", "8192",
+            "MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS", "1");
+
+    assertDoesNotThrow(() -> reader.loadFromMap(data, false));
+  }
+
+  @Test
   public void read_emptyFile() {
     processFileAsInputStream(
         getInvalidConfigPath("empty"),

@@ -13,8 +13,6 @@
 
 package tech.pegasys.teku.spec.datastructures.execution.versions.heze;
 
-import static com.google.common.base.Preconditions.checkArgument;
-
 import java.util.List;
 import java.util.Optional;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
@@ -38,14 +36,6 @@ public class ExecutionRequestsHeze
         SszList<ValidatorPqRegistrationRequest>,
         SszList<BuilderPqRegistrationRequest>>
     implements ExecutionRequests {
-
-  public static ExecutionRequestsHeze required(final ExecutionRequests executionRequests) {
-    checkArgument(
-        executionRequests instanceof ExecutionRequestsHeze,
-        "Expected ExecutionRequestsHeze but was %s",
-        executionRequests.getClass());
-    return (ExecutionRequestsHeze) executionRequests;
-  }
 
   ExecutionRequestsHeze(
       final ExecutionRequestsSchemaHeze schema,

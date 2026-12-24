@@ -31,8 +31,6 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.SlotCaches;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateSchemaGloas;
-import tech.pegasys.teku.spec.datastructures.state.versions.heze.BuilderPqRegistration;
-import tech.pegasys.teku.spec.datastructures.state.versions.heze.ValidatorPqRegistration;
 import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
 import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
 
@@ -90,18 +88,6 @@ public class BeaconStateSchemaHeze extends BeaconStateSchemaGloas {
     return activeFields;
   }
 
-  @SuppressWarnings("unchecked")
-  public SszListSchema<ValidatorPqRegistration, ?> getValidatorPqRegistrationsSchema() {
-    return (SszListSchema<ValidatorPqRegistration, ?>)
-        getChildSchema(getFieldIndex(BeaconStateFields.VALIDATOR_PQ_REGISTRATIONS));
-  }
-
-  @SuppressWarnings("unchecked")
-  public SszListSchema<BuilderPqRegistration, ?> getBuilderPqRegistrationsSchema() {
-    return (SszListSchema<BuilderPqRegistration, ?>)
-        getChildSchema(getFieldIndex(BeaconStateFields.BUILDER_PQ_REGISTRATIONS));
-  }
-
   /** {@code eth1_data_votes} was removed in Heze (EIP-8015). */
   @Override
   public SszListSchema<Eth1Data, ?> getEth1DataVotesSchema() {
@@ -123,7 +109,7 @@ public class BeaconStateSchemaHeze extends BeaconStateSchemaGloas {
   public BeaconStateHeze createEmptyWithTransitionCachesFrom(final BeaconState sourceState) {
     return new BeaconStateHezeImpl(
         this,
-        BeaconStateCache.getTransitionCaches(sourceState).copy(),
+        BeaconStateCache.getTransitionCaches(sourceState).copyWithNewValidatorCaches(),
         SlotCaches.createNewEmpty());
   }
 

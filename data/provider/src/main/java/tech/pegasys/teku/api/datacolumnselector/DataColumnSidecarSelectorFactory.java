@@ -50,12 +50,12 @@ public class DataColumnSidecarSelectorFactory
             .thenCompose(
                 maybeSlot -> {
                   if (maybeSlot.isPresent()) {
-                    final SlotAndBlockRoot slotAndBlockRoot =
-                        new SlotAndBlockRoot(maybeSlot.get(), blockRoot);
-                    return getDataColumnSidecars(maybeSlot.get(), indices)
+                    final UInt64 slot = maybeSlot.get();
+                    return getDataColumnSidecars(new SlotAndBlockRoot(slot, blockRoot), indices)
                         .thenApply(
                             dataColumnSidecars ->
-                                addMetaData(dataColumnSidecars, slotAndBlockRoot));
+                                addMetaData(
+                                    dataColumnSidecars, slot, client.isOptimisticBlock(blockRoot)));
                   }
                   return client
                       .getBlockByBlockRoot(blockRoot)
@@ -68,7 +68,7 @@ public class DataColumnSidecarSelectorFactory
                             final SlotAndBlockRoot slotAndBlockRoot =
                                 new SlotAndBlockRoot(block.getSlot(), blockRoot);
                             return getDataColumnSidecarsForBlock(maybeBlock, indices)
-                                .thenApply(
+                                .thenCompose(
                                     dataColumnSidecars ->
                                         addMetaData(dataColumnSidecars, slotAndBlockRoot));
                           });
@@ -82,7 +82,7 @@ public class DataColumnSidecarSelectorFactory
             .getChainHead()
             .map(
                 head ->
-                    getDataColumnSidecars(head.getSlot(), indices)
+                    getDataColumnSidecars(head.getSlotAndBlockRoot(), indices)
                         .thenApply(
                             dataColumnSidecars ->
                                 addMetaData(
@@ -115,7 +115,7 @@ public class DataColumnSidecarSelectorFactory
             .getLatestFinalized()
             .map(
                 anchorPoint ->
-                    getDataColumnSidecars(anchorPoint.getSlot(), indices)
+                    getDataColumnSidecars(anchorPoint.getSlotAndBlockRoot(), indices)
                         .thenApply(
                             dataColumnSidecars ->
                                 addMetaData(
@@ -156,7 +156,15 @@ public class DataColumnSidecarSelectorFactory
       return SafeFuture.completedFuture(Optional.of(Collections.emptyList()));
     }
 
-    return client.getDataColumnSidecars(slot, indices).thenApply(Optional::of);
+    return getDataColumnSidecars(maybeBlock.get().getSlotAndBlockRoot(), indices);
+  }
+
+  private SafeFuture<Optional<List<DataColumnSidecar>>> getDataColumnSidecars(
+      final SlotAndBlockRoot slotAndBlockRoot, final List<UInt64> indices) {
+    if (spec.atSlot(slotAndBlockRoot.getSlot()).getMilestone().isLessThan(SpecMilestone.FULU)) {
+      return SafeFuture.completedFuture(Optional.empty());
+    }
+    return client.getDataColumnSidecars(slotAndBlockRoot, indices).thenApply(Optional::of);
   }
 
   private SafeFuture<Optional<List<DataColumnSidecar>>> getDataColumnSidecars(
@@ -167,19 +175,24 @@ public class DataColumnSidecarSelectorFactory
     return client.getDataColumnSidecars(slot, indices).thenApply(Optional::of);
   }
 
-  private Optional<DataColumnSidecarsAndMetaData> addMetaData(
+  private SafeFuture<Optional<DataColumnSidecarsAndMetaData>> addMetaData(
       final Optional<List<DataColumnSidecar>> maybeDataColumnSidecarList,
       final SlotAndBlockRoot slotAndBlockRoot) {
     final UInt64 slot = slotAndBlockRoot.getSlot();
     final Bytes32 blockRoot = slotAndBlockRoot.getBlockRoot();
     final Optional<ChainHead> maybeChainHead = client.getChainHead();
-    final boolean isFinalized = client.isFinalized(slot);
     final boolean isOptimistic = client.isOptimisticBlock(blockRoot);
-    final boolean isCanonical =
-        maybeChainHead
-            .map(chainHead -> client.isCanonicalBlock(slot, blockRoot, chainHead.getRoot()))
-            .orElse(false);
-    return addMetaData(maybeDataColumnSidecarList, slot, isOptimistic, isCanonical, isFinalized);
+    return maybeChainHead
+        .map(chainHead -> client.isCanonicalBlock(slot, blockRoot, chainHead.getRoot()))
+        .orElse(SafeFuture.completedFuture(false))
+        .thenApply(
+            isCanonical ->
+                addMetaData(
+                    maybeDataColumnSidecarList,
+                    slot,
+                    isOptimistic,
+                    isCanonical,
+                    isCanonical && client.isFinalized(slot)));
   }
 
   private Optional<DataColumnSidecarsAndMetaData> addMetaData(

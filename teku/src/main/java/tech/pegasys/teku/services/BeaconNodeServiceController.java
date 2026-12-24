@@ -37,7 +37,8 @@ public class BeaconNodeServiceController extends ServiceController {
             tekuConfig.storageConfiguration(),
             tekuConfig.metricsConfig().isBlobSidecarsStorageCountersEnabled(),
             tekuConfig.metricsConfig().isDataColumnSidecarsStorageCountersEnabled(),
-            tekuConfig.beaconChain().eth2NetworkConfig().getEth2Network()));
+            tekuConfig.beaconChain().eth2NetworkConfig().getEth2Network(),
+            tekuConfig.sync().isReconstructHistoricStatesEnabled()));
     if (tekuConfig.executionLayer().isEnabled()) {
       // Need to make sure the execution engine is listening before starting the beacon chain
       final ExecutionLayerService executionLayerService =

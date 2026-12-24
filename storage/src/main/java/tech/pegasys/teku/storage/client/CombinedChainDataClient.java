@@ -184,17 +184,8 @@ public class CombinedChainDataClient {
   }
 
   public SafeFuture<Optional<SignedBeaconBlock>> getBlockInEffectAtSlot(final UInt64 slot) {
-    if (!isChainDataFullyAvailable()) {
-      return BLOCK_NOT_AVAILABLE;
-    }
-
-    // Try to pull root from recent data
-    final Optional<Bytes32> recentRoot = recentChainData.getBlockRootInEffectBySlot(slot);
-    if (recentRoot.isPresent()) {
-      return getBlockByBlockRoot(recentRoot.get());
-    }
-
-    return historicalChainData.getLatestFinalizedBlockAtSlot(slot);
+    return lookUpBlockInEffectAtSlot(slot)
+        .thenApply(maybeBlockInEffect -> maybeBlockInEffect.map(BlockInEffect::block));
   }
 
   public SafeFuture<Optional<SignedBeaconBlock>> getFinalizedBlockAtSlotExact(final UInt64 slot) {
@@ -214,13 +205,36 @@ public class CombinedChainDataClient {
 
   public SafeFuture<Optional<SignedBlockAndState>> getSignedBlockAndStateInEffectAtSlot(
       final UInt64 slot) {
-    return getBlockInEffectAtSlot(slot)
+    return lookUpBlockInEffectAtSlot(slot)
         .thenCompose(
-            maybeBlock ->
-                maybeBlock
-                    .map(this::getStateForBlock)
+            maybeBlockInEffect ->
+                maybeBlockInEffect
+                    .map(
+                        blockInEffect ->
+                            blockInEffect.fromFinalizedStorage()
+                                ? getStateForFinalizedBlock(blockInEffect.block())
+                                : getStateForBlock(blockInEffect.block()))
                     .orElseGet(() -> SafeFuture.completedFuture(Optional.empty())));
   }
+
+  private SafeFuture<Optional<BlockInEffect>> lookUpBlockInEffectAtSlot(final UInt64 slot) {
+    if (!isChainDataFullyAvailable()) {
+      return SafeFuture.completedFuture(Optional.empty());
+    }
+
+    // Try to pull root from recent data
+    final Optional<Bytes32> recentRoot = recentChainData.getBlockRootInEffectBySlot(slot);
+    if (recentRoot.isPresent()) {
+      return getBlockByBlockRoot(recentRoot.get())
+          .thenApply(maybeBlock -> maybeBlock.map(block -> new BlockInEffect(block, false)));
+    }
+
+    return historicalChainData
+        .getLatestFinalizedBlockAtSlot(slot)
+        .thenApply(maybeBlock -> maybeBlock.map(block -> new BlockInEffect(block, true)));
+  }
+
+  private record BlockInEffect(SignedBeaconBlock block, boolean fromFinalizedStorage) {}
 
   /**
    * Returns the fork choice node on the canonical chain that is in effect at {@code slot},
@@ -295,17 +309,34 @@ public class CombinedChainDataClient {
         .thenCompose(this::getDataColumnSidecars);
   }
 
+  /**
+   * Returns the data column sidecars of the given block only. Sidecars of non-canonical blocks are
+   * moved to a separate table on finalization, so it is tried when there is no canonical sidecar.
+   */
   public SafeFuture<List<DataColumnSidecar>> getDataColumnSidecars(
       final SlotAndBlockRoot slotAndBlockRoot, final List<UInt64> indices) {
     return historicalChainData
         .getDataColumnIdentifiers(slotAndBlockRoot.getSlot())
         .thenApply(
+            identifiers -> filterDataColumnSidecarKeys(identifiers, slotAndBlockRoot, indices))
+        .thenCompose(identifiers -> historicalChainData.getSidecars(identifiers.toList()))
+        .thenCompose(
+            sidecars ->
+                sidecars.isEmpty()
+                    ? getNonCanonicalDataColumnSidecars(slotAndBlockRoot, indices)
+                    : SafeFuture.completedFuture(sidecars));
+  }
+
+  private SafeFuture<List<DataColumnSidecar>> getNonCanonicalDataColumnSidecars(
+      final SlotAndBlockRoot slotAndBlockRoot, final List<UInt64> indices) {
+    return historicalChainData
+        .getNonCanonicalDataColumnIdentifiers(slotAndBlockRoot.getSlot())
+        .thenCompose(
             identifiers ->
-                filterDataColumnSidecarKeys(identifiers, indices)
-                    .filter(
-                        identifier ->
-                            identifier.blockRoot().equals(slotAndBlockRoot.getBlockRoot())))
-        .thenCompose(identifiers -> historicalChainData.getSidecars(identifiers.toList()));
+                SafeFuture.collectAll(
+                    filterDataColumnSidecarKeys(identifiers, slotAndBlockRoot, indices)
+                        .map(this::getNonCanonicalSidecar)))
+        .thenApply(sidecars -> sidecars.stream().flatMap(Optional::stream).toList());
   }
 
   public SafeFuture<List<List<KZGProof>>> getDataColumnSidecarProofs(final UInt64 slot) {
@@ -316,6 +347,14 @@ public class CombinedChainDataClient {
 
   public SafeFuture<Optional<UInt64>> getLastDataColumnSidecarArchivedSlot() {
     return historicalChainData.getLastDataColumnSidecarArchivedSlot();
+  }
+
+  private Stream<DataColumnSlotAndIdentifier> filterDataColumnSidecarKeys(
+      final List<DataColumnSlotAndIdentifier> identifiers,
+      final SlotAndBlockRoot slotAndBlockRoot,
+      final List<UInt64> indices) {
+    return filterDataColumnSidecarKeys(identifiers, indices)
+        .filter(identifier -> identifier.blockRoot().equals(slotAndBlockRoot.getBlockRoot()));
   }
 
   private Stream<DataColumnSlotAndIdentifier> filterDataColumnSidecarKeys(
@@ -894,12 +933,22 @@ public class CombinedChainDataClient {
     return getBlocksByRoots(recentChainData.getAllBlockRootsAtSlot(slot), chainHead);
   }
 
-  public boolean isCanonicalBlock(
+  /**
+   * Returns whether the block is on the chain identified by <code>chainHeadRoot</code>. A finalized
+   * slot is not enough to be canonical, because non-canonical blocks may be stored for it.
+   */
+  public SafeFuture<Boolean> isCanonicalBlock(
       final UInt64 slot, final Bytes32 blockRoot, final Bytes32 chainHeadRoot) {
-    if (isFinalized(slot)) {
-      return true;
+    if (!isFinalized(slot)) {
+      return SafeFuture.completedFuture(isCanonicalBlockCalculated(slot, blockRoot, chainHeadRoot));
     }
-    return isCanonicalBlockCalculated(slot, blockRoot, chainHeadRoot);
+    // Storage indexes the finalized canonical blocks, but it is updated asynchronously, so fork
+    // choice may still be the only one to know a block that was just finalized
+    return getFinalizedSlotByBlockRoot(blockRoot)
+        .thenApply(
+            maybeSlot ->
+                maybeSlot.isPresent()
+                    || isCanonicalBlockCalculated(slot, blockRoot, chainHeadRoot));
   }
 
   public boolean isOptimisticBlock(final Bytes32 blockRoot) {
@@ -1104,6 +1153,23 @@ public class CombinedChainDataClient {
   private SafeFuture<Optional<SignedBlockAndState>> getStateForBlock(
       final SignedBeaconBlock block) {
     return getStateByBlockRoot(block.getRoot())
+        .thenApply(maybeState -> maybeState.map(state -> new SignedBlockAndState(block, state)));
+  }
+
+  /**
+   * Returns the state of a block that was read from finalized storage. Finalized states are looked
+   * up by slot, which the block already carries, so there is no need to hash the block and map its
+   * root back to its slot.
+   */
+  private SafeFuture<Optional<SignedBlockAndState>> getStateForFinalizedBlock(
+      final SignedBeaconBlock block) {
+    if (block.getSlot().isGreaterThanOrEqualTo(getStore().getLatestFinalizedBlockSlot())) {
+      // The store still holds the state of its latest finalized block, even when finalized states
+      // are not stored
+      return getStateForBlock(block);
+    }
+    return historicalChainData
+        .getLatestFinalizedStateAtSlot(block.getSlot())
         .thenApply(maybeState -> maybeState.map(state -> new SignedBlockAndState(block, state)));
   }
 

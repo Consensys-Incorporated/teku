@@ -129,7 +129,7 @@ public class Eth2P2PNetworkBuilder {
   protected CombinedChainDataClient combinedChainDataClient;
   protected BlobKzgCommitmentsProvider blobKzgCommitmentsProvider;
   protected Supplier<CustodyGroupCountManager> custodyGroupCountManagerSupplier;
-  protected MetadataMessagesFactory metadataMessagesFactory = new MetadataMessagesFactory();
+  protected MetadataMessagesFactory metadataMessagesFactory;
   protected OperationProcessor<SignedBeaconBlock> gossipedBlockProcessor;
   protected OperationProcessor<BlobSidecar> gossipedBlobSidecarProcessor;
   protected OperationProcessor<ValidatableAttestation> gossipedAttestationConsumer;
@@ -196,7 +196,10 @@ public class Eth2P2PNetworkBuilder {
       statusMessageFactory = new StatusMessageFactory(spec, combinedChainDataClient, metricsSystem);
       eventChannels.subscribe(SlotEventsChannel.class, statusMessageFactory);
     }
-    if (metadataMessagesFactory != null && spec.isMilestoneSupported(SpecMilestone.FULU)) {
+    if (metadataMessagesFactory == null) {
+      metadataMessagesFactory = new MetadataMessagesFactory(keyValueStore);
+    }
+    if (spec.isMilestoneSupported(SpecMilestone.FULU)) {
       eventChannels.subscribe(CustodyGroupCountChannel.class, metadataMessagesFactory);
     }
     final Eth2PeerManager eth2PeerManager =
@@ -672,7 +675,6 @@ public class Eth2P2PNetworkBuilder {
     assertNotNull("combinedChainDataClient", combinedChainDataClient);
     assertNotNull("blobKzgCommitmentsProvider", blobKzgCommitmentsProvider);
     assertNotNull("custodyGroupCountManagerSupplier", custodyGroupCountManagerSupplier);
-    assertNotNull("metadataMessagesFactory", metadataMessagesFactory);
     assertNotNull("keyValueStore", keyValueStore);
     assertNotNull("timeProvider", timeProvider);
     assertNotNull("gossipedBlockProcessor", gossipedBlockProcessor);

@@ -31,7 +31,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.api.exceptions.BadRequestException;
 import tech.pegasys.teku.beaconrestapi.AbstractMigratedBeaconHandlerTest;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -234,40 +233,6 @@ public class PostExecutionPayloadEnvelopeTest extends AbstractMigratedBeaconHand
                           Boolean.toString(includeBlobData))))
           .isEqualTo(includeBlobData ? contents : envelope);
     }
-  }
-
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void shouldRejectHezeRequestsLabeledAsGloas(final boolean includeBlobData) throws Exception {
-    setSpec(TestSpecFactory.createMinimalHeze());
-    setHandler(new PostExecutionPayloadEnvelope(validatorDataProvider, schemaDefinitionCache));
-    final SchemaDefinitionsGloas schemas =
-        SchemaDefinitionsGloas.required(spec.getGenesisSchemaDefinitions());
-    final SignedExecutionPayloadEnvelope envelope =
-        dataStructureUtil.randomSignedExecutionPayloadEnvelope(1);
-    final String json =
-        includeBlobData
-            ? JsonUtil.serialize(
-                schemas
-                    .getSignedExecutionPayloadEnvelopeContentsSchema()
-                    .create(envelope, List.of(), List.of()),
-                schemas.getSignedExecutionPayloadEnvelopeContentsSchema().getJsonTypeDefinition())
-            : JsonUtil.serialize(
-                envelope,
-                schemas.getSignedExecutionPayloadEnvelopeSchema().getJsonTypeDefinition());
-
-    assertThatThrownBy(
-            () ->
-                getRequestBodyFromMetadata(
-                    handler,
-                    Map.of(
-                        HEADER_CONSENSUS_VERSION,
-                        "gloas",
-                        HEADER_BLOB_DATA_INCLUDED,
-                        Boolean.toString(includeBlobData)),
-                    json))
-        .isInstanceOf(BadRequestException.class)
-        .hasMessageContaining("PQ registration");
   }
 
   private SignedExecutionPayloadEnvelopeContents contentsFor(

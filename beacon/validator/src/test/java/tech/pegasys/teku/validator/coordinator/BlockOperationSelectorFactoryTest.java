@@ -16,8 +16,10 @@ package tech.pegasys.teku.validator.coordinator;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -109,7 +111,11 @@ import tech.pegasys.teku.statetransition.forkchoice.ForkChoiceNotifier;
 import tech.pegasys.teku.statetransition.payloadattestation.PayloadAttestationPool;
 import tech.pegasys.teku.statetransition.synccommittee.SignedContributionAndProofValidator;
 import tech.pegasys.teku.statetransition.synccommittee.SyncCommitteeContributionPool;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingValidator;
+import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.OperationValidator;
+import tech.pegasys.teku.storage.client.RecentChainData;
 import tech.pegasys.teku.validator.api.ClientGraffitiAppendFormat;
 
 class BlockOperationSelectorFactoryTest {
@@ -401,6 +407,65 @@ class BlockOperationSelectorFactoryTest {
     assertThat(capturedBids).containsExactly(selectedBid);
     // fetched once and shared by the bid and the voluntary exit selection
     verify(executionPayloadManager).getParentExecutionRequestsForBlock(any(), any(), any());
+  }
+
+  @Test
+  void shouldNotSelectPooledAttesterSlashingsInGloas() {
+    final Spec gloasSpec = spy(TestSpecFactory.createMinimalGloas());
+    // Only the fork makes the slashings invalid
+    doReturn(Optional.empty()).when(gloasSpec).validateAttesterSlashing(any(), any());
+    final AttesterSlashingValidator validator =
+        new AttesterSlashingValidator(
+            mock(RecentChainData.class),
+            gloasSpec,
+            mock(GossipValidationHelper.class),
+            AttesterSlashingRejection.ENABLED);
+    when(attesterSlashingValidator.validateForBlockInclusion(any(), any()))
+        .thenAnswer(
+            invocation ->
+                validator.validateForBlockInclusion(
+                    invocation.getArgument(0), invocation.getArgument(1)));
+    // Pre-Gloas slashings, more than fit in a block
+    for (int i = 0; i < 10; i++) {
+      addToPool(attesterSlashingPool, dataStructureUtil.randomAttesterSlashing());
+    }
+    assertThat(attesterSlashingPool.getAll()).hasSize(10);
+
+    final UInt64 blockSlot = UInt64.valueOf(10);
+    final BeaconStateGloas blockSlotState =
+        BeaconStateGloas.required(new DataStructureUtil(gloasSpec).randomBeaconState(blockSlot));
+    final CapturingBeaconBlockBodyBuilder gloasBodyBuilder =
+        new CapturingBeaconBlockBodyBuilder(false) {
+          @Override
+          public Boolean supportsSyncAggregate() {
+            return false;
+          }
+
+          @Override
+          public Boolean supportsExecutionPayload() {
+            return false;
+          }
+
+          @Override
+          public Boolean supportsBlsToExecutionChanges() {
+            return false;
+          }
+        };
+    final BlockProductionContext context =
+        new BlockProductionContext(
+            blockSlot,
+            blockSlotState,
+            ForkChoiceNode.createFull(parentRoot),
+            blockSlotState.getLatestBlockHash(),
+            randaoReveal,
+            Optional.empty(),
+            false,
+            Optional.empty(),
+            BlockProductionPerformance.NOOP);
+
+    safeJoin(createFactory(gloasSpec).createSelector(context).apply(gloasBodyBuilder));
+
+    assertThat(gloasBodyBuilder.attesterSlashings).isEmpty();
   }
 
   @Test

@@ -39,17 +39,9 @@ public interface MutableBeaconStateHeze extends MutableBeaconStateGloas, BeaconS
     return getAnyByRef(getSchema().getFieldIndex(BeaconStateFields.VALIDATOR_PQ_REGISTRATIONS));
   }
 
-  default void setValidatorPqRegistrations(final SszList<ValidatorPqRegistration> registrations) {
-    set(getSchema().getFieldIndex(BeaconStateFields.VALIDATOR_PQ_REGISTRATIONS), registrations);
-  }
-
   @Override
   default SszMutableList<BuilderPqRegistration> getBuilderPqRegistrations() {
     return getAnyByRef(getSchema().getFieldIndex(BeaconStateFields.BUILDER_PQ_REGISTRATIONS));
-  }
-
-  default void setBuilderPqRegistrations(final SszList<BuilderPqRegistration> registrations) {
-    set(getSchema().getFieldIndex(BeaconStateFields.BUILDER_PQ_REGISTRATIONS), registrations);
   }
 
   @Override

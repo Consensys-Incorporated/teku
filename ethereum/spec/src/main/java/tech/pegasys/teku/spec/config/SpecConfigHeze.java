@@ -31,5 +31,7 @@ public interface SpecConfigHeze extends SpecConfigGloas {
   int getMaxBuilderPqRegistrationRequestsPerPayload();
 
   @Override
-  Optional<SpecConfigHeze> toVersionHeze();
+  default Optional<SpecConfigHeze> toVersionHeze() {
+    return Optional.of(this);
+  }
 }
