@@ -63,9 +63,22 @@ public final class SszSignatures {
    * @throws UnsupportedOperationException if the field is not a list of leanXMSS signatures
    */
   public static List<XmssSignature> xmssSignatures(final SszData signatures) {
+    return xmssSignatureList(signatures).stream()
+        .map(signature -> ((SszXmssSignature) signature).getSignature())
+        .toList();
+  }
+
+  /**
+   * @throws UnsupportedOperationException if the field is not a list of leanXMSS signatures
+   */
+  public static int xmssSignatureCount(final SszData signatures) {
+    return xmssSignatureList(signatures).size();
+  }
+
+  private static SszList<?> xmssSignatureList(final SszData signatures) {
     if (signatures instanceof SszList<?> list
         && list.getSchema().getElementSchema() instanceof SszXmssSignatureSchema) {
-      return list.stream().map(signature -> ((SszXmssSignature) signature).getSignature()).toList();
+      return list;
     }
     throw new UnsupportedOperationException("Signed with BLS: there are no leanXMSS signatures");
   }

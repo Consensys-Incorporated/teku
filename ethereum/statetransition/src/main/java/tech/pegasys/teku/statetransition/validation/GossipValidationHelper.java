@@ -32,6 +32,7 @@ import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.BeaconBlockBodyPq;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
@@ -40,7 +41,10 @@ import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ProtoNodeData;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyStore;
+import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
+import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
+import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestation;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
@@ -231,6 +235,36 @@ public class GossipValidationHelper {
                 BeaconStateAccessorsPq.required(spec.atSlot(block.getSlot()).beaconStateAccessors())
                     .hasValidSignatureCounts(body))
         .orElse(true);
+  }
+
+  /**
+   * Izar's beacon_block topic: whether each attestation has one signature for each set aggregation
+   * bit, and each indexed attestation of an attester slashing one for each attesting index.
+   * has_valid_signature_counts counts attesters, not signatures. Blocks before Izar pass.
+   */
+  public boolean hasOneSignaturePerAttester(final BeaconBlock block) {
+    final Optional<BeaconBlockBodyPq> maybeBody = block.getBody().toVersionPq();
+    if (maybeBody.isEmpty()) {
+      return true;
+    }
+    final BeaconBlockBodyPq body = maybeBody.get();
+    for (final Attestation attestation : body.getAttestations()) {
+      if (attestation.getXmssSignatureCount() != attestation.getAggregationBits().getBitCount()) {
+        return false;
+      }
+    }
+    for (final AttesterSlashing attesterSlashing : body.getAttesterSlashings()) {
+      if (!hasOneSignaturePerIndex(attesterSlashing.getAttestation1())
+          || !hasOneSignaturePerIndex(attesterSlashing.getAttestation2())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean hasOneSignaturePerIndex(final IndexedAttestation indexedAttestation) {
+    return indexedAttestation.getXmssSignatureCount()
+        == indexedAttestation.getAttestingIndices().size();
   }
 
   private boolean verifyXmss(

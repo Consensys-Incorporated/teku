@@ -159,6 +159,14 @@ public class BlockGossipValidator {
     }
 
     /*
+     * [New in Izar] [REJECT] Each attestation has one signature for each set aggregation bit, and
+     * each indexed attestation of an attester slashing one for each attesting index
+     */
+    if (!gossipValidationHelper.hasOneSignaturePerAttester(block.getMessage())) {
+      return completedFuture(reject("Block has the wrong number of attestation signatures"));
+    }
+
+    /*
      * [REJECT] The block's parent (defined by block.parent_root) passes validation.
      */
 

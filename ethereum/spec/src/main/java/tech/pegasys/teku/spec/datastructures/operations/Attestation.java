@@ -74,6 +74,13 @@ public interface Attestation extends SszContainer {
     throw new UnsupportedOperationException("A BLS-signed attestation has no leanXMSS signatures");
   }
 
+  /**
+   * @throws UnsupportedOperationException for a BLS-signed attestation
+   */
+  default int getXmssSignatureCount() {
+    throw new UnsupportedOperationException("A BLS-signed attestation has no leanXMSS signatures");
+  }
+
   default Optional<List<UInt64>> getCommitteeIndices() {
     return Optional.empty();
   }

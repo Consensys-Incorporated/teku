@@ -83,6 +83,13 @@ public class IndexedAttestation
     return SszSignatures.xmssSignatures(getField2());
   }
 
+  /**
+   * @throws UnsupportedOperationException if signed with BLS
+   */
+  public int getXmssSignatureCount() {
+    return SszSignatures.xmssSignatureCount(getField2());
+  }
+
   public boolean isXmssSigned() {
     return getSchema().isXmssSigned();
   }

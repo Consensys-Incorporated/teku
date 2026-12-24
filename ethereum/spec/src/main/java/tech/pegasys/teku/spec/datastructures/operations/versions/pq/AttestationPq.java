@@ -88,6 +88,11 @@ public class AttestationPq
   }
 
   @Override
+  public int getXmssSignatureCount() {
+    return getField2().size();
+  }
+
+  @Override
   public Optional<List<UInt64>> getCommitteeIndices() {
     return Optional.of(
         getCommitteeBitsRequired().getAllSetBits().intStream().mapToObj(UInt64::valueOf).toList());

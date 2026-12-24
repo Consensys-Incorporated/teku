@@ -113,6 +113,18 @@ class BlockGossipValidatorPqTest {
         .isCompletedWithValue(InternalValidationResult.reject("Block has too many signatures"));
   }
 
+  @Test
+  void rejectsABlockWithoutOneSignaturePerAttester() {
+    final SignedBeaconBlock block = nextBlock();
+    storageSystem.chainUpdater().setCurrentSlot(block.getSlot());
+    doReturn(false).when(gossipValidationHelper).hasOneSignaturePerAttester(any());
+
+    assertThat(blockGossipValidator.validate(block, true))
+        .isCompletedWithValue(
+            InternalValidationResult.reject(
+                "Block has the wrong number of attestation signatures"));
+  }
+
   private SignedBeaconBlock nextBlock() {
     final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
     return storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
