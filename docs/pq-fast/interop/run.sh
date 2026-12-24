@@ -1,34 +1,34 @@
 #!/usr/bin/env bash
-# Teku with Prysm or Lodestar on pq-orbit (orb-devnet-0), all in Docker: two geth nodes, Teku with
+# Teku with Lodestar or Prysm on orb-devnet-1, all in Docker: two geth nodes, Teku with
 # validators 0-31 and the other client with validators 32-63, from one ERC-8517 mnemonic, mainnet
-# preset, every fork at genesis.
+# preset, every fork at genesis, Izar included. ethereum-genesis-generator writes the EL genesis,
+# with Bogota and the EIP-8483 contracts at genesis.
 #
-# Usage: [PEER=prysm|lodestar] [SLOT_MS=4000] [GENESIS_DELAY=120] run.sh up | down | status
+# Usage: [PEER=lodestar|prysm] [SLOT_MS=4000] [GENESIS_DELAY=120] run.sh up | down | status
 #
 # Mainnet slots take 12 s, so the first finality (epoch 2) comes about 26 minutes after genesis.
-# SLOT_MS shortens the slot: 4000 finalizes in about 9. The minimal preset would be faster, but
-# Lodestar's minimal MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK is 32, not the spec's 16.
+# SLOT_MS shortens the slot: 4000 finalizes in about 9.
 #
 # Needs build/install/teku (./gradlew installDist) and local/teku:develop (./gradlew localDocker).
-# Lodestar has no published image of its pq-orbit branch: build one and pass it as LODESTAR.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 WORK=${WORK:-$REPO/build/pq-interop}
 NET=$WORK/network
 NETWORK=pqinterop
-GETH=${GETH:-ethpandaops/geth:hegota-devnet-0}
-PRYSM_BN=${PRYSM_BN:-ethpandaops/prysm-beacon-chain:orb-devnet-0-linux-arm64}
-PRYSM_VC=${PRYSM_VC:-ethpandaops/prysm-validator:orb-devnet-0}
-LODESTAR=${LODESTAR:-local/lodestar:orb-devnet-0}
+GETH=${GETH:-ethpandaops/geth:hegota-devnet-1}
+GENESIS_GENERATOR=${GENESIS_GENERATOR:-ethpandaops/ethereum-genesis-generator:6.2.15}
+PRYSM_BN=${PRYSM_BN:-ethpandaops/prysm-beacon-chain:orb-devnet-1-linux-arm64}
+PRYSM_VC=${PRYSM_VC:-ethpandaops/prysm-validator:orb-devnet-1}
+LODESTAR=${LODESTAR:-ethpandaops/lodestar:orb-devnet-1}
 TEKU=${TEKU:-local/teku:develop}
-PEER=${PEER:-prysm}
+PEER=${PEER:-lodestar}
 VALIDATORS=64
 GENESIS_DELAY=${GENESIS_DELAY:-300}
 SLOT_MS=${SLOT_MS:-12000}
 # the default ethereum-package mnemonic
 MNEMONIC="giant issue aisle success illegal bike spike question tent bar rely arctic volcano long crawl hungry vocal artwork sniff fantasy very lucky have athlete"
-# the ranges every client builds the keys over: Teku's defaults, which orb-devnet-0 now
-# replaces with XMSS_LEAVES=0:1048575 (each key then takes about 21 s on one core)
+# the ranges every client builds the keys over: Teku's defaults (0:1048575 leaves take about 21 s
+# a key on one core)
 XMSS_LEAVES=${XMSS_LEAVES:-0:65535}
 VRF_SLOTS=${VRF_SLOTS:-0:1048575}
 
@@ -47,61 +47,54 @@ import re, sys
 s = open(sys.argv[1]).read()
 values = {
     "SLOT_DURATION_MS": sys.argv[3],
-    "CONFIG_NAME": "'pq-orbit-interop'", "TERMINAL_TOTAL_DIFFICULTY": "0",
+    "CONFIG_NAME": "'orb-devnet-1-interop'", "TERMINAL_TOTAL_DIFFICULTY": "0",
     "MIN_GENESIS_ACTIVE_VALIDATOR_COUNT": "64", "MIN_GENESIS_TIME": "0", "GENESIS_DELAY": "0",
     "GENESIS_FORK_VERSION": "0x10000038", "DEPOSIT_CHAIN_ID": "3151908",
     "DEPOSIT_NETWORK_ID": "3151908",
     "DEPOSIT_CONTRACT_ADDRESS": "0x4242424242424242424242424242424242424242",
 }
-for i, fork in enumerate(["ALTAIR", "BELLATRIX", "CAPELLA", "DENEB", "ELECTRA", "FULU", "GLOAS", "HEZE"]):
-    values[fork + "_FORK_VERSION"] = "0x%d0000038" % (i + 2)
+for i, fork in enumerate(["ALTAIR", "BELLATRIX", "CAPELLA", "DENEB", "ELECTRA", "FULU", "GLOAS", "HEZE", "IZAR"]):
+    values[fork + "_FORK_VERSION"] = "0x%02x000038" % (0x20 + i * 0x10)
     values[fork + "_FORK_EPOCH"] = "0"
-values["PQ_FORK_VERSION"] = "0xef000038"
-values["PQ_FORK_EPOCH"] = "0"
 for key, value in values.items():
     s, n = re.subn(r"(?m)^%s:.*$" % key, "%s: %s" % (key, value), s)
     assert n == 1, key
 open(sys.argv[2] + "/config.yaml", "w").write(s)
 # Prysm refuses keys it does not know
-unknown = ["SUBNETS_PER_NODE_PQ"]
+unknown = ["SUBNETS_PER_NODE_IZAR"]
 s = "".join(l for l in s.splitlines(True) if l.split(":")[0] not in unknown)
 open(sys.argv[2] + "/config-prysm.yaml", "w").write(s)
 EOF
 }
 
-el_genesis() { # genesis time
-  # the acceptance tests' Amsterdam genesis, with chain 3151908, a 60M gas limit and no Bogota
-  python3 - "$REPO/acceptance-tests/src/testFixtures/resources/besu/amsterdamGenesis.json" \
-    "$NET/el-genesis.json" "$1" <<'EOF'
-import json, sys
-g = json.load(open(sys.argv[1]))
-g["config"] = {
-    "chainId": 3151908, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0,
-    "eip158Block": 0, "byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
-    "istanbulBlock": 0, "berlinBlock": 0, "londonBlock": 0, "mergeNetsplitBlock": 0,
-    "terminalTotalDifficulty": 0, "shanghaiTime": 0, "cancunTime": 0, "pragueTime": 0,
-    "osakaTime": 0, "amsterdamTime": 0,
-    "depositContractAddress": "0x4242424242424242424242424242424242424242",
-    "blobSchedule": {
-        "cancun": {"target": 3, "max": 6, "baseFeeUpdateFraction": 3338477},
-        "prague": {"target": 6, "max": 9, "baseFeeUpdateFraction": 5007716},
-        "osaka": {"target": 6, "max": 9, "baseFeeUpdateFraction": 5007716},
-        "amsterdam": {"target": 6, "max": 9, "baseFeeUpdateFraction": 5007716},
-    },
-}
-g.pop("parentHash", None)
-g.update({"nonce": "0x0", "extraData": "0x", "gasLimit": "0x3938700", "difficulty": "0x0",
-          "baseFeePerGas": "0x3b9aca00", "timestamp": hex(int(sys.argv[3]))})
-json.dump(g, open(sys.argv[2], "w"), indent=1)
+el_genesis() { # start time, genesis delay: the EL genesis is at their sum
+  local out=$WORK/el-$1
+  mkdir -p "$out/config" "$out/data"
+  cat > "$out/config/values.env" <<EOF
+export PRESET_BASE="mainnet"
+export CHAIN_ID="3151908"
+export EL_AND_CL_MNEMONIC="$MNEMONIC"
+export NUMBER_OF_VALIDATORS=$VALIDATORS
+export SLOT_DURATION_MS=$SLOT_MS
+export GLOAS_FORK_EPOCH="0"
+export HEZE_FORK_EPOCH="0"
+export GENESIS_TIMESTAMP=$1
+export GENESIS_DELAY=$2
+export DEPLOY_EIP8483_CONTRACTS=true
+export BPO_1_EPOCH="18446744073709551615"
+export BPO_2_EPOCH="18446744073709551615"
 EOF
+  docker run --rm -v "$out/config:/config" -v "$out/data:/data" $GENESIS_GENERATOR el \
+    > "$out/generator.log" 2>&1
+  cp "$out/data/metadata/genesis.json" "$NET/el-genesis.json"
 }
 
 up() {
   network_files
   docker network create --subnet 172.30.0.0/24 $NETWORK >/dev/null 2>&1 || true
-  GT=$(( $(date +%s) + GENESIS_DELAY ))
+  T0=$(date +%s); GT=$(( T0 + GENESIS_DELAY ))
   echo "$GT" > "$NET/genesis-time"
-  el_genesis "$GT"
+  el_genesis "$T0" "$GENESIS_DELAY"
   for el in teku:10 peer:11; do
     name=${el%%:*}; ip=${el##*:}
     docker run -d --name geth-$name --network $NETWORK --ip 172.30.0.$ip \
@@ -149,7 +142,6 @@ up() {
   echo "Teku peer $PEER_ID"
 
   if [ "$PEER" = lodestar ]; then
-    # Lodestar reads PQ_FORK_* as its IZAR_FORK_* and ignores keys it does not know
     docker run -d --name lodestar-bn --network $NETWORK --ip 172.30.0.21 -v "$NET:/network" \
       -p 9596:9596 $LODESTAR beacon \
       --paramsFile=/network/config.yaml --genesisStateFile=/network/genesis.ssz \

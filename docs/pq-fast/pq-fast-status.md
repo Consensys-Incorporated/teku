@@ -1,4 +1,4 @@
-# PQ fast path status (2026-12-23)
+# PQ fast path status (2026-12-24)
 
 The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
@@ -12,7 +12,7 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
 **orb-devnet-1 (branch `orb-devnet-1`, from 2026-12-22)**
 
-- Network: genesis at Gloas, Heze at epoch 1, Izar at epoch 10. Izar is PQ with orbit: consensus-specs PR 6044 folds orbit (EIP-8558) into Izar. Pin consensus-specs v1.7.2 since 2026-12-23 (before: `pq-orbit` at `9954c20c`), leanVM 0.25 (`lean-pq` 0.25.0). One Teku node runs from Gloas through Heze to Izar and finalizes the upgrade epoch (`PqUpgradeNodeTest`). Teku and Lodestar's `ethpandaops/lodestar:orb-devnet-1` finalize together through both upgrades (V8, below). At v1.7.2, pq-silver follows Teku through both upgrades and finalizes with it (V11, below).
+- Network: every fork at genesis, Izar included, since 2026-12-24 (before: Gloas at genesis, Heze at epoch 1, Izar at epoch 10). The upgrade from Heze moves to a later devnet, and its code stays. Izar is PQ with orbit: consensus-specs PR 6044 folds orbit (EIP-8558) into Izar. Pin consensus-specs v1.7.2 since 2026-12-23 (before: `pq-orbit` at `9954c20c`), leanVM 0.25 (`lean-pq` 0.25.0). One Teku node runs from Gloas through Heze to Izar and finalizes the upgrade epoch (`PqUpgradeNodeTest`). Teku and Lodestar's `ethpandaops/lodestar:orb-devnet-1` finalize together through both upgrades (V8, below). At v1.7.2, pq-silver follows Teku through both upgrades and finalizes with it (V11, below).
 - consensus-specs v1.7.2 (2026-12-23), orb-devnet-1's release. Everything PQ is in `specs/izar`, and the release vectors have it under fork `izar`. One commit each:
   - `086697c697`, `899a270c41`, `6b7dccfa35`, `974e55e4b0`, `05f799387c`: master's moves to v1.7.0 and v1.7.1, with #11996, which v1.7.0 needs, and EIP-8560 (#6043): blocks with attester slashings are invalid from Gloas until Izar, with its clock-disparity fix.
   - `c8320af32a`: Heze keeps PQ registrations on exit and consolidation (#6050). The commit also deletes preregistration files, which the next commit completes.
@@ -27,6 +27,12 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - Silver follows Teku's chain through both upgrades: 279 samples of the two heads at the same slot all have the same root. After Izar both have all 64 validators active with XMSS keys, and both finalize epoch 7 on the same checkpoint. Since Izar, Teku logged no warning.
   - Found and fixed: `c870e804ed`. Izar's topics, subscribed two epochs before the fork, took Heze's duty subnets (1–31, 49, 50), and silver flagged each as an invalid topic. Izar has subnet 0 only.
   - Seen, not Teku's: silver warns for each topic Teku leaves two epochs after a fork, as the spec says to. The `kurtosis` image binds silver's API to loopback, since only its other targets set `SILVER_BEACON_API_BIND`. Silver cannot persist checkpoints on a macOS bind mount (os error 95).
+- Izar at genesis (V12, 2026-12-24). The page now starts validators at their final XMSS keys, VRF roots and balances. PQ registrations, the mass consolidation and the upgrade move to a later devnet. The pins stay v1.7.2 and leanVM 0.25.
+  - Checks: Izar's presets, `CORE_SIZE` and `ORBIT_SIZE` match v1.7.2. Teku handles the spec's genesis cases: proposer preferences for epoch 0 are not ignored, the genesis attesting sets, attester slashings allowed, `MetaData` v4. `PqSingleNodeTest`, `PqTwoNodesTest` and the genesis builder tests pass. v1.7.2 has no Izar genesis vectors.
+  - The devnet's genesis tools: eth-beacon-genesis PR 133 (`f25a66cd68`) writes the Izar state from `eth2-val-tools` keystores, 64 validators with 0x02 credentials in three sweep threshold tiers, and Teku loads it. With the stub execution layer and silver following, both finalize epoch 3 on the same root, with a block every slot, the orbit drawn each epoch and balances swept to their thresholds. With geth `hegota-devnet-1` on an `ethereum-genesis-generator` 6.2.15 EL genesis, Bogota at genesis, Teku finalizes epoch 3 too.
+  - Teku with validators 0–31 and Lodestar's `orb-devnet-1` (v2.0.0, `9699927`) with 32–63, both on mock execution layers, and silver following: the three agree on the genesis and every block, and finalize epoch 2 on the same root by slot 143.
+  - Found and fixed: `e2485482cc`. Teku's identify listed only ping and gossipsub. Silver sends column and by-root requests only to peers whose identify lists them, so it never asked Teku and stalled on the first Lodestar blob block it missed on gossip.
+  - `interop/run.sh` now runs this network in Docker: an `ethereum-genesis-generator` 6.2.15 EL genesis with Bogota at genesis, two geth `hegota-devnet-1` nodes, `teku genesis mock` with 64 validators from one mnemonic, Teku with 0–31 and Lodestar with 32–63. With 6-second slots, both agree on every block, both geth nodes import a payload every slot, and both finalize epoch 2 on the same root by slot 136.
 - leanVM: the release vectors come from py-lean-pq 0.26 (protocol 13), and orb-devnet-1 uses bindings 0.25. XMSS signatures and VRF proofs verify across both, and Izar uses no leanVM aggregates, so every signed vector passes with 0.25. Aggregates do not cross-verify, which matters only when a fork adopts them.
 - Done, one commit each:
   - `9405ee48d3`: the milestone, fork keys, presets and flags take Izar's names. Java classes keep their `Pq` names.
@@ -95,7 +101,7 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 - Checks for the upgrade: the `pq` `fork` (39) and `transition` (32) vectors at `9954c20c` pass. They upgrade to their Izar and then to PQ, so the post state's previous version is Izar's; the executors give Teku's state that version. Every Heze vector at `9954c20c` (minimal, generated with `--fork=heze`) passes: 10,740 tests, 0 failures, 637 skipped (the `ssz_static` types and partial-column gossip that Teku skips for Gloas too). The release archives' Heze vectors (`v1.7.0-beta.6`) predate the 150-byte registrations, and two of their transitions fail to decode.
 - Left out of the Heze step: specrefs (hegota's are pinned to `v1.7.0`, this branch to `v1.7.0-beta.6`) and master's uint64 block-hash tests, which need master #11996.
 - Next:
-  - Several clients, each with an execution client, under Kurtosis once `ethereum-package` takes Heze and Izar as fork transitions.
+  - Several clients, each with an execution client, under Kurtosis once `ethereum-package` writes an Izar genesis (eth-beacon-genesis PR 133).
   - The registration cutoff and Izar auto-cancel, once specified.
 
 **Moved to orb-devnet-0's spec (2026-12-15)**
