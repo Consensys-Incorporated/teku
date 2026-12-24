@@ -48,11 +48,6 @@ public interface SpecConfigPq extends SpecConfigHeze, NetworkingSpecConfigPq {
 
   int getMaxAttesterSlashingsIzar();
 
-  // Preset: execution
-  int getMaxVoluntaryExitRequestsPerPayload();
-
-  int getMaxSetSweepThresholdRequestsPerPayload();
-
   // Config
   int getUnregisteredValidatorWithdrawabilityDelay();
 

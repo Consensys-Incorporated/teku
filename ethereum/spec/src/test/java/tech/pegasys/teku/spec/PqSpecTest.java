@@ -23,13 +23,13 @@ import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.config.SpecConfigAndParent;
 import tech.pegasys.teku.spec.config.SpecConfigLoader;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsPq;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.logic.versions.pq.block.BlockProcessorPq;
 import tech.pegasys.teku.spec.logic.versions.pq.execution.ExecutionRequestsProcessorPq;
 import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.EpochProcessorPq;
 import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
 import tech.pegasys.teku.spec.networks.Eth2Network;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
@@ -96,26 +96,16 @@ class PqSpecTest {
   }
 
   @Test
-  void convertsTheRequestsOfAFullHezeParentForTheFirstIzarBlock() {
+  void izarTakesHezesExecutionRequests() {
     final Spec spec = TestSpecFactory.createMinimalWithIzarForkEpoch(UInt64.ONE);
     final ExecutionRequests hezeRequests =
         new DataStructureUtil(spec).randomExecutionRequests(UInt64.ZERO);
-    final UInt64 izarSlot = spec.computeStartSlotAtEpoch(UInt64.ONE);
 
-    final ExecutionRequestsPq izarRequests =
-        ExecutionRequestsPq.required(
-            spec.getParentExecutionRequestsForSlot(izarSlot, hezeRequests));
-
-    assertThat(izarRequests.getSchema().computePreForkRoot(izarRequests))
-        .isEqualTo(hezeRequests.hashTreeRoot());
-    assertThat(izarRequests.getValidatorPqRegistrations())
-        .isEqualTo(hezeRequests.getValidatorPqRegistrations());
-    assertThat(izarRequests.getVoluntaryExits()).isEmpty();
-    assertThat(izarRequests.getSweepThresholds()).isEmpty();
-    assertThat(spec.getParentExecutionRequestsForSlot(izarSlot, izarRequests))
-        .isSameAs(izarRequests);
-    assertThat(spec.getParentExecutionRequestsForSlot(UInt64.ONE, hezeRequests))
-        .isSameAs(hezeRequests);
+    // A full Heze parent's requests go into the first Izar block as they are
+    assertThat(
+            SchemaDefinitionsGloas.required(spec.atEpoch(UInt64.ONE).getSchemaDefinitions())
+                .getExecutionRequestsSchema())
+        .isSameAs(hezeRequests.getSchema());
   }
 
   @Test

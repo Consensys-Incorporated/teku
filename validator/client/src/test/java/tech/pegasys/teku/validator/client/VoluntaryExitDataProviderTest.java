@@ -95,7 +95,6 @@ class VoluntaryExitDataProviderTest {
 
   @Test
   void getSignedVoluntaryExit_shouldRefuseOnPq() {
-    // PQ (EIP-8531): validators exit with an execution layer request
     final VoluntaryExitDataProvider pqProvider =
         new VoluntaryExitDataProvider(
             TestSpecFactory.createMinimalPq(),
@@ -106,7 +105,7 @@ class VoluntaryExitDataProviderTest {
 
     assertThatSafeFuture(pqProvider.getSignedVoluntaryExit(publicKey1, Optional.empty()))
         .isCompletedExceptionallyWith(BadRequestException.class)
-        .hasMessageContaining("voluntary exit request on the execution layer");
+        .hasMessageContaining("full exit withdrawal request");
     verifyNoInteractions(signer);
   }
 

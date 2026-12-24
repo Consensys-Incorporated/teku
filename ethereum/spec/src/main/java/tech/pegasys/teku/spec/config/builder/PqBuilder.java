@@ -38,8 +38,6 @@ public class PqBuilder extends BaseForkBuilder
   private Integer maxAttesterSlashingSignaturesPerBlock;
   private Integer maxAttesterSlashingsIzar;
   private UInt64 maxEffectiveBalanceIzar;
-  private Integer maxVoluntaryExitRequestsPerPayload;
-  private Integer maxSetSweepThresholdRequestsPerPayload;
   private Integer unregisteredValidatorWithdrawabilityDelay;
   private Integer coreSize;
   private Integer orbitSize;
@@ -66,8 +64,6 @@ public class PqBuilder extends BaseForkBuilder
             maxAttesterSlashingSignaturesPerBlock,
             maxAttesterSlashingsIzar,
             maxEffectiveBalanceIzar,
-            maxVoluntaryExitRequestsPerPayload,
-            maxSetSweepThresholdRequestsPerPayload,
             unregisteredValidatorWithdrawabilityDelay,
             coreSize,
             orbitSize,
@@ -130,20 +126,6 @@ public class PqBuilder extends BaseForkBuilder
   public PqBuilder maxEffectiveBalanceIzar(final UInt64 maxEffectiveBalanceIzar) {
     checkNotNull(maxEffectiveBalanceIzar);
     this.maxEffectiveBalanceIzar = maxEffectiveBalanceIzar;
-    return this;
-  }
-
-  public PqBuilder maxVoluntaryExitRequestsPerPayload(
-      final Integer maxVoluntaryExitRequestsPerPayload) {
-    checkNotNull(maxVoluntaryExitRequestsPerPayload);
-    this.maxVoluntaryExitRequestsPerPayload = maxVoluntaryExitRequestsPerPayload;
-    return this;
-  }
-
-  public PqBuilder maxSetSweepThresholdRequestsPerPayload(
-      final Integer maxSetSweepThresholdRequestsPerPayload) {
-    checkNotNull(maxSetSweepThresholdRequestsPerPayload);
-    this.maxSetSweepThresholdRequestsPerPayload = maxSetSweepThresholdRequestsPerPayload;
     return this;
   }
 
@@ -210,8 +192,6 @@ public class PqBuilder extends BaseForkBuilder
     constants.put("maxAttesterSlashingSignaturesPerBlock", maxAttesterSlashingSignaturesPerBlock);
     constants.put("maxAttesterSlashingsIzar", maxAttesterSlashingsIzar);
     constants.put("maxEffectiveBalanceIzar", maxEffectiveBalanceIzar);
-    constants.put("maxVoluntaryExitRequestsPerPayload", maxVoluntaryExitRequestsPerPayload);
-    constants.put("maxSetSweepThresholdRequestsPerPayload", maxSetSweepThresholdRequestsPerPayload);
     constants.put(
         "unregisteredValidatorWithdrawabilityDelay", unregisteredValidatorWithdrawabilityDelay);
     constants.put("coreSize", coreSize);

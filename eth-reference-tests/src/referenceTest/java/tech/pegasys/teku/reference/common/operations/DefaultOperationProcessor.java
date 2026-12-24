@@ -37,7 +37,6 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDep
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.Deposit;
@@ -51,7 +50,6 @@ import tech.pegasys.teku.spec.logic.common.helpers.BeaconStateMutators.Validator
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.BlockProcessingException;
 import tech.pegasys.teku.spec.logic.versions.bellatrix.block.OptimisticExecutionPayloadExecutor;
 import tech.pegasys.teku.spec.logic.versions.pq.block.BlockProcessorPq;
-import tech.pegasys.teku.spec.logic.versions.pq.execution.ExecutionRequestsProcessorPq;
 
 public class DefaultOperationProcessor implements OperationProcessor {
 
@@ -231,22 +229,6 @@ public class DefaultOperationProcessor implements OperationProcessor {
   public void processBuilderExitRequest(
       final MutableBeaconState state, final List<BuilderExitRequest> builderExitRequests) {
     executionRequestsProcessor().processBuilderExitRequests(state, builderExitRequests);
-  }
-
-  @Override
-  public void processVoluntaryExitRequest(
-      final MutableBeaconState state, final List<VoluntaryExitRequest> requests) {
-    final Supplier<ValidatorExitContext> validatorExitContextSupplier =
-        specVersion.beaconStateMutators().createValidatorExitContextSupplier(state);
-    pqExecutionRequestsProcessor()
-        .processVoluntaryExitRequests(state, requests, validatorExitContextSupplier);
-  }
-
-  private ExecutionRequestsProcessorPq pqExecutionRequestsProcessor() {
-    if (!(executionRequestsProcessor() instanceof ExecutionRequestsProcessorPq processor)) {
-      throw new UnsupportedOperationException("Voluntary exit requests are Izar's");
-    }
-    return processor;
   }
 
   @Override

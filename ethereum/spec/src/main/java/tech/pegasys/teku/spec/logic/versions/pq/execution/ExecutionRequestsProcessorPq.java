@@ -33,8 +33,6 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositR
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.SetSweepThresholdRequest;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
@@ -368,63 +366,6 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
         continue;
       }
       beaconStateMutatorsPq.initiateBuilderExit(state, builderIndex);
-    }
-  }
-
-  // process_voluntary_exit_request
-  public void processVoluntaryExitRequests(
-      final MutableBeaconState state,
-      final List<VoluntaryExitRequest> requests,
-      final Supplier<ValidatorExitContext> validatorExitContextSupplier) {
-    for (final VoluntaryExitRequest request : requests) {
-      final Optional<Integer> maybeIndex =
-          beaconStateAccessorsPq.getValidatorIndex(state, request.getXmssPublicKey());
-      if (maybeIndex.isEmpty()) {
-        continue;
-      }
-      final int index = maybeIndex.get();
-      final Validator validator = state.getValidators().get(index);
-      final UInt64 currentEpoch = beaconStateAccessorsPq.getCurrentEpoch(state);
-      if (!predicatesPq.isActiveValidator(validator, currentEpoch)) {
-        continue;
-      }
-      if (!validator.getExitEpoch().equals(FAR_FUTURE_EPOCH)) {
-        continue;
-      }
-      if (currentEpoch.isLessThan(
-          validator.getActivationEpoch().plus(specConfigPq.getShardCommitteePeriod()))) {
-        continue;
-      }
-      if (!validatorsUtil.getPendingBalanceToWithdraw(state, index).isZero()) {
-        continue;
-      }
-      beaconStateMutatorsPq.initiateValidatorExit(state, index, validatorExitContextSupplier);
-    }
-  }
-
-  // process_set_sweep_threshold_request
-  public void processSetSweepThresholdRequests(
-      final MutableBeaconState state, final List<SetSweepThresholdRequest> requests) {
-    final UInt64 increment = specConfigPq.getEffectiveBalanceIncrement();
-    for (final SetSweepThresholdRequest request : requests) {
-      final Optional<Integer> maybeIndex =
-          beaconStateAccessorsPq.getValidatorIndex(state, request.getValidatorPubkey());
-      if (maybeIndex.isEmpty()) {
-        continue;
-      }
-      final int index = maybeIndex.get();
-      final Validator validator = state.getValidators().get(index);
-      final UInt64 threshold = request.getThreshold();
-      if (!isExecutionAddress(validator, request.getSourceAddress())
-          || !validator.getExitEpoch().equals(FAR_FUTURE_EPOCH)
-          || validator.getMaxEffectiveBalance().equals(threshold)
-          || threshold.isLessThan(state.getBalances().getElement(index))
-          || !threshold.mod(increment).isZero()
-          || threshold.isLessThan(specConfigPq.getMinActivationBalance())
-          || threshold.isGreaterThan(specConfigPq.getMaxEffectiveBalanceIzar())) {
-        continue;
-      }
-      state.getValidators().update(index, v -> v.withMaxEffectiveBalance(threshold));
     }
   }
 }

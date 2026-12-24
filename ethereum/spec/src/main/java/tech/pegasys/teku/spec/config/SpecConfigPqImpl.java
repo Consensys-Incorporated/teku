@@ -29,8 +29,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   private final int maxAttesterSlashingSignaturesPerBlock;
   private final int maxAttesterSlashingsIzar;
   private final UInt64 maxEffectiveBalanceIzar;
-  private final int maxVoluntaryExitRequestsPerPayload;
-  private final int maxSetSweepThresholdRequestsPerPayload;
   private final int unregisteredValidatorWithdrawabilityDelay;
   private final int coreSize;
   private final int orbitSize;
@@ -48,8 +46,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
       final int maxAttesterSlashingSignaturesPerBlock,
       final int maxAttesterSlashingsIzar,
       final UInt64 maxEffectiveBalanceIzar,
-      final int maxVoluntaryExitRequestsPerPayload,
-      final int maxSetSweepThresholdRequestsPerPayload,
       final int unregisteredValidatorWithdrawabilityDelay,
       final int coreSize,
       final int orbitSize,
@@ -65,8 +61,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
     this.maxAttesterSlashingSignaturesPerBlock = maxAttesterSlashingSignaturesPerBlock;
     this.maxAttesterSlashingsIzar = maxAttesterSlashingsIzar;
     this.maxEffectiveBalanceIzar = maxEffectiveBalanceIzar;
-    this.maxVoluntaryExitRequestsPerPayload = maxVoluntaryExitRequestsPerPayload;
-    this.maxSetSweepThresholdRequestsPerPayload = maxSetSweepThresholdRequestsPerPayload;
     this.unregisteredValidatorWithdrawabilityDelay = unregisteredValidatorWithdrawabilityDelay;
     this.coreSize = coreSize;
     this.orbitSize = orbitSize;
@@ -125,16 +119,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   }
 
   @Override
-  public int getMaxVoluntaryExitRequestsPerPayload() {
-    return maxVoluntaryExitRequestsPerPayload;
-  }
-
-  @Override
-  public int getMaxSetSweepThresholdRequestsPerPayload() {
-    return maxSetSweepThresholdRequestsPerPayload;
-  }
-
-  @Override
   public int getUnregisteredValidatorWithdrawabilityDelay() {
     return unregisteredValidatorWithdrawabilityDelay;
   }
@@ -182,8 +166,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         && maxAttesterSlashingSignaturesPerBlock == that.maxAttesterSlashingSignaturesPerBlock
         && maxAttesterSlashingsIzar == that.maxAttesterSlashingsIzar
         && maxEffectiveBalanceIzar.equals(that.maxEffectiveBalanceIzar)
-        && maxVoluntaryExitRequestsPerPayload == that.maxVoluntaryExitRequestsPerPayload
-        && maxSetSweepThresholdRequestsPerPayload == that.maxSetSweepThresholdRequestsPerPayload
         && unregisteredValidatorWithdrawabilityDelay
             == that.unregisteredValidatorWithdrawabilityDelay
         && coreSize == that.coreSize
@@ -205,8 +187,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         maxAttesterSlashingSignaturesPerBlock,
         maxAttesterSlashingsIzar,
         maxEffectiveBalanceIzar,
-        maxVoluntaryExitRequestsPerPayload,
-        maxSetSweepThresholdRequestsPerPayload,
         unregisteredValidatorWithdrawabilityDelay,
         coreSize,
         orbitSize,

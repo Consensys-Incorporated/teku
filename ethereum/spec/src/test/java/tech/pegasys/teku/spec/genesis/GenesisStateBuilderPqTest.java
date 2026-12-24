@@ -38,7 +38,7 @@ import tech.pegasys.teku.xmss.Xmss;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
- * Known answers from create_genesis_state of consensus-specs v1.7.2 with Teku's test XMSS keys
+ * Known answers from create_genesis_state of consensus-specs v1.7.3 with Teku's test XMSS keys
  * ({@link PqTestKeys}, leanVM 0.25; the spec's are leanVM 0.26's): minimal Izar, 64 validators of
  * MIN_ACTIVATION_BALANCE and 8 builders.
  */
@@ -61,7 +61,7 @@ class GenesisStateBuilderPqTest {
     assertThat(genesis.hashTreeRoot())
         .isEqualTo(
             Bytes32.fromHexString(
-                "0xca98e88575e6b93a9c6176b94d20cf665cdacb9f62b047466b6dba48cc332e9b"));
+                "0x4701c0b625e66bd08e591f6dc76227d0d26b6c3fdd3ef18cf012229da1f0d157"));
   }
 
   @Test
@@ -110,7 +110,7 @@ class GenesisStateBuilderPqTest {
     assertThat(genesis.getLatestBlockHeader().getBodyRoot())
         .isEqualTo(
             Bytes32.fromHexString(
-                "0x4300be756c88a7506d939237ca264f685a8d50d406ffe17db3e18a4f0dcdd9c7"));
+                "0x854ea7eb2d767cb882e599cc5a0b44b5578091f1889f50714930ea183644472c"));
     assertThat(genesis.getRandaoMixes().getElement(0)).isEqualTo(PqTestGenesis.RANDAO_MIX);
   }
 

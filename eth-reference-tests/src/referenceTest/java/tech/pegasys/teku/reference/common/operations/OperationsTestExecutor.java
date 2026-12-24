@@ -53,7 +53,6 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDep
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.Deposit;
@@ -73,7 +72,6 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsCapella;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
-import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.statetransition.attestation.PooledAttestation;
 import tech.pegasys.teku.statetransition.attestation.PooledAttestationWithData;
 import tech.pegasys.teku.statetransition.attestation.utils.RewardBasedAttestationSorter;
@@ -112,7 +110,6 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
     BUILDER_DEPOSIT_REQUEST,
     BUILDER_EXIT_REQUEST,
     RANDAO,
-    VOLUNTARY_EXIT_REQUEST,
     VALIDATOR_PQ_REGISTRATION_REQUEST,
     BUILDER_PQ_REGISTRATION_REQUEST;
   }
@@ -120,12 +117,6 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
   /** PQ's process_randao, which checks the VRF proof in the block body. */
   public static TestExecutor randao() {
     return new OperationsTestExecutor<>("body.ssz_snappy", Operation.RANDAO);
-  }
-
-  /** PQ's process_voluntary_exit_request. */
-  public static TestExecutor voluntaryExitRequest() {
-    return new OperationsTestExecutor<>(
-        "voluntary_exit_request.ssz_snappy", Operation.VOLUNTARY_EXIT_REQUEST);
   }
 
   public static final ImmutableMap<String, TestExecutor> OPERATIONS_TEST_TYPES =
@@ -445,15 +436,6 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
       case BUILDER_DEPOSIT_REQUEST ->
           processBuilderDepositRequest(testDefinition, state, processor);
       case BUILDER_EXIT_REQUEST -> processBuilderExitRequest(testDefinition, state, processor);
-      // A request file holds one fixed-size request, which is also the SSZ of a list of it
-      case VOLUNTARY_EXIT_REQUEST ->
-          processor.processVoluntaryExitRequest(
-              state,
-              loadSsz(
-                      testDefinition,
-                      dataFileName,
-                      pqExecutionRequestsSchema(testDefinition).getVoluntaryExitRequestsSchema())
-                  .asList());
       case RANDAO -> {
         final BeaconBlockBody body =
             loadSsz(
@@ -586,11 +568,6 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
     processor.processBuilderExitRequest(state, builderExitRequests.asList());
   }
 
-  private ExecutionRequestsSchemaPq pqExecutionRequestsSchema(final TestDefinition testDefinition) {
-    return SchemaDefinitionsPq.required(schemaDefinitions(testDefinition))
-        .getExecutionRequestsSchemaPq();
-  }
-
   private SignedVoluntaryExit loadVoluntaryExit(final TestDefinition testDefinition) {
     return loadSsz(testDefinition, dataFileName, SignedVoluntaryExit.SSZ_SCHEMA);
   }
@@ -686,7 +663,6 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
           BUILDER_DEPOSIT_REQUEST,
           BUILDER_EXIT_REQUEST,
           RANDAO,
-          VOLUNTARY_EXIT_REQUEST,
           VALIDATOR_PQ_REGISTRATION_REQUEST,
           BUILDER_PQ_REGISTRATION_REQUEST -> {}
     }

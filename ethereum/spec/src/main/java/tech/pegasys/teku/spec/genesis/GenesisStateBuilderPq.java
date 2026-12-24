@@ -235,7 +235,7 @@ public class GenesisStateBuilderPq {
                 UInt64.ZERO,
                 UInt64.ZERO,
                 schemaDefinitions.getBlobKzgCommitmentsSchema().of(),
-                schemaDefinitions.getExecutionRequestsSchemaPq().getDefault().hashTreeRoot()));
+                schemaDefinitions.getExecutionRequestsSchema().getDefault().hashTreeRoot()));
     // The genesis body embeds the bid
     state.setLatestBlockHeader(
         new BeaconBlockHeader(

@@ -70,10 +70,10 @@ public class VoluntaryExitDataProvider {
               if (spec.atEpoch(epoch.max(currentEpoch))
                   .getMilestone()
                   .isGreaterThanOrEqualTo(SpecMilestone.IZAR)) {
-                // PQ (EIP-8531): voluntary exits are execution layer requests, and a PQ block
-                // has no signed voluntary exits
+                // Izar blocks have no voluntary exits
                 throw new BadRequestException(
-                    "PQ validators exit with a voluntary exit request on the execution layer");
+                    "PQ validators exit with a full exit withdrawal request from their execution"
+                        + " address");
               }
               final Fork fork = spec.getForkSchedule().getFork(epoch.max(currentEpoch));
               final ForkInfo forkInfo = new ForkInfo(fork, genesisRoot);

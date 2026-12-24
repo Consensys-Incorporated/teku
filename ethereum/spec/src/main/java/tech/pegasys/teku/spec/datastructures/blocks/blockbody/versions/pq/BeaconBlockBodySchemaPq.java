@@ -45,7 +45,6 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadSchema;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsSchema;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashingSchema;
@@ -92,7 +91,7 @@ public class BeaconBlockBodySchemaPq
       final AttestationPqSchema attestationSchema,
       final AttesterSlashingSchema attesterSlashingSchema,
       final SignedExecutionPayloadBidSchema signedExecutionPayloadBidSchema,
-      final ExecutionRequestsSchemaPq executionRequestsSchema,
+      final ExecutionRequestsSchema<?> executionRequestsSchema,
       final SchemaRegistry schemaRegistry) {
     super(
         containerName,

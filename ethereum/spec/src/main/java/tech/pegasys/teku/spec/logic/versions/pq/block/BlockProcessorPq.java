@@ -37,12 +37,10 @@ import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.Beacon
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsDataCodec;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsPq;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestationLight;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
-import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
 import tech.pegasys.teku.spec.logic.common.helpers.BeaconStateMutators.ValidatorExitContext;
 import tech.pegasys.teku.spec.logic.common.operations.validation.OperationValidator;
@@ -118,45 +116,19 @@ public class BlockProcessorPq extends BlockProcessorGloas {
     this.executionRequestsProcessorPq = executionRequestsProcessor;
   }
 
-  // process_parent_execution_payload: the bid of a FULL parent from before the upgrade commits to
-  // Heze's ExecutionRequests, which have no voluntary exits or sweep thresholds
-  @Override
-  protected Bytes32 computeParentExecutionRequestsRoot(
-      final BeaconStateGloas state, final ExecutionRequests requests)
-      throws BlockProcessingException {
-    final ExecutionRequestsPq requestsPq = ExecutionRequestsPq.required(requests);
-    if (miscHelpers
-        .computeEpochAtSlot(state.getLatestExecutionPayloadBid().getSlot())
-        .isGreaterThanOrEqualTo(specConfigPq.getIzarForkEpoch())) {
-      return requestsPq.hashTreeRoot();
-    }
-    if (!requestsPq.getVoluntaryExits().isEmpty() || !requestsPq.getSweepThresholds().isEmpty()) {
-      throw new BlockProcessingException(
-          "The payload of a parent from before the Izar upgrade has no voluntary exit or sweep threshold requests");
-    }
-    return requestsPq.getSchema().computePreForkRoot(requestsPq);
-  }
-
-  // apply_parent_execution_payload: PQ registrations are no longer processed, and voluntary exits
-  // and sweep thresholds are
+  // apply_parent_execution_payload: PQ registrations are no longer processed
   @Override
   protected void processParentExecutionRequests(
       final MutableBeaconStateGloas state,
       final ExecutionRequests requests,
       final Supplier<ValidatorExitContext> validatorExitContextSupplier) {
-    final ExecutionRequestsPq requestsPq = ExecutionRequestsPq.required(requests);
-    executionRequestsProcessorPq.processDepositRequests(state, requestsPq.getDeposits());
+    executionRequestsProcessorPq.processDepositRequests(state, requests.getDeposits());
     executionRequestsProcessorPq.processWithdrawalRequests(
-        state, requestsPq.getWithdrawals(), validatorExitContextSupplier);
-    executionRequestsProcessorPq.processConsolidationRequests(
-        state, requestsPq.getConsolidations());
+        state, requests.getWithdrawals(), validatorExitContextSupplier);
+    executionRequestsProcessorPq.processConsolidationRequests(state, requests.getConsolidations());
     executionRequestsProcessorPq.processBuilderDepositRequests(
-        state, requestsPq.getBuilderDeposits());
-    executionRequestsProcessorPq.processBuilderExitRequests(state, requestsPq.getBuilderExits());
-    executionRequestsProcessorPq.processVoluntaryExitRequests(
-        state, requestsPq.getVoluntaryExits(), validatorExitContextSupplier);
-    executionRequestsProcessorPq.processSetSweepThresholdRequests(
-        state, requestsPq.getSweepThresholds());
+        state, requests.getBuilderDeposits());
+    executionRequestsProcessorPq.processBuilderExitRequests(state, requests.getBuilderExits());
   }
 
   // process_block

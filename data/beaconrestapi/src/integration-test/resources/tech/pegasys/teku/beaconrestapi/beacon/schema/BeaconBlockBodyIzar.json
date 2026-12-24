@@ -40,7 +40,7 @@
       "$ref" : "#/components/schemas/SignedExecutionPayloadBidIzar"
     },
     "parent_execution_requests" : {
-      "$ref" : "#/components/schemas/ExecutionRequestsIzar"
+      "$ref" : "#/components/schemas/ExecutionRequestsHeze"
     }
   }
 }

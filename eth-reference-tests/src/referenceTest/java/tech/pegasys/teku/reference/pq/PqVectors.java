@@ -32,9 +32,7 @@ import tech.pegasys.teku.reference.phase0.forkchoice.ForkChoiceTestExecutor;
 import tech.pegasys.teku.reference.phase0.ssz_static.SszTestExecutor;
 import tech.pegasys.teku.spec.config.YamlConfigReader;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.SetSweepThresholdRequest;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsSchema;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
@@ -61,13 +59,6 @@ public class PqVectors {
               "ssz_static/ProposerSlashing",
               new SszTestExecutor<>(schemas -> ProposerSlashing.SSZ_SCHEMA_PQ))
           .put(
-              "ssz_static/VoluntaryExitRequest",
-              new SszTestExecutor<>(schemas -> VoluntaryExitRequest.SSZ_SCHEMA))
-          .put(
-              "ssz_static/VoluntaryExitRequests",
-              new SszTestExecutor<>(
-                  schemas -> executionRequests(schemas).getVoluntaryExitRequestsSchema()))
-          .put(
               "ssz_static/ValidatorPQRegistrationRequest",
               new SszTestExecutor<>(
                   schemas ->
@@ -88,13 +79,6 @@ public class PqVectors {
               new SszTestExecutor<>(
                   schemas -> executionRequests(schemas).getBuilderPqRegistrationRequestsSchema()))
           .put(
-              "ssz_static/SetSweepThresholdRequest",
-              new SszTestExecutor<>(schemas -> SetSweepThresholdRequest.SSZ_SCHEMA))
-          .put(
-              "ssz_static/SweepThresholdRequests",
-              new SszTestExecutor<>(
-                  schemas -> executionRequests(schemas).getSweepThresholdRequestsSchema()))
-          .put(
               "ssz_static/AttestingSet",
               new SszTestExecutor<>(schemas -> pq(schemas).getAttestingSetSchema()))
           .put(
@@ -102,7 +86,6 @@ public class PqVectors {
               new SszTestExecutor<>(
                   schemas -> pq(schemas).getAttestingSetSchema().getIndicesSchema()))
           .put("operations/randao", OperationsTestExecutor.randao())
-          .put("operations/voluntary_exit_request", OperationsTestExecutor.voluntaryExitRequest())
           .put("rewards/basic", new RewardsTestExecutorPq())
           .put("rewards/leak", new RewardsTestExecutorPq())
           .put("rewards/random", new RewardsTestExecutorPq())
@@ -120,8 +103,8 @@ public class PqVectors {
     return SchemaDefinitionsPq.required(schemas);
   }
 
-  private static ExecutionRequestsSchemaPq executionRequests(final SchemaDefinitions schemas) {
-    return pq(schemas).getExecutionRequestsSchemaPq();
+  private static ExecutionRequestsSchema<?> executionRequests(final SchemaDefinitions schemas) {
+    return pq(schemas).getExecutionRequestsSchema();
   }
 
   public static boolean isPq(final TestDefinition testDefinition) {

@@ -224,7 +224,6 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionR
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequestSchema;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ExecutionRequestsSchemaHeze;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequestSchema;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientBootstrapSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientFinalityUpdateSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientOptimisticUpdateSchema;
@@ -762,11 +761,10 @@ public class SchemaRegistryBuilder {
         .withCreator(
             GLOAS,
             (registry, _, schemaName) -> new ExecutionRequestsSchemaGloas(registry, schemaName))
+        // Izar has Heze's ExecutionRequests
         .withCreator(
             HEZE,
             (registry, _, schemaName) -> new ExecutionRequestsSchemaHeze(registry, schemaName))
-        .withCreator(
-            IZAR, (registry, _, schemaName) -> new ExecutionRequestsSchemaPq(registry, schemaName))
         .build();
   }
 
@@ -885,7 +883,7 @@ public class SchemaRegistryBuilder {
                     (AttestationPqSchema) (AttestationSchema<?>) registry.get(ATTESTATION_SCHEMA),
                     registry.get(ATTESTER_SLASHING_SCHEMA),
                     registry.get(SIGNED_EXECUTION_PAYLOAD_BID_SCHEMA),
-                    (ExecutionRequestsSchemaPq) registry.get(EXECUTION_REQUESTS_SCHEMA),
+                    registry.get(EXECUTION_REQUESTS_SCHEMA),
                     registry))
         .build();
   }

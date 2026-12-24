@@ -38,7 +38,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodyGloas;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBidSchema;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ExecutionRequestsSchemaHeze;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashingSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.IndexedAttestationPqSchema;
@@ -56,8 +56,8 @@ class BeaconBlockBodyPqTest {
   private final SignedExecutionPayloadBidSchema bidSchema =
       new SignedExecutionPayloadBidSchema(
           registry, "SignedExecutionPayloadBidPq", SszXmssSignatureSchema.INSTANCE);
-  private final ExecutionRequestsSchemaPq requestsSchema =
-      new ExecutionRequestsSchemaPq(registry, "ExecutionRequestsPq");
+  private final ExecutionRequestsSchemaHeze requestsSchema =
+      new ExecutionRequestsSchemaHeze(registry, "ExecutionRequestsPq");
   private final BeaconBlockBodySchemaPq schema =
       new BeaconBlockBodySchemaPq(
           "BeaconBlockBodyPq",
@@ -124,7 +124,7 @@ class BeaconBlockBodyPqTest {
     assertThat(body.getVrfRandaoReveal()).isEqualTo(vrfProof);
     assertThat(body.getGraffiti()).isEqualTo(Bytes32.repeat((byte) 0x01));
     assertThat(body.getSignedExecutionPayloadBid()).isEqualTo(bid);
-    assertThat(body.getParentExecutionRequests()).isEqualTo(requestsSchema.empty());
+    assertThat(body.getParentExecutionRequests()).isEqualTo(requestsSchema.getDefault());
 
     final BeaconBlockBody decoded = schema.sszDeserialize(body.sszSerialize());
     assertThat(decoded).isEqualTo(body);
@@ -143,7 +143,7 @@ class BeaconBlockBodyPqTest {
     assertThat(body.getOptionalPayloadAttestations()).isEmpty();
     assertThat(body.getOptionalExecutionPayload()).isEmpty();
     assertThat(body.getOptionalSignedExecutionPayloadBid()).contains(bid);
-    assertThat(body.getOptionalParentExecutionRequests()).contains(requestsSchema.empty());
+    assertThat(body.getOptionalParentExecutionRequests()).contains(requestsSchema.getDefault());
     assertThat(body.getBlobKzgCommitments()).isEqualTo(bid.getMessage().getBlobKzgCommitments());
 
     assertThatThrownBy(body::getRandaoReveal).isInstanceOf(UnsupportedOperationException.class);
@@ -241,7 +241,7 @@ class BeaconBlockBodyPqTest {
         .attesterSlashings(schema.getAttesterSlashingsSchema().of())
         .attestations(schema.getAttestationsSchema().of())
         .signedExecutionPayloadBid(bid)
-        .parentExecutionRequests(requestsSchema.empty())
+        .parentExecutionRequests(requestsSchema.getDefault())
         .build();
   }
 }

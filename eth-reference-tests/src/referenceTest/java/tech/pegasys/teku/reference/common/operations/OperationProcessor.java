@@ -29,7 +29,6 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDep
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.VoluntaryExitRequest;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.Deposit;
@@ -101,8 +100,6 @@ public interface OperationProcessor {
       MutableBeaconState state, List<BuilderDepositRequest> depositRequest);
 
   void processBuilderExitRequest(MutableBeaconState state, List<BuilderExitRequest> depositRequest);
-
-  void processVoluntaryExitRequest(MutableBeaconState state, List<VoluntaryExitRequest> requests);
 
   void processValidatorPqRegistrationRequest(
       MutableBeaconState state, ValidatorPqRegistrationRequest request);

@@ -21,7 +21,6 @@ import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveListSchema;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBodyBuilder;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.BeaconBlockBodyBuilderPq;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.BeaconBlockBodySchemaPq;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
 import tech.pegasys.teku.spec.datastructures.operations.Deposit;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSetSchema;
@@ -55,10 +54,6 @@ public class SchemaDefinitionsPq extends SchemaDefinitionsHeze {
 
   public BeaconStateSchemaPq getBeaconStateSchemaPq() {
     return BeaconStateSchemaPq.required(getBeaconStateSchema());
-  }
-
-  public ExecutionRequestsSchemaPq getExecutionRequestsSchemaPq() {
-    return (ExecutionRequestsSchemaPq) getExecutionRequestsSchema();
   }
 
   public AttestingSetSchema getAttestingSetSchema() {

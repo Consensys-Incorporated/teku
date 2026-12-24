@@ -416,7 +416,6 @@ public class DefaultExecutionPayloadManager
             executionPayload ->
                 executionPayload
                     .map(SignedBlindedExecutionPayloadEnvelope::getExecutionRequests)
-                    .map(requests -> spec.getParentExecutionRequestsForSlot(slot, requests))
                     .orElseThrow(
                         () ->
                             new IllegalStateException(

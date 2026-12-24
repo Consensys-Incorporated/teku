@@ -45,7 +45,6 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsBuilderPq;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationSchema;
@@ -240,7 +239,9 @@ class GossipXmssSignaturesPqTest {
     final Builder builder = BeaconStateGloas.required(state).getBuilders().get(3);
     final Builder otherBuilder = BeaconStateGloas.required(state).getBuilders().get(4);
     final ExecutionRequests requests =
-        new ExecutionRequestsBuilderPq(schemaDefinitions.getExecutionRequestsSchemaPq())
+        schemaDefinitions
+            .getExecutionRequestsSchema()
+            .createBuilder()
             .builderExits(
                 () ->
                     List.of(

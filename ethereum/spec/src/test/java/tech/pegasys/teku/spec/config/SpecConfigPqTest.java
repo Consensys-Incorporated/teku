@@ -170,7 +170,6 @@ class SpecConfigPqTest {
     assertThat(config.getAttestingSetEpochs()).isEqualTo(3);
     assertThat(config.getAttestingSetLimit()).isEqualTo(16384);
     assertThat(config.getMaxAttestationsIzar()).isEqualTo(16);
-    assertThat(config.getMaxVoluntaryExitRequestsPerPayload()).isEqualTo(16);
     assertThat(config.getMaxValidatorPqRegistrationRequestsPerPayload()).isEqualTo(1024);
     assertThat(config.getMaxBuilderPqRegistrationRequestsPerPayload()).isEqualTo(1024);
     // Configs, the same in both
@@ -191,7 +190,6 @@ class SpecConfigPqTest {
         config.getMaxAttesterSlashingSignaturesPerBlock(),
         config.getMaxOrbitAttestationSignaturesPerBlock(),
         config.getMaxAttesterSlashingsIzar(),
-        config.getMaxVoluntaryExitRequestsPerPayload(),
         config.getMaxValidatorPqRegistrationRequestsPerPayload(),
         config.getMaxBuilderPqRegistrationRequestsPerPayload());
   }

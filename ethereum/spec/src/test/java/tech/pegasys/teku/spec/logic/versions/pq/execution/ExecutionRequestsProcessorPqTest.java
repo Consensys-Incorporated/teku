@@ -29,7 +29,6 @@ import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.ConsolidationRequest;
-import tech.pegasys.teku.spec.datastructures.execution.versions.pq.SetSweepThresholdRequest;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
@@ -51,42 +50,6 @@ class ExecutionRequestsProcessorPqTest {
   @BeforeAll
   static void createGenesis() {
     genesis = BeaconStatePq.required(PqTestGenesis.createGenesisState(SPEC, 64));
-  }
-
-  @Test
-  void aValidatorSetsItsSweepThreshold() {
-    final BeaconState post = setSweepThreshold(genesis, sweepThreshold(0, eth(64)));
-
-    assertThat(post.getValidators().get(0).getMaxEffectiveBalance()).isEqualTo(eth(64));
-  }
-
-  @Test
-  void anInvalidSweepThresholdIsIgnored() {
-    final BeaconState exiting =
-        genesis.updated(
-            state -> state.getValidators().update(0, v -> v.withExitEpoch(UInt64.valueOf(9))));
-    final BeaconState balanceOf100 =
-        genesis.updated(state -> state.getBalances().setElement(0, eth(100)));
-    final BeaconState balanceOf10 =
-        genesis.updated(state -> state.getBalances().setElement(0, eth(10)));
-
-    assertIgnored(
-        genesis,
-        new SetSweepThresholdRequest(
-            PqTestGenesis.getExecutionAddress(0),
-            XmssPublicKey.fromBytes(Bytes.repeat((byte) 0x77, 40)),
-            eth(64)));
-    assertIgnored(
-        genesis,
-        new SetSweepThresholdRequest(PqTestGenesis.getExecutionAddress(1), key(0), eth(64)));
-    assertIgnored(exiting, sweepThreshold(0, eth(64)));
-    // Below the balance
-    assertIgnored(balanceOf100, sweepThreshold(0, eth(64)));
-    assertIgnored(genesis, sweepThreshold(0, eth(64).plus(1)));
-    // Below MIN_ACTIVATION_BALANCE
-    assertIgnored(balanceOf10, sweepThreshold(0, eth(16)));
-    // Above MAX_EFFECTIVE_BALANCE_IZAR
-    assertIgnored(genesis, sweepThreshold(0, eth(8_193)));
   }
 
   @Test
@@ -115,17 +78,6 @@ class ExecutionRequestsProcessorPqTest {
     assertThat(consolidate(higherMaximum).getPendingConsolidations()).hasSize(1);
   }
 
-  private BeaconStatePq setSweepThreshold(
-      final BeaconState state, final SetSweepThresholdRequest request) {
-    return BeaconStatePq.required(
-        state.updated(
-            mutable -> processor.processSetSweepThresholdRequests(mutable, List.of(request))));
-  }
-
-  private void assertIgnored(final BeaconState state, final SetSweepThresholdRequest request) {
-    assertThat(setSweepThreshold(state, request)).isEqualTo(state);
-  }
-
   private BeaconStatePq consolidate(final BeaconState state) {
     final ConsolidationRequest request =
         SchemaDefinitionsPq.required(izar.getSchemaDefinitions())
@@ -134,11 +86,6 @@ class ExecutionRequestsProcessorPqTest {
     return BeaconStatePq.required(
         state.updated(
             mutable -> processor.processConsolidationRequests(mutable, List.of(request))));
-  }
-
-  private static SetSweepThresholdRequest sweepThreshold(final int index, final UInt64 threshold) {
-    return new SetSweepThresholdRequest(
-        PqTestGenesis.getExecutionAddress(index), key(index), threshold);
   }
 
   private static XmssPublicKey key(final int index) {
