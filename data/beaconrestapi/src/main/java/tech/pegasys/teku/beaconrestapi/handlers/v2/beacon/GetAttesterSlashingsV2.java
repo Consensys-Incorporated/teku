@@ -24,11 +24,8 @@ import static tech.pegasys.teku.infrastructure.json.types.SerializableTypeDefini
 import com.fasterxml.jackson.core.JsonProcessingException;
 import io.javalin.http.Header;
 import java.util.List;
-import java.util.function.Predicate;
 import tech.pegasys.teku.api.DataProvider;
 import tech.pegasys.teku.api.NodeDataProvider;
-import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
-import tech.pegasys.teku.infrastructure.json.types.SerializableOneOfTypeDefinition;
 import tech.pegasys.teku.infrastructure.json.types.SerializableOneOfTypeDefinitionBuilder;
 import tech.pegasys.teku.infrastructure.json.types.SerializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.EndpointMetadata;
@@ -77,51 +74,28 @@ public class GetAttesterSlashingsV2 extends RestApiEndpoint {
 
   private static SerializableTypeDefinition<ObjectAndMetaData<List<AttesterSlashing>>>
       getResponseType(final SchemaDefinitionCache schemaDefinitionCache) {
-
-    final DeserializableTypeDefinition<AttesterSlashing> attesterSlashingPhase0Schema =
-        schemaDefinitionCache
-            .getSchemaDefinition(SpecMilestone.PHASE0)
-            .getAttesterSlashingSchema()
-            .getJsonTypeDefinition();
-
-    final DeserializableTypeDefinition<AttesterSlashing> attesterSlashingElectraSchema =
-        schemaDefinitionCache
-            .getSchemaDefinition(SpecMilestone.ELECTRA)
-            .getAttesterSlashingSchema()
-            .getJsonTypeDefinition();
-
-    final SerializableOneOfTypeDefinition<List<AttesterSlashing>> oneOfTypeDefinition =
-        new SerializableOneOfTypeDefinitionBuilder<List<AttesterSlashing>>()
-            .withType(
-                electraAttesterSlashingsPredicate(schemaDefinitionCache),
-                listOf(attesterSlashingElectraSchema))
-            .withType(
-                phase0AttesterSlashingsPredicate(schemaDefinitionCache),
-                listOf(attesterSlashingPhase0Schema))
-            .build();
+    final SerializableOneOfTypeDefinitionBuilder<List<AttesterSlashing>> builder =
+        new SerializableOneOfTypeDefinitionBuilder<>();
+    for (final SpecMilestone milestone : schemaDefinitionCache.getSupportedMilestones()) {
+      builder.withType(
+          attesterSlashings ->
+              // Every type writes an empty list the same way
+              attesterSlashings.isEmpty()
+                  || schemaDefinitionCache
+                      .milestoneAtSlot(
+                          attesterSlashings.getFirst().getAttestation1().getData().getSlot())
+                      .equals(milestone),
+          listOf(
+              schemaDefinitionCache
+                  .getSchemaDefinition(milestone)
+                  .getAttesterSlashingSchema()
+                  .getJsonTypeDefinition()));
+    }
 
     return SerializableTypeDefinition.<ObjectAndMetaData<List<AttesterSlashing>>>object()
         .name("GetPoolAttesterSlashingsV2Response")
         .withField("version", MILESTONE_TYPE, ObjectAndMetaData::getMilestone)
-        .withField("data", oneOfTypeDefinition, ObjectAndMetaData::getData)
+        .withField("data", builder.build(), ObjectAndMetaData::getData)
         .build();
-  }
-
-  private static Predicate<List<AttesterSlashing>> electraAttesterSlashingsPredicate(
-      final SchemaDefinitionCache schemaDefinitionCache) {
-    return attesterSlashings ->
-        !attesterSlashings.isEmpty()
-            && schemaDefinitionCache
-                .milestoneAtSlot(attesterSlashings.get(0).getAttestation1().getData().getSlot())
-                .isGreaterThanOrEqualTo(SpecMilestone.ELECTRA);
-  }
-
-  private static Predicate<List<AttesterSlashing>> phase0AttesterSlashingsPredicate(
-      final SchemaDefinitionCache schemaDefinitionCache) {
-    return attesterSlashings ->
-        attesterSlashings.isEmpty()
-            || !schemaDefinitionCache
-                .milestoneAtSlot(attesterSlashings.get(0).getAttestation1().getData().getSlot())
-                .isGreaterThanOrEqualTo(SpecMilestone.ELECTRA);
   }
 }

@@ -13,7 +13,6 @@
 
 package tech.pegasys.teku.beaconrestapi.handlers.v2.beacon;
 
-import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_BAD_REQUEST;
@@ -24,10 +23,12 @@ import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.getReque
 import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.verifyMetadataEmptyResponse;
 import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.verifyMetadataErrorResponse;
 import static tech.pegasys.teku.spec.SpecMilestone.ELECTRA;
+import static tech.pegasys.teku.spec.SpecMilestone.GLOAS;
+import static tech.pegasys.teku.spec.SpecMilestone.HEZE;
+import static tech.pegasys.teku.spec.SpecMilestone.IZAR;
 import static tech.pegasys.teku.spec.SpecMilestone.PHASE0;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.google.common.io.Resources;
 import java.io.IOException;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,6 +36,7 @@ import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.beaconrestapi.AbstractMigratedBeaconHandlerTest;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.http.HttpErrorResponse;
+import tech.pegasys.teku.infrastructure.json.JsonUtil;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider;
@@ -42,7 +44,7 @@ import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionCache;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
-@TestSpecContext(milestone = {PHASE0, ELECTRA})
+@TestSpecContext(milestone = {PHASE0, ELECTRA, GLOAS, HEZE, IZAR})
 class PostAttesterSlashingV2Test extends AbstractMigratedBeaconHandlerTest {
 
   private SpecMilestone specMilestone;
@@ -85,15 +87,12 @@ class PostAttesterSlashingV2Test extends AbstractMigratedBeaconHandlerTest {
 
   @TestTemplate
   void shouldReadRequestBody() throws IOException {
-    final String data =
-        Resources.toString(
-            Resources.getResource(
-                PostAttesterSlashingV2Test.class, "postAttesterSlashingRequestBody.json"),
-            UTF_8);
+    final AttesterSlashing slashing = dataStructureUtil.randomAttesterSlashing();
+    final String data = JsonUtil.serialize(slashing, slashing.getSchema().getJsonTypeDefinition());
     assertThat(
             getRequestBodyFromMetadata(
                 handler, Map.of(HEADER_CONSENSUS_VERSION, specMilestone.name()), data))
-        .isInstanceOf(AttesterSlashing.class);
+        .isEqualTo(slashing);
   }
 
   @TestTemplate

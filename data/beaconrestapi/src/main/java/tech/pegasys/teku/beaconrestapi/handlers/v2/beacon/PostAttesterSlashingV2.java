@@ -14,25 +14,22 @@
 package tech.pegasys.teku.beaconrestapi.handlers.v2.beacon;
 
 import static tech.pegasys.teku.beaconrestapi.BeaconRestApiTypes.ETH_CONSENSUS_VERSION_TYPE;
+import static tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.MilestoneDependentTypesUtil.getSchemaDefinitionForAllSupportedMilestones;
 import static tech.pegasys.teku.beaconrestapi.handlers.v1.beacon.MilestoneDependentTypesUtil.headerBasedSelector;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_BAD_REQUEST;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.TAG_BEACON;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import java.util.function.Predicate;
 import tech.pegasys.teku.api.DataProvider;
 import tech.pegasys.teku.api.NodeDataProvider;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
-import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.json.types.SerializableOneOfTypeDefinition;
-import tech.pegasys.teku.infrastructure.json.types.SerializableOneOfTypeDefinitionBuilder;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.AsyncApiResponse;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.EndpointMetadata;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiEndpoint;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiRequest;
 import tech.pegasys.teku.infrastructure.restapi.openapi.request.OneOfJsonRequestContentTypeDefinition;
-import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionCache;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
@@ -56,28 +53,15 @@ public class PostAttesterSlashingV2 extends RestApiEndpoint {
 
   private static EndpointMetadata createMetadata(
       final SchemaDefinitionCache schemaDefinitionCache) {
-
-    final DeserializableTypeDefinition<AttesterSlashing> attesterSlashingPhase0Schema =
-        schemaDefinitionCache
-            .getSchemaDefinition(SpecMilestone.PHASE0)
-            .getAttesterSlashingSchema()
-            .getJsonTypeDefinition();
-
-    final DeserializableTypeDefinition<AttesterSlashing> attesterSlashingElectraSchema =
-        schemaDefinitionCache
-            .getSchemaDefinition(SpecMilestone.ELECTRA)
-            .getAttesterSlashingSchema()
-            .getJsonTypeDefinition();
-
     final SerializableOneOfTypeDefinition<AttesterSlashing> attesterSlashingSchemaDefinition =
-        new SerializableOneOfTypeDefinitionBuilder<AttesterSlashing>()
-            .withType(
-                electraAttesterSlashingsPredicate(schemaDefinitionCache),
-                attesterSlashingElectraSchema)
-            .withType(
-                phase0AttesterSlashingsPredicate(schemaDefinitionCache),
-                attesterSlashingPhase0Schema)
-            .build();
+        getSchemaDefinitionForAllSupportedMilestones(
+            schemaDefinitionCache,
+            "AttesterSlashing",
+            SchemaDefinitions::getAttesterSlashingSchema,
+            (attesterSlashing, milestone) ->
+                schemaDefinitionCache
+                    .milestoneAtSlot(attesterSlashing.getAttestation1().getData().getSlot())
+                    .equals(milestone));
 
     final OneOfJsonRequestContentTypeDefinition.BodyTypeSelector<AttesterSlashing>
         attesterSlashingBodySelector =
@@ -129,21 +113,5 @@ public class PostAttesterSlashingV2 extends RestApiEndpoint {
                 return AsyncApiResponse.respondWithCode(SC_OK);
               }
             }));
-  }
-
-  private static Predicate<AttesterSlashing> electraAttesterSlashingsPredicate(
-      final SchemaDefinitionCache schemaDefinitionCache) {
-    return attesterSlashings ->
-        schemaDefinitionCache
-            .milestoneAtSlot(attesterSlashings.getAttestation1().getData().getSlot())
-            .isGreaterThanOrEqualTo(SpecMilestone.ELECTRA);
-  }
-
-  private static Predicate<AttesterSlashing> phase0AttesterSlashingsPredicate(
-      final SchemaDefinitionCache schemaDefinitionCache) {
-    return attesterSlashings ->
-        !schemaDefinitionCache
-            .milestoneAtSlot(attesterSlashings.getAttestation1().getData().getSlot())
-            .isGreaterThanOrEqualTo(SpecMilestone.ELECTRA);
   }
 }
