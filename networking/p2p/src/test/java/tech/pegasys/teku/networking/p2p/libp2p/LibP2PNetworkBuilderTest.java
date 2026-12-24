@@ -15,11 +15,14 @@ package tech.pegasys.teku.networking.p2p.libp2p;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import io.libp2p.core.PeerId;
 import io.libp2p.core.crypto.KeyKt;
 import io.libp2p.core.crypto.KeyType;
 import io.libp2p.core.multiformats.Multiaddr;
+import io.libp2p.protocol.Identify;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -42,6 +45,7 @@ import tech.pegasys.teku.networking.p2p.network.config.NetworkConfig;
 import tech.pegasys.teku.networking.p2p.peer.NodeId;
 import tech.pegasys.teku.networking.p2p.peer.Peer;
 import tech.pegasys.teku.networking.p2p.reputation.DefaultReputationManager;
+import tech.pegasys.teku.networking.p2p.rpc.RpcMethod;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.Constants;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
@@ -256,6 +260,29 @@ class LibP2PNetworkBuilderTest {
             "/ip4/127.0.0.1/tcp/9000/p2p/16Uiu2HAmR4wQRGWgCNy5uzx7HfuV59Q6X1MVzBRmvreuHgEQcCnF");
   }
 
+  @Test
+  void identifyAnnouncesRpcProtocols() {
+    final String protocolId = "/eth2/beacon_chain/req/status/2/ssz_snappy";
+    final RpcMethod<?, ?, ?> rpcMethod = mock(RpcMethod.class);
+    when(rpcMethod.getIds()).thenReturn(List.of(protocolId));
+    final LibP2PNetworkBuilder builder =
+        networkBuilder(singleStackConfig().build(), List.of(rpcMethod));
+    builder.build();
+
+    final Identify identify =
+        builder
+            .getDefaultProtocols(
+                KeyKt.generateKeyPair(KeyType.SECP256K1).component2(),
+                Multiaddr.fromString("/ip4/127.0.0.1/tcp/9000"))
+            .stream()
+            .filter(Identify.class::isInstance)
+            .map(Identify.class::cast)
+            .findFirst()
+            .orElseThrow();
+
+    assertThat(identify.getProtocol().getIdMessage().getProtocolsList()).contains(protocolId);
+  }
+
   private static DiscoveryPeer tcpOnlyDiscoveryPeer() throws Exception {
     final SchemaDefinitions schemaDefinitions =
         TestSpecFactory.createMinimalPhase0().getGenesisSchemaDefinitions();
@@ -277,6 +304,11 @@ class LibP2PNetworkBuilderTest {
   }
 
   private static P2PNetwork<Peer> createNetwork(final NetworkConfig config) {
+    return networkBuilder(config, List.of()).build();
+  }
+
+  private static LibP2PNetworkBuilder networkBuilder(
+      final NetworkConfig config, final List<RpcMethod<?, ?, ?>> rpcMethods) {
     final StubTimeProvider timeProvider = StubTimeProvider.withTimeInSeconds(0);
     final NoOpMetricsSystem metricsSystem = new NoOpMetricsSystem();
     final PeerPools peerPools = new PeerPools();
@@ -289,15 +321,14 @@ class LibP2PNetworkBuilderTest {
             new DefaultReputationManager(
                 metricsSystem, timeProvider, Constants.REPUTATION_MANAGER_CAPACITY, peerPools))
         .metricsSystem(metricsSystem)
-        .rpcMethods(List.of())
+        .rpcMethods(rpcMethods)
         .peerHandlers(List.of())
         .preparedGossipMessageFactory(
             (topic, payload, networkingSpecConfig, arrivalTimestamp) -> {
               throw new UnsupportedOperationException();
             })
         .gossipTopicFilter(topic -> true)
-        .timeProvider(timeProvider)
-        .build();
+        .timeProvider(timeProvider);
   }
 
   private static int findAvailablePort() throws IOException {

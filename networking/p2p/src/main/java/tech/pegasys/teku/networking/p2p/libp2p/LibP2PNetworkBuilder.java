@@ -386,6 +386,12 @@ public class LibP2PNetworkBuilder {
             .addAllProtocols(ping.getProtocolDescriptor().getAnnounceProtocols())
             .addAllProtocols(
                 gossipNetwork.getGossip().getProtocolDescriptor().getAnnounceProtocols())
+            // Some clients send a peer only the requests its identify lists
+            .addAllProtocols(
+                rpcHandlers.stream()
+                    .flatMap(
+                        handler -> handler.getProtocolDescriptor().getAnnounceProtocols().stream())
+                    .toList())
             .build();
     return List.of(ping, new Identify(identifyMsg));
   }
