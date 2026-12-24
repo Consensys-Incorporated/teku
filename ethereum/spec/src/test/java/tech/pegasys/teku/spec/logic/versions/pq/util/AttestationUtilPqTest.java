@@ -43,7 +43,8 @@ import tech.pegasys.teku.xmss.XmssSignature;
 
 /**
  * A {@code SingleAttestation} is valid when its attester is in its committee and its leanXMSS
- * signature verifies (validate_beacon_attestation_gossip, is_valid_single_attestation_for_block).
+ * signature verifies (validate_beacon_attestation_gossip). A block includes it only if its data
+ * also meets the conditions of attestation processing (is_valid_single_attestation_for_block).
  */
 class AttestationUtilPqTest {
   private static final UInt64 SLOT = UInt64.ONE;
@@ -134,6 +135,94 @@ class AttestationUtilPqTest {
         .isEqualTo(List.of(singleAttestation.getXmssSignature()));
   }
 
+  @Test
+  void aBlockIncludesASingleAttestationThatAttestationProcessingAccepts() throws Exception {
+    final BeaconState blockState = spec.processSlots(state, UInt64.valueOf(2));
+
+    assertThat(isValidForBlock(blockState, data)).isTrue();
+  }
+
+  @Test
+  void aBlockDoesNotIncludeASingleAttestationOfItsOwnSlot() throws Exception {
+    final BeaconState blockState = spec.processSlots(state, SLOT);
+
+    assertThat(isValidForBlock(blockState, data)).isFalse();
+  }
+
+  @Test
+  void aBlockDoesNotIncludeASingleAttestationWithAnotherSource() throws Exception {
+    final BeaconState blockState = spec.processSlots(state, UInt64.valueOf(2));
+    final AttestationData otherSource =
+        new AttestationData(
+            SLOT,
+            COMMITTEE_INDEX,
+            blockRoot,
+            new Checkpoint(UInt64.ZERO, blockRoot),
+            new Checkpoint(UInt64.ZERO, blockRoot));
+
+    assertThat(isValidForBlock(blockState, otherSource)).isFalse();
+  }
+
+  @Test
+  void aBlockDoesNotIncludeASingleAttestationWhoseTargetIsNotTheEpochOfItsSlot() throws Exception {
+    final BeaconState blockState = spec.processSlots(state, UInt64.valueOf(2));
+    final AttestationData nextEpochTarget =
+        new AttestationData(
+            SLOT,
+            COMMITTEE_INDEX,
+            blockRoot,
+            new Checkpoint(UInt64.ZERO, Bytes32.ZERO),
+            new Checkpoint(UInt64.ONE, blockRoot));
+
+    assertThat(isValidForBlock(blockState, nextEpochTarget)).isFalse();
+  }
+
+  @Test
+  void aBlockDoesNotIncludeASingleAttestationOlderThanThePreviousEpoch() throws Exception {
+    final BeaconState blockState =
+        spec.processSlots(state, spec.computeStartSlotAtEpoch(UInt64.valueOf(2)));
+
+    assertThat(isValidForBlock(blockState, data)).isFalse();
+  }
+
+  @Test
+  void aBlockDoesNotIncludeASingleAttestationWithAnIndexOfTwo() throws Exception {
+    final BeaconState blockState = spec.processSlots(state, UInt64.valueOf(2));
+
+    assertThat(isValidForBlock(blockState, withIndex(data, UInt64.valueOf(2)))).isFalse();
+  }
+
+  @Test
+  void aSameSlotSingleAttestationMustHaveIndexZero() throws Exception {
+    final BeaconState blockState = spec.processSlots(state, UInt64.valueOf(2));
+    // Every attestation of slot 0 is for the block of its slot
+    final AttestationData sameSlot =
+        new AttestationData(
+            UInt64.ZERO,
+            COMMITTEE_INDEX,
+            blockRoot,
+            new Checkpoint(UInt64.ZERO, Bytes32.ZERO),
+            new Checkpoint(UInt64.ZERO, blockRoot));
+
+    assertThat(isValidForBlock(blockState, sameSlot)).isTrue();
+    assertThat(isValidForBlock(blockState, withIndex(sameSlot, UInt64.ONE))).isFalse();
+    // Index 1 is allowed for an attestation that is not for the block of its slot
+    assertThat(isValidForBlock(blockState, withIndex(data, UInt64.ONE))).isTrue();
+  }
+
+  private boolean isValidForBlock(final BeaconState blockState, final AttestationData data) {
+    // Committees of epoch 0, from the genesis state
+    final int attester = spec.getBeaconCommittee(state, data.getSlot(), COMMITTEE_INDEX).getInt(0);
+    return AttestationUtilPq.required(spec.atSlot(blockState.getSlot()).getAttestationUtil())
+        .isValidSingleAttestationForBlock(
+            blockState, singleAttestation(data, attester, blockState));
+  }
+
+  private static AttestationData withIndex(final AttestationData data, final UInt64 index) {
+    return new AttestationData(
+        data.getSlot(), index, data.getBeaconBlockRoot(), data.getSource(), data.getTarget());
+  }
+
   private AttestationProcessingResult validate(final ValidatableAttestation attestation) {
     return safeJoin(
         spec.atSlot(SLOT)
@@ -149,5 +238,19 @@ class AttestationUtilPqTest {
     return SchemaDefinitionsElectra.required(spec.atSlot(SLOT).getSchemaDefinitions())
         .getSingleAttestationSchema()
         .create(COMMITTEE_INDEX, UInt64.valueOf(attester), data, signature);
+  }
+
+  private SingleAttestation singleAttestation(
+      final AttestationData data, final int attester, final BeaconState signingState) {
+    final Bytes signingRoot =
+        new SigningRootUtil(spec)
+            .signingRootForSignAttestationData(data, signingState.getForkInfo());
+    return SchemaDefinitionsElectra.required(spec.atSlot(SLOT).getSchemaDefinitions())
+        .getSingleAttestationSchema()
+        .create(
+            COMMITTEE_INDEX,
+            UInt64.valueOf(attester),
+            data,
+            PqTestKeys.sign(attester, signingRoot));
   }
 }

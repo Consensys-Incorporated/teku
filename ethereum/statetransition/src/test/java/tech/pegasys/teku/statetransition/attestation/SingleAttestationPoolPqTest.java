@@ -134,8 +134,7 @@ class SingleAttestationPoolPqTest {
         process(
             state,
             attestationUtil(spec)
-                .computeBlockAttestations(
-                    stateAtSlot(spec, 1), committee.subList(0, 2), List.of()));
+                .computeBlockAttestations(state, committee.subList(0, 2), List.of()));
     // The third votes twice, for data that differ only in the head root: both earn the
     // same flags, so only the first counts
     final AttestationData otherHead =

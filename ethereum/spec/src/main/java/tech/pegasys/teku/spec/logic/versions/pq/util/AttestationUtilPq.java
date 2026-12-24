@@ -50,6 +50,7 @@ import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationP
 import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.util.AttestationProcessingResult;
+import tech.pegasys.teku.spec.logic.common.operations.validation.AttestationDataValidator;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.logic.common.util.AttestationUtil;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.AttestationUtilGloas;
@@ -69,16 +70,19 @@ public class AttestationUtilPq extends AttestationUtilGloas {
   private final SpecConfigPq specConfigPq;
   private final SchemaDefinitionsPq schemaDefinitionsPq;
   private final BeaconStateAccessorsPq beaconStateAccessorsPq;
+  private final AttestationDataValidator attestationDataValidator;
 
   public AttestationUtilPq(
       final SpecConfigPq specConfig,
       final SchemaDefinitionsPq schemaDefinitions,
       final BeaconStateAccessorsPq beaconStateAccessors,
-      final MiscHelpersPq miscHelpers) {
+      final MiscHelpersPq miscHelpers,
+      final AttestationDataValidator attestationDataValidator) {
     super(specConfig, schemaDefinitions, beaconStateAccessors, miscHelpers);
     this.specConfigPq = specConfig;
     this.schemaDefinitionsPq = schemaDefinitions;
     this.beaconStateAccessorsPq = beaconStateAccessors;
+    this.attestationDataValidator = attestationDataValidator;
   }
 
   public static AttestationUtilPq required(final AttestationUtil attestationUtil) {
@@ -192,17 +196,24 @@ public class AttestationUtilPq extends AttestationUtilGloas {
   }
 
   /**
-   * is_valid_single_attestation_for_block: the attester of {@code singleAttestation} is in its
-   * committee in {@code state}, and its signature verifies against its public key in {@code state}.
+   * is_valid_single_attestation_for_block: a block on {@code state} can include {@code
+   * singleAttestation}. Its data meets the conditions of attestation processing, its attester is in
+   * its committee in {@code state}, and its signature verifies against its public key in {@code
+   * state}.
    */
   public boolean isValidSingleAttestationForBlock(
       final BeaconState state, final SingleAttestation singleAttestation) {
     final AttestationData data = singleAttestation.getData();
+    if (attestationDataValidator.validate(state.getFork(), state, data).isPresent()) {
+      return false;
+    }
+    if (beaconStateAccessorsPq.isAttestationSameSlot(state, data) && !data.getIndex().isZero()) {
+      return false;
+    }
     final UInt64 committeeIndex = singleAttestation.getFirstCommitteeIndex();
     final UInt64 attesterIndex = singleAttestation.getValidatorIndexRequired();
     if (committeeIndex.isGreaterThanOrEqualTo(
-        beaconStateAccessors.getCommitteeCountPerSlot(
-            state, miscHelpers.computeEpochAtSlot(data.getSlot())))) {
+        beaconStateAccessors.getCommitteeCountPerSlot(state, data.getTarget().getEpoch()))) {
       return false;
     }
     if (!attesterIndex.isLessThan(Integer.MAX_VALUE)

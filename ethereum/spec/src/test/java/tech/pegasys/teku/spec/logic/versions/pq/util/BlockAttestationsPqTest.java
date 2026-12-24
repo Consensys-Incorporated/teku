@@ -51,7 +51,8 @@ import tech.pegasys.teku.xmss.XmssSignatureVerifier;
 
 /**
  * The spec's {@code test_block_attestations} (validator.md, compute_block_attestations) on a
- * minimal genesis of 64 validators: two committees of four in each slot.
+ * minimal genesis of 64 validators: two committees of four in each slot. A block packs single
+ * attestations of earlier slots, on its own slot's state.
  */
 class BlockAttestationsPqTest {
   private static final int VALIDATOR_COUNT = 64;
@@ -68,8 +69,8 @@ class BlockAttestationsPqTest {
   @Test
   void fromSingleAttestations() {
     final Spec spec = specWithoutXmss(__ -> {});
-    final BeaconState state = stateAtSlot(spec, 1);
-    final UInt64 slot = state.getSlot();
+    final BeaconState state = stateAtSlot(spec, 2);
+    final UInt64 slot = UInt64.ONE;
     assertThat(spec.getCommitteeCountPerSlot(state, UInt64.ZERO)).isEqualTo(UInt64.valueOf(2));
     final AttestationData head = attestationData(spec, state, slot, UInt64.ZERO);
     final AttestationData otherIndex = attestationData(spec, state, slot, UInt64.ONE);
@@ -102,7 +103,7 @@ class BlockAttestationsPqTest {
         .isEqualTo(concat(List.of(true), Collections.nCopies(committee1.size() - 1, false)));
     assertThat(second.getXmssSignatures()).isEqualTo(orderedSignatures(other));
 
-    final BeaconState postState = includeInNextSlot(spec, state, attestations);
+    final BeaconState postState = includeInBlock(spec, state, attestations);
     for (final SingleAttestation single :
         concat(committee0, committee1.subList(1, committee1.size()), other)) {
       assertThat(currentParticipation(postState, single)).isNotZero();
@@ -118,8 +119,8 @@ class BlockAttestationsPqTest {
   @Test
   void stopAtLimits() {
     final Spec threeSignaturesOneAttestation = specWithoutXmss(limits(3, 1));
-    final BeaconState state = stateAtSlot(threeSignaturesOneAttestation, 1);
-    final UInt64 slot = state.getSlot();
+    final BeaconState state = stateAtSlot(threeSignaturesOneAttestation, 2);
+    final UInt64 slot = UInt64.ONE;
     final AttestationData head =
         attestationData(threeSignaturesOneAttestation, state, slot, UInt64.ZERO);
     final AttestationData otherHead =
@@ -178,8 +179,8 @@ class BlockAttestationsPqTest {
   @Test
   void skipAttesterOutsideCommittee() {
     final Spec spec = specWithoutXmss(limits(2, 1));
-    final BeaconState state = stateAtSlot(spec, 1);
-    final UInt64 slot = state.getSlot();
+    final BeaconState state = stateAtSlot(spec, 2);
+    final UInt64 slot = UInt64.ONE;
     final UInt64 committeesPerSlot = spec.getCommitteeCountPerSlot(state, UInt64.ZERO);
     assertThat(committeesPerSlot).isEqualTo(UInt64.valueOf(2));
     final AttestationData head = attestationData(spec, state, slot, UInt64.ZERO);
@@ -220,8 +221,8 @@ class BlockAttestationsPqTest {
   @Test
   void skipSignatureOfOtherKey() {
     final Spec spec = TestSpecFactory.createMinimalPq(limits(2, 1));
-    final BeaconState state = stateAtSlot(spec, 1);
-    final AttestationData head = attestationData(spec, state, state.getSlot(), UInt64.ZERO);
+    final BeaconState state = stateAtSlot(spec, 2);
+    final AttestationData head = attestationData(spec, state, UInt64.ONE, UInt64.ZERO);
     final IntList members = spec.getBeaconCommittee(state, head.getSlot(), COMMITTEE_0);
     assertThat(members.size()).isGreaterThanOrEqualTo(3);
     final List<SingleAttestation> committee =
@@ -244,7 +245,7 @@ class BlockAttestationsPqTest {
     assertThat(attestation.getXmssSignatures())
         .isEqualTo(orderedSignatures(committee.subList(1, 3)));
 
-    final BeaconState postState = includeInNextSlot(spec, state, attestations);
+    final BeaconState postState = includeInBlock(spec, state, attestations);
     for (final SingleAttestation single : committee.subList(1, 3)) {
       assertThat(currentParticipation(postState, single)).isNotZero();
     }
@@ -287,7 +288,7 @@ class BlockAttestationsPqTest {
                 .sum())
         .isEqualTo(attestationSignatures);
 
-    final BeaconState postState = includeInNextSlot(spec, state, attestations);
+    final BeaconState postState = includeInBlock(spec, state, attestations);
     final BeaconStateAltair postStateAltair = BeaconStateAltair.required(postState);
     final long credited =
         singles.stream()
@@ -417,14 +418,13 @@ class BlockAttestationsPqTest {
     return IntStream.range(0, bitlist.size()).mapToObj(bitlist::getBit).toList();
   }
 
-  /** process_attestation of each attestation in a state at the next slot, as a block would. */
-  private static BeaconState includeInNextSlot(
+  /** process_attestation of each attestation in a block at {@code state}'s slot. */
+  private static BeaconState includeInBlock(
       final Spec spec, final BeaconState state, final List<Attestation> attestations) {
     try {
-      final BeaconState nextSlot = spec.processSlots(state, state.getSlot().plus(1));
-      return nextSlot.updated(
+      return state.updated(
           mutable ->
-              spec.getBlockProcessor(nextSlot.getSlot())
+              spec.getBlockProcessor(state.getSlot())
                   .processAttestations(
                       mutable,
                       spec.getGenesisSchemaDefinitions()

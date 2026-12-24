@@ -63,12 +63,14 @@ import tech.pegasys.teku.xmss.XmssSignatureVerifier;
  * The spec's {@code test_block_attestations_stop_at_orbit_limit} and {@code
  * test_invalid_block_over_orbit_limit} (validator.md, group_single_attestations; beacon-chain.md,
  * process_operations): the single attestations of committee 0 of slot 1, the first three of
- * validators moved from the core to the orbit, which leaves the committees as they are. Also the
- * counts and the attestation signature phase the Orbit telemetry events observe.
+ * validators moved from the core to the orbit, which leaves the committees as they are, packed in a
+ * block of slot 2. Also the counts and the attestation signature phase the Orbit telemetry events
+ * observe.
  */
 class OrbitAttestationLimitPqTest {
   private static final int VALIDATOR_COUNT = 64;
   private static final int ORBIT_MEMBERS = 3;
+  private static final UInt64 ATTESTATION_SLOT = UInt64.ONE;
 
   /**
    * Once the block holds {@code MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK} signatures of the
@@ -293,12 +295,16 @@ class OrbitAttestationLimitPqTest {
                 .pqBuilder(pq -> pq.maxOrbitAttestationSignaturesPerBlock(maxOrbitSignatures)));
   }
 
-  /** The state at slot 1 with the first three members of committee 0 moved to the orbit. */
+  /**
+   * The state of the block, at the slot after {@link #ATTESTATION_SLOT}, with the first three
+   * members of committee 0 of that slot moved to the orbit.
+   */
   private static BeaconState stateWithOrbit(final Spec spec) throws Exception {
     final BeaconState state =
-        spec.processSlots(PqTestGenesis.createGenesisState(spec, VALIDATOR_COUNT), UInt64.ONE);
+        spec.processSlots(
+            PqTestGenesis.createGenesisState(spec, VALIDATOR_COUNT), ATTESTATION_SLOT.plus(1));
     final List<UInt64> orbit =
-        spec.getBeaconCommittee(state, state.getSlot(), UInt64.ZERO)
+        spec.getBeaconCommittee(state, ATTESTATION_SLOT, UInt64.ZERO)
             .intStream()
             .limit(ORBIT_MEMBERS)
             .sorted()
@@ -328,8 +334,9 @@ class OrbitAttestationLimitPqTest {
                               orbit,
                               UInt64.valueOf(7)));
             });
-    assertThat(spec.getBeaconCommittee(withOrbit, withOrbit.getSlot(), UInt64.ZERO).toIntArray())
-        .containsExactly(spec.getBeaconCommittee(state, state.getSlot(), UInt64.ZERO).toIntArray());
+    assertThat(spec.getBeaconCommittee(withOrbit, ATTESTATION_SLOT, UInt64.ZERO).toIntArray())
+        .containsExactly(
+            spec.getBeaconCommittee(state, ATTESTATION_SLOT, UInt64.ZERO).toIntArray());
     return withOrbit;
   }
 
@@ -339,7 +346,7 @@ class OrbitAttestationLimitPqTest {
     final Bytes32 genesisRoot = spec.getBlockRootAtSlot(state, UInt64.ZERO);
     final AttestationData data =
         new AttestationData(
-            state.getSlot(),
+            ATTESTATION_SLOT,
             UInt64.ZERO,
             genesisRoot,
             state.getCurrentJustifiedCheckpoint(),
@@ -381,15 +388,14 @@ class OrbitAttestationLimitPqTest {
     return body;
   }
 
-  /** process_operations of {@code body} in a block at the slot after {@code state}'s. */
+  /** process_operations of {@code body} in a block at {@code state}'s slot. */
   private static BeaconState processOperations(
       final Spec spec, final BeaconState state, final BeaconBlockBodyPq body) throws Exception {
-    final BeaconState nextSlot = spec.processSlots(state, state.getSlot().plus(1));
     final Supplier<ValidatorExitContext> noExits =
         () -> {
           throw new UnsupportedOperationException("The block has no slashings");
         };
-    return nextSlot.updated(
+    return state.updated(
         mutable ->
             blockProcessor(spec)
                 .processOperationsNoValidation(

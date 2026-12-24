@@ -149,10 +149,11 @@ public class SpecLogicPq extends AbstractSpecLogic {
         new ValidatorsUtilGloas(config, miscHelpers, beaconStateAccessors);
     final BeaconStateUtilPq beaconStateUtil =
         new BeaconStateUtilPq(config, predicates, miscHelpers, beaconStateAccessors);
-    final AttestationUtilPq attestationUtil =
-        new AttestationUtilPq(config, schemaDefinitions, beaconStateAccessors, miscHelpers);
     final AttestationDataValidatorGloas attestationDataValidator =
         new AttestationDataValidatorGloas(config, miscHelpers, beaconStateAccessors);
+    final AttestationUtilPq attestationUtil =
+        new AttestationUtilPq(
+            config, schemaDefinitions, beaconStateAccessors, miscHelpers, attestationDataValidator);
     final VoluntaryExitValidatorElectra voluntaryExitValidator =
         new VoluntaryExitValidatorElectra(config, predicates, beaconStateAccessors);
     final OperationValidator operationValidator =

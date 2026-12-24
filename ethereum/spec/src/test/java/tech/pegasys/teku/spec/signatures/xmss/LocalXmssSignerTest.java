@@ -113,8 +113,9 @@ class LocalXmssSignerTest {
   }
 
   @Test
-  void signsAnAttestationThatABlockAccepts() {
-    final BeaconState state = block1.getState();
+  void signsAnAttestationThatABlockAccepts() throws Exception {
+    // A block of the next slot includes it
+    final BeaconState state = SPEC.processSlots(block1.getState(), UInt64.valueOf(2));
     final AttestationData data =
         SPEC.getGenericAttestationData(
             UInt64.ONE, state, block1.getBlock().getMessage(), UInt64.ZERO);
