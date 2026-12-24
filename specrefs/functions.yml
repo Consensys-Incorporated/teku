@@ -9268,10 +9268,12 @@
 
 - name: on_block#fulu
   sources:
+    - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/block/BlockImporter.java
+      search: attesterSlashingRejection.rejectsBlock(spec, block)
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/forkchoice/ForkChoice.java
       search: private SafeFuture<BlockImportResult> onBlock(
   spec: |
-    <spec fn="on_block" fork="fulu" hash="ce6b49be">
+    <spec fn="on_block" fork="fulu" hash="2a7d4868">
     def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
         """
         Run ``on_block`` upon receiving a new block.
@@ -9300,6 +9302,11 @@
             store.finalized_checkpoint.epoch,
         )
         assert store.finalized_checkpoint.root == finalized_checkpoint_block
+
+        # [New in Fulu:EIP8560]
+        # Attester slashings are disabled
+        if compute_epoch_at_slot(block.slot) >= ATTESTER_SLASHINGS_DISABLED_EPOCH:
+            assert len(block.body.attester_slashings) == 0
 
         # [Modified in Fulu:EIP7594]
         # Check if blob data is available
@@ -9337,7 +9344,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/block/BlockProcessorGloas.java
       search: public void executionProcessing(
   spec: |
-    <spec fn="on_block" fork="gloas" hash="f421166e">
+    <spec fn="on_block" fork="gloas" hash="5d5a9039">
     def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
         """
         Run ``on_block`` upon receiving a new block.
@@ -9372,9 +9379,9 @@
         )
         assert store.finalized_checkpoint.root == finalized_checkpoint_block
 
-        # [New in Gloas:EIP8560]
         # Attester slashings are disabled
-        assert len(block.body.attester_slashings) == 0
+        if compute_epoch_at_slot(block.slot) >= ATTESTER_SLASHINGS_DISABLED_EPOCH:
+            assert len(block.body.attester_slashings) == 0
 
         # Make a copy of the state to avoid mutability issues
         state = store.block_states[block.parent_root].copy()
@@ -14500,26 +14507,96 @@
         seen.attester_slashing_indices.update(slashable_indices)
     </spec>
 
-- name: validate_attester_slashing_gossip#gloas
+- name: validate_attester_slashing_gossip#fulu
   sources:
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/AttesterSlashingValidator.java
       search: validateForGossip(final AttesterSlashing slashing)
   spec: |
-    <spec fn="validate_attester_slashing_gossip" fork="gloas" hash="94ab29a4">
+    <spec fn="validate_attester_slashing_gossip" fork="fulu" hash="f8ca1d59">
     def validate_attester_slashing_gossip(
         seen: Seen,
         store: Store,
         attester_slashing: AttesterSlashing,
-        # [New in Gloas:EIP8560]
+        # [New in Fulu:EIP8560]
         current_time_ms: Uint64,
     ) -> None:
         """
         Validate an AttesterSlashing for gossip propagation.
         Raises GossipIgnore or GossipReject on validation failure.
         """
-        # [New in Gloas:EIP8560]
-        # [IGNORE] The current epoch is before the Gloas fork epoch
-        if not is_future_epoch(store, GLOAS_FORK_EPOCH, current_time_ms):
+        # [New in Fulu:EIP8560]
+        # [IGNORE] The current epoch is before ATTESTER_SLASHINGS_DISABLED_EPOCH
+        if not is_future_epoch(store, ATTESTER_SLASHINGS_DISABLED_EPOCH, current_time_ms):
+            raise GossipIgnore("attester slashings are disabled")
+
+        attestation_1 = attester_slashing.attestation_1
+        attestation_2 = attester_slashing.attestation_2
+
+        attesting_indices_1 = set(attestation_1.attesting_indices)
+        attesting_indices_2 = set(attestation_2.attesting_indices)
+        slashable_indices = attesting_indices_1.intersection(attesting_indices_2)
+
+        # [IGNORE] At least one index in the intersection has not yet been seen
+        new_indices = slashable_indices.difference(seen.attester_slashing_indices)
+        if len(new_indices) == 0:
+            raise GossipIgnore("all attester slashing indices already seen")
+
+        # [REJECT] The attestation data is slashable (double vote or surround vote)
+        if not is_slashable_attestation_data(attestation_1.data, attestation_2.data):
+            raise GossipReject("attestation data is not slashable")
+
+        state = store.block_states[get_head(store).root]
+
+        # [REJECT] All validator indices in the first indexed attestation are valid
+        if any(index >= len(state.validators) for index in attestation_1.attesting_indices):
+            raise GossipReject("validator index out of range in indexed attestation 1")
+
+        # [REJECT] The first indexed attestation has valid properties
+        if not is_valid_indexed_attestation(state, attestation_1):
+            raise GossipReject("invalid indexed attestation 1")
+
+        # [REJECT] All validator indices in the second indexed attestation are valid
+        if any(index >= len(state.validators) for index in attestation_2.attesting_indices):
+            raise GossipReject("validator index out of range in indexed attestation 2")
+
+        # [REJECT] The second indexed attestation has valid properties
+        if not is_valid_indexed_attestation(state, attestation_2):
+            raise GossipReject("invalid indexed attestation 2")
+
+        # [REJECT] At least one validator in the intersection is slashable
+        slashable_any = False
+        current_epoch = get_current_epoch(state)
+        for index in slashable_indices:
+            if is_slashable_validator(state.validators[index], current_epoch):
+                slashable_any = True
+                break
+        if not slashable_any:
+            raise GossipReject("no slashable validators in intersection")
+
+        # Mark these indices as seen
+        seen.attester_slashing_indices.update(slashable_indices)
+    </spec>
+
+- name: validate_attester_slashing_gossip#gloas
+  sources:
+    - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/AttesterSlashingValidator.java
+      search: validateForGossip(final AttesterSlashing slashing)
+  spec: |
+    <spec fn="validate_attester_slashing_gossip" fork="gloas" hash="f8ca1d59">
+    def validate_attester_slashing_gossip(
+        seen: Seen,
+        store: Store,
+        attester_slashing: AttesterSlashing,
+        # [New in Fulu:EIP8560]
+        current_time_ms: Uint64,
+    ) -> None:
+        """
+        Validate an AttesterSlashing for gossip propagation.
+        Raises GossipIgnore or GossipReject on validation failure.
+        """
+        # [New in Fulu:EIP8560]
+        # [IGNORE] The current epoch is before ATTESTER_SLASHINGS_DISABLED_EPOCH
+        if not is_future_epoch(store, ATTESTER_SLASHINGS_DISABLED_EPOCH, current_time_ms):
             raise GossipIgnore("attester slashings are disabled")
 
         attestation_1 = attester_slashing.attestation_1
@@ -15967,7 +16044,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/BlockGossipValidator.java
       search: public SafeFuture<InternalValidationResult> validate(
   spec: |
-    <spec fn="validate_beacon_block_gossip" fork="fulu" hash="abc3b970">
+    <spec fn="validate_beacon_block_gossip" fork="fulu" hash="227fc9eb">
     def validate_beacon_block_gossip(
         seen: Seen,
         store: Store,
@@ -15986,6 +16063,12 @@
         proposer_slot_key = (block.slot, block.proposer_index)
         if proposer_slot_key in seen.proposer_slots:
             raise GossipIgnore("block is not the first valid block for this slot and proposer")
+
+        # [New in Fulu:EIP8560]
+        # [REJECT] The block contains no attester slashings
+        if compute_epoch_at_slot(block.slot) >= ATTESTER_SLASHINGS_DISABLED_EPOCH:
+            if len(block.body.attester_slashings) > 0:
+                raise GossipReject("block contains attester slashings")
 
         # [IGNORE] The block is not from a future slot
         # (MAY be queued for processing at the appropriate slot)
@@ -16070,7 +16153,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/BlockGossipValidator.java
       search: public SafeFuture<InternalValidationResult> validate(
   spec: |
-    <spec fn="validate_beacon_block_gossip" fork="gloas" hash="ca9e479f">
+    <spec fn="validate_beacon_block_gossip" fork="gloas" hash="24487f89">
     def validate_beacon_block_gossip(
         seen: Seen,
         store: Store,
@@ -16091,10 +16174,10 @@
         if proposer_slot_key in seen.proposer_slots:
             raise GossipIgnore("block is not the first valid block for this slot and proposer")
 
-        # [New in Gloas:EIP8560]
         # [REJECT] The block contains no attester slashings
-        if len(block.body.attester_slashings) > 0:
-            raise GossipReject("block contains attester slashings")
+        if compute_epoch_at_slot(block.slot) >= ATTESTER_SLASHINGS_DISABLED_EPOCH:
+            if len(block.body.attester_slashings) > 0:
+                raise GossipReject("block contains attester slashings")
 
         # [IGNORE] The block is not from a future slot
         # (MAY be queued for processing at the appropriate slot)

@@ -35,7 +35,7 @@ public class BeaconNodeOptions {
   @Option(
       names = {"--Xreject-attester-slashings-enabled"},
       description =
-          "From Gloas, reject blocks that contain an attester slashing and ignore attester slashings received outside blocks (EIP-8560)",
+          "From the network's ATTESTER_SLASHINGS_DISABLED_EPOCH, reject blocks that contain an attester slashing and ignore attester slashings received outside blocks (EIP-8560)",
       paramLabel = "<BOOLEAN>",
       showDefaultValue = Visibility.ALWAYS,
       hidden = true,
