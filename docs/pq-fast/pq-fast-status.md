@@ -39,7 +39,14 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - `a4cb052cd2`: Izar's `beacon_block` topic rejects a block with an attestation whose signature count differs from its set bits, or an attester slashing whose indexed attestation's signature count differs from its indices (#6076).
   - `8926a72ee1`: `is_valid_single_attestation_for_block` applies attestation processing's data checks (#6077). A block leaves out single attestations of its own slot, from before the previous epoch, or with another source. Teku already packed on the block's slot state.
 - Checks at v1.7.3: Fulu, Gloas, Heze and Izar release vectors, 43,927 tests, 0 failures. Before these commits, v1.7.2's code failed 1,951 of them. The 3,143 skipped are master's runner skips (SSZ types Teku does not have, light client, partial columns, `ignore_payload_pending_el_validation`, `should_apply_proposer_boost_withheld`); this branch adds none. `ReferenceTestFinder`'s 14 ignores, run with the list lifted, still fail: 13 are issue 10608's proposer equivocation, and one is Izar's fast confirmation weights. specrefs are at v1.7.3; Izar's entries are all still exceptions.
-- Not checked at v1.7.3: interop. The genesis tools (eth-beacon-genesis PR 133, ethereum-genesis-generator PR 369) and Lodestar's image are still v1.7.2, and a v1.7.2 Izar genesis has another requests root in its bid.
+- Interop at v1.7.3 (2026-12-24), with `interop/run.sh`. Teku at `b9d974afcf` runs validators 0–31 and the other client 32–63. Setup: 6-second slots, geth `hegota-devnet-1` on both sides, a `teku genesis mock` Izar genesis, key ranges `0:1023`. Each pair agrees on every block from genesis, fills every slot, keeps both geth nodes level and finalizes epoch 3 on the same root. The rare differing samples are reads that straddle a slot start.
+  - Silver `orb-devnet-1` (image `c665a97`): Teku proposed 74 of the first 132 slots and silver 58.
+  - Nimbus `orb-devnet-1` (`3b71cd7f`), built locally because ethpandaops has no image yet: Teku 75 and Nimbus 85 of the first 160.
+  - Lodestar `orb-devnet-1` (v2.0.0, `fbc5044`): Teku 73 and Lodestar 87 of the first 160.
+  - Prysm `orb-devnet-1` (v7.5.0-rc.2, `e02e645`): Teku 93 and Prysm 67 of the first 160.
+  - `run.sh` takes `PEER=silver` and `PEER=nimbus` too.
+  - Seen, not Teku's: Lodestar logs `pubkeyCache: index N not found` from `prepareForNextSlot` before each of its proposals, and still proposes on time.
+  - Not checked: a genesis from the devnet's genesis tools (eth-beacon-genesis PR 133, ethereum-genesis-generator PR 369), which are still v1.7.2. A v1.7.2 Izar genesis has another requests root in its bid.
 - leanVM: the release vectors come from py-lean-pq 0.26 (protocol 13), and orb-devnet-1 uses bindings 0.25. XMSS signatures and VRF proofs verify across both, and Izar uses no leanVM aggregates, so every signed vector passes with 0.25. Aggregates do not cross-verify, which matters only when a fork adopts them.
 - Done, one commit each:
   - `9405ee48d3`: the milestone, fork keys, presets and flags take Izar's names. Java classes keep their `Pq` names.
@@ -108,7 +115,7 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 - Checks for the upgrade: the `pq` `fork` (39) and `transition` (32) vectors at `9954c20c` pass. They upgrade to their Izar and then to PQ, so the post state's previous version is Izar's; the executors give Teku's state that version. Every Heze vector at `9954c20c` (minimal, generated with `--fork=heze`) passes: 10,740 tests, 0 failures, 637 skipped (the `ssz_static` types and partial-column gossip that Teku skips for Gloas too). The release archives' Heze vectors (`v1.7.0-beta.6`) predate the 150-byte registrations, and two of their transitions fail to decode.
 - Left out of the Heze step: specrefs (hegota's are pinned to `v1.7.0`, this branch to `v1.7.0-beta.6`) and master's uint64 block-hash tests, which need master #11996.
 - Next:
-  - Interop at v1.7.3 once the genesis tools and another client move to it.
+  - A run from the devnet's genesis tools once they move to v1.7.3.
   - Several clients, each with an execution client, under Kurtosis once `ethereum-package` writes an Izar genesis (eth-beacon-genesis PR 133).
   - The registration cutoff and Izar auto-cancel, once specified.
 

@@ -1363,7 +1363,7 @@ orb-devnet-1 starts with every fork at genesis, Izar (PQ with orbit, consensus-s
 **V10 · consensus-specs v1.7.2.** Done on 2026-12-23: master's v1.7.0 and v1.7.1 with EIP-8560, Heze registrations kept on exit and consolidation, no preregistrations, the revised `upgrade_to_izar` (#6050), unscaled flag deltas for slashed orbit validators, and the release's `izar` vectors (status page).
 **V11 · Interop with pq-silver.** Done on 2026-12-23, locally without Kurtosis: silver's `orb-devnet-1` follows Teku through Heze and Izar and both finalize epoch 7 on the same checkpoint (status page). It found `c870e804ed`.
 **V12 · Izar at genesis.** Done on 2026-12-24: the genesis cases checked, and runs from the devnet's genesis tools with silver, geth and Lodestar (status page). `interop/run.sh` runs it in Docker. It found `e2485482cc`.
-**V13 · consensus-specs v1.7.3.** Done on 2026-12-24: the configurable EIP-8560 epoch, no voluntary exit or sweep threshold requests (U8's conversion goes with them), Izar's signature-count check on gossip blocks and the attestation data checks before packing. Every Fulu, Gloas, Heze and Izar vector passes (status page).
+**V13 · consensus-specs v1.7.3.** Done on 2026-12-24: the configurable EIP-8560 epoch, no voluntary exit or sweep threshold requests (U8's conversion goes with them), Izar's signature-count check on gossip blocks and the attestation data checks before packing. Every Fulu, Gloas, Heze and Izar vector passes, and Teku finalizes with silver, Nimbus, Lodestar and Prysm at v1.7.3 (status page).
 
 ### Phase O. Deferred
 

@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# Teku with Lodestar or Prysm on orb-devnet-1, all in Docker: two geth nodes, Teku with
-# validators 0-31 and the other client with validators 32-63, from one ERC-8517 mnemonic, mainnet
-# preset, every fork at genesis, Izar included. ethereum-genesis-generator writes the EL genesis,
-# with Bogota and the EIP-8483 contracts at genesis.
+# Teku with Lodestar, Prysm, Silver or Nimbus on orb-devnet-1, all in Docker: two geth nodes, Teku
+# with validators 0-31 and the other client with validators 32-63, from one ERC-8517 mnemonic,
+# mainnet preset, every fork at genesis, Izar included. ethereum-genesis-generator writes the EL
+# genesis, with Bogota and the EIP-8483 contracts at genesis.
 #
-# Usage: [PEER=lodestar|prysm] [SLOT_MS=4000] [GENESIS_DELAY=120] run.sh up | down | status
+# Usage: [PEER=lodestar|prysm|silver|nimbus] [SLOT_MS=4000] [GENESIS_DELAY=120]
+#        run.sh up | down | status
 #
 # Mainnet slots take 12 s, so the first finality (epoch 2) comes about 26 minutes after genesis.
 # SLOT_MS shortens the slot: 4000 finalizes in about 9.
 #
 # Needs build/install/teku (./gradlew installDist) and local/teku:develop (./gradlew localDocker).
+# Nimbus has no orb-devnet-1 image yet: build NIMBUS from status-im/nimbus-eth2 orb-devnet-1 with
+# docker/pq-devnet/build-image.sh.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 WORK=${WORK:-$REPO/build/pq-interop}
@@ -20,6 +23,8 @@ GENESIS_GENERATOR=${GENESIS_GENERATOR:-ethpandaops/ethereum-genesis-generator:6.
 PRYSM_BN=${PRYSM_BN:-ethpandaops/prysm-beacon-chain:orb-devnet-1-linux-arm64}
 PRYSM_VC=${PRYSM_VC:-ethpandaops/prysm-validator:orb-devnet-1}
 LODESTAR=${LODESTAR:-ethpandaops/lodestar:orb-devnet-1}
+SILVER=${SILVER:-ethpandaops/silver:orb-devnet-1}
+NIMBUS=${NIMBUS:-local/nimbus-eth2:orb-devnet-1}
 TEKU=${TEKU:-local/teku:develop}
 PEER=${PEER:-lodestar}
 VALIDATORS=64
@@ -40,6 +45,22 @@ rpc() { # url method params
 network_files() {
   mkdir -p "$NET"
   echo "$MNEMONIC" > "$NET/mnemonic.txt"
+  # silver-vc reads only an owner-only mnemonic
+  mkdir -p "$NET/silver"
+  echo "$MNEMONIC" > "$NET/silver/mnemonic.txt"
+  chmod 600 "$NET/silver/mnemonic.txt"
+  printf '{"leanvm":"0.25","xmss_leaves":"%s","vrf_slots":"%s"}\n' $XMSS_LEAVES $VRF_SLOTS \
+    > "$NET/silver/ranges.json"
+  # silver is QUIC only, and Teku dials it
+  printf 'external_ip_v4 = "172.30.0.21"\nquic_port = 31123\ndiscovery_port = 31133\ndata_storage_dir = "/tmp/silver"\n' \
+    > "$NET/silver/silver.toml"
+  # Nimbus takes BLS keystores and derives the PQ keys of their indices from the mnemonic
+  if [ "$PEER" = nimbus ] && [ ! -d "$NET/nimbus/nimbus-keys" ]; then
+    docker run --rm -v "$NET:/network" --entrypoint eth2-val-tools $GENESIS_GENERATOR keystores \
+      --insecure --source-mnemonic "$MNEMONIC" --source-min 32 --source-max 64 \
+      --out-loc /network/nimbus >/dev/null
+    echo "$MNEMONIC" > "$NET/nimbus/mnemonic.txt"
+  fi
   openssl rand -hex 32 > "$NET/jwt.hex"
   # Teku's mainnet config with every fork at epoch 0, distinct fork versions and chain 3151908
   python3 - "$REPO/ethereum/spec/src/main/resources/tech/pegasys/teku/spec/config/configs/mainnet.yaml" "$NET" "$SLOT_MS" <<'EOF'
@@ -123,6 +144,23 @@ up() {
     --Xexecution-block-hash=$HASH --Xexecution-gas-limit=$GAS
   printf 'genesis validators root 0x%s\n' $(od -An -tx1 -j8 -N32 "$NET/genesis.ssz" | tr -d ' \n')
 
+  local teku_peering=()
+  if [ "$PEER" = silver ]; then
+    docker run -d --name silver-bn --network $NETWORK --ip 172.30.0.21 -v "$NET:/network:ro" \
+      -p 5052:5051 -e RUST_LOG=info $SILVER \
+      --network /network --config /network/silver/silver.toml --beacon-api-bind 0.0.0.0:5051 \
+      --execution-endpoint http://172.30.0.11:8551 --jwt-secret /network/jwt.hex >/dev/null
+    local silver_id=
+    for _ in $(seq 1 60); do
+      silver_id=$(curl -s -m 2 http://127.0.0.1:5052/eth/v1/node/identity | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["peer_id"])' 2>/dev/null || true)
+      [ -n "$silver_id" ] && break; sleep 1
+    done
+    [ -n "$silver_id" ] || { echo "silver did not start"; exit 1; }
+    echo "Silver peer $silver_id"
+    teku_peering=(--Xp2p-quic-enabled=true --p2p-quic-port=9001
+      --p2p-static-peers=/ip4/172.30.0.21/udp/31123/quic-v1/p2p/$silver_id)
+  fi
+
   docker run -d --name teku --network $NETWORK --ip 172.30.0.20 -v "$NET:/network" \
     -p 5051:5051 $TEKU \
     --network=/network/config.yaml --genesis-state=/network/genesis.ssz --data-path=/tmp/teku \
@@ -134,14 +172,36 @@ up() {
     --Xstartup-target-peer-count=0 --rest-api-enabled=true --rest-api-interface=0.0.0.0 \
     --rest-api-host-allowlist='*' --rest-api-port=5051 \
     --validators-proposer-default-fee-recipient=0x0000000000000000000000000000000000000001 \
-    >/dev/null
+    ${teku_peering[@]+"${teku_peering[@]}"} >/dev/null
   for _ in $(seq 1 60); do
     if curl -sf http://127.0.0.1:5051/eth/v1/node/identity >/dev/null; then break; fi; sleep 2
   done
   PEER_ID=$(curl -s http://127.0.0.1:5051/eth/v1/node/identity | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["peer_id"])')
   echo "Teku peer $PEER_ID"
 
-  if [ "$PEER" = lodestar ]; then
+  if [ "$PEER" = silver ]; then
+    docker run -d --name silver-vc --network $NETWORK --ip 172.30.0.22 -v "$NET:/network:ro" \
+      -e RUST_LOG=info --entrypoint /usr/local/bin/silver-vc $SILVER \
+      --network /network --beacon-node http://172.30.0.21:5051 \
+      --mnemonic-file /network/silver/mnemonic.txt --accounts 32..64 --data-dir /tmp/silver-vc \
+      --init-leaf-records --key-ranges /network/silver/ranges.json \
+      --suggested-fee-recipient 0x0000000000000000000000000000000000000002 >/dev/null
+  elif [ "$PEER" = nimbus ]; then
+    # Nimbus wants owner-only keystores and keeps its leaf counters beside them: a fresh copy
+    docker run -d --name nimbus --network $NETWORK --ip 172.30.0.21 -v "$NET:/network:ro" \
+      -p 5052:5052 --entrypoint sh $NIMBUS -c \
+      "cp -r /network/nimbus /tmp/keys && chmod -R go-rwx /tmp/keys && \
+      exec /home/user/nimbus-eth2/build/nimbus_beacon_node --non-interactive \
+        --network=/network --data-dir=/tmp/nimbus --el=http://172.30.0.11:8551 \
+        --jwt-secret=/network/jwt.hex --validators-dir=/tmp/keys/nimbus-keys \
+        --secrets-dir=/tmp/keys/secrets --pq-seed-mnemonic-file=/tmp/keys/mnemonic.txt \
+        --pq-seed-account-min=32 --pq-seed-account-max=64 --pq-xmss-leaves=$XMSS_LEAVES \
+        --pq-vrf-slots=$VRF_SLOTS --discv5=false --tcp-port=9000 --udp-port=9000 \
+        --nat=extip:172.30.0.21 --direct-peer=/ip4/172.30.0.20/tcp/9000/p2p/$PEER_ID \
+        --subscribe-all-subnets --doppelganger-detection=false \
+        --rest --rest-address=0.0.0.0 --rest-port=5052 \
+        --suggested-fee-recipient=0x0000000000000000000000000000000000000002" >/dev/null
+  elif [ "$PEER" = lodestar ]; then
     docker run -d --name lodestar-bn --network $NETWORK --ip 172.30.0.21 -v "$NET:/network" \
       -p 9596:9596 $LODESTAR beacon \
       --paramsFile=/network/config.yaml --genesisStateFile=/network/genesis.ssz \
@@ -179,13 +239,16 @@ up() {
 }
 
 down() {
-  docker rm -f teku prysm-bn prysm-vc lodestar-bn lodestar-vc geth-teku geth-peer >/dev/null 2>&1 || true
+  docker rm -f teku prysm-bn prysm-vc lodestar-bn lodestar-vc silver-bn silver-vc nimbus \
+    geth-teku geth-peer >/dev/null 2>&1 || true
   docker network rm $NETWORK >/dev/null 2>&1 || true
 }
 
 status() {
   local port=3500
   [ "$PEER" = lodestar ] && port=9596
+  [ "$PEER" = silver ] && port=5052
+  [ "$PEER" = nimbus ] && port=5052
   for node in teku:5051 $PEER:$port; do
     local name=${node%%:*} url=http://127.0.0.1:${node##*:}
     echo "$name head: $(curl -s $url/eth/v1/beacon/headers/head | python3 -c 'import json,sys; d=json.load(sys.stdin)["data"]; print(d["header"]["message"]["slot"], d["root"])' 2>/dev/null)"

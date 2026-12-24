@@ -212,7 +212,7 @@ A run on a laptop: genesis came 2 minutes after the first node started; the seco
 
 ## Other clients
 
-[interop/run.sh](interop/run.sh) runs Teku against Prysm or Lodestar, all in Docker, mainnet preset, 64 validators. It writes its files under `build/pq-interop`:
+[interop/run.sh](interop/run.sh) runs Teku against Prysm, Lodestar, Silver or Nimbus, all in Docker, mainnet preset, 64 validators. It writes its files under `build/pq-interop`:
 
 ```bash
 ./gradlew installDist localDocker
@@ -232,6 +232,10 @@ What it sets up:
 - The other client's validators 32 to 63 from the same mnemonic, over Teku's ranges:
   - Prysm (`ethpandaops/prysm-beacon-chain:orb-devnet-0-linux-arm64`, `ethpandaops/prysm-validator:orb-devnet-0`): beacon node `--chain-config-file --genesis-state --peer=<Teku's multiaddr>`; validator client `--pq-mnemonic-file --pq-accounts=32:63 --xmss-leaves=0:65535 --vrf-slots=0:1048575 --init-signing-protection`.
   - Lodestar (built from `nflaig/orb-devnet-0-impl`): `beacon --paramsFile --genesisStateFile --directPeers=<Teku's multiaddr>`; `validator --pq.mnemonicFile --pq.accounts=32..63 --pq.xmssLeaves=0:65535 --pq.vrfSlots=0:1048575 --pq.initLeafRecords`.
+  - Silver (`ethpandaops/silver:orb-devnet-1`): QUIC only, so Teku dials it with `--Xp2p-quic-enabled=true --p2p-static-peers=<silver's QUIC multiaddr>`. `silver-vc --mnemonic-file --accounts 32..64 --key-ranges <json of the ranges> --init-leaf-records`; it reads only an owner-only mnemonic.
+  - Nimbus (`local/nimbus-eth2:orb-devnet-1`, set by `NIMBUS`): one process. Nimbus takes BLS keystores, so `eth2-val-tools keystores` writes those of 32–63, and `--pq-seed-mnemonic-file --pq-seed-account-min=32 --pq-seed-account-max=64` derives their PQ keys. Also `--pq-xmss-leaves --pq-vrf-slots --direct-peer=<Teku's multiaddr>`.
+
+Nimbus has no published `orb-devnet-1` image. `docker/pq-devnet/Dockerfile` copies a host-built binary into Ubuntu 24.04, so on macOS build the binary in an `ubuntu:24.04` container with Rust 1.99 or later: `make nimbus_beacon_node NIMFLAGS="-d:disableMarchNative"`. Then run `docker build -f docker/pq-devnet/Dockerfile -t local/nimbus-eth2:orb-devnet-1 .`.
 
 Prysm: `PEER=prysm` with the `orb-devnet-0` images above. Prysm has been updated since 2026-12-15, and this branch at `20abf3f027` was tested on 2026-12-16 and is fully compliant.
 
