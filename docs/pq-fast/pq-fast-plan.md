@@ -1349,7 +1349,7 @@ Ordered after M by default (decision b), but U3, which version 1 needs (3.7), ru
 
 ### Phase V. orb-devnet-1
 
-orb-devnet-1 starts with every fork at genesis, Izar (PQ with orbit, consensus-specs PR 6044) included. Until 2026-12-24 it started at Gloas and upgraded to Heze at epoch 1 and to Izar at epoch 10; that upgrade moves to a later devnet, and V4–V7 stay for it. The pin was `pq-orbit` `9954c20c` until V10 moved it to consensus-specs v1.7.2, with leanVM 0.25. Branch `orb-devnet-1`, one commit per entry.
+orb-devnet-1 starts with every fork at genesis, Izar (PQ with orbit, consensus-specs PR 6044) included. Until 2026-12-24 it started at Gloas and upgraded to Heze at epoch 1 and to Izar at epoch 10; that upgrade moves to a later devnet, and V4–V7 stay for it. The pin was `pq-orbit` `9954c20c` until V10 moved it to consensus-specs v1.7.2 and V13 to v1.7.3, with leanVM 0.25. Branch `orb-devnet-1`, one commit per entry.
 
 **V1 · Rename the PQ milestone to Izar.** Done, `9405ee48d3`.
 **V2 · leanVM 0.25.** Done, `5e8a53c885`.
@@ -1363,6 +1363,7 @@ orb-devnet-1 starts with every fork at genesis, Izar (PQ with orbit, consensus-s
 **V10 · consensus-specs v1.7.2.** Done on 2026-12-23: master's v1.7.0 and v1.7.1 with EIP-8560, Heze registrations kept on exit and consolidation, no preregistrations, the revised `upgrade_to_izar` (#6050), unscaled flag deltas for slashed orbit validators, and the release's `izar` vectors (status page).
 **V11 · Interop with pq-silver.** Done on 2026-12-23, locally without Kurtosis: silver's `orb-devnet-1` follows Teku through Heze and Izar and both finalize epoch 7 on the same checkpoint (status page). It found `c870e804ed`.
 **V12 · Izar at genesis.** Done on 2026-12-24: the genesis cases checked, and runs from the devnet's genesis tools with silver, geth and Lodestar (status page). `interop/run.sh` runs it in Docker. It found `e2485482cc`.
+**V13 · consensus-specs v1.7.3.** Done on 2026-12-24: the configurable EIP-8560 epoch, no voluntary exit or sweep threshold requests (U8's conversion goes with them), Izar's signature-count check on gossip blocks and the attestation data checks before packing. Every Fulu, Gloas, Heze and Izar vector passes (status page).
 
 ### Phase O. Deferred
 

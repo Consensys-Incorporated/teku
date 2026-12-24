@@ -6107,7 +6107,8 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/util/ProposerPreferencesUtilGloas.java
       search: public Optional<ProposerPreferences> createProposerPreferences(
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/util/ProposerPreferencesUtilGloas.java
-      search: public Optional<SignedProposerPreferences> createSignedProposerPreferences(
+      search: public Optional<SignedProposerPreferences> createSignedProposerPreferences\(\s+final ProposerPreferences preferences, final BLSSignature signature\)
+      regex: true
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/signatures/SigningRootUtil.java
       search: public Bytes signingRootForSignProposerPreferences(
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/signatures/LocalSigner.java
