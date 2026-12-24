@@ -127,7 +127,8 @@ public class BlockGossipValidator {
     }
 
     /*
-     * [REJECT] The block contains no attester slashing, from Gloas until Izar (EIP-8560)
+     * [REJECT] The block contains no attester slashing, from ATTESTER_SLASHINGS_DISABLED_EPOCH
+     * until Izar (EIP-8560)
      */
     if (attesterSlashingRejection.rejectsBlock(spec, block)) {
       return completedFuture(reject(AttesterSlashingRejection.BLOCK_REJECTED));
