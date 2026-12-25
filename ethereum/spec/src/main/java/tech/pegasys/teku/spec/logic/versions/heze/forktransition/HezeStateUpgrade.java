@@ -86,7 +86,6 @@ public class HezeStateUpgrade implements StateUpgrade<BeaconStateGloas> {
               state.setLatestExecutionPayloadBid(preStateGloas.getLatestExecutionPayloadBid());
               state.setPayloadExpectedWithdrawals(preStateGloas.getPayloadExpectedWithdrawals());
               state.setPtcWindow(preStateGloas.getPtcWindow());
-              // TODO EIP-8483: initialize validator_pq_registrations and builder_pq_registrations
             });
   }
 }

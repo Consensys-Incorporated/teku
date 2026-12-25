@@ -242,6 +242,94 @@ class CombinedChainDataClientTest {
   }
 
   @Test
+  void getSignedBlockAndStateInEffectAtSlot_shouldLookUpStateOfFinalizedBlockBySlot() {
+    final SignedBlockAndState blockAndState = dataStructureUtil.randomSignedBlockAndState(5);
+    final UInt64 slot = blockAndState.getSlot().plus(2);
+    givenBlockInEffectFromFinalizedStorage(slot, blockAndState.getBlock(), UInt64.valueOf(100));
+    when(historicalChainData.getLatestFinalizedStateAtSlot(blockAndState.getSlot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(blockAndState.getState())));
+
+    assertThat(client.getSignedBlockAndStateInEffectAtSlot(slot))
+        .isCompletedWithValue(Optional.of(blockAndState));
+    verify(store, never()).retrieveBlockState(any(Bytes32.class));
+    verify(historicalChainData, never()).getFinalizedStateByBlockRoot(any());
+    verify(historicalChainData, never()).getFinalizedSlotByBlockRoot(any());
+  }
+
+  @Test
+  void getSignedBlockAndStateInEffectAtSlot_shouldReturnEmptyWhenFinalizedStateIsNotAvailable() {
+    final SignedBlockAndState blockAndState = dataStructureUtil.randomSignedBlockAndState(5);
+    final UInt64 slot = blockAndState.getSlot().plus(2);
+    givenBlockInEffectFromFinalizedStorage(slot, blockAndState.getBlock(), UInt64.valueOf(100));
+    when(historicalChainData.getLatestFinalizedStateAtSlot(blockAndState.getSlot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+
+    assertThat(client.getSignedBlockAndStateInEffectAtSlot(slot))
+        .isCompletedWithValue(Optional.empty());
+    verify(store, never()).retrieveBlockState(any(Bytes32.class));
+    verify(historicalChainData, never()).getFinalizedStateByBlockRoot(any());
+    verify(historicalChainData, never()).getFinalizedSlotByBlockRoot(any());
+  }
+
+  @Test
+  void getSignedBlockAndStateInEffectAtSlot_shouldUseStoreForLatestFinalizedBlock() {
+    final SignedBlockAndState blockAndState = dataStructureUtil.randomSignedBlockAndState(5);
+    final UInt64 slot = blockAndState.getSlot().plus(2);
+    givenBlockInEffectFromFinalizedStorage(slot, blockAndState.getBlock(), blockAndState.getSlot());
+    when(store.retrieveBlockState(blockAndState.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(blockAndState.getState())));
+
+    assertThat(client.getSignedBlockAndStateInEffectAtSlot(slot))
+        .isCompletedWithValue(Optional.of(blockAndState));
+    verify(store).retrieveBlockState(blockAndState.getRoot());
+    verify(historicalChainData, never()).getLatestFinalizedStateAtSlot(any());
+  }
+
+  @Test
+  void getSignedBlockAndStateInEffectAtSlot_shouldUseStoreWhenBlockIsAfterLatestFinalizedBlock() {
+    final SignedBlockAndState blockAndState = dataStructureUtil.randomSignedBlockAndState(5);
+    final UInt64 slot = blockAndState.getSlot().plus(2);
+    // The database has recorded a finalization that the store has not caught up with yet
+    givenBlockInEffectFromFinalizedStorage(
+        slot, blockAndState.getBlock(), blockAndState.getSlot().minus(1));
+    when(store.retrieveBlockState(blockAndState.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(blockAndState.getState())));
+
+    assertThat(client.getSignedBlockAndStateInEffectAtSlot(slot))
+        .isCompletedWithValue(Optional.of(blockAndState));
+    verify(store).retrieveBlockState(blockAndState.getRoot());
+    verify(historicalChainData, never()).getLatestFinalizedStateAtSlot(any());
+  }
+
+  @Test
+  void getSignedBlockAndStateInEffectAtSlot_shouldUseStoreForRecentBlock() {
+    final SignedBlockAndState blockAndState = dataStructureUtil.randomSignedBlockAndState(5);
+    final UInt64 slot = blockAndState.getSlot().plus(2);
+    when(recentChainData.getStore()).thenReturn(store);
+    when(recentChainData.getBlockRootInEffectBySlot(slot))
+        .thenReturn(Optional.of(blockAndState.getRoot()));
+    when(recentChainData.retrieveSignedBlockByRoot(blockAndState.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(blockAndState.getBlock())));
+    when(store.retrieveBlockState(blockAndState.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(blockAndState.getState())));
+
+    assertThat(client.getSignedBlockAndStateInEffectAtSlot(slot))
+        .isCompletedWithValue(Optional.of(blockAndState));
+    verify(store).retrieveBlockState(blockAndState.getRoot());
+    verify(historicalChainData, never()).getLatestFinalizedBlockAtSlot(any());
+    verify(historicalChainData, never()).getLatestFinalizedStateAtSlot(any());
+  }
+
+  private void givenBlockInEffectFromFinalizedStorage(
+      final UInt64 slot, final SignedBeaconBlock block, final UInt64 latestFinalizedBlockSlot) {
+    when(recentChainData.getStore()).thenReturn(store);
+    when(recentChainData.getBlockRootInEffectBySlot(slot)).thenReturn(Optional.empty());
+    when(store.getLatestFinalizedBlockSlot()).thenReturn(latestFinalizedBlockSlot);
+    when(historicalChainData.getLatestFinalizedBlockAtSlot(slot))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(block)));
+  }
+
+  @Test
   void getStateForBlockProduction_retrievesStateUsingSelectedParentRoot() {
     final UInt64 proposalSlot = UInt64.valueOf(2);
     final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
@@ -485,6 +573,45 @@ class CombinedChainDataClientTest {
     assertThat(result).hasValue(block.getSlot());
     verify(historicalChainData, never()).getFinalizedSlotByBlockRoot(any());
     verify(historicalChainData, never()).getNonCanonicalBlockByRoot(any());
+  }
+
+  @Test
+  void isCanonicalBlock_shouldBeTrueForFinalizedBlockNotYetIndexedInStorage() {
+    final UInt64 slot = spec.computeStartSlotAtEpoch(UInt64.ONE);
+    final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 headRoot = dataStructureUtil.randomBytes32();
+    when(recentChainData.getFinalizedEpoch()).thenReturn(UInt64.ONE);
+    when(forkChoiceStrategy.getAncestor(headRoot, slot)).thenReturn(Optional.of(blockRoot));
+    when(historicalChainData.getFinalizedSlotByBlockRoot(blockRoot))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+
+    assertThat(client.isCanonicalBlock(slot, blockRoot, headRoot)).isCompletedWithValue(true);
+  }
+
+  @Test
+  void isCanonicalBlock_shouldNotWalkForkChoiceForFinalizedBlockIndexedInStorage() {
+    final UInt64 slot = spec.computeStartSlotAtEpoch(UInt64.ONE);
+    final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 headRoot = dataStructureUtil.randomBytes32();
+    when(recentChainData.getFinalizedEpoch()).thenReturn(UInt64.ONE);
+    when(historicalChainData.getFinalizedSlotByBlockRoot(blockRoot))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(slot)));
+
+    assertThat(client.isCanonicalBlock(slot, blockRoot, headRoot)).isCompletedWithValue(true);
+    verify(forkChoiceStrategy, never()).getAncestor(any(), any());
+  }
+
+  @Test
+  void isCanonicalBlock_shouldBeFalseForNonCanonicalBlockAtFinalizedSlot() {
+    final UInt64 slot = spec.computeStartSlotAtEpoch(UInt64.ONE);
+    final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 headRoot = dataStructureUtil.randomBytes32();
+    when(recentChainData.getFinalizedEpoch()).thenReturn(UInt64.ONE);
+    when(forkChoiceStrategy.getAncestor(headRoot, slot)).thenReturn(Optional.empty());
+    when(historicalChainData.getFinalizedSlotByBlockRoot(blockRoot))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+
+    assertThat(client.isCanonicalBlock(slot, blockRoot, headRoot)).isCompletedWithValue(false);
   }
 
   @Test

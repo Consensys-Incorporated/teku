@@ -64,28 +64,24 @@ public class PostExecutionPayloadEnvelope extends RestApiEndpoint {
   }
 
   private static EndpointMetadata createEndpointMetadata(final SchemaDefinitionCache schemaCache) {
-    final SchemaDefinitionsGloas schemaDefinitionsGloas =
-        schemaCache.getSchemaDefinition(SpecMilestone.GLOAS).toVersionGloas().orElseThrow();
-    final DeserializableTypeDefinition<SignedExecutionPayloadEnvelopeContents>
-        signedExecutionPayloadEnvelopeContentsType =
-            schemaDefinitionsGloas
-                .getSignedExecutionPayloadEnvelopeContentsSchema()
-                .getJsonTypeDefinition();
-    final DeserializableTypeDefinition<SignedExecutionPayloadEnvelope>
-        signedExecutionPayloadEnvelopeType =
-            schemaDefinitionsGloas
-                .getSignedExecutionPayloadEnvelopeSchema()
-                .getJsonTypeDefinition();
-    final SerializableOneOfTypeDefinition<SszData> requestType =
+    final SerializableOneOfTypeDefinitionBuilder<SszData> requestTypeBuilder =
         new SerializableOneOfTypeDefinitionBuilder<SszData>()
-            .title("SignedExecutionPayloadEnvelopeRequest")
-            .withType(
-                value -> value instanceof SignedExecutionPayloadEnvelopeContents,
-                signedExecutionPayloadEnvelopeContentsType)
-            .withType(
-                value -> value instanceof SignedExecutionPayloadEnvelope,
-                signedExecutionPayloadEnvelopeType)
-            .build();
+            .title("SignedExecutionPayloadEnvelopeRequest");
+    for (final SpecMilestone milestone : schemaCache.getSupportedMilestones()) {
+      if (milestone.isLessThan(SpecMilestone.GLOAS)) {
+        continue;
+      }
+      final SchemaDefinitionsGloas schemas =
+          SchemaDefinitionsGloas.required(schemaCache.getSchemaDefinition(milestone));
+      requestTypeBuilder.withType(
+          value ->
+              value.getSchema().equals(schemas.getSignedExecutionPayloadEnvelopeContentsSchema()),
+          schemas.getSignedExecutionPayloadEnvelopeContentsSchema().getJsonTypeDefinition());
+      requestTypeBuilder.withType(
+          value -> value.getSchema().equals(schemas.getSignedExecutionPayloadEnvelopeSchema()),
+          schemas.getSignedExecutionPayloadEnvelopeSchema().getJsonTypeDefinition());
+    }
+    final SerializableOneOfTypeDefinition<SszData> requestType = requestTypeBuilder.build();
 
     return EndpointMetadata.post(ROUTE)
         .operationId("publishExecutionPayloadEnvelope")
@@ -107,10 +103,7 @@ public class PostExecutionPayloadEnvelope extends RestApiEndpoint {
                 "When true, the body is SignedExecutionPayloadEnvelopeContents. When false, the body is SignedExecutionPayloadEnvelope."))
         .requestBodyType(
             requestType,
-            context ->
-                isBlobDataIncluded(context.getHeaders())
-                    ? signedExecutionPayloadEnvelopeContentsType
-                    : signedExecutionPayloadEnvelopeType,
+            context -> selectJsonRequestBodyType(context.getHeaders(), schemaCache),
             HeaderBasedOctetStreamRequestContentTypeDefinition.parseBytes(
                 (bytes, headers) -> deserializeRequestBody(bytes, headers, schemaCache)))
         .response(
@@ -165,6 +158,22 @@ public class PostExecutionPayloadEnvelope extends RestApiEndpoint {
           signedExecutionPayloadEnvelope, broadcastValidationLevel);
     }
     throw new BadRequestException("Invalid signed execution payload envelope request body");
+  }
+
+  // ExecutionRequests changes in Heze, so JSON and SSZ must select the same fork schema.
+  private static DeserializableTypeDefinition<? extends SszData> selectJsonRequestBodyType(
+      final Map<String, String> headers, final SchemaDefinitionCache schemaCache) {
+    final SchemaDefinitionsGloas schemaDefinitionsGloas =
+        headerBasedSelector(
+            schemaCache,
+            Optional.ofNullable(headers.get(HEADER_CONSENSUS_VERSION)),
+            (__, schemaDefinitions) -> SchemaDefinitionsGloas.required(schemaDefinitions));
+    if (isBlobDataIncluded(headers)) {
+      return schemaDefinitionsGloas
+          .getSignedExecutionPayloadEnvelopeContentsSchema()
+          .getJsonTypeDefinition();
+    }
+    return schemaDefinitionsGloas.getSignedExecutionPayloadEnvelopeSchema().getJsonTypeDefinition();
   }
 
   private static SszData deserializeRequestBody(

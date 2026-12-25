@@ -54,6 +54,7 @@ import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
@@ -410,9 +411,12 @@ class BlockOperationSelectorFactoryTest {
   }
 
   @Test
-  void shouldNotSelectPooledAttesterSlashingsInGloas() {
-    final Spec gloasSpec = spy(TestSpecFactory.createMinimalGloas());
-    // Only the fork makes the slashings invalid
+  void shouldNotSelectPooledAttesterSlashingsFromDisabledEpoch() {
+    final Spec gloasSpec =
+        spy(
+            TestSpecFactory.createMinimalWithAttesterSlashingsDisabledEpoch(
+                SpecMilestone.GLOAS, UInt64.ONE));
+    // Only the epoch makes the slashings invalid
     doReturn(Optional.empty()).when(gloasSpec).validateAttesterSlashing(any(), any());
     final AttesterSlashingValidator validator =
         new AttesterSlashingValidator(
@@ -425,7 +429,7 @@ class BlockOperationSelectorFactoryTest {
             invocation ->
                 validator.validateForBlockInclusion(
                     invocation.getArgument(0), invocation.getArgument(1)));
-    // Pre-Gloas slashings, more than fit in a block
+    // Slashings pooled before the epoch, more than fit in a block
     for (int i = 0; i < 10; i++) {
       addToPool(attesterSlashingPool, dataStructureUtil.randomAttesterSlashing());
     }

@@ -13,6 +13,9 @@
 
 package tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze;
 
+import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.BUILDER_PQ_REGISTRATIONS_SCHEMA;
+import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.VALIDATOR_PQ_REGISTRATIONS_SCHEMA;
+
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
@@ -34,11 +37,11 @@ import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
 /**
  * The Heze state removes {@code eth1_data}, {@code eth1_data_votes}, {@code eth1_deposit_index} and
  * {@code deposit_requests_start_index} (EIP-8015). Their slots are gaps, so the remaining fields
- * keep their tree positions: {@code active_fields(width=46, gaps=(8, 9, 10, 28))}.
+ * keep their tree positions: {@code active_fields(width=48, gaps=(8, 9, 10, 28))}.
  */
-// TODO EIP-8483: add validator_pq_registrations and builder_pq_registrations, which make the spec's
-// width 48
 public class BeaconStateSchemaHeze extends BeaconStateSchemaGloas {
+  public static final int VALIDATOR_PQ_REGISTRATIONS_FIELD_INDEX = PTC_WINDOW_INDEX + 1;
+  public static final int BUILDER_PQ_REGISTRATIONS_FIELD_INDEX = PTC_WINDOW_INDEX + 2;
 
   private static final Set<String> REMOVED_FIELD_NAMES =
       Stream.of(
@@ -61,8 +64,18 @@ public class BeaconStateSchemaHeze extends BeaconStateSchemaGloas {
   private static List<SszField> getFields(
       final SpecConfigHeze specConfig, final SchemaRegistry schemaRegistry) {
     return Stream.concat(
-            BeaconStateFields.getCommonFields(specConfig).stream(),
-            getUniqueFields(specConfig, schemaRegistry).stream())
+            Stream.concat(
+                BeaconStateFields.getCommonFields(specConfig).stream(),
+                getUniqueFields(specConfig, schemaRegistry).stream()),
+            Stream.of(
+                new SszField(
+                    VALIDATOR_PQ_REGISTRATIONS_FIELD_INDEX,
+                    BeaconStateFields.VALIDATOR_PQ_REGISTRATIONS,
+                    () -> schemaRegistry.get(VALIDATOR_PQ_REGISTRATIONS_SCHEMA)),
+                new SszField(
+                    BUILDER_PQ_REGISTRATIONS_FIELD_INDEX,
+                    BeaconStateFields.BUILDER_PQ_REGISTRATIONS,
+                    () -> schemaRegistry.get(BUILDER_PQ_REGISTRATIONS_SCHEMA))))
         .filter(field -> !REMOVED_FIELD_NAMES.contains(field.getName()))
         .sorted(Comparator.comparingInt(SszField::getIndex))
         .toList();
@@ -70,7 +83,7 @@ public class BeaconStateSchemaHeze extends BeaconStateSchemaGloas {
 
   /** Each field keeps its Gloas index, so the removed fields' indices become gaps. */
   private static boolean[] activeFields(final List<SszField> fields) {
-    final boolean[] activeFields = new boolean[PTC_WINDOW_INDEX + 1];
+    final boolean[] activeFields = new boolean[BUILDER_PQ_REGISTRATIONS_FIELD_INDEX + 1];
     fields.forEach(field -> activeFields[field.getIndex()] = true);
     return activeFields;
   }

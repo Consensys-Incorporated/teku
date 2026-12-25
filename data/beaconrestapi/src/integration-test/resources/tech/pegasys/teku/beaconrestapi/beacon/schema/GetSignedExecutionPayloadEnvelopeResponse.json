@@ -18,6 +18,8 @@
       "type" : "object",
       "oneOf" : [ {
         "$ref" : "#/components/schemas/SignedExecutionPayloadEnvelope"
+      }, {
+        "$ref" : "#/components/schemas/SignedExecutionPayloadEnvelopeHeze"
       } ]
     }
   }

@@ -11,17 +11,21 @@
  * specific language governing permissions and limitations under the License.
  */
 
-package tech.pegasys.teku.reference.phase0.ssz_generic.containers;
+package tech.pegasys.teku.infrastructure.ssz.primitive;
+
+import static com.google.common.base.Preconditions.checkArgument;
+import static tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchemas.UINT16_SCHEMA;
 
 import tech.pegasys.teku.infrastructure.ssz.impl.AbstractSszPrimitive;
 
 public class SszUInt16 extends AbstractSszPrimitive<Integer> {
 
-  public static SszUInt16 of(final Integer val) {
-    return new SszUInt16(val);
+  public static SszUInt16 of(final int value) {
+    checkArgument(0 <= value && value <= 0xFFFF, "Value %s is outside range for uint16", value);
+    return new SszUInt16(value);
   }
 
-  private SszUInt16(final Integer val) {
-    super(val, UInt16PrimitiveSchema.UINT16_SCHEMA);
+  private SszUInt16(final int value) {
+    super(value, UINT16_SCHEMA);
   }
 }

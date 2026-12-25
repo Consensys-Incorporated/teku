@@ -23,6 +23,7 @@ import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ONE;
 import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -35,6 +36,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.bls.BLS;
 import tech.pegasys.teku.bls.BLSSignature;
+import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.bls.BLSTestUtil;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
@@ -56,6 +58,8 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.Be
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.generator.ChainBuilder.BlockOptions;
+import tech.pegasys.teku.spec.logic.common.statetransition.blockvalidator.BatchSignatureVerifier;
+import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
@@ -88,7 +92,23 @@ public class BlockGossipValidatorTest {
 
   @BeforeEach
   void setUp(final SpecContext specContext) {
-    spec = specContext.getSpec();
+    setUpChain(specContext.getSpec());
+  }
+
+  private void useSpecDisablingAttesterSlashings(final SpecMilestone milestone) {
+    setUpChain(
+        TestSpecFactory.create(
+            milestone,
+            Eth2Network.MINIMAL,
+            builder ->
+                builder
+                    .blsSignatureVerifier(BLSSignatureVerifier.NOOP)
+                    .batchSignatureVerifierSupplier(() -> BatchSignatureVerifier.NOOP),
+            Map.of("ATTESTER_SLASHINGS_DISABLED_EPOCH", "0")));
+  }
+
+  private void setUpChain(final Spec chainSpec) {
+    spec = chainSpec;
     storageSystem = InMemoryStorageSystemBuilder.buildDefault(spec);
     storageSystem.chainUpdater().initializeGenesis(false);
     recentChainData = storageSystem.recentChainData();
@@ -107,7 +127,9 @@ public class BlockGossipValidatorTest {
   }
 
   @TestTemplate
-  void shouldRejectBlockWithAttesterSlashingFromGloas(final SpecContext specContext) {
+  void shouldRejectBlockWithAttesterSlashingFromDisabledEpoch(final SpecContext specContext) {
+    specContext.assumeFuluActive();
+    useSpecDisablingAttesterSlashings(specContext.getSpecMilestone());
     final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
     // Gossip validation does not run the state transition, so any attester slashing will do
     final SignedBeaconBlock block =
@@ -122,17 +144,62 @@ public class BlockGossipValidatorTest {
             .getBlock();
     storageSystem.chainUpdater().setCurrentSlot(nextSlot);
 
-    if (specContext.getSpecMilestone().isGreaterThanOrEqualTo(SpecMilestone.GLOAS)) {
-      assertThat(blockGossipValidator.validate(block, true))
-          .isCompletedWithValue(
-              InternalValidationResult.reject(AttesterSlashingRejection.BLOCK_REJECTED));
-      verify(receivedBlockEventsChannelPublisher, never()).onBlockValidated(block);
-      final BlockGossipValidator nonRejectingValidator =
-          createValidator(storageSystem, AttesterSlashingRejection.DISABLED);
-      assertResultIsAccept(block, nonRejectingValidator.validate(block, true));
-    } else {
-      assertResultIsAccept(block, blockGossipValidator.validate(block, true));
-    }
+    assertThat(blockGossipValidator.validate(block, true))
+        .isCompletedWithValue(
+            InternalValidationResult.reject(AttesterSlashingRejection.BLOCK_REJECTED));
+    verify(receivedBlockEventsChannelPublisher, never()).onBlockValidated(block);
+    final BlockGossipValidator nonRejectingValidator =
+        createValidator(storageSystem, AttesterSlashingRejection.DISABLED);
+    assertResultIsAccept(block, nonRejectingValidator.validate(block, true));
+  }
+
+  @TestTemplate
+  void shouldAcceptBlockWithAttesterSlashingWhenDisabledEpochIsNotConfigured(
+      final SpecContext specContext) {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    final SignedBeaconBlock block =
+        storageSystem
+            .chainBuilder()
+            .generateBlockAtSlot(
+                nextSlot,
+                BlockOptions.create()
+                    .setSkipStateTransition(true)
+                    .addAttesterSlashing(
+                        specContext.getDataStructureUtil().randomAttesterSlashingAtSlot(nextSlot)))
+            .getBlock();
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+
+    assertResultIsAccept(block, blockGossipValidator.validate(block, true));
+  }
+
+  @TestTemplate
+  void shouldRejectBlockWithAttesterSlashingBeforeFutureSlotAndParentChecks(
+      final SpecContext specContext) {
+    specContext.assumeFuluActive();
+    useSpecDisablingAttesterSlashings(specContext.getSpecMilestone());
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    final SignedBeaconBlock block =
+        storageSystem
+            .chainBuilder()
+            .generateBlockAtSlot(
+                nextSlot,
+                BlockOptions.create()
+                    .setSkipStateTransition(true)
+                    .addAttesterSlashing(
+                        specContext.getDataStructureUtil().randomAttesterSlashingAtSlot(nextSlot)))
+            .getBlock();
+    final SignedBeaconBlock blockWithUnknownParent =
+        SignedBeaconBlock.create(
+            spec, createBlockWithUnknownParent(block, Optional.empty()), block.getSignature());
+    final InternalValidationResult expectedResult =
+        InternalValidationResult.reject(AttesterSlashingRejection.BLOCK_REJECTED);
+
+    // the current slot has not advanced, so the block is from the future
+    assertThat(blockGossipValidator.validate(block, true)).isCompletedWithValue(expectedResult);
+
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+    assertThat(blockGossipValidator.validate(blockWithUnknownParent, true))
+        .isCompletedWithValue(expectedResult);
   }
 
   @TestTemplate
