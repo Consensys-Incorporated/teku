@@ -480,55 +480,34 @@ class DefaultExecutionPayloadManagerTest {
   }
 
   @Test
-  public void shouldStopHoldingGossipResultAfterTheNextSlotButImportPayloadOnceItsBlockArrives() {
+  public void shouldIgnoreHeldGossipPayloadOnceItsSlotIsNoLongerKept() {
     final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(42);
     final SignedExecutionPayloadEnvelope signedExecutionPayload =
         signedExecutionPayloadForBlock(block);
     givenValidationResult(signedExecutionPayload, SAVE_FOR_FUTURE);
 
     final SafeFuture<InternalValidationResult> result = validateAndImport(signedExecutionPayload);
-    // held through the next slot
+    // kept through the next slot, as its block may still arrive
     executionPayloadManager.onSlot(UInt64.valueOf(43));
     assertThat(result).isNotDone();
 
     executionPayloadManager.onSlot(UInt64.valueOf(44));
     assertThat(result).isCompletedWithValue(SAVE_FOR_FUTURE);
 
-    // still kept, so it is imported once its block arrives, without gossip forwarding it
-    givenValidationResult(signedExecutionPayload, ACCEPT);
-    givenSuccessfulImport(signedExecutionPayload);
+    // no longer kept, so it isn't validated again once its block is imported
     executionPayloadManager.onBlockImported(block, false);
     asyncRunner.executeDueActions();
-    verify(receivedExecutionPayloadEventsChannelPublisher)
-        .onExecutionPayloadImported(signedExecutionPayload, false);
-    assertThat(result).isCompletedWithValue(SAVE_FOR_FUTURE);
-  }
-
-  @Test
-  public void shouldImportPayloadFromBeforeThePreviousSlotWithoutHoldingItsGossipResult() {
-    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(40);
-    final SignedExecutionPayloadEnvelope signedExecutionPayload =
-        signedExecutionPayloadForBlock(block);
-    givenValidationResult(signedExecutionPayload, SAVE_FOR_FUTURE);
-
-    assertThat(validateAndImport(signedExecutionPayload)).isCompletedWithValue(SAVE_FOR_FUTURE);
-
-    givenValidationResult(signedExecutionPayload, ACCEPT);
-    givenSuccessfulImport(signedExecutionPayload);
-    executionPayloadManager.onBlockImported(block, false);
-    asyncRunner.executeDueActions();
-    verify(receivedExecutionPayloadEventsChannelPublisher)
-        .onExecutionPayloadImported(signedExecutionPayload, false);
+    verify(executionPayloadGossipValidator, times(1))
+        .validate(signedExecutionPayload, Optional.empty());
+    verify(forkChoice, never()).onExecutionPayloadEnvelope(any(), any(), any());
   }
 
   @Test
   public void shouldIgnoreGossipPayloadFromASlotWhichIsNotKept() {
-    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(42);
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(40);
     final SignedExecutionPayloadEnvelope signedExecutionPayload =
         signedExecutionPayloadForBlock(block);
     givenValidationResult(signedExecutionPayload, SAVE_FOR_FUTURE);
-    // further back than the pool keeps
-    executionPayloadManager.onSlot(UInt64.valueOf(1000));
 
     assertThat(validateAndImport(signedExecutionPayload)).isCompletedWithValue(SAVE_FOR_FUTURE);
 

@@ -69,7 +69,7 @@ public class PoolFactory {
   private static final int DEFAULT_MAX_PENDING_PROPOSER_PREFERENCES = 256;
   private static final int DEFAULT_MAX_PENDING_EXECUTION_PAYLOAD_BIDS = 1000;
   // one envelope is kept per block and builder, over the few slots kept
-  private static final int DEFAULT_MAX_PENDING_EXECUTION_PAYLOADS = 64;
+  private static final int DEFAULT_MAX_PENDING_EXECUTION_PAYLOADS = 16;
   // Gloas blocks retain roughly 4-5x their SSZ size on the heap, so this bounds each pending block
   // pool to a few hundred MB while leaving headroom over observed usage
   private static final int DEFAULT_PENDING_BLOCK_BYTES_MULTIPLIER = 4;
@@ -277,8 +277,8 @@ public class PoolFactory {
   }
 
   /**
-   * Envelopes received before their block, kept until it is imported, as late as it arrives, or
-   * until it is finalized. Envelopes from the next slot are kept, for clock disparity.
+   * Envelopes received before their block, kept until it is imported. Envelopes from the previous
+   * slot are kept, as their block may still arrive, and from the next slot, for clock disparity.
    */
   public PendingPool<PendingExecutionPayload> createPendingPoolForExecutionPayloads(
       final Spec spec, final int maxQueueSize) {
@@ -286,7 +286,7 @@ public class PoolFactory {
         pendingPoolsSizeGauge,
         "execution_payloads",
         spec,
-        DEFAULT_HISTORICAL_SLOT_TOLERANCE,
+        UInt64.ONE,
         UInt64.ONE,
         maxQueueSize,
         pending -> pending.executionPayload().hashTreeRoot(),

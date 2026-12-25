@@ -224,7 +224,6 @@ import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidManager.Re
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadBidSelector;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadManager;
 import tech.pegasys.teku.statetransition.execution.FailedExecutionPayloadPool;
-import tech.pegasys.teku.statetransition.execution.PendingExecutionPayload;
 import tech.pegasys.teku.statetransition.execution.ProposerPreferencesManager;
 import tech.pegasys.teku.statetransition.execution.ReceivedExecutionPayloadBidEventsChannel;
 import tech.pegasys.teku.statetransition.execution.ReceivedExecutionPayloadEventsChannel;
@@ -1112,9 +1111,6 @@ public class BeaconChainController extends Service implements BeaconChainControl
               spec, gossipValidationHelper, blockGossipValidator, invalidBlockRoots);
       final ReceivedExecutionPayloadEventsChannel receivedExecutionPayloadEventsChannelPublisher =
           eventChannels.getPublisher(ReceivedExecutionPayloadEventsChannel.class);
-      final PendingPool<PendingExecutionPayload> pendingExecutionPayloads =
-          poolFactory.createPendingPoolForExecutionPayloads(spec);
-      eventChannels.subscribe(FinalizedCheckpointChannel.class, pendingExecutionPayloads);
       final DefaultExecutionPayloadManager executionPayloadManager =
           new DefaultExecutionPayloadManager(
               spec,
@@ -1125,7 +1121,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
               executionLayer,
               receivedExecutionPayloadEventsChannelPublisher,
               recentChainData,
-              pendingExecutionPayloads,
+              poolFactory.createPendingPoolForExecutionPayloads(spec),
               blockRootsWithInvalidExecutionPayload);
       final FailedExecutionPayloadPool failedExecutionPayloadPool =
           new FailedExecutionPayloadPool(executionPayloadManager, beaconAsyncRunner);

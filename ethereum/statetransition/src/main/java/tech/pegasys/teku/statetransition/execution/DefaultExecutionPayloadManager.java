@@ -81,8 +81,6 @@ public class DefaultExecutionPayloadManager
   private final PendingPool<PendingExecutionPayload> pendingExecutionPayloads;
   private final Set<Bytes32> blockRootsWithInvalidExecutionPayload;
 
-  private volatile UInt64 currentSlot = UInt64.ZERO;
-
   public DefaultExecutionPayloadManager(
       final Spec spec,
       final TimeProvider timeProvider,
@@ -138,10 +136,9 @@ public class DefaultExecutionPayloadManager
    * get that result straight away: it is kept, and a new future is returned, which waits for the
    * block. It completes with the result of validating the envelope again once the block is
    * imported, so gossip forwards the envelope if it is accepted then. It completes with {@code
-   * SAVE_FOR_FUTURE}, which gossip ignores, as soon as the envelope is no longer kept (not kept at
-   * all, replaced by a better candidate, or evicted from the pool), and at the latest at the end of
-   * the slot after the envelope's own. The envelope can stay kept longer, to be imported if its
-   * block arrives late, but gossip doesn't forward it then. See {@code addPendingExecutionPayload}.
+   * SAVE_FOR_FUTURE}, which gossip ignores, as soon as the envelope is no longer kept: not kept at
+   * all, replaced by a better candidate, or evicted from the pool, at the latest at the end of the
+   * next slot. See {@code addPendingExecutionPayload}.
    */
   @Override
   public SafeFuture<InternalValidationResult> validateAndImportExecutionPayload(
@@ -269,17 +266,14 @@ public class DefaultExecutionPayloadManager
 
   /**
    * Keeps the latest candidate received before payload due, or the first one if none was. A
-   * candidate which isn't kept, or is no longer kept, has its gossip result released, as has one
-   * from before the previous slot.
+   * candidate which isn't kept, or is no longer kept, has its gossip result released.
    *
    * <p>Gossip neither forwards nor can publish again an envelope it was told to ignore: it was seen
    * when received, so publishing it once accepted is refused as a duplicate. An envelope received
    * before its block, which is common as it follows the block closely, would then reach only the
    * peers its sender sent it to. So the gossip result of an envelope is held while it is kept, and
-   * gossip forwards it if it is accepted once its block is imported. It is held through the slot
-   * after the envelope's own at most, and the pool keeps a limited number of envelopes, which
-   * bounds the results held. The envelope itself can stay kept longer, so it is still imported if
-   * its block arrives late.
+   * gossip forwards it if it is accepted once its block is imported. The pool keeps envelopes for a
+   * few slots and a limited number of them, which bounds the results held.
    */
   private synchronized void addPendingExecutionPayload(final PendingExecutionPayload candidate) {
     final SignedExecutionPayloadEnvelope executionPayload = candidate.executionPayload();
@@ -303,9 +297,6 @@ public class DefaultExecutionPayloadManager
           pendingExecutionPayloads.remove(displaced);
           displaced.releaseGossipValidation();
         });
-    if (isPastGossipHold(candidate, currentSlot)) {
-      candidate.releaseGossipValidation();
-    }
   }
 
   /**
@@ -324,11 +315,6 @@ public class DefaultExecutionPayloadManager
     takePendingExecutionPayloads(blockRoot)
         .forEach(
             pendingExecutionPayload -> validateAgain(pendingExecutionPayload, Optional.empty()));
-  }
-
-  private static boolean isPastGossipHold(
-      final PendingExecutionPayload pendingExecutionPayload, final UInt64 slot) {
-    return pendingExecutionPayload.executionPayload().getSlot().isLessThan(slot.minusMinZero(1));
   }
 
   private Optional<PendingExecutionPayload> findPendingExecutionPayload(
@@ -479,12 +465,12 @@ public class DefaultExecutionPayloadManager
 
   @Override
   public void onSlot(final UInt64 slot) {
-    currentSlot = slot;
     pendingExecutionPayloads.onSlot(slot);
-    // gossip doesn't wait for the result of an envelope past the slot after its own, while the
-    // envelope stays kept in case its block arrives later
+    // the pool prunes only once per epoch, while gossip waits for the results held, so envelopes
+    // from before the previous slot are removed and released every slot
     pendingExecutionPayloads
-        .getItemsMatching(pending -> isPastGossipHold(pending, slot))
+        .removeItemsMatching(
+            pending -> pending.executionPayload().getSlot().isLessThan(slot.minusMinZero(1)))
         .forEach(PendingExecutionPayload::releaseGossipValidation);
   }
 
