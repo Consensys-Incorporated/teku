@@ -117,6 +117,14 @@ class MiscHelpersPqTest {
   }
 
   @Test
+  void requestPubkeyIsTheXmssKeyAfterThePrefix() {
+    final XmssPublicKey xmssKey = XmssPublicKey.fromBytes(XMSS_KEY);
+    final Bytes48 requestPubkey = MiscHelpersPq.computeRequestPubkey(xmssKey);
+    assertThat(requestPubkey).isEqualTo(prefixed(XMSS_KEY));
+    assertThat(MiscHelpersPq.computeRequestXmssPubkey(requestPubkey)).isEqualTo(xmssKey);
+  }
+
+  @Test
   void depositVrfRootIsTheSignaturePrefixOfAnXmssDeposit() {
     final Bytes signature = Bytes.concatenate(VRF_ROOT, Bytes.repeat((byte) 0x09, 56));
     assertThat(MiscHelpersPq.computeDepositVrfRoot(deposit(prefixed(XMSS_KEY), signature)))

@@ -13,13 +13,12 @@
 
 package tech.pegasys.teku.validator.coordinator.duties;
 
-import static tech.pegasys.teku.validator.api.ValidatorApiChannel.PQ_DUTY_PUBLIC_KEY;
-
 import java.util.Optional;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
 
 /** The key a duty names for its validator. */
 public final class DutyPublicKeys {
@@ -27,15 +26,20 @@ public final class DutyPublicKeys {
   private DutyPublicKeys() {}
 
   /**
-   * The validator's BLS key, or {@code PQ_DUTY_PUBLIC_KEY} for a validator of a PQ state, which
-   * holds no BLS keys. Empty for an index outside the registry.
+   * The validator's BLS key or, for a validator of a PQ state, which holds no BLS keys, its XMSS
+   * key in 48 bytes: {@code XMSS_DEPOSIT_PREFIX} and the key. Empty for an index outside the
+   * registry.
    */
   public static Optional<BLSPublicKey> getDutyPublicKey(
       final Spec spec, final BeaconState state, final UInt64 validatorIndex) {
     if (state.toVersionPq().isPresent()) {
-      return validatorIndex.isLessThan(state.getValidators().size())
-          ? Optional.of(PQ_DUTY_PUBLIC_KEY)
-          : Optional.empty();
+      if (validatorIndex.isGreaterThanOrEqualTo(state.getValidators().size())) {
+        return Optional.empty();
+      }
+      return Optional.of(
+          BLSPublicKey.fromBytesCompressed(
+              MiscHelpersPq.computeRequestPubkey(
+                  state.getValidators().get(validatorIndex.intValue()).getXmssPublicKey())));
     }
     return spec.getValidatorPubKey(state, validatorIndex);
   }

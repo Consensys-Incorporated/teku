@@ -68,7 +68,10 @@ public class PredicatesPq extends PredicatesGloas {
     return Hash.shake256(data, VRF_NODE_SIZE);
   }
 
-  /** is_legacy_pubkey: whether a deposit's 48-byte key is a BLS key rather than an XMSS key. */
+  /**
+   * is_legacy_pubkey: whether a 48-byte key is a BLS key rather than an XMSS key. A BLS key must be
+   * compressed: its top bit is set, so it never starts with {@code XMSS_DEPOSIT_PREFIX}.
+   */
   public static boolean isLegacyPubkey(final Bytes pubkey) {
     return !pubkey.slice(0, XMSS_DEPOSIT_PREFIX.size()).equals(XMSS_DEPOSIT_PREFIX);
   }

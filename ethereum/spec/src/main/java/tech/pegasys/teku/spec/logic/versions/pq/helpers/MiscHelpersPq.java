@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
@@ -171,6 +172,14 @@ public class MiscHelpersPq extends MiscHelpersGloas {
   /** The XMSS key after the prefix of a request's key: {@code XMSSPubkey(pubkey[8:])}. */
   public static XmssPublicKey computeRequestXmssPubkey(final Bytes pubkey) {
     return XmssPublicKey.fromBytes(pubkey.slice(XMSS_DEPOSIT_PREFIX.size()));
+  }
+
+  /**
+   * Non-spec function. Returns the 48 bytes that name an XMSS key where a BLS key fits, as in a
+   * request: {@code Bytes48(XMSS_DEPOSIT_PREFIX + pubkey)}.
+   */
+  public static Bytes48 computeRequestPubkey(final XmssPublicKey pubkey) {
+    return Bytes48.wrap(Bytes.concatenate(XMSS_DEPOSIT_PREFIX, pubkey.toBytes()));
   }
 
   /** compute_deposit_vrf_root: the VRF root of the validator that {@code deposit} creates. */

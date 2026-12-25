@@ -17,13 +17,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.spec.generator.signatures.NoOpLocalSigner.NO_OP_SIGNER;
-import static tech.pegasys.teku.validator.api.ValidatorApiChannel.PQ_DUTY_PUBLIC_KEY;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes48;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSPublicKey;
@@ -37,6 +37,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
 import tech.pegasys.teku.spec.signatures.xmss.XmssSigner;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
@@ -55,12 +56,13 @@ class PqDutyKeysTest {
   private final BLSPublicKey pqKey = dataStructureUtil.randomPublicKey();
   private final BLSPublicKey blsOnlyKey = dataStructureUtil.randomPublicKey();
   private final Bytes32 dependentRoot = dataStructureUtil.randomBytes32();
+  private final XmssPublicKey xmssKey = dataStructureUtil.randomXmssPublicKey();
+  private final BLSPublicKey otherDutyKey = dutyKey(dataStructureUtil.randomXmssPublicKey());
 
   private PqDutyKeys pqDutyKeys;
 
   @BeforeEach
   void setUp() {
-    final XmssPublicKey xmssKey = dataStructureUtil.randomXmssPublicKey();
     final XmssSigner xmssSigner = mock(XmssSigner.class);
     when(xmssSigner.getPublicKey()).thenReturn(xmssKey);
     validators.addValidator(
@@ -92,9 +94,9 @@ class PqDutyKeysTest {
             true,
             dependentRoot,
             List.of(
-                attesterDuty(PQ_DUTY_PUBLIC_KEY, 3),
-                attesterDuty(PQ_DUTY_PUBLIC_KEY, 4),
-                attesterDuty(PQ_DUTY_PUBLIC_KEY, 5)));
+                attesterDuty(dutyKey(xmssKey), 3),
+                attesterDuty(otherDutyKey, 4),
+                attesterDuty(otherDutyKey, 5)));
 
     assertThat(pqDutyKeys.nameValidators(duties))
         .isEqualTo(
@@ -104,8 +106,19 @@ class PqDutyKeysTest {
                 List.of(
                     attesterDuty(pqKey, 3),
                     // Only validators with PQ keys are found by index
-                    attesterDuty(PQ_DUTY_PUBLIC_KEY, 4),
-                    attesterDuty(PQ_DUTY_PUBLIC_KEY, 5))));
+                    attesterDuty(otherDutyKey, 4),
+                    attesterDuty(otherDutyKey, 5))));
+  }
+
+  @Test
+  void namesOwnedPqValidatorsInDutiesWithTheAllZeroKey() {
+    // An older beacon node names every PQ validator by 48 zero bytes
+    final BLSPublicKey zeroKey = BLSPublicKey.fromBytesCompressed(Bytes48.ZERO);
+    final AttesterDuties duties =
+        new AttesterDuties(false, dependentRoot, List.of(attesterDuty(zeroKey, 3)));
+
+    assertThat(pqDutyKeys.nameValidators(duties))
+        .isEqualTo(new AttesterDuties(false, dependentRoot, List.of(attesterDuty(pqKey, 3))));
   }
 
   @Test
@@ -115,8 +128,8 @@ class PqDutyKeysTest {
         new ProposerDuties(
             dependentRoot,
             List.of(
-                new ProposerDuty(PQ_DUTY_PUBLIC_KEY, 3, slot),
-                new ProposerDuty(PQ_DUTY_PUBLIC_KEY, 6, slot.plus(1))),
+                new ProposerDuty(dutyKey(xmssKey), 3, slot),
+                new ProposerDuty(otherDutyKey, 6, slot.plus(1))),
             false);
 
     assertThat(pqDutyKeys.nameValidators(duties))
@@ -125,7 +138,7 @@ class PqDutyKeysTest {
                 dependentRoot,
                 List.of(
                     new ProposerDuty(pqKey, 3, slot),
-                    new ProposerDuty(PQ_DUTY_PUBLIC_KEY, 6, slot.plus(1))),
+                    new ProposerDuty(otherDutyKey, 6, slot.plus(1))),
                 false));
   }
 
@@ -134,9 +147,7 @@ class PqDutyKeysTest {
     final UInt64 slot = UInt64.valueOf(9);
     final PayloadTimelinessCommitteeDuties duties =
         new PayloadTimelinessCommitteeDuties(
-            false,
-            dependentRoot,
-            List.of(new PtcDuty(PQ_DUTY_PUBLIC_KEY, UInt64.valueOf(3), slot)));
+            false, dependentRoot, List.of(new PtcDuty(dutyKey(xmssKey), UInt64.valueOf(3), slot)));
 
     assertThat(pqDutyKeys.nameValidators(duties))
         .isEqualTo(
@@ -150,6 +161,10 @@ class PqDutyKeysTest {
         new AttesterDuties(false, dependentRoot, List.of(attesterDuty(blsOnlyKey, 3)));
 
     assertThat(pqDutyKeys.nameValidators(duties)).isSameAs(duties);
+  }
+
+  private static BLSPublicKey dutyKey(final XmssPublicKey xmssPublicKey) {
+    return BLSPublicKey.fromBytesCompressed(MiscHelpersPq.computeRequestPubkey(xmssPublicKey));
   }
 
   private AttesterDuty attesterDuty(final BLSPublicKey publicKey, final int validatorIndex) {

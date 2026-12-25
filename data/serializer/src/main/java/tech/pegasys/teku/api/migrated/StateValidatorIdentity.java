@@ -25,6 +25,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
 
 public class StateValidatorIdentity
     extends Container3<StateValidatorIdentity, SszUInt64, SszPublicKey, SszUInt64> {
@@ -71,17 +72,25 @@ public class StateValidatorIdentity
     return getField0().get();
   }
 
+  /**
+   * The identity of the validator at {@code index}. A validator of a PQ state, which holds no BLS
+   * keys, is named by its XMSS key in 48 bytes: {@code XMSS_DEPOSIT_PREFIX} and the key.
+   */
   public static Optional<StateValidatorIdentity> fromState(
       final BeaconState state, final Integer index) {
     if (index >= state.getValidators().size()) {
       return Optional.empty();
     }
     final Validator validator = state.getValidators().get(index);
+    final SszPublicKey publicKey =
+        state.toVersionPq().isPresent()
+            ? new SszPublicKey(MiscHelpersPq.computeRequestPubkey(validator.getXmssPublicKey()))
+            : new SszPublicKey(validator.getPublicKey());
     return Optional.of(
         new StateValidatorIdentity(
             SSZ_SCHEMA,
             SszUInt64.of(UInt64.valueOf(index)),
-            new SszPublicKey(validator.getPublicKey()),
+            publicKey,
             SszUInt64.of(validator.getActivationEpoch())));
   }
 }

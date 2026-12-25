@@ -14,12 +14,12 @@
 package tech.pegasys.teku.validator.coordinator.duties;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static tech.pegasys.teku.validator.api.ValidatorApiChannel.PQ_DUTY_PUBLIC_KEY;
 
 import it.unimi.dsi.fastutil.ints.IntList;
 import java.util.List;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.ethereum.json.types.validator.AttesterDuties;
 import tech.pegasys.teku.ethereum.json.types.validator.AttesterDuty;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -29,6 +29,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.MutableBeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSetsSchema;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
 /** PQ validator.md, validator assignments: only an epoch's attesting set attests in it. */
@@ -92,7 +93,14 @@ class AttesterDutiesGeneratorPqTest {
         .allSatisfy(
             duty -> {
               // A PQ state holds no BLS keys
-              assertThat(duty.getPublicKey()).isEqualTo(PQ_DUTY_PUBLIC_KEY);
+              assertThat(duty.getPublicKey())
+                  .isEqualTo(
+                      BLSPublicKey.fromBytesCompressed(
+                          MiscHelpersPq.computeRequestPubkey(
+                              state
+                                  .getValidators()
+                                  .get(duty.getValidatorIndex())
+                                  .getXmssPublicKey())));
               final IntList committee =
                   spec.getBeaconCommittee(
                       state, duty.getSlot(), UInt64.valueOf(duty.getCommitteeIndex()));

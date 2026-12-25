@@ -161,7 +161,7 @@ What PQ removed answers empty or with a 400:
 - `/eth/v1/beacon/pool/payload_attestations` answers an empty list: PQ blocks carry no payload attestations, and XMSS signatures do not aggregate;
 - block production over REST answers 400: only the validator client in the beacon node's process produces PQ blocks.
 
-Attester, proposer and PTC duties name the all-zero key, as a PQ state holds no BLS keys. The validator client finds its own validators by index.
+A PQ state holds no BLS keys, so attester, proposer and PTC duties and validator identities name a validator's XMSS key in 48 bytes: 8 zero bytes (`XMSS_DEPOSIT_PREFIX`) and the key. Validator ids take this form or the 40-byte key. The validator client finds its own validators by index.
 
 ## Telemetry
 

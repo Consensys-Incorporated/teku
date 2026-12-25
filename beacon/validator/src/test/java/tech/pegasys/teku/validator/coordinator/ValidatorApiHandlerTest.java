@@ -43,7 +43,6 @@ import static tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayload
 import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel.EQUIVOCATION;
 import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel.GOSSIP;
 import static tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel.NOT_REQUIRED;
-import static tech.pegasys.teku.validator.api.ValidatorApiChannel.PQ_DUTY_PUBLIC_KEY;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntList;
@@ -140,6 +139,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.Mut
 import tech.pegasys.teku.spec.datastructures.state.versions.heze.ValidatorPqRegistrationSchema;
 import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
 import tech.pegasys.teku.spec.logic.common.util.SyncCommitteeUtil;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
 import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
@@ -1544,7 +1544,7 @@ class ValidatorApiHandlerTest {
   }
 
   @Test
-  void getProposerDuties_shouldNamePqProposersByIndexOnly() {
+  void getProposerDuties_shouldNamePqProposersByXmssKey() {
     setUp(TestSpecFactory.createMinimalPq());
     final BeaconState state = createStateWithActiveValidators(epochStartSlot);
     when(chainDataClient.getStateAtSlotExact(epochStartSlot))
@@ -1561,14 +1561,14 @@ class ValidatorApiHandlerTest {
     assertThat(duties.getDuties())
         .allSatisfy(
             duty -> {
-              assertThat(duty.getPublicKey()).isEqualTo(PQ_DUTY_PUBLIC_KEY);
+              assertThat(duty.getPublicKey()).isEqualTo(pqDutyKey(state, duty.getValidatorIndex()));
               assertThat(duty.getValidatorIndex())
                   .isEqualTo(spec.getBeaconProposerIndex(state, duty.getSlot()));
             });
   }
 
   @Test
-  void getPtcDuties_shouldNamePqValidatorsByIndexOnly() {
+  void getPtcDuties_shouldNamePqValidatorsByXmssKey() {
     setUp(TestSpecFactory.createMinimalPq());
     final BeaconState state = createStateWithActiveValidatorsAndInitialisedPtcWindow();
     when(chainDataClient.getStateAtSlotExact(previousEpochStartSlot))
@@ -1589,7 +1589,7 @@ class ValidatorApiHandlerTest {
                 .map(
                     entry ->
                         new PtcDuty(
-                            PQ_DUTY_PUBLIC_KEY,
+                            pqDutyKey(state, entry.getIntKey()),
                             UInt64.valueOf(entry.getIntKey()),
                             entry.getValue()))
                 .toList());
@@ -2379,5 +2379,11 @@ class ValidatorApiHandlerTest {
 
     when(chainDataProvider.getStateValidators("head", validators, new HashSet<>()))
         .thenReturn(SafeFuture.completedFuture(Optional.of(stateValidators)));
+  }
+
+  private static BLSPublicKey pqDutyKey(final BeaconState state, final int validatorIndex) {
+    return BLSPublicKey.fromBytesCompressed(
+        MiscHelpersPq.computeRequestPubkey(
+            state.getValidators().get(validatorIndex).getXmssPublicKey()));
   }
 }

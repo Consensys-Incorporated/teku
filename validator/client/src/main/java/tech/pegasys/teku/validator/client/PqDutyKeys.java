@@ -13,7 +13,7 @@
 
 package tech.pegasys.teku.validator.client;
 
-import static tech.pegasys.teku.validator.api.ValidatorApiChannel.PQ_DUTY_PUBLIC_KEY;
+import static tech.pegasys.teku.spec.logic.versions.pq.helpers.PredicatesPq.isLegacyPubkey;
 
 import java.util.List;
 import java.util.function.Function;
@@ -28,8 +28,9 @@ import tech.pegasys.teku.validator.client.loader.OwnedValidators;
 
 /**
  * Names owned PQ validators in duties by their BLS keys. A PQ state holds no BLS keys, so a duty
- * from one names {@code PQ_DUTY_PUBLIC_KEY}, and this client finds the validator by the duty's
- * index. Duties that name a key are returned as they are.
+ * from one names the validator's XMSS key in 48 bytes, {@code XMSS_DEPOSIT_PREFIX} and the key, and
+ * this client finds the validator by the duty's index. Duties that name a BLS key are returned as
+ * they are.
  */
 public class PqDutyKeys {
 
@@ -119,7 +120,7 @@ public class PqDutyKeys {
   }
 
   private static boolean isPq(final BLSPublicKey publicKey) {
-    return PQ_DUTY_PUBLIC_KEY.equals(publicKey);
+    return !isLegacyPubkey(publicKey.toBytesCompressed());
   }
 
   @FunctionalInterface

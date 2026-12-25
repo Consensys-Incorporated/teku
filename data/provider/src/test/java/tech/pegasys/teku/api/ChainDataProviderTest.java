@@ -63,6 +63,7 @@ import tech.pegasys.teku.api.migrated.StateValidatorIdentity;
 import tech.pegasys.teku.api.migrated.SyncCommitteeRewardData;
 import tech.pegasys.teku.api.provider.GenesisData;
 import tech.pegasys.teku.api.response.ValidatorStatus;
+import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.SafeFutureAssert;
 import tech.pegasys.teku.infrastructure.bytes.Bytes20;
@@ -103,6 +104,7 @@ import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.generator.AttestationGenerator;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.EpochProcessor;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
 import tech.pegasys.teku.spec.schemas.api.StatePtcData;
 import tech.pegasys.teku.spec.util.BeaconStateBuilderCapella;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
@@ -462,6 +464,31 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
             .map(v -> v.getValidator().getPublicKey().toBytesCompressed())
             .collect(toList());
     assertThat(pubkeys).containsExactly(key);
+  }
+
+  @Test
+  public void filteredValidatorsList_shouldFilterPqValidatorsByXmssKeyOfEitherLength() {
+    final Spec pqSpec = TestSpecFactory.createMinimalPq();
+    final DataStructureUtil pqData = new DataStructureUtil(pqSpec);
+    final BeaconState internalState = pqData.randomBeaconState(16);
+    final ChainDataProvider provider = pqProvider(pqSpec);
+    // The XMSS key itself, 40 bytes, or 48 bytes: XMSS_DEPOSIT_PREFIX and the key
+    final String xmssKey =
+        internalState.getValidators().get(3).getXmssPublicKey().toBytes().toHexString();
+    final String requestPubkey =
+        MiscHelpersPq.computeRequestPubkey(internalState.getValidators().get(5).getXmssPublicKey())
+            .toHexString();
+    final String missingKey =
+        MiscHelpersPq.computeRequestPubkey(pqData.randomXmssPublicKey()).toHexString();
+
+    final List<Integer> indices =
+        provider
+            .getFilteredValidatorList(
+                internalState, List.of(xmssKey, requestPubkey, missingKey), emptySet())
+            .stream()
+            .map(v -> v.getIndex().intValue())
+            .toList();
+    assertThat(indices).containsExactlyInAnyOrder(3, 5);
   }
 
   @Test
@@ -1000,6 +1027,29 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
         provider.getValidatorIdentitiesFromState(internalState, List.of("0"));
     assertThat(validatorIdentitiesFromState.size()).isEqualTo(1);
     assertThat(validatorIdentitiesFromState.get(0)).isEqualTo(identity);
+  }
+
+  @Test
+  public void getValidatorIdentitiesFromState_shouldNamePqValidatorsByXmssKeyIn48Bytes() {
+    final Spec pqSpec = TestSpecFactory.createMinimalPq();
+    final BeaconState internalState = new DataStructureUtil(pqSpec).randomBeaconState(8);
+    final ChainDataProvider provider = pqProvider(pqSpec);
+    final Validator validator = internalState.getValidators().get(2);
+    final Bytes48 requestPubkey = MiscHelpersPq.computeRequestPubkey(validator.getXmssPublicKey());
+
+    assertThat(provider.getValidatorIdentitiesFromState(internalState, emptyList()).size())
+        .isEqualTo(8);
+
+    final SszList<StateValidatorIdentity> validatorIdentitiesFromState =
+        provider.getValidatorIdentitiesFromState(
+            internalState, List.of(requestPubkey.toHexString()));
+    assertThat(validatorIdentitiesFromState.size()).isEqualTo(1);
+    assertThat(validatorIdentitiesFromState.get(0))
+        .isEqualTo(
+            StateValidatorIdentity.create(
+                UInt64.valueOf(2),
+                BLSPublicKey.fromBytesCompressed(requestPubkey),
+                validator.getActivationEpoch()));
   }
 
   @Test
@@ -1748,5 +1798,16 @@ public class ChainDataProviderTest extends AbstractChainDataProviderTest {
       final LightClientUpdateStore store, final LightClientFinalityUpdate update) {
     store.addFinalityUpdate(update, data.randomBytes32(), (slot, root) -> true);
     store.publishFinalityUpdateIfLatest(update);
+  }
+
+  private ChainDataProvider pqProvider(final Spec pqSpec) {
+    return new ChainDataProvider(
+        pqSpec,
+        recentChainData,
+        combinedChainDataClient,
+        rewardCalculatorMock,
+        mockBlobSidecarReconstructionProvider,
+        mockBlobReconstructionProvider,
+        new LightClientUpdateStore(pqSpec));
   }
 }

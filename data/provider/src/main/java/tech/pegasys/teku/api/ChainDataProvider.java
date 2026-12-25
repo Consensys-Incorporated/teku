@@ -98,6 +98,8 @@ import tech.pegasys.teku.spec.logic.common.statetransition.epoch.status.Validato
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.EpochProcessingException;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.SlotProcessingException;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.PredicatesPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.schemas.api.StatePtcData;
 import tech.pegasys.teku.spec.schemas.api.StateValidatorBalanceData;
@@ -433,6 +435,11 @@ public class ChainDataProvider {
             state, XmssPublicKey.fromBytes(getBytesFromParameter(validatorParameter)));
       }
       final Bytes48 keyBytes = getBytes48FromParameter(validatorParameter);
+      if (!PredicatesPq.isLegacyPubkey(keyBytes)) {
+        // An XMSS key in 48 bytes, XMSS_DEPOSIT_PREFIX and the key, as in a request
+        return spec.getValidatorIndexByXmssKey(
+            state, MiscHelpersPq.computeRequestXmssPubkey(keyBytes));
+      }
       try {
         return spec.getValidatorIndex(state, BLSPublicKey.fromBytesCompressed(keyBytes));
       } catch (IllegalArgumentException ex) {
