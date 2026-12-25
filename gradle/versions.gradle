@@ -1,6 +1,6 @@
 dependencyManagement {
 	imports {
-		mavenBom 'io.netty:netty-bom:4.2.21.Final'
+		mavenBom 'io.netty:netty-bom:4.2.22.Final'
 		// Remove these pins when Javalin uses Jetty 12.1.11 or later.
 		// Jetty 12.1.11 fixes https://github.com/jetty/jetty.project/issues/15226.
 		mavenBom 'org.eclipse.jetty:jetty-bom:12.1.11'
