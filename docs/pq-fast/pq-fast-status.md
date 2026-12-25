@@ -47,6 +47,7 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - `run.sh` takes `PEER=silver` and `PEER=nimbus` too.
   - Seen, not Teku's: Lodestar logs `pubkeyCache: index N not found` from `prepareForNextSlot` before each of its proposals, and still proposes on time.
   - Not checked: a genesis from the devnet's genesis tools (eth-beacon-genesis PR 133, ethereum-genesis-generator PR 369), which are still v1.7.2. A v1.7.2 Izar genesis has another requests root in its bid.
+- jvm-libp2p 1.4.2 (`aad274dae4`, master #12053), before launch. With 1.4.1, Teku reopened its gossip stream up to 12,000 times a second after every Silver restart, and about 1,000 times a second to Grandine all the time. 1.4.2's fix (jvm-libp2p#572) stops both. The p2p and eth2 networking tests and `PqTwoNodesTest` pass.
 - leanVM: the release vectors come from py-lean-pq 0.26 (protocol 13), and orb-devnet-1 uses bindings 0.25. XMSS signatures and VRF proofs verify across both, and Izar uses no leanVM aggregates, so every signed vector passes with 0.25. Aggregates do not cross-verify, which matters only when a fork adopts them.
 - Done, one commit each:
   - `9405ee48d3`: the milestone, fork keys, presets and flags take Izar's names. Java classes keep their `Pq` names.
