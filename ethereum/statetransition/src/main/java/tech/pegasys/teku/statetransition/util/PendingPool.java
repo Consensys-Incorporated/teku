@@ -231,8 +231,18 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
     sizeGauge.set(pendingItems.size(), itemType);
   }
 
+  /**
+   * Returns the items matching the {@code predicate}, which stay in the pool.
+   *
+   * @param predicate selects the items to return
+   * @return the matching items
+   */
+  public synchronized List<T> getItemsMatching(final Predicate<T> predicate) {
+    return pendingItems.values().stream().filter(predicate).toList();
+  }
+
   public synchronized List<T> removeItemsMatching(final Predicate<T> predicate) {
-    final List<T> itemsToRemove = pendingItems.values().stream().filter(predicate).toList();
+    final List<T> itemsToRemove = getItemsMatching(predicate);
     itemsToRemove.forEach(this::remove);
     return itemsToRemove;
   }

@@ -277,8 +277,8 @@ public class PoolFactory {
   }
 
   /**
-   * Envelopes received before their block, kept until it is imported. Envelopes from the previous
-   * slot are kept, as their block may still arrive, and from the next slot, for clock disparity.
+   * Envelopes received before their block, kept until it is imported, as late as it arrives, or
+   * until it is finalized. Envelopes from the next slot are kept, for clock disparity.
    */
   public PendingPool<PendingExecutionPayload> createPendingPoolForExecutionPayloads(
       final Spec spec, final int maxQueueSize) {
@@ -286,7 +286,7 @@ public class PoolFactory {
         pendingPoolsSizeGauge,
         "execution_payloads",
         spec,
-        UInt64.ONE,
+        DEFAULT_HISTORICAL_SLOT_TOLERANCE,
         UInt64.ONE,
         maxQueueSize,
         pending -> pending.executionPayload().hashTreeRoot(),

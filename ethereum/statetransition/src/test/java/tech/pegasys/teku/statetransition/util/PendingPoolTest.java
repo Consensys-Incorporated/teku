@@ -692,6 +692,23 @@ public class PendingPoolTest {
   }
 
   @Test
+  public void getItemsMatching_returnsOnlyMatchingItemsWithoutRemovingThem() {
+    final SignedBeaconBlock matchingBlock =
+        dataStructureUtil.randomSignedBeaconBlock(currentSlot.longValue());
+    final SignedBeaconBlock otherBlock =
+        dataStructureUtil.randomSignedBeaconBlock(currentSlot.plus(UInt64.ONE).longValue());
+    pendingPool.add(matchingBlock);
+    pendingPool.add(otherBlock);
+
+    final List<SignedBeaconBlock> matchingItems =
+        pendingPool.getItemsMatching(block -> block.getSlot().equals(currentSlot));
+
+    assertThat(matchingItems).containsExactly(matchingBlock);
+    assertThat(pendingPool.contains(matchingBlock)).isTrue();
+    assertThat(pendingPool.contains(otherBlock)).isTrue();
+  }
+
+  @Test
   public void removeItemsDependingOn_removesAndReturnsOnlyDependentItems() {
     final Bytes32 requiredRoot = dataStructureUtil.randomBytes32();
     final SignedBeaconBlock firstDependentBlock =
@@ -798,22 +815,24 @@ public class PendingPoolTest {
   }
 
   @Test
-  public void createPendingPoolForExecutionPayloads_shouldKeepPreviousCurrentAndNextSlots() {
+  public void createPendingPoolForExecutionPayloads_shouldKeepHistoryAndNextSlot() {
     final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
     final DataStructureUtil gloasDataStructureUtil = new DataStructureUtil(gloasSpec);
-    final UInt64 slot = UInt64.valueOf(10);
+    final UInt64 historicalSlotTolerance = UInt64.valueOf(320);
+    final UInt64 slot = UInt64.valueOf(1000);
     final PendingPool<PendingExecutionPayload> pendingExecutionPayloadPool =
         new PoolFactory(metricsSystem).createPendingPoolForExecutionPayloads(gloasSpec);
     pendingExecutionPayloadPool.onSlot(slot);
 
     final List<PendingExecutionPayload> kept =
         List.of(
-            pendingExecutionPayload(gloasDataStructureUtil, slot.minus(1)),
+            pendingExecutionPayload(gloasDataStructureUtil, slot.minus(historicalSlotTolerance)),
             pendingExecutionPayload(gloasDataStructureUtil, slot),
             pendingExecutionPayload(gloasDataStructureUtil, slot.plus(1)));
     final List<PendingExecutionPayload> ignored =
         List.of(
-            pendingExecutionPayload(gloasDataStructureUtil, slot.minus(2)),
+            pendingExecutionPayload(
+                gloasDataStructureUtil, slot.minus(historicalSlotTolerance).minus(1)),
             pendingExecutionPayload(gloasDataStructureUtil, slot.plus(2)));
     kept.forEach(pendingExecutionPayloadPool::add);
     ignored.forEach(pendingExecutionPayloadPool::add);

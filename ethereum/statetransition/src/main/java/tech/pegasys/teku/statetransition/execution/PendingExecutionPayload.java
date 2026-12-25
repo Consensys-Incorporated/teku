@@ -20,7 +20,7 @@ import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 /**
  * An envelope received over gossip and kept until its block is imported, with its gossip result
- * held while it is kept.
+ * held while it is kept, through the slot after its own at most.
  */
 public record PendingExecutionPayload(
     SignedExecutionPayloadEnvelope executionPayload,
@@ -37,7 +37,7 @@ public record PendingExecutionPayload(
     gossipValidationResult.complete(result);
   }
 
-  /** Lets gossip ignore the envelope, as it is no longer kept. */
+  /** Lets gossip ignore the envelope, as it is no longer kept, or no longer held for gossip. */
   void releaseGossipValidation() {
     completeGossipValidation(InternalValidationResult.SAVE_FOR_FUTURE);
   }
