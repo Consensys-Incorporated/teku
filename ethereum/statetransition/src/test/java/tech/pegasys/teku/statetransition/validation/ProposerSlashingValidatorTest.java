@@ -19,6 +19,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
+import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.ACCEPT;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.IGNORE;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.REJECT;
@@ -31,6 +32,8 @@ import tech.pegasys.teku.bls.BLSKeyPair;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.bls.BLSTestUtil;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
@@ -41,6 +44,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.logic.versions.phase0.operations.validation.ProposerSlashingValidator.ProposerSlashingInvalidReason;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.statetransition.SimpleOperationPool;
 import tech.pegasys.teku.storage.client.ChainUpdater;
 import tech.pegasys.teku.storage.client.MemoryOnlyRecentChainData;
 import tech.pegasys.teku.storage.client.RecentChainData;
@@ -133,6 +137,59 @@ public class ProposerSlashingValidatorTest {
     ProposerSlashing slashing = new ProposerSlashing(header1, header2);
     assertThat(spec.validateProposerSlashing(getBestState(), slashing))
         .isEqualTo(Optional.of(ProposerSlashingInvalidReason.SAME_HEADER));
+  }
+
+  @Test
+  public void shouldDropBlsProposerSlashingFromThePoolOnceIzarStarts() {
+    final UInt64 izarForkEpoch = UInt64.ONE;
+    final Spec izarSpec = TestSpecFactory.createMinimalWithIzarForkEpoch(izarForkEpoch);
+    final DataStructureUtil izarData = new DataStructureUtil(izarSpec);
+    final UInt64 blockSlot = izarSpec.computeStartSlotAtEpoch(izarForkEpoch);
+    // with Izar after genesis, the state builder would make BLS-keyed validators
+    final BeaconState state =
+        new DataStructureUtil(TestSpecFactory.createMinimalPq())
+            .stateBuilderPq(8, 0, 0)
+            .slot(blockSlot)
+            .build()
+            .updated(
+                mutable ->
+                    mutable
+                        .getValidators()
+                        .set(
+                            0,
+                            mutable
+                                .getValidators()
+                                .get(0)
+                                .withSlashed(false)
+                                .withActivationEpoch(UInt64.ZERO)
+                                .withExitEpoch(FAR_FUTURE_EPOCH)
+                                .withWithdrawableEpoch(FAR_FUTURE_EPOCH)));
+    // pooled during the last Heze slot, so signed with BLS
+    final ProposerSlashing slashing =
+        izarData.randomProposerSlashing(blockSlot.decrement(), UInt64.ZERO);
+    assertThat(slashing.getHeader1().isXmssSigned()).isFalse();
+    assertThat(izarSpec.validateProposerSlashing(state, slashing)).isEmpty();
+    final SimpleOperationPool<ProposerSlashing> pool =
+        new SimpleOperationPool<>(
+            "ProposerSlashingPool",
+            new StubMetricsSystem(),
+            slot ->
+                izarSpec
+                    .atSlot(slot)
+                    .getSchemaDefinitions()
+                    .getBeaconBlockBodySchema()
+                    .getProposerSlashingsSchema(),
+            new ProposerSlashingValidator(izarSpec, mock(RecentChainData.class)));
+    pool.addAll(
+        izarSpec
+            .atSlot(blockSlot.decrement())
+            .getSchemaDefinitions()
+            .getBeaconBlockBodySchema()
+            .getProposerSlashingsSchema()
+            .createFromElements(List.of(slashing)));
+
+    assertThat(pool.getItemsForBlock(state, 16)).isEmpty();
+    assertThat(pool.size()).isZero();
   }
 
   private void assertValidationResult(

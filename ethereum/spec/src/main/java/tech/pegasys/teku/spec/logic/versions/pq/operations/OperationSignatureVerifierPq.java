@@ -63,6 +63,11 @@ public class OperationSignatureVerifierPq extends OperationSignatureVerifierGloa
       final BeaconState state,
       final ProposerSlashing proposerSlashing,
       final BLSSignatureVerifier signatureVerifier) {
+    // a BLS-signed slashing from before the upgrade, which no PQ block can carry
+    if (!proposerSlashing.getHeader1().isXmssSigned()
+        || !proposerSlashing.getHeader2().isXmssSigned()) {
+      return false;
+    }
     final UInt64 proposerIndex = proposerSlashing.getHeader1().getMessage().getProposerIndex();
     if (proposerIndex.isGreaterThanOrEqualTo(state.getValidators().size())) {
       return false;
