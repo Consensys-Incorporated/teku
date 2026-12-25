@@ -21,6 +21,7 @@ import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_NOT_ACCEP
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_NOT_FOUND;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 import static tech.pegasys.teku.infrastructure.http.RestApiConstants.HEADER_CONSENSUS_VERSION;
+import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.getResponseSszFromMetadata;
 import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.getResponseStringFromMetadata;
 import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.verifyMetadataErrorResponse;
 import static tech.pegasys.teku.spec.SpecMilestone.FULU;
@@ -33,17 +34,21 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
+import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.beaconrestapi.AbstractMigratedBeaconHandlerWithChainDataProviderTest;
 import tech.pegasys.teku.infrastructure.json.JsonTestUtil;
+import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider;
+import tech.pegasys.teku.spec.config.SpecConfigFulu;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.metadata.DataColumnSidecarsAndMetaData;
 import tech.pegasys.teku.spec.datastructures.metadata.ObjectAndMetaData;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsFulu;
 
 @TestSpecContext(milestone = {FULU, GLOAS})
 public class GetDataColumnSidecarsTest
@@ -115,6 +120,28 @@ public class GetDataColumnSidecarsTest
     final String expected = getExpectedResponseAsJson(specMilestone);
     final JsonNode expectedAsJsonNode = JsonTestUtil.parseAsJsonNode(expected);
     assertThat(responseDataAsJsonNode).isEqualTo(expectedAsJsonNode);
+  }
+
+  @TestTemplate
+  void metadata_shouldHandle200Ssz() throws JsonProcessingException {
+    final List<DataColumnSidecar> dataColumnSidecars =
+        List.of(
+            dataStructureUtil.randomDataColumnSidecar(),
+            dataStructureUtil.randomDataColumnSidecar(),
+            dataStructureUtil.randomDataColumnSidecar());
+    final DataColumnSidecarsAndMetaData dataColumnSidecarsAndMetaData =
+        new DataColumnSidecarsAndMetaData(dataColumnSidecars, specMilestone, true, false, false);
+
+    final byte[] ssz = getResponseSszFromMetadata(handler, SC_OK, dataColumnSidecarsAndMetaData);
+
+    final SszListSchema<DataColumnSidecar, ?> specListSchema =
+        SszListSchema.create(
+            SchemaDefinitionsFulu.required(spec.forMilestone(specMilestone).getSchemaDefinitions())
+                .getDataColumnSidecarSchema(),
+            SpecConfigFulu.required(spec.forMilestone(specMilestone).getConfig())
+                .getNumberOfColumns());
+    assertThat(specListSchema.sszDeserialize(Bytes.wrap(ssz)).asList())
+        .isEqualTo(dataColumnSidecars);
   }
 
   private String getExpectedResponseAsJson(final SpecMilestone specMilestone) throws IOException {

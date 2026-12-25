@@ -42,6 +42,7 @@ import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiEndpoint;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.RestApiRequest;
 import tech.pegasys.teku.infrastructure.restapi.openapi.response.OctetStreamResponseContentTypeDefinition;
 import tech.pegasys.teku.infrastructure.restapi.openapi.response.ResponseContentTypeDefinition;
+import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveListSchema;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
@@ -82,7 +83,7 @@ public class GetDataColumnSidecars extends RestApiEndpoint {
             SC_OK,
             "Request successful",
             getResponseType(schemaCache),
-            getSszResponseType(),
+            getSszResponseType(schemaCache),
             ETH_CONSENSUS_HEADER_TYPE)
         .withNotFoundResponse()
         .withInternalErrorResponse()
@@ -131,10 +132,20 @@ public class GetDataColumnSidecars extends RestApiEndpoint {
         .build();
   }
 
-  private static ResponseContentTypeDefinition<List<DataColumnSidecar>> getSszResponseType() {
-    final OctetStreamResponseContentTypeDefinition.OctetStreamSerializer<List<DataColumnSidecar>>
+  // serialized as the spec's List[DataColumnSidecar, NUMBER_OF_COLUMNS], with the offsets of its
+  // variable size elements
+  private static ResponseContentTypeDefinition<DataColumnSidecarsAndMetaData> getSszResponseType(
+      final SchemaDefinitionCache schemaCache) {
+    final OctetStreamResponseContentTypeDefinition.OctetStreamSerializer<
+            DataColumnSidecarsAndMetaData>
         serializer =
-            (data, out) -> data.forEach(dataColumnSidecar -> dataColumnSidecar.sszSerialize(out));
+            (data, out) ->
+                SszProgressiveListSchema.create(
+                        SchemaDefinitionsFulu.required(
+                                schemaCache.getSchemaDefinition(data.getMilestone()))
+                            .getDataColumnSidecarSchema())
+                    .createFromElements(data.getData())
+                    .sszSerialize(out);
 
     return new OctetStreamResponseContentTypeDefinition<>(serializer, __ -> Collections.emptyMap());
   }
