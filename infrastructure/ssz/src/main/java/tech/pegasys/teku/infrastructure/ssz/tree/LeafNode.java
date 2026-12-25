@@ -15,6 +15,7 @@ package tech.pegasys.teku.infrastructure.ssz.tree;
 
 import static com.google.common.base.Preconditions.checkArgument;
 
+import java.util.Arrays;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
@@ -31,7 +32,7 @@ import tech.pegasys.teku.infrastructure.ssz.tree.TreeUtil.ZeroLeafNode;
 @SuppressWarnings("ClassInitializationDeadlock")
 public interface LeafNode extends TreeNode, LeafDataNode {
 
-  int MAX_BYTE_SIZE = 32;
+  int MAX_BYTE_SIZE = SszHashProfile.CHUNK_SIZE;
   int MAX_BIT_SIZE = MAX_BYTE_SIZE * 8;
 
   /**
@@ -60,10 +61,22 @@ public interface LeafNode extends TreeNode, LeafDataNode {
   @Override
   Bytes getData();
 
-  /** LeafNode hash tree root is the leaf data right padded to 32 bytes */
+  /** LeafNode hash tree root is the leaf data right padded to the chunk size */
   @Override
-  default Bytes32 hashTreeRoot() {
-    return Bytes32.rightPad(getData());
+  default Bytes hashTreeRoot() {
+    return padToChunk(getData());
+  }
+
+  /**
+   * Right-pads leaf data with zero bytes to {@link #MAX_BYTE_SIZE}.
+   *
+   * @param data at most {@link #MAX_BYTE_SIZE} bytes
+   * @return the chunk
+   */
+  static Bytes padToChunk(final Bytes data) {
+    return data.size() == MAX_BYTE_SIZE
+        ? data
+        : Bytes.wrap(Arrays.copyOf(data.toArrayUnsafe(), MAX_BYTE_SIZE));
   }
 
   /**

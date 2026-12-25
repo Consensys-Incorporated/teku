@@ -20,9 +20,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import org.jetbrains.annotations.NotNull;
-import tech.pegasys.teku.infrastructure.crypto.Sha256;
+import tech.pegasys.teku.infrastructure.crypto.MerkleHasher;
 
 /// Backs an entire `ProgressiveList[ProgressiveByteList]` data subtree with its serialized SSZ
 /// bytes (EIP-7916 progressive merkleization; the wire format is identical to a fixed list).
@@ -41,7 +40,7 @@ public class SszPackedProgressiveByteListsNode implements BranchNode {
   private final Bytes sszBytes;
   private final int[] elementOffsets;
   private final Function<Bytes, TreeNode> elementMaterializer;
-  private volatile Bytes32 cachedHash = null;
+  private volatile Bytes cachedHash = null;
 
   public SszPackedProgressiveByteListsNode(
       final Bytes sszBytes,
@@ -145,8 +144,8 @@ public class SszPackedProgressiveByteListsNode implements BranchNode {
   }
 
   @Override
-  public Bytes32 hashTreeRoot() {
-    Bytes32 cachedHash = this.cachedHash;
+  public Bytes hashTreeRoot() {
+    Bytes cachedHash = this.cachedHash;
     if (cachedHash == null) {
       cachedHash = BranchNode.super.hashTreeRoot();
       this.cachedHash = cachedHash;
@@ -155,8 +154,8 @@ public class SszPackedProgressiveByteListsNode implements BranchNode {
   }
 
   @Override
-  public Bytes32 hashTreeRoot(final Sha256 sha256) {
-    Bytes32 cachedHash = this.cachedHash;
+  public Bytes hashTreeRoot(final MerkleHasher sha256) {
+    Bytes cachedHash = this.cachedHash;
     if (cachedHash == null) {
       cachedHash = spineRoot(sha256, 0);
       this.cachedHash = cachedHash;
@@ -164,47 +163,47 @@ public class SszPackedProgressiveByteListsNode implements BranchNode {
     return cachedHash;
   }
 
-  private Bytes32 spineRoot(final Sha256 sha256, final int level) {
+  private Bytes spineRoot(final MerkleHasher sha256, final int level) {
     if (levelStartSlot(level) >= getElementCount()) {
       return LeafNode.EMPTY_LEAF.hashTreeRoot();
     }
-    final Bytes32 levelRoot =
+    final Bytes levelRoot =
         rangeRoot(sha256, levelStartSlot(level), ProgressiveTreeUtil.levelDepth(level));
-    final Bytes32 restRoot = spineRoot(sha256, level + 1);
-    return Bytes32.wrap(sha256.digest(levelRoot, restRoot));
+    final Bytes restRoot = spineRoot(sha256, level + 1);
+    return Bytes.wrap(sha256.digest(levelRoot, restRoot));
   }
 
-  private Bytes32 rangeRoot(final Sha256 sha256, final long firstSlot, final int depth) {
+  private Bytes rangeRoot(final MerkleHasher sha256, final long firstSlot, final int depth) {
     if (firstSlot >= getElementCount()) {
       return TreeUtil.ZERO_TREES[depth].hashTreeRoot();
     }
     if (depth == 0) {
       return elementRoot(sha256, (int) firstSlot);
     }
-    final Bytes32 leftRoot = rangeRoot(sha256, firstSlot, depth - 1);
-    final Bytes32 rightRoot = rangeRoot(sha256, firstSlot + (1L << (depth - 1)), depth - 1);
-    return Bytes32.wrap(sha256.digest(leftRoot, rightRoot));
+    final Bytes leftRoot = rangeRoot(sha256, firstSlot, depth - 1);
+    final Bytes rightRoot = rangeRoot(sha256, firstSlot + (1L << (depth - 1)), depth - 1);
+    return Bytes.wrap(sha256.digest(leftRoot, rightRoot));
   }
 
-  private Bytes32 elementRoot(final Sha256 sha256, final int index) {
+  private Bytes elementRoot(final MerkleHasher sha256, final int index) {
     final Bytes data = elementSsz(index);
-    final Bytes32 dataRoot = progressiveChunksRoot(sha256, data, 0);
-    final Bytes32 lengthRoot =
-        Bytes32.rightPad(Bytes.ofUnsignedLong(data.size(), ByteOrder.LITTLE_ENDIAN));
-    return Bytes32.wrap(sha256.digest(dataRoot, lengthRoot));
+    final Bytes dataRoot = progressiveChunksRoot(sha256, data, 0);
+    final Bytes lengthRoot =
+        LeafNode.padToChunk(Bytes.ofUnsignedLong(data.size(), ByteOrder.LITTLE_ENDIAN));
+    return Bytes.wrap(sha256.digest(dataRoot, lengthRoot));
   }
 
-  private static Bytes32 progressiveChunksRoot(
-      final Sha256 sha256, final Bytes data, final int level) {
+  private static Bytes progressiveChunksRoot(
+      final MerkleHasher sha256, final Bytes data, final int level) {
     final long levelStartChunk = levelStartSlot(level);
     if (levelStartChunk * LeafNode.MAX_BYTE_SIZE >= data.size()) {
       return LeafNode.EMPTY_LEAF.hashTreeRoot();
     }
-    final Bytes32 levelRoot =
+    final Bytes levelRoot =
         SszPackedByteListsNode.byteChunksRoot(
             sha256, data, (int) levelStartChunk, ProgressiveTreeUtil.levelDepth(level));
-    final Bytes32 restRoot = progressiveChunksRoot(sha256, data, level + 1);
-    return Bytes32.wrap(sha256.digest(levelRoot, restRoot));
+    final Bytes restRoot = progressiveChunksRoot(sha256, data, level + 1);
+    return Bytes.wrap(sha256.digest(levelRoot, restRoot));
   }
 
   @Override
@@ -243,7 +242,7 @@ public class SszPackedProgressiveByteListsNode implements BranchNode {
     }
 
     @Override
-    public Bytes32 hashTreeRoot(final Sha256 sha256) {
+    public Bytes hashTreeRoot(final MerkleHasher sha256) {
       return spineRoot(sha256, level);
     }
 
@@ -282,7 +281,7 @@ public class SszPackedProgressiveByteListsNode implements BranchNode {
     }
 
     @Override
-    public Bytes32 hashTreeRoot(final Sha256 sha256) {
+    public Bytes hashTreeRoot(final MerkleHasher sha256) {
       return rangeRoot(sha256, firstSlot, nodeDepth);
     }
 

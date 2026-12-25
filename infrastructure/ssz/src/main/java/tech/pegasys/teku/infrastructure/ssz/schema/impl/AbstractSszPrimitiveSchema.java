@@ -18,7 +18,6 @@ import static tech.pegasys.teku.infrastructure.ssz.tree.TreeUtil.bitsCeilToBytes
 
 import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.MutableBytes;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
 import tech.pegasys.teku.infrastructure.ssz.SszPrimitive;
@@ -29,6 +28,7 @@ import tech.pegasys.teku.infrastructure.ssz.sos.SszReader;
 import tech.pegasys.teku.infrastructure.ssz.sos.SszWriter;
 import tech.pegasys.teku.infrastructure.ssz.tree.LeafDataNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.LeafNode;
+import tech.pegasys.teku.infrastructure.ssz.tree.SszHashProfile;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNodeSource;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNodeStore;
@@ -64,7 +64,7 @@ public abstract class AbstractSszPrimitiveSchema<DataT, SszDataT extends SszPrim
 
   protected AbstractSszPrimitiveSchema(final int bitsSize) {
     checkArgument(
-        bitsSize == 0 || (bitsSize > 0 && bitsSize <= 256 && 256 % bitsSize == 0),
+        bitsSize == 0 || (Integer.bitCount(bitsSize) == 1 && bitsSize <= SszHashProfile.CHUNK_BITS),
         "Invalid bitsize: %s",
         bitsSize);
     this.bitsSize = bitsSize;
@@ -93,7 +93,7 @@ public abstract class AbstractSszPrimitiveSchema<DataT, SszDataT extends SszPrim
 
   @Override
   public TreeNode loadBackingNodes(
-      final TreeNodeSource nodeSource, final Bytes32 rootHash, final long rootGIndex) {
+      final TreeNodeSource nodeSource, final Bytes rootHash, final long rootGIndex) {
     if (rootHash.isZero()) {
       return LeafNode.ZERO_LEAVES[sszSize];
     } else {

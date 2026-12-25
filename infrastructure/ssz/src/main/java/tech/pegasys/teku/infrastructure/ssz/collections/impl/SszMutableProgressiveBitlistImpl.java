@@ -27,6 +27,7 @@ import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveBitlistSchema;
 import tech.pegasys.teku.infrastructure.ssz.tree.BranchNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.GIndexUtil;
 import tech.pegasys.teku.infrastructure.ssz.tree.ProgressiveTreeUtil;
+import tech.pegasys.teku.infrastructure.ssz.tree.SszHashProfile;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 
 /**
@@ -41,7 +42,7 @@ public class SszMutableProgressiveBitlistImpl
     extends AbstractSszMutablePrimitiveCollection<Boolean, SszBit>
     implements SszMutablePrimitiveList<Boolean, SszBit> {
 
-  private static final int BITS_PER_CHUNK = 256;
+  private static final int BITS_PER_CHUNK = SszHashProfile.CHUNK_BITS;
 
   private int cachedSize;
 

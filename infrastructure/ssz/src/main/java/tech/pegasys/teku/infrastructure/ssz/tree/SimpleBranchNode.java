@@ -14,14 +14,14 @@
 package tech.pegasys.teku.infrastructure.ssz.tree;
 
 import org.apache.commons.lang3.tuple.Pair;
-import org.apache.tuweni.bytes.Bytes32;
-import tech.pegasys.teku.infrastructure.crypto.Sha256;
+import org.apache.tuweni.bytes.Bytes;
+import tech.pegasys.teku.infrastructure.crypto.MerkleHasher;
 
 class SimpleBranchNode implements BranchNode, TreeNode {
 
   private final TreeNode left;
   private final TreeNode right;
-  private volatile Bytes32 cachedHash = null;
+  private volatile Bytes cachedHash = null;
 
   public SimpleBranchNode(final TreeNode left, final TreeNode right) {
     this.left = left;
@@ -57,8 +57,8 @@ class SimpleBranchNode implements BranchNode, TreeNode {
   }
 
   @Override
-  public Bytes32 hashTreeRoot() {
-    Bytes32 cachedHash = this.cachedHash;
+  public Bytes hashTreeRoot() {
+    Bytes cachedHash = this.cachedHash;
     if (cachedHash == null) {
       cachedHash = BranchNode.super.hashTreeRoot();
       this.cachedHash = cachedHash;
@@ -67,8 +67,8 @@ class SimpleBranchNode implements BranchNode, TreeNode {
   }
 
   @Override
-  public Bytes32 hashTreeRoot(final Sha256 sha256) {
-    Bytes32 cachedHash = this.cachedHash;
+  public Bytes hashTreeRoot(final MerkleHasher sha256) {
+    Bytes cachedHash = this.cachedHash;
     if (cachedHash == null) {
       cachedHash = BranchNode.super.hashTreeRoot(sha256);
       this.cachedHash = cachedHash;

@@ -17,10 +17,10 @@ import static java.util.Collections.singletonList;
 
 import java.util.function.Consumer;
 import java.util.function.Function;
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.jetbrains.annotations.NotNull;
-import tech.pegasys.teku.infrastructure.crypto.Hash;
-import tech.pegasys.teku.infrastructure.crypto.Sha256;
+import tech.pegasys.teku.infrastructure.crypto.MerkleHasher;
 
 /**
  * Basic interface for Backing Tree node Backing Binary Tree concept for SSZ structures is described
@@ -35,12 +35,12 @@ public interface TreeNode {
    * Calculates (if necessary) and returns `hash_tree_root` of this tree node. Worth to mention that
    * `hash_tree_root` of a {@link LeafNode} is the node {@link Bytes32} content
    */
-  default Bytes32 hashTreeRoot() {
-    final Sha256 sha256 = Hash.getSha256Instance();
+  default Bytes hashTreeRoot() {
+    final MerkleHasher sha256 = SszHashProfile.hasher();
     return hashTreeRoot(sha256);
   }
 
-  Bytes32 hashTreeRoot(Sha256 sha256);
+  Bytes hashTreeRoot(MerkleHasher sha256);
 
   /**
    * Gets this node descendant by its 'generalized index'

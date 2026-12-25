@@ -136,7 +136,8 @@ public class SszListSchemaTest extends SszListSchemaTestBase {
   }
 
   static Stream<Arguments> zeroTreeRootValueCases() {
-    final SszBytes32 zeroTreeRoot = SszBytes32.of(TreeUtil.ZERO_TREES[1].hashTreeRoot());
+    final SszBytes32 zeroTreeRoot =
+        SszBytes32.of(Bytes32.wrap(TreeUtil.ZERO_TREES[1].hashTreeRoot().slice(0, Bytes32.SIZE)));
     final SszBytes32 other = SszBytes32.of(Bytes32.fromHexString("0x1234"));
     final SszBytes32VectorSchema<?> pairSchema = SszBytes32VectorSchema.create(2);
     return Stream.concat(
