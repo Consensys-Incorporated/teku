@@ -50,6 +50,8 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
       Subscribers.create(true);
   private final Subscribers<RequiredBlockRootDroppedSubscriber>
       requiredBlockRootDroppedSubscribers = Subscribers.create(true);
+  private final Subscribers<ItemEvictedSubscriber<T>> itemEvictedSubscribers =
+      Subscribers.create(true);
 
   private final Map<Bytes32, T> pendingItems = new HashMap<>();
   private final NavigableSet<SlotAndRoot> orderedPendingItems =
@@ -152,13 +154,13 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
       return;
     }
 
-    while (shouldRemoveOldestItemBeforeAdding(itemWeight)) {
-      if (!removeOldestItem()) {
+    while (shouldEvictOldestItemBeforeAdding(itemWeight)) {
+      if (!evictOldestItem()) {
         break;
       }
     }
 
-    if (shouldRemoveOldestItemBeforeAdding(itemWeight)) {
+    if (shouldEvictOldestItemBeforeAdding(itemWeight)) {
       LOG.trace(
           "Dropping unattached item at slot {} because no pending pool capacity is available",
           slot);
@@ -347,6 +349,15 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
     requiredBlockRootDroppedSubscribers.subscribe(subscriber);
   }
 
+  /**
+   * Subscribes to the items the pool evicts, see {@link ItemEvictedSubscriber}.
+   *
+   * @param subscriber called with each evicted item
+   */
+  public void subscribeItemEvicted(final ItemEvictedSubscriber<T> subscriber) {
+    itemEvictedSubscribers.subscribe(subscriber);
+  }
+
   @VisibleForTesting
   @Override
   protected synchronized void prune(final UInt64 slotLimit) {
@@ -358,7 +369,7 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
       toRemove.add(pendingItems.get(slotAndRoot.getRoot()));
     }
 
-    toRemove.forEach(this::remove);
+    toRemove.forEach(this::evict);
   }
 
   private SlotAndRoot toSlotAndRoot(final T item) {
@@ -379,17 +390,32 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
     return itemWeight;
   }
 
-  private boolean shouldRemoveOldestItemBeforeAdding(final long itemWeight) {
+  private boolean shouldEvictOldestItemBeforeAdding(final long itemWeight) {
     return pendingItems.size() > (maxItems - 1) || maxTotalWeight - totalWeight < itemWeight;
   }
 
-  private boolean removeOldestItem() {
-    final SlotAndRoot toRemove = orderedPendingItems.pollFirst();
-    if (toRemove == null) {
+  private boolean evictOldestItem() {
+    final SlotAndRoot toEvict = orderedPendingItems.pollFirst();
+    if (toEvict == null) {
       return false;
     }
-    remove(pendingItems.get(toRemove.getRoot()));
+    evict(pendingItems.get(toEvict.getRoot()));
     return true;
+  }
+
+  /**
+   * Takes out an item the pool discards by itself, and reports it to the {@link
+   * ItemEvictedSubscriber}s. Taking an item out on behalf of a caller goes through {@link #remove}
+   * instead, which reports nothing, as the caller gets the item.
+   *
+   * @param item the item to evict, ignored if {@code null}
+   */
+  private void evict(final T item) {
+    if (item == null) {
+      return;
+    }
+    remove(item);
+    itemEvictedSubscribers.forEach(subscriber -> subscriber.onItemEvicted(item));
   }
 
   public interface RequiredBlockRootSubscriber {
@@ -398,6 +424,17 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
 
   public interface RequiredBlockRootDroppedSubscriber {
     void onRequiredBlockRootDropped(Bytes32 blockRoot);
+  }
+
+  /**
+   * Notified of each item the pool evicts, i.e. discards by itself: pruned once its slot is too old
+   * or finalized, or the oldest item taken out to make room for a new one. Items taken out through
+   * {@link #remove}, {@link #removeItemsMatching} or {@link #removeItemsDependingOn} are not
+   * evicted, as they go back to the caller. Lets the owner of the items release what it holds for
+   * an item it will never get back.
+   */
+  public interface ItemEvictedSubscriber<T> {
+    void onItemEvicted(T item);
   }
 
   private static class SlotAndRoot {

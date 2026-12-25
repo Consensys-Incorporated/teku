@@ -51,6 +51,7 @@ import tech.pegasys.teku.statetransition.datacolumns.CurrentSlotProvider;
 import tech.pegasys.teku.statetransition.datacolumns.CustodyGroupCountManager;
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarELManager;
 import tech.pegasys.teku.statetransition.datacolumns.util.DataColumnSidecarELManagerImpl;
+import tech.pegasys.teku.statetransition.execution.PendingExecutionPayload;
 import tech.pegasys.teku.statetransition.execution.PendingExecutionPayloadBid;
 import tech.pegasys.teku.statetransition.execution.PendingProposerPreferences;
 import tech.pegasys.teku.statetransition.validation.BlobSidecarGossipValidator;
@@ -67,6 +68,8 @@ public class PoolFactory {
   // Two mainnet epochs for the current lookahead, with 4x overhead for dependent-root reorgs
   private static final int DEFAULT_MAX_PENDING_PROPOSER_PREFERENCES = 256;
   private static final int DEFAULT_MAX_PENDING_EXECUTION_PAYLOAD_BIDS = 1000;
+  // one envelope is kept per block and builder, over the few slots kept
+  private static final int DEFAULT_MAX_PENDING_EXECUTION_PAYLOADS = 16;
   // Gloas blocks retain roughly 4-5x their SSZ size on the heap, so this bounds each pending block
   // pool to a few hundred MB while leaving headroom over observed usage
   private static final int DEFAULT_PENDING_BLOCK_BYTES_MULTIPLIER = 4;
@@ -266,6 +269,29 @@ public class PoolFactory {
         pendingBid ->
             Collections.singletonList(pendingBid.signedBid().getMessage().getParentBlockRoot()),
         pendingBid -> pendingBid.signedBid().getMessage().getSlot());
+  }
+
+  public PendingPool<PendingExecutionPayload> createPendingPoolForExecutionPayloads(
+      final Spec spec) {
+    return createPendingPoolForExecutionPayloads(spec, DEFAULT_MAX_PENDING_EXECUTION_PAYLOADS);
+  }
+
+  /**
+   * Envelopes received before their block, kept until it is imported. Envelopes from the previous
+   * slot are kept, as their block may still arrive, and from the next slot, for clock disparity.
+   */
+  public PendingPool<PendingExecutionPayload> createPendingPoolForExecutionPayloads(
+      final Spec spec, final int maxQueueSize) {
+    return new PendingPool<>(
+        pendingPoolsSizeGauge,
+        "execution_payloads",
+        spec,
+        UInt64.ONE,
+        UInt64.ONE,
+        maxQueueSize,
+        pending -> pending.executionPayload().hashTreeRoot(),
+        pending -> Collections.singletonList(pending.executionPayload().getBeaconBlockRoot()),
+        pending -> pending.executionPayload().getSlot());
   }
 
   public PendingPool<PendingProposerPreferences> createPendingPoolForProposerPreferences(

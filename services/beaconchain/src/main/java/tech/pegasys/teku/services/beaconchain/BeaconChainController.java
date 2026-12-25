@@ -1111,8 +1111,6 @@ public class BeaconChainController extends Service implements BeaconChainControl
               spec, gossipValidationHelper, blockGossipValidator, invalidBlockRoots);
       final ReceivedExecutionPayloadEventsChannel receivedExecutionPayloadEventsChannelPublisher =
           eventChannels.getPublisher(ReceivedExecutionPayloadEventsChannel.class);
-      final ExecutionPayloadGossipChannel executionPayloadGossipChannel =
-          eventChannels.getPublisher(ExecutionPayloadGossipChannel.class, beaconAsyncRunner);
       final DefaultExecutionPayloadManager executionPayloadManager =
           new DefaultExecutionPayloadManager(
               spec,
@@ -1123,13 +1121,14 @@ public class BeaconChainController extends Service implements BeaconChainControl
               executionLayer,
               receivedExecutionPayloadEventsChannelPublisher,
               recentChainData,
-              blockRootsWithInvalidExecutionPayload,
-              executionPayloadGossipChannel::publishExecutionPayload);
+              poolFactory.createPendingPoolForExecutionPayloads(spec),
+              blockRootsWithInvalidExecutionPayload);
       final FailedExecutionPayloadPool failedExecutionPayloadPool =
           new FailedExecutionPayloadPool(executionPayloadManager, beaconAsyncRunner);
       executionPayloadManager.subscribeFailedPayloadExecution(
           failedExecutionPayloadPool::addFailedExecutionPayload);
       eventChannels.subscribe(ReceivedBlockEventsChannel.class, executionPayloadManager);
+      eventChannels.subscribe(SlotEventsChannel.class, executionPayloadManager);
       this.executionPayloadManager = executionPayloadManager;
     } else {
       executionPayloadManager = ExecutionPayloadManager.NOOP;
