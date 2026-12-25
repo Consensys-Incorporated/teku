@@ -13,39 +13,28 @@
 
 package tech.pegasys.teku.statetransition.execution;
 
-import java.util.Optional;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadEnvelope;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 /**
- * An envelope kept until its block is imported, with the gossip result held for it while it is kept
- * if it was received over gossip.
+ * An envelope received over gossip and kept until its block is imported, with its gossip result
+ * held while it is kept.
  */
 public record PendingExecutionPayload(
     SignedExecutionPayloadEnvelope executionPayload,
     UInt64 arrivalTimestamp,
-    Optional<SafeFuture<InternalValidationResult>> gossipValidationResult) {
+    SafeFuture<InternalValidationResult> gossipValidationResult) {
 
-  static PendingExecutionPayload receivedOverGossip(
+  PendingExecutionPayload(
       final SignedExecutionPayloadEnvelope executionPayload, final UInt64 arrivalTimestamp) {
-    return new PendingExecutionPayload(
-        executionPayload, arrivalTimestamp, Optional.of(new SafeFuture<>()));
-  }
-
-  static PendingExecutionPayload submittedForBroadcast(
-      final SignedExecutionPayloadEnvelope executionPayload, final UInt64 arrivalTimestamp) {
-    return new PendingExecutionPayload(executionPayload, arrivalTimestamp, Optional.empty());
-  }
-
-  boolean isReceivedOverGossip() {
-    return gossipValidationResult.isPresent();
+    this(executionPayload, arrivalTimestamp, new SafeFuture<>());
   }
 
   /** Gives gossip the result of validating the envelope again, if it is still waiting for one. */
   void completeGossipValidation(final InternalValidationResult result) {
-    gossipValidationResult.ifPresent(heldResult -> heldResult.complete(result));
+    gossipValidationResult.complete(result);
   }
 
   /** Lets gossip ignore the envelope, as it is no longer kept. */

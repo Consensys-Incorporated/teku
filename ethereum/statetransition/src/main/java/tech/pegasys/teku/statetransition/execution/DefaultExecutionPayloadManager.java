@@ -20,7 +20,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Function;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
@@ -77,11 +76,9 @@ public class DefaultExecutionPayloadManager
   private final ReceivedExecutionPayloadEventsChannel
       receivedExecutionPayloadEventsChannelPublisher;
   private final RecentChainData recentChainData;
-  // envelopes whose block isn't imported yet, kept while it can still arrive over gossip
+  // envelopes received over gossip whose block isn't imported yet, kept while it can still arrive
   private final PendingPool<PendingExecutionPayload> pendingExecutionPayloads;
   private final Set<Bytes32> blockRootsWithInvalidExecutionPayload;
-  private final Function<SignedExecutionPayloadEnvelope, SafeFuture<Void>>
-      executionPayloadPublisher;
 
   public DefaultExecutionPayloadManager(
       final Spec spec,
@@ -93,8 +90,7 @@ public class DefaultExecutionPayloadManager
       final ReceivedExecutionPayloadEventsChannel receivedExecutionPayloadEventsChannelPublisher,
       final RecentChainData recentChainData,
       final PendingPool<PendingExecutionPayload> pendingExecutionPayloads,
-      final Set<Bytes32> blockRootsWithInvalidExecutionPayload,
-      final Function<SignedExecutionPayloadEnvelope, SafeFuture<Void>> executionPayloadPublisher) {
+      final Set<Bytes32> blockRootsWithInvalidExecutionPayload) {
     this.spec = spec;
     this.timeProvider = timeProvider;
     this.asyncRunner = asyncRunner;
@@ -106,7 +102,6 @@ public class DefaultExecutionPayloadManager
     this.recentChainData = recentChainData;
     this.pendingExecutionPayloads = pendingExecutionPayloads;
     this.blockRootsWithInvalidExecutionPayload = blockRootsWithInvalidExecutionPayload;
-    this.executionPayloadPublisher = executionPayloadPublisher;
     // gossip ignores an envelope the pool evicts, as it is no longer kept
     pendingExecutionPayloads.subscribeItemEvicted(PendingExecutionPayload::releaseGossipValidation);
   }
@@ -160,10 +155,9 @@ public class DefaultExecutionPayloadManager
                 case SAVE_FOR_FUTURE -> {
                   // a new future, waiting for the block
                   final PendingExecutionPayload pendingExecutionPayload =
-                      PendingExecutionPayload.receivedOverGossip(
-                          signedExecutionPayload, arrivalTimestamp);
+                      new PendingExecutionPayload(signedExecutionPayload, arrivalTimestamp);
                   saveForFuture(pendingExecutionPayload, broadcastValidationLevel);
-                  return pendingExecutionPayload.gossipValidationResult().orElseThrow();
+                  return pendingExecutionPayload.gossipValidationResult();
                 }
                 case IGNORE, REJECT -> {}
               }
@@ -202,20 +196,18 @@ public class DefaultExecutionPayloadManager
                           importExecutionPayload(
                               signedExecutionPayload, payloadCommitmentVerified)));
                 }
-                case SAVE_FOR_FUTURE ->
-                    saveForFuture(
-                        PendingExecutionPayload.submittedForBroadcast(
-                            signedExecutionPayload, arrivalTimestamp),
-                        broadcastValidationLevel);
-                case IGNORE, REJECT -> {}
+                // an envelope whose block is not known yet isn't kept: the caller doesn't publish
+                // the data column sidecars of an envelope which isn't accepted, and without them
+                // the payload can't be made available once the block is imported
+                case SAVE_FOR_FUTURE, IGNORE, REJECT -> {}
               }
               return new ValidateAndImportResult(result, Optional.empty());
             });
   }
 
   /**
-   * Keeps an envelope whose block is not known yet, to validate it again once the block is
-   * imported.
+   * Keeps an envelope received over gossip whose block is not known yet, to validate it again once
+   * the block is imported.
    */
   private void saveForFuture(
       final PendingExecutionPayload pendingExecutionPayload,
@@ -241,13 +233,8 @@ public class DefaultExecutionPayloadManager
   }
 
   /**
-   * Validates again an envelope kept until its block was known, and imports it once accepted.
-   *
-   * <p>This is the only place the manager publishes an envelope, and only one submitted through the
-   * API: the caller of {@link #validateAndImportExecutionPayloadForBroadcast} publishes an envelope
-   * accepted on submission, but not one deferred until its block is imported, so that one is
-   * published here once accepted. An envelope received over gossip is a peer's and is never
-   * published: gossip forwards it once its held result is accepted.
+   * Validates again an envelope kept until its block was known, imports it once accepted, and gives
+   * gossip the result, so gossip forwards the envelope if it is accepted.
    */
   private void validateAgain(
       final PendingExecutionPayload pendingExecutionPayload,
@@ -256,7 +243,7 @@ public class DefaultExecutionPayloadManager
         pendingExecutionPayload.executionPayload();
     executionPayloadGossipValidator
         .validate(signedExecutionPayload, broadcastValidationLevel)
-        .thenCompose(
+        .thenAccept(
             result -> {
               // the block is imported by now, so this result is final: an envelope deferred again
               // has nothing left to wait for and is ignored rather than kept
@@ -264,16 +251,7 @@ public class DefaultExecutionPayloadManager
                 importValidatedExecutionPayload(
                     signedExecutionPayload, pendingExecutionPayload.arrivalTimestamp());
               }
-              if (pendingExecutionPayload.isReceivedOverGossip()) {
-                // a peer's envelope: gossip forwards it if accepted
-                pendingExecutionPayload.completeGossipValidation(result);
-                return SafeFuture.COMPLETE;
-              } else if (result.isAccept()) {
-                // a locally submitted envelope, which wasn't published when submitted
-                return executionPayloadPublisher.apply(signedExecutionPayload);
-              } else {
-                return SafeFuture.COMPLETE;
-              }
+              pendingExecutionPayload.completeGossipValidation(result);
             })
         // gossip can ignore it, as it is no longer kept
         .whenException(__ -> pendingExecutionPayload.releaseGossipValidation())

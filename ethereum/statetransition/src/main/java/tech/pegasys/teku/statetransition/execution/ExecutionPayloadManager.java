@@ -107,9 +107,9 @@ public interface ExecutionPayloadManager {
    * Performs broadcast validation on the {@code signedExecutionPayload} submitted through the API
    * and imports it async if accepted. The caller publishes an envelope accepted here.
    *
-   * <p>An envelope deferred ({@code SAVE_FOR_FUTURE}) because its block is not known yet is kept,
-   * validated again once the block is imported, and published by this manager itself if accepted
-   * then. The caller must not publish it.
+   * <p>An envelope whose block is not known yet gets {@code SAVE_FOR_FUTURE}, but unlike one
+   * received over gossip it is not actually saved: it is dropped without being imported or
+   * published, and has to be submitted again once the block is imported.
    *
    * @return the validation result, with the import future if accepted
    */

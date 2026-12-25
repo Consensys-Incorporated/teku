@@ -23,6 +23,7 @@ import java.util.Set;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.metrics.SettableLabelledGauge;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
@@ -831,7 +832,7 @@ public class PendingPoolTest {
     return new PendingExecutionPayload(
         gloasDataStructureUtil.randomSignedExecutionPayloadEnvelope(slot.longValue()),
         UInt64.ZERO,
-        Optional.empty());
+        new SafeFuture<>());
   }
 
   @Test

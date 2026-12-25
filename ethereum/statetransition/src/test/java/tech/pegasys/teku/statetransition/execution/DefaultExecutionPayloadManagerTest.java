@@ -88,8 +88,6 @@ class DefaultExecutionPayloadManagerTest {
   private final Set<Bytes32> blockRootsWithInvalidExecutionPayload = new HashSet<>();
   private final UpdatableStore store = mock(UpdatableStore.class);
 
-  private Optional<SignedExecutionPayloadEnvelope> publishedExecutionPayload = Optional.empty();
-
   private final DefaultExecutionPayloadManager executionPayloadManager =
       new DefaultExecutionPayloadManager(
           spec,
@@ -102,11 +100,7 @@ class DefaultExecutionPayloadManagerTest {
           recentChainData,
           new PoolFactory(new StubMetricsSystem())
               .createPendingPoolForExecutionPayloads(spec, MAX_PENDING_EXECUTION_PAYLOADS),
-          blockRootsWithInvalidExecutionPayload,
-          executionPayload -> {
-            publishedExecutionPayload = Optional.of(executionPayload);
-            return SafeFuture.COMPLETE;
-          });
+          blockRootsWithInvalidExecutionPayload);
 
   private final SignedExecutionPayloadEnvelope signedExecutionPayload =
       dataStructureUtil.randomSignedExecutionPayloadEnvelope(42);
@@ -363,10 +357,8 @@ class DefaultExecutionPayloadManagerTest {
         .onExecutionPayloadEnvelope(eq(earlyExecutionPayload), eq(executionLayer), any());
     verify(forkChoice, never())
         .onExecutionPayloadEnvelope(eq(lateExecutionPayload), eq(executionLayer), any());
-    // received over gossip, not produced locally, so it must not be published: gossip forwards
-    // it once its held result is accepted
+    // gossip forwards it, as its held result is accepted
     assertThat(earlyResult).isCompletedWithValue(ACCEPT);
-    assertThat(publishedExecutionPayload).isEmpty();
     assertExecutionPayloadSeenBeforeDeadline(earlyExecutionPayload);
   }
 
@@ -399,10 +391,8 @@ class DefaultExecutionPayloadManagerTest {
         .onExecutionPayloadEnvelope(eq(earlyExecutionPayload), eq(executionLayer), any());
     verify(forkChoice, never())
         .onExecutionPayloadEnvelope(eq(lateExecutionPayload), eq(executionLayer), any());
-    // received over gossip, not produced locally, so it must not be published: gossip forwards
-    // it once its held result is accepted
+    // gossip forwards it, as its held result is accepted
     assertThat(earlyResult).isCompletedWithValue(ACCEPT);
-    assertThat(publishedExecutionPayload).isEmpty();
     assertExecutionPayloadSeenBeforeDeadline(earlyExecutionPayload);
   }
 
@@ -437,10 +427,8 @@ class DefaultExecutionPayloadManagerTest {
         .onExecutionPayloadEnvelope(eq(secondExecutionPayload), eq(executionLayer), any());
     verify(forkChoice, never())
         .onExecutionPayloadEnvelope(eq(firstExecutionPayload), eq(executionLayer), any());
-    // received over gossip, not produced locally, so it must not be published: gossip forwards
-    // it once its held result is accepted
+    // gossip forwards it, as its held result is accepted
     assertThat(secondResult).isCompletedWithValue(ACCEPT);
-    assertThat(publishedExecutionPayload).isEmpty();
     assertExecutionPayloadSeenBeforeDeadline(secondExecutionPayload);
   }
 
@@ -467,10 +455,8 @@ class DefaultExecutionPayloadManagerTest {
 
     verify(receivedExecutionPayloadEventsChannelPublisher)
         .onExecutionPayloadImported(signedExecutionPayload, false);
-    // received over gossip, not produced locally, so it must not be published: gossip forwards
-    // it once its held result is accepted
+    // gossip forwards it, as its held result is accepted
     assertThat(result).isCompletedWithValue(ACCEPT);
-    assertThat(publishedExecutionPayload).isEmpty();
     assertExecutionPayloadSeenBeforeDeadline(signedExecutionPayload);
   }
 
@@ -491,7 +477,6 @@ class DefaultExecutionPayloadManagerTest {
 
     assertThat(result).isCompletedWithValue(rejection);
     verify(forkChoice, never()).onExecutionPayloadEnvelope(any(), any(), any());
-    assertThat(publishedExecutionPayload).isEmpty();
   }
 
   @Test
@@ -559,19 +544,20 @@ class DefaultExecutionPayloadManagerTest {
   }
 
   @Test
-  public void shouldKeepPendingPayloadWhenItIsSubmittedAgain() {
+  public void shouldKeepPendingPayloadWhenItIsReceivedAgain() {
     final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(42);
     final SignedExecutionPayloadEnvelope signedExecutionPayload =
         signedExecutionPayloadForBlock(block);
     givenValidationResult(signedExecutionPayload, SAVE_FOR_FUTURE);
 
-    for (int i = 0; i < 2; i++) {
-      assertThat(
-              executionPayloadManager.validateAndImportExecutionPayloadForBroadcast(
-                  signedExecutionPayload, Optional.empty()))
-          .isCompletedWithValueMatching(
-              result -> result.validationResult().equals(SAVE_FOR_FUTURE));
-    }
+    final SafeFuture<InternalValidationResult> firstResult =
+        validateAndImport(signedExecutionPayload);
+    final SafeFuture<InternalValidationResult> secondResult =
+        validateAndImport(signedExecutionPayload);
+
+    // the same envelope is kept once, so gossip can ignore the second copy
+    assertThat(firstResult).isNotDone();
+    assertThat(secondResult).isCompletedWithValue(SAVE_FOR_FUTURE);
 
     givenValidationResult(signedExecutionPayload, ACCEPT);
     givenSuccessfulImport(signedExecutionPayload);
@@ -580,11 +566,11 @@ class DefaultExecutionPayloadManagerTest {
 
     verify(receivedExecutionPayloadEventsChannelPublisher)
         .onExecutionPayloadImported(signedExecutionPayload, false);
-    assertThat(publishedExecutionPayload).hasValue(signedExecutionPayload);
+    assertThat(firstResult).isCompletedWithValue(ACCEPT);
   }
 
   @Test
-  public void shouldPublishPayloadSubmittedForBroadcastOnceItsBlockIsImported() {
+  public void shouldNotKeepPayloadSubmittedForBroadcastBeforeItsBlock() {
     final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(42);
     final SignedExecutionPayloadEnvelope signedExecutionPayload =
         signedExecutionPayloadForBlock(block);
@@ -604,10 +590,9 @@ class DefaultExecutionPayloadManagerTest {
     executionPayloadManager.onBlockImported(block, false);
     asyncRunner.executeDueActions();
 
-    // it was not gossiped as it was not accepted when submitted, so it is published now
-    verify(receivedExecutionPayloadEventsChannelPublisher)
-        .onExecutionPayloadImported(signedExecutionPayload, false);
-    assertThat(publishedExecutionPayload).hasValue(signedExecutionPayload);
+    // its data column sidecars weren't published, so it is neither validated again nor imported
+    verify(executionPayloadGossipValidator).validate(signedExecutionPayload, Optional.empty());
+    verify(forkChoice, never()).onExecutionPayloadEnvelope(any(), any(), any());
   }
 
   @Test
@@ -628,10 +613,8 @@ class DefaultExecutionPayloadManagerTest {
 
     verify(receivedExecutionPayloadEventsChannelPublisher)
         .onExecutionPayloadImported(signedExecutionPayload, false);
-    // received over gossip, not produced locally, so it must not be published: gossip forwards
-    // it once its held result is accepted
+    // gossip forwards it, as its held result is accepted
     assertThat(result).isCompletedWithValue(ACCEPT);
-    assertThat(publishedExecutionPayload).isEmpty();
     assertExecutionPayloadSeenBeforeDeadline(signedExecutionPayload);
   }
 
@@ -654,7 +637,6 @@ class DefaultExecutionPayloadManagerTest {
     verify(executionPayloadGossipValidator, times(2))
         .validate(signedExecutionPayload, Optional.empty());
     verify(forkChoice, never()).onExecutionPayloadEnvelope(any(), any(), any());
-    assertThat(publishedExecutionPayload).isEmpty();
   }
 
   @Test
