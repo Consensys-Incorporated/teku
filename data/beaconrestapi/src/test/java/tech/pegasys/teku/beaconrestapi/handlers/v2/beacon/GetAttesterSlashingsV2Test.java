@@ -16,6 +16,7 @@ package tech.pegasys.teku.beaconrestapi.handlers.v2.beacon;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Collections.emptyList;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
+import static org.assertj.core.api.Assumptions.assumeThat;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_BAD_REQUEST;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_INTERNAL_SERVER_ERROR;
@@ -24,6 +25,9 @@ import static tech.pegasys.teku.infrastructure.http.RestApiConstants.HEADER_CONS
 import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.getResponseStringFromMetadata;
 import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.verifyMetadataErrorResponse;
 import static tech.pegasys.teku.spec.SpecMilestone.ELECTRA;
+import static tech.pegasys.teku.spec.SpecMilestone.GLOAS;
+import static tech.pegasys.teku.spec.SpecMilestone.HEZE;
+import static tech.pegasys.teku.spec.SpecMilestone.IZAR;
 import static tech.pegasys.teku.spec.SpecMilestone.PHASE0;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -35,6 +39,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.beaconrestapi.AbstractMigratedBeaconHandlerTest;
 import tech.pegasys.teku.infrastructure.json.JsonTestUtil;
+import tech.pegasys.teku.infrastructure.json.JsonUtil;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider;
@@ -42,7 +47,7 @@ import tech.pegasys.teku.spec.datastructures.metadata.ObjectAndMetaData;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionCache;
 
-@TestSpecContext(milestone = {PHASE0, ELECTRA})
+@TestSpecContext(milestone = {PHASE0, ELECTRA, GLOAS, HEZE, IZAR})
 class GetAttesterSlashingsV2Test extends AbstractMigratedBeaconHandlerTest {
 
   private SpecMilestone specMilestone;
@@ -87,6 +92,7 @@ class GetAttesterSlashingsV2Test extends AbstractMigratedBeaconHandlerTest {
 
   @TestTemplate
   void metadata_shouldHandle200() throws Exception {
+    assumeThat(specMilestone).isIn(PHASE0, ELECTRA);
     final ObjectAndMetaData<List<AttesterSlashing>> responseData =
         withMetaData(
             List.of(
@@ -98,6 +104,39 @@ class GetAttesterSlashingsV2Test extends AbstractMigratedBeaconHandlerTest {
     final JsonNode expected =
         JsonTestUtil.parseAsJsonNode(getExpectedResponseAsJson(specMilestone));
     assertThat(data).isEqualTo(expected);
+  }
+
+  @TestTemplate
+  void metadata_shouldSerializeWithTypeOfMilestone() throws Exception {
+    final List<AttesterSlashing> slashings =
+        List.of(
+            dataStructureUtil.randomAttesterSlashing(), dataStructureUtil.randomAttesterSlashing());
+
+    final JsonNode response =
+        JsonTestUtil.parseAsJsonNode(
+            getResponseStringFromMetadata(handler, SC_OK, withMetaData(slashings)));
+
+    assertThat(response.get("version").asText()).isEqualTo(specMilestone.lowerCaseName());
+    assertThat(response.get("data").size()).isEqualTo(slashings.size());
+    for (int i = 0; i < slashings.size(); i++) {
+      final AttesterSlashing slashing = slashings.get(i);
+      assertThat(
+              JsonUtil.parse(
+                  response.get("data").get(i).toString(),
+                  slashing.getSchema().getJsonTypeDefinition()))
+          .isEqualTo(slashing);
+    }
+  }
+
+  @TestTemplate
+  void metadata_shouldHandleEmptyList() throws Exception {
+    final JsonNode response =
+        JsonTestUtil.parseAsJsonNode(
+            getResponseStringFromMetadata(handler, SC_OK, withMetaData(List.of())));
+
+    assertThat(response.get("version").asText()).isEqualTo(specMilestone.lowerCaseName());
+    assertThat(response.get("data").isArray()).isTrue();
+    assertThat(response.get("data").size()).isZero();
   }
 
   @TestTemplate

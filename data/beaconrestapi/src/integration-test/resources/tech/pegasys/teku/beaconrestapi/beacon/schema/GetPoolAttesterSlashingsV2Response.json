@@ -12,12 +12,22 @@
       "oneOf" : [ {
         "type" : "array",
         "items" : {
+          "$ref" : "#/components/schemas/AttesterSlashingPhase0"
+        }
+      }, {
+        "type" : "array",
+        "items" : {
           "$ref" : "#/components/schemas/AttesterSlashingElectra"
         }
       }, {
         "type" : "array",
         "items" : {
-          "$ref" : "#/components/schemas/AttesterSlashingPhase0"
+          "$ref" : "#/components/schemas/AttesterSlashingGloas"
+        }
+      }, {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/components/schemas/AttesterSlashingIzar"
         }
       } ]
     }
