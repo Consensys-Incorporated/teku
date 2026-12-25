@@ -184,7 +184,8 @@ public class BuilderBidValidator {
     // A bid may extend the parent's payload (its bid block hash) or the parent's EMPTY variant
     // (the state's latest block hash). A zero parent bid block hash commits to no payload, as the
     // Gloas genesis bid does, so only the EMPTY variant can be extended there.
-    final Bytes32 parentBidBlockHash = stateGloas.getLatestExecutionPayloadBid().getBlockHash();
+    final ExecutionPayloadBid parentBid = stateGloas.getLatestExecutionPayloadBid();
+    final Bytes32 parentBidBlockHash = parentBid.getBlockHash();
     final boolean extendsParentPayload =
         !parentBidBlockHash.isZero() && bid.getParentBlockHash().equals(parentBidBlockHash);
     if (!extendsParentPayload
@@ -322,12 +323,30 @@ public class BuilderBidValidator {
      * unconditionally stops an active but underfunded builder from winning selection with a zero
      * value bid, boosted by execution_payment, and then failing block processing.
      */
-    if (!beaconStateAccessors.canBuilderCoverBid(state, bid.getBuilderIndex(), bid.getValue())) {
+
+    /*
+     * Block processing re-queues a FULL parent's evicted payment. Reserve it without replaying
+     * parent execution requests so this check does not credit possible top-ups from those
+     * requests.
+     */
+    final UInt64 evictedParentPayment =
+        extendsParentPayload
+                && bid.getBuilderIndex().equals(parentBid.getBuilderIndex())
+                && specVersion
+                    .miscHelpers()
+                    .computeEpochAtSlot(state.getLatestBlockHeader().getSlot())
+                    .isLessThan(beaconStateAccessors.getPreviousEpoch(state))
+            ? parentBid.getValue()
+            : UInt64.ZERO;
+    if (bid.getValue().isGreaterThan(UInt64.MAX_VALUE.minus(evictedParentPayment))
+        || !beaconStateAccessors.canBuilderCoverBid(
+            state, bid.getBuilderIndex(), bid.getValue().plus(evictedParentPayment))) {
       LOG.warn(
-          "Bid from {} (builder {}) rejected: builder cannot cover bid value {}",
+          "Bid from {} (builder {}) rejected: builder cannot cover bid value {} (evicted parent payment reserved: {})",
           builderEntry.getUrl(),
           bid.getBuilderIndex(),
-          bid.getValue());
+          bid.getValue(),
+          evictedParentPayment);
       return false;
     }
 
