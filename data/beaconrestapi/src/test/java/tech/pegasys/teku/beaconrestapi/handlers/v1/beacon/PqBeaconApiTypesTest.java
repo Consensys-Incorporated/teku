@@ -15,22 +15,27 @@ package tech.pegasys.teku.beaconrestapi.handlers.v1.beacon;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
+import static tech.pegasys.teku.infrastructure.http.RestApiConstants.HEADER_CONSENSUS_VERSION;
 import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.getRequestBodyFromMetadata;
 import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.getResponseStringFromMetadata;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.beaconrestapi.AbstractMigratedBeaconHandlerTest;
+import tech.pegasys.teku.beaconrestapi.handlers.v2.beacon.GetAttesterSlashingsV2;
 import tech.pegasys.teku.beaconrestapi.handlers.v2.beacon.GetBlockAttestationsV2;
+import tech.pegasys.teku.beaconrestapi.handlers.v2.beacon.PostAttesterSlashingV2;
 import tech.pegasys.teku.infrastructure.json.JsonUtil;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.metadata.BlockAndMetaData;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
+import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
 import tech.pegasys.teku.xmss.XmssConstants;
@@ -90,6 +95,42 @@ class PqBeaconApiTypesTest extends AbstractMigratedBeaconHandlerTest {
         getRequestBodyFromMetadata(
             handler,
             JsonUtil.serialize(slashing, ProposerSlashing.SSZ_SCHEMA_PQ.getJsonTypeDefinition()));
+
+    assertThat(parsed).isEqualTo(slashing);
+  }
+
+  @Test
+  void attesterSlashingsAreOfXmssSignedIndexedAttestations() throws Exception {
+    setHandler(new GetAttesterSlashingsV2(nodeDataProvider, schemaDefinitionCache));
+    final AttesterSlashing slashing = dataStructureUtil.randomAttesterSlashing();
+
+    final JsonNode data =
+        objectMapper
+            .readTree(
+                getResponseStringFromMetadata(handler, SC_OK, withMetaData(List.of(slashing))))
+            .get("data")
+            .get(0);
+
+    final JsonNode signatures = data.get("attestation_1").get("signature");
+    assertThat(signatures.size())
+        .isEqualTo(slashing.getAttestation1().getAttestingIndices().size());
+    assertThat(signatures.get(0).asText()).hasSize(XMSS_SIGNATURE_HEX_LENGTH);
+    assertThat(data)
+        .isEqualTo(
+            objectMapper.readTree(
+                JsonUtil.serialize(slashing, slashing.getSchema().getJsonTypeDefinition())));
+  }
+
+  @Test
+  void acceptsAnAttesterSlashingOfXmssSignedIndexedAttestations() throws Exception {
+    setHandler(new PostAttesterSlashingV2(nodeDataProvider, schemaDefinitionCache));
+    final AttesterSlashing slashing = dataStructureUtil.randomAttesterSlashing();
+
+    final Object parsed =
+        getRequestBodyFromMetadata(
+            handler,
+            Map.of(HEADER_CONSENSUS_VERSION, SpecMilestone.IZAR.lowerCaseName()),
+            JsonUtil.serialize(slashing, slashing.getSchema().getJsonTypeDefinition()));
 
     assertThat(parsed).isEqualTo(slashing);
   }

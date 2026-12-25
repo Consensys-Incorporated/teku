@@ -8,18 +8,20 @@
       "enum" : [ "phase0", "altair", "bellatrix", "capella", "deneb", "electra", "fulu", "gloas", "heze", "izar" ]
     },
     "data" : {
-      "type" : "object",
-      "oneOf" : [ {
-        "type" : "array",
-        "items" : {
-          "$ref" : "#/components/schemas/AttesterSlashingElectra"
-        }
-      }, {
-        "type" : "array",
-        "items" : {
+      "type" : "array",
+      "items" : {
+        "title" : "AttesterSlashing",
+        "type" : "object",
+        "oneOf" : [ {
           "$ref" : "#/components/schemas/AttesterSlashingPhase0"
-        }
-      } ]
+        }, {
+          "$ref" : "#/components/schemas/AttesterSlashingElectra"
+        }, {
+          "$ref" : "#/components/schemas/AttesterSlashingGloas"
+        }, {
+          "$ref" : "#/components/schemas/AttesterSlashingIzar"
+        } ]
+      }
     }
   }
 }
