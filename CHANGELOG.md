@@ -28,3 +28,4 @@
 - Gloas: the execution payload block hash is now computed over the whole `uint64` range of the block number, gas limit and gas used.
 - Failing to open an existing database with a different `--data-storage-mode` no longer changes its recorded storage mode. Previously the new mode was recorded before the database was opened, so after a failed open the next start without the option used the new mode, and could prune an archive database. [#12010](https://github.com/Consensys-Incorporated/teku/pull/12010)
 - `GET /eth/v1/beacon/headers` no longer reports `finalized: true` when the response includes a non-canonical header.
+- Gloas: `POST /eth/v1/beacon/execution_payload_envelopes` rejects an envelope whose block hasn't arrived yet, without publishing it later. Retry the call once the block arrives to publish it with its data column sidecars.
