@@ -151,14 +151,16 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
   }
 
   /**
-   * Pre-Gloas. From Gloas onwards signed proposer preferences supersede prepare_beacon_proposer as
-   * the source of fee recipients, so the unsigned ones it carries are ignored rather than cached.
+   * Pre-Gloas, and for the Izar upgrade epoch, which has no proposer preferences, from the epoch
+   * before it. Otherwise signed proposer preferences supersede prepare_beacon_proposer as the
+   * source of fee recipients, so the unsigned ones it carries are ignored rather than cached.
    */
   public void updatePreparedProposersFromPrepareBeaconProposer(
       final Collection<BeaconPreparableProposer> beaconPreparableProposers,
       final UInt64 currentSlot) {
-    if (spec.areProposerAndBuilderPreferencesRequiredAtEpoch(
-        spec.computeEpochAtSlot(currentSlot))) {
+    final UInt64 currentEpoch = spec.computeEpochAtSlot(currentSlot);
+    if (spec.areProposerPreferencesBroadcastAtEpoch(currentEpoch)
+        && spec.areProposerPreferencesBroadcastAtEpoch(currentEpoch.increment())) {
       LOG.debug(
           "Ignoring prepare_beacon_proposer at slot {}: superseded by signed proposer preferences",
           currentSlot);
@@ -335,12 +337,12 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
     final Optional<ProposerPreferences> acceptedPreferences =
         getAcceptedProposerPreferences(blockSlot, proposerIndex, dependentRoot);
 
-    // from Gloas on, attributes prepared ahead of time are reused by block production, so they are
-    // only prepared for our proposer once the signed preferences for this proposal are accepted
+    // from Gloas on, attributes prepared ahead of time are reused by block production, so with
+    // proposer preferences they are only prepared for our proposer once its ones are accepted
     final boolean isOurProposer =
         proposerInfo != null
             && (acceptedPreferences.isPresent()
-                || !spec.areProposerAndBuilderPreferencesRequiredAtEpoch(epoch));
+                || !spec.areProposerPreferencesBroadcastAtEpoch(epoch));
     if (!isOurProposer && !(mandatory || forkChoiceUpdatedAlwaysSendPayloadAttribute)) {
       // Proposer is not one of our validators. No need to propose a block.
       return SafeFuture.completedFuture(Optional.empty());
@@ -465,11 +467,11 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
     if (acceptedFeeRecipient.isPresent()) {
       return acceptedFeeRecipient.get();
     }
-    // a Gloas proposal never falls back to the cache: it is keyed by validator index only, so its
-    // fee recipient was signed for another slot or dependent root at best, or never signed at all
+    // with proposer preferences, a proposal never falls back to the cache: it is keyed by validator
+    // index only, so its fee recipient was signed for another slot or dependent root at best, or
+    // never signed at all
     if (preparedProposerInfo != null
-        && !spec.areProposerAndBuilderPreferencesRequiredAtEpoch(
-            spec.computeEpochAtSlot(blockSlot))) {
+        && !spec.areProposerPreferencesBroadcastAtEpoch(spec.computeEpochAtSlot(blockSlot))) {
       return preparedProposerInfo.getFeeRecipient();
     }
     if (proposerDefaultFeeRecipient.isPresent()) {

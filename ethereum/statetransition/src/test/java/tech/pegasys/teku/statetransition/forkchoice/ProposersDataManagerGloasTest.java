@@ -35,6 +35,7 @@ import tech.pegasys.teku.infrastructure.async.eventthread.InlineEventThread;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecContext;
+import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.blocks.SlotAndBlockRoot;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
@@ -78,17 +79,26 @@ class ProposersDataManagerGloasTest {
     proposerPreferencesManager = mock(ProposerPreferencesManager.class);
     when(proposerPreferencesManager.getProposerPreferences(any(), any()))
         .thenReturn(Optional.empty());
-    manager =
-        new ProposersDataManager(
-            eventThread,
-            spec,
-            new NoOpMetricsSystem(),
-            ExecutionLayerChannel.NOOP,
-            recentChainData,
-            Optional.of(defaultFeeRecipient),
-            false,
-            proposerPreferencesManager);
+    manager = createManager();
     when(recentChainData.isJustifiedCheckpointFullyValidated()).thenReturn(true);
+  }
+
+  private ProposersDataManager createManager() {
+    return new ProposersDataManager(
+        eventThread,
+        spec,
+        new NoOpMetricsSystem(),
+        ExecutionLayerChannel.NOOP,
+        recentChainData,
+        Optional.of(defaultFeeRecipient),
+        false,
+        proposerPreferencesManager);
+  }
+
+  private void useSpec(final Spec newSpec) {
+    spec = newSpec;
+    data = new DataStructureUtil(newSpec);
+    manager = createManager();
   }
 
   @TestTemplate
@@ -371,6 +381,49 @@ class ProposersDataManagerGloasTest {
         List.of(new BeaconPreparableProposer(proposerIndex, feeRecipient)), blockSlot);
 
     assertThat(feeRecipientFor(state, blockSlot)).isEqualTo(defaultFeeRecipient);
+  }
+
+  @TestTemplate
+  void updatePreparedProposers_shouldUsePrepareBeaconProposerForTheIzarUpgradeEpoch() {
+    final UInt64 izarForkEpoch = UInt64.valueOf(2);
+    useSpec(TestSpecFactory.createMinimalWithIzarForkEpoch(izarForkEpoch));
+    final UInt64 blockSlot = spec.computeStartSlotAtEpoch(izarForkEpoch);
+    final BeaconState state = izarState(blockSlot);
+    final UInt64 proposerIndex = UInt64.valueOf(spec.getBeaconProposerIndex(state, blockSlot));
+    final Eth1Address feeRecipient = data.randomEth1Address();
+    assertThat(feeRecipient).isNotEqualTo(defaultFeeRecipient);
+
+    // sent during the epoch before the upgrade epoch, which has no proposer preferences
+    manager.updatePreparedProposersFromPrepareBeaconProposer(
+        List.of(new BeaconPreparableProposer(proposerIndex, feeRecipient)),
+        spec.computeStartSlotAtEpoch(izarForkEpoch.decrement()).plus(2));
+
+    // not mandatory: the prepared proposer is what makes this our proposal
+    assertThat(feeRecipientFor(state, blockSlot, false)).isEqualTo(feeRecipient);
+  }
+
+  @TestTemplate
+  void updatePreparedProposers_shouldNotUsePrepareBeaconProposerAfterTheIzarUpgradeEpoch() {
+    final UInt64 izarForkEpoch = UInt64.valueOf(2);
+    useSpec(TestSpecFactory.createMinimalWithIzarForkEpoch(izarForkEpoch));
+    final UInt64 blockSlot = spec.computeStartSlotAtEpoch(izarForkEpoch.increment());
+    final BeaconState state = izarState(blockSlot);
+    final UInt64 proposerIndex = UInt64.valueOf(spec.getBeaconProposerIndex(state, blockSlot));
+    final Eth1Address feeRecipient = data.randomEth1Address();
+    assertThat(feeRecipient).isNotEqualTo(defaultFeeRecipient);
+
+    // sent during the upgrade epoch, so still cached
+    manager.updatePreparedProposersFromPrepareBeaconProposer(
+        List.of(new BeaconPreparableProposer(proposerIndex, feeRecipient)),
+        spec.computeStartSlotAtEpoch(izarForkEpoch).plus(2));
+    assertThat(manager.isValidatorConnected(proposerIndex.intValue(), blockSlot)).isTrue();
+
+    assertThat(feeRecipientFor(state, blockSlot)).isEqualTo(defaultFeeRecipient);
+  }
+
+  // no validators, as the Izar withdrawals sweep needs PQ-keyed ones
+  private BeaconState izarState(final UInt64 slot) {
+    return data.stateBuilderPq(0, 0, 0).slot(slot).build();
   }
 
   private Eth1Address feeRecipientFor(final BeaconState state, final UInt64 blockSlot) {

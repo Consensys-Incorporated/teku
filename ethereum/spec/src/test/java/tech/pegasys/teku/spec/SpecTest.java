@@ -96,6 +96,35 @@ class SpecTest {
   }
 
   @Test
+  void areProposerPreferencesBroadcastAtEpoch_shouldExcludeTheIzarUpgradeEpoch() {
+    final UInt64 izarForkEpoch = UInt64.valueOf(3);
+    final Spec izarSpec = TestSpecFactory.createMinimalWithIzarForkEpoch(izarForkEpoch);
+
+    assertThat(izarSpec.areProposerPreferencesBroadcastAtEpoch(izarForkEpoch.decrement())).isTrue();
+    assertThat(izarSpec.areProposerPreferencesBroadcastAtEpoch(izarForkEpoch)).isFalse();
+    assertThat(izarSpec.areProposerPreferencesBroadcastAtEpoch(izarForkEpoch.increment())).isTrue();
+    // the upgrade epoch still requires builder preferences
+    assertThat(izarSpec.areProposerAndBuilderPreferencesRequiredAtEpoch(izarForkEpoch)).isTrue();
+  }
+
+  @Test
+  void areProposerPreferencesBroadcastAtEpoch_shouldIncludeGenesisWhenIzarIsActiveFromGenesis() {
+    assertThat(
+            TestSpecFactory.createMinimalPq().areProposerPreferencesBroadcastAtEpoch(UInt64.ZERO))
+        .isTrue();
+  }
+
+  @Test
+  void areProposerPreferencesBroadcastAtEpoch_shouldOnlyMatchFromGloas() {
+    final UInt64 gloasForkEpoch = UInt64.valueOf(3);
+    final Spec gloasSpec = TestSpecFactory.createMinimalWithGloasForkEpoch(gloasForkEpoch);
+
+    assertThat(gloasSpec.areProposerPreferencesBroadcastAtEpoch(gloasForkEpoch.decrement()))
+        .isFalse();
+    assertThat(gloasSpec.areProposerPreferencesBroadcastAtEpoch(gloasForkEpoch)).isTrue();
+  }
+
+  @Test
   void isTimeReached_shouldReturnFalseWhenTimeNotReached() {
     final UInt64 currentTimeMillis = UInt64.valueOf(1_000);
 

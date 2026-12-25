@@ -19,6 +19,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
@@ -35,6 +36,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecContext;
+import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.validator.BeaconPreparableProposer;
 import tech.pegasys.teku.spec.signatures.Signer;
@@ -158,6 +160,50 @@ public class BeaconProposerPreparerTest {
 
     beaconProposerPreparer.onSlot(UInt64.ZERO);
     verify(validatorApiChannel, times(1)).prepareBeaconProposer(any());
+  }
+
+  @TestTemplate
+  void should_notCallPrepareBeaconProposerWhileProposerPreferencesAreBroadcast() {
+    final BeaconProposerPreparer preparer = createPreparer(TestSpecFactory.createMinimalGloas());
+
+    preparer.onSlot(UInt64.ZERO);
+    preparer.onSlot(UInt64.valueOf(2));
+    preparer.onValidatorsAdded();
+
+    verifyNoInteractions(validatorApiChannel);
+  }
+
+  @TestTemplate
+  void should_callPrepareBeaconProposerForTheIzarUpgradeEpoch() {
+    final UInt64 izarForkEpoch = UInt64.valueOf(2);
+    final Spec izarSpec = TestSpecFactory.createMinimalWithIzarForkEpoch(izarForkEpoch);
+    final BeaconProposerPreparer preparer = createPreparer(izarSpec);
+    final UInt64 slotsPerEpoch = UInt64.valueOf(izarSpec.getSlotsPerEpoch(UInt64.ZERO));
+
+    preparer.onSlot(UInt64.valueOf(2));
+    verifyNoInteractions(validatorApiChannel);
+
+    // the epoch before the upgrade epoch: 2 calls, the first call and its third slot
+    preparer.onSlot(slotsPerEpoch);
+    preparer.onSlot(slotsPerEpoch.plus(2));
+    verify(validatorApiChannel, times(2)).prepareBeaconProposer(any());
+
+    // the upgrade epoch: 2 more, its third slot and the added validators
+    preparer.onSlot(izarSpec.computeStartSlotAtEpoch(izarForkEpoch).plus(2));
+    preparer.onValidatorsAdded();
+    verify(validatorApiChannel, times(4)).prepareBeaconProposer(any());
+
+    preparer.onSlot(izarSpec.computeStartSlotAtEpoch(izarForkEpoch.increment()).plus(2));
+    preparer.onValidatorsAdded();
+    verifyNoMoreInteractions(validatorApiChannel);
+  }
+
+  private BeaconProposerPreparer createPreparer(final Spec spec) {
+    return new BeaconProposerPreparer(
+        validatorApiChannel,
+        Optional.of(validatorIndexProvider),
+        proposerConfigPropertiesProvider,
+        spec);
   }
 
   private ArgumentCaptor<Collection<BeaconPreparableProposer>> doCall() {

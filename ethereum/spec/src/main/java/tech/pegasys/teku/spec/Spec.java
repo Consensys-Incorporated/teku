@@ -1576,6 +1576,16 @@ public class Spec {
   }
 
   /**
+   * Non-spec function. Returns true if proposer preferences are broadcast for the epoch's
+   * proposals: from Gloas on, except for the Izar upgrade epoch when Izar is not at genesis (Izar
+   * p2p-interface.md, {@code IZAR_FORK_EPOCH != GENESIS_EPOCH}).
+   */
+  public boolean areProposerPreferencesBroadcastAtEpoch(final UInt64 epoch) {
+    return areProposerAndBuilderPreferencesRequiredAtEpoch(epoch)
+        && (epoch.isZero() || !isMilestoneActivationEpoch(SpecMilestone.IZAR, epoch));
+  }
+
+  /**
    * EIP-8261: the gas limit scheduled for the given epoch, empty when the epoch is pre-Gloas or the
    * network has no gas limit schedule defined for it.
    */

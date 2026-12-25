@@ -24,7 +24,6 @@ import org.apache.logging.log4j.Logger;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
-import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.validator.BeaconPreparableProposer;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.api.ValidatorTimingChannel;
@@ -40,7 +39,7 @@ public class BeaconProposerPreparer implements ValidatorTimingChannel {
 
   private final AtomicBoolean firstCallDone = new AtomicBoolean(false);
   private final AtomicBoolean sentProposersAtLeastOnce = new AtomicBoolean(false);
-  // used to disable this class post-Gloas
+  // set while signed proposer preferences supersede prepare_beacon_proposer
   private final AtomicBoolean disabled = new AtomicBoolean(false);
 
   public BeaconProposerPreparer(
@@ -60,12 +59,16 @@ public class BeaconProposerPreparer implements ValidatorTimingChannel {
 
   @Override
   public void onSlot(final UInt64 slot) {
-    if (disabled.get() || validatorIndexProvider.isEmpty()) {
+    if (validatorIndexProvider.isEmpty()) {
       return;
     }
-    // signed proposer preferences supersedes prepare_beacon_proposer
-    if (spec.atSlot(slot).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.GLOAS)) {
-      disabled.set(true);
+    // the Izar upgrade epoch has no proposer preferences, so its proposers' fee recipients are
+    // prepared from the epoch before it
+    final UInt64 epoch = spec.computeEpochAtSlot(slot);
+    disabled.set(
+        spec.areProposerPreferencesBroadcastAtEpoch(epoch)
+            && spec.areProposerPreferencesBroadcastAtEpoch(epoch.increment()));
+    if (disabled.get()) {
       return;
     }
     if (firstCallDone.compareAndSet(false, true) || isThirdSlotOfEpoch(slot)) {

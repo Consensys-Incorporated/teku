@@ -298,7 +298,7 @@ public class ProposerDataManagerTest {
   @Test
   void shouldIgnorePrepareBeaconProposerFeeRecipientForGloasProposal() {
     final UInt64 blockSlot = UInt64.valueOf(12);
-    when(specMock.areProposerAndBuilderPreferencesRequiredAtEpoch(any())).thenReturn(true);
+    when(specMock.areProposerPreferencesBroadcastAtEpoch(any())).thenReturn(true);
 
     assertThat(
             proposersDataManager.getFeeRecipient(
@@ -317,7 +317,7 @@ public class ProposerDataManagerTest {
     final ProposerPreferencesManager proposerPreferencesManager =
         mock(ProposerPreferencesManager.class);
     final ProposersDataManager manager = createProposersDataManager(proposerPreferencesManager);
-    when(specMock.areProposerAndBuilderPreferencesRequiredAtEpoch(any())).thenReturn(true);
+    when(specMock.areProposerPreferencesBroadcastAtEpoch(any())).thenReturn(true);
     // the cached fee recipient came from preferences accepted for another dependent root
     when(proposerPreferencesManager.getProposerPreferences(
             blockSlot, dataStructureUtil.randomBytes32()))
