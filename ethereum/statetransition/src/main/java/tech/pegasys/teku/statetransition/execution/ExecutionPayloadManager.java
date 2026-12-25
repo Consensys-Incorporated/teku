@@ -92,8 +92,9 @@ public interface ExecutionPayloadManager {
   boolean isExecutionPayloadSeenBeforeDeadline(Bytes32 beaconBlockRoot);
 
   /**
-   * Performs gossip validation on the {@code signedExecutionPayload} and imports it async if
-   * accepted
+   * Performs gossip validation on the {@code signedExecutionPayload} received over gossip and
+   * imports it async if accepted. Envelopes from anywhere else go through {@link
+   * #validateAndImportExecutionPayloadForBroadcast} or {@link #importExecutionPayload}.
    *
    * @return the gossip validation result
    */
@@ -102,6 +103,16 @@ public interface ExecutionPayloadManager {
       Optional<UInt64> maybeArrivalTimestamp,
       Optional<BroadcastValidationLevel> broadcastValidationLevel);
 
+  /**
+   * Performs broadcast validation on the {@code signedExecutionPayload} submitted through the API
+   * and imports it async if accepted. The caller publishes an envelope accepted here.
+   *
+   * <p>An envelope deferred ({@code SAVE_FOR_FUTURE}) because its block is not known yet is kept,
+   * validated again once the block is imported, and published by this manager itself if accepted
+   * then. The caller must not publish it.
+   *
+   * @return the validation result, with the import future if accepted
+   */
   SafeFuture<ValidateAndImportResult> validateAndImportExecutionPayloadForBroadcast(
       SignedExecutionPayloadEnvelope signedExecutionPayload,
       Optional<BroadcastValidationLevel> broadcastValidationLevel);
