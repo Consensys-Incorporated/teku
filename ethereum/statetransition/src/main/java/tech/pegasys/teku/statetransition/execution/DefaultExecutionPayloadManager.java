@@ -148,21 +148,21 @@ public class DefaultExecutionPayloadManager
     return executionPayloadGossipValidator
         .validate(signedExecutionPayload, broadcastValidationLevel)
         .thenCompose(
-            result -> {
-              switch (result.code()) {
-                case ACCEPT ->
+            result ->
+                switch (result.code()) {
+                  case ACCEPT -> {
                     importValidatedExecutionPayload(signedExecutionPayload, arrivalTimestamp);
-                case SAVE_FOR_FUTURE -> {
-                  // a new future, waiting for the block
-                  final PendingExecutionPayload pendingExecutionPayload =
-                      new PendingExecutionPayload(signedExecutionPayload, arrivalTimestamp);
-                  saveForFuture(pendingExecutionPayload, broadcastValidationLevel);
-                  return pendingExecutionPayload.gossipValidationResult();
-                }
-                case IGNORE, REJECT -> {}
-              }
-              return SafeFuture.completedFuture(result);
-            });
+                    yield SafeFuture.completedFuture(result);
+                  }
+                  case SAVE_FOR_FUTURE -> {
+                    // a new future, waiting for the block
+                    final PendingExecutionPayload pendingExecutionPayload =
+                        new PendingExecutionPayload(signedExecutionPayload, arrivalTimestamp);
+                    saveForFuture(pendingExecutionPayload, broadcastValidationLevel);
+                    yield pendingExecutionPayload.gossipValidationResult();
+                  }
+                  case IGNORE, REJECT -> SafeFuture.completedFuture(result);
+                });
   }
 
   private void importValidatedExecutionPayload(
@@ -183,26 +183,25 @@ public class DefaultExecutionPayloadManager
     return executionPayloadGossipValidator
         .validate(signedExecutionPayload, broadcastValidationLevel)
         .thenApply(
-            result -> {
-              switch (result.code()) {
-                case ACCEPT -> {
-                  receivedExecutionPayloadEventsChannelPublisher.onExecutionPayloadValidated(
-                      signedExecutionPayload);
-                  recordIfExecutionPayloadIsSeenBeforeDeadline(
-                      signedExecutionPayload, arrivalTimestamp);
-                  return new ValidateAndImportResult(
-                      result,
-                      Optional.of(
-                          importExecutionPayload(
-                              signedExecutionPayload, payloadCommitmentVerified)));
-                }
-                // an envelope whose block is not known yet isn't kept: the caller doesn't publish
-                // the data column sidecars of an envelope which isn't accepted, and without them
-                // the payload can't be made available once the block is imported
-                case SAVE_FOR_FUTURE, IGNORE, REJECT -> {}
-              }
-              return new ValidateAndImportResult(result, Optional.empty());
-            });
+            result ->
+                switch (result.code()) {
+                  case ACCEPT -> {
+                    receivedExecutionPayloadEventsChannelPublisher.onExecutionPayloadValidated(
+                        signedExecutionPayload);
+                    recordIfExecutionPayloadIsSeenBeforeDeadline(
+                        signedExecutionPayload, arrivalTimestamp);
+                    yield new ValidateAndImportResult(
+                        result,
+                        Optional.of(
+                            importExecutionPayload(
+                                signedExecutionPayload, payloadCommitmentVerified)));
+                  }
+                  // an envelope whose block is not known yet isn't kept: the caller doesn't
+                  // publish the data column sidecars of an envelope which isn't accepted, and
+                  // without them the payload can't be made available once the block is imported
+                  case SAVE_FOR_FUTURE, IGNORE, REJECT ->
+                      new ValidateAndImportResult(result, Optional.empty());
+                });
   }
 
   /**
