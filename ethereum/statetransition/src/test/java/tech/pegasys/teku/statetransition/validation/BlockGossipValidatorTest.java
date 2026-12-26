@@ -14,13 +14,16 @@
 package tech.pegasys.teku.statetransition.validation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ONE;
+import static tech.pegasys.teku.spec.config.Constants.VALID_BLOCK_SET_SIZE;
 import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import java.util.Map;
@@ -66,6 +69,7 @@ import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.block.FutureBlockPool;
 import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
 import tech.pegasys.teku.statetransition.validation.BlockGossipValidator.EquivocationCheckResult;
+import tech.pegasys.teku.statetransition.validation.ValidationResultCode.ValidationResultSubCode;
 import tech.pegasys.teku.storage.client.ChainUpdater;
 import tech.pegasys.teku.storage.client.RecentChainData;
 import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
@@ -1054,6 +1058,323 @@ public class BlockGossipValidatorTest {
                     InternalValidationResult.reject(
                         "Execution payload bid has invalid parent block root %s, expecting %s",
                         badParentBlockRoot, signedBlockAndState.getBlock().getParentRoot())));
+  }
+
+  @TestTemplate
+  void shouldPersistEquivocationForOriginalAndRivalBlockAfterValidRivalVerification() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+
+    final SignedBeaconBlock originalBlock =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    final SignedBeaconBlock rivalBlock =
+        createSignedRivalBlock(originalBlock, Bytes32.fromHexString("0x" + "11".repeat(32)));
+
+    assertResultIsAccept(originalBlock, blockGossipValidator.validate(originalBlock, true));
+    assertThat(
+            blockGossipValidator.isBlockEquivocating(
+                originalBlock.getSlot(), originalBlock.getProposerIndex(), originalBlock.getRoot()))
+        .isFalse();
+
+    assertThat(blockGossipValidator.validate(rivalBlock, true))
+        .isCompletedWithValue(
+            InternalValidationResult.ignore(
+                ValidationResultSubCode.IGNORE_EQUIVOCATION_DETECTED,
+                "Equivocating block detected. It will be dropped."));
+
+    assertThat(
+            blockGossipValidator.isBlockEquivocating(
+                originalBlock.getSlot(), originalBlock.getProposerIndex(), originalBlock.getRoot()))
+        .isTrue();
+    assertThat(
+            blockGossipValidator.isBlockEquivocating(
+                rivalBlock.getSlot(), rivalBlock.getProposerIndex(), rivalBlock.getRoot()))
+        .isTrue();
+  }
+
+  @TestTemplate
+  void shouldNotRecordEquivocationForInvalidSignatureRivalBlock() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+
+    final SignedBeaconBlock originalBlock =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    final BeaconBlock rivalUnsigned =
+        createRivalUnsignedBlock(originalBlock, Bytes32.fromHexString("0x" + "22".repeat(32)));
+    final SignedBeaconBlock invalidSignatureRival =
+        SignedBeaconBlock.create(spec, rivalUnsigned, BLSTestUtil.randomSignature(0));
+
+    assertResultIsAccept(originalBlock, blockGossipValidator.validate(originalBlock, true));
+
+    assertThat(blockGossipValidator.validate(invalidSignatureRival, true))
+        .isCompletedWithValue(InternalValidationResult.reject("Block signature is invalid"));
+
+    assertThat(
+            blockGossipValidator.isBlockEquivocating(
+                originalBlock.getSlot(), originalBlock.getProposerIndex(), originalBlock.getRoot()))
+        .isFalse();
+  }
+
+  @TestTemplate
+  void shouldNotReverifySignatureWhenEquivocationAlreadyRecorded() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+
+    final BlockGossipValidator validatorSpy = spy(blockGossipValidator);
+    final SignedBeaconBlock originalBlock =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    final SignedBeaconBlock rivalBlock =
+        createSignedRivalBlock(originalBlock, Bytes32.fromHexString("0x" + "33".repeat(32)));
+    final SignedBeaconBlock thirdRivalBlock =
+        createSignedRivalBlock(originalBlock, Bytes32.fromHexString("0x" + "44".repeat(32)));
+
+    assertResultIsAccept(originalBlock, validatorSpy.validate(originalBlock, true));
+
+    assertThat(validatorSpy.validate(rivalBlock, true))
+        .isCompletedWithValue(
+            InternalValidationResult.ignore(
+                ValidationResultSubCode.IGNORE_EQUIVOCATION_DETECTED,
+                "Equivocating block detected. It will be dropped."));
+    verify(validatorSpy, times(1)).validateProposerSignature(rivalBlock);
+
+    assertThat(validatorSpy.validate(rivalBlock, true))
+        .isCompletedWithValue(
+            InternalValidationResult.ignore(
+                ValidationResultSubCode.IGNORE_EQUIVOCATION_DETECTED,
+                "Equivocating block detected. It will be dropped."));
+    assertThat(validatorSpy.validate(thirdRivalBlock, true))
+        .isCompletedWithValue(
+            InternalValidationResult.ignore(
+                ValidationResultSubCode.IGNORE_EQUIVOCATION_DETECTED,
+                "Equivocating block detected. It will be dropped."));
+
+    verify(validatorSpy, times(1)).validateProposerSignature(any());
+  }
+
+  @TestTemplate
+  void shouldIgnoreDuplicateBlockBeforeAndAfterEquivocation() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+
+    final SignedBeaconBlock originalBlock =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    final SignedBeaconBlock rivalBlock =
+        createSignedRivalBlock(originalBlock, Bytes32.fromHexString("0x" + "55".repeat(32)));
+
+    assertResultIsAccept(originalBlock, blockGossipValidator.validate(originalBlock, true));
+    assertThat(blockGossipValidator.validate(originalBlock, true))
+        .isCompletedWithValue(
+            InternalValidationResult.ignore(
+                ValidationResultSubCode.IGNORE_ALREADY_SEEN,
+                "Block is not the first with valid signature for its slot. It will be dropped."));
+
+    assertThat(blockGossipValidator.validate(rivalBlock, true))
+        .isCompletedWithValue(
+            InternalValidationResult.ignore(
+                ValidationResultSubCode.IGNORE_EQUIVOCATION_DETECTED,
+                "Equivocating block detected. It will be dropped."));
+
+    assertThat(blockGossipValidator.validate(originalBlock, true))
+        .isCompletedWithValue(
+            InternalValidationResult.ignore(
+                ValidationResultSubCode.IGNORE_ALREADY_SEEN,
+                "Block is not the first with valid signature for its slot. It will be dropped."));
+  }
+
+  @TestTemplate
+  void shouldNotMutateEquivocationTrackingWhenMarkAsReceivedIsFalseForRivalBlock() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+
+    final BlockGossipValidator validatorSpy = spy(blockGossipValidator);
+    final SignedBeaconBlock originalBlock =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    final SignedBeaconBlock rivalBlock =
+        createSignedRivalBlock(originalBlock, Bytes32.fromHexString("0x" + "66".repeat(32)));
+
+    assertResultIsAccept(originalBlock, validatorSpy.validate(originalBlock, true));
+
+    assertThat(validatorSpy.validate(rivalBlock, false))
+        .isCompletedWithValue(
+            InternalValidationResult.ignore(
+                ValidationResultSubCode.IGNORE_EQUIVOCATION_DETECTED,
+                "Equivocating block detected. It will be dropped."));
+
+    verify(validatorSpy, never()).validateProposerSignature(any());
+    assertThat(
+            validatorSpy.isBlockEquivocating(
+                originalBlock.getSlot(), originalBlock.getProposerIndex(), originalBlock.getRoot()))
+        .isFalse();
+  }
+
+  @TestTemplate
+  void shouldEvictEquivocationEntryConsistentlyWhenBoundedMapExceedsCapacity() {
+    final UInt64 targetSlot = recentChainData.getHeadSlot().plus(ONE);
+    storageSystem.chainUpdater().setCurrentSlot(targetSlot);
+
+    final SignedBeaconBlock originalBlock =
+        storageSystem.chainBuilder().generateBlockAtSlot(targetSlot).getBlock();
+    final SignedBeaconBlock rivalBlock =
+        createSignedRivalBlock(originalBlock, Bytes32.fromHexString("0x" + "77".repeat(32)));
+
+    assertResultIsAccept(originalBlock, blockGossipValidator.validate(originalBlock, true));
+    assertThat(blockGossipValidator.validate(rivalBlock, true))
+        .isCompletedWithValue(
+            InternalValidationResult.ignore(
+                ValidationResultSubCode.IGNORE_EQUIVOCATION_DETECTED,
+                "Equivocating block detected. It will be dropped."));
+    assertThat(
+            blockGossipValidator.isBlockEquivocating(
+                originalBlock.getSlot(), originalBlock.getProposerIndex(), originalBlock.getRoot()))
+        .isTrue();
+
+    for (int i = 1; i <= VALID_BLOCK_SET_SIZE; i++) {
+      final SignedBeaconBlock otherBlock = mock(SignedBeaconBlock.class);
+      final BeaconBlock otherMessage = mock(BeaconBlock.class);
+      when(otherBlock.getSlot()).thenReturn(targetSlot.plus(i));
+      when(otherBlock.getMessage()).thenReturn(otherMessage);
+      when(otherMessage.getProposerIndex()).thenReturn(originalBlock.getProposerIndex());
+      when(otherBlock.getRoot()).thenReturn(Bytes32.random());
+      assertThat(blockGossipValidator.performBlockEquivocationCheck(true, otherBlock))
+          .isEqualTo(EquivocationCheckResult.FIRST_BLOCK_FOR_SLOT_PROPOSER);
+    }
+
+    assertThat(
+            blockGossipValidator.isBlockEquivocating(
+                originalBlock.getSlot(), originalBlock.getProposerIndex(), originalBlock.getRoot()))
+        .isFalse();
+    assertThat(
+            blockGossipValidator.isBlockEquivocating(
+                rivalBlock.getSlot(), rivalBlock.getProposerIndex(), rivalBlock.getRoot()))
+        .isFalse();
+    assertThat(blockGossipValidator.performBlockEquivocationCheck(true, originalBlock))
+        .isEqualTo(EquivocationCheckResult.FIRST_BLOCK_FOR_SLOT_PROPOSER);
+  }
+
+  @TestTemplate
+  void shouldRejectRivalBlockWithAttesterSlashingBeforeVerifyingSignature(
+      final SpecContext specContext) {
+    specContext.assumeFuluActive();
+    useSpecDisablingAttesterSlashings(specContext.getSpecMilestone());
+
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+
+    final BlockGossipValidator validatorSpy = spy(blockGossipValidator);
+    final ChainBuilder forkBuilder = storageSystem.chainBuilder().fork();
+    final SignedBeaconBlock originalBlock =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    final SignedBeaconBlock rivalWithSlashing =
+        forkBuilder
+            .generateBlockAtSlot(
+                nextSlot,
+                BlockOptions.create()
+                    .setSkipStateTransition(true)
+                    .addAttesterSlashing(
+                        specContext.getDataStructureUtil().randomAttesterSlashingAtSlot(nextSlot)))
+            .getBlock();
+
+    assertResultIsAccept(originalBlock, validatorSpy.validate(originalBlock, true));
+
+    assertThat(validatorSpy.validate(rivalWithSlashing, true))
+        .isCompletedWithValue(
+            InternalValidationResult.reject(AttesterSlashingRejection.BLOCK_REJECTED));
+    verify(validatorSpy, never()).validateProposerSignature(any());
+    assertThat(
+            validatorSpy.isBlockEquivocating(
+                originalBlock.getSlot(), originalBlock.getProposerIndex(), originalBlock.getRoot()))
+        .isFalse();
+  }
+
+  @TestTemplate
+  void shouldIgnoreAlreadyImportedRivalBlockBeforeVerifyingSignature() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    final SignedBlockAndState originalBlockAndState =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot);
+    final SignedBeaconBlock originalBlock = originalBlockAndState.getBlock();
+    final SignedBeaconBlock importedRival =
+        createSignedRivalBlock(originalBlock, Bytes32.fromHexString("0x" + "99".repeat(32)));
+    storageSystem
+        .chainUpdater()
+        .saveBlock(new SignedBlockAndState(importedRival, originalBlockAndState.getState()));
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+
+    final BlockGossipValidator validatorSpy = spy(blockGossipValidator);
+    assertThat(validatorSpy.performBlockEquivocationCheck(true, originalBlock))
+        .isEqualTo(EquivocationCheckResult.FIRST_BLOCK_FOR_SLOT_PROPOSER);
+
+    assertThat(validatorSpy.validate(importedRival, true))
+        .isCompletedWithValue(
+            InternalValidationResult.ignore(
+                ValidationResultSubCode.IGNORE_EQUIVOCATION_DETECTED,
+                "Equivocating block detected. It will be dropped."));
+    verify(validatorSpy, never()).validateProposerSignature(any());
+    assertThat(
+            validatorSpy.isBlockEquivocating(
+                originalBlock.getSlot(), originalBlock.getProposerIndex(), originalBlock.getRoot()))
+        .isTrue();
+    assertThat(
+            validatorSpy.isBlockEquivocating(
+                importedRival.getSlot(), importedRival.getProposerIndex(), importedRival.getRoot()))
+        .isTrue();
+  }
+
+  @TestTemplate
+  void shouldIgnoreAndRecordEquivocationForValidRivalWithUnknownParent() {
+    final UInt64 nextSlot = recentChainData.getHeadSlot().plus(ONE);
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+
+    final SignedBeaconBlock originalBlock =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    final BeaconBlock rivalWithUnknownParentUnsigned =
+        createBlockWithUnknownParent(originalBlock, Optional.empty());
+    final BLSSignature signature =
+        storageSystem
+            .chainBuilder()
+            .getSigner(originalBlock.getProposerIndex().intValue())
+            .signBlock(
+                rivalWithUnknownParentUnsigned,
+                storageSystem.chainBuilder().getLatestBlockAndState().getState().getForkInfo())
+            .join();
+    final SignedBeaconBlock rivalWithUnknownParent =
+        SignedBeaconBlock.create(spec, rivalWithUnknownParentUnsigned, signature);
+
+    assertResultIsAccept(originalBlock, blockGossipValidator.validate(originalBlock, true));
+
+    assertThat(blockGossipValidator.validate(rivalWithUnknownParent, true))
+        .isCompletedWithValue(
+            InternalValidationResult.ignore(
+                ValidationResultSubCode.IGNORE_EQUIVOCATION_DETECTED,
+                "Equivocating block detected. It will be dropped."));
+    assertThat(
+            blockGossipValidator.isBlockEquivocating(
+                originalBlock.getSlot(), originalBlock.getProposerIndex(), originalBlock.getRoot()))
+        .isTrue();
+  }
+
+  private BeaconBlock createRivalUnsignedBlock(
+      final SignedBeaconBlock originalBlock, final Bytes32 stateRoot) {
+    return new BeaconBlock(
+        spec.getGenesisSchemaDefinitions().getBeaconBlockSchema(),
+        originalBlock.getSlot(),
+        originalBlock.getMessage().getProposerIndex(),
+        originalBlock.getParentRoot(),
+        stateRoot,
+        originalBlock.getMessage().getBody());
+  }
+
+  private SignedBeaconBlock createSignedRivalBlock(
+      final SignedBeaconBlock originalBlock, final Bytes32 stateRoot) {
+    final BeaconBlock rivalUnsigned = createRivalUnsignedBlock(originalBlock, stateRoot);
+    final BLSSignature signature =
+        storageSystem
+            .chainBuilder()
+            .getSigner(originalBlock.getProposerIndex().intValue())
+            .signBlock(
+                rivalUnsigned,
+                storageSystem.chainBuilder().getLatestBlockAndState().getState().getForkInfo())
+            .join();
+    return SignedBeaconBlock.create(spec, rivalUnsigned, signature);
   }
 
   private SignedBeaconBlock createBlockWithModifiedExecutionPayloadBid(
