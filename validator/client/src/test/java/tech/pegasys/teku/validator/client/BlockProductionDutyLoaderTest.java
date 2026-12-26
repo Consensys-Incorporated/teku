@@ -15,6 +15,7 @@ package tech.pegasys.teku.validator.client;
 
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
@@ -70,13 +71,7 @@ class BlockProductionDutyLoaderTest {
   private final ValidatorTimingChannel validatorTimingChannelPublisher =
       mock(ValidatorTimingChannel.class);
 
-  private final BlockProductionDutyLoader dutyLoader =
-      new BlockProductionDutyLoader(
-          validatorApiChannel,
-          __ -> scheduledDuties,
-          validators,
-          validatorIndexProvider,
-          validatorTimingChannelPublisher);
+  private final BlockProductionDutyLoader dutyLoader = createDutyLoader(validators);
 
   @BeforeEach
   void setUp() {
@@ -110,6 +105,29 @@ class BlockProductionDutyLoaderTest {
     verify(scheduledDuties).scheduleProduction(eq(UInt64.valueOf(9)), eq(validator1));
     verify(scheduledDuties).scheduleProduction(eq(UInt64.valueOf(10)), eq(validator2));
     verify(validatorTimingChannelPublisher).onProposerDutiesLoaded(epoch, duties);
+  }
+
+  @Test
+  void shouldOnlyScheduleProposersInTheClearedView() {
+    final UInt64 epoch = UInt64.ONE;
+    final OwnedValidators cleared = validators.filteredView(validator1::equals);
+    when(validatorApiChannel.getProposerDuties(epoch, true))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(createProposerDuties(false))));
+
+    assertThatSafeFuture(createDutyLoader(cleared).loadDutiesForEpoch(epoch))
+        .isCompletedWithNonEmptyOptional();
+
+    verify(scheduledDuties).scheduleProduction(UInt64.valueOf(9), validator1);
+    verify(scheduledDuties, never()).scheduleProduction(UInt64.valueOf(10), validator2);
+  }
+
+  private BlockProductionDutyLoader createDutyLoader(final OwnedValidators dutyValidators) {
+    return new BlockProductionDutyLoader(
+        validatorApiChannel,
+        __ -> scheduledDuties,
+        dutyValidators,
+        validatorIndexProvider,
+        validatorTimingChannelPublisher);
   }
 
   private ProposerDuties createProposerDuties(final boolean executionOptimistic) {

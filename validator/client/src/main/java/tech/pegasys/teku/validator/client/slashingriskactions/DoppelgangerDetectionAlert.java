@@ -13,26 +13,15 @@
 
 package tech.pegasys.teku.validator.client.slashingriskactions;
 
+import static tech.pegasys.teku.validator.client.doppelganger.DoppelgangerStatusLogger.DOPPELGANGER_LOG;
+
 import java.util.List;
-import java.util.stream.Collectors;
 import tech.pegasys.teku.bls.BLSPublicKey;
-import tech.pegasys.teku.infrastructure.logging.StatusLogger;
 
 public class DoppelgangerDetectionAlert implements SlashingRiskAction {
 
-  private final StatusLogger statusLog;
-
-  public DoppelgangerDetectionAlert() {
-    this(StatusLogger.STATUS_LOG);
-  }
-
-  public DoppelgangerDetectionAlert(final StatusLogger statusLog) {
-    this.statusLog = statusLog;
-  }
-
   @Override
   public void perform(final List<BLSPublicKey> doppelgangers) {
-    statusLog.doppelgangerDetectionAlert(
-        doppelgangers.stream().map(BLSPublicKey::toAbbreviatedString).collect(Collectors.toSet()));
+    DOPPELGANGER_LOG.importedDuplicates(doppelgangers);
   }
 }
