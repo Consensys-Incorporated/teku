@@ -110,6 +110,15 @@ class SpecTest {
   }
 
   @Test
+  void computeTimeMillisInSlot_shouldOffsetSlotStartTime() {
+    final UInt64 genesisTimeMillis = UInt64.valueOf(1_000);
+    final UInt64 slot = UInt64.valueOf(3);
+
+    assertThat(spec.computeTimeMillisInSlot(slot, genesisTimeMillis, 2_000))
+        .isEqualTo(spec.computeTimeMillisAtSlot(slot, genesisTimeMillis).plus(2_000));
+  }
+
+  @Test
   void isBeforeTimeInSlot_shouldExcludeAllowedTimeInSlot() {
     final UInt64 genesisTimeMillis = UInt64.valueOf(1_000);
     final UInt64 slot = UInt64.valueOf(3);

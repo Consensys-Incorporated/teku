@@ -41,6 +41,7 @@ import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
 import tech.pegasys.teku.statetransition.block.BlockImportChannel;
 import tech.pegasys.teku.statetransition.block.BlockImportChannel.BlockImportAndBroadcastValidationResults;
 import tech.pegasys.teku.statetransition.datacolumns.CustodyGroupCountManager;
+import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarImportChannel;
 import tech.pegasys.teku.validator.api.SendSignedBlockResult;
 import tech.pegasys.teku.validator.coordinator.BlockFactory;
 import tech.pegasys.teku.validator.coordinator.DutyMetrics;
@@ -48,6 +49,8 @@ import tech.pegasys.teku.validator.coordinator.DutyMetrics;
 class BlockPublisherFuluTest {
   private final DataColumnSidecarGossipChannel dataColumnSidecarGossipChannel =
       mock(DataColumnSidecarGossipChannel.class);
+  private final DataColumnSidecarImportChannel dataColumnSidecarImportChannel =
+      mock(DataColumnSidecarImportChannel.class);
   private final CustodyGroupCountManager custodyGroupCountManager =
       mock(CustodyGroupCountManager.class);
   private final BlockFactory blockFactory = mock(BlockFactory.class);
@@ -59,6 +62,7 @@ class BlockPublisherFuluTest {
           blockImportChannel,
           blockGossipChannel,
           dataColumnSidecarGossipChannel,
+          dataColumnSidecarImportChannel,
           mock(DutyMetrics.class),
           custodyGroupCountManager,
           OptionalInt.empty(),
@@ -70,6 +74,7 @@ class BlockPublisherFuluTest {
           mock(BlockImportChannel.class),
           mock(BlockGossipChannel.class),
           dataColumnSidecarGossipChannel,
+          dataColumnSidecarImportChannel,
           mock(DutyMetrics.class),
           custodyGroupCountManager,
           OptionalInt.of(dasPublishWithholdColumnsEverySlots),
@@ -129,6 +134,8 @@ class BlockPublisherFuluTest {
     blockPublisherFulu.publishDataColumnSidecars(
         dataColumnSidecars, BlockPublishingPerformance.NOOP);
 
+    verify(dataColumnSidecarImportChannel)
+        .importDataColumnSidecars(dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
     verify(dataColumnSidecarGossipChannel)
         .publishDataColumnSidecars(dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
   }
@@ -155,7 +162,9 @@ class BlockPublisherFuluTest {
         dataColumnSidecars.stream()
             .filter(sidecar -> custodiedColumns.contains(sidecar.getIndex()))
             .toList();
-    // only custodied columns are published
+    // only custodied columns are imported and published
+    verify(dataColumnSidecarImportChannel)
+        .importDataColumnSidecars(expectedDataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
     verify(dataColumnSidecarGossipChannel)
         .publishDataColumnSidecars(expectedDataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
   }

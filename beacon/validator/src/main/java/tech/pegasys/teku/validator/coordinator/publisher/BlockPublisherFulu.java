@@ -34,6 +34,7 @@ import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportRe
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
 import tech.pegasys.teku.statetransition.block.BlockImportChannel;
 import tech.pegasys.teku.statetransition.datacolumns.CustodyGroupCountManager;
+import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarImportChannel;
 import tech.pegasys.teku.validator.coordinator.BlockFactory;
 import tech.pegasys.teku.validator.coordinator.DutyMetrics;
 
@@ -43,6 +44,7 @@ public class BlockPublisherFulu extends BlockPublisherPhase0 {
   private final AtomicReference<UInt64> lastWithheldSlot = new AtomicReference<>(null);
 
   private final DataColumnSidecarGossipChannel dataColumnSidecarGossipChannel;
+  private final DataColumnSidecarImportChannel dataColumnSidecarImportChannel;
   private final CustodyGroupCountManager custodyGroupCountManager;
   private final OptionalInt dasPublishWithholdColumnsEverySlots;
   private final boolean gossipBlobsAfterBlock;
@@ -52,12 +54,14 @@ public class BlockPublisherFulu extends BlockPublisherPhase0 {
       final BlockImportChannel blockImportChannel,
       final BlockGossipChannel blockGossipChannel,
       final DataColumnSidecarGossipChannel dataColumnSidecarGossipChannel,
+      final DataColumnSidecarImportChannel dataColumnSidecarImportChannel,
       final DutyMetrics dutyMetrics,
       final CustodyGroupCountManager custodyGroupCountManager,
       final OptionalInt dasPublishWithholdColumnsEverySlots,
       final boolean gossipBlobsAfterBlock) {
     super(blockFactory, blockGossipChannel, blockImportChannel, dutyMetrics);
     this.dataColumnSidecarGossipChannel = dataColumnSidecarGossipChannel;
+    this.dataColumnSidecarImportChannel = dataColumnSidecarImportChannel;
     this.custodyGroupCountManager = custodyGroupCountManager;
     this.dasPublishWithholdColumnsEverySlots = dasPublishWithholdColumnsEverySlots;
     dasPublishWithholdColumnsEverySlots.ifPresent(
@@ -121,6 +125,8 @@ public class BlockPublisherFulu extends BlockPublisherPhase0 {
       lastWithheldSlot.set(dataColumnSidecars.getFirst().getSlot());
     }
 
+    dataColumnSidecarImportChannel.importDataColumnSidecars(
+        dataColumnSidecarsToPublish, RemoteOrigin.LOCAL_PROPOSAL);
     dataColumnSidecarGossipChannel.publishDataColumnSidecars(
         dataColumnSidecarsToPublish, RemoteOrigin.LOCAL_PROPOSAL);
   }
