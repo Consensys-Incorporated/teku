@@ -118,7 +118,7 @@ public class BlockGossipValidator {
 
     // Intermediate equivocation check without marking the block as received to avoid rejecting
     // other blocks that could still come from gossip
-    // computed before taking the lock, so that blocks are hashed in parallel
+    // Compute the block root outside the lock to allow concurrent block hashing.
     final Bytes32 blockRoot = block.getRoot();
     final SlotAndProposer slotAndProposer = new SlotAndProposer(block);
     final EquivocationCheckResult intermediateEquivocationCheckResult =
