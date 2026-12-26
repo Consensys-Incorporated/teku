@@ -57,7 +57,7 @@ public class BlockGossipValidator {
   private final ReceivedBlockEventsChannel receivedBlockEventsChannelPublisher;
   private final SigningRootUtil signingRootUtil;
   private final AttesterSlashingRejection attesterSlashingRejection;
-  private final Map<SlotAndProposer, Bytes32> receivedValidBlockRoots =
+  private final Map<SlotAndProposer, ReceivedBlockInfo> receivedValidBlocks =
       LimitedMap.createNonSynchronized(VALID_BLOCK_SET_SIZE);
 
   public BlockGossipValidator(
@@ -118,11 +118,20 @@ public class BlockGossipValidator {
 
     // Intermediate equivocation check without marking the block as received to avoid rejecting
     // other blocks that could still come from gossip
+    // Compute the block root outside the lock to allow concurrent block hashing.
+    final Bytes32 blockRoot = block.getRoot();
+    final SlotAndProposer slotAndProposer = new SlotAndProposer(block);
+    final EquivocationCheckResult intermediateEquivocationCheckResult =
+        performBlockEquivocationCheck(false, slotAndProposer, blockRoot);
     final InternalValidationResult intermediateValidationResult =
-        equivocationCheckResultToInternalValidationResult(
-            performBlockEquivocationCheck(false, block));
+        equivocationCheckResultToInternalValidationResult(intermediateEquivocationCheckResult);
 
-    if (!intermediateValidationResult.isAccept()) {
+    final boolean isUnrecordedRival =
+        intermediateEquivocationCheckResult == EQUIVOCATING_BLOCK_FOR_SLOT_PROPOSER
+            && markAsReceived
+            && !isEquivocationRecorded(slotAndProposer);
+
+    if (!intermediateValidationResult.isAccept() && !isUnrecordedRival) {
       return completedFuture(intermediateValidationResult);
     }
 
@@ -140,11 +149,19 @@ public class BlockGossipValidator {
      * (a client MAY queue future blocks for processing at the appropriate slot).
      */
     if (gossipValidationHelper.isSlotFromFuture(block.getSlot())) {
+      if (isUnrecordedRival) {
+        return verifyRivalSignatureAndRecordEquivocation(
+            block, slotAndProposer, blockRoot, intermediateValidationResult);
+      }
       LOG.trace("BlockValidator: Block is from the future. Saving for future processing.");
       return checkSignatureBeforeSavingForFuture(block);
     }
 
     if (gossipValidationHelper.isBlockAvailable(block.getRoot())) {
+      if (isUnrecordedRival) {
+        recordEquivocation(slotAndProposer, blockRoot);
+        return completedFuture(intermediateValidationResult);
+      }
       LOG.trace("Block is already imported.");
       return completedFuture(InternalValidationResult.IGNORE);
     }
@@ -159,6 +176,10 @@ public class BlockGossipValidator {
      * been rejected in BlockManager#validateAndImportBlock
      */
     if (!gossipValidationHelper.isBlockAvailable(block.getParentRoot())) {
+      if (isUnrecordedRival) {
+        return verifyRivalSignatureAndRecordEquivocation(
+            block, slotAndProposer, blockRoot, intermediateValidationResult);
+      }
       LOG.trace("Block parent is not available. Saving for future processing.");
       return checkSignatureBeforeSavingForFuture(block);
     }
@@ -179,6 +200,10 @@ public class BlockGossipValidator {
     final Optional<UInt64> maybeParentBlockSlot =
         gossipValidationHelper.getSlotForBlockRoot(block.getParentRoot());
     if (maybeParentBlockSlot.isEmpty()) {
+      if (isUnrecordedRival) {
+        return verifyRivalSignatureAndRecordEquivocation(
+            block, slotAndProposer, blockRoot, intermediateValidationResult);
+      }
       LOG.trace(
           "BlockValidator: Parent block does not exist. It will be saved for future processing");
       return checkSignatureBeforeSavingForFuture(block);
@@ -212,10 +237,30 @@ public class BlockGossipValidator {
                 blobKzgCommitmentsCount, maxBlobsPerBlock));
       }
     }
+    if (isUnrecordedRival) {
+      return verifyRivalSignatureAndRecordEquivocation(
+          block, slotAndProposer, blockRoot, intermediateValidationResult);
+    }
     return gossipValidationHelper
         .getParentStateInBlockEpoch(parentBlockSlot, block.getParentRoot(), block.getSlot())
         .thenApply(
             maybeParentState -> performStatefulValidation(block, maybeParentState, markAsReceived));
+  }
+
+  private SafeFuture<InternalValidationResult> verifyRivalSignatureAndRecordEquivocation(
+      final SignedBeaconBlock block,
+      final SlotAndProposer slotAndProposer,
+      final Bytes32 blockRoot,
+      final InternalValidationResult equivocationResult) {
+    return validateProposerSignature(block)
+        .thenApply(
+            signatureResult -> {
+              if (signatureResult.isAccept()) {
+                recordEquivocation(slotAndProposer, blockRoot);
+                return equivocationResult;
+              }
+              return signatureResult;
+            });
   }
 
   private InternalValidationResult performStatefulValidation(
@@ -364,21 +409,35 @@ public class BlockGossipValidator {
       final boolean markAsReceived,
       final SlotAndProposer slotAndProposer,
       final Bytes32 blockRoot) {
-    return Optional.ofNullable(receivedValidBlockRoots.get(slotAndProposer))
-        .map(
-            previouslySeenBlockRoot -> {
-              if (previouslySeenBlockRoot.equals(blockRoot)) {
-                return BLOCK_ALREADY_SEEN_FOR_SLOT_PROPOSER;
-              }
-              return EQUIVOCATING_BLOCK_FOR_SLOT_PROPOSER;
-            })
-        .orElseGet(
-            () -> {
-              if (markAsReceived) {
-                receivedValidBlockRoots.put(slotAndProposer, blockRoot);
-              }
-              return FIRST_BLOCK_FOR_SLOT_PROPOSER;
-            });
+    final ReceivedBlockInfo entry = receivedValidBlocks.get(slotAndProposer);
+    if (entry != null) {
+      if (entry.blockRoot().equals(blockRoot)) {
+        return BLOCK_ALREADY_SEEN_FOR_SLOT_PROPOSER;
+      }
+      if (markAsReceived && !entry.equivocating()) {
+        receivedValidBlocks.put(slotAndProposer, new ReceivedBlockInfo(entry.blockRoot(), true));
+      }
+      return EQUIVOCATING_BLOCK_FOR_SLOT_PROPOSER;
+    }
+    if (markAsReceived) {
+      receivedValidBlocks.put(slotAndProposer, new ReceivedBlockInfo(blockRoot, false));
+    }
+    return FIRST_BLOCK_FOR_SLOT_PROPOSER;
+  }
+
+  private synchronized boolean isEquivocationRecorded(final SlotAndProposer slotAndProposer) {
+    final ReceivedBlockInfo entry = receivedValidBlocks.get(slotAndProposer);
+    return entry != null && entry.equivocating();
+  }
+
+  private synchronized void recordEquivocation(
+      final SlotAndProposer slotAndProposer, final Bytes32 blockRoot) {
+    final ReceivedBlockInfo existing = receivedValidBlocks.get(slotAndProposer);
+    if (existing == null) {
+      receivedValidBlocks.put(slotAndProposer, new ReceivedBlockInfo(blockRoot, true));
+    } else if (!existing.equivocating()) {
+      receivedValidBlocks.put(slotAndProposer, new ReceivedBlockInfo(existing.blockRoot(), true));
+    }
   }
 
   public enum EquivocationCheckResult {
@@ -465,11 +524,15 @@ public class BlockGossipValidator {
 
   public synchronized boolean isBlockEquivocating(
       final UInt64 slot, final UInt64 proposerIndex, final Bytes32 blockRoot) {
-    return Optional.ofNullable(
-            receivedValidBlockRoots.get(new SlotAndProposer(slot, proposerIndex)))
-        .map(seenBlockRoot -> !seenBlockRoot.equals(blockRoot))
-        .orElse(false);
+    final ReceivedBlockInfo entry =
+        receivedValidBlocks.get(new SlotAndProposer(slot, proposerIndex));
+    if (entry == null) {
+      return false;
+    }
+    return entry.equivocating() || !entry.blockRoot().equals(blockRoot);
   }
+
+  private record ReceivedBlockInfo(Bytes32 blockRoot, boolean equivocating) {}
 
   private record SlotAndProposer(UInt64 slot, UInt64 proposerIndex) {
     public SlotAndProposer(final SignedBeaconBlock block) {
