@@ -58,6 +58,9 @@ public interface SpecConfigFulu extends SpecConfigElectra {
 
   UInt64 getBalancePerAdditionalCustodyGroup();
 
+  /** EIP-8560: the first epoch at which attester slashings are disabled */
+  UInt64 getAttesterSlashingsDisabledEpoch();
+
   @Override
   Optional<SpecConfigFulu> toVersionFulu();
 }

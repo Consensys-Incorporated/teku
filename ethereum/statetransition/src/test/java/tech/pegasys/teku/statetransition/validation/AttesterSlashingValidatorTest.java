@@ -28,11 +28,14 @@ import java.util.Optional;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -62,12 +65,16 @@ public class AttesterSlashingValidatorTest {
             recentChainData, mockSpec, gossipValidationHelper, AttesterSlashingRejection.ENABLED);
   }
 
-  @Test
-  void shouldIgnoreAttesterSlashingFromGloasBeforeOtherChecks() {
-    final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
-    final AttesterSlashing slashing = new DataStructureUtil(gloasSpec).randomAttesterSlashing();
+  @ParameterizedTest
+  @EnumSource(
+      value = SpecMilestone.class,
+      names = {"FULU", "GLOAS"})
+  void shouldIgnoreAttesterSlashingFromDisabledEpochBeforeOtherChecks(
+      final SpecMilestone milestone) {
+    final Spec disabledSpec = createSpecDisablingSlashingsFrom(milestone, UInt64.ZERO);
+    final AttesterSlashing slashing = new DataStructureUtil(disabledSpec).randomAttesterSlashing();
     final SimpleOperationPool<AttesterSlashing> pool =
-        createPool(gloasSpec, AttesterSlashingRejection.ENABLED);
+        createPool(disabledSpec, AttesterSlashingRejection.ENABLED);
     final List<AttesterSlashing> added = new ArrayList<>();
     pool.subscribeOperationAdded((operation, result, fromNetwork) -> added.add(operation));
 
@@ -82,13 +89,17 @@ public class AttesterSlashingValidatorTest {
     assertThat(pool.getAll()).isEmpty();
   }
 
-  @Test
-  void shouldIgnoreAttesterSlashingWithinClockDisparityOfGloas() {
-    final Spec transitionSpec = TestSpecFactory.createMinimalWithGloasForkEpoch(UInt64.ONE);
-    final UInt64 firstGloasSlot = transitionSpec.computeStartSlotAtEpoch(UInt64.ONE);
+  @ParameterizedTest
+  @EnumSource(
+      value = SpecMilestone.class,
+      names = {"FULU", "GLOAS"})
+  void shouldIgnoreAttesterSlashingWithinClockDisparityOfDisabledEpoch(
+      final SpecMilestone milestone) {
+    final Spec transitionSpec = createSpecDisablingSlashingsFrom(milestone, UInt64.ONE);
+    final UInt64 firstDisabledSlot = transitionSpec.computeStartSlotAtEpoch(UInt64.ONE);
     final UInt64 disparityStartMillis =
         transitionSpec
-            .computeTimeMillisAtSlot(firstGloasSlot, UInt64.ZERO)
+            .computeTimeMillisAtSlot(firstDisabledSlot, UInt64.ZERO)
             .minus(transitionSpec.getNetworkingConfig().getMaximumGossipClockDisparity());
     final StubTimeProvider timeProvider =
         StubTimeProvider.withTimeInMillis(disparityStartMillis.decrement());
@@ -119,12 +130,24 @@ public class AttesterSlashingValidatorTest {
   }
 
   @Test
-  void shouldAcceptAttesterSlashingFromGloasWhenDisabled() {
-    final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
+  void shouldAcceptAttesterSlashingFromDisabledEpochWhenRejectionIsDisabled() {
+    shouldAcceptGloasAttesterSlashing(
+        createSpecDisablingSlashingsFrom(SpecMilestone.GLOAS, UInt64.ZERO),
+        AttesterSlashingRejection.DISABLED);
+  }
+
+  @Test
+  void shouldAcceptAttesterSlashingFromGloasWhenDisabledEpochIsNotConfigured() {
+    shouldAcceptGloasAttesterSlashing(
+        TestSpecFactory.createMinimalGloas(), AttesterSlashingRejection.ENABLED);
+  }
+
+  private void shouldAcceptGloasAttesterSlashing(
+      final Spec gloasSpec, final AttesterSlashingRejection attesterSlashingRejection) {
     final DataStructureUtil gloasDataStructureUtil = new DataStructureUtil(gloasSpec);
     final AttesterSlashing slashing = gloasDataStructureUtil.randomAttesterSlashing();
     final SimpleOperationPool<AttesterSlashing> pool =
-        createPool(gloasSpec, AttesterSlashingRejection.DISABLED);
+        createPool(gloasSpec, attesterSlashingRejection);
 
     assertThat(pool.addRemote(slashing, Optional.empty()))
         .isCompletedWithValue(InternalValidationResult.ACCEPT);
@@ -132,27 +155,38 @@ public class AttesterSlashingValidatorTest {
         .containsExactly(slashing);
   }
 
-  @Test
-  void shouldExcludePooledAttesterSlashingFromBlocksFromGloas() {
-    final Spec transitionSpec = TestSpecFactory.createMinimalWithGloasForkEpoch(UInt64.ONE);
-    final UInt64 firstGloasSlot = transitionSpec.computeStartSlotAtEpoch(UInt64.ONE);
-    final UInt64 lastFuluSlot = firstGloasSlot.decrement();
+  @ParameterizedTest
+  @EnumSource(
+      value = SpecMilestone.class,
+      names = {"FULU", "GLOAS"})
+  void shouldExcludePooledAttesterSlashingFromBlocksFromDisabledEpoch(
+      final SpecMilestone milestone) {
+    final Spec transitionSpec = createSpecDisablingSlashingsFrom(milestone, UInt64.ONE);
+    final UInt64 firstDisabledSlot = transitionSpec.computeStartSlotAtEpoch(UInt64.ONE);
+    final UInt64 lastEnabledSlot = firstDisabledSlot.decrement();
     final DataStructureUtil transitionDataStructureUtil = new DataStructureUtil(transitionSpec);
     final AttesterSlashing slashing =
-        transitionDataStructureUtil.randomAttesterSlashingAtSlot(lastFuluSlot);
-    when(gossipValidationHelper.getMaxCurrentSlot()).thenReturn(lastFuluSlot);
+        transitionDataStructureUtil.randomAttesterSlashingAtSlot(lastEnabledSlot);
+    when(gossipValidationHelper.getMaxCurrentSlot()).thenReturn(lastEnabledSlot);
     final SimpleOperationPool<AttesterSlashing> pool =
         createPool(transitionSpec, AttesterSlashingRejection.ENABLED);
 
     assertThat(pool.addRemote(slashing, Optional.empty()))
         .isCompletedWithValue(InternalValidationResult.ACCEPT);
     assertThat(
-            pool.getItemsForBlock(transitionDataStructureUtil.randomBeaconState(lastFuluSlot), 1))
+            pool.getItemsForBlock(
+                transitionDataStructureUtil.randomBeaconState(lastEnabledSlot), 1))
         .containsExactly(slashing);
     assertThat(
-            pool.getItemsForBlock(transitionDataStructureUtil.randomBeaconState(firstGloasSlot), 1))
+            pool.getItemsForBlock(
+                transitionDataStructureUtil.randomBeaconState(firstDisabledSlot), 1))
         .isEmpty();
     assertThat(pool.getAll()).isEmpty();
+  }
+
+  private static Spec createSpecDisablingSlashingsFrom(
+      final SpecMilestone milestone, final UInt64 epoch) {
+    return TestSpecFactory.createMinimalWithAttesterSlashingsDisabledEpoch(milestone, epoch);
   }
 
   private SimpleOperationPool<AttesterSlashing> createPool(

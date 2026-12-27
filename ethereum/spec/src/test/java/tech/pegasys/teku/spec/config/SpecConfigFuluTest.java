@@ -187,6 +187,21 @@ public class SpecConfigFuluTest {
   }
 
   @Test
+  public void equals_attesterSlashingsDisabledEpochDiffers() {
+    final SpecConfigFulu configA =
+        SpecConfigFulu.required(SpecConfigLoader.loadConfig("mainnet").specConfig());
+    final SpecConfigFulu configB =
+        SpecConfigFulu.required(
+            SpecConfigLoader.loadConfig(
+                    "mainnet",
+                    b -> b.fuluBuilder(fb -> fb.attesterSlashingsDisabledEpoch(UInt64.ONE)))
+                .specConfig());
+
+    assertThat(configB.getAttesterSlashingsDisabledEpoch()).isEqualTo(UInt64.ONE);
+    assertThat(configA).isNotEqualTo(configB);
+  }
+
+  @Test
   public void equals_electraConfigDiffer() {
     final SpecConfigElectra electraA =
         SpecConfigLoader.loadConfig("mainnet").specConfig().toVersionElectra().orElseThrow();
@@ -228,6 +243,7 @@ public class SpecConfigFuluTest {
         dataStructureUtil.randomUInt64(32000000000L),
         List.of(
             new BlobScheduleEntry(
-                dataStructureUtil.randomEpoch(), dataStructureUtil.randomPositiveInt(64)))) {};
+                dataStructureUtil.randomEpoch(), dataStructureUtil.randomPositiveInt(64))),
+        dataStructureUtil.randomEpoch()) {};
   }
 }
