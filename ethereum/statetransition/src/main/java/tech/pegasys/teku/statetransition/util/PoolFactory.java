@@ -85,6 +85,7 @@ public class PoolFactory {
   private final SettableLabelledGauge blockBlobSidecarsTrackersPoolSizeGauge;
   private final LabelledMetric<Counter> blockBlobSidecarsTrackersPoolStats;
   private final LabelledMetric<Counter> futureBlocksResultCounter;
+  private final LabelledMetric<Counter> pendingDataColumnSidecarsResultCounter;
 
   public PoolFactory(final MetricsSystem metricsSystem) {
     this.pendingPoolsSizeGauge =
@@ -100,7 +101,7 @@ public class PoolFactory {
             metricsSystem,
             TekuMetricCategory.BEACON,
             "pending_pool_bytes",
-            "Total SSZ size in bytes of blocks in pending pool",
+            "Total SSZ size in bytes of items in pending pool",
             "type");
 
     this.blockBlobSidecarsTrackersPoolSizeGauge =
@@ -120,6 +121,8 @@ public class PoolFactory {
             "subtype");
 
     this.futureBlocksResultCounter = FutureBlockPool.createResultCounter(metricsSystem);
+    this.pendingDataColumnSidecarsResultCounter =
+        PendingDataColumnSidecarPool.createResultCounter(metricsSystem);
   }
 
   public PendingPool<SignedBeaconBlock> createPendingPoolForBlocks(final Spec spec) {
@@ -186,7 +189,11 @@ public class PoolFactory {
   }
 
   public PendingDataColumnSidecarPool createPendingDataColumnSidecarPool() {
-    return new PendingDataColumnSidecarPool(DEFAULT_MAX_PENDING_DATA_COLUMN_SIDECARS_BYTES);
+    return new PendingDataColumnSidecarPool(
+        pendingPoolsSizeGauge,
+        pendingPoolsBytesGauge,
+        pendingDataColumnSidecarsResultCounter,
+        DEFAULT_MAX_PENDING_DATA_COLUMN_SIDECARS_BYTES);
   }
 
   public FutureBlockPool createFutureBlockPool(

@@ -31,6 +31,7 @@ import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.hyperledger.besu.plugin.services.metrics.Counter;
+import org.hyperledger.besu.plugin.services.metrics.LabelledMetric;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.networking.p2p.gossip.TopicHandler;
@@ -45,6 +46,7 @@ public class GossipHandler implements Function<MessageApi, CompletableFuture<Val
   private final PubsubPublisherApi publisher;
   private final TopicHandler handler;
   private final Counter messageCounter;
+  private final LabelledMetric<Counter> peerLimitIgnoredCounter;
   private final Map<PeerId, Integer> pendingMessagesByPeer = new ConcurrentHashMap<>();
 
   public GossipHandler(
@@ -63,6 +65,13 @@ public class GossipHandler implements Function<MessageApi, CompletableFuture<Val
                 "Total number of gossip messages received (avoid libp2p deduplication)",
                 "topic")
             .labels(topic.getTopic());
+    this.peerLimitIgnoredCounter =
+        metricsSystem.createLabelledCounter(
+            TekuMetricCategory.LIBP2P,
+            "gossip_messages_peer_limit_ignored_total",
+            "Total number of gossip messages ignored because the peer already had too many messages"
+                + " waiting for validation",
+            "topic");
   }
 
   @Override
@@ -92,6 +101,7 @@ public class GossipHandler implements Function<MessageApi, CompletableFuture<Val
 
     final PeerId peer = sender.get();
     if (pendingMessagesByPeer.getOrDefault(peer, 0) >= maxPendingMessages.getAsInt()) {
+      peerLimitIgnoredCounter.labels(topic.getTopic()).inc();
       LOG.trace("Ignoring message for topic {}, too many pending from peer {}", topic, peer);
       return SafeFuture.completedFuture(ValidationResult.Ignore);
     }

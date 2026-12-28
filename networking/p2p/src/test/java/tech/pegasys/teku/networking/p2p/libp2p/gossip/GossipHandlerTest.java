@@ -36,6 +36,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.network.p2p.jvmlibp2p.MockMessageApi;
 import tech.pegasys.teku.networking.p2p.gossip.TopicHandler;
 import tech.pegasys.teku.spec.Spec;
@@ -48,8 +49,9 @@ public class GossipHandlerTest {
   private final Topic topic = new Topic("Testing");
   private final PubsubPublisherApi publisher = mock(PubsubPublisherApi.class);
   private final TopicHandler topicHandler = mock(TopicHandler.class);
+  private final StubMetricsSystem metricsSystem = new StubMetricsSystem();
   private final GossipHandler gossipHandler =
-      new GossipHandler(new StubMetricsSystem(), topic, publisher, topicHandler);
+      new GossipHandler(metricsSystem, topic, publisher, topicHandler);
 
   @BeforeEach
   public void setup() {
@@ -111,6 +113,12 @@ public class GossipHandlerTest {
     // Other peers have their own limit
     assertThat(gossipHandler.apply(messageFrom(PeerId.random(), 4))).isNotDone();
     verify(topicHandler, times(3)).handleMessage(any());
+    assertThat(
+            metricsSystem.getLabelledCounterValue(
+                TekuMetricCategory.LIBP2P,
+                "gossip_messages_peer_limit_ignored_total",
+                topic.getTopic()))
+        .isEqualTo(1);
   }
 
   @Test

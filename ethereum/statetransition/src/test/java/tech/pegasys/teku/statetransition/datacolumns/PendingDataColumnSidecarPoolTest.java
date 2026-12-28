@@ -14,6 +14,10 @@
 package tech.pegasys.teku.statetransition.datacolumns;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static tech.pegasys.teku.statetransition.datacolumns.PendingDataColumnSidecarPool.Outcome.BLOCK_IMPORTED;
 import static tech.pegasys.teku.statetransition.datacolumns.PendingDataColumnSidecarPool.Outcome.BLOCK_VALIDATED;
 import static tech.pegasys.teku.statetransition.datacolumns.PendingDataColumnSidecarPool.Outcome.EVICTED;
@@ -24,6 +28,9 @@ import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.metrics.SettableLabelledGauge;
+import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -41,8 +48,15 @@ class PendingDataColumnSidecarPoolTest {
   private final Bytes32 blockRoot = dataStructureUtil.randomBytes32();
   private final long sidecarBytes = sszSize(sidecar(blockRoot, 1));
 
+  private final StubMetricsSystem metricsSystem = new StubMetricsSystem();
+  private final SettableLabelledGauge sizeGauge = mock(SettableLabelledGauge.class);
+  private final SettableLabelledGauge bytesGauge = mock(SettableLabelledGauge.class);
   private final PendingDataColumnSidecarPool pendingSidecars =
-      new PendingDataColumnSidecarPool(CAPACITY * sidecarBytes);
+      new PendingDataColumnSidecarPool(
+          sizeGauge,
+          bytesGauge,
+          PendingDataColumnSidecarPool.createResultCounter(metricsSystem),
+          CAPACITY * sidecarBytes);
 
   @Test
   void shouldReleaseOnlySidecarsOfImportedBlock() {
@@ -164,6 +178,42 @@ class PendingDataColumnSidecarPoolTest {
     assertThat(expired).allSatisfy(f -> assertThat(f).isCompletedWithValue(EXPIRED));
 
     assertThat(addWithRandomRoots(CAPACITY)).allSatisfy(f -> assertThat(f).isNotDone());
+  }
+
+  @Test
+  void shouldReportSizeAndResults() {
+    addWithRandomRoots(CAPACITY);
+    assertGauges(CAPACITY);
+
+    assertThat(pendingSidecars.addVerified(sidecar(blockRoot, 1))).isNotDone();
+    assertGauges(CAPACITY);
+    pendingSidecars.releaseForImportedBlock(blockRoot);
+    assertGauges(CAPACITY - 1);
+    assertThat(pendingSidecars.addUnverified(sidecar(blockRoot, 1))).isNotDone();
+    pendingSidecars.releaseForValidatedBlock(blockRoot);
+    assertGauges(CAPACITY - 1);
+    pendingSidecars.onSlot(SLOT.plus(2));
+    assertGauges(0);
+
+    assertResultCount("added_unverified", CAPACITY + 1);
+    assertResultCount("added_verified", 1);
+    assertResultCount("evicted", 1);
+    assertResultCount("block_imported", 1);
+    assertResultCount("block_validated", 1);
+    assertResultCount("expired", CAPACITY - 1);
+  }
+
+  private void assertGauges(final int sidecars) {
+    verify(sizeGauge, atLeastOnce()).set(sidecars, "data_column_sidecars");
+    verify(bytesGauge, atLeastOnce()).set(sidecars * sidecarBytes, "data_column_sidecars");
+    clearInvocations(sizeGauge, bytesGauge);
+  }
+
+  private void assertResultCount(final String result, final long count) {
+    assertThat(
+            metricsSystem.getLabelledCounterValue(
+                TekuMetricCategory.BEACON, "pending_data_column_sidecars_total", result))
+        .isEqualTo(count);
   }
 
   private List<SafeFuture<Outcome>> addWithRandomRoots(final int count) {

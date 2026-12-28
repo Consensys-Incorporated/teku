@@ -29,6 +29,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.SyncAsyncRunner;
+import tech.pegasys.teku.infrastructure.metrics.SettableLabelledGauge;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -61,8 +62,7 @@ class DataColumnSidecarManagerImplTest {
   private final DasGossipLogger dasGossipLogger = mock(DasGossipLogger.class);
   private final ValidDataColumnSidecarsListener listener =
       mock(ValidDataColumnSidecarsListener.class);
-  private PendingDataColumnSidecarPool pendingSidecars =
-      new PendingDataColumnSidecarPool(Long.MAX_VALUE);
+  private PendingDataColumnSidecarPool pendingSidecars = createPool(Long.MAX_VALUE);
   private DataColumnSidecarManagerImpl manager;
 
   @BeforeEach
@@ -164,7 +164,7 @@ class DataColumnSidecarManagerImplTest {
 
   @Test
   void shouldIgnoreWhenEvicted() {
-    pendingSidecars = new PendingDataColumnSidecarPool(1);
+    pendingSidecars = createPool(1);
     createManager();
 
     assertThat(receive(sidecar)).isCompletedWithValueMatching(InternalValidationResult::isIgnore);
@@ -204,6 +204,14 @@ class DataColumnSidecarManagerImplTest {
 
     assertThat(receive(fuluSidecar)).isCompletedWithValue(SAVE_FOR_FUTURE);
     verify(validator, never()).validateBeforeBlockImport(any());
+  }
+
+  private static PendingDataColumnSidecarPool createPool(final long maxTotalBytes) {
+    return new PendingDataColumnSidecarPool(
+        mock(SettableLabelledGauge.class),
+        mock(SettableLabelledGauge.class),
+        PendingDataColumnSidecarPool.createResultCounter(new StubMetricsSystem()),
+        maxTotalBytes);
   }
 
   private void createManager() {
