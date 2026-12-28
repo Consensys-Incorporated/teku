@@ -298,7 +298,8 @@ public class PeerStatusIntegrationTest {
 
     final PeerStatus statusOfPeer2 = waitFor(network1ViewOfPeer2.sendStatus());
 
-    assertThat(statusOfPeer2.getForkDigest()).isEqualTo(oldForkDigest);
+    // Node 2 goes by the wall clock, so it neither rejects node 1 nor looks outdated to it
+    assertThat(statusOfPeer2.getForkDigest()).isEqualTo(newForkDigest);
     waitFor(
         () -> assertThat(network2ViewOfPeer1.getStatus().getForkDigest()).isEqualTo(newForkDigest));
     assertThat(network1ViewOfPeer2.isConnected()).isTrue();

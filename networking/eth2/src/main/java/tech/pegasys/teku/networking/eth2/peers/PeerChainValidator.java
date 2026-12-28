@@ -46,6 +46,7 @@ public class PeerChainValidator {
   private final Counter chainValidCounter;
   private final Counter chainInvalidCounter;
   private final Counter futureHeadCounter;
+  private final Counter forkTransitionCounter;
   private final Counter validationErrorCounter;
 
   private final Optional<Checkpoint> requiredCheckpoint;
@@ -72,6 +73,7 @@ public class PeerChainValidator {
     chainValidCounter = validationCounter.labels("valid");
     chainInvalidCounter = validationCounter.labels("invalid");
     futureHeadCounter = validationCounter.labels("future_head");
+    forkTransitionCounter = validationCounter.labels("fork_transition");
     validationErrorCounter = validationCounter.labels("error");
   }
 
@@ -110,6 +112,14 @@ public class PeerChainValidator {
                     peer.disconnectCleanly(DisconnectReason.UNRESPONSIVE).finishStackTrace();
                     yield false;
                   }
+                  case FORK_TRANSITION -> {
+                    // The peer is on our network and may only be early or late to switch forks, so
+                    // let it reconnect soon rather than applying the long ban
+                    LOG.trace("Disconnecting peer on adjacent fork: {}", peer.getId());
+                    forkTransitionCounter.inc();
+                    peer.disconnectCleanly(DisconnectReason.UNRESPONSIVE).finishStackTrace();
+                    yield false;
+                  }
                 })
         .exceptionally(
             err -> {
@@ -135,7 +145,10 @@ public class PeerChainValidator {
   private SafeFuture<ValidationResult> validateRemoteChain(
       final Eth2Peer peer, final PeerStatus status) {
     if (!isForkValid(peer, status)) {
-      return SafeFuture.completedFuture(ValidationResult.DIFFERENT_CHAIN);
+      return SafeFuture.completedFuture(
+          isForkDigestOfAdjacentEpoch(status.getForkDigest())
+              ? ValidationResult.FORK_TRANSITION
+              : ValidationResult.DIFFERENT_CHAIN);
     }
 
     if (isHeadSlotFromFuture(peer, status)) {
@@ -167,10 +180,7 @@ public class PeerChainValidator {
   private boolean isHeadSlotFromFuture(final Eth2Peer peer, final PeerStatus status) {
     // Use the wall clock rather than the fork choice store time, which only advances on timer
     // ticks and can lag behind. Allow one slot of clock skew.
-    final UInt64 currentSlot =
-        spec.getCurrentSlotFromTimeMillis(
-            timeProvider.getTimeInMillis(),
-            chainDataClient.getRecentChainData().getGenesisTimeMillis());
+    final UInt64 currentSlot = getSlotAtTime(timeProvider.getTimeInMillis());
     if (status.getHeadSlot().minusMinZero(currentSlot).isGreaterThan(UInt64.ONE)) {
       LOG.debug(
           "Peer is advertising head slot {} more than one slot ahead of our current slot {}: {}",
@@ -210,10 +220,26 @@ public class PeerChainValidator {
   }
 
   private Bytes4 getForkDigestAtTime(final UInt64 timeMillis) {
+    return chainDataClient
+        .getRecentChainData()
+        .getForkDigest(spec.computeEpochAtSlot(getSlotAtTime(timeMillis)));
+  }
+
+  /**
+   * Whether the fork digest is the one of the epoch before or after the current one. Limited to one
+   * epoch, so that peers that never switch to the new fork still get the long ban.
+   */
+  private boolean isForkDigestOfAdjacentEpoch(final Bytes4 forkDigest) {
     final RecentChainData recentChainData = chainDataClient.getRecentChainData();
-    final UInt64 slot =
-        spec.getCurrentSlotFromTimeMillis(timeMillis, recentChainData.getGenesisTimeMillis());
-    return recentChainData.getForkDigest(spec.computeEpochAtSlot(slot));
+    final UInt64 currentEpoch =
+        spec.computeEpochAtSlot(getSlotAtTime(timeProvider.getTimeInMillis()));
+    return forkDigest.equals(recentChainData.getForkDigest(currentEpoch.minusMinZero(1)))
+        || forkDigest.equals(recentChainData.getForkDigest(currentEpoch.plus(1)));
+  }
+
+  private UInt64 getSlotAtTime(final UInt64 timeMillis) {
+    return spec.getCurrentSlotFromTimeMillis(
+        timeMillis, chainDataClient.getRecentChainData().getGenesisTimeMillis());
   }
 
   private SafeFuture<Boolean> isConsistentWithRequiredCheckpoint(
@@ -415,6 +441,7 @@ public class PeerChainValidator {
   private enum ValidationResult {
     VALID,
     DIFFERENT_CHAIN,
-    FUTURE_HEAD
+    FUTURE_HEAD,
+    FORK_TRANSITION
   }
 }

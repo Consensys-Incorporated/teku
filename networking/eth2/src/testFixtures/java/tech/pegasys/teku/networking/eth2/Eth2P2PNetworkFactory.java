@@ -343,7 +343,8 @@ public class Eth2P2PNetworkFactory {
                 attestationSubnetService,
                 syncCommitteeSubnetService,
                 rpcEncoding,
-                new StatusMessageFactory(spec, combinedChainDataClient, METRICS_SYSTEM),
+                new StatusMessageFactory(
+                    spec, combinedChainDataClient, timeProvider, METRICS_SYSTEM),
                 requiredCheckpoint,
                 eth2RpcPingInterval,
                 eth2RpcOutstandingPingThreshold,

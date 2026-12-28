@@ -50,8 +50,11 @@ import tech.pegasys.teku.storage.store.UpdatableStore;
 
 public class PeerChainValidatorTest {
   private static final UInt64 GENESIS_TIME = UInt64.valueOf(1_000);
-  private static final int CLOCK_DISPARITY =
+  private static final long CLOCK_DISPARITY =
       TestSpecFactory.createDefault().getNetworkingConfig().getMaximumGossipClockDisparity();
+  private static final long EPOCH_MILLIS =
+      (long) TestSpecFactory.createDefault().getSlotsPerEpoch(UInt64.ZERO)
+          * TestSpecFactory.createDefault().getSlotDurationMillis(UInt64.ZERO);
 
   private final Spec spec = TestSpecFactory.createDefault();
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
@@ -317,43 +320,51 @@ public class PeerChainValidatorTest {
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("forkTransitionCases")
-  public void shouldAllowClockDisparityAtForkTransition(
+  public void shouldTolerateDifferentForkDigestsAtForkTransition(
       final String description,
-      final int millisAfterFork,
+      final long millisAfterFork,
       final boolean storeIsOnNewFork,
       final boolean peerIsOnNewFork,
-      final boolean expectedValid) {
-    final UInt64 forkEpoch = laterEpoch.plus(1);
+      final Optional<DisconnectReason> expectedDisconnectReason) {
+    final UInt64 forkEpoch = laterEpoch.plus(2);
     forkTransitionAtEpoch(forkEpoch);
     finalizedCheckpointsMatch();
     when(combinedChainData.getCurrentForkDigest())
         .thenReturn(Optional.of(storeIsOnNewFork ? newForkDigest : oldForkDigest));
-    // Start one slot before the fork, as the clock only moves forward
-    final UInt64 slotBeforeFork = spec.computeStartSlotAtEpoch(forkEpoch).minus(1);
-    setWallClockSlot(slotBeforeFork);
-    timeProvider.advanceTimeByMillis(spec.getSlotDurationMillis(slotBeforeFork) + millisAfterFork);
+    // Start two epochs before the fork, as the clock only moves forward
+    setWallClockSlot(spec.computeStartSlotAtEpoch(forkEpoch.minus(2)));
+    timeProvider.advanceTimeByMillis(2 * EPOCH_MILLIS + millisAfterFork);
 
     final SafeFuture<Boolean> result =
         peerChainValidator.validate(
             peer, statusWithForkDigest(peerIsOnNewFork ? newForkDigest : oldForkDigest));
 
-    if (expectedValid) {
-      assertPeerChainVerified(result);
-    } else {
-      assertPeerChainRejected(result, DisconnectReason.IRRELEVANT_NETWORK);
-    }
+    expectedDisconnectReason.ifPresentOrElse(
+        reason -> assertPeerChainRejected(result, reason), () -> assertPeerChainVerified(result));
   }
 
   private static Stream<Arguments> forkTransitionCases() {
-    // description, millisAfterFork, storeIsOnNewFork, peerIsOnNewFork, expectedValid
+    final Optional<DisconnectReason> accepted = Optional.empty();
+    final Optional<DisconnectReason> cooldown = Optional.of(DisconnectReason.UNRESPONSIVE);
+    final Optional<DisconnectReason> ban = Optional.of(DisconnectReason.IRRELEVANT_NETWORK);
+    // description, millisAfterFork, storeIsOnNewFork, peerIsOnNewFork, expectedDisconnectReason
     return Stream.of(
-        Arguments.of("peer switches too early", -CLOCK_DISPARITY - 1, false, true, false),
-        Arguments.of("peer switches slightly early", -CLOCK_DISPARITY, false, true, true),
-        Arguments.of("peer switches on time, store lags", 0, false, true, true),
-        Arguments.of("peer switches on time, store lags a lot", 5_000, false, true, true),
-        Arguments.of("peer has not switched yet", 0, true, false, true),
-        Arguments.of("peer switches slightly late", CLOCK_DISPARITY - 1, true, false, true),
-        Arguments.of("peer switches too late", CLOCK_DISPARITY, true, false, false));
+        Arguments.of("peer switches over an epoch early", -EPOCH_MILLIS - 1, false, true, ban),
+        Arguments.of("peer switches an epoch early", -EPOCH_MILLIS, false, true, cooldown),
+        Arguments.of("peer switches too early", -CLOCK_DISPARITY - 1, false, true, cooldown),
+        Arguments.of("peer switches slightly early", -CLOCK_DISPARITY, false, true, accepted),
+        Arguments.of("peer switches on time, store lags", 0, false, true, accepted),
+        Arguments.of("peer switches on time, store lags a lot", 5_000, false, true, accepted),
+        Arguments.of("peer has not switched yet", 0, true, false, accepted),
+        Arguments.of("peer switches slightly late", CLOCK_DISPARITY - 1, true, false, accepted),
+        Arguments.of("peer switches too late", CLOCK_DISPARITY, true, false, cooldown),
+        Arguments.of("peer switches almost an epoch late", EPOCH_MILLIS - 1, true, false, cooldown),
+        Arguments.of(
+            "peer has not switched for an epoch",
+            EPOCH_MILLIS + CLOCK_DISPARITY,
+            true,
+            false,
+            ban));
   }
 
   @Test

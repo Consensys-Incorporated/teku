@@ -25,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.networking.eth2.peers.Eth2Peer;
 import tech.pegasys.teku.networking.eth2.peers.PeerLookup;
 import tech.pegasys.teku.networking.eth2.rpc.Utils;
@@ -75,7 +76,11 @@ abstract class AbstractRequestHandlerTest<T extends RpcRequestHandler> {
             () -> CustodyGroupCountManager.NOOP,
             recentChainData,
             new NoOpMetricsSystem(),
-            new StatusMessageFactory(spec, combinedChainDataClient, metricsSystem),
+            new StatusMessageFactory(
+                spec,
+                combinedChainDataClient,
+                StubTimeProvider.withTimeInSeconds(0),
+                metricsSystem),
             new MetadataMessagesFactory(new MemKeyValueStore<>()),
             getRpcEncoding(),
             DataColumnSidecarArchiveReconstructor.NOOP,
