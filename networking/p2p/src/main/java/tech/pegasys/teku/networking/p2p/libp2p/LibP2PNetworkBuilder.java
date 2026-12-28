@@ -386,6 +386,12 @@ public class LibP2PNetworkBuilder {
             .addAllProtocols(ping.getProtocolDescriptor().getAnnounceProtocols())
             .addAllProtocols(
                 gossipNetwork.getGossip().getProtocolDescriptor().getAnnounceProtocols())
+            // identify lists the protocols this node accepts streams on (libp2p identify spec)
+            .addAllProtocols(
+                rpcHandlers.stream()
+                    .flatMap(
+                        handler -> handler.getProtocolDescriptor().getAnnounceProtocols().stream())
+                    .toList())
             .build();
     return List.of(ping, new Identify(identifyMsg));
   }
