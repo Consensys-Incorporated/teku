@@ -13,13 +13,18 @@
 
 package tech.pegasys.teku.networking.p2p.libp2p.gossip;
 
+import io.libp2p.core.PeerId;
 import io.libp2p.core.pubsub.MessageApi;
 import io.libp2p.core.pubsub.PubsubPublisherApi;
 import io.libp2p.core.pubsub.Topic;
 import io.libp2p.core.pubsub.ValidationResult;
 import io.libp2p.pubsub.PubsubMessage;
 import io.netty.buffer.Unpooled;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -40,6 +45,7 @@ public class GossipHandler implements Function<MessageApi, CompletableFuture<Val
   private final PubsubPublisherApi publisher;
   private final TopicHandler handler;
   private final Counter messageCounter;
+  private final Map<PeerId, Integer> pendingMessagesByPeer = new ConcurrentHashMap<>();
 
   public GossipHandler(
       final MetricsSystem metricsSystem,
@@ -78,7 +84,25 @@ public class GossipHandler implements Function<MessageApi, CompletableFuture<Val
       throw new IllegalArgumentException(
           "Don't know this PubsubMessage implementation: " + pubsubMessage.getClass());
     }
-    return handler.handleMessage(gossipPubsubMessage.getPreparedMessage());
+    final OptionalInt maxPendingMessages = handler.getMaxPendingMessagesPerPeer();
+    final Optional<PeerId> sender = gossipPubsubMessage.getSender();
+    if (maxPendingMessages.isEmpty() || sender.isEmpty()) {
+      return handler.handleMessage(gossipPubsubMessage.getPreparedMessage());
+    }
+
+    final PeerId peer = sender.get();
+    if (pendingMessagesByPeer.getOrDefault(peer, 0) >= maxPendingMessages.getAsInt()) {
+      LOG.trace("Ignoring message for topic {}, too many pending from peer {}", topic, peer);
+      return SafeFuture.completedFuture(ValidationResult.Ignore);
+    }
+
+    pendingMessagesByPeer.merge(peer, 1, Integer::sum);
+    return SafeFuture.of(() -> handler.handleMessage(gossipPubsubMessage.getPreparedMessage()))
+        .alwaysRun(() -> removePendingMessage(peer));
+  }
+
+  private void removePendingMessage(final PeerId peer) {
+    pendingMessagesByPeer.computeIfPresent(peer, (__, count) -> count > 1 ? count - 1 : null);
   }
 
   public SafeFuture<Void> gossip(final Bytes bytes) {

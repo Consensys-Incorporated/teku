@@ -15,6 +15,7 @@ package tech.pegasys.teku.networking.eth2.gossip.topics.topichandlers;
 
 import com.google.common.annotations.VisibleForTesting;
 import java.util.Optional;
+import java.util.OptionalInt;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
@@ -33,6 +34,9 @@ import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
 public class DataColumnSidecarTopicHandler {
+
+  // A peer sends one sidecar per block on each subnet, and two blocks can be pending at once
+  private static final int MAX_PENDING_SIDECARS_PER_PEER = 2;
 
   public static Eth2TopicHandler<DataColumnSidecar> createHandler(
       final RecentChainData recentChainData,
@@ -59,7 +63,18 @@ public class DataColumnSidecarTopicHandler {
             message -> spec.computeEpochAtSlot(message.getSlot())),
         dataColumnSidecarSchema,
         spec.getNetworkingConfig(),
-        debugDataDumper);
+        debugDataDumper,
+        getMaxPendingSidecarsPerPeer(spec, forkInfo));
+  }
+
+  private static OptionalInt getMaxPendingSidecarsPerPeer(
+      final Spec spec, final ForkInfo forkInfo) {
+    // Before Gloas, sidecars have the block's header and commitments, so they don't wait for it
+    return spec.atEpoch(forkInfo.getFork().getEpoch())
+            .getMilestone()
+            .isGreaterThanOrEqualTo(SpecMilestone.GLOAS)
+        ? OptionalInt.of(MAX_PENDING_SIDECARS_PER_PEER)
+        : OptionalInt.empty();
   }
 
   @VisibleForTesting

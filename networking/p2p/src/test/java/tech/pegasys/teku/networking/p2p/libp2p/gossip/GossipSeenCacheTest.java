@@ -121,6 +121,20 @@ class GossipSeenCacheTest {
     assertThat(listener.seen).isEmpty();
   }
 
+  @Test
+  void recordsTheSenderBeforeTheMessageIsHandled() throws Exception {
+    final List<Optional<PeerId>> senders = new CopyOnWriteArrayList<>();
+    router.initHandler(
+        msg -> {
+          senders.add(((PreparedPubsubMessage) msg).getSender());
+          return CompletableFuture.completedFuture(ValidationResult.Valid);
+        });
+
+    receive(message(Bytes.fromHexString("0x0102030405")));
+
+    waitFor(() -> assertThat(senders).containsExactly(Optional.of(peerId)));
+  }
+
   private static Rpc.Message message(final Bytes payload) {
     return Rpc.Message.newBuilder()
         .addTopicIDs(TOPIC)

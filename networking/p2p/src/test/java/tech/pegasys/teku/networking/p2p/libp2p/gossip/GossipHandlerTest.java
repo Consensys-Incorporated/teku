@@ -22,11 +22,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 
+import io.libp2p.core.PeerId;
 import io.libp2p.core.pubsub.PubsubPublisherApi;
 import io.libp2p.core.pubsub.Topic;
 import io.libp2p.core.pubsub.ValidationResult;
+import io.libp2p.pubsub.PubsubMessage;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import java.util.OptionalInt;
 import kotlin.Unit;
 import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.BeforeEach;
@@ -96,6 +99,57 @@ public class GossipHandlerTest {
   }
 
   @Test
+  public void apply_ignoresMessagesOverPendingLimitOfPeer() {
+    final PeerId peer = PeerId.random();
+    when(topicHandler.getMaxPendingMessagesPerPeer()).thenReturn(OptionalInt.of(2));
+    when(topicHandler.handleMessage(any())).thenAnswer(__ -> new SafeFuture<>());
+
+    assertThat(gossipHandler.apply(messageFrom(peer, 1))).isNotDone();
+    assertThat(gossipHandler.apply(messageFrom(peer, 2))).isNotDone();
+    assertThat(gossipHandler.apply(messageFrom(peer, 3)))
+        .isCompletedWithValue(ValidationResult.Ignore);
+    // Other peers have their own limit
+    assertThat(gossipHandler.apply(messageFrom(PeerId.random(), 4))).isNotDone();
+    verify(topicHandler, times(3)).handleMessage(any());
+  }
+
+  @Test
+  public void apply_acceptsMessagesFromPeerAgainOncePendingOnesComplete() {
+    final PeerId peer = PeerId.random();
+    final SafeFuture<ValidationResult> firstResult = new SafeFuture<>();
+    final SafeFuture<ValidationResult> secondResult = new SafeFuture<>();
+    when(topicHandler.getMaxPendingMessagesPerPeer()).thenReturn(OptionalInt.of(1));
+    when(topicHandler.handleMessage(any()))
+        .thenReturn(firstResult)
+        .thenReturn(secondResult)
+        .thenThrow(new IllegalStateException("failed"))
+        .thenReturn(SafeFuture.completedFuture(ValidationResult.Valid));
+
+    final SafeFuture<ValidationResult> first = gossipHandler.apply(messageFrom(peer, 1));
+    firstResult.complete(ValidationResult.Valid);
+    assertThat(first).isCompletedWithValue(ValidationResult.Valid);
+
+    final SafeFuture<ValidationResult> second = gossipHandler.apply(messageFrom(peer, 2));
+    secondResult.completeExceptionally(new IllegalStateException("failed"));
+    assertThat(second).isCompletedExceptionally();
+
+    assertThat(gossipHandler.apply(messageFrom(peer, 3))).isCompletedExceptionally();
+    assertThat(gossipHandler.apply(messageFrom(peer, 4)))
+        .isCompletedWithValue(ValidationResult.Valid);
+  }
+
+  @Test
+  public void apply_doesNotLimitPendingMessagesByDefault() {
+    final PeerId peer = PeerId.random();
+    when(topicHandler.getMaxPendingMessagesPerPeer()).thenCallRealMethod();
+    when(topicHandler.handleMessage(any())).thenAnswer(__ -> new SafeFuture<>());
+
+    for (int i = 0; i < 10; i++) {
+      assertThat(gossipHandler.apply(messageFrom(peer, i))).isNotDone();
+    }
+  }
+
+  @Test
   public void gossip_newMessage() {
     final Bytes message = Bytes.fromHexString("0x01");
     assertThatSafeFuture(gossipHandler.gossip(message)).isCompleted();
@@ -150,6 +204,17 @@ public class GossipHandlerTest {
 
     result.complete(Unit.INSTANCE);
     assertThat(gossipResult).isCompleted();
+  }
+
+  private MockMessageApi messageFrom(final PeerId peer, final int data) {
+    return new MockMessageApi(Bytes.of(data), topic) {
+      @Override
+      public PubsubMessage getOriginalMessage() {
+        final PreparedPubsubMessage message = (PreparedPubsubMessage) super.getOriginalMessage();
+        message.setSender(peer);
+        return message;
+      }
+    };
   }
 
   private ByteBuf toByteBuf(final Bytes bytes) {

@@ -22,6 +22,7 @@ import static org.mockito.Mockito.when;
 
 import io.libp2p.core.pubsub.ValidationResult;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.BeforeEach;
@@ -130,6 +131,22 @@ public class DataColumnSidecarSubnetSubscriptionsTest {
     assertThat(handleMessage(createSubnetSubscriptions(forkEpoch), sidecar))
         .isCompletedWithValue(ValidationResult.Valid);
     verify(processor).process(eq(sidecar), any());
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("dataColumnSidecarForks")
+  void shouldOnlyLimitPendingSidecarsPerPeerFromGloas(
+      final SpecMilestone milestone, final UInt64 forkEpoch) {
+    final DataColumnSidecarSubnetSubscriptions subnetSubscriptions =
+        createSubnetSubscriptions(forkEpoch);
+    subnetSubscriptions.subscribeToSubnetId(SUBNET_ID);
+
+    assertThat(
+            subnetSubscriptions.getSubscribedTopicHandler(SUBNET_ID).getMaxPendingMessagesPerPeer())
+        .isEqualTo(
+            milestone.isGreaterThanOrEqualTo(SpecMilestone.GLOAS)
+                ? OptionalInt.of(2)
+                : OptionalInt.empty());
   }
 
   private DataColumnSidecarSubnetSubscriptions createSubnetSubscriptions(final UInt64 forkEpoch) {

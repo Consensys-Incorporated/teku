@@ -25,6 +25,7 @@ import io.libp2p.core.pubsub.ValidationResult;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -586,7 +587,8 @@ public class Eth2TopicHandlerTest {
           spec.getNetworkingConfig(),
           debugDataDumper,
           decodedPrefixFilter,
-          inFlightLimiter);
+          inFlightLimiter,
+          OptionalInt.empty());
       this.forkDigest =
           recentChainData.getForkDigestByMilestone(SpecMilestone.PHASE0).orElseThrow();
       deserializer =
