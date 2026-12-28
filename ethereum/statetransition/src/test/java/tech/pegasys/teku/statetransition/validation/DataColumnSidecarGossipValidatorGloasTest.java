@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.SAVE_FOR_FUTURE;
@@ -155,6 +156,39 @@ public class DataColumnSidecarGossipValidatorGloasTest
         .isCompletedWithValueMatching(InternalValidationResult::isAccept);
     assertThat(dataColumnSidecarGossipValidator.getReceivedValidDataColumnSidecarInfoSet())
         .isEmpty();
+  }
+
+  @Test
+  void shouldNotVerifyKzgProofsAgainAfterBlockImport() {
+    when(blobKzgCommitmentsProvider.getBlockSlot(beaconBlockRoot)).thenReturn(Optional.of(slot));
+    assertThat(dataColumnSidecarGossipValidator.validateBeforeBlockImport(dataColumnSidecar))
+        .isCompletedWithValueMatching(InternalValidationResult::isAccept);
+
+    assertThat(dataColumnSidecarGossipValidator.validate(dataColumnSidecar))
+        .isCompletedWithValueMatching(InternalValidationResult::isAccept);
+    verify(blobKzgCommitmentsProvider, times(1)).getBlobKzgCommitments(dataColumnSidecar);
+  }
+
+  @Test
+  void shouldVerifyKzgProofsOfDifferentSidecarForSameColumn() {
+    when(blobKzgCommitmentsProvider.getBlockSlot(beaconBlockRoot)).thenReturn(Optional.of(slot));
+    assertThat(dataColumnSidecarGossipValidator.validateBeforeBlockImport(dataColumnSidecar))
+        .isCompletedWithValueMatching(InternalValidationResult::isAccept);
+
+    final DataColumnSidecar differentSidecar =
+        dataStructureUtil.new RandomDataColumnSidecarBuilder()
+            .slot(slot)
+            .index(index)
+            .beaconBlockRoot(beaconBlockRoot)
+            .build();
+    assertThat(differentSidecar).isNotEqualTo(dataColumnSidecar);
+    when(blobKzgCommitmentsProvider.getBlobKzgCommitments(differentSidecar))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                Optional.of(createCommitments(differentSidecar.getColumn().size() - 1))));
+
+    assertThat(dataColumnSidecarGossipValidator.validate(differentSidecar))
+        .isCompletedWithValue(reject("Invalid DataColumnSidecar"));
   }
 
   @Test

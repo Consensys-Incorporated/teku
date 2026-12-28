@@ -119,6 +119,7 @@ public class DataColumnSidecarGossipValidator {
   private final Set<DataColumnSidecarTrackingKey> receivedValidDataColumnSidecarInfoSet;
   private final Set<InclusionProofInfo> validInclusionProofInfoSet;
   private final Set<Bytes32> validSignedBlockHeaders;
+  private final Set<Bytes32> sidecarRootsWithValidKzgProofs;
   private final GossipValidationHelper gossipValidationHelper;
   private final Supplier<BlobKzgCommitmentsProvider> blobKzgCommitmentsProviderSupplier;
   private final Map<Bytes32, BlockImportResult> invalidBlockRoots;
@@ -168,7 +169,8 @@ public class DataColumnSidecarGossipValidator {
         timeProvider,
         LimitedSet.createSynchronizedLRU(validInfoSize),
         LimitedSet.createSynchronizedLRU(validSignedBlockHeadersSize),
-        LimitedSet.createSynchronizedLRU(validSignedBlockHeadersSize));
+        LimitedSet.createSynchronizedLRU(validSignedBlockHeadersSize),
+        LimitedSet.createSynchronizedLRU(validInfoSize));
   }
 
   @VisibleForTesting
@@ -185,7 +187,8 @@ public class DataColumnSidecarGossipValidator {
       final TimeProvider timeProvider,
       final Set<DataColumnSidecarTrackingKey> receivedValidDataColumnSidecarInfoSet,
       final Set<InclusionProofInfo> validInclusionProofInfoSet,
-      final Set<Bytes32> validSignedBlockHeaders) {
+      final Set<Bytes32> validSignedBlockHeaders,
+      final Set<Bytes32> sidecarRootsWithValidKzgProofs) {
     this.spec = spec;
     this.invalidBlockRoots = invalidBlockRoots;
     this.gossipValidationHelper = gossipValidationHelper;
@@ -217,6 +220,7 @@ public class DataColumnSidecarGossipValidator {
 
     this.validInclusionProofInfoSet = validInclusionProofInfoSet;
     this.validSignedBlockHeaders = validSignedBlockHeaders;
+    this.sidecarRootsWithValidKzgProofs = sidecarRootsWithValidKzgProofs;
   }
 
   public SafeFuture<InternalValidationResult> validate(final DataColumnSidecar dataColumnSidecar) {
@@ -429,6 +433,12 @@ public class DataColumnSidecarGossipValidator {
       return completedFuture(toInternalValidationResult(maybeBlockSlotError.get()));
     }
     return verifyKzgProofsWithMetrics(dataColumnSidecarUtil, dataColumnSidecar)
+        .thenPeek(
+            maybeError -> {
+              if (maybeError.isEmpty()) {
+                sidecarRootsWithValidKzgProofs.add(dataColumnSidecar.hashTreeRoot());
+              }
+            })
         .thenApply(
             maybeError ->
                 maybeError
@@ -439,6 +449,10 @@ public class DataColumnSidecarGossipValidator {
   private SafeFuture<Optional<DataColumnSidecarValidationError>> verifyKzgProofsWithMetrics(
       final DataColumnSidecarUtil dataColumnSidecarUtil,
       final DataColumnSidecar dataColumnSidecar) {
+    if (!dataColumnSidecarUtil.hasSignedBlockHeader()
+        && sidecarRootsWithValidKzgProofs.contains(dataColumnSidecar.hashTreeRoot())) {
+      return completedFuture(Optional.empty());
+    }
     final MetricsHistogram.Timer kzgVerificationTimer =
         dataColumnSidecarKzgBatchVerificationTimeSeconds.startTimer();
     return dataColumnSidecarUtil
