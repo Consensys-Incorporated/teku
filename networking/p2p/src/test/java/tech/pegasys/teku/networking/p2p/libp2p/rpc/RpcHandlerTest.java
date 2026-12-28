@@ -320,6 +320,29 @@ public class RpcHandlerTest {
   }
 
   @Test
+  void shouldCompleteReadWhenRemoteClosesItsSideOfOutboundStream() {
+    final Controller<RpcRequestHandler> outboundController =
+        activateStream(rpcHandler, createP2PStream(true));
+    assertThat(outboundController.getRpcStream().closeWriteStream()).isCompleted();
+    assertThat(outboundController.getReadCompleteFuture()).isNotDone();
+
+    outboundController.userEventTriggered(context, RemoteWriteClosed.INSTANCE);
+
+    assertThat(outboundController.getReadCompleteFuture()).isCompleted();
+  }
+
+  @Test
+  void shouldCompleteReadWhenOutboundStreamIsClosedWithoutFullResponse() {
+    final Controller<RpcRequestHandler> outboundController =
+        activateStream(rpcHandler, createP2PStream(true));
+    assertThat(outboundController.getReadCompleteFuture()).isNotDone();
+
+    outboundController.handlerRemoved(context);
+
+    assertThat(outboundController.getReadCompleteFuture()).isCompleted();
+  }
+
+  @Test
   void shouldShortenDeadlineToFinGraceOnceInboundStreamIsHalfClosed() {
     final Stream p2pStream = createP2PStream(false);
     final Controller<RpcRequestHandler> streamController = activateStream(rpcHandler, p2pStream);

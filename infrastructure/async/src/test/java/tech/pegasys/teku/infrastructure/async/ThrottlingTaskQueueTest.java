@@ -97,6 +97,33 @@ public class ThrottlingTaskQueueTest {
   }
 
   @Test
+  public void shouldRunLongQueueOfTasksThatCompleteImmediately() {
+    final int taskCount = 100_000;
+    final ThrottlingTaskQueue taskQueue = ThrottlingTaskQueue.create(1, taskCount);
+    final SafeFuture<Void> blockingTask = new SafeFuture<>();
+    final SafeFuture<Void> firstTask = taskQueue.queueTask(() -> blockingTask);
+    final List<SafeFuture<Void>> queuedTasks =
+        IntStream.range(0, taskCount)
+            .mapToObj(
+                i ->
+                    taskQueue.<Void>queueTask(
+                        () -> {
+                          if (i % 2 == 0) {
+                            throw new IllegalStateException("Test exception");
+                          }
+                          return SafeFuture.COMPLETE;
+                        }))
+            .toList();
+
+    blockingTask.complete(null);
+
+    assertThat(firstTask).isCompleted();
+    assertThat(queuedTasks.stream().filter(SafeFuture::isDone).count()).isEqualTo(taskCount);
+    assertThat(taskQueue.getQueuedTasksCount()).isZero();
+    assertThat(taskQueue.getInflightTaskCount()).isZero();
+  }
+
+  @Test
   public void rejectsWhenFull() {
 
     final int totalTasks = 20;
