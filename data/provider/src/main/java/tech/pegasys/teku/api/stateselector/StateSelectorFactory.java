@@ -38,12 +38,12 @@ public class StateSelectorFactory extends AbstractSelectorFactory<StateSelector>
 
   @Override
   public StateSelector stateRootSelector(final Bytes32 stateRoot) {
-    return () -> client.getStateByStateRoot(stateRoot).thenApply(this::addMetaData);
+    return () -> client.getStateByStateRoot(stateRoot).thenCompose(this::addMetaData);
   }
 
   @Override
   public StateSelector blockRootSelector(final Bytes32 blockRoot) {
-    return () -> client.getStateByBlockRoot(blockRoot).thenApply(this::addMetaData);
+    return () -> client.getStateByBlockRoot(blockRoot).thenCompose(this::addMetaData);
   }
 
   @Override
@@ -128,20 +128,25 @@ public class StateSelectorFactory extends AbstractSelectorFactory<StateSelector>
             .orElse(SafeFuture.completedFuture(Optional.empty()));
   }
 
-  private Optional<StateAndMetaData> addMetaData(final Optional<BeaconState> maybeState) {
+  private SafeFuture<Optional<StateAndMetaData>> addMetaData(
+      final Optional<BeaconState> maybeState) {
     final Optional<ChainHead> maybeChainHead = client.getChainHead();
     if (maybeChainHead.isEmpty() || maybeState.isEmpty()) {
-      return Optional.empty();
+      return SafeFuture.completedFuture(Optional.empty());
     } else {
       final ChainHead chainHead = maybeChainHead.get();
       final BeaconState state = maybeState.get();
       final Bytes32 blockRoot = BeaconBlockHeader.fromState(state).getRoot();
-      return Optional.of(
-          addMetaData(
-              state,
-              chainHead.isOptimistic() || client.isOptimisticBlock(blockRoot),
-              client.isCanonicalBlock(state.getSlot(), blockRoot, chainHead.getRoot()),
-              client.isFinalized(state.getSlot())));
+      return client
+          .isCanonicalBlock(state.getSlot(), blockRoot, chainHead.getRoot())
+          .thenApply(
+              isCanonical ->
+                  Optional.of(
+                      addMetaData(
+                          state,
+                          chainHead.isOptimistic() || client.isOptimisticBlock(blockRoot),
+                          isCanonical,
+                          isCanonical && client.isFinalized(state.getSlot()))));
     }
   }
 

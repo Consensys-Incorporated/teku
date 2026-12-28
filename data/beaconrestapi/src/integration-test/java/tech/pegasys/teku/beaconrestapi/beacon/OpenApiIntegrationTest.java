@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tech.pegasys.teku.beaconrestapi.AbstractDataBackedRestAPIIntegrationTest;
 import tech.pegasys.teku.infrastructure.restapi.OpenApiTestUtil;
+import tech.pegasys.teku.spec.SpecMilestone;
 
 public class OpenApiIntegrationTest extends AbstractDataBackedRestAPIIntegrationTest {
   private JsonNode currentJsonNodes;
@@ -30,7 +31,7 @@ public class OpenApiIntegrationTest extends AbstractDataBackedRestAPIIntegration
 
   @BeforeEach
   public void setup() throws IOException {
-    startRestAPIAtGenesisWithHighestSupportedMilestone();
+    startRestAPIAtGenesisWithDocsEnabled(SpecMilestone.getHighestMilestone());
     currentJsonNodes = util.parseSwagger(getOpenApiDoc().body().string());
   }
 

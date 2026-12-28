@@ -26,12 +26,9 @@ import tech.pegasys.teku.spec.config.SpecConfigHezeImpl;
 public class HezeBuilder extends BaseForkBuilder
     implements ForkConfigBuilder<SpecConfigGloas, SpecConfigHeze> {
 
-  private Integer inclusionListDueBps;
-  private Integer maxRequestInclusionList;
-  private Integer maxTransactionsBytesPerInclusionList;
-
   // heze preset
-  private Integer inclusionListCommitteeSize;
+  private Integer maxValidatorPqRegistrationRequestsPerPayload;
+  private Integer maxBuilderPqRegistrationRequestsPerPayload;
 
   HezeBuilder() {}
 
@@ -41,35 +38,23 @@ public class HezeBuilder extends BaseForkBuilder
     return SpecConfigAndParent.of(
         new SpecConfigHezeImpl(
             specConfigAndParent.specConfig(),
-            inclusionListDueBps,
-            maxRequestInclusionList,
-            maxTransactionsBytesPerInclusionList,
-            inclusionListCommitteeSize),
+            maxValidatorPqRegistrationRequestsPerPayload,
+            maxBuilderPqRegistrationRequestsPerPayload),
         specConfigAndParent);
   }
 
-  public HezeBuilder inclusionListDueBps(final Integer inclusionListDueBps) {
-    checkNotNull(inclusionListDueBps);
-    this.inclusionListDueBps = inclusionListDueBps;
+  public HezeBuilder maxValidatorPqRegistrationRequestsPerPayload(
+      final Integer maxValidatorPqRegistrationRequestsPerPayload) {
+    checkNotNull(maxValidatorPqRegistrationRequestsPerPayload);
+    this.maxValidatorPqRegistrationRequestsPerPayload =
+        maxValidatorPqRegistrationRequestsPerPayload;
     return this;
   }
 
-  public HezeBuilder maxRequestInclusionList(final Integer maxRequestInclusionList) {
-    checkNotNull(maxRequestInclusionList);
-    this.maxRequestInclusionList = maxRequestInclusionList;
-    return this;
-  }
-
-  public HezeBuilder maxTransactionsBytesPerInclusionList(
-      final Integer maxTransactionsBytesPerInclusionList) {
-    checkNotNull(maxTransactionsBytesPerInclusionList);
-    this.maxTransactionsBytesPerInclusionList = maxTransactionsBytesPerInclusionList;
-    return this;
-  }
-
-  public HezeBuilder inclusionListCommitteeSize(final Integer inclusionListCommitteeSize) {
-    checkNotNull(inclusionListCommitteeSize);
-    this.inclusionListCommitteeSize = inclusionListCommitteeSize;
+  public HezeBuilder maxBuilderPqRegistrationRequestsPerPayload(
+      final Integer maxBuilderPqRegistrationRequestsPerPayload) {
+    checkNotNull(maxBuilderPqRegistrationRequestsPerPayload);
+    this.maxBuilderPqRegistrationRequestsPerPayload = maxBuilderPqRegistrationRequestsPerPayload;
     return this;
   }
 
@@ -82,10 +67,11 @@ public class HezeBuilder extends BaseForkBuilder
   @Override
   public Map<String, Object> getValidationMap() {
     final Map<String, Object> constants = new HashMap<>();
-    constants.put("inclusionListDueBps", inclusionListDueBps);
-    constants.put("maxRequestInclusionList", maxRequestInclusionList);
-    constants.put("maxTransactionsBytesPerInclusionList", maxTransactionsBytesPerInclusionList);
-    constants.put("inclusionListCommitteeSize", inclusionListCommitteeSize);
+    constants.put(
+        "maxValidatorPqRegistrationRequestsPerPayload",
+        maxValidatorPqRegistrationRequestsPerPayload);
+    constants.put(
+        "maxBuilderPqRegistrationRequestsPerPayload", maxBuilderPqRegistrationRequestsPerPayload);
     return constants;
   }
 

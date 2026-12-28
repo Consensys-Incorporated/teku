@@ -78,6 +78,12 @@ public class SpecConfigReader {
           // Gloas builder state lists are progressive and have no preset limit
           "BUILDER_REGISTRY_LIMIT",
           "BUILDER_PENDING_WITHDRAWALS_LIMIT",
+          // EIP-7805 (FOCIL) was removed from Heze
+          "INCLUSION_LIST_DUE_BPS",
+          "INCLUSION_LIST_COMMITTEE_SIZE",
+          "MAX_REQUEST_INCLUSION_LIST",
+          "MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST",
+          "MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS",
           // Deprecated networking fields not used by Teku
           "RESP_TIMEOUT",
           "TTFB_TIMEOUT");

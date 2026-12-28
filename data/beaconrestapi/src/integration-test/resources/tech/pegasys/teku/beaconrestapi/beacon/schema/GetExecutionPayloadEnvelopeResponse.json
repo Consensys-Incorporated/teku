@@ -8,7 +8,13 @@
       "enum" : [ "phase0", "altair", "bellatrix", "capella", "deneb", "electra", "fulu", "gloas", "heze" ]
     },
     "data" : {
-      "$ref" : "#/components/schemas/ExecutionPayloadEnvelope"
+      "title" : "ExecutionPayloadEnvelope",
+      "type" : "object",
+      "oneOf" : [ {
+        "$ref" : "#/components/schemas/ExecutionPayloadEnvelope"
+      }, {
+        "$ref" : "#/components/schemas/ExecutionPayloadEnvelopeHeze"
+      } ]
     }
   }
 }

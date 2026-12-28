@@ -35,7 +35,8 @@ public class ReferenceTestFinder {
           TestFork.DENEB,
           TestFork.ELECTRA,
           TestFork.FULU,
-          TestFork.GLOAS);
+          TestFork.GLOAS,
+          TestFork.HEZE);
 
   /** Finds every reference test in the location configured by system properties. */
   @MustBeClosed
@@ -112,11 +113,16 @@ public class ReferenceTestFinder {
             "gloas - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_previous_epoch",
             "gloas - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_current_epoch",
             "gloas - minimal - fork_choice/reorg - include_votes_another_empty_chain_without_enough_ffg_votes_current_epoch",
+            "heze - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_previous_epoch",
+            "heze - minimal - fork_choice/reorg - include_votes_another_empty_chain_with_enough_ffg_votes_current_epoch",
+            "heze - minimal - fork_choice/reorg - include_votes_another_empty_chain_without_enough_ffg_votes_current_epoch",
             // TODO: https://github.com/Consensys-Incorporated/teku/issues/10608
             // enable after accepting bids on the parent of a head whose proposer equivocated
             // (consensus-specs#5803)
             "gloas - mainnet - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation",
-            "gloas - minimal - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation"));
+            "gloas - minimal - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation",
+            "heze - mainnet - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation",
+            "heze - minimal - networking/gossip_execution_payload_bid - gossip_execution_payload_bid__valid_on_head_parent_proposer_equivocation"));
   }
 
   private static TestFinder getForkChoiceComplianceTestFinder() {

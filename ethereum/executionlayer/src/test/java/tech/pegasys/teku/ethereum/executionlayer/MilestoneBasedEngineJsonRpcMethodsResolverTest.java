@@ -280,6 +280,43 @@ class MilestoneBasedEngineJsonRpcMethodsResolverTest {
   }
 
   @Test
+  void hezeMilestoneMethodIsNotSupportedInGloas() {
+    final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
+
+    final MilestoneBasedEngineJsonRpcMethodsResolver engineMethodsResolver =
+        new MilestoneBasedEngineJsonRpcMethodsResolver(gloasSpec, executionEngineClient);
+
+    assertThatThrownBy(
+            () ->
+                engineMethodsResolver.getMethod(
+                    ENGINE_GET_PAYLOAD, () -> SpecMilestone.HEZE, Object.class))
+        .hasMessage("Can't find method with name engine_getPayload for milestone HEZE");
+  }
+
+  @ParameterizedTest
+  @MethodSource("hezeMethods")
+  void shouldProvideExpectedMethodsForHeze(
+      final EngineApiMethod method, final Class<EngineJsonRpcMethod<?>> expectedMethodClass) {
+    final Spec hezeSpec = TestSpecFactory.createMinimalHeze();
+
+    final MilestoneBasedEngineJsonRpcMethodsResolver engineMethodsResolver =
+        new MilestoneBasedEngineJsonRpcMethodsResolver(hezeSpec, executionEngineClient);
+
+    final EngineJsonRpcMethod<Object> providedMethod =
+        engineMethodsResolver.getMethod(method, () -> SpecMilestone.HEZE, Object.class);
+
+    assertThat(providedMethod).isExactlyInstanceOf(expectedMethodClass);
+  }
+
+  private static Stream<Arguments> hezeMethods() {
+    return Stream.of(
+        arguments(ENGINE_NEW_PAYLOAD, EngineNewPayloadV5.class),
+        arguments(ENGINE_GET_PAYLOAD, EngineGetPayloadV6.class),
+        arguments(ENGINE_FORK_CHOICE_UPDATED, EngineForkChoiceUpdatedV4.class),
+        arguments(ENGINE_GET_PAYLOAD_BODIES_BY_HASH, EngineGetPayloadBodiesByHashV2.class));
+  }
+
+  @Test
   void getsCapabilities() {
     final Spec spec =
         TestSpecFactory.createMinimalWithCapellaDenebElectraFuluGloasAndHezeForkEpoch(

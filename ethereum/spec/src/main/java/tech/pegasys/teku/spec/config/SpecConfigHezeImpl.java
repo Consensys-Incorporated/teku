@@ -19,22 +19,17 @@ import tech.pegasys.teku.spec.SpecMilestone;
 
 public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements SpecConfigHeze {
 
-  private final int inclusionListDueBps;
-  private final int maxRequestInclusionList;
-  private final int maxTransactionsBytesPerInclusionList;
-  private final int inclusionListCommitteeSize;
+  private final int maxValidatorPqRegistrationRequestsPerPayload;
+  private final int maxBuilderPqRegistrationRequestsPerPayload;
 
   public SpecConfigHezeImpl(
       final SpecConfigGloas specConfig,
-      final int inclusionListDueBps,
-      final int maxRequestInclusionList,
-      final int maxTransactionsBytesPerInclusionList,
-      final int inclusionListCommitteeSize) {
+      final int maxValidatorPqRegistrationRequestsPerPayload,
+      final int maxBuilderPqRegistrationRequestsPerPayload) {
     super(specConfig);
-    this.inclusionListDueBps = inclusionListDueBps;
-    this.maxRequestInclusionList = maxRequestInclusionList;
-    this.maxTransactionsBytesPerInclusionList = maxTransactionsBytesPerInclusionList;
-    this.inclusionListCommitteeSize = inclusionListCommitteeSize;
+    this.maxValidatorPqRegistrationRequestsPerPayload =
+        maxValidatorPqRegistrationRequestsPerPayload;
+    this.maxBuilderPqRegistrationRequestsPerPayload = maxBuilderPqRegistrationRequestsPerPayload;
   }
 
   @Override
@@ -43,23 +38,13 @@ public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements Spe
   }
 
   @Override
-  public int getInclusionListDueBps() {
-    return inclusionListDueBps;
+  public int getMaxValidatorPqRegistrationRequestsPerPayload() {
+    return maxValidatorPqRegistrationRequestsPerPayload;
   }
 
   @Override
-  public int getMaxRequestInclusionList() {
-    return maxRequestInclusionList;
-  }
-
-  @Override
-  public int getMaxTransactionsBytesPerInclusionList() {
-    return maxTransactionsBytesPerInclusionList;
-  }
-
-  @Override
-  public int getInclusionListCommitteeSize() {
-    return inclusionListCommitteeSize;
+  public int getMaxBuilderPqRegistrationRequestsPerPayload() {
+    return maxBuilderPqRegistrationRequestsPerPayload;
   }
 
   @Override
@@ -75,20 +60,18 @@ public class SpecConfigHezeImpl extends DelegatingSpecConfigGloas implements Spe
     if (!super.equals(o)) {
       return false;
     }
-    SpecConfigHezeImpl that = (SpecConfigHezeImpl) o;
-    return inclusionListDueBps == that.inclusionListDueBps
-        && maxRequestInclusionList == that.maxRequestInclusionList
-        && maxTransactionsBytesPerInclusionList == that.maxTransactionsBytesPerInclusionList
-        && inclusionListCommitteeSize == that.inclusionListCommitteeSize;
+    final SpecConfigHezeImpl that = (SpecConfigHezeImpl) o;
+    return maxValidatorPqRegistrationRequestsPerPayload
+            == that.maxValidatorPqRegistrationRequestsPerPayload
+        && maxBuilderPqRegistrationRequestsPerPayload
+            == that.maxBuilderPqRegistrationRequestsPerPayload;
   }
 
   @Override
   public int hashCode() {
     return Objects.hash(
         super.hashCode(),
-        inclusionListDueBps,
-        maxRequestInclusionList,
-        maxTransactionsBytesPerInclusionList,
-        inclusionListCommitteeSize);
+        maxValidatorPqRegistrationRequestsPerPayload,
+        maxBuilderPqRegistrationRequestsPerPayload);
   }
 }

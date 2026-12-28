@@ -15,6 +15,7 @@ package tech.pegasys.teku.reference.phase0.ssz_generic.containers;
 
 import tech.pegasys.teku.infrastructure.ssz.containers.Container2;
 import tech.pegasys.teku.infrastructure.ssz.containers.ContainerSchema2;
+import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt16;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 
 public class SmallTestStruct extends Container2<SmallTestStruct, SszUInt16, SszUInt16> {

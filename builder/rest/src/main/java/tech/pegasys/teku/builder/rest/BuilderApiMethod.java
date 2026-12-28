@@ -19,6 +19,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import java.util.Map;
 
 public enum BuilderApiMethod {
+  GET_STATUS("eth/v1/builder/status"),
   GET_EXECUTION_PAYLOAD_BID(
       "eth/v1/builder/execution_payload_bid/{slot}/{parent_hash}/{parent_root}/{proposer_pubkey}"),
   SUBMIT_BUILDER_PREFERENCES("eth/v1/builder/builder_preferences/{proposer_pubkey}"),

@@ -13,19 +13,19 @@
 
 package tech.pegasys.teku.reference.phase0.ssz_generic;
 
-import static tech.pegasys.teku.reference.phase0.ssz_generic.containers.UInt16PrimitiveSchema.UINT16_SCHEMA;
+import static tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchemas.UINT16_SCHEMA;
 
 import java.math.BigInteger;
 import org.apache.tuweni.units.bigints.UInt256;
 import org.opentest4j.TestAbortedException;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszByte;
+import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt16;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt256;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchemas;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszSchema;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
-import tech.pegasys.teku.reference.phase0.ssz_generic.containers.SszUInt16;
 
 public class SszGenericUIntTestExecutor extends AbstractSszGenericTestExecutor {
 

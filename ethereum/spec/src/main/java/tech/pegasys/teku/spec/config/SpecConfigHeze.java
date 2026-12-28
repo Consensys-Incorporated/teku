@@ -15,7 +15,7 @@ package tech.pegasys.teku.spec.config;
 
 import java.util.Optional;
 
-public interface SpecConfigHeze extends SpecConfigGloas, NetworkingSpecConfigHeze {
+public interface SpecConfigHeze extends SpecConfigGloas {
 
   static SpecConfigHeze required(final SpecConfig specConfig) {
     return specConfig
@@ -26,9 +26,9 @@ public interface SpecConfigHeze extends SpecConfigGloas, NetworkingSpecConfigHez
                     "Expected Heze spec config but got: " + specConfig.getClass().getSimpleName()));
   }
 
-  int getInclusionListDueBps();
+  int getMaxValidatorPqRegistrationRequestsPerPayload();
 
-  int getInclusionListCommitteeSize();
+  int getMaxBuilderPqRegistrationRequestsPerPayload();
 
   @Override
   default Optional<SpecConfigHeze> toVersionHeze() {

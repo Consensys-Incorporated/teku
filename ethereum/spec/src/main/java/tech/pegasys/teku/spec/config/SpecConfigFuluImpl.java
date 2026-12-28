@@ -34,6 +34,7 @@ public class SpecConfigFuluImpl extends DelegatingSpecConfigElectra implements S
   private final int maxRequestDataColumnSidecars;
   private final UInt64 balancePerAdditionalCustodyGroup;
   private final List<BlobScheduleEntry> blobSchedule;
+  private final UInt64 attesterSlashingsDisabledEpoch;
 
   public SpecConfigFuluImpl(
       final SpecConfigElectra specConfig,
@@ -50,7 +51,8 @@ public class SpecConfigFuluImpl extends DelegatingSpecConfigElectra implements S
       final int minEpochsForDataColumnSidecarsRequests,
       final int maxRequestDataColumnSidecars,
       final UInt64 balancePerAdditionalCustodyGroup,
-      final List<BlobScheduleEntry> blobSchedule) {
+      final List<BlobScheduleEntry> blobSchedule,
+      final UInt64 attesterSlashingsDisabledEpoch) {
     super(specConfig);
     this.fieldElementsPerCell = fieldElementsPerCell;
     this.fieldElementsPerExtBlob = fieldElementsPerExtBlob;
@@ -66,6 +68,7 @@ public class SpecConfigFuluImpl extends DelegatingSpecConfigElectra implements S
     this.maxRequestDataColumnSidecars = maxRequestDataColumnSidecars;
     this.balancePerAdditionalCustodyGroup = balancePerAdditionalCustodyGroup;
     this.blobSchedule = blobSchedule;
+    this.attesterSlashingsDisabledEpoch = attesterSlashingsDisabledEpoch;
   }
 
   @Override
@@ -144,6 +147,11 @@ public class SpecConfigFuluImpl extends DelegatingSpecConfigElectra implements S
   }
 
   @Override
+  public UInt64 getAttesterSlashingsDisabledEpoch() {
+    return attesterSlashingsDisabledEpoch;
+  }
+
+  @Override
   public Optional<SpecConfigFulu> toVersionFulu() {
     return Optional.of(this);
   }
@@ -163,6 +171,7 @@ public class SpecConfigFuluImpl extends DelegatingSpecConfigElectra implements S
         && Objects.equals(kzgCommitmentsInclusionProofDepth, that.kzgCommitmentsInclusionProofDepth)
         && Objects.equals(balancePerAdditionalCustodyGroup, that.balancePerAdditionalCustodyGroup)
         && Objects.equals(blobSchedule, that.blobSchedule)
+        && Objects.equals(attesterSlashingsDisabledEpoch, that.attesterSlashingsDisabledEpoch)
         && cellsPerExtBlob == that.cellsPerExtBlob
         && numberOfColumns == that.numberOfColumns
         && numberOfCustodyGroups == that.numberOfCustodyGroups
@@ -191,6 +200,7 @@ public class SpecConfigFuluImpl extends DelegatingSpecConfigElectra implements S
         validatorCustodyRequirement,
         samplesPerSlot,
         balancePerAdditionalCustodyGroup,
-        blobSchedule);
+        blobSchedule,
+        attesterSlashingsDisabledEpoch);
   }
 }

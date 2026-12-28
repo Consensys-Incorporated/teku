@@ -16,6 +16,7 @@ package tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff;
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkState;
 
+import com.google.common.collect.Iterables;
 import com.google.common.collect.Sets;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -27,6 +28,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -69,6 +71,9 @@ import tech.pegasys.teku.storage.server.kvstore.dataaccess.statediff.StateDiffMe
 public class StateDiffDagTransaction {
 
   private static final Logger LOG = LogManager.getLogger();
+
+  /** The most supernode counts {@link #checkDeletable} reads at once. */
+  private static final int CHECK_COUNTS_BATCH_SIZE = 1024;
 
   private final StateDiffDag dag;
   private final KvStoreCombinedDao dao;
@@ -586,6 +591,41 @@ public class StateDiffDagTransaction {
   }
 
   /**
+   * Checks, without changing anything, that the stored nodes {@code nodes} can all be deleted, in
+   * one or more transactions: each passes the delete rule, the stored counts cover the references
+   * the nodes release together, and no supernode whose count would then reach zero is referenced by
+   * one of {@code remainingNodes}. Both are given with their encoded metadata as the caller has
+   * read it. Holds one count per released supernode, and no node, so any number of nodes can be
+   * checked.
+   *
+   * @throws DatabaseInconsistencyException as {@link #checkedReferences}, {@link #flushToUpdater()}
+   *     and {@link #checkNotReferenced} do
+   */
+  void checkDeletable(
+      final Collection<Map.Entry<Bytes32, Bytes>> nodes, final Map<Bytes32, Bytes> remainingNodes) {
+    checkOpen();
+    final Map<Bytes32, Long> releases = new HashMap<>();
+    for (final Map.Entry<Bytes32, Bytes> node : nodes) {
+      checkedReferences(node.getKey(), () -> NodeReader.decodeMeta(node.getKey(), node.getValue()))
+          .forEach(hash -> releases.merge(hash, 1L, Long::sum));
+    }
+    final Set<Bytes32> deletedSupernodes = new HashSet<>();
+    for (final List<Bytes32> hashes :
+        Iterables.partition(releases.keySet(), CHECK_COUNTS_BATCH_SIZE)) {
+      final Map<Bytes32, UInt64> counts = dao.getStateSupernodeRefCounts(hashes);
+      for (final Bytes32 hash : hashes) {
+        final long released = releases.get(hash);
+        final long count =
+            checkedCount(hash, Optional.ofNullable(counts.get(hash)), -released, released);
+        if (count == released) {
+          deletedSupernodes.add(hash);
+        }
+      }
+    }
+    checkNotReferenced(deletedSupernodes, remainingNodes);
+  }
+
+  /**
    * Records {@code encodedMeta}, just read by the caller, as the committed metadata of {@code
    * blockRoot}, unless this transaction has changed that node.
    *
@@ -637,14 +677,22 @@ public class StateDiffDagTransaction {
    *     list is missing, malformed, or fails the checksum of the metadata
    */
   private List<Bytes32> checkedReferences(final Bytes32 blockRoot) {
+    return checkedReferences(
+        blockRoot,
+        () ->
+            reader
+                .getMeta(blockRoot)
+                .orElseThrow(
+                    () ->
+                        new IllegalStateException(
+                            "No state diff node " + blockRoot + " to delete")));
+  }
+
+  private List<Bytes32> checkedReferences(
+      final Bytes32 blockRoot, final Supplier<StateDiffNodeMeta> metaReader) {
     final StateDiffNodeMeta meta;
     try {
-      meta =
-          reader
-              .getMeta(blockRoot)
-              .orElseThrow(
-                  () ->
-                      new IllegalStateException("No state diff node " + blockRoot + " to delete"));
+      meta = metaReader.get();
     } catch (final StateDiffVerificationException e) {
       throw refuseDelete(blockRoot, "its metadata cannot be decoded (" + e.getMessage() + ")", e);
     }
@@ -719,22 +767,6 @@ public class StateDiffDagTransaction {
     flushToUpdater(__ -> {});
   }
 
-  /** During an offline drain, an undercount must not let a batch delete the anchor's data. */
-  void flushToUpdater(final Set<Bytes32> anchorSupernodes) {
-    flushToUpdater(
-        deletedSupernodes -> {
-          for (final Bytes32 hash : deletedSupernodes) {
-            if (anchorSupernodes.contains(hash)) {
-              throw new DatabaseInconsistencyException(
-                  "Cannot delete supernode "
-                      + hash
-                      + ": its reference count would reach zero but the"
-                      + " finalized anchor still needs it. Run verify-state-diffs");
-            }
-          }
-        });
-  }
-
   /**
    * @param deletionCheck given the supernodes whose count reaches zero before any change is staged,
    *     throws when one of them must not be deleted
@@ -754,37 +786,9 @@ public class StateDiffDagTransaction {
       final Bytes32 hash = entry.getKey();
       final long delta = entry.getValue();
       final Optional<UInt64> current = Optional.ofNullable(currentCounts.get(hash));
-      if (current.isPresent() && current.get().isZero()) {
-        throw new DatabaseInconsistencyException(
-            "Supernode "
-                + hash
-                + " has a stored reference count of 0: a stored count is never zero, so how many"
-                + " nodes reference it is unknown. Run verify-state-diffs");
-      }
-      // Both the stored count and the result must fit in a signed long.
-      final UInt64 count = current.orElse(UInt64.ZERO);
-      if (count.isGreaterThan(Long.MAX_VALUE - Math.max(0L, delta))) {
-        throw new DatabaseInconsistencyException(
-            "Supernode "
-                + hash
-                + ": reference count "
-                + count
-                + " with delta "
-                + delta
-                + " exceeds the supported range. Run verify-state-diffs");
-      }
-      final long releases = releasesFromStoredNodes.getOrDefault(hash, 0L);
-      if (count.isLessThan(releases)) {
-        throw new DatabaseInconsistencyException(
-            "Releasing "
-                + releases
-                + " references of supernode "
-                + hash
-                + ": its reference count is "
-                + current.map(UInt64::toString).orElse("missing")
-                + ". Run verify-state-diffs");
-      }
-      final long newCount = count.longValue() + delta;
+      final long count =
+          checkedCount(hash, current, delta, releasesFromStoredNodes.getOrDefault(hash, 0L));
+      final long newCount = count + delta;
       if (current.isEmpty()) {
         // An absent count with no release from a stored node is taken as a new supernode: a count
         // lost alone cannot be told from that without reading the bytes, and rewriting immutable,
@@ -808,6 +812,48 @@ public class StateDiffDagTransaction {
     stagedSupernodeChanges =
         new SupernodeChanges(insertedBytes, incremented, deletedSupernodes.size());
     phase = Phase.FLUSHED;
+  }
+
+  /**
+   * The count of the supernode {@code hash}, stored as {@code current}, 0 when it is not stored.
+   *
+   * @param delta the net change of the count
+   * @param releases the references released from stored nodes, which the count has to cover
+   * @throws DatabaseInconsistencyException when the count is stored as 0, exceeds the signed long
+   *     range before or after the change, or is lower than {@code releases}
+   */
+  private static long checkedCount(
+      final Bytes32 hash, final Optional<UInt64> current, final long delta, final long releases) {
+    if (current.isPresent() && current.get().isZero()) {
+      throw new DatabaseInconsistencyException(
+          "Supernode "
+              + hash
+              + " has a stored reference count of 0: a stored count is never zero, so how many"
+              + " nodes reference it is unknown. Run verify-state-diffs");
+    }
+    // Both the stored count and the result must fit in a signed long.
+    final UInt64 count = current.orElse(UInt64.ZERO);
+    if (count.isGreaterThan(Long.MAX_VALUE - Math.max(0L, delta))) {
+      throw new DatabaseInconsistencyException(
+          "Supernode "
+              + hash
+              + ": reference count "
+              + count
+              + " with delta "
+              + delta
+              + " exceeds the supported range. Run verify-state-diffs");
+    }
+    if (count.isLessThan(releases)) {
+      throw new DatabaseInconsistencyException(
+          "Releasing "
+              + releases
+              + " references of supernode "
+              + hash
+              + ": its reference count is "
+              + current.map(UInt64::toString).orElse("missing")
+              + ". Run verify-state-diffs");
+    }
+    return count.longValue();
   }
 
   /**

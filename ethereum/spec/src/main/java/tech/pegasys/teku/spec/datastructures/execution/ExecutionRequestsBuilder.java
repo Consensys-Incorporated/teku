@@ -20,6 +20,8 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositR
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 
 public interface ExecutionRequestsBuilder {
 
@@ -38,6 +40,18 @@ public interface ExecutionRequestsBuilder {
   default ExecutionRequestsBuilder builderExits(
       final Supplier<List<BuilderExitRequest>> builderExits) {
     // NO-OP (until Gloas)
+    return this;
+  }
+
+  default ExecutionRequestsBuilder validatorPqRegistrations(
+      final Supplier<List<ValidatorPqRegistrationRequest>> validatorPqRegistrations) {
+    // NO-OP (until Heze)
+    return this;
+  }
+
+  default ExecutionRequestsBuilder builderPqRegistrations(
+      final Supplier<List<BuilderPqRegistrationRequest>> builderPqRegistrations) {
+    // NO-OP (until Heze)
     return this;
   }
 

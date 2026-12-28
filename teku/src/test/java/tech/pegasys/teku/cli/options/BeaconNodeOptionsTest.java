@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.cli.AbstractBeaconNodeCommandTest;
 import tech.pegasys.teku.config.TekuConfiguration;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 
 class BeaconNodeOptionsTest extends AbstractBeaconNodeCommandTest {
 
@@ -46,5 +47,28 @@ class BeaconNodeOptionsTest extends AbstractBeaconNodeCommandTest {
     final TekuConfiguration config =
         getTekuConfigurationFromArguments("--Xevent-channel-virtual-threads-enabled=false");
     assertThat(config.beaconNodeConfig().eventChannelVirtualThreadsEnabled()).isFalse();
+  }
+
+  @Test
+  void rejectAttesterSlashings_shouldDefaultToEnabled() {
+    final TekuConfiguration config = getTekuConfigurationFromArguments();
+    assertThat(config.beaconChain().attesterSlashingRejection())
+        .isEqualTo(AttesterSlashingRejection.ENABLED);
+  }
+
+  @Test
+  void rejectAttesterSlashings_shouldBeEnabledWhenSet() {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments("--Xreject-attester-slashings-enabled");
+    assertThat(config.beaconChain().attesterSlashingRejection())
+        .isEqualTo(AttesterSlashingRejection.ENABLED);
+  }
+
+  @Test
+  void rejectAttesterSlashings_shouldBeDisabledWhenSetToFalse() {
+    final TekuConfiguration config =
+        getTekuConfigurationFromArguments("--Xreject-attester-slashings-enabled=false");
+    assertThat(config.beaconChain().attesterSlashingRejection())
+        .isEqualTo(AttesterSlashingRejection.DISABLED);
   }
 }

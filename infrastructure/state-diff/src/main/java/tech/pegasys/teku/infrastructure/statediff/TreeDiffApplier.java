@@ -26,13 +26,12 @@ import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeMap;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.MutableBytes;
@@ -47,7 +46,6 @@ import tech.pegasys.teku.infrastructure.ssz.tree.LeafNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.SszNodeTemplate;
 import tech.pegasys.teku.infrastructure.ssz.tree.SszSuperNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
-import tech.pegasys.teku.infrastructure.ssz.tree.TreeUpdates;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeUtil;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiff.CopiedEntry;
 import tech.pegasys.teku.infrastructure.statediff.TreeDiff.DeltaEntry;
@@ -61,10 +59,10 @@ import tech.pegasys.teku.infrastructure.statediff.TreeDiff.ZeroedEntry;
  * schema. Applying a diff taken against {@code schema.getDefaultTree()} rebuilds a snapshot.
  *
  * <p>Diffs are applied as a chain ({@link #startChain}). The entries of each diff other than its
- * deltas are applied in the order copied, zeroed, supernodes and patches, leaves; copy sources and
- * patched supernodes are read from the tree the diff applies to. Within each section the updates
- * are grouped by tree depth, since {@link TreeUpdates} rejects mixed depths, and applied deepest
- * first. Delta sections are folded per field and written when the chain is finished.
+ * deltas are applied in one traversal. Their destinations must be disjoint. Copy sources and
+ * patched supernodes are read from the tree the diff applies to, so a copy can read a subtree
+ * another entry replaces. Delta sections are folded per field and written when the chain is
+ * finished.
  *
  * <p>An entry is applied only at the gIndex of a field of the schema or below one, and a supernode
  * only where its field packs one of its depth; a diff with an entry anywhere else is rejected. The
@@ -137,25 +135,24 @@ public final class TreeDiffApplier {
       final TreeDiff diff,
       final SupernodeSource source,
       final Long2ObjectMap<SszSuperNode> rebuilt) {
-    TreeNode tree = base;
-
-    final UpdatesByDepth copied = new UpdatesByDepth();
+    final List<Update> updates =
+        new ArrayList<>(
+            diff.copied().size()
+                + diff.zeroed().size()
+                + diff.supernodes().size()
+                + diff.patches().size()
+                + diff.leaves().size());
     for (final CopiedEntry entry : diff.copied()) {
-      copied.put(entry.targetGIndex(), base.get(entry.sourceGIndex()));
+      updates.add(new Update(entry.targetGIndex(), base.get(entry.sourceGIndex())));
     }
-    tree = copied.applyTo(tree);
-
-    final UpdatesByDepth zeroed = new UpdatesByDepth();
     for (final ZeroedEntry entry : diff.zeroed()) {
       final TreeNode zeroTree = TreeUtil.ZERO_TREES_BY_ROOT.get(entry.zeroRoot());
       if (zeroTree == null) {
         throw new IllegalArgumentException("Not a zero tree root: " + entry.zeroRoot());
       }
-      zeroed.put(entry.gIndex(), zeroTree);
+      updates.add(new Update(entry.gIndex(), zeroTree));
     }
-    tree = zeroed.applyTo(tree);
 
-    final UpdatesByDepth superNodes = new UpdatesByDepth();
     final Map<Bytes32, Bytes> loaded = loadSupernodes(diff.supernodes(), source);
     for (final SupernodeEntry entry : diff.supernodes()) {
       final Bytes ssz = loaded.get(entry.hash());
@@ -163,21 +160,19 @@ public final class TreeDiffApplier {
         throw new MissingSupernodeException(entry.hash());
       }
       final SszSuperNode node = referencedSupernode(entry, ssz);
-      superNodes.put(entry.gIndex(), node);
+      updates.add(new Update(entry.gIndex(), node));
       rebuilt.put(entry.gIndex(), node);
     }
     for (final PatchEntry entry : diff.patches()) {
       final SszSuperNode node = patchedSupernode(base, entry);
-      superNodes.put(entry.gIndex(), node);
+      updates.add(new Update(entry.gIndex(), node));
       rebuilt.put(entry.gIndex(), node);
     }
-    tree = superNodes.applyTo(tree);
-
-    final UpdatesByDepth leaves = new UpdatesByDepth();
     for (final LeafEntry entry : diff.leaves()) {
-      leaves.put(entry.gIndex(), LeafNode.create(entry.data()));
+      updates.add(new Update(entry.gIndex(), LeafNode.create(entry.data())));
     }
-    return leaves.applyTo(tree);
+    updates.sort(Comparator.comparingLong(Update::leftmost).thenComparingLong(Update::gIndex));
+    return new UpdateCursor(updates).apply(base, GIndexUtil.SELF_G_INDEX);
   }
 
   /**
@@ -547,62 +542,66 @@ public final class TreeDiffApplier {
     }
   }
 
-  /** Updates keyed by depth, then gIndex, so each depth becomes one ordered {@link TreeUpdates}. */
-  private static final class UpdatesByDepth {
-    private final NavigableMap<Integer, NavigableMap<Long, TreeNode>> byDepth = new TreeMap<>();
+  private record Update(long gIndex, long leftmost, TreeNode node) {
+    private Update(final long gIndex, final TreeNode node) {
+      this(gIndex, GIndexUtil.gIdxLeftmostFrom(gIndex), node);
+    }
+  }
 
-    private void put(final long gIndex, final TreeNode node) {
-      final TreeNode previous =
-          byDepth
-              .computeIfAbsent(GIndexUtil.gIdxGetDepth(gIndex), __ -> new TreeMap<>())
-              .put(gIndex, node);
-      if (previous != null) {
-        throw new IllegalArgumentException("Duplicate update at gIndex " + gIndex);
-      }
+  /**
+   * Consumes updates in tree order. Left-aligning each gIndex puts all paths at the same depth,
+   * with the leading 1 in the sign bit. Equal paths after padding are ordered by gIndex so that an
+   * ancestor precedes its leftmost descendants. Thus any overlap follows the ancestor immediately.
+   */
+  private static final class UpdateCursor {
+    private final List<Update> updates;
+    private int next;
+
+    private UpdateCursor(final List<Update> updates) {
+      this.updates = updates;
     }
 
-    private TreeNode applyTo(final TreeNode tree) {
-      TreeNode result = tree;
-      for (final Map.Entry<Integer, NavigableMap<Long, TreeNode>> depthUpdates :
-          byDepth.descendingMap().entrySet()) {
-        final NavigableMap<Long, TreeNode> updates = depthUpdates.getValue();
-        result = expandNonBranchAncestors(result, updates.keySet(), depthUpdates.getKey());
-        result =
-            result.updated(
-                new TreeUpdates(
-                    new ArrayList<>(updates.keySet()), new ArrayList<>(updates.values())));
-      }
-      return result;
+    private boolean hasUpdateIn(final long gIndex) {
+      // The traversal has already consumed everything to the left of this subtree.
+      return next < updates.size()
+          && updates.get(next).leftmost() <= GIndexUtil.gIdxRightmostFrom(gIndex);
     }
 
-    /**
-     * Replaces any non-branch node on the path to one of {@code gIndices} (all at {@code depth})
-     * with a zero tree reaching that depth, since {@link TreeUpdates} cannot descend through a
-     * leaf. This happens where the target holds a branch over a leaf of the base, such as a list
-     * element appended over the zero leaf of an empty list's data tree. The differ emits such a
-     * branch with no base to compare against, so its entries cover every position below the leaf
-     * and the placeholder zero tree is entirely overwritten once all sections are applied.
-     */
-    private static TreeNode expandNonBranchAncestors(
-        final TreeNode tree, final Iterable<Long> gIndices, final int depth) {
-      TreeNode result = tree;
-      for (final long gIndex : gIndices) {
-        TreeNode node = result;
-        for (int ancestorDepth = 0; ancestorDepth < depth; ancestorDepth++) {
-          if (node instanceof BranchNode branch) {
-            final boolean right = ((gIndex >>> (depth - ancestorDepth - 1)) & 1) == 1;
-            node = right ? branch.right() : branch.left();
-          } else {
-            final int height = depth - ancestorDepth;
-            result =
-                result.updated(
-                    gIndex >>> height,
-                    TreeUtil.createDefaultTree(1L << height, LeafNode.EMPTY_LEAF));
-            break;
-          }
+    private TreeNode apply(final TreeNode base, final long gIndex) {
+      if (!hasUpdateIn(gIndex)) {
+        return base;
+      }
+      final Update update = updates.get(next);
+      if (update.gIndex() == gIndex) {
+        next++;
+        if (hasUpdateIn(gIndex)) {
+          throw new IllegalArgumentException(
+              "Overlapping updates at gIndexes " + gIndex + " and " + updates.get(next).gIndex());
         }
+        return update.node();
       }
-      return result;
+
+      final TreeNode left;
+      final TreeNode right;
+      if (base instanceof BranchNode branch) {
+        left = branch.left();
+        right = branch.right();
+      } else if (base instanceof SszSuperNode padding
+          && padding.packsElements()
+          && padding.getData().isEmpty()) {
+        // An earlier diff can leave packed padding where the differ sees an equivalent zero
+        // branch. Preserve untouched siblings at the element depth, even when the next update
+        // is several levels deeper inside an element.
+        left = TreeUtil.createDefaultTree(1L << (padding.getDepth() - 1), LeafNode.EMPTY_LEAF);
+        right = left;
+      } else {
+        // When a branch replaces a leaf in the differ's base, TreeDiffer emits both sides.
+        left = LeafNode.EMPTY_LEAF;
+        right = LeafNode.EMPTY_LEAF;
+      }
+      return BranchNode.create(
+          apply(left, GIndexUtil.gIdxLeftGIndex(gIndex)),
+          apply(right, GIndexUtil.gIdxRightGIndex(gIndex)));
     }
   }
 }

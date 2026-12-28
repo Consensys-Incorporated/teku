@@ -15,6 +15,7 @@ dependencies {
 	referenceTestImplementation testFixtures(project(':ethereum:spec'))
 	referenceTestImplementation testFixtures(project(':ethereum:statetransition'))
 	referenceTestImplementation project(':ethereum:statetransition')
+	referenceTestImplementation testFixtures(project(':ethereum:weaksubjectivity'))
 	referenceTestImplementation project(':networking:eth2')
 	referenceTestImplementation project(':eth-tests')
 	referenceTestImplementation project(':infrastructure:bls')

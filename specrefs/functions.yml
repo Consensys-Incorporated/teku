@@ -223,6 +223,60 @@
         state.latest_block_hash = parent_bid.block_hash
     </spec>
 
+- name: apply_parent_execution_payload#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/block/BlockProcessorGloas.java
+      search: public void applyParentExecutionPayload(
+  spec: |
+    <spec fn="apply_parent_execution_payload" fork="heze" hash="cef2c171">
+    def apply_parent_execution_payload(
+        state: BeaconState,
+        requests: ExecutionRequests,
+    ) -> None:
+        parent_bid = state.latest_execution_payload_bid
+        parent_slot = state.latest_block_header.slot
+        parent_epoch = compute_epoch_at_slot(parent_slot)
+
+        # Settle the builder payment before the requests so that a builder exit
+        # request is rejected while the payment is pending
+        if parent_epoch == get_current_epoch(state):
+            payment_index = SLOTS_PER_EPOCH + parent_slot % SLOTS_PER_EPOCH
+            settle_builder_payment(state, payment_index)
+        elif parent_epoch == get_previous_epoch(state):
+            payment_index = parent_slot % SLOTS_PER_EPOCH
+            settle_builder_payment(state, payment_index)
+        elif parent_bid.value > 0:
+            # Parent is older than the previous epoch, its payment entry has been
+            # evicted from builder_pending_payments. Append the withdrawal directly.
+            state.builder_pending_withdrawals.append(
+                BuilderPendingWithdrawal(
+                    fee_recipient=parent_bid.fee_recipient,
+                    amount=parent_bid.value,
+                    builder_index=parent_bid.builder_index,
+                )
+            )
+
+        # Process execution requests from parent's payload. The execution
+        # requests are processed at state.slot (child's slot), not the parent's slot.
+        def for_ops(operations: Sequence[Any], fn: Callable[[BeaconState, Any], None]) -> None:
+            for operation in operations:
+                fn(state, operation)
+
+        for_ops(requests.deposits, process_deposit_request)
+        for_ops(requests.withdrawals, process_withdrawal_request)
+        for_ops(requests.consolidations, process_consolidation_request)
+        for_ops(requests.builder_deposits, process_builder_deposit_request)
+        for_ops(requests.builder_exits, process_builder_exit_request)
+        # [New in Heze:EIP8483]
+        for_ops(requests.validator_pq_registrations, process_validator_pq_registration_request)
+        # [New in Heze:EIP8483]
+        for_ops(requests.builder_pq_registrations, process_builder_pq_registration_request)
+
+        # Update parent payload availability and latest block hash
+        state.execution_payload_availability[parent_slot % SLOTS_PER_HISTORICAL_ROOT] = Boolean(True)
+        state.latest_block_hash = parent_bid.block_hash
+    </spec>
+
 - name: apply_pending_deposit#electra
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/electra/statetransition/epoch/EpochProcessorElectra.java
@@ -1868,13 +1922,14 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/util/BeaconStateUtil.java
       search: public int computeSubnetForAttestation(
   spec: |
-    <spec fn="compute_subnet_for_attestation" fork="phase0" hash="f68bbbac">
+    <spec fn="compute_subnet_for_attestation" fork="phase0" hash="c20c1471">
     def compute_subnet_for_attestation(
-        committees_per_slot: Uint64, slot: Slot, committee_index: CommitteeIndex
+        committees_per_slot: Uint64,
+        slot: Slot,
+        committee_index: CommitteeIndex,
     ) -> SubnetID:
         """
-        Compute the correct subnet for an attestation for Phase 0.
-        Note, this mimics expected future behavior where attestations will be mapped to their shard subnet.
+        Compute the correct subnet for an attestation.
         """
         slots_since_epoch_start = Uint64(slot % SLOTS_PER_EPOCH)
         committees_since_epoch_start = committees_per_slot * slots_since_epoch_start
@@ -3560,6 +3615,16 @@
         return Checkpoint(epoch=epoch, root=get_checkpoint_block(store, block_root, epoch))
     </spec>
 
+- name: get_checkpoint_state#phase0
+  sources:
+    - file: storage/src/main/java/tech/pegasys/teku/storage/store/Store.java
+      search: public SafeFuture<Optional<BeaconState>> retrieveCheckpointState(final Checkpoint checkpoint) {
+  spec: |
+    <spec fn="get_checkpoint_state" fork="phase0" hash="42add5e2">
+    def get_checkpoint_state(store: Store, checkpoint: Checkpoint) -> BeaconState:
+        return store.checkpoint_states[checkpoint]
+    </spec>
+
 - name: get_committee_assignment#phase0
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/util/ValidatorsUtil.java
@@ -3719,10 +3784,10 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/forkchoice/fastconfirmation/FastConfirmationStateLoader.java
       search: store.retrieveCheckpointState(fcrStore.currentEpochObservedJustifiedCheckpoint())
   spec: |
-    <spec fn="get_current_balance_source" fork="phase0" hash="75c0851b">
+    <spec fn="get_current_balance_source" fork="phase0" hash="7689ad86">
     def get_current_balance_source(fcr_store: FastConfirmationStore) -> BeaconState:
         store = fcr_store.store
-        return store.checkpoint_states[fcr_store.current_epoch_observed_justified_checkpoint]
+        return get_checkpoint_state(store, fcr_store.current_epoch_observed_justified_checkpoint)
     </spec>
 
 - name: get_current_epoch#phase0
@@ -4385,6 +4450,80 @@
         )
     </spec>
 
+- name: get_execution_requests#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/ExecutionRequestsDataCodec.java
+      search: public ExecutionRequests decode(
+  spec: |
+    <spec fn="get_execution_requests" fork="heze" hash="f4fd8f27">
+    def get_execution_requests(execution_requests_list: Sequence[bytes]) -> ExecutionRequests:
+        deposits = DepositRequests()
+        withdrawals = WithdrawalRequests()
+        consolidations = ConsolidationRequests()
+        builder_deposits = BuilderDepositRequests()
+        builder_exits = BuilderExitRequests()
+        # [New in Heze:EIP8483]
+        validator_pq_registrations = ValidatorPQRegistrationRequests()
+        # [New in Heze:EIP8483]
+        builder_pq_registrations = BuilderPQRegistrationRequests()
+
+        request_types = [
+            DEPOSIT_REQUEST_TYPE,
+            WITHDRAWAL_REQUEST_TYPE,
+            CONSOLIDATION_REQUEST_TYPE,
+            BUILDER_DEPOSIT_REQUEST_TYPE,
+            BUILDER_EXIT_REQUEST_TYPE,
+            # [New in Heze:EIP8483]
+            VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE,
+            # [New in Heze:EIP8483]
+            BUILDER_PQ_REGISTRATION_REQUEST_TYPE,
+        ]
+
+        prev_request_type = None
+        for request in execution_requests_list:
+            request_type, request_data = request[0:1], request[1:]
+
+            # Check that the request type is valid
+            assert request_type in request_types
+            # Check that the request data is not empty
+            assert len(request_data) != 0
+            # Check that requests are in strictly ascending order
+            # Each successive type must be greater than the last with no duplicates
+            assert prev_request_type is None or prev_request_type < request_type
+            prev_request_type = request_type
+
+            if request_type == DEPOSIT_REQUEST_TYPE:
+                deposits = ssz_deserialize(DepositRequests, request_data)
+            elif request_type == WITHDRAWAL_REQUEST_TYPE:
+                withdrawals = ssz_deserialize(WithdrawalRequests, request_data)
+            elif request_type == CONSOLIDATION_REQUEST_TYPE:
+                consolidations = ssz_deserialize(ConsolidationRequests, request_data)
+            elif request_type == BUILDER_DEPOSIT_REQUEST_TYPE:
+                builder_deposits = ssz_deserialize(BuilderDepositRequests, request_data)
+            elif request_type == BUILDER_EXIT_REQUEST_TYPE:
+                builder_exits = ssz_deserialize(BuilderExitRequests, request_data)
+            # [New in Heze:EIP8483]
+            elif request_type == VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE:
+                validator_pq_registrations = ssz_deserialize(
+                    ValidatorPQRegistrationRequests, request_data
+                )
+            # [New in Heze:EIP8483]
+            elif request_type == BUILDER_PQ_REGISTRATION_REQUEST_TYPE:
+                builder_pq_registrations = ssz_deserialize(BuilderPQRegistrationRequests, request_data)
+
+        return ExecutionRequests(
+            deposits=deposits,
+            withdrawals=withdrawals,
+            consolidations=consolidations,
+            builder_deposits=builder_deposits,
+            builder_exits=builder_exits,
+            # [New in Heze:EIP8483]
+            validator_pq_registrations=validator_pq_registrations,
+            # [New in Heze:EIP8483]
+            builder_pq_registrations=builder_pq_registrations,
+        )
+    </spec>
+
 - name: get_execution_requests_list#electra
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/ExecutionRequestsDataCodec.java
@@ -4420,6 +4559,32 @@
             (BUILDER_DEPOSIT_REQUEST_TYPE, execution_requests.builder_deposits),
             # [New in Gloas:EIP8282]
             (BUILDER_EXIT_REQUEST_TYPE, execution_requests.builder_exits),
+        ]
+
+        return [
+            request_type + ssz_serialize(request_data)
+            for request_type, request_data in requests
+            if len(request_data) != 0
+        ]
+    </spec>
+
+- name: get_execution_requests_list#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/ExecutionRequestsDataCodec.java
+      search: public List<Bytes> encode(
+  spec: |
+    <spec fn="get_execution_requests_list" fork="heze" hash="de6b5b7d">
+    def get_execution_requests_list(execution_requests: ExecutionRequests) -> Sequence[bytes]:
+        requests: Sequence[tuple[Bytes1, ProgressiveList]] = [
+            (DEPOSIT_REQUEST_TYPE, execution_requests.deposits),
+            (WITHDRAWAL_REQUEST_TYPE, execution_requests.withdrawals),
+            (CONSOLIDATION_REQUEST_TYPE, execution_requests.consolidations),
+            (BUILDER_DEPOSIT_REQUEST_TYPE, execution_requests.builder_deposits),
+            (BUILDER_EXIT_REQUEST_TYPE, execution_requests.builder_exits),
+            # [New in Heze:EIP8483]
+            (VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE, execution_requests.validator_pq_registrations),
+            # [New in Heze:EIP8483]
+            (BUILDER_PQ_REGISTRATION_REQUEST_TYPE, execution_requests.builder_pq_registrations),
         ]
 
         return [
@@ -5622,10 +5787,10 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/forkchoice/fastconfirmation/FastConfirmationStateLoader.java
       search: store.retrieveCheckpointState(fcrStore.previousEpochObservedJustifiedCheckpoint())
   spec: |
-    <spec fn="get_previous_balance_source" fork="phase0" hash="18421690">
+    <spec fn="get_previous_balance_source" fork="phase0" hash="aea09505">
     def get_previous_balance_source(fcr_store: FastConfirmationStore) -> BeaconState:
         store = fcr_store.store
-        return store.checkpoint_states[fcr_store.previous_epoch_observed_justified_checkpoint]
+        return get_checkpoint_state(store, fcr_store.previous_epoch_observed_justified_checkpoint)
     </spec>
 
 - name: get_previous_epoch#phase0
@@ -5853,9 +6018,9 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/helpers/BeaconStateAccessors.java
       search: public UInt64 getProposerBoostAmount(
   spec: |
-    <spec fn="get_proposer_score" fork="phase0" hash="2c8d8a27">
+    <spec fn="get_proposer_score" fork="phase0" hash="af6ce7f8">
     def get_proposer_score(store: Store) -> Gwei:
-        justified_checkpoint_state = store.checkpoint_states[store.justified_checkpoint]
+        justified_checkpoint_state = get_checkpoint_state(store, store.justified_checkpoint)
         return compute_proposer_score(justified_checkpoint_state)
     </spec>
 
@@ -6744,9 +6909,9 @@
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ForkChoiceStrategy.java
       search: public Optional<UInt64> getWeight(
   spec: |
-    <spec fn="get_weight" fork="phase0" hash="fc6b8e1a">
+    <spec fn="get_weight" fork="phase0" hash="493d3b8c">
     def get_weight(store: Store, node: ForkChoiceNode) -> Gwei:
-        state = store.checkpoint_states[store.justified_checkpoint]
+        state = get_checkpoint_state(store, store.justified_checkpoint)
         attestation_score = get_attestation_score(store, node, state)
         if store.proposer_boost_root == Root():
             # Return only attestation score if ``proposer_boost_root`` is not set
@@ -6769,13 +6934,13 @@
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ForkChoiceModelGloas.java
       search: private UInt64 effectiveWeight(
   spec: |
-    <spec fn="get_weight" fork="gloas" hash="ab3e64d6">
+    <spec fn="get_weight" fork="gloas" hash="5f66fd30">
     def get_weight(store: Store, node: ForkChoiceNode) -> Gwei:
         # [New in Gloas:EIP7732]
         if is_previous_slot_payload_decision(store, node):
             return Gwei(0)
 
-        state = store.checkpoint_states[store.justified_checkpoint]
+        state = get_checkpoint_state(store, store.justified_checkpoint)
         attestation_score = get_attestation_score(store, node, state)
         # [Modified in Gloas:EIP7732]
         if not should_apply_proposer_boost(store):
@@ -7802,10 +7967,10 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/util/ForkChoiceUtil.java
       search: public boolean isHeadWeak(
   spec: |
-    <spec fn="is_head_weak" fork="phase0" hash="99cf8799">
+    <spec fn="is_head_weak" fork="phase0" hash="ef8b24f9">
     def is_head_weak(store: Store, head_root: Root) -> bool:
         # Calculate weight threshold for weak head
-        justified_state = store.checkpoint_states[store.justified_checkpoint]
+        justified_state = get_checkpoint_state(store, store.justified_checkpoint)
         reorg_threshold = calculate_committee_fraction(justified_state, REORG_HEAD_WEIGHT_THRESHOLD)
 
         # Compute head weight including equivocations
@@ -7832,10 +7997,10 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/util/ForkChoiceUtilGloas.java
       search: public boolean isHeadWeak(
   spec: |
-    <spec fn="is_head_weak" fork="gloas" hash="a98e1174">
+    <spec fn="is_head_weak" fork="gloas" hash="a70f6ddf">
     def is_head_weak(store: Store, head_root: Root) -> bool:
         # Calculate weight threshold for weak head
-        justified_state = store.checkpoint_states[store.justified_checkpoint]
+        justified_state = get_checkpoint_state(store, store.justified_checkpoint)
         reorg_threshold = calculate_committee_fraction(justified_state, REORG_HEAD_WEIGHT_THRESHOLD)
 
         # Compute head weight including equivocations
@@ -7990,7 +8155,9 @@
     </spec>
 
 - name: is_original_builder#gloas
-  sources: []
+  sources:
+    - file: beacon/sync/src/main/java/tech/pegasys/teku/beacon/sync/historical/HistoricalBatchFetcher.java
+      search: private boolean isOriginalBuilder(
   spec: |
     <spec fn="is_original_builder" fork="gloas" hash="459133e9">
     def is_original_builder(
@@ -8023,9 +8190,9 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/util/ForkChoiceUtil.java
       search: public boolean isParentStrong(
   spec: |
-    <spec fn="is_parent_strong" fork="phase0" hash="f7f4e624">
+    <spec fn="is_parent_strong" fork="phase0" hash="cbc2c521">
     def is_parent_strong(store: Store, root: Root) -> bool:
-        justified_state = store.checkpoint_states[store.justified_checkpoint]
+        justified_state = get_checkpoint_state(store, store.justified_checkpoint)
         parent_threshold = calculate_committee_fraction(justified_state, REORG_PARENT_WEIGHT_THRESHOLD)
         parent_root = store.blocks[root].parent_root
         parent_node = ForkChoiceNode(root=parent_root)
@@ -8038,9 +8205,9 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/util/ForkChoiceUtilGloas.java
       search: public boolean isParentStrong(
   spec: |
-    <spec fn="is_parent_strong" fork="gloas" hash="3177c56c">
+    <spec fn="is_parent_strong" fork="gloas" hash="937088b8">
     def is_parent_strong(store: Store, root: Root) -> bool:
-        justified_state = store.checkpoint_states[store.justified_checkpoint]
+        justified_state = get_checkpoint_state(store, store.justified_checkpoint)
         parent_threshold = calculate_committee_fraction(justified_state, REORG_PARENT_WEIGHT_THRESHOLD)
         parent_root = store.blocks[root].parent_root
         # [Modified in Gloas:EIP7732]
@@ -9103,10 +9270,12 @@
 
 - name: on_block#fulu
   sources:
+    - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/block/BlockImporter.java
+      search: attesterSlashingRejection.rejectsBlock(spec, block)
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/forkchoice/ForkChoice.java
       search: private SafeFuture<BlockImportResult> onBlock(
   spec: |
-    <spec fn="on_block" fork="fulu" hash="ce6b49be">
+    <spec fn="on_block" fork="fulu" hash="2a7d4868">
     def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
         """
         Run ``on_block`` upon receiving a new block.
@@ -9136,6 +9305,11 @@
         )
         assert store.finalized_checkpoint.root == finalized_checkpoint_block
 
+        # [New in Fulu:EIP8560]
+        # Attester slashings are disabled
+        if compute_epoch_at_slot(block.slot) >= ATTESTER_SLASHINGS_DISABLED_EPOCH:
+            assert len(block.body.attester_slashings) == 0
+
         # [Modified in Fulu:EIP7594]
         # Check if blob data is available
         # If not, this payload MAY be queued and subsequently considered when blob data becomes available
@@ -9163,6 +9337,8 @@
 
 - name: on_block#gloas
   sources:
+    - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/block/BlockImporter.java
+      search: attesterSlashingRejection.rejectsBlock(spec, block)
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/forkchoice/ForkChoice.java
       search: private SafeFuture<BlockImportResult> onBlock(
     - file: storage/src/main/java/tech/pegasys/teku/storage/protoarray/ForkChoiceModelGloas.java
@@ -9170,7 +9346,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/block/BlockProcessorGloas.java
       search: public void executionProcessing(
   spec: |
-    <spec fn="on_block" fork="gloas" hash="3b25dfb4">
+    <spec fn="on_block" fork="gloas" hash="5d5a9039">
     def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
         """
         Run ``on_block`` upon receiving a new block.
@@ -9204,6 +9380,10 @@
             store.finalized_checkpoint.epoch,
         )
         assert store.finalized_checkpoint.root == finalized_checkpoint_block
+
+        # Attester slashings are disabled
+        if compute_epoch_at_slot(block.slot) >= ATTESTER_SLASHINGS_DISABLED_EPOCH:
+            assert len(block.body.attester_slashings) == 0
 
         # Make a copy of the state to avoid mutability issues
         state = store.block_states[block.parent_root].copy()
@@ -10104,6 +10284,28 @@
         process_sync_aggregate(state, block.body.sync_aggregate)
     </spec>
 
+- name: process_block#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/block/AbstractBlockProcessor.java
+      search: protected void processBlock(
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/block/BlockProcessorHeze.java
+      search: protected void processEth1Data(
+  spec: |
+    <spec fn="process_block" fork="heze" hash="217d6454">
+    def process_block(state: BeaconState, block: BeaconBlock) -> None:
+        parent_slot = state.latest_block_header.slot
+
+        process_parent_execution_payload(state, block)
+        process_block_header(state, block)
+        process_withdrawals(state)
+        process_execution_payload_bid(state, block.body.signed_execution_payload_bid)
+        process_randao(state, block.body)
+        # [Modified in Heze:EIP8015]
+        # Removed `process_eth1_data`
+        process_operations(state, block.body, parent_slot)
+        process_sync_aggregate(state, block.body.sync_aggregate)
+    </spec>
+
 - name: process_block_header#phase0
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/block/AbstractBlockProcessor.java
@@ -10241,6 +10443,50 @@
         state.builder_pending_payments[:SLOTS_PER_EPOCH] = old_payments
         new_payments = [BuilderPendingPayment.empty() for _ in range(SLOTS_PER_EPOCH)]
         state.builder_pending_payments[SLOTS_PER_EPOCH:] = new_payments
+    </spec>
+
+- name: process_builder_pq_registration_request#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/execution/ExecutionRequestsProcessorHeze.java
+      search: public void processBuilderPqRegistrationRequests(
+  spec: |
+    <spec fn="process_builder_pq_registration_request" fork="heze" hash="12bfd5e4">
+    def process_builder_pq_registration_request(
+        state: BeaconState, request: BuilderPQRegistrationRequest
+    ) -> None:
+        builder_pubkeys = [builder.pubkey for builder in state.builders]
+        if request.builder_pubkey not in builder_pubkeys:
+            return
+        builder_index = BuilderIndex(builder_pubkeys.index(request.builder_pubkey))
+        builder = state.builders[builder_index]
+
+        # Verify the builder has not initiated an exit
+        if builder.withdrawable_epoch != FAR_FUTURE_EPOCH:
+            return
+
+        # Verify the request comes from the builder's execution address
+        if builder.execution_address != request.source_address:
+            return
+
+        # Verify the PQ data is not already registered
+        for registration in state.builder_pq_registrations:
+            if registration.pq_data == request.pq_data:
+                return
+
+        # Overwrite an existing registration for this builder
+        for registration in state.builder_pq_registrations:
+            if registration.builder_pubkey == request.builder_pubkey:
+                registration.pq_data = request.pq_data
+                registration.slot = state.slot
+                return
+
+        state.builder_pq_registrations.append(
+            BuilderPQRegistration(
+                builder_pubkey=request.builder_pubkey,
+                pq_data=request.pq_data,
+                slot=state.slot,
+            )
+        )
     </spec>
 
 - name: process_consolidation_request#electra
@@ -10612,6 +10858,35 @@
         process_sync_committee_updates(state)
         process_proposer_lookahead(state)
         # [New in Gloas:EIP7732]
+        process_ptc_window(state)
+    </spec>
+
+- name: process_epoch#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/statetransition/epoch/AbstractEpochProcessor.java
+      search: public BeaconState processEpoch(
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/statetransition/epoch/EpochProcessorHeze.java
+      search: public void processEth1DataReset(
+  spec: |
+    <spec fn="process_epoch" fork="heze" hash="782cef80">
+    def process_epoch(state: BeaconState) -> None:
+        process_justification_and_finalization(state)
+        process_inactivity_updates(state)
+        process_rewards_and_penalties(state)
+        process_registry_updates(state)
+        process_slashings(state)
+        # [Modified in Heze:EIP8015]
+        # Removed `process_eth1_data_reset`
+        process_pending_deposits(state)
+        process_pending_consolidations(state)
+        process_builder_pending_payments(state)
+        process_effective_balance_updates(state)
+        process_slashings_reset(state)
+        process_randao_mixes_reset(state)
+        process_historical_summaries_update(state)
+        process_participation_flag_updates(state)
+        process_sync_committee_updates(state)
+        process_proposer_lookahead(state)
         process_ptc_window(state)
     </spec>
 
@@ -11299,6 +11574,42 @@
         for_ops(body.payload_attestations, process_payload_attestation)
     </spec>
 
+- name: process_operations#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/block/BlockProcessorGloas.java
+      search: protected void processOperationsNoValidation(
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/block/BlockProcessorHeze.java
+      search: protected void processBodyDeposits(
+  spec: |
+    <spec fn="process_operations" fork="heze" hash="d3a6e772">
+    def process_operations(
+        state: BeaconState,
+        body: BeaconBlockBody,
+        # [New in Gloas:EIP7732]
+        parent_slot: Slot,
+    ) -> None:
+        # [Modified in Gloas:EIP7732]
+        def for_ops(operations: Sequence[Any], fn: Callable[..., None], *args: Any) -> None:
+            for operation in operations:
+                fn(state, operation, *args)
+
+        # [Modified in Gloas:EIP7732]
+        for_ops(body.proposer_slashings, process_proposer_slashing)
+        for_ops(body.attester_slashings, process_attester_slashing)
+        # [Modified in Gloas:EIP7732]
+        for_ops(body.attestations, process_attestation, parent_slot)
+        for_ops(body.voluntary_exits, process_voluntary_exit)
+        for_ops(body.bls_to_execution_changes, process_bls_to_execution_change)
+        # [Modified in Gloas:EIP7732]
+        # Removed `process_deposit_request`
+        # [Modified in Gloas:EIP7732]
+        # Removed `process_withdrawal_request`
+        # [Modified in Gloas:EIP7732]
+        # Removed `process_consolidation_request`
+        # [New in Gloas:EIP7732]
+        for_ops(body.payload_attestations, process_payload_attestation)
+    </spec>
+
 - name: process_parent_execution_payload#gloas
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/block/BlockProcessorGloas.java
@@ -11317,6 +11628,47 @@
 
         # Parent was FULL -- verify the bid commitment and apply the payload
         assert hash_tree_root(requests) == parent_bid.execution_requests_root
+        apply_parent_execution_payload(state, requests)
+    </spec>
+
+- name: process_parent_execution_payload#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/gloas/block/BlockProcessorGloas.java
+      search: public void processParentExecutionPayload(
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/block/BlockProcessorHeze.java
+      search: protected Bytes32 computeParentExecutionRequestsRoot(
+  spec: |
+    <spec fn="process_parent_execution_payload" fork="heze" hash="9076f9d5">
+    def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> None:
+        bid = block.body.signed_execution_payload_bid.message
+        parent_bid = state.latest_execution_payload_bid
+        requests = block.body.parent_execution_requests
+
+        if bid.parent_block_hash != parent_bid.block_hash:
+            # Parent was EMPTY -- no execution requests expected
+            assert requests == ExecutionRequests.empty()
+            return
+
+        # [New in Heze:EIP8483]
+        if compute_epoch_at_slot(parent_bid.slot) < HEZE_FORK_EPOCH:
+            # Parent was FULL before the fork -- its bid commits to the Gloas type
+            assert len(requests.validator_pq_registrations) == 0
+            assert len(requests.builder_pq_registrations) == 0
+            requests_root = hash_tree_root(
+                gloas.ExecutionRequests(
+                    deposits=requests.deposits,
+                    withdrawals=requests.withdrawals,
+                    consolidations=requests.consolidations,
+                    builder_deposits=requests.builder_deposits,
+                    builder_exits=requests.builder_exits,
+                )
+            )
+        else:
+            requests_root = hash_tree_root(requests)
+
+        # [Modified in Heze:EIP8483]
+        # Parent was FULL -- verify the bid commitment and apply the payload
+        assert requests_root == parent_bid.execution_requests_root
         apply_parent_execution_payload(state, requests)
     </spec>
 
@@ -12091,6 +12443,96 @@
         if next_epoch % EPOCHS_PER_SYNC_COMMITTEE_PERIOD == 0:
             state.current_sync_committee = state.next_sync_committee
             state.next_sync_committee = get_next_sync_committee(state)
+    </spec>
+
+- name: process_validator_pq_registration_request#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/execution/ExecutionRequestsProcessorHeze.java
+      search: public void processValidatorPqRegistrationRequests(
+  spec: |
+    <spec fn="process_validator_pq_registration_request" fork="heze" hash="08c89ba4">
+    def process_validator_pq_registration_request(
+        state: BeaconState, request: ValidatorPQRegistrationRequest
+    ) -> None:
+        validator_pubkeys = [validator.pubkey for validator in state.validators]
+        if request.validator_pubkey not in validator_pubkeys:
+            return
+        validator_index = ValidatorIndex(validator_pubkeys.index(request.validator_pubkey))
+        validator = state.validators[validator_index]
+
+        # Verify the validator has not initiated an exit
+        if validator.exit_epoch != FAR_FUTURE_EPOCH:
+            return
+
+        # Verify the validator has execution withdrawal credentials
+        if not has_execution_withdrawal_credential(validator):
+            return
+
+        # Verify the request comes from the validator's withdrawal address
+        if validator.withdrawal_credentials[12:] != request.source_address:
+            return
+
+        # A request is a consolidation if the first 32 bytes of its PQ data are zero
+        if request.pq_data[:32] != Bytes32():
+            target_index = validator_index
+            pq_data = request.pq_data
+
+            # Verify the first 40 bytes of the PQ data are not already registered
+            for registration in state.validator_pq_registrations:
+                if registration.validator_index == validator_index:
+                    continue
+                if registration.pq_data[:40] == request.pq_data[:40]:
+                    return
+        else:
+            # The last 48 bytes of the PQ data are the public key of the target
+            target_pubkey = BLSPubkey(request.pq_data[32:])
+            if target_pubkey not in validator_pubkeys:
+                return
+            target_index = ValidatorIndex(validator_pubkeys.index(target_pubkey))
+            pq_data = Bytes80()
+
+            # Verify the target is another validator
+            if target_index == validator_index:
+                return
+
+            # Verify the sweep threshold is zero
+            if request.sweep_threshold != 0:
+                return
+
+            # Verify the target is active and has not initiated an exit
+            target_validator = state.validators[target_index]
+            if not is_active_validator(target_validator, get_current_epoch(state)):
+                return
+            if target_validator.exit_epoch != FAR_FUTURE_EPOCH:
+                return
+
+            # Verify the target has registered for itself
+            registered_indices = [
+                registration.validator_index
+                for registration in state.validator_pq_registrations
+                if registration.target_index == registration.validator_index
+            ]
+            if target_index not in registered_indices:
+                return
+
+        # Overwrite an existing registration for the validator
+        for registration in state.validator_pq_registrations:
+            if registration.validator_index == validator_index:
+                registration.pq_data = pq_data
+                registration.target_index = target_index
+                registration.sweep_threshold = request.sweep_threshold
+                registration.slot = state.slot
+                return
+
+        state.validator_pq_registrations.append(
+            ValidatorPQRegistration(
+                validator_index=validator_index,
+                pq_data=pq_data,
+                target_index=target_index,
+                sweep_threshold=request.sweep_threshold,
+                slot=state.slot,
+            )
+        )
     </spec>
 
 - name: process_voluntary_exit#phase0
@@ -13930,6 +14372,80 @@
         return post
     </spec>
 
+- name: upgrade_to_heze#heze
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/heze/forktransition/HezeStateUpgrade.java
+      search: public BeaconStateGloas upgrade(
+  spec: |
+    <spec fn="upgrade_to_heze" fork="heze" hash="f503ccfc">
+    def upgrade_to_heze(pre: gloas.BeaconState) -> BeaconState:
+        epoch = gloas.get_current_epoch(pre)
+
+        post = BeaconState(
+            genesis_time=pre.genesis_time,
+            genesis_validators_root=pre.genesis_validators_root,
+            slot=pre.slot,
+            fork=Fork(
+                previous_version=pre.fork.current_version,
+                # [Modified in Heze]
+                current_version=HEZE_FORK_VERSION,
+                epoch=epoch,
+            ),
+            latest_block_header=pre.latest_block_header,
+            block_roots=pre.block_roots,
+            state_roots=pre.state_roots,
+            historical_roots=pre.historical_roots,
+            # [Modified in Heze:EIP8015]
+            # Removed `eth1_data`
+            # [Modified in Heze:EIP8015]
+            # Removed `eth1_data_votes`
+            # [Modified in Heze:EIP8015]
+            # Removed `eth1_deposit_index`
+            validators=pre.validators,
+            balances=pre.balances,
+            randao_mixes=pre.randao_mixes,
+            slashings=pre.slashings,
+            previous_epoch_participation=pre.previous_epoch_participation,
+            current_epoch_participation=pre.current_epoch_participation,
+            justification_bits=pre.justification_bits,
+            previous_justified_checkpoint=pre.previous_justified_checkpoint,
+            current_justified_checkpoint=pre.current_justified_checkpoint,
+            finalized_checkpoint=pre.finalized_checkpoint,
+            inactivity_scores=pre.inactivity_scores,
+            current_sync_committee=pre.current_sync_committee,
+            next_sync_committee=pre.next_sync_committee,
+            latest_block_hash=pre.latest_block_hash,
+            next_withdrawal_index=pre.next_withdrawal_index,
+            next_withdrawal_validator_index=pre.next_withdrawal_validator_index,
+            historical_summaries=pre.historical_summaries,
+            # [Modified in Heze:EIP8015]
+            # Removed `deposit_requests_start_index`
+            deposit_balance_to_consume=pre.deposit_balance_to_consume,
+            exit_balance_to_consume=pre.exit_balance_to_consume,
+            earliest_exit_epoch=pre.earliest_exit_epoch,
+            consolidation_balance_to_consume=pre.consolidation_balance_to_consume,
+            earliest_consolidation_epoch=pre.earliest_consolidation_epoch,
+            pending_deposits=pre.pending_deposits,
+            pending_partial_withdrawals=pre.pending_partial_withdrawals,
+            pending_consolidations=pre.pending_consolidations,
+            proposer_lookahead=pre.proposer_lookahead,
+            builders=pre.builders,
+            next_withdrawal_builder_index=pre.next_withdrawal_builder_index,
+            execution_payload_availability=pre.execution_payload_availability,
+            builder_pending_payments=pre.builder_pending_payments,
+            builder_pending_withdrawals=pre.builder_pending_withdrawals,
+            latest_execution_payload_bid=pre.latest_execution_payload_bid,
+            payload_expected_withdrawals=pre.payload_expected_withdrawals,
+            ptc_window=pre.ptc_window,
+            # [New in Heze:EIP8483]
+            validator_pq_registrations=ValidatorPQRegistrations(),
+            # [New in Heze:EIP8483]
+            builder_pq_registrations=BuilderPQRegistrations(),
+        )
+
+        return post
+    </spec>
+
 - name: validate_attester_slashing_gossip#phase0
   sources:
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/AttesterSlashingValidator.java
@@ -13945,6 +14461,146 @@
         Validate an AttesterSlashing for gossip propagation.
         Raises GossipIgnore or GossipReject on validation failure.
         """
+        attestation_1 = attester_slashing.attestation_1
+        attestation_2 = attester_slashing.attestation_2
+
+        attesting_indices_1 = set(attestation_1.attesting_indices)
+        attesting_indices_2 = set(attestation_2.attesting_indices)
+        slashable_indices = attesting_indices_1.intersection(attesting_indices_2)
+
+        # [IGNORE] At least one index in the intersection has not yet been seen
+        new_indices = slashable_indices.difference(seen.attester_slashing_indices)
+        if len(new_indices) == 0:
+            raise GossipIgnore("all attester slashing indices already seen")
+
+        # [REJECT] The attestation data is slashable (double vote or surround vote)
+        if not is_slashable_attestation_data(attestation_1.data, attestation_2.data):
+            raise GossipReject("attestation data is not slashable")
+
+        state = store.block_states[get_head(store).root]
+
+        # [REJECT] All validator indices in the first indexed attestation are valid
+        if any(index >= len(state.validators) for index in attestation_1.attesting_indices):
+            raise GossipReject("validator index out of range in indexed attestation 1")
+
+        # [REJECT] The first indexed attestation has valid properties
+        if not is_valid_indexed_attestation(state, attestation_1):
+            raise GossipReject("invalid indexed attestation 1")
+
+        # [REJECT] All validator indices in the second indexed attestation are valid
+        if any(index >= len(state.validators) for index in attestation_2.attesting_indices):
+            raise GossipReject("validator index out of range in indexed attestation 2")
+
+        # [REJECT] The second indexed attestation has valid properties
+        if not is_valid_indexed_attestation(state, attestation_2):
+            raise GossipReject("invalid indexed attestation 2")
+
+        # [REJECT] At least one validator in the intersection is slashable
+        slashable_any = False
+        current_epoch = get_current_epoch(state)
+        for index in slashable_indices:
+            if is_slashable_validator(state.validators[index], current_epoch):
+                slashable_any = True
+                break
+        if not slashable_any:
+            raise GossipReject("no slashable validators in intersection")
+
+        # Mark these indices as seen
+        seen.attester_slashing_indices.update(slashable_indices)
+    </spec>
+
+- name: validate_attester_slashing_gossip#fulu
+  sources:
+    - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/AttesterSlashingValidator.java
+      search: validateForGossip(final AttesterSlashing slashing)
+  spec: |
+    <spec fn="validate_attester_slashing_gossip" fork="fulu" hash="f8ca1d59">
+    def validate_attester_slashing_gossip(
+        seen: Seen,
+        store: Store,
+        attester_slashing: AttesterSlashing,
+        # [New in Fulu:EIP8560]
+        current_time_ms: Uint64,
+    ) -> None:
+        """
+        Validate an AttesterSlashing for gossip propagation.
+        Raises GossipIgnore or GossipReject on validation failure.
+        """
+        # [New in Fulu:EIP8560]
+        # [IGNORE] The current epoch is before ATTESTER_SLASHINGS_DISABLED_EPOCH
+        if not is_future_epoch(store, ATTESTER_SLASHINGS_DISABLED_EPOCH, current_time_ms):
+            raise GossipIgnore("attester slashings are disabled")
+
+        attestation_1 = attester_slashing.attestation_1
+        attestation_2 = attester_slashing.attestation_2
+
+        attesting_indices_1 = set(attestation_1.attesting_indices)
+        attesting_indices_2 = set(attestation_2.attesting_indices)
+        slashable_indices = attesting_indices_1.intersection(attesting_indices_2)
+
+        # [IGNORE] At least one index in the intersection has not yet been seen
+        new_indices = slashable_indices.difference(seen.attester_slashing_indices)
+        if len(new_indices) == 0:
+            raise GossipIgnore("all attester slashing indices already seen")
+
+        # [REJECT] The attestation data is slashable (double vote or surround vote)
+        if not is_slashable_attestation_data(attestation_1.data, attestation_2.data):
+            raise GossipReject("attestation data is not slashable")
+
+        state = store.block_states[get_head(store).root]
+
+        # [REJECT] All validator indices in the first indexed attestation are valid
+        if any(index >= len(state.validators) for index in attestation_1.attesting_indices):
+            raise GossipReject("validator index out of range in indexed attestation 1")
+
+        # [REJECT] The first indexed attestation has valid properties
+        if not is_valid_indexed_attestation(state, attestation_1):
+            raise GossipReject("invalid indexed attestation 1")
+
+        # [REJECT] All validator indices in the second indexed attestation are valid
+        if any(index >= len(state.validators) for index in attestation_2.attesting_indices):
+            raise GossipReject("validator index out of range in indexed attestation 2")
+
+        # [REJECT] The second indexed attestation has valid properties
+        if not is_valid_indexed_attestation(state, attestation_2):
+            raise GossipReject("invalid indexed attestation 2")
+
+        # [REJECT] At least one validator in the intersection is slashable
+        slashable_any = False
+        current_epoch = get_current_epoch(state)
+        for index in slashable_indices:
+            if is_slashable_validator(state.validators[index], current_epoch):
+                slashable_any = True
+                break
+        if not slashable_any:
+            raise GossipReject("no slashable validators in intersection")
+
+        # Mark these indices as seen
+        seen.attester_slashing_indices.update(slashable_indices)
+    </spec>
+
+- name: validate_attester_slashing_gossip#gloas
+  sources:
+    - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/AttesterSlashingValidator.java
+      search: validateForGossip(final AttesterSlashing slashing)
+  spec: |
+    <spec fn="validate_attester_slashing_gossip" fork="gloas" hash="f8ca1d59">
+    def validate_attester_slashing_gossip(
+        seen: Seen,
+        store: Store,
+        attester_slashing: AttesterSlashing,
+        # [New in Fulu:EIP8560]
+        current_time_ms: Uint64,
+    ) -> None:
+        """
+        Validate an AttesterSlashing for gossip propagation.
+        Raises GossipIgnore or GossipReject on validation failure.
+        """
+        # [New in Fulu:EIP8560]
+        # [IGNORE] The current epoch is before ATTESTER_SLASHINGS_DISABLED_EPOCH
+        if not is_future_epoch(store, ATTESTER_SLASHINGS_DISABLED_EPOCH, current_time_ms):
+            raise GossipIgnore("attester slashings are disabled")
+
         attestation_1 = attester_slashing.attestation_1
         attestation_2 = attester_slashing.attestation_2
 
@@ -15390,7 +16046,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/BlockGossipValidator.java
       search: public SafeFuture<InternalValidationResult> validate(
   spec: |
-    <spec fn="validate_beacon_block_gossip" fork="fulu" hash="abc3b970">
+    <spec fn="validate_beacon_block_gossip" fork="fulu" hash="227fc9eb">
     def validate_beacon_block_gossip(
         seen: Seen,
         store: Store,
@@ -15409,6 +16065,12 @@
         proposer_slot_key = (block.slot, block.proposer_index)
         if proposer_slot_key in seen.proposer_slots:
             raise GossipIgnore("block is not the first valid block for this slot and proposer")
+
+        # [New in Fulu:EIP8560]
+        # [REJECT] The block contains no attester slashings
+        if compute_epoch_at_slot(block.slot) >= ATTESTER_SLASHINGS_DISABLED_EPOCH:
+            if len(block.body.attester_slashings) > 0:
+                raise GossipReject("block contains attester slashings")
 
         # [IGNORE] The block is not from a future slot
         # (MAY be queued for processing at the appropriate slot)
@@ -15493,7 +16155,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/BlockGossipValidator.java
       search: public SafeFuture<InternalValidationResult> validate(
   spec: |
-    <spec fn="validate_beacon_block_gossip" fork="gloas" hash="423dcaae">
+    <spec fn="validate_beacon_block_gossip" fork="gloas" hash="24487f89">
     def validate_beacon_block_gossip(
         seen: Seen,
         store: Store,
@@ -15513,6 +16175,11 @@
         proposer_slot_key = (block.slot, block.proposer_index)
         if proposer_slot_key in seen.proposer_slots:
             raise GossipIgnore("block is not the first valid block for this slot and proposer")
+
+        # [REJECT] The block contains no attester slashings
+        if compute_epoch_at_slot(block.slot) >= ATTESTER_SLASHINGS_DISABLED_EPOCH:
+            if len(block.body.attester_slashings) > 0:
+                raise GossipReject("block contains attester slashings")
 
         # [IGNORE] The block is not from a future slot
         # (MAY be queued for processing at the appropriate slot)
@@ -16503,7 +17170,7 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/versions/bellatrix/helpers/BellatrixTransitionHelpers.java
       search: public SafeFuture<PayloadStatus> validateMergeBlock(
   spec: |
-    <spec fn="validate_merge_block" fork="bellatrix" hash="6553dd1d">
+    <spec fn="validate_merge_block" fork="bellatrix" hash="359f0a5f">
     def validate_merge_block(block: BeaconBlock) -> None:
         """
         Check the parent PoW block of execution payload is a valid terminal PoW block.
@@ -16521,6 +17188,10 @@
         pow_block = get_pow_block(block.body.execution_payload.parent_hash)
         # Check if `pow_block` is available
         assert pow_block is not None
+        # Genesis block has no parent
+        if pow_block.parent_hash == Hash32():
+            assert pow_block.total_difficulty >= TERMINAL_TOTAL_DIFFICULTY
+            return
         pow_parent = get_pow_block(pow_block.parent_hash)
         # Check if `pow_parent` is available
         assert pow_parent is not None
@@ -17482,7 +18153,11 @@
     </spec>
 
 - name: verify_backfilled_execution_payload_envelope_signature#gloas
-  sources: []
+  sources:
+    - file: beacon/sync/src/main/java/tech/pegasys/teku/beacon/sync/historical/HistoricalBatchFetcher.java
+      search: private void addExecutionPayloadEnvelopeSignature(
+    - file: beacon/sync/src/main/java/tech/pegasys/teku/beacon/sync/historical/HistoricalBatchFetcher.java
+      search: private SafeFuture<Void> batchVerifyHistoricalSignatures(
   spec: |
     <spec fn="verify_backfilled_execution_payload_envelope_signature" fork="gloas" hash="ccedebe6">
     def verify_backfilled_execution_payload_envelope_signature(

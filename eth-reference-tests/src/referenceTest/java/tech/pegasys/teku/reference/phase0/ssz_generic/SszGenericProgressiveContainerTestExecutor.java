@@ -14,7 +14,7 @@
 package tech.pegasys.teku.reference.phase0.ssz_generic;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static tech.pegasys.teku.reference.phase0.ssz_generic.containers.UInt16PrimitiveSchema.UINT16_SCHEMA;
+import static tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchemas.UINT16_SCHEMA;
 
 import java.io.IOException;
 import java.nio.ByteOrder;

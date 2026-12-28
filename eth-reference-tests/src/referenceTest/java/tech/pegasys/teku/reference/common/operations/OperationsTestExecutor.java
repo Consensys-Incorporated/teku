@@ -51,7 +51,8 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.electra.DepositR
 import tech.pegasys.teku.spec.datastructures.execution.versions.electra.WithdrawalRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDepositRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
-import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsSchemaGloas;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.Deposit;
@@ -70,10 +71,12 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsCapella;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 import tech.pegasys.teku.statetransition.attestation.PooledAttestation;
 import tech.pegasys.teku.statetransition.attestation.PooledAttestationWithData;
 import tech.pegasys.teku.statetransition.attestation.utils.RewardBasedAttestationSorter;
 import tech.pegasys.teku.statetransition.attestation.utils.RewardBasedAttestationSorter.PooledAttestationWithRewardInfo;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.AttesterSlashingValidator;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.OperationValidator;
@@ -105,7 +108,9 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
     EXECUTION_PAYLOAD_BID,
     PAYLOAD_ATTESTATION,
     BUILDER_DEPOSIT_REQUEST,
-    BUILDER_EXIT_REQUEST;
+    BUILDER_EXIT_REQUEST,
+    VALIDATOR_PQ_REGISTRATION_REQUEST,
+    BUILDER_PQ_REGISTRATION_REQUEST;
   }
 
   public static final ImmutableMap<String, TestExecutor> OPERATIONS_TEST_TYPES =
@@ -179,6 +184,16 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
               "operations/builder_exit_request",
               new OperationsTestExecutor<>(
                   "builder_exit_request.ssz_snappy", Operation.BUILDER_EXIT_REQUEST))
+          .put(
+              "operations/validator_pq_registration_request",
+              new OperationsTestExecutor<>(
+                  "validator_pq_registration_request.ssz_snappy",
+                  Operation.VALIDATOR_PQ_REGISTRATION_REQUEST))
+          .put(
+              "operations/builder_pq_registration_request",
+              new OperationsTestExecutor<>(
+                  "builder_pq_registration_request.ssz_snappy",
+                  Operation.BUILDER_PQ_REGISTRATION_REQUEST))
           .build();
 
   private final String dataFileName;
@@ -407,6 +422,24 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
       case BUILDER_DEPOSIT_REQUEST ->
           processBuilderDepositRequest(testDefinition, state, processor);
       case BUILDER_EXIT_REQUEST -> processBuilderExitRequest(testDefinition, state, processor);
+      case VALIDATOR_PQ_REGISTRATION_REQUEST -> {
+        final ValidatorPqRegistrationRequest request =
+            loadSsz(
+                testDefinition,
+                dataFileName,
+                SchemaDefinitionsHeze.required(schemaDefinitions(testDefinition))
+                    .getValidatorPqRegistrationRequestSchema());
+        processor.processValidatorPqRegistrationRequest(state, request);
+      }
+      case BUILDER_PQ_REGISTRATION_REQUEST -> {
+        final BuilderPqRegistrationRequest request =
+            loadSsz(
+                testDefinition,
+                dataFileName,
+                SchemaDefinitionsHeze.required(schemaDefinitions(testDefinition))
+                    .getBuilderPqRegistrationRequestSchema());
+        processor.processBuilderPqRegistrationRequest(state, request);
+      }
       default ->
           throw new UnsupportedOperationException(
               "Operation " + operation + " not implemented in OperationTestExecutor");
@@ -492,9 +525,8 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
       final MutableBeaconState state,
       final OperationProcessor processor) {
     final SszListSchema<BuilderDepositRequest, ?> builderDepositRequestsSchema =
-        ExecutionRequestsSchemaGloas.required(
-                SchemaDefinitionsGloas.required(schemaDefinitions(testDefinition))
-                    .getExecutionRequestsSchema())
+        SchemaDefinitionsGloas.required(schemaDefinitions(testDefinition))
+            .getExecutionRequestsSchema()
             .getBuilderDepositRequestsSchema();
     final SszList<BuilderDepositRequest> builderDepositRequests =
         loadSsz(testDefinition, dataFileName, builderDepositRequestsSchema);
@@ -506,9 +538,8 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
       final MutableBeaconState state,
       final OperationProcessor processor) {
     final SszListSchema<BuilderExitRequest, ?> builderExitRequestsSchema =
-        ExecutionRequestsSchemaGloas.required(
-                SchemaDefinitionsGloas.required(schemaDefinitions(testDefinition))
-                    .getExecutionRequestsSchema())
+        SchemaDefinitionsGloas.required(schemaDefinitions(testDefinition))
+            .getExecutionRequestsSchema()
             .getBuilderExitRequestsSchema();
     final SszList<BuilderExitRequest> builderExitRequests =
         loadSsz(testDefinition, dataFileName, builderExitRequestsSchema);
@@ -547,7 +578,13 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
     switch (operation) {
       case ATTESTER_SLASHING -> {
         final AttesterSlashing attesterSlashing = loadAttesterSlashing(testDefinition);
-        final AttesterSlashingValidator validator = new AttesterSlashingValidator(null, spec);
+        final AttesterSlashingValidator validator =
+            new AttesterSlashingValidator(
+                null,
+                spec,
+                null,
+                // process_attester_slashing still accepts slashings from Gloas
+                AttesterSlashingRejection.DISABLED);
         checkValidationForBlockInclusion(validator, state, attesterSlashing, expectInclusion);
       }
       case PROPOSER_SLASHING -> {
@@ -595,7 +632,9 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
           EXECUTION_PAYLOAD_BID,
           PAYLOAD_ATTESTATION,
           BUILDER_DEPOSIT_REQUEST,
-          BUILDER_EXIT_REQUEST -> {}
+          BUILDER_EXIT_REQUEST,
+          VALIDATOR_PQ_REGISTRATION_REQUEST,
+          BUILDER_PQ_REGISTRATION_REQUEST -> {}
     }
   }
 

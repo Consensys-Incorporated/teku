@@ -55,6 +55,10 @@ import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.BUILDER_PENDIN
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.BUILDER_PENDING_PAYMENT_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.BUILDER_PENDING_WITHDRAWALS_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.BUILDER_PENDING_WITHDRAWAL_SCHEMA;
+import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.BUILDER_PQ_REGISTRATIONS_SCHEMA;
+import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.BUILDER_PQ_REGISTRATION_REQUESTS_SCHEMA;
+import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.BUILDER_PQ_REGISTRATION_REQUEST_SCHEMA;
+import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.BUILDER_PQ_REGISTRATION_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.CELL_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.CONSOLIDATION_REQUESTS_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.CONSOLIDATION_REQUEST_SCHEMA;
@@ -76,7 +80,6 @@ import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.EXECUTION_PROO
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.EXECUTION_REQUESTS_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.HISTORICAL_BATCH_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.HISTORICAL_SUMMARIES_SCHEMA;
-import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.INCLUSION_LIST_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.INDEXED_ATTESTATION_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.INDEXED_PAYLOAD_ATTESTATION_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.LIGHT_CLIENT_BOOTSTRAP_SCHEMA;
@@ -105,13 +108,16 @@ import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.SIGNED_BUILDER
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.SIGNED_EXECUTION_PAYLOAD_BID_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.SIGNED_EXECUTION_PAYLOAD_ENVELOPE_CONTENTS_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.SIGNED_EXECUTION_PAYLOAD_ENVELOPE_SCHEMA;
-import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.SIGNED_INCLUSION_LIST_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.SIGNED_PROPOSER_PREFERENCES_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.SINGLE_ATTESTATION_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.STATUS_MESSAGE_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.SYNCNETS_ENR_FIELD_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.TRANSACTIONS_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.TRANSACTION_SCHEMA;
+import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.VALIDATOR_PQ_REGISTRATIONS_SCHEMA;
+import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.VALIDATOR_PQ_REGISTRATION_REQUESTS_SCHEMA;
+import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.VALIDATOR_PQ_REGISTRATION_REQUEST_SCHEMA;
+import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.VALIDATOR_PQ_REGISTRATION_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.WITHDRAWAL_REQUESTS_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.WITHDRAWAL_REQUEST_SCHEMA;
 import static tech.pegasys.teku.spec.schemas.registry.SchemaTypes.WITHDRAWAL_SCHEMA;
@@ -140,6 +146,7 @@ import tech.pegasys.teku.spec.config.SpecConfigDeneb;
 import tech.pegasys.teku.spec.config.SpecConfigElectra;
 import tech.pegasys.teku.spec.config.SpecConfigFulu;
 import tech.pegasys.teku.spec.config.SpecConfigGloas;
+import tech.pegasys.teku.spec.config.SpecConfigHeze;
 import tech.pegasys.teku.spec.constants.NetworkConstants;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobKzgCommitmentsSchemaDeneb;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSchema;
@@ -164,6 +171,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.deneb.Bli
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.electra.BeaconBlockBodySchemaElectraImpl;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.electra.BlindedBeaconBlockBodySchemaElectraImpl;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodySchemaGloasImpl;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.heze.BeaconBlockBodySchemaHezeImpl;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.phase0.BeaconBlockBodySchemaPhase0;
 import tech.pegasys.teku.spec.datastructures.blocks.versions.deneb.BlockContentsSchemaDeneb;
 import tech.pegasys.teku.spec.datastructures.blocks.versions.deneb.SignedBlockContentsSchemaDeneb;
@@ -209,8 +217,9 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExi
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionPayloadHeaderSchemaGloas;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionPayloadSchemaGloas;
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsSchemaGloas;
-import tech.pegasys.teku.spec.datastructures.execution.versions.heze.InclusionListSchema;
-import tech.pegasys.teku.spec.datastructures.execution.versions.heze.SignedInclusionListSchema;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequestSchema;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ExecutionRequestsSchemaHeze;
+import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequestSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientBootstrapSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientFinalityUpdateSchema;
 import tech.pegasys.teku.spec.datastructures.lightclient.LightClientOptimisticUpdateSchema;
@@ -254,6 +263,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.deneb.Be
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.electra.BeaconStateSchemaElectra;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.fulu.BeaconStateSchemaFulu;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateSchemaGloas;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.BeaconStateSchemaHeze;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.phase0.BeaconStateSchemaPhase0;
 import tech.pegasys.teku.spec.datastructures.state.versions.capella.HistoricalSummary.HistoricalSummarySchema;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingConsolidation.PendingConsolidationSchema;
@@ -262,6 +272,8 @@ import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingParti
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.BuilderPendingPaymentSchema;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.BuilderPendingWithdrawalSchema;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.PayloadTimelinessCommitteeWindowSchema;
+import tech.pegasys.teku.spec.datastructures.state.versions.heze.BuilderPqRegistrationSchema;
+import tech.pegasys.teku.spec.datastructures.state.versions.heze.ValidatorPqRegistrationSchema;
 import tech.pegasys.teku.spec.schemas.registry.SchemaTypes.SchemaId;
 
 // TODO Error Prone's JavaCase check doesn't yet recognize Java 25 unnamed lambda parameters.
@@ -379,10 +391,15 @@ public class SchemaRegistryBuilder {
         .addProvider(createBuilderPendingWithdrawalsSchemaProvider())
         .addProvider(createPtcWindowSchemaProvider())
         .addProvider(createExecutionPayloadEnvelopesByRootRequestMessageSchemaProvider())
-
-        // HEZE
-        .addProvider(createInclusionListSchemaProvider())
-        .addProvider(createSignedInclusionListSchemaProvider());
+        // Heze
+        .addProvider(createValidatorPqRegistrationRequestSchemaProvider())
+        .addProvider(createValidatorPqRegistrationRequestsSchemaProvider())
+        .addProvider(createBuilderPqRegistrationRequestSchemaProvider())
+        .addProvider(createBuilderPqRegistrationRequestsSchemaProvider())
+        .addProvider(createValidatorPqRegistrationSchemaProvider())
+        .addProvider(createValidatorPqRegistrationsSchemaProvider())
+        .addProvider(createBuilderPqRegistrationSchemaProvider())
+        .addProvider(createBuilderPqRegistrationsSchemaProvider());
   }
 
   private static SchemaProvider<?> createSingleAttestationSchemaProvider() {
@@ -665,6 +682,10 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, specConfig, schemaName) ->
                 BeaconStateSchemaGloas.create(SpecConfigGloas.required(specConfig), registry))
+        .withCreator(
+            HEZE,
+            (registry, specConfig, schemaName) ->
+                BeaconStateSchemaHeze.create(SpecConfigHeze.required(specConfig), registry))
         .build();
   }
 
@@ -714,6 +735,9 @@ public class SchemaRegistryBuilder {
         .withCreator(
             GLOAS,
             (registry, _, schemaName) -> new ExecutionRequestsSchemaGloas(registry, schemaName))
+        .withCreator(
+            HEZE,
+            (registry, _, schemaName) -> new ExecutionRequestsSchemaHeze(registry, schemaName))
         .build();
   }
 
@@ -817,6 +841,11 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, specConfig, schemaName) ->
                 BeaconBlockBodySchemaGloasImpl.create(
+                    SpecConfigGloas.required(specConfig), schemaName, registry))
+        .withCreator(
+            HEZE,
+            (registry, specConfig, schemaName) ->
+                BeaconBlockBodySchemaHezeImpl.create(
                     SpecConfigGloas.required(specConfig), schemaName, registry))
         .build();
   }
@@ -1351,6 +1380,10 @@ public class SchemaRegistryBuilder {
         .withCreator(
             GLOAS,
             (registry, specConfig, schemaName) -> new ExecutionPayloadEnvelopeSchema(registry))
+        .withCreator(
+            HEZE,
+            (registry, specConfig, schemaName) ->
+                new ExecutionPayloadEnvelopeSchema(registry, schemaName))
         .build();
   }
 
@@ -1360,6 +1393,10 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, specConfig, schemaName) ->
                 new BlindedExecutionPayloadEnvelopeSchema(registry))
+        .withCreator(
+            HEZE,
+            (registry, specConfig, schemaName) ->
+                new BlindedExecutionPayloadEnvelopeSchema(registry, schemaName))
         .build();
   }
 
@@ -1369,6 +1406,10 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, specConfig, schemaName) ->
                 new SignedExecutionPayloadEnvelopeSchema(registry))
+        .withCreator(
+            HEZE,
+            (registry, specConfig, schemaName) ->
+                new SignedExecutionPayloadEnvelopeSchema(registry, schemaName))
         .build();
   }
 
@@ -1378,6 +1419,10 @@ public class SchemaRegistryBuilder {
             GLOAS,
             (registry, specConfig, schemaName) ->
                 new SignedBlindedExecutionPayloadEnvelopeSchema(registry))
+        .withCreator(
+            HEZE,
+            (registry, specConfig, schemaName) ->
+                new SignedBlindedExecutionPayloadEnvelopeSchema(registry, schemaName))
         .build();
   }
 
@@ -1388,6 +1433,11 @@ public class SchemaRegistryBuilder {
             (registry, specConfig, schemaName) ->
                 new SignedExecutionPayloadEnvelopeContentsSchema(
                     SpecConfigFulu.required(specConfig), registry))
+        .withCreator(
+            HEZE,
+            (registry, specConfig, schemaName) ->
+                new SignedExecutionPayloadEnvelopeContentsSchema(
+                    SpecConfigFulu.required(specConfig), registry, schemaName))
         .build();
   }
 
@@ -1437,18 +1487,6 @@ public class SchemaRegistryBuilder {
             (registry, specConfig, schemaName) ->
                 new ExecutionPayloadEnvelopesByRootRequestMessageSchema(
                     SpecConfigGloas.required(specConfig)))
-        .build();
-  }
-
-  private static SchemaProvider<?> createInclusionListSchemaProvider() {
-    return providerBuilder(INCLUSION_LIST_SCHEMA)
-        .withCreator(HEZE, (registry, _, _) -> new InclusionListSchema(registry))
-        .build();
-  }
-
-  private static SchemaProvider<?> createSignedInclusionListSchemaProvider() {
-    return providerBuilder(SIGNED_INCLUSION_LIST_SCHEMA)
-        .withCreator(HEZE, (registry, _, _) -> new SignedInclusionListSchema(registry))
         .build();
   }
 
@@ -1504,5 +1542,71 @@ public class SchemaRegistryBuilder {
     registry.primeRegistry();
 
     return registry;
+  }
+
+  private static SchemaProvider<?> createValidatorPqRegistrationRequestSchemaProvider() {
+    return providerBuilder(VALIDATOR_PQ_REGISTRATION_REQUEST_SCHEMA)
+        .withCreator(HEZE, (_, _, _) -> new ValidatorPqRegistrationRequestSchema())
+        .build();
+  }
+
+  private static SchemaProvider<?> createValidatorPqRegistrationRequestsSchemaProvider() {
+    return providerBuilder(VALIDATOR_PQ_REGISTRATION_REQUESTS_SCHEMA)
+        .withCreator(
+            HEZE,
+            (registry, specConfig, _) ->
+                SszProgressiveListSchema.create(
+                    registry.get(VALIDATOR_PQ_REGISTRATION_REQUEST_SCHEMA),
+                    SpecConfigHeze.required(specConfig)
+                        .getMaxValidatorPqRegistrationRequestsPerPayload()))
+        .build();
+  }
+
+  private static SchemaProvider<?> createBuilderPqRegistrationRequestSchemaProvider() {
+    return providerBuilder(BUILDER_PQ_REGISTRATION_REQUEST_SCHEMA)
+        .withCreator(HEZE, (_, _, _) -> new BuilderPqRegistrationRequestSchema())
+        .build();
+  }
+
+  private static SchemaProvider<?> createBuilderPqRegistrationRequestsSchemaProvider() {
+    return providerBuilder(BUILDER_PQ_REGISTRATION_REQUESTS_SCHEMA)
+        .withCreator(
+            HEZE,
+            (registry, specConfig, _) ->
+                SszProgressiveListSchema.create(
+                    registry.get(BUILDER_PQ_REGISTRATION_REQUEST_SCHEMA),
+                    SpecConfigHeze.required(specConfig)
+                        .getMaxBuilderPqRegistrationRequestsPerPayload()))
+        .build();
+  }
+
+  private static SchemaProvider<?> createValidatorPqRegistrationSchemaProvider() {
+    return providerBuilder(VALIDATOR_PQ_REGISTRATION_SCHEMA)
+        .withCreator(HEZE, (_, _, _) -> new ValidatorPqRegistrationSchema())
+        .build();
+  }
+
+  private static SchemaProvider<?> createValidatorPqRegistrationsSchemaProvider() {
+    return providerBuilder(VALIDATOR_PQ_REGISTRATIONS_SCHEMA)
+        .withCreator(
+            HEZE,
+            (registry, _, _) ->
+                SszProgressiveListSchema.create(registry.get(VALIDATOR_PQ_REGISTRATION_SCHEMA)))
+        .build();
+  }
+
+  private static SchemaProvider<?> createBuilderPqRegistrationSchemaProvider() {
+    return providerBuilder(BUILDER_PQ_REGISTRATION_SCHEMA)
+        .withCreator(HEZE, (_, _, _) -> new BuilderPqRegistrationSchema())
+        .build();
+  }
+
+  private static SchemaProvider<?> createBuilderPqRegistrationsSchemaProvider() {
+    return providerBuilder(BUILDER_PQ_REGISTRATIONS_SCHEMA)
+        .withCreator(
+            HEZE,
+            (registry, _, _) ->
+                SszProgressiveListSchema.create(registry.get(BUILDER_PQ_REGISTRATION_SCHEMA)))
+        .build();
   }
 }

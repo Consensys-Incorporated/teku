@@ -18,17 +18,22 @@ import static tech.pegasys.teku.reference.BlsSetting.IGNORED;
 import static tech.pegasys.teku.reference.TestDataUtils.loadSsz;
 import static tech.pegasys.teku.reference.TestDataUtils.loadStateFromSsz;
 import static tech.pegasys.teku.reference.TestDataUtils.loadYaml;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
+import java.util.Optional;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.reference.BlsSetting;
 import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.AttesterSlashingValidator;
+import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
 public class GossipAttesterSlashingTestExecutor implements TestExecutor {
@@ -44,9 +49,18 @@ public class GossipAttesterSlashingTestExecutor implements TestExecutor {
         GossipTestContext.loadBlocks(testDefinition, spec, metaData.getBlocks());
     final GossipTestContext ctx = GossipTestContext.create(spec, state, blocks);
     final AttesterSlashingValidator validator =
-        new AttesterSlashingValidator(ctx.recentChainData, spec);
+        new AttesterSlashingValidator(
+            ctx.recentChainData,
+            spec,
+            new GossipValidationHelper(
+                spec,
+                storeTimeProvider(ctx.recentChainData),
+                ctx.recentChainData,
+                ctx.metricsSystem),
+            AttesterSlashingRejection.ENABLED);
 
     for (final GossipAttesterSlashingMetaData.Message message : metaData.getMessages()) {
+      ctx.forkChoice.onTick(UInt64.valueOf(message.getCurrentTimeMs()), Optional.empty());
       final AttesterSlashing slashing =
           loadSsz(
               testDefinition,
@@ -88,6 +102,10 @@ public class GossipAttesterSlashingTestExecutor implements TestExecutor {
 
     private static class Message {
 
+      // Only present from Gloas
+      @JsonProperty(value = "current_time_ms")
+      private long currentTimeMs;
+
       @JsonProperty(value = "message", required = true)
       private String message;
 
@@ -96,6 +114,10 @@ public class GossipAttesterSlashingTestExecutor implements TestExecutor {
 
       @JsonProperty(value = "reason", required = false)
       private String reason;
+
+      public long getCurrentTimeMs() {
+        return currentTimeMs;
+      }
 
       public String getMessage() {
         return message;

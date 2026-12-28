@@ -14,6 +14,7 @@
 package tech.pegasys.teku.spec.config.builder;
 
 import static com.google.common.base.Preconditions.checkNotNull;
+import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -49,6 +50,8 @@ public class FuluBuilder extends BaseForkBuilder
   private Integer maxRequestDataColumnSidecars;
   private UInt64 balancePerAdditionalCustodyGroup;
   private final List<BlobScheduleEntry> blobSchedule = new ArrayList<>();
+  // a network that doesn't set it never disables attester slashings (EIP-8560)
+  private UInt64 attesterSlashingsDisabledEpoch = FAR_FUTURE_EPOCH;
 
   FuluBuilder() {}
 
@@ -81,7 +84,8 @@ public class FuluBuilder extends BaseForkBuilder
             minEpochsForDataColumnSidecarsRequests,
             maxRequestDataColumnSidecars,
             balancePerAdditionalCustodyGroup,
-            blobSchedule),
+            blobSchedule,
+            attesterSlashingsDisabledEpoch),
         specConfigAndParent);
   }
 
@@ -188,6 +192,12 @@ public class FuluBuilder extends BaseForkBuilder
     return this;
   }
 
+  public FuluBuilder attesterSlashingsDisabledEpoch(final UInt64 attesterSlashingsDisabledEpoch) {
+    checkNotNull(attesterSlashingsDisabledEpoch);
+    this.attesterSlashingsDisabledEpoch = attesterSlashingsDisabledEpoch;
+    return this;
+  }
+
   @Override
   public void validate() {
     defaultValuesIfRequired(this);
@@ -210,12 +220,16 @@ public class FuluBuilder extends BaseForkBuilder
     constants.put("kzgCommitmentsInclusionProofDepth", kzgCommitmentsInclusionProofDepth);
     constants.put("minEpochsForDataColumnSidecarsRequests", minEpochsForDataColumnSidecarsRequests);
     constants.put("balancePerAdditionalCustodyGroup", balancePerAdditionalCustodyGroup);
+    constants.put("attesterSlashingsDisabledEpoch", attesterSlashingsDisabledEpoch);
 
     return constants;
   }
 
   @Override
-  public void addOverridableItemsToRawConfig(final BiConsumer<String, Object> rawConfig) {}
+  public void addOverridableItemsToRawConfig(final BiConsumer<String, Object> rawConfig) {
+    // publish the effective value, which is the default when the network config omits it
+    rawConfig.accept("ATTESTER_SLASHINGS_DISABLED_EPOCH", attesterSlashingsDisabledEpoch);
+  }
 
   // compute_max_request_data_column_sidecars
   private Integer computeMaxRequestDataColumnSidecars(final Integer maxRequestBlocksDeneb) {

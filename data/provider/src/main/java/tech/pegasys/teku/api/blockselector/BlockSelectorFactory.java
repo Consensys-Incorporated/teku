@@ -40,7 +40,7 @@ public class BlockSelectorFactory extends AbstractSelectorFactory<BlockSelector>
   @Override
   public BlockSelector blockRootSelector(final Bytes32 blockRoot) {
     return () ->
-        optionalToList(client.getBlockByBlockRoot(blockRoot).thenApply(this::lookupBlockData));
+        optionalToList(client.getBlockByBlockRoot(blockRoot).thenCompose(this::lookupBlockData));
   }
 
   @Override
@@ -116,13 +116,14 @@ public class BlockSelectorFactory extends AbstractSelectorFactory<BlockSelector>
         maybeBlock -> maybeBlock.map(List::of).orElseGet(Collections::emptyList));
   }
 
-  private Optional<BlockAndMetaData> lookupBlockData(final Optional<SignedBeaconBlock> maybeBlock) {
+  private SafeFuture<Optional<BlockAndMetaData>> lookupBlockData(
+      final Optional<SignedBeaconBlock> maybeBlock) {
     // Ensure we use the same chain head when calculating metadata to ensure a consistent view.
     final Optional<ChainHead> chainHead = client.getChainHead();
     if (maybeBlock.isEmpty() || chainHead.isEmpty()) {
-      return Optional.empty();
+      return SafeFuture.completedFuture(Optional.empty());
     }
-    return Optional.of(lookupBlockData(maybeBlock.get(), chainHead.get()));
+    return lookupBlockData(maybeBlock.get(), chainHead.get()).thenApply(Optional::of);
   }
 
   private Optional<BlockAndMetaData> lookupCanonicalBlockData(
@@ -131,14 +132,19 @@ public class BlockSelectorFactory extends AbstractSelectorFactory<BlockSelector>
         block -> lookupBlockData(block, isOptimistic, true, client.isFinalized(block.getSlot())));
   }
 
-  private BlockAndMetaData lookupBlockData(
+  private SafeFuture<BlockAndMetaData> lookupBlockData(
       final SignedBeaconBlock block, final ChainHead chainHead) {
-    return lookupBlockData(
-        block,
-        // If the chain head is optimistic that will "taint" whether the block is canonical
-        chainHead.isOptimistic() || client.isOptimisticBlock(block.getRoot()),
-        client.isCanonicalBlock(block.getSlot(), block.getRoot(), chainHead.getRoot()),
-        client.isFinalized(block.getSlot()));
+    return client
+        .isCanonicalBlock(block.getSlot(), block.getRoot(), chainHead.getRoot())
+        .thenApply(
+            isCanonical ->
+                lookupBlockData(
+                    block,
+                    // If the chain head is optimistic that will "taint" whether the block is
+                    // canonical
+                    chainHead.isOptimistic() || client.isOptimisticBlock(block.getRoot()),
+                    isCanonical,
+                    isCanonical && client.isFinalized(block.getSlot())));
   }
 
   private BlockAndMetaData lookupBlockData(

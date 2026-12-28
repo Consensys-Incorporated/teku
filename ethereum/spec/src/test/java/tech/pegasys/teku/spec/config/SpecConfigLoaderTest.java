@@ -42,9 +42,14 @@ import org.assertj.core.api.AssertionsForInterfaceTypes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.yaml.snakeyaml.Yaml;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecFactory;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.networks.Eth2Network;
 
 public class SpecConfigLoaderTest {
@@ -89,6 +94,39 @@ public class SpecConfigLoaderTest {
             new GasLimitScheduleEntry(UInt64.valueOf(505600), UInt64.valueOf(200_000_000)));
   }
 
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({
+    "mainnet,501248",
+    "hoodi,148672",
+    "sepolia,373880",
+    // far future: these networks have not set an epoch
+    "minimal,18446744073709551615",
+    "gnosis,18446744073709551615",
+    "plataberget,18446744073709551615"
+  })
+  public void shouldSetAttesterSlashingsDisabledEpoch(final String network, final String epoch) {
+    final SpecConfig config = SpecConfigLoader.loadConfigStrict(network).specConfig();
+
+    assertThat(SpecConfigFulu.required(config).getAttesterSlashingsDisabledEpoch())
+        .isEqualTo(UInt64.valueOf(epoch));
+    // config/spec publishes the raw config, so it needs the value even when it is the default
+    assertThat(config.getRawConfig().get("ATTESTER_SLASHINGS_DISABLED_EPOCH")).hasToString(epoch);
+  }
+
+  @Test
+  public void shouldNotDisableAttesterSlashingsWhenEpochIsNotConfigured(@TempDir final Path tempDir)
+      throws Exception {
+    // Strict loading stops the missing value being defaulted from the builtin mainnet config
+    final Path configFile =
+        writeMainnetConfigWithout(tempDir, "ATTESTER_SLASHINGS_DISABLED_EPOCH:");
+
+    final SpecConfig config =
+        SpecConfigLoader.loadConfig(configFile.toString(), true, __ -> {}).specConfig();
+
+    assertThat(SpecConfigFulu.required(config).getAttesterSlashingsDisabledEpoch())
+        .isEqualTo(SpecConfig.FAR_FUTURE_EPOCH);
+  }
+
   @Test
   public void shouldLoadConfigWithoutGasLimitSchedule(@TempDir final Path tempDir)
       throws Exception {
@@ -102,6 +140,34 @@ public class SpecConfigLoaderTest {
 
     AssertionsForInterfaceTypes.assertThat(SpecConfigGloas.required(config).getGasLimitSchedule())
         .isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"mainnet", "minimal"})
+  public void shouldLoadHezeConfigWithoutInclusionListKeys(
+      final String preset, @TempDir final Path tempDir) throws Exception {
+    final Map<String, Object> configValues;
+    try (final InputStream inputStream =
+        SpecConfig.class.getResourceAsStream("configs/" + preset + ".yaml")) {
+      configValues = new YamlConfigReader().readValues(inputStream);
+    }
+    configValues.keySet().removeIf(key -> key.contains("INCLUSION_LIST"));
+    configValues.replaceAll((key, value) -> key.endsWith("_FORK_EPOCH") ? "0" : value);
+    configValues.put("CONFIG_NAME", "hegota-devnet-0");
+    configValues.put("HEZE_FORK_EPOCH", "1");
+    final Path configFile = tempDir.resolve("hegota.yaml");
+    Files.writeString(configFile, new Yaml().dump(configValues));
+
+    final SpecConfigAndParent<? extends SpecConfig> loadedConfig =
+        SpecConfigLoader.loadConfigStrict(configFile.toString());
+    final SpecConfig config = loadedConfig.specConfig();
+    final Spec spec = SpecFactory.create(loadedConfig);
+
+    assertThat(config.getHezeForkEpoch()).isEqualTo(UInt64.ONE);
+    assertThat(spec.atEpoch(UInt64.ZERO).getMilestone()).isEqualTo(SpecMilestone.GLOAS);
+    assertThat(spec.atEpoch(UInt64.ONE).getMilestone()).isEqualTo(SpecMilestone.HEZE);
+    AssertionsForInterfaceTypes.assertThat(config.getRawConfig().keySet())
+        .noneMatch(key -> key.contains("INCLUSION_LIST"));
   }
 
   @Test

@@ -28,6 +28,7 @@ import tech.pegasys.teku.infrastructure.ssz.primitive.SszByte;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes4;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszNone;
+import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt16;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt256;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchema;
@@ -62,6 +63,17 @@ public final class SszPrimitiveTypeDefinitions {
   public static final DeserializableTypeDefinition<SszByte> SSZ_UINT8_TYPE_DEFINITION =
       new SszTypeDefinitionWrapper<>(SszPrimitiveSchemas.UINT8_SCHEMA, CoreTypes.UINT8_TYPE);
 
+  public static final DeserializableTypeDefinition<SszUInt16> SSZ_UINT16_TYPE_DEFINITION =
+      new SszTypeDefinitionWrapper<>(
+          SszPrimitiveSchemas.UINT16_SCHEMA,
+          DeserializableTypeDefinition.string(Integer.class)
+              .formatter(Object::toString)
+              .parser(SszPrimitiveTypeDefinitions::parseUInt16)
+              .example("1")
+              .description("unsigned 16 bit integer")
+              .format("uint16")
+              .build());
+
   public static final DeserializableTypeDefinition<SszBytes32> SSZ_BYTES32_TYPE_DEFINITION =
       new SszTypeDefinitionWrapper<>(SszPrimitiveSchemas.BYTES32_SCHEMA, CoreTypes.BYTES32_TYPE);
 
@@ -85,5 +97,13 @@ public final class SszPrimitiveTypeDefinitions {
         .pattern("^0x[a-fA-F0-9]{2,}$")
         .description(description)
         .build();
+  }
+
+  private static Integer parseUInt16(final String value) {
+    try {
+      return Integer.valueOf(value);
+    } catch (final NumberFormatException ex) {
+      throw new IllegalArgumentException("Invalid uint16 value: " + value, ex);
+    }
   }
 }

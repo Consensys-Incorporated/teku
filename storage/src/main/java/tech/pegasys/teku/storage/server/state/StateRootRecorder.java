@@ -45,8 +45,17 @@ public class StateRootRecorder {
     return stateSlot.isGreaterThan(slot.plus(slotsPerHistoricalRoot).minus(margin));
   }
 
+  /**
+   * Whether a state at {@code stateSlot} no longer holds the state roots of every slot since the
+   * last accepted state: accepting it leaves the roots of the slots its vector does not reach
+   * unrecorded.
+   */
+  public boolean isStateBeyondRecordedRoots(final UInt64 stateSlot) {
+    return stateSlot.isGreaterThan(slot.plus(slotsPerHistoricalRoot));
+  }
+
   public void acceptNextState(final BeaconState state) {
-    if (slot.plus(slotsPerHistoricalRoot).compareTo(state.getSlot()) < 0) {
+    if (isStateBeyondRecordedRoots(state.getSlot())) {
       final UInt64 floor = state.getSlot().minus(slotsPerHistoricalRoot);
       LOG.warn("Missing state root mappings from slot {} to {}", slot, floor);
       slot = floor;

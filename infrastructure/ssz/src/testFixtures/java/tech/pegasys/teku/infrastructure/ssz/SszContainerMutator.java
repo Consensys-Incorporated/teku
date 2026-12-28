@@ -21,6 +21,7 @@ import tech.pegasys.teku.infrastructure.ssz.schema.SszCollectionSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszContainerSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszSchema;
+import tech.pegasys.teku.infrastructure.ssz.tree.SszSuperNode;
 
 /**
  * Random changes to an SSZ container that are driven by its schema alone: a change picks a field
@@ -228,7 +229,7 @@ public final class SszContainerMutator {
     final SszData donorElement = donorElements.get(rng.nextInt(donorElements.size()));
     return element instanceof SszContainer && rng.nextBoolean()
         ? withOneFieldOf(element, donorElement, rng)
-        : donorElement;
+        : unpackElement(donorElement);
   }
 
   private static SszData withOneFieldOf(
@@ -250,6 +251,13 @@ public final class SszContainerMutator {
    */
   private static SszData fromBytes(final SszData value) {
     return value.getSchema().sszDeserialize(value.sszSerialize());
+  }
+
+  private static SszData unpackElement(final SszData element) {
+    if (element.getBackingNode() instanceof SszSuperNode superNode && !superNode.packsElements()) {
+      return element.getSchema().createFromBackingNode(superNode.unpacked());
+    }
+    return element;
   }
 
   private static void replaceOneSometimes(
@@ -275,7 +283,7 @@ public final class SszContainerMutator {
       return;
     }
     for (int i = 0; i < count && elements.size() < maxLength; i++) {
-      elements.add(donorElements.get(rng.nextInt(donorElements.size())));
+      elements.add(unpackElement(donorElements.get(rng.nextInt(donorElements.size()))));
     }
   }
 

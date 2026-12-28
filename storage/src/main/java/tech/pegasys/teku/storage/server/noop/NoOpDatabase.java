@@ -89,6 +89,11 @@ public class NoOpDatabase implements Database {
   }
 
   @Override
+  public boolean isStateDiffPruningIncomplete() {
+    return false;
+  }
+
+  @Override
   public StateDiffVerificationReport verifyStateDiffs() {
     throw new IllegalStateException("State diff storage is not active");
   }

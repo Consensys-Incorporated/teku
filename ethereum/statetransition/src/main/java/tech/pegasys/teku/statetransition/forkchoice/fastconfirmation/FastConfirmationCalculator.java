@@ -270,7 +270,7 @@ class FastConfirmationCalculator {
   Map<Bytes32, UInt64> computeChainAttestationScores(
       final List<Bytes32> chainRoots, final BeaconState balanceSource) {
     if (chainRoots.isEmpty()) {
-      return Map.of();
+      return new HashMap<>();
     }
     final List<ForkChoiceNode> chainNodes = chainRoots.stream().map(this::getNodeForRoot).toList();
     final List<UInt64> balances = getScoringBalances(balanceSource);
@@ -1167,7 +1167,7 @@ class FastConfirmationCalculator {
       }
     }
     // Return empty list if terminalRoot is not in the chain of blockRoot
-    return List.of();
+    return new ArrayList<>();
   }
 
   /** Implements {@code get_checkpoint_block}. */

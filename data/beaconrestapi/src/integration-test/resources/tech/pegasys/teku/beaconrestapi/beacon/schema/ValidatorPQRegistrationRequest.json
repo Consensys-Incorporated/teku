@@ -1,0 +1,31 @@
+{
+  "title" : "ValidatorPQRegistrationRequest",
+  "type" : "object",
+  "required" : [ "source_address", "validator_pubkey", "pq_data", "sweep_threshold" ],
+  "properties" : {
+    "source_address" : {
+      "type" : "string",
+      "pattern" : "^0x[a-fA-F0-9]{2,}$",
+      "description" : "SSZ hexadecimal",
+      "format" : "bytes"
+    },
+    "validator_pubkey" : {
+      "type" : "string",
+      "pattern" : "^0x[a-fA-F0-9]{2,}$",
+      "description" : "Bytes48 hexadecimal",
+      "format" : "bytes"
+    },
+    "pq_data" : {
+      "type" : "string",
+      "pattern" : "^0x[a-fA-F0-9]{2,}$",
+      "description" : "SSZ hexadecimal",
+      "format" : "bytes"
+    },
+    "sweep_threshold" : {
+      "type" : "string",
+      "description" : "unsigned 16 bit integer",
+      "example" : "1",
+      "format" : "uint16"
+    }
+  }
+}

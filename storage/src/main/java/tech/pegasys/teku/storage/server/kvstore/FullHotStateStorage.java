@@ -13,11 +13,13 @@
 
 package tech.pegasys.teku.storage.server.kvstore;
 
+import com.google.errorprone.annotations.MustBeClosed;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
@@ -63,6 +65,12 @@ class FullHotStateStorage implements HotStateStorage {
   }
 
   @Override
+  @MustBeClosed
+  public Stream<UInt64> streamFinalizedStateSlots(final UInt64 startSlot, final UInt64 endSlot) {
+    return dao.streamFinalizedStateSlots(startSlot, endSlot);
+  }
+
+  @Override
   public Optional<BeaconState> getLatestFinalizedState() {
     return dao.getLatestFinalizedState();
   }
@@ -78,8 +86,9 @@ class FullHotStateStorage implements HotStateStorage {
    * <p>When state diff storage is requested and the database has a full finalized state: write the
    * finalized anchor as a snapshot node, set the mode marker and delete the full state, all in one
    * transaction, then publish the snapshot's outcomes once that transaction is committed. On an
-   * archive database that transaction also puts the anchor's entry of the slot index. A database
-   * without a finalized state switches when its initial anchor is stored.
+   * archive database that transaction also puts the anchor's entry of the slot index, and the
+   * switch is logged as a warning: the finalized states the archive stored before it are no longer
+   * served. A database without a finalized state switches when its initial anchor is stored.
    */
   @Override
   public Optional<HotStateStorage> prepareForNodeStart(final HotUpdaterSource hotUpdaters) {
@@ -100,9 +109,20 @@ class FullHotStateStorage implements HotStateStorage {
       updater.commit();
       anchorSnapshot.publishAfterCommit();
     }
-    LOG.info(
-        "Switched the database to state diff storage at finalized checkpoint {}",
-        finalizedCheckpoint);
+    if (stateDiffStorage.storesFinalizedStates()) {
+      // A read by slot now uses the slot index only, which starts at the anchor, and nothing
+      // deletes the legacy finalized states: the switch cannot be undone
+      LOG.warn(
+          "Switched the archive database to state diff storage at finalized checkpoint {}:"
+              + " finalized states are served from slot {} on. The finalized states stored"
+              + " before the switch are no longer served and stay on disk.",
+          finalizedCheckpoint,
+          latestFinalizedState.get().getSlot());
+    } else {
+      LOG.info(
+          "Switched the database to state diff storage at finalized checkpoint {}",
+          finalizedCheckpoint);
+    }
     return Optional.of(stateDiffStorage);
   }
 
