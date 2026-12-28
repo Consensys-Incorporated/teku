@@ -27,6 +27,7 @@ import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.subscribers.Subscribers;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
@@ -39,6 +40,7 @@ import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 public class DataColumnSidecarManagerImpl
     implements DataColumnSidecarManager, ReceivedBlockEventsChannel {
   private static final Logger LOG = LogManager.getLogger();
+  private final Spec spec;
   private final DataColumnSidecarGossipValidator validator;
   private final GossipValidationHelper gossipValidationHelper;
   private final Supplier<BlobKzgCommitmentsProvider> blobKzgCommitmentsProviderSupplier;
@@ -50,6 +52,7 @@ public class DataColumnSidecarManagerImpl
   private final MetricsHistogram histogram;
 
   public DataColumnSidecarManagerImpl(
+      final Spec spec,
       final DataColumnSidecarGossipValidator validator,
       final GossipValidationHelper gossipValidationHelper,
       final Supplier<BlobKzgCommitmentsProvider> blobKzgCommitmentsProviderSupplier,
@@ -58,6 +61,7 @@ public class DataColumnSidecarManagerImpl
       final DasGossipLogger dasGossipLogger,
       final MetricsSystem metricsSystem,
       final TimeProvider timeProvider) {
+    this.spec = spec;
     this.validator = validator;
     this.gossipValidationHelper = gossipValidationHelper;
     this.blobKzgCommitmentsProviderSupplier = blobKzgCommitmentsProviderSupplier;
@@ -112,6 +116,11 @@ public class DataColumnSidecarManagerImpl
         && slot.isLessThanOrEqualTo(currentSlot.plus(1));
   }
 
+  private boolean exceedsMaxBlobsPerBlock(final DataColumnSidecar dataColumnSidecar) {
+    return dataColumnSidecar.getColumn().size()
+        > spec.getMaxBlobsPerBlockAtSlot(dataColumnSidecar.getSlot()).orElseThrow();
+  }
+
   private SafeFuture<InternalValidationResult> waitForBlock(
       final DataColumnSidecar dataColumnSidecar) {
     return validator
@@ -123,8 +132,10 @@ public class DataColumnSidecarManagerImpl
                       onceReleased(
                           dataColumnSidecar, pendingSidecars.addVerified(dataColumnSidecar));
                   case SAVE_FOR_FUTURE ->
-                      onceReleased(
-                          dataColumnSidecar, pendingSidecars.addUnverified(dataColumnSidecar));
+                      exceedsMaxBlobsPerBlock(dataColumnSidecar)
+                          ? SafeFuture.completedFuture(result)
+                          : onceReleased(
+                              dataColumnSidecar, pendingSidecars.addUnverified(dataColumnSidecar));
                   case IGNORE, REJECT -> SafeFuture.completedFuture(result);
                 });
   }

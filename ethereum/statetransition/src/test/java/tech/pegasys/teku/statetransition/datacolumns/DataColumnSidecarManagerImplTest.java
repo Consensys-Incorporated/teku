@@ -180,6 +180,23 @@ class DataColumnSidecarManagerImplTest {
   }
 
   @Test
+  void shouldNotWaitForBlockWhenSidecarHasMoreCellsThanMaxBlobsPerBlock() {
+    final int maxBlobsPerBlock = spec.getMaxBlobsPerBlockAtSlot(SLOT).orElseThrow();
+
+    assertThat(receive(sidecarWithCells(maxBlobsPerBlock))).isNotDone();
+    assertThat(receive(sidecarWithCells(maxBlobsPerBlock + 1)))
+        .isCompletedWithValue(SAVE_FOR_FUTURE);
+  }
+
+  @Test
+  void shouldRejectOversizedSidecarWhenBlockIsReceived() {
+    final int maxBlobsPerBlock = spec.getMaxBlobsPerBlockAtSlot(SLOT).orElseThrow();
+    whenValidatedBeforeImport(REJECT);
+
+    assertThat(receive(sidecarWithCells(maxBlobsPerBlock + 1))).isCompletedWithValue(REJECT);
+  }
+
+  @Test
   void shouldNotWaitForBlockBeforeGloas() {
     final DataColumnSidecar fuluSidecar =
         new DataStructureUtil(TestSpecFactory.createMinimalFulu()).randomDataColumnSidecar();
@@ -192,6 +209,7 @@ class DataColumnSidecarManagerImplTest {
   private void createManager() {
     manager =
         new DataColumnSidecarManagerImpl(
+            spec,
             validator,
             gossipValidationHelper,
             () -> blobKzgCommitmentsProvider,
@@ -213,6 +231,14 @@ class DataColumnSidecarManagerImplTest {
 
   private void whenValidatedBeforeImport(final InternalValidationResult result) {
     when(validator.validateBeforeBlockImport(any())).thenReturn(SafeFuture.completedFuture(result));
+  }
+
+  private DataColumnSidecar sidecarWithCells(final int cells) {
+    return dataStructureUtil.new RandomDataColumnSidecarBuilder()
+        .slot(SLOT)
+        .beaconBlockRoot(block.getRoot())
+        .kzgProofs(dataStructureUtil.randomKZGProofs(cells))
+        .build();
   }
 
   private DataColumnSidecar sidecar(final UInt64 slot) {

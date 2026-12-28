@@ -1018,6 +1018,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
           poolFactory.createPendingDataColumnSidecarPool();
       final DataColumnSidecarManagerImpl dataColumnSidecarManagerImpl =
           new DataColumnSidecarManagerImpl(
+              spec,
               dataColumnSidecarGossipValidator,
               gossipValidationHelper,
               () -> blobKzgCommitmentsProvider,
